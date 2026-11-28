@@ -1403,6 +1403,7 @@
   "首字耗时": "Time to first token",
   "模型分布": "Usage by model",
   "显示全部模型": "Show all models",
+  "显示屏幕快捷键": "Show on-screen shortcut keys",
   "没有匹配的用量记录": "No matching usage records",
   "请求明细": "Request history",
   "全部": "All",

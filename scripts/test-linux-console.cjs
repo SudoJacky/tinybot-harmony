@@ -127,12 +127,14 @@ function testScreenCopy() {
   const rows = [
     ['off screen', false], ['wide  ', false], ['猫   ', true], ['  ', false], ['after viewport', false]
   ];
-  const host = { consoleCopy: (...args) => copies.push(args) };
-  const copies = [];
+  const copies = [], input = [];
+  const host = { consoleCopy: (...args) => copies.push(args), consoleInput: text => input.push(text) };
+  let handleKey;
   let selected = '', native = null;
   const surface = { contains: node => node === surface };
   class Terminal {
-    constructor() {
+    constructor(options) {
+      this.options = options;
       this.parser = { registerOscHandler() {}, registerCsiHandler() {} };
       this.rows = 3;
       this.buffer = { active: { viewportY: 1, length: rows.length, getLine: index => ({
@@ -140,6 +142,7 @@ function testScreenCopy() {
       }) } };
     }
     loadAddon() {} open() {} onScroll() {} onData() {}
+    attachCustomKeyEventHandler(handler) { handleKey = handler; }
     getSelection() { return selected; }
   }
   let connect, writes = [], complete;
@@ -148,7 +151,18 @@ function testScreenCopy() {
     addEventListener(name, callback) { if (name === 'message') connect = callback; },
     tinybotConsoleHost: host, getSelection: () => native };
   const document = { getElementById: id => id === 'terminal' ? surface : { addEventListener() {} } };
-  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/console.js'), 'utf8'), { window, document });
+  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/console.js'), 'utf8'),
+    { window, document, requestAnimationFrame: () => 1 });
+  const ctrlC = { type: 'keydown', key: 'c', ctrlKey: true, preventDefault() {} };
+  window.tinybotTerminal.setConnected(true);
+  assert.equal(handleKey(ctrlC), true);
+  window.tinybotTerminal.setConnected(true, true);
+  assert.equal(handleKey({ ...ctrlC, shiftKey: true }), true);
+  assert.equal(handleKey(ctrlC), false);
+  assert.equal(handleKey({ ...ctrlC, repeat: true }), false);
+  window.tinybotTerminal.setConnected(false);
+  assert.equal(handleKey(ctrlC), true);
+  assert.deepEqual(input, ['\x03']);
   const acknowledgements = [];
   const port = { postMessage: value => acknowledgements.push(value) };
   connect({ data: 'tinybot-terminal-output', ports: [port] });

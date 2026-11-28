@@ -3,6 +3,7 @@ import { webview } from '@kit.ArkWeb';
 import { preferences } from '@kit.ArkData';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
 import { Banner, IconButton } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
@@ -21,6 +22,7 @@ const CURSOR_STYLES: string[] = ['block', 'bar', 'underline'];
 interface TerminalAppearance {
   fontSize: number;
   cursor: string;
+  shortcutBar?: boolean;
 }
 const TERMINAL_PAGE: string = 'resource://rawfile/linux-console/index.html';
 const OUTPUT_LIMIT: number = 1024 * 1024;
@@ -90,7 +92,8 @@ export struct LinuxConsolePanel {
       const saved = this.styleStore().getSync('linuxConsoleAppearance', '');
       if (saved === '') { return; }
       const style = JSON.parse(saved as string) as TerminalAppearance;
-      if (!style || !FONT_SIZES.includes(style.fontSize) || !CURSOR_STYLES.includes(style.cursor)) {
+      if (!style || !FONT_SIZES.includes(style.fontSize) || !CURSOR_STYLES.includes(style.cursor) ||
+        (style.shortcutBar !== undefined && typeof style.shortcutBar !== 'boolean')) {
         throw new Error('Invalid Linux terminal appearance');
       }
       this.terminalStyle = style;
@@ -117,8 +120,8 @@ export struct LinuxConsolePanel {
       JSON.stringify(this.terminalStyle.cursor) + ')');
   }
 
-  private chooseStyle(fontSize: number, cursor: string): void {
-    const next: TerminalAppearance = { fontSize: fontSize, cursor: cursor };
+  private chooseStyle(fontSize: number, cursor: string, shortcutBar: boolean = this.terminalStyle.shortcutBar === true): void {
+    const next: TerminalAppearance = { fontSize: fontSize, cursor: cursor, shortcutBar: shortcutBar };
     try {
       const store = this.styleStore();
       store.putSync('linuxConsoleAppearance', JSON.stringify(next));
@@ -152,7 +155,7 @@ export struct LinuxConsolePanel {
     if (!this.mounted || this.pageReady) { return; }
     try {
       await this.controller.runJavaScript('window.tinybotTerminal.configure(' + JSON.stringify(t('Linux 终端')) + ',' +
-        JSON.stringify(this.locale) + ',' + JSON.stringify(t('回到最新输出')) + ')');
+        JSON.stringify(this.locale) + ',' + JSON.stringify(t('回到最新输出')) + ',' + String(IS_PC) + ')');
       if (!this.mounted) { return; }
       this.outputPorts = this.controller.createWebMessagePorts();
       this.outputPorts[0].onMessageEvent((data: webview.WebMessage) => {
@@ -242,15 +245,16 @@ export struct LinuxConsolePanel {
   }
 
   private updateInput(): void {
-    this.evaluate('window.tinybotTerminal.setConnected(' + String(!this.terminalInUse) + ')');
+    this.evaluate('window.tinybotTerminal.setConnected(true,' + String(this.terminalInUse) + ')');
   }
 
   private onInput(text: string): void {
+    if (!this.active || this.phase !== 'connected') { return; }
     if (this.terminalInUse) {
       if (text === '\x03') { linuxRuntime.stop(); }
       return;
     }
-    if (this.phase === 'connected' && typeof text === 'string' && text.length > 0) {
+    if (typeof text === 'string' && text.length > 0) {
       linuxRuntime.input(text).catch((error: Error) => {
         if (error instanceof ToolFailure && error.code === 'LIMIT_EXCEEDED') {
           this.toast(t('这段输入未发送，请分段输入。'));
@@ -406,6 +410,11 @@ export struct LinuxConsolePanel {
   @Builder
   styleMenu() {
     Menu() {
+      if (IS_PC) {
+        MenuItem({ content: t('显示屏幕快捷键') }).id('linux-console-toggle-keys')
+          .selected(this.terminalStyle.shortcutBar === true).selectIcon(true)
+          .onClick(() => this.chooseStyle(this.terminalStyle.fontSize, this.terminalStyle.cursor, !this.terminalStyle.shortcutBar))
+      }
       MenuItemGroup({ header: t('字号') }) {
         ForEach(FONT_SIZES, (size: number) => {
           MenuItem({ content: String(size) + ' px' }).id('linux-console-font-' + size)
@@ -511,6 +520,7 @@ export struct LinuxConsolePanel {
           }
           Web({ src: TERMINAL_PAGE, controller: this.controller })
             .id('linux-console-web').width('100%').layoutWeight(1)
+            .defaultFocus(IS_PC)
             .backgroundColor(TERMINAL_BACKGROUND).javaScriptAccess(true).domStorageAccess(false)
             .fileAccess(false).onlineImageAccess(false).blockNetwork(true).multiWindowAccess(false)
             .javaScriptProxy({ object: this.bridge, name: 'tinybotConsoleHost',
@@ -524,22 +534,24 @@ export struct LinuxConsolePanel {
               this.fail(new Error(t('终端界面已退出，请重新打开。')));
             })
         }.width('100%').layoutWeight(1).backgroundColor(TERMINAL_BACKGROUND).borderRadius(Radius.md).clip(true)
-        Scroll() {
-          Row({ space: Space.xs }) {
-            this.specialKey('esc', 'Esc', t('Escape 键'))
-            this.specialKey('tab', 'Tab', t('Tab 键'))
-            this.specialKey('interrupt', 'Ctrl+C', t('中断当前命令'))
-            this.specialKey('left', '←', t('向左键'))
-            this.specialKey('down', '↓', t('向下键'))
-            this.specialKey('up', '↑', t('向上键'))
-            this.specialKey('right', '→', t('向右键'))
-            this.specialKey('lineStart', 'Ctrl+A', t('移到行首'))
-            this.specialKey('lineEnd', 'Ctrl+E', t('移到行尾'))
-            this.specialKey('clear', 'Ctrl+L', t('清屏'))
-            this.specialKey('pipe', '|', t('管道符'))
-            this.specialKey('slash', '/', t('斜杠'))
-          }.padding({ top: 2, bottom: 3, left: 1, right: 1 }).constraintSize({ minHeight: 44 })
-        }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto).width('100%').align(Alignment.Start)
+        if (!IS_PC || this.terminalStyle.shortcutBar === true) {
+          Scroll() {
+            Row({ space: Space.xs }) {
+              this.specialKey('esc', 'Esc', t('Escape 键'))
+              this.specialKey('tab', 'Tab', t('Tab 键'))
+              this.specialKey('interrupt', 'Ctrl+C', t('中断当前命令'))
+              this.specialKey('left', '←', t('向左键'))
+              this.specialKey('down', '↓', t('向下键'))
+              this.specialKey('up', '↑', t('向上键'))
+              this.specialKey('right', '→', t('向右键'))
+              this.specialKey('lineStart', 'Ctrl+A', t('移到行首'))
+              this.specialKey('lineEnd', 'Ctrl+E', t('移到行尾'))
+              this.specialKey('clear', 'Ctrl+L', t('清屏'))
+              this.specialKey('pipe', '|', t('管道符'))
+              this.specialKey('slash', '/', t('斜杠'))
+            }.padding({ top: 2, bottom: 3, left: 1, right: 1 }).constraintSize({ minHeight: 44 })
+          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto).width('100%').align(Alignment.Start)
+        }
       } else {
         Column({ space: Space.md }) {
           Text(this.status()).id('linux-console-status').fontSize(Font.small).fontColor($r('app.color.text_secondary'))
