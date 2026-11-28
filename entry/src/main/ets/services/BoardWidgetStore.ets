@@ -1,3 +1,4 @@
+import { image } from '@kit.ImageKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { formBindingData, formProvider } from '@kit.FormKit';
@@ -7,6 +8,9 @@ export interface WidgetSelection {
 }
 export interface WidgetContent {
   title: string; lines: string[]; stamp: string; imageName: string; inlineRefresh: boolean; updated: number; notice?: string;
+}
+export function widgetStatus(content?: WidgetContent): string {
+  return content?.notice || (content && content.updated > 0 ? new Date(content.updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
 }
 export interface WidgetInstance { id: string; wide: boolean; selection?: WidgetSelection; }
 export function formIdValid(id: string): boolean { return /^\d{1,20}$/.test(id); }
@@ -37,6 +41,22 @@ export class BoardWidgetStore {
     this.write(this.dir(id) + '/binding', instance);
     this.prune(id, selection.token);
   }
+  async bindAndShow(id: string, selection: WidgetSelection, content: WidgetContent): Promise<void> {
+    const previous = this.get(id), dir = this.dir(id);
+    // Stage the ready frame before changing the binding so a launcher reload can read it immediately.
+    this.write(dir + '/' + selection.token + '.json', content);
+    this.write(dir + '/binding', { id: id, wide: previous.wide, selection: selection } as WidgetInstance);
+    try {
+      await this.publish(id, content);
+    } catch (error) {
+      if (this.current(id, selection.token)) {
+        this.write(dir + '/binding', previous);
+        this.prune(id, previous.selection?.token || '');
+      }
+      throw error as Error;
+    }
+    if (this.current(id, selection.token)) { this.prune(id, selection.token); }
+  }
   private prune(id: string, keep: string): void {
     const dir = this.dir(id);
     for (const name of fs.listFileSync(dir)) {
@@ -56,20 +76,38 @@ export class BoardWidgetStore {
     return fs.accessSync(path) ? JSON.parse(fs.readTextSync(path)) as WidgetContent : undefined;
   }
   imagePath(id: string, name: string): string { return this.dir(id) + '/' + name; }
+  async writeImage(id: string, token: string, pixel: image.PixelMap): Promise<string> {
+    const name = token + '.' + util.generateRandomUUID() + '.jpg';
+    const path = this.imagePath(id, name);
+    const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
+    try {
+      const packer = image.createImagePacker();
+      try { await packer.packToFile(pixel, file.fd, { format: 'image/jpeg', quality: 90 }); }
+      finally { await packer.release(); }
+    } catch (error) {
+      if (fs.accessSync(path)) { fs.unlinkSync(path); }
+      throw error as Error;
+    } finally { fs.closeSync(file); }
+    return name;
+  }
   async show(id: string, token: string, data: WidgetContent, status: string = ''): Promise<void> {
     if (!this.current(id, token)) { return; }
-    const binding = this.bindingData(id, data, status);
-    try {
-      await formProvider.updateForm(id, binding.data);
-      if (this.current(id, token)) {
-        const previous = this.cached(id, token);
-        if (!status) { this.write(this.dir(id) + '/' + token + '.json', data); }
-        if (!status && previous?.imageName && previous.imageName !== data.imageName) {
-          const old = this.imagePath(id, previous.imageName);
-          if (fs.accessSync(old)) { fs.unlinkSync(old); }
-        }
-      }
-    } finally { if (binding.file) { fs.closeSync(binding.file); } }
+    await this.publish(id, data, status);
+    if (status || !this.current(id, token)) { return; }
+    const previous = this.cached(id, token);
+    this.write(this.dir(id) + '/' + token + '.json', data);
+    if (previous?.imageName && previous.imageName !== data.imageName) {
+      const old = this.imagePath(id, previous.imageName);
+      if (fs.accessSync(old)) { fs.unlinkSync(old); }
+    }
+  }
+  async restore(id: string, token: string, data: WidgetContent): Promise<void> {
+    if (this.current(id, token)) { await this.publish(id, data); }
+  }
+  private async publish(id: string, content: WidgetContent, status: string = ''): Promise<void> {
+    const binding = this.bindingData(id, content, status);
+    try { await formProvider.updateForm(id, binding.data); }
+    finally { if (binding.file) { fs.closeSync(binding.file); } }
   }
   bindingData(id: string, content?: WidgetContent, status: string = ''): WidgetData {
     const files: Record<string, number> = {};
@@ -81,7 +119,7 @@ export class BoardWidgetStore {
     const data = formBindingData.createFormBindingData({ widgetId: id, title: content?.title || '',
       line1: content?.lines[0] || '', line2: content?.lines[1] || '', line3: content?.lines[2] || '',
       picture: content?.imageName || '', inlineRefresh: content?.inlineRefresh || false,
-      status: status || content?.notice || (content && content.updated > 0 ? new Date(content.updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''), formImages: files });
+      status: status || widgetStatus(content), formImages: files });
     return { data: data, file: file };
   }
 }

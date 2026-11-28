@@ -1,4 +1,12 @@
 {
+  "原样显示，刷新时打开 Tinybot": "Original appearance. Refresh opens Tinybot.",
+  "桌面预览": "Home screen preview",
+  "看板": "Board",
+  "数据摘要": "Data summary",
+  "在桌面直接刷新数据": "Refresh data on the home screen",
+  "只显示这张卡片的数据字段": "Show only the data fields from this card",
+  "显示到桌面": "Show on home screen",
+  "设置桌面卡片": "Set up home screen card",
   "尚未刷新": "Not refreshed yet",
   "桌面请求超时，请重试": "Home screen request timed out. Try again.",
   "原样预览": "Original preview",

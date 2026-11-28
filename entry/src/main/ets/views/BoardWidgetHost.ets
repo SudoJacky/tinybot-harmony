@@ -1,6 +1,4 @@
 import { image } from '@kit.ImageKit';
-import { fileIo as fs } from '@kit.CoreFileKit';
-import { util } from '@kit.ArkTS';
 import { BoardItem } from '../model/LifeBoard';
 import { PanelRecord } from '../model/LifePanel';
 import { t } from '../model/I18n';
@@ -9,7 +7,7 @@ import { requirePlacement, widgetContent } from '../services/BoardWidgetSource';
 import { PanelChanges } from '../services/PanelChanges';
 import { LifeBoards } from '../services/LifeBoards';
 import { LifePanels } from '../services/LifePanels';
-import { LifePanelCard } from './LifePanelCard';
+import { BoardWidgetArtwork } from './BoardWidgetArtwork';
 
 interface WidgetRender { key: number; panel: PanelRecord; selection: WidgetSelection; wide: boolean; }
 @Component
@@ -21,8 +19,6 @@ export struct BoardWidgetHost {
   private scanning: boolean = false;
   private dirty: boolean = false;
   private unsubscribe?: () => void;
-  private timer: number = -1;
-  private nativeTimer: number = -1;
   private settle?: (pixel?: image.PixelMap, error?: Error) => void;
   private filesDir(): string { return this.getUIContext().getHostContext()!.getApplicationContext().filesDir; }
   aboutToAppear(): void {
@@ -69,12 +65,7 @@ export struct BoardWidgetHost {
       const pixel = await this.render(job);
       try {
         if (!store.current(id, selection.token)) { return; }
-        const name = selection.token + '.' + util.generateRandomUUID() + '.jpg';
-        const file = fs.openSync(store.imagePath(id, name), fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
-        const packer = image.createImagePacker();
-        try { await packer.packToFile(pixel, file.fd, { format: 'image/jpeg', quality: 88 }); }
-        finally { await packer.release(); fs.closeSync(file); }
-        content.imageName = name;
+        content.imageName = await store.writeImage(id, selection.token, pixel);
       } finally { await pixel.release(); }
     }
     await store.show(id, selection.token, content);
@@ -82,35 +73,23 @@ export struct BoardWidgetHost {
   private render(job: WidgetRender): Promise<image.PixelMap> {
     return new Promise<image.PixelMap>((resolve, reject) => {
       this.settle = (pixel?: image.PixelMap, error?: Error) => {
-        clearTimeout(this.timer); clearTimeout(this.nativeTimer); this.settle = undefined; this.renders = [];
+        this.settle = undefined; this.renders = [];
         if (pixel) { resolve(pixel); } else { reject(error || new Error('Empty home widget preview')); }
       };
       this.renders = [job];
-      this.timer = setTimeout(() => this.finish(job.key, undefined, new Error(t('生成桌面预览超时'))), 28000);
     });
   }
   private finish(key: number, pixel?: image.PixelMap, error?: Error): void {
     if (this.renders[0]?.key === key) { this.settle?.(pixel, error); } else { pixel?.release(); }
   }
-  private nativeReady(job: WidgetRender): void {
-    if (job.panel.definition.view || this.renders[0]?.key !== job.key) { return; }
-    clearTimeout(this.nativeTimer);
-    this.nativeTimer = setTimeout(() => {
-      this.getUIContext().getComponentSnapshot().get('board-widget-preview', { waitUntilRenderFinished: true })
-        .then((pixel: image.PixelMap) => this.finish(job.key, pixel)).catch((error: Error) => this.finish(job.key, undefined, error));
-    }, 200);
-  }
   build() {
     Column() {
       ForEach(this.renders, (job: WidgetRender) => {
-        LifePanelCard({ panel: job.panel, interactive: false, onBoard: true, cardSize: 'L', showFooter: false,
-          viewHeight: job.wide ? 94 : 108, snapshotMode: true,
+        BoardWidgetArtwork({ panel: job.panel, wide: job.wide,
           storage: new LifePanels(this.filesDir()).repository(job.selection.workspaceId).binding(job.panel.id, job.panel.configRevision),
           viewStorage: new LifeBoards(this.filesDir()).binding(job.selection.boardWorkspace, job.selection.boardId, job.selection.mountId),
-          onSnapshot: (pixel: image.PixelMap) => this.finish(job.key, pixel),
-          onSnapshotError: (error: string) => { if (error) { this.finish(job.key, undefined, new Error(error)); } } })
-          .width(job.wide ? 300 : 158).height(job.wide ? 94 : 108).clip(true).id('board-widget-preview')
-          .onAreaChange(() => this.nativeReady(job))
+          onReady: (pixel: image.PixelMap) => this.finish(job.key, pixel),
+          onError: (message: string) => this.finish(job.key, undefined, new Error(message)) })
       }, (job: WidgetRender) => String(job.key))
     }.hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
   }

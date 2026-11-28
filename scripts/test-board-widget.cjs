@@ -12,6 +12,7 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tinybot-board-widget-')
 const published = new Map(), modules = new Map();
 let nextResponse, reads = 0, board, record;
 const mocks = {
+  '@kit.ImageKit': {},
   '@kit.ArkTS': { util: { generateRandomUUID: randomUUID } },
   '@kit.CoreFileKit': { fileIo: { mkdirSync: (p, recurse) => fs.mkdirSync(p, { recursive: recurse }),
     accessSync: fs.existsSync, listFileSync: fs.readdirSync, readTextSync: p => fs.readFileSync(p, 'utf8'),
@@ -55,7 +56,7 @@ async function main() {
   assert.deepEqual(LaunchActions.takeWidget(), { id: '43', action: 'choose' });
 
   const { BoardWidgetStore } = load('services/BoardWidgetStore');
-  const { BoardWidgetSource } = load('services/BoardWidgetSource');
+  const { BoardWidgetSource, widgetContent, widgetStamp } = load('services/BoardWidgetSource');
   const store = new BoardWidgetStore(directory);
   const selection = { token: randomUUID(), boardWorkspace: 'owner', boardId: 'board',
     workspaceId: 'author', panelId: 'weather', mountId: 'place' };
@@ -90,6 +91,30 @@ async function main() {
   store.bind('42', { ...selection, token: 'another', panelId: 'github' });
   const before = published.get('42'); release(specs[0].data); await old;
   assert.equal(published.get('42'), before, 'A late result cannot overwrite a rebound widget');
+  const artwork = widgetContent(record, item, true);
+  const summary = widgetContent(record, item, false);
+  assert.notEqual(artwork.stamp, widgetStamp(record, item), 'Regenerate legacy thumbnail crops at the new aspect ratio');
+  assert.equal(summary.stamp, widgetStamp(record, item));
+  await store.bindAndShow('43', selection, summary);
+  assert.deepEqual(store.cached('43', selection.token), summary, 'The first frame is durable on confirmation');
+  const provider = mocks['@kit.FormKit'].formProvider;
+  const send = provider.updateForm;
+  provider.updateForm = async () => { throw new Error('launcher rejected update'); };
+  const replaced = { ...selection, token: randomUUID(), preview: true };
+  await assert.rejects(store.bindAndShow('43', replaced, artwork), /launcher rejected update/);
+  assert.deepEqual(store.get('43').selection, selection);
+  assert.deepEqual(store.cached('43', selection.token), summary);
+  assert.equal(store.cached('43', replaced.token), undefined);
+  provider.updateForm = send;
+  const name = replaced.token + '.frame.jpg';
+  fs.writeFileSync(store.imagePath('43', name), Buffer.from('cached preview'));
+  await store.bindAndShow('43', replaced, { ...artwork, imageName: name });
+  published.delete('43');
+  const restoreReads = reads;
+  await BoardWidgetSource.update(context, '43', false);
+  assert.equal(published.get('43').picture, name, 'A recreated launcher receives the saved full-frame image');
+  assert.equal(reads, restoreReads, 'Restoring an original card does not run its network source');
+
   store.remove('42'); assert.deepEqual(store.ids(), ['43']);
   console.log('PASS custom HTML definitions, launcher intents, native field mapping, per-widget binding, manual refresh, offline errors and rebind races');
 }

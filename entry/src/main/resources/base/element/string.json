@@ -3,7 +3,6 @@
     {"name":"board_form_name","value":"Board card"},
     {"name":"board_form_desc","value":"View and refresh your own board cards on the home screen."},
     {"name":"board_form_choose","value":"Choose a board card"},
-    {"name":"board_form_edit","value":"Change"},
     {"name":"board_form_refresh","value":"Refresh"},
     {"name":"board_form_refresh_app","value":"Open & refresh"},
     { "name": "device_sync_reason", "value": "Transfer Tinybot data between your trusted devices." },

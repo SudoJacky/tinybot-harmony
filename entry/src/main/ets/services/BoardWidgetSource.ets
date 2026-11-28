@@ -20,8 +20,10 @@ export function supportsInlineRefresh(panel: PanelRecord): boolean {
   return !!panel.definition.desktop && ['api', 'json-url'].includes(panel.definition.source?.type || '');
 }
 export function widgetContent(panel: PanelRecord, item: BoardItem, preview: boolean = false): WidgetContent {
+  // Older preview images were rendered into a short thumbnail viewport. Recapture them once.
+  const stamp = widgetStamp(panel, item) + (preview || !panel.definition.desktop ? '|full-frame-v1' : '');
   return { title: panel.definition.title, lines: !preview && panel.definition.desktop ? desktopLines(panel.definition.desktop, panel.data) : [],
-    imageName: '', inlineRefresh: !preview && supportsInlineRefresh(panel), stamp: widgetStamp(panel, item), updated: panel.refreshedAt,
+    imageName: '', inlineRefresh: !preview && supportsInlineRefresh(panel), stamp: stamp, updated: panel.refreshedAt,
     notice: panel.definition.source && !panel.refreshedAt ? t('尚未刷新') : '' };
 }
 class UnavailablePlacement extends Error {}
@@ -57,8 +59,11 @@ export class BoardWidgetSource {
   private static async load(context: common.Context, id: string, update: WidgetUpdate): Promise<void> {
     const filesDir = context.getApplicationContext().filesDir;
     const store = new BoardWidgetStore(filesDir), selection = store.get(id).selection;
-    if (!selection || selection.preview) { return; }
+    if (!selection) { return; }
     const cached = store.cached(id, selection.token);
+    // The launcher may rebuild its renderer during an upgrade even when no data refresh is due.
+    if (!update.manual && cached) { await store.restore(id, selection.token, cached); }
+    if (selection.preview) { return; }
     let current: WidgetContent = cached || { title: '', lines: [], imageName: '', inlineRefresh: false, stamp: '', updated: 0 };
     try {
       // A bound widget always refers to records already migrated by the UI. Never migrate or edit the app database here.
