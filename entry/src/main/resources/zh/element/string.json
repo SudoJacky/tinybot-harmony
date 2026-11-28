@@ -1,5 +1,11 @@
 {
   "string": [
+    {"name":"board_form_name","value":"看板卡片"},
+    {"name":"board_form_desc","value":"在桌面查看并刷新自己创建的看板卡片"},
+    {"name":"board_form_choose","value":"选择看板卡片"},
+    {"name":"board_form_edit","value":"换绑"},
+    {"name":"board_form_refresh","value":"刷新"},
+    {"name":"board_form_refresh_app","value":"打开并刷新"},
     { "name": "device_sync_reason", "value": "用于在您选择的可信设备之间传输 Tinybot 数据。" },
     { "name": "widget_name", "value": "Tiny 快捷卡片" },
     { "name": "widget_description", "value": "新建对话、打开语音输入，或继续上次对话。" },

@@ -11,13 +11,12 @@ import { t } from '../model/I18n';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { parseLifeBoard } from '../model/LifeBoard';
 import { parsePanelRecord } from '../model/LifePanel';
-import { ArkDataRecords, DATABASE_KEY_UNAVAILABLE, LOCAL_DATABASE } from './ArkDataRecords';
+import { ArkDataRecords, DATABASE_KEY_UNAVAILABLE, LOCAL_DATABASE, selectedDatabaseName } from './ArkDataRecords';
 import { conversationRecords } from './ArkDataConversationStore';
 import { legacyWorkspaceRecords, registerWorkspaceDatabase } from './ArkDataWorkspace';
 import { readLegacyUsage, USAGE_SCOPE, usageRecordId } from './UsageLedger';
 
 const databases = new Map<string, NativeData>();
-const RECOVERY_NAME = /^tinybot-recovery-[0-9a-f-]{36}\.db$/;
 const DATABASE_PREFS = 'tinybot-local-data';
 
 export interface LegacyRecoverySource { threads: number; savedAt: number; }
@@ -44,8 +43,7 @@ export class NativeData {
   }
 
   private selectedDatabase(): string {
-    const name = this.settings().getSync('database', '') as string;
-    return RECOVERY_NAME.test(name) ? name : LOCAL_DATABASE;
+    return selectedDatabaseName(this.context);
   }
 
   autoBackupReady(): boolean {

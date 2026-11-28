@@ -33,6 +33,7 @@ export struct WebUiView {
   onRuntimeError: (message: string) => void = () => {};
   @Prop preflight: boolean = false;
   @Prop snapshotMode: boolean = false;
+  onSnapshot?: (pixel: image.PixelMap) => void;
   @Prop retainedHeight: number = 0;
   @Prop @Watch('viewportChanged') viewportHeight: number = 0;
   browserRuntime?: PreviewBrowserRuntime;
@@ -354,6 +355,7 @@ export struct WebUiView {
         if (!this.mounted || !this.foreground || generation !== this.generation || this.error) { return; }
         const pixel = await image.createPixelMapFromSurface(this.controller.getSurfaceId());
         if (!this.mounted || !this.foreground || generation !== this.generation || this.error) { await pixel.release(); return; }
+        if (this.onSnapshot) { this.onSnapshot(pixel); return; }
         this.snapshot = pixel;
         this.onValidation(''); return;
       }

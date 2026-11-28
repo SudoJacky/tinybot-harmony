@@ -1,0 +1,96 @@
+// Run with Node. Keep network and Form Kit deterministic while exercising real card definitions and instance storage.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+const { randomUUID } = require('node:crypto');
+const studio = process.env.DEVECO_STUDIO_HOME || 'C:/Program Files/Huawei/DevEco Studio';
+const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const root = path.resolve(__dirname, '../entry/src/main/ets');
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tinybot-board-widget-'));
+const published = new Map(), modules = new Map();
+let nextResponse, reads = 0, board, record;
+const mocks = {
+  '@kit.ArkTS': { util: { generateRandomUUID: randomUUID } },
+  '@kit.CoreFileKit': { fileIo: { mkdirSync: (p, recurse) => fs.mkdirSync(p, { recursive: recurse }),
+    accessSync: fs.existsSync, listFileSync: fs.readdirSync, readTextSync: p => fs.readFileSync(p, 'utf8'),
+    OpenMode: { CREATE: fs.constants.O_CREAT, WRITE_ONLY: fs.constants.O_WRONLY, READ_ONLY: fs.constants.O_RDONLY },
+    openSync: (p, flags) => ({ fd: fs.openSync(p, flags) }), writeSync: fs.writeSync,
+    closeSync: f => fs.closeSync(f.fd), renameSync: fs.renameSync, unlinkSync: fs.unlinkSync,
+    rmdirSync: p => fs.rmSync(p, { recursive: true }) } },
+  '@kit.FormKit': { formBindingData: { createFormBindingData: data => data },
+    formProvider: { updateForm: async (id, data) => published.set(id, data) } },
+  'model/I18n': { t: text => text }, 'services/Cancellation': { Cancellation: class {} },
+  'services/ArkDataRecords': { selectedDatabaseName: () => 'test', ArkDataRecords: { open: async () => ({
+    read: async (_, p) => JSON.stringify(p.startsWith('life-boards/') ? board : record), close: async () => {} }) } },
+  'services/NativeWorkspaceFiles': { NativeWorkspaceFiles: class {} },
+  'services/HostedPrivacy': { hostedPrivacy: { widgetNetworkAllowed: () => true } },
+  'services/LifePanels': { NativePanelSourceReader: class { async read() { reads++; return nextResponse(); } } }
+};
+function load(id) {
+  if (mocks[id]) return mocks[id];
+  if (modules.has(id)) return modules.get(id);
+  const exports = {}; modules.set(id, exports);
+  const code = ts.transpileModule(fs.readFileSync(path.join(root, id + '.ets'), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText;
+  vm.runInThisContext('(function(exports,require){' + code + '\n})', { filename: id })(exports,
+    name => load(name.startsWith('.') ? path.posix.join(path.posix.dirname(id), name) : name));
+  return exports;
+}
+async function main() {
+  const { desktopLines } = load('model/HomePanel');
+  const { parsePanelSpec } = load('model/LifePanel');
+  const { LaunchActions } = load('services/LaunchActions');
+  const fixtures = require('./fixtures/board-widget-api.json');
+  const specs = fixtures.map(f => parsePanelSpec(JSON.stringify(f.definition)));
+  assert.deepEqual(desktopLines(specs[0].desktop, specs[0].data), ['气温  0 °C', '观测  —']);
+  assert.throws(() => desktopLines([{ label: 'invalid', path: '/data' }], specs[0].data), /scalar/);
+  const historical = { ...specs[0] }; delete historical.desktop;
+  assert.equal(parsePanelSpec(JSON.stringify(historical)).desktop, undefined);
+  LaunchActions.receive({ parameters: { 'ohos.extra.param.key.form_identity': '42',
+    params: JSON.stringify({ tinybotAction: 'board-widget', widgetAction: 'refresh' }) } });
+  assert.deepEqual(LaunchActions.takeWidget(), { id: '42', action: 'refresh' });
+  LaunchActions.receive({ parameters: { formId: '43' } });
+  assert.deepEqual(LaunchActions.takeWidget(), { id: '43', action: 'choose' });
+
+  const { BoardWidgetStore } = load('services/BoardWidgetStore');
+  const { BoardWidgetSource } = load('services/BoardWidgetSource');
+  const store = new BoardWidgetStore(directory);
+  const selection = { token: randomUUID(), boardWorkspace: 'owner', boardId: 'board',
+    workspaceId: 'author', panelId: 'weather', mountId: 'place' };
+  const item = { workspaceId: 'author', panelId: 'weather', mountId: 'place', x: 0, y: 0, w: 12, h: 4 };
+  board = { version: 2, id: 'board', title: 'Custom board', description: '', items: [item], archived: false, createdAt: 1, updatedAt: 1 };
+  record = { version: 1, id: 'weather', definition: specs[0], configRevision: 1, sourcePath: 'card.json',
+    sourceThreadId: 'author', data: specs[0].data, user: {}, archived: false, createdAt: 1, updatedAt: 1, refreshedAt: 0, attemptedAt: 0, error: '' };
+  const context = { getApplicationContext: () => ({ filesDir: directory }) };
+  store.create('42', true); store.create('43', false); store.bind('42', selection);
+  nextResponse = async () => ({ timestamp: '11:00', data: [{ value: 28.3 }] });
+  await BoardWidgetSource.update(context, '42', false); assert.equal(reads, 0, 'Manual-only source did not auto-poll');
+  await Promise.all([BoardWidgetSource.update(context, '42', true), BoardWidgetSource.update(context, '42', true)]);
+  assert.equal(reads, 1); assert.equal(published.get('42').line1, '气温  28.3 °C');
+  assert.equal(published.has('43'), false); assert.equal(store.get('43').selection, undefined);
+  nextResponse = async () => { throw new Error('offline'); };
+  await assert.rejects(BoardWidgetSource.update(context, '42', true), /offline/);
+  assert.equal(published.get('42').line1, '气温  28.3 °C'); assert.ok(published.get('42').status);
+  record.definition.refreshMinutes = 30;
+  await BoardWidgetSource.update(context, '42', false); assert.equal(reads, 2, 'Fresh results respect the configured interval');
+  record.paused = true; const cached = store.cached('42', selection.token);
+  await store.show('42', selection.token, { ...cached, updated: 0 });
+  await BoardWidgetSource.update(context, '42', false); assert.equal(reads, 2);
+  record.paused = false; nextResponse = async () => specs[0].data;
+  await BoardWidgetSource.update(context, '42', false); assert.equal(reads, 3, 'Due scheduled fields refresh without the app UI');
+  board.items = []; await assert.rejects(BoardWidgetSource.update(context, '42', true));
+  assert.equal(published.get('42').title, '', 'Removing the bound placement clears private cached fields');
+  assert.equal(store.cached('42', selection.token).lines.length, 0); board.items = [item];
+  let release, started;
+  const reading = new Promise(done => { started = done; });
+  nextResponse = () => new Promise(done => { release = done; started(); });
+  const old = BoardWidgetSource.update(context, '42', true); await reading;
+  store.bind('42', { ...selection, token: 'another', panelId: 'github' });
+  const before = published.get('42'); release(specs[0].data); await old;
+  assert.equal(published.get('42'), before, 'A late result cannot overwrite a rebound widget');
+  store.remove('42'); assert.deepEqual(store.ids(), ['43']);
+  console.log('PASS custom HTML definitions, launcher intents, native field mapping, per-widget binding, manual refresh, offline errors and rebind races');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(directory, { recursive: true, force: true }));

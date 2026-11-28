@@ -1,4 +1,5 @@
 // v1 keeps native cards; v2 uses the same sandboxed Web UI renderer as previews.
+import { DesktopField, desktopLines } from './HomePanel';
 import { WebUiSpec, parseWebUi, WebUiSnapshot } from './WebUi';
 import { PanelSchema, PanelInput, PanelInputs, PanelCheck, validatePanelSchema, checkPanelValue, resolvePanelInputs, validatePanelChecks } from './PanelContract';
 import { PanelSource, validatePanelSource } from './PanelSource';
@@ -13,6 +14,7 @@ export interface PanelNode {
 }
 export interface PanelSpec {
   version: number; title: string; size: string; nodes: PanelNode[]; data: Object;
+  desktop?: DesktopField[];
   source?: PanelSource; refreshMinutes?: number; view?: WebUiSpec;
   dataSchema?: PanelSchema; inputs?: Record<string, PanelInput>; checks?: PanelCheck[];
 }
@@ -97,6 +99,7 @@ export function panelPoints(value: Object | null): number[] {
 export function validatePanelData(spec: PanelSpec, data: Object, user: Record<string, boolean>): void {
   if (data === null || typeof data !== 'object') { throw new Error('Panel data must be an object or array'); }
   if (JSON.stringify(data).length > 256 * 1024) { throw new Error('Panel data exceeds 256 KiB'); }
+  if (spec.desktop !== undefined) { desktopLines(spec.desktop, data); }
   if (spec.dataSchema) { checkPanelValue(spec.dataSchema, data); }
   for (const node of spec.nodes) {
     if (node.text) { panelText(panelValue(node.text, data, user)); }
@@ -112,7 +115,7 @@ export function validatePanelData(spec: PanelSpec, data: Object, user: Record<st
 export function parsePanelSpec(content: string): PanelSpec {
   if (content.length > 384 * 1024) { throw new Error('Life Panel definition exceeds 384 KiB'); }
   const spec = JSON.parse(content) as PanelSpec;
-  fields(spec, ['version', 'title', 'size', 'nodes', 'data', 'source', 'refreshMinutes', 'view', 'dataSchema', 'inputs', 'checks'], 'Life Panel');
+  fields(spec, ['version', 'title', 'size', 'nodes', 'data', 'source', 'refreshMinutes', 'view', 'dataSchema', 'inputs', 'checks', 'desktop'], 'Life Panel');
   if (![1, 2].includes(spec.version) || typeof spec.title !== 'string' || !spec.title.trim() || spec.title.length > 80 ||
     !['S', 'M', 'L'].includes(spec.size) || !Array.isArray(spec.nodes) || spec.nodes.length > 32) { throw new Error('Invalid Life Panel version, title, size or nodes'); }
   if (spec.version === 1 && (!spec.nodes.length || spec.view !== undefined) || spec.version === 2 && (!spec.view || spec.nodes.length)) {

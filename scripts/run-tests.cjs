@@ -5,6 +5,7 @@ const { availableParallelism } = require('node:os');
 const root = path.resolve(__dirname, '..');
 const suites = {
   source: [
+    'test-board-widget.cjs',
     'test-builtin-board.cjs',
     'test-builtin-widgets.cjs',
     'test-markdown-math.cjs',

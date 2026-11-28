@@ -1,0 +1,100 @@
+import { common } from '@kit.AbilityKit';
+import { boardPath, BoardItem, parseLifeBoard } from '../model/LifeBoard';
+import { PanelRecord, parsePanelRecord, panelPath, validatePanelData } from '../model/LifePanel';
+import { desktopLines } from '../model/HomePanel';
+import { resolvePanelInputs } from '../model/PanelContract';
+import { WorkspaceStore } from '../model/WorkspaceStore';
+import { ArkDataRecords, selectedDatabaseName } from './ArkDataRecords';
+import { BoardWidgetStore, WidgetContent, WidgetSelection } from './BoardWidgetStore';
+import { NativeWorkspaceFiles } from './NativeWorkspaceFiles';
+import { NativePanelSourceReader } from './LifePanels';
+import { Cancellation } from './Cancellation';
+import { hostedPrivacy } from './HostedPrivacy';
+import { t } from '../model/I18n';
+
+export function widgetStamp(panel: PanelRecord, item: BoardItem): string {
+  return JSON.stringify([panel.configRevision, panel.refreshedAt, panel.updatedAt, panel.inputs || {},
+    panel.user, panel.viewState?.revision || '', item.viewState?.revision || '']);
+}
+export function supportsInlineRefresh(panel: PanelRecord): boolean {
+  return !!panel.definition.desktop && ['api', 'json-url'].includes(panel.definition.source?.type || '');
+}
+export function widgetContent(panel: PanelRecord, item: BoardItem, preview: boolean = false): WidgetContent {
+  return { title: panel.definition.title, lines: !preview && panel.definition.desktop ? desktopLines(panel.definition.desktop, panel.data) : [],
+    imageName: '', inlineRefresh: !preview && supportsInlineRefresh(panel), stamp: widgetStamp(panel, item), updated: panel.refreshedAt,
+    notice: panel.definition.source && !panel.refreshedAt ? t('尚未刷新') : '' };
+}
+class UnavailablePlacement extends Error {}
+interface WidgetUpdate { manual: boolean; operation?: Promise<void>; }
+interface WidgetPlacement { panel: PanelRecord; item: BoardItem; }
+
+export function requirePlacement(items: BoardItem[], selection: WidgetSelection): BoardItem {
+  const item = items.find((i: BoardItem) => i.mountId === selection.mountId && i.workspaceId === selection.workspaceId && i.panelId === selection.panelId);
+  if (!item) { throw new UnavailablePlacement(t('原卡片已移出看板，请重新选择')); }
+  return item;
+}
+
+async function readPlacement(db: ArkDataRecords, selection: WidgetSelection): Promise<WidgetPlacement> {
+  const boardText = await db.read('workspace:' + selection.boardWorkspace, boardPath(selection.boardId));
+  const panelText = await db.read('workspace:' + selection.workspaceId, panelPath(selection.panelId));
+  if (!boardText || !panelText) { throw new UnavailablePlacement(t('原卡片已移出看板，请重新选择')); }
+  const board = parseLifeBoard(boardText, selection.boardId);
+  if (board.archived) { throw new UnavailablePlacement(t('看板已归档，请重新选择')); }
+  const panel = parsePanelRecord(panelText, selection.panelId);
+  if (panel.archived) { throw new UnavailablePlacement(t('卡片已归档，请重新选择')); }
+  return { panel: panel, item: requirePlacement(board.items, selection) };
+}
+
+export class BoardWidgetSource {
+  private static pending = new Map<string, WidgetUpdate>();
+  static update(context: common.Context, id: string, manual: boolean): Promise<void> {
+    const existing = BoardWidgetSource.pending.get(id);
+    if (existing) { existing.manual = existing.manual || manual; return existing.operation!; }
+    const update: WidgetUpdate = { manual: manual };
+    update.operation = BoardWidgetSource.load(context, id, update).finally(() => { BoardWidgetSource.pending.delete(id); });
+    BoardWidgetSource.pending.set(id, update); return update.operation;
+  }
+  private static async load(context: common.Context, id: string, update: WidgetUpdate): Promise<void> {
+    const filesDir = context.getApplicationContext().filesDir;
+    const store = new BoardWidgetStore(filesDir), selection = store.get(id).selection;
+    if (!selection || selection.preview) { return; }
+    const cached = store.cached(id, selection.token);
+    let current: WidgetContent = cached || { title: '', lines: [], imageName: '', inlineRefresh: false, stamp: '', updated: 0 };
+    try {
+      // A bound widget always refers to records already migrated by the UI. Never migrate or edit the app database here.
+      const db = await ArkDataRecords.open(context, selectedDatabaseName(context), true);
+      try {
+        const placement = await readPlacement(db, selection), panel = placement.panel, item = placement.item;
+        if (!supportsInlineRefresh(panel)) { return; }
+        if (!cached || cached.stamp !== widgetStamp(panel, item)) { current = widgetContent(panel, item); }
+        const minutes = panel.definition.refreshMinutes;
+        if (!update.manual && (!minutes || panel.paused || Date.now() < current.updated + minutes * 60000)) { return; }
+        if (!hostedPrivacy.widgetNetworkAllowed()) { throw new Error(t('请打开 Tinybot 确认隐私授权')); }
+        await store.show(id, selection.token, current, t('刷新中'));
+        const root = new WorkspaceStore(filesDir).pathFor(selection.workspaceId);
+        const source = new NativePanelSourceReader(new NativeWorkspaceFiles(root), root);
+        // Finish before the system releases the form extension after the event.
+        const signal = new Cancellation();
+        const timer = setTimeout(() => signal.cancel(), 6500);
+        let data: Object;
+        try { data = await source.read(panel.definition, signal, panel.id, panel.data, resolvePanelInputs(panel.definition.inputs, panel.inputs || {})); }
+        catch (error) { if (signal.cancelled) { throw new Error(t('桌面请求超时，请重试')); } throw error as Error; }
+        finally { clearTimeout(timer); }
+        validatePanelData(panel.definition, data, panel.user);
+        const updated = await readPlacement(db, selection);
+        if (widgetStamp(updated.panel, updated.item) !== current.stamp) {
+          throw new Error(t('卡片已更改，请重新刷新'));
+        }
+        current.lines = desktopLines(panel.definition.desktop!, data); current.updated = Date.now(); current.notice = '';
+        await store.show(id, selection.token, current);
+      } finally { await db.close(); }
+    } catch (error) {
+      if (error instanceof UnavailablePlacement) {
+        await store.show(id, selection.token, { title: '', lines: [], stamp: '', imageName: '', inlineRefresh: false, updated: 0, notice: error.message });
+      } else {
+        await store.show(id, selection.token, current, t('刷新失败：{0}', [(error as Error).message.slice(0, 120)]));
+      }
+      throw error as Error;
+    }
+  }
+}
