@@ -859,7 +859,7 @@ struct Index {
 
   private compactDetailHeight(): number {
     const hasContent = this.app.active.messages.length > 0 || this.app.sideChats().length > 0;
-    return Math.min(Math.max(160, this.windowHeight - 72), hasContent ? 424 : 208);
+    return Math.min(Math.max(160, this.windowHeight - 72), hasContent ? 424 : 258);
   }
 
   @Builder
@@ -1089,7 +1089,8 @@ struct Index {
     }
     if (!this.app.busy) { items.push(new DesktopCommandItem('files', t('工作区文件'))); }
     if (!this.browser.permissionSaving && !this.app.saveError) { items.push(new DesktopCommandItem('browser', t('应用内浏览器'))); }
-    items.push(new DesktopCommandItem('detail', this.detailPaneOpen ? t('关闭侧栏') : t('打开侧栏')),
+    items.push(new DesktopCommandItem('linux-console', t('Linux 终端')),
+      new DesktopCommandItem('detail', this.detailPaneOpen ? t('关闭侧栏') : t('打开侧栏')),
       new DesktopCommandItem('tools', t('记忆与工具')), new DesktopCommandItem('skills', t('技能')),
       new DesktopCommandItem('life-panels', t('生活看板')), new DesktopCommandItem('settings', t('设置')),
       new DesktopCommandItem('help', t('键盘快捷键')));
@@ -1160,6 +1161,7 @@ struct Index {
         break;
       case 'files': if (!this.app.busy) { this.addFilesTab(); } break;
       case 'browser': if (!this.browser.permissionSaving && !this.app.saveError) { this.addBrowserTab(); } break;
+      case 'linux-console': this.openLinuxConsole(); break;
       case 'detail': this.toggleDetailPane(); break;
       case 'side-chat': await this.createSideChat(); break;
       case 'tools': this.openTools('memory'); break;
@@ -1645,16 +1647,20 @@ struct Index {
           .onClick(() => { this.showToolScope = true; })
         MenuItem(() => this.moreMenuContent($r('sys.symbol.folder'), t('工作区文件')))
           .enabled(!this.app.busy).onClick(() => this.openFiles())
-        MenuItem(() => this.moreMenuContent($r('sys.symbol.worldclock'), t('浏览器与 Linux')))
-          .id('open-browser').enabled(this.app.ready)
-          .onClick(() => this.openUtilityMenu())
         if (this.largeScreen) {
+          MenuItem(() => this.moreMenuContent($r('sys.symbol.worldclock'), t('应用内浏览器')))
+            .id('open-browser').enabled(this.app.ready).onClick(() => this.openBrowser())
+          MenuItem(() => this.moreMenuContent($r('sys.symbol.code_square'), t('Linux 终端')))
+            .id('open-linux-console').enabled(this.app.ready).onClick(() => this.openLinuxConsole())
           MenuItem(() => this.moreMenuContent($r('sys.symbol.ellipsis_message'), t('会话详情')))
             .id('open-conversation-detail').enabled(this.app.ready).onClick(() => {
               this.activeDetailTab = '';
               this.showDetailContext = true;
               this.setDetailPane(true);
             })
+        } else {
+          MenuItem(() => this.moreMenuContent($r('sys.symbol.worldclock'), t('浏览器与 Linux')))
+            .id('open-browser').enabled(this.app.ready).onClick(() => this.openUtilityMenu())
         }
         MenuItem(() => this.moreMenuContent($r('app.media.message_branch'), t('分支关系'), true))
           .enabled(!this.app.busy).onClick(() => this.paths.pushPath({ name: 'branches' }))
@@ -1997,7 +2003,7 @@ struct Index {
         diameter: this.desktop ? 36 : 44, iconSize: 18, fill: $r('app.color.surface'),
         disabled: !this.app.ready, onTap: () => this.toggleHistory() })
       Row({ space: 6 }) {
-        if (this.app.ready && this.windowWidth >= 540) {
+        if (this.app.ready && this.workbench().chatWidth >= 540) {
           Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
             .fontColor($r('app.color.text_secondary')).maxLines(1).constraintSize({ maxWidth: 150 })
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -2012,20 +2018,22 @@ struct Index {
           animatedIcon: 'newChat', diameter: this.desktop ? 36 : 44, iconSize: 18, fill: $r('app.color.surface'),
           disabled: !this.app.canNavigate, onTap: () => { this.createChat(this.app.activeProject?.id); } })
       }
-      if (this.desktop && this.workbench().chatWidth >= 620) {
+      if (this.workbench().chatWidth >= 620) {
         Button({ type: ButtonType.Normal }) {
           Row({ space: Space.sm }) {
             SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
             Text(t('搜索对话或命令')).fontSize(13).fontColor($r('app.color.text_primary'))
-            Text('Ctrl+K').fontSize(11).fontColor($r('app.color.text_secondary')).padding({ left: 4, right: 4 })
-              .border({ width: 0.5, color: $r('app.color.divider') }).borderRadius(4)
+            if (this.desktop) {
+              Text('Ctrl+K').fontSize(11).fontColor($r('app.color.text_secondary')).padding({ left: 4, right: 4 })
+                .border({ width: 0.5, color: $r('app.color.divider') }).borderRadius(4)
+            }
           }.accessibilityLevel('no-hide-descendants')
-        }.id('pc-open-commands').height(34).padding({ left: 10, right: 8 }).borderRadius(Radius.sm)
-          .backgroundColor($r('app.color.surface_variant')).enabled(this.desktopCommandsAvailable())
+        }.id('pc-open-commands').height(this.desktop ? 34 : 44).padding({ left: 10, right: 8 }).borderRadius(Radius.sm)
+          .backgroundColor($r('app.color.surface_variant')).enabled(this.app.ready)
           .accessibilityText(t('搜索对话或命令') + ' · Ctrl+K').onClick(() => this.showDesktopCommands())
       } else {
         IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: t('搜索对话或命令') + ' · Ctrl+K', compId: 'pc-open-commands',
-          diameter: this.desktop ? 36 : 44, iconSize: 17, fill: $r('app.color.surface'), disabled: !this.desktopCommandsAvailable(),
+          diameter: this.desktop ? 36 : 44, iconSize: 17, fill: $r('app.color.surface'), disabled: !this.app.ready,
           onTap: () => this.showDesktopCommands() })
       }
       Button({ type: ButtonType.Normal }) {
@@ -2343,7 +2351,7 @@ struct Index {
             AnimatedPage({ visible: (this.largeScreen || this.workbench().docked) && this.detailOpen() &&
               ((this.detailPaneOpen && (this.showDetailContext || this.detailTabsAvailable().length === 0)) ||
                 (this.detailClosing && this.detailClosingLauncher)) }) {
-              DetailLauncher({ onFiles: () => this.openFiles(), onBrowser: () => this.openUtilityMenu(),
+              DetailLauncher({ onFiles: () => this.openFiles(), onBrowser: () => this.openBrowser(), onConsole: () => this.openLinuxConsole(),
                 workbench: this.largeScreen, project: this.app.activeProject?.name || t('普通聊天'),
                 sideChatAvailable: this.canCreateSideChat(), onSideChat: () => this.createSideChat(),
                 context: () => { this.detailContext() }, compact: !this.workbench().docked || this.compactDetailLauncher(),

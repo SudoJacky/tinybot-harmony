@@ -53,6 +53,7 @@ export struct LinuxConsolePanel {
   @State private sandboxEnabled: boolean = linuxRuntime.snapshot().settings.enabled;
   @State private running: boolean = false;
   @State private terminalInUse: boolean = false;
+  @State private inlineTools: boolean = false;
   @State private startLabel: string = '';
   private unsubscribe?: () => void;
   @State private error: string = '';
@@ -438,12 +439,19 @@ export struct LinuxConsolePanel {
       IconButton({ chevron: 'left', label: t('返回'), compId: 'linux-console-back',
         fill: $r('app.color.console_canvas'), onTap: this.onBack })
       Text(t('Linux 终端')).fontSize(Font.title).fontWeight(FontWeight.Bold).fontFamily(this.appearance.fontFamily)
-        .fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontColor($r('app.color.text_primary')).layoutWeight(this.inlineTools && linuxRuntime.available && this.sandboxEnabled ? 0 : 1)
+        .constraintSize({ maxWidth: this.inlineTools ? '38%' : '100%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (linuxRuntime.available && this.sandboxEnabled) {
+        if (this.inlineTools) {
+          this.connectionStatus()
+          this.clipboardControls()
+          Divider().vertical(true).height(20).color($r('app.color.divider')).margin({ left: 4, right: 4 })
+        }
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.textformat')).fontSize(18).fontColor([$r('app.color.text_secondary')])
         }.id('linux-console-appearance').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
-          .accessibilityText(t('终端外观')).bindMenu(this.styleMenu, { systemMaterial: this.appearance.menu, mask: false })
+          .accessibilityText(t('终端外观')).bindTips(t('终端外观'), { appearingTime: 550 })
+          .bindMenu(this.styleMenu, { systemMaterial: this.appearance.menu, mask: false })
         if (this.phase === 'starting' || this.phase === 'connected' || this.phase === 'stopping') {
           this.sessionButton(true)
         } else {
@@ -454,25 +462,38 @@ export struct LinuxConsolePanel {
   }
 
   @Builder
-  terminalBar() {
+  connectionStatus() {
     Row({ space: Space.xs }) {
-      Circle().width(8).height(8).fill(this.phase === 'connected' ? (this.terminalInUse ? '#E5BE72' : '#81D996') :
-        this.phase === 'failed' ? '#F0A090' : this.phase === 'starting' ? '#E5BE72' : '#A09F99').accessibilityLevel('no')
+      Circle().width(8).height(8).fill(this.statusColor()).accessibilityLevel('no')
       Text(this.status()).id('linux-console-status').fontFamily(this.appearance.fontFamily).margin({ left: 3 })
-        .fontSize(Font.small).fontColor(TOOLBAR_INK).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      Button({ type: ButtonType.Normal }) {
-        SymbolGlyph($r('sys.symbol.rectangle_on_rectangle')).fontSize(19).fontColor([TOOLBAR_INK])
-      }.id('linux-console-copy').width(44).height(44).padding(0).backgroundColor(TERMINAL_BACKGROUND)
-        .enabled(this.phase === 'connected' || this.phase === 'stopped').accessibilityText(t('复制选区或当前屏幕'))
-        .onClick(() => this.evaluate('window.tinybotTerminal.copy()'))
-      PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Normal })
-        .id('linux-console-paste').width(44).height(44).iconSize(19).iconColor(TOOLBAR_INK)
-        .backgroundColor(TERMINAL_BACKGROUND).borderRadius(8)
-        .enabled(this.phase === 'connected' && !this.terminalInUse).onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
-          if (result === PasteButtonOnClickResult.SUCCESS) { this.paste(); }
-          else { this.toast(t('无法访问剪贴板。')); }
-        })
-    }.width('100%').padding({ left: 12, right: 4 })
+        .fontSize(Font.small).fontColor(this.inlineTools ? $r('app.color.text_secondary') : TOOLBAR_INK)
+        .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    }.layoutWeight(1).margin({ left: this.inlineTools ? Space.md : 0 })
+  }
+
+  private statusColor(): ResourceColor {
+    if (this.phase === 'starting' || (this.phase === 'connected' && this.terminalInUse)) {
+      return this.inlineTools ? $r('app.color.warning') : '#E5BE72';
+    }
+    if (this.phase === 'failed') { return this.inlineTools ? $r('app.color.danger') : '#F0A090'; }
+    if (this.phase === 'connected') { return this.inlineTools ? $r('app.color.accent') : '#81D996'; }
+    return this.inlineTools ? $r('app.color.text_secondary') : '#A09F99';
+  }
+
+  @Builder
+  clipboardControls() {
+    IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), iconSize: 19,
+      tint: this.inlineTools ? $r('app.color.text_secondary') : TOOLBAR_INK, compId: 'linux-console-copy',
+      label: t('复制选区或当前屏幕'), disabled: this.phase !== 'connected' && this.phase !== 'stopped',
+      onTap: () => this.evaluate('window.tinybotTerminal.copy()') })
+    PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Normal })
+      .id('linux-console-paste').width(44).height(44).iconSize(19)
+      .iconColor(this.inlineTools ? $r('app.color.text_secondary') : TOOLBAR_INK)
+      .backgroundColor(this.inlineTools ? $r('app.color.console_canvas') : TERMINAL_BACKGROUND).borderRadius(8)
+      .enabled(this.phase === 'connected' && !this.terminalInUse).onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+        if (result === PasteButtonOnClickResult.SUCCESS) { this.paste(); }
+        else { this.toast(t('无法访问剪贴板。')); }
+      })
   }
 
   build() {
@@ -481,8 +502,13 @@ export struct LinuxConsolePanel {
       if (this.error) { Banner({ text: this.error, compId: 'linux-console-error' }) }
       if (linuxRuntime.available && this.sandboxEnabled) {
         Column() {
-          this.terminalBar()
-          Divider().strokeWidth(0.5).color('#464848').width('94%')
+          if (!this.inlineTools) {
+            Row({ space: Space.xs }) {
+              this.connectionStatus()
+              this.clipboardControls()
+            }.width('100%').padding({ left: 12, right: 4 })
+            Divider().strokeWidth(0.5).color('#464848').width('94%')
+          }
           Web({ src: TERMINAL_PAGE, controller: this.controller })
             .id('linux-console-web').width('100%').layoutWeight(1)
             .backgroundColor(TERMINAL_BACKGROUND).javaScriptAccess(true).domStorageAccess(false)
@@ -526,5 +552,6 @@ export struct LinuxConsolePanel {
       }
     }.width('100%').height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.sm })
       .backgroundColor($r('app.color.console_canvas'))
+      .onAreaChange((_oldArea, area) => { this.inlineTools = Number(area.width) >= 600; })
   }
 }
