@@ -40,6 +40,7 @@ const ability = new exportsObject.default();
 const backgrounds = [];
 const nativeWindow = { isInFreeWindowMode: () => false, on: noOp, off: noOp,
   setWindowBackgroundColor: color => backgrounds.push(color), setWindowSystemBarProperties: properties => {
+  assert.equal(properties.navigationBarColor, '#00000000');
   colors.push(properties.statusBarContentColor);
   return Promise.resolve();
 } };

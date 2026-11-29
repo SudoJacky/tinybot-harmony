@@ -55,6 +55,11 @@ const emit=(name,value)=>callbacks.get(name).forEach(callback=>callback(value));
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}
   }).outputText,{exports:adaptive});
   const {AdaptiveUi}=adaptive;
+  for (const inset of [0, 12, 24, 36]) {
+    const expected = Math.max(28, inset + 8);
+    assert.equal(inset + AdaptiveUi.bottomControlPadding(inset, 8), expected);
+    assert.equal(AdaptiveUi.bottomControlPadding(inset, 8, true), expected);
+  }
   assert.equal(AdaptiveUi.compactComposer(440),true);assert.equal(AdaptiveUi.compactComposer(520),false);
   console.log('PASS keyboard geometry diagnostics and visibility are independent');
   sheet.dispose();assert.equal(callbacks.get('keyboardHeightChange').size,1);emit('keyboardHeightChange',1000);assert.equal(chat.keyboardHeight,1000);assert.equal(sheet.keyboardHeight,0);

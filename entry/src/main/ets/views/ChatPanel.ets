@@ -60,7 +60,7 @@ import { MessageBubble } from './MessageBubble';
 import { ImageViewer } from './ImageViewer';
 import { InputQueuePanel } from './InputQueuePanel';
 import { ContextDetails } from './ContextDetails';
-import { Btn, Font, Motion, Radius, Space, fileSize, systemInsets } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, fileSize } from '../common/Theme';
 import { Banner, IconBadge, IconButton } from '../common/Widgets';
 import { WindowViewport } from '../viewmodel/WindowViewport';
 import { MessageListSource } from '../viewmodel/MessageListSource';
@@ -296,7 +296,6 @@ export struct ChatPanel {
   @State private followOutput: boolean = true;
   @State private atBottom: boolean = true;
   @State private showContext: boolean = false;
-  @State private insetBottom: number = 0;
   @State private showQueue: boolean = false;
   @State private showSummary: boolean = false;
   @State private showMemoryDraft: boolean = false;
@@ -356,7 +355,6 @@ export struct ChatPanel {
     }
     this.syncMessages();
     this.messageSearchChanged();
-    systemInsets(this.getUIContext()).then((insets: number[]) => { this.insetBottom = insets[1]; });
     this.viewport.onKeyboard = (shown: boolean): void => {
       this.keyboardVisibilityChanged(shown);
       this.afterRender(() => {
@@ -1192,7 +1190,7 @@ export struct ChatPanel {
             }
           }.padding(Space.lg).borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
         }
-      }.width('100%').padding({ left: Space.page, right: Space.page, bottom: Space.xl + this.insetBottom })
+      }.width('100%').padding({ left: Space.page, right: Space.page, bottom: AdaptiveUi.bottomControlPadding(this.viewport.bottom, Space.xl, true) })
     }.width('100%').height('100%').scrollBar(BarState.Off)
   }
 
@@ -2348,10 +2346,8 @@ export struct ChatPanel {
       Text(t('AI生成内容可能有误，请仔细鉴别。')).fontFamily(this.appearance.fontFamily).id('ai-disclaimer')
         .fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Center).width('100%')
-        .padding({ left: Space.sm + (this.workbench ? 24 : 10), right: Space.sm + (this.workbench ? 24 : 10),
-          bottom: this.workbench ? Space.sm : 2 })
-        // Let the notice use the top of the gesture inset while keeping the system handle clear.
-        .margin({ bottom: this.workbench ? 0 : -Math.min(Space.lg, Math.max(0, this.viewport.bottom - Space.md)) })
+        .padding({ left: Space.sm + (this.workbench ? 24 : 10), right: Space.sm + (this.workbench ? 24 : 10) })
+        .margin({ bottom: this.desktop ? Space.sm : AdaptiveUi.bottomControlPadding(this.viewport.bottom, Space.sm) })
         .visibility(this.keyboardVisibleInLayout() ? Visibility.None : Visibility.Visible)
     }.height('100%').width('100%').padding({ top: this.centeredWelcome() ? this.topInset : 0 })
       .bindSheet($$this.showMemoryDraft, this.memoryDraftSheet(), { radius: Radius.sheet, title: { title: t("提炼并确认记忆") }, detents: [SheetSize.LARGE], dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
