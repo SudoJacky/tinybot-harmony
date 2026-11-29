@@ -16,7 +16,7 @@ export async function executeToolBatch(step: AgentStep, round: number, tools: Ag
     definitions.find((definition) => definition.function.name === tool.call.function.name)?.executionMode === 'sequential');
   const saves = new CheckpointQueue(observer.checkpoint);
   const checkpoint = (): Promise<void> => saves.save();
-  const publish = (type: 'tool_start' | 'tool_end', tool: ToolExecution): void => {
+  const publish = (type: 'tool_start' | 'tool_progress' | 'tool_end', tool: ToolExecution): void => {
     const mark = Diagnostics.begin();
     try { observer.event({ type: type, step: round, toolCallId: tool.call.id }); }
     finally { if (Diagnostics.recording) { Diagnostics.end('tool.publish', mark); } }
@@ -65,6 +65,7 @@ export async function executeToolBatch(step: AgentStep, round: number, tools: Ag
       }
       let output = await tools.execute(tool.call, cancellation, {
         execution: tool,
+        reportProgress: () => publish('tool_progress', tool),
         executeChild: async (child, nestedTools, signal) => {
           const nestedStep: AgentStep = { content: '', tools: [child], usage: step.usage };
           try {

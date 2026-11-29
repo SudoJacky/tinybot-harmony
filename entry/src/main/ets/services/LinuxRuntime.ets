@@ -354,7 +354,7 @@ class LinuxRuntime {
   }
 
   runTool(context: common.Context, job: LinuxJob, files: FileJobWorkspace, parent: Cancellation,
-    scope?: LinuxWorkspaceScope): Promise<LinuxReceipt> {
+    scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void): Promise<LinuxReceipt> {
     return this.withRuntime<LinuxReceipt>(parent, async (signal) => {
       if (job.inputPath !== undefined && (!this.settings.allowInput || !files)) {
         throw new ToolFailure('PERMISSION_DENIED', t('Linux 沙盒未获准从工作区导入文件。'), 'check_permissions');
@@ -362,7 +362,7 @@ class LinuxRuntime {
       if (job.outputPath !== undefined && (!this.settings.allowOutput || !files)) {
         throw new ToolFailure('PERMISSION_DENIED', t('Linux 沙盒未获准向工作区导出文件。'), 'check_permissions');
       }
-      return this.execute(context, job, signal, files, scope);
+      return this.execute(context, job, signal, files, scope, output);
     });
   }
 
@@ -408,7 +408,7 @@ class LinuxRuntime {
   }
 
   private async execute(context: common.Context, job: LinuxJob, signal: Cancellation, files?: FileJobWorkspace,
-    scope?: LinuxWorkspaceScope): Promise<LinuxReceipt> {
+    scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void): Promise<LinuxReceipt> {
     const request: GuestRequest = { language: job.language, source: job.source, collect: job.outputPath !== undefined };
     if (job.inputPath !== undefined && files) {
       const bytes = await files.readJobInput(job.inputPath, FILE_LIMIT, signal);
@@ -435,7 +435,7 @@ class LinuxRuntime {
       await writeLinuxRequest(fd, JSON.stringify(request));
       signal.check();
       this.terminalInUse = shared;
-      try { this.publish(); await this.serial.runJob(signal, this.settings.timeoutSeconds, shared); }
+      try { this.publish(); await this.serial.runJob(signal, this.settings.timeoutSeconds, shared, output); }
       finally { this.terminalInUse = false; this.publish(); }
       signal.check();
       const json = await readLinuxResponse(fd);

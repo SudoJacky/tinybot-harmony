@@ -72,11 +72,21 @@ async function main() {
   await assert.rejects(stream.input('x'.repeat(140000)), /input queue is full/);
   await stream.input('still connected');
   assert.equal(tty.sent.at(-1).subarray(3).toString(), 'still connected');
-  const job = stream.runJob(new Cancellation(), 30, true);
+  const transcript = [];
+  const record = bytes => transcript.push(Buffer.from(bytes).toString());
+  const job = stream.runJob(new Cancellation(), 30, true, record);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([...tty.sent.at(-1)], [5, 1, 0, 0]);
-  tty.emit([3, 1, 0, 0]);
+  tty.emit([1, 1, 0, 65, 6, 2, 0, 66]);
+  tty.emit([67, 3, 1, 0, 0, 1, 1, 0, 68]);
   await job;
+  assert.deepEqual(transcript, ['BC']);
+  assert.deepEqual(output.slice(-3).map(bytes => bytes.toString()), ['A', 'BC', 'D']);
+  const privateJob = stream.runJob(new Cancellation(), 30, false, record);
+  tty.emit([6, 1, 0, 69, 3, 1, 0, 0]);
+  await privateJob;
+  assert.deepEqual(transcript, ['BC', 'E']);
+  assert.equal(output.at(-1).toString(), 'D');
   const busy = stream.runJob(new Cancellation(), 30, true);
   await new Promise(resolve => setImmediate(resolve));
   tty.emit([3, 1, 0, 2]);
@@ -151,6 +161,7 @@ function testScreenCopy() {
     addEventListener(name, callback) { if (name === 'message') connect = callback; },
     tinybotConsoleHost: host, getSelection: () => native };
   const document = { getElementById: id => id === 'terminal' ? surface : { addEventListener() {} } };
+  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-text.js'), 'utf8'), { window });
   vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/console.js'), 'utf8'),
     { window, document, requestAnimationFrame: () => 1 });
   const ctrlC = { type: 'keydown', key: 'c', ctrlKey: true, preventDefault() {} };

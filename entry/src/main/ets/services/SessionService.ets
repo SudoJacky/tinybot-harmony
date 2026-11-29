@@ -1113,7 +1113,7 @@ export class SessionService {
         refused = answer.steps[answer.steps.length - 1]?.content === CONTENT_GUARD_REFUSAL;
         if (refused || event.run.status !== 'complete') { thread.queuePaused = true; }
       }
-      if (event.type === 'tool_start' || event.type === 'tool_end') {
+      if (event.type === 'tool_start' || event.type === 'tool_progress' || event.type === 'tool_end') {
         const step = answer.steps[event.step || 0];
         const parent = event.parentToolCallId ? toolReceipts(step.tools).find((tool) => tool.call.id === event.parentToolCallId) : undefined;
         const tool = (parent ? parent.children || [] : step.tools).find((item) => item.call.id === event.toolCallId);

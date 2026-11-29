@@ -1,3 +1,4 @@
+import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
 import { ToolCall, ToolDefinition, ToolProperty } from '../model/Agent';
 import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
@@ -72,6 +73,31 @@ export class LinuxTools implements AgentTools {
     const job: LinuxJob = { language: args.language, source: args.source, session: args.session,
       inputPath: args.inputPath === undefined ? undefined : workspaceRelativePath(args.inputPath, false),
       outputPath: args.outputPath === undefined ? undefined : workspaceRelativePath(args.outputPath, false) };
-    return JSON.stringify(await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope));
+    if (!context) { return JSON.stringify(await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope)); }
+    // Tool execution starts after approval, including for commands that never print.
+    context.execution.linuxTranscript = '';
+    context.reportProgress?.();
+    const decoder = util.TextDecoder.create('utf-8');
+    let pending = '';
+    let timer = -1;
+    const flush = (): void => {
+      timer = -1;
+      if (pending.length) {
+        context.execution.linuxTranscript = (context.execution.linuxTranscript || '') + pending;
+        pending = '';
+        context.reportProgress?.();
+      }
+    };
+    try {
+      const receipt = await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope, (frame: Uint8Array) => {
+        pending += decoder.decodeToString(frame, { stream: true });
+        if (timer === -1) { timer = setTimeout(flush, 120); }
+      });
+      return JSON.stringify(receipt);
+    } finally {
+      clearTimeout(timer);
+      pending += decoder.decodeToString(new Uint8Array(0));
+      flush();
+    }
   }
 }

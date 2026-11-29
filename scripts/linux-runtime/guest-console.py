@@ -14,6 +14,7 @@ SIZE = struct.Struct("<HH")
 WINDOW = struct.Struct("HHHH")
 RUN_SHELL = 5
 RUN_JOB = 3
+JOB_OUTPUT = 6
 CANCEL_JOB = 4
 INPUT = 1
 RESIZE = 2
@@ -105,7 +106,7 @@ def kill_process(pid):
     os.kill(pid, _signal.SIGKILL)
 
 
-def start_job():
+def start_job(output_fd):
     # Fork PID 1 of a private namespace. Killing this PID also kills detached
     # descendants. The console supervisor can wait for the entire job to end.
     original = os.open("/proc/self/ns/pid", os.O_RDONLY)
@@ -123,9 +124,11 @@ def start_job():
                 # This single-threaded supervisor already has an initialized
                 # interpreter. Give the worker the same clean descriptor table
                 # it would inherit across exec, then load only its own job code.
-                os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                os.dup2(output_fd, 3)
+                os.closerange(4, os.sysconf("SC_OPEN_MAX"))
                 from linux_job import main as run_job
-                run_job()
+                with os.fdopen(3, "wb", buffering=0) as stream:
+                    run_job(stream)
                 os._exit(0)
             except BaseException:
                 sys.excepthook(*sys.exc_info())
@@ -190,7 +193,7 @@ def main():
     window = WINDOW.pack(24, 80, 0, 0)
     shell_pid, master = start_shell(serial, window)
     frames, to_shell, to_host = bytearray(), bytearray(), bytearray()
-    job = job_done = shared = None
+    job = job_done = job_output = shared = None
     background = set()
     ready = editing = False
     last_input = 0.0
@@ -226,15 +229,18 @@ def main():
         return (not to_shell and not editing and os.tcgetpgrp(master) == shell_pid
                 and not termios.tcgetattr(master)[3] & termios.ICANON)
 
-    def output(data):
+    def output(data, kind=INPUT):
         for offset in range(0, len(data), CHUNK):
             part = data[offset:offset + CHUNK]
-            to_host.extend(HEADER.pack(INPUT, len(part)) + part)
+            to_host.extend(HEADER.pack(kind, len(part)) + part)
+
+    def task_output(data):
+        output(data, JOB_OUTPUT)
 
     def finish_shared(shell_exit=None):
         nonlocal shared
         try:
-            result = shared.result(output, shell_exit)
+            result = shared.result(task_output, shell_exit)
             if not result:
                 return
             flush_disk("/dev/vdb")
@@ -252,7 +258,7 @@ def main():
         to_host.extend(HEADER.pack(RUN_JOB, 1) + bytes([0]))
 
     def control(kind):
-        nonlocal job, job_done, shared
+        nonlocal job, job_done, job_output, shared
         if kind == CANCEL_JOB:
             if job is not None:
                 kill_process(job)
@@ -264,7 +270,15 @@ def main():
         flush_disk("/dev/vdb")
         if kind == RUN_JOB:
             try:
-                job, job_done = start_job()
+                reader, writer = os.pipe()
+                try:
+                    job, job_done = start_job(writer)
+                    job_output = reader
+                except BaseException:
+                    os.close(reader)
+                    raise
+                finally:
+                    os.close(writer)
             except OSError as error:
                 task_error(error)
         elif not idle_prompt() or time.monotonic() - last_input < 0.12:
@@ -291,7 +305,10 @@ def main():
         if shared is not None:
             reads.extend(shared.pipes)
             reads.append(shared.status_fd)
-        if job_done is not None:
+        if job_output is not None:
+            reads.append(job_output)
+        elif job_done is not None:
+            # EOF on the private output pipe precedes the completion frame.
             reads.append(job_done)
         reads.extend(background)
         writes = ([serial] if ready and to_host else []) + ([master] if to_shell else [])
@@ -308,6 +325,14 @@ def main():
                     raise
                 to_shell.clear()
         for fd in readable:
+            if fd == job_output:
+                data = os.read(fd, CHUNK)
+                if data:
+                    task_output(data)
+                else:
+                    os.close(fd)
+                    job_output = None
+                continue
             if fd == job_done:
                 _, status = os.waitpid(job, 0)
                 os.close(job_done)
@@ -324,7 +349,7 @@ def main():
             if fd not in (serial, master):
                 # Reading the PTY may already have completed and closed this task.
                 if shared is not None and fd in shared.pipes:
-                    shared.drain(fd, output)
+                    shared.drain(fd, task_output)
                 elif shared is not None and fd == shared.status_fd:
                     finish_shared()
                 continue

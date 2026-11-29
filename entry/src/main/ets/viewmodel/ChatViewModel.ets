@@ -150,7 +150,11 @@ export class ChatViewModel {
         if (selection.config) { this.config = selection.config; }
         this.selectedConfig = this.requireSession().currentConfig;
       }
-      if (event.kind === 'teams' && event.threadId === this.active.id) { this.teams = event.teams || []; }
+      if (event.kind === 'teams') {
+        const teams = event.teams || [];
+        this.threads.find((thread) => thread.id === event.threadId)?.syncLinuxTeams(teams);
+        if (event.threadId === this.active.id) { this.teams = teams; }
+      }
       if (event.kind === 'thread' && event.thread) {
         this.threads.find((thread) => thread.id === event.threadId)?.updateMetadata(event.thread);
         if (event.threadId === this.active.id) { this.draft = event.thread.draft || ''; }
@@ -175,11 +179,13 @@ export class ChatViewModel {
       if (event.kind === 'message' && event.message) {
         const thread = this.threads.find((thread) => thread.id === event.threadId);
         thread?.messages.find((message) => message.id === event.message?.id)?.update(event.message);
+        thread?.syncLinuxTurn(event.message.id, event.message.steps || [], event.message.status === 'generating');
         thread?.refreshPreviews();
       }
       if (event.kind === 'tool' && event.tool) {
         const thread = this.threads.find((item) => item.id === event.threadId);
         thread?.messages.find((item) => item.id === event.messageId)?.updateTool(event.step || 0, event.tool, event.parentToolCallId);
+        if (event.messageId) { thread?.updateLinux(event.messageId, event.tool); }
         if (event.tool.status === 'complete' && (event.tool.call.function.name === 'publish_preview' ||
           (event.tool.children || []).some((child) => child.call.function.name === 'publish_preview'))) { thread?.refreshPreviews(); }
       }
