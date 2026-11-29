@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5ed;color:#20382e;font:16px system-ui}
+main{padding:14px;max-width:34rem;margin:auto}form,label{display:grid;gap:5px}form{gap:10px}
+input,select,button{min-width:0;width:100%;padding:8px;font:inherit;border:1px solid #8a9c90;border-radius:8px}
+button{background:#26523e;color:white}button:disabled{opacity:.55}h2,p{margin:0 0 8px}
+output{display:block;font-size:clamp(23px,8vw,40px);font-weight:650;overflow-wrap:anywhere}
+[hidden]{display:none}
+</style></head><body><main>
+<form id="plan"><label>目的地<input id="place" required maxlength="48" placeholder="输入地点"></label>
+<label>出发时间<input id="time" type="time" required value="09:00"></label>
+<label>出行方式<select id="mode"><option>步行</option><option>公交</option><option>骑行</option></select></label>
+<button id="generate" type="button" disabled>生成出发便签</button></form>
+<section id="result" hidden><p id="details"></p><output id="destination"></output><button id="edit" type="button">修改行程</button></section>
+<div role="status" id="error"></div></main>
+<script>
+const el = id => document.getElementById(id);
+let saved;
+function show(value) {
+  el('plan').hidden = !!value;
+  el('result').hidden = !value;
+  if (value) {
+    el('place').value = el('destination').textContent = value.place;
+    el('time').value = value.time;
+    el('mode').value = value.mode;
+    el('details').textContent = value.time + ' · ' + value.mode;
+  }
+}
+el('edit').onclick = () => show(null);
+el('generate').onclick = async () => {
+  const value = {place: el('place').value.trim(), time: el('time').value, mode: el('mode').value};
+  if (!value.place || !value.time) { el('error').textContent = '请填写地点和时间'; return; }
+  el('generate').disabled = true;
+  try {
+    saved = await tinybot.storage.save(value, saved.revision);
+    el('error').textContent = '';
+    show(saved.value);
+    if (tinybot.panel.desktopEditor) tinybot.panel.finish();
+  } catch (e) { el('error').textContent = e.message; }
+  finally { el('generate').disabled = false; }
+};
+tinybot.storage.load().then(snapshot => { saved = snapshot; show(saved.value); el('generate').disabled = false; })
+  .catch(e => { el('error').textContent = e.message; });
+</script></body></html>

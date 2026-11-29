@@ -34,6 +34,8 @@ row.onclick = async () => {
 
 Only one body read may run per card view. Preview, hidden/background, snapshot and validation hosts cannot read mail. Hiding/closing the card cancels the request; account changes and card-definition changes reject stale results. Show permission/size/missing-message failures in the card. Hidden interaction checks should cover list/expand/error handling without requiring a live body; verify successful acquisition on the actual foreground card.
 
+On a bound 2×2, 2×4 or 4×4 home widget, Tinybot can open the original HTML in the launcher's editor. Standard text, time and select controls belong in this form. Keep inputs usable with the keyboard open and let the form scroll. For a generated result, await any requested data and storage writes, then render a compact result that also fits the short 2×4 viewport. Use a regular button (type="button") with a JavaScript click handler. The sandbox blocks native form submissions. After a successful user action, call `if (tinybot.panel.desktopEditor) tinybot.panel.finish();` to publish the displayed result. Leave intermediate edits and validation errors on screen. Older cards can use the editor's “显示到桌面” button. Save durable results with the same shared or placement storage used in the app, so they survive refresh. A DOM-only result can be captured for the current desktop frame. Cards that run a model-backed agent source or a provider balance query open in Tinybot for generation.
+
 There are three distinct kinds of state:
 
 | State | Owner and API |

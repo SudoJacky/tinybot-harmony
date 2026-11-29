@@ -1,3 +1,10 @@
+import { util } from '@kit.ArkTS';
+import { WidgetLaunch } from '../services/LaunchActions';
+import { ChoiceTarget } from '../model/WidgetChoice';
+import { image } from '@kit.ImageKit';
+import { BoardWidgetPicker, WidgetBoardChoice, WidgetCardChoice } from './BoardWidgetPicker';
+import { widgetContent } from '../services/BoardWidgetSource';
+import { BoardWidgetStore, WidgetInstance, WidgetSelection } from '../services/BoardWidgetStore';
 import { PanelInputs } from '../model/PanelContract';
 import { MailReadRequest } from '../model/Mail';
 import { PanelRect, panelMasonry, panelSourceLabel, panelRunLabel, panelErrorText } from '../model/PanelPresentation';
@@ -28,6 +35,7 @@ import { ProviderBalanceSource } from '../services/ProviderBalanceSource';
 import { BuiltinWidgetGallery } from './BuiltinWidgetGallery';
 import { BuiltinBoard } from '../services/BuiltinBoard';
 
+interface WidgetRequest { widget?: WidgetLaunch; }
 interface PanelEditTarget { workspaceId: string; panelId: string; configRevision: number; runtimeError?: string; sourceError: string; }
 interface BoardGridContext { columns: number; columnWidth: number; rowHeight: number; gap: number; minW: number; maxW: number; minH: number; maxH: number; defaultW: number; defaultH: number; }
 @Component
@@ -104,7 +112,9 @@ export struct LifePanelsPanel {
   private scanning: boolean = false;
   private unsubscribe?: () => void;
   private lastTarget: string = '';
+  @State private widgetInstance?: WidgetInstance = undefined;
   private builtinsPrepared: boolean = false;
+  private catalogLoaded: boolean = false;
   private boardStore(): LifeBoards { return new LifeBoards((this.getUIContext().getHostContext() as common.UIAbilityContext).getApplicationContext().filesDir); }
   private boardKey(entry: BoardEntry): string { return entry.workspaceId + '/' + entry.board.id; }
   private boardFor(key: string): BoardEntry { return this.boards.find((entry: BoardEntry) => this.boardKey(entry) === key)!; }
@@ -136,15 +146,21 @@ export struct LifePanelsPanel {
     if (this.mounted) {
       const tabsChanged = this.boards.filter((entry: BoardEntry) => !entry.board.archived).map((entry: BoardEntry) => this.boardKey(entry)).join(',') !==
         boards.filter((entry: BoardEntry) => !entry.board.archived).map((entry: BoardEntry) => this.boardKey(entry)).join(',');
-      this.entries = entries; this.boards = boards;
+      this.entries = entries; this.boards = boards; this.catalogLoaded = true;
       if (this.boardSelection && !boards.some((entry: BoardEntry) => this.boardKey(entry) === this.boardSelection && !entry.board.archived)) { this.boardSelection = ''; this.selected = ''; }
       this.now = Date.now(); this.targetChanged();
       if (tabsChanged) { this.revealBoard(); }
     }
   }
   private targetChanged(): void {
-    if (!this.mounted || !this.requestedTarget || this.lastTarget === this.requestedTarget || !this.entries.length && !this.boards.length) { return; }
+    if (!this.mounted || !this.requestedTarget || this.lastTarget === this.requestedTarget || !this.catalogLoaded) { return; }
     try {
+      const widget = (JSON.parse(this.requestedTarget) as WidgetRequest).widget;
+      if (widget) {
+        this.lastTarget = this.requestedTarget;
+        this.openWidget(widget).catch((error: Error) => this.report(error));
+        return;
+      }
       const target = parsePanelTarget(this.requestedTarget);
       if (target.panelId) {
         const entry = this.entries.find((entry: PanelEntry) => this.entryKey(entry) === target.workspaceId + '/' + target.panelId);
@@ -155,6 +171,69 @@ export struct LifePanelsPanel {
       }
       this.lastTarget = this.requestedTarget;
     } catch (error) { this.lastTarget = this.requestedTarget; this.report(error as Error); }
+  }
+  private widgets(): BoardWidgetStore {
+    return new BoardWidgetStore(this.getUIContext().getHostContext()!.getApplicationContext().filesDir);
+  }
+  private async openWidget(request: WidgetLaunch): Promise<void> {
+    const target = this.requestedTarget;
+    const instance = await this.widgets().published(request.id);
+    if (!this.mounted || this.requestedTarget !== target) { return; }
+    this.widgetInstance = instance;
+    const binding = this.widgetInstance.selection;
+    if (request.action === 'choose' || !binding) { this.openSheet('widget'); return; }
+    const board = this.boards.find((entry: BoardEntry) => entry.workspaceId === binding.boardWorkspace && entry.board.id === binding.boardId);
+    const entry = this.entries.find((value: PanelEntry) => value.workspaceId === binding.workspaceId && value.panel.id === binding.panelId);
+    if (!board || board.board.archived || !entry || entry.panel.archived ||
+      !board.board.items.some((item: BoardItem) => item.mountId === binding.mountId)) { this.openSheet('widget'); return; }
+    this.boardSelection = this.boardKey(board); this.removed = false; this.selected = this.entryKey(entry);
+    if (request.action === 'refresh') {
+      this.refreshWidget(request.id, binding, entry).catch((error: Error) => this.report(error));
+    } else if ((this.widgets().cached(request.id, binding.token)?.updated || 0) > entry.panel.refreshedAt &&
+      entry.panel.definition.source) {
+      this.refresh(entry);
+    }
+  }
+  private async refreshWidget(id: string, binding: WidgetSelection, entry: PanelEntry): Promise<void> {
+    if (entry.panel.definition.source) {
+      await this.panels().repository(entry.workspaceId).refresh(entry.panel.id, this.cancellation, 'manual');
+    }
+    const store = this.widgets();
+    if (store.current(id, binding.token)) {
+      binding.token = util.generateRandomUUID(); store.bind(id, binding); PanelChanges.emit();
+    }
+  }
+  private async bindWidget(id: string, board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: ChoiceTarget[]): Promise<void> {
+    const store = this.widgets(), item = card.item;
+    const selection: WidgetSelection = { token: util.generateRandomUUID(), boardWorkspace: board.workspaceId,
+      boardId: board.board.id, mountId: item.mountId!, workspaceId: item.workspaceId, panelId: item.panelId, preview: original };
+    const content = widgetContent(card.entry.panel, item, original);
+    if (pixel) { content.imageName = await store.writeImage(id, selection.token, pixel); }
+    if (choices?.length) { content.targets = choices; }
+    await store.bindAndShow(id, selection, content);
+    if (!this.mounted || this.widgetInstance?.id !== id) { return; }
+    this.sheetOpen = false; this.boardSelection = this.boardKey(board); this.selected = referenceKey(item); this.removed = false;
+    this.getUIContext().getPromptAction().showToast({ message: t('已绑定桌面卡片') });
+  }
+  private widgetBoards(): WidgetBoardChoice[] {
+    return this.boards.filter((b: BoardEntry) => !b.board.archived).map((board: BoardEntry): WidgetBoardChoice => {
+      const cards: WidgetCardChoice[] = [];
+      for (const item of board.board.items) {
+        const entry = this.entryFor(referenceKey(item));
+        if (entry && !entry.panel.archived) { cards.push({ item: item, entry: entry }); }
+      }
+      return { board: board, cards: cards };
+    }).filter((b: WidgetBoardChoice) => b.cards.length > 0);
+  }
+  @Builder private widgetPicker() {
+    if (this.widgetInstance) {
+      ForEach([this.widgetInstance], (instance: WidgetInstance) => {
+        BoardWidgetPicker({ instance: instance, boards: this.widgetBoards(), initialBoard: this.boardSelection,
+          filesDir: this.getUIContext().getHostContext()!.getApplicationContext().filesDir,
+          onConfirm: (board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: ChoiceTarget[]) =>
+            this.bindWidget(instance.id, board, card, original, pixel, choices) })
+      }, (instance: WidgetInstance) => instance.id)
+    }
   }
   private report(error: Error): void {
     if (this.mounted) { this.error = error.message; }
@@ -386,6 +465,7 @@ export struct LifePanelsPanel {
   private entryFor(key: string): PanelEntry { return this.entries.find((entry: PanelEntry) => this.entryKey(entry) === key)!; }
   private openSheet(kind: string): void { this.error = ''; this.sheetKind = kind; this.sheetOpen = true; }
   private sheetTitle(): string {
+    if (this.sheetKind === 'widget') { return t('设置桌面卡片'); }
     if (this.sheetKind === 'connection') { return t('API 连接'); }
     if (this.sheetKind === 'board') { return t('看板管理'); }
     if (this.sheetKind === 'pin') { return t('固定到看板'); }
@@ -396,7 +476,16 @@ export struct LifePanelsPanel {
     const board = this.currentBoard(), item = board?.board.items.find((item: BoardItem) => referenceKey(item) === key);
     return board && item?.mountId ? this.boardStore().binding(board.workspaceId, board.board.id, item.mountId) : undefined;
   }
+  private desktopStateKey(key: string): string {
+    const shared = this.entryFor(key).panel.viewState?.revision || '';
+    const placed = this.currentBoard()?.board.items.find((item: BoardItem) => referenceKey(item) === key)?.viewState?.revision || '';
+    return key + ':' + (shared.endsWith('.jpg') ? shared : '') + ':' + (placed.endsWith('.jpg') ? placed : '');
+  }
   @Builder private card(key: string, detail: boolean = false) {
+    // A retained HTML document reads storage once at startup. Reload after another process commits a desktop choice.
+    ForEach([this.desktopStateKey(key)], (_: string) => { this.cardSurface(key, detail) }, (stamp: string) => stamp)
+  }
+  @Builder private cardSurface(key: string, detail: boolean) {
     LifePanelCard({ panel: this.entryFor(key).panel, cardSize: this.currentBoard() ? 'L' : 'M', onBoard: !!this.currentBoard(), busy: this.pending.includes(key) || this.entryFor(key).panel.runs?.[0]?.status === 'running' && this.panels().repository(this.entryFor(key).workspaceId).isRefreshing(this.entryFor(key).panel.id), detail: detail, timestamp: this.timestamp(this.entryFor(key)),
       editing: false, pageScroller: detail ? undefined : this.contentScroller,
       frameHeight: !detail ? this.heightOnBoard(this.entryFor(key)) : 0, viewHeight: detail ? this.detailHeight : this.heightOnBoard(this.entryFor(key)),
@@ -620,7 +709,8 @@ export struct LifePanelsPanel {
       .border({ width: 1, color: $r('app.color.divider') })
   }
   @Builder private sheet() {
-    if (this.sheetKind === 'connection') { this.connection() }
+    if (this.sheetKind === 'widget') { this.widgetPicker() }
+    else if (this.sheetKind === 'connection') { this.connection() }
     else if (this.sheetKind === 'board') { this.boardEditor() }
     else if (this.sheetKind === 'pin') { this.pinPicker() }
     else if (this.sheetKind === 'task') { this.task() }

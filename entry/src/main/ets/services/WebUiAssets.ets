@@ -7,7 +7,7 @@ let charts: WebChartAssets | undefined;
 
 export interface WebChartAssets { script: string; font: string; }
 
-export async function webChartAssets(context: common.UIAbilityContext): Promise<WebChartAssets> {
+export async function webChartAssets(context: common.Context): Promise<WebChartAssets> {
   if (charts) { return charts; }
   const resources = context.resourceManager;
   const decoder = new util.TextDecoder('utf-8', { fatal: true });
@@ -17,7 +17,7 @@ export async function webChartAssets(context: common.UIAbilityContext): Promise<
   charts = { script: chart + '\n;\n' + echarts, font: new util.Base64Helper().encodeToStringSync(font) };
   return charts;
 }
-export async function webUiAssets(context: common.UIAbilityContext, withThree: boolean): Promise<string[]> {
+export async function webUiAssets(context: common.Context, withThree: boolean): Promise<string[]> {
   const decoder = new util.TextDecoder('utf-8', { fatal: true });
   if (!runtime) { runtime = decoder.decodeToString(await context.resourceManager.getRawFileContent('interactive-web/host.js')); }
   if (withThree && !three) { three = decoder.decodeToString(await context.resourceManager.getRawFileContent('interactive-web/three.bundle.js')); }

@@ -82,6 +82,18 @@
         ]
       },
       {
+        "name": "BoardFormAbility",
+        "srcEntry": "./ets/entryformability/BoardFormAbility.ets",
+        "type": "form",
+        "exported": true,
+        "metadata": [{ "name": "ohos.extension.form", "resource": "$profile:board_form" }]
+      },
+      {
+        "name": "BoardEditAbility",
+        "srcEntry": "./ets/entryformability/BoardEditAbility.ets",
+        "type": "formEdit"
+      },
+      {
         "name": "EntryBackupAbility",
         "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",
         "type": "backup",

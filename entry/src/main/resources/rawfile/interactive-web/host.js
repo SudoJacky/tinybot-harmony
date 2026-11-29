@@ -3,7 +3,7 @@
   'use strict';
   const config = JSON.parse(document.getElementById('vendor').textContent);
   const library = config.library;
-  let port, frame, initialized = false;
+  let port, frame, paintStrip, initialized = false;
   const chartChunks = [];
   const send = data => port.postMessage(JSON.stringify(data));
   const script = text => '<script>' + text.replace(/<\/script/gi, '<\\/script') + '</script>';
@@ -63,8 +63,18 @@
       } else if (data.type === 'panelMailResult' && mailPending?.id === data.id) {
         const request = mailPending; mailPending = undefined;
         if (data.error) request.reject(new Error(data.error)); else request.resolve(copy(data.mail));
+      } else if (data.type === 'editorFrame' && initial.desktopEditor && active) {
+        // Capture the hit regions from the same responsive document and viewport as the published image.
+        const report = () => {
+          if (Math.abs(innerWidth - data.aspect * innerHeight) <= 2) {
+            send({type:'editorFrame', id:data.id, message:JSON.stringify(discover(new Map()))});
+          }
+        };
+        requestAnimationFrame(() => requestAnimationFrame(report));
       } else if (data.type === 'snapshot' && initial.snapshotMode) {
-        requestAnimationFrame(() => requestAnimationFrame(() => { if (!failed) send({ type: 'snapshotReady' }); }));
+        widgetFrame().then(message => requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (!failed) send({ type: 'snapshotReady', message });
+        }))).catch(failure);
       } else if (data.type === 'storageResult' && storagePending.has(data.id)) {
         const request = storagePending.get(data.id); storagePending.delete(data.id);
         if (data.error) request.reject(new Error(data.error));
@@ -75,7 +85,75 @@
         else { state = data.values; saved.resolve(copy(state)); }
       }
     });
+    // A detached rehearsal can only change its own in-memory copy. Normal snapshot and native write guards stay enabled.
+    let rehearsing = false, edit, unsupported = false;
+    const loaded = new Map();
+    async function settleWidgetArtwork() {
+      if (!initial.desktopSurface) return;
+      // ArkWeb may start compositor animations late on a windowless surface. Settle short entrance effects
+      // that would normally finish within the preview's one-second wait, leaving ongoing artwork alone.
+      let finished = false;
+      for (const motion of document.getAnimations()) {
+        const timing = motion.effect?.getComputedTiming();
+        if ((motion instanceof CSSAnimation || motion instanceof CSSTransition) && motion.playState === 'running' &&
+            motion.playbackRate > 0 && timing?.iterations === 1 && timing.endTime / motion.playbackRate <= 1000) {
+          motion.finish(); finished = true;
+        }
+      }
+      if (finished) await new Promise(requestAnimationFrame);
+    }
+    function discover(usable) {
+      usable.clear();
+      if (document.querySelector('input:not([type="hidden"]),textarea,select,[contenteditable="true"]')) return [];
+      const buttons = [...document.querySelectorAll('button,[role="button"]')];
+      const targets = buttons.flatMap((el, index) => {
+        const rect = el.getBoundingClientRect(), label = (el.getAttribute('aria-label') || el.textContent || '').trim();
+        if (!label || el.disabled || el.matches('[aria-disabled="true"], [inert] *') || !rect.width || !rect.height ||
+            rect.left < 0 || rect.top < 0 || rect.right > innerWidth + .01 || rect.bottom > innerHeight + .01 ||
+            !el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return [];
+        const id = /^[a-zA-Z][\w-]{0,63}$/.test(el.id) && !usable.has(el.id) ? el.id : '@' + index;
+        usable.set(id, el);
+        return [{ id, label: label.slice(0,96), x: rect.left / innerWidth, y: rect.top / innerHeight,
+          w: rect.width / innerWidth, h: rect.height / innerHeight }];
+      });
+      return targets.length <= 3 ? targets : [];
+    }
+    async function widgetFrame() {
+      if (!initial.widgetProbe) return undefined;
+      const pause = ms => new Promise(done => setTimeout(done, ms));
+      // The native storage load can finish after the document reports ready.
+      for (let i = 0; i < 40 && storagePending.size; i++) await pause(50);
+      if (storagePending.size) throw new Error('Timed out loading desktop choice state');
+      const usable = new Map();
+      await settleWidgetArtwork();
+      const targets = discover(usable);
+      if (initial.widgetProbe === '?') return JSON.stringify(targets);
+      const target = targets.find(t => t.id === initial.widgetProbe);
+      if (!target) return 'null';
+      rehearsing = true;
+      try {
+        usable.get(target.id).click();
+        for (let i=0; i<12 && !edit && !unsupported; i++) await pause(50);
+        await pause(250);
+        await settleWidgetArtwork();
+        return JSON.stringify(!unsupported && edit ? { ...edit, target, targets: discover(usable) } : null);
+      } finally { rehearsing = false; }
+    }
     function storageRequest(type, value, revision, scope) {
+      if (initial.widgetProbe && type === 'storageLoad') {
+        const result = loaded.get(scope || 'shared');
+        if (result) return Promise.resolve(copy(result));
+      }
+      if (initial.widgetProbe && type === 'storageSave') {
+        const owner = scope || 'shared', before = loaded.get(owner);
+        if (!rehearsing || edit || !before || before.revision !== revision || value === undefined ||
+            (value !== null && typeof value !== 'object') || JSON.stringify(value).length > 12000) {
+          unsupported = true; return Promise.reject(new Error('Unsupported widget edit'));
+        }
+        edit = { scope: owner, revision, value: copy(value) };
+        const next = { value, revision: 'detached-choice' };
+        loaded.set(owner, next); return Promise.resolve(copy(next));
+      }
       if (type === 'storageSave' && ((initial.preflight && !checking) || initial.snapshotMode || !active)) {
         return Promise.reject(new Error('Save persistent data only during an active user interaction.'));
       }
@@ -83,7 +161,10 @@
         return Promise.reject(new Error('Use the revision returned by tinybot.storage.load() or save().'));
       }
       const request = JSON.parse(JSON.stringify({ type, id: ++seq, value, revision, scope }));
-      return new Promise((resolve, reject) => { storagePending.set(request.id, { resolve, reject }); send(request); });
+      return new Promise((resolve, reject) => { storagePending.set(request.id, { resolve: result => {
+        if (initial.widgetProbe && type === 'storageLoad') loaded.set(scope || 'shared', copy(result));
+        resolve(result);
+      }, reject }); send(request); });
     }
     Object.defineProperty(window, 'tinybot', { value: Object.freeze({
       get state() { return copy(state); }, get active() { return active; },
@@ -94,6 +175,10 @@
         save(value, revision) { return storageRequest('storageSave', value, revision); }
       }),
       panel: Object.freeze({
+        get desktopEditor() { return initial.desktopEditor === true; },
+        finish() {
+          if (initial.desktopEditor && active && navigator.userActivation.hasBeenActive) send({type:'desktopResult'});
+        },
         get context() { return copy(panel); },
         viewState: Object.freeze({
           get available() { return initial.placement === true; },
@@ -102,6 +187,7 @@
         }),
         onUpdate(listener) { panelListeners.add(listener); return () => panelListeners.delete(listener); },
         readMail(request) {
+          if (rehearsing) unsupported = true;
           if (!active || initial.preflight || initial.snapshotMode || !panel?.canReadMail) return Promise.reject(new Error('Mail reading is unavailable in this view.'));
           if (!request || typeof request !== 'object' || Array.isArray(request) ||
             Object.keys(request).some(key => !['uidValidity', 'uid'].includes(key)) ||
@@ -115,12 +201,14 @@
           });
         },
         refresh(inputs) {
+          if (rehearsing) unsupported = true;
           if (!active || initial.preflight || initial.snapshotMode || !panel?.canRefresh) return Promise.reject(new Error('Card refresh is unavailable in this view.'));
           if (refreshPending) return Promise.reject(new Error('A refresh is already in progress.'));
           return new Promise((resolve, reject) => { refreshPending = { id: ++seq, resolve, reject }; send({ type: 'panelRefresh', id: seq, inputs }); });
         }
       }),
       save(values) {
+        if (initial.snapshotMode) { unsupported = true; return Promise.reject(new Error('Interactive web state is unavailable in a desktop preview.')); }
         if (initial.preflight) return Promise.reject(new Error('Save state only on user interaction, not during initialization/preflight.'));
         if (!active) return Promise.reject(new Error('This interface is currently read-only.'));
         if (pending) return Promise.reject(new Error('A save is already in progress.'));
@@ -144,6 +232,9 @@
       if (initial.preflight && animate && !failed) {
         try { animate(0, 0); } catch (error) { failure(error); }
       }
+      // After validation a real tap can use an installed click handler as soon as the script has initialized.
+      const tapReady = initial.desktopSurface && initial.widgetProbe !== '?' &&
+        typeof document.getElementById(initial.widgetProbe)?.onclick === 'function';
       // Catch initial unhandled rejections, timers and WebGL errors before publication.
       setTimeout(async () => {
         if (failed) return;
@@ -194,7 +285,7 @@
           }
           if (!failed) send({ type: 'ready' });
         } catch (error) { checking = false; failure(error); }
-      }, initial.preflight ? 250 : 0);
+      }, initial.preflight && !tapReady ? 250 : 0);
     };
     window.__tinybotError = failure;
   }
@@ -207,10 +298,16 @@
     chartChunks.length = 0;
     if (spec.library === 'charts' && (!chartScript || !/^[A-Za-z0-9+/=]+$/.test(data.chartFont))) throw new Error('Chart preview assets are missing');
     frame = document.createElement('iframe');
+    if (data.paintStrip) {
+      frame.style.height = 'calc(100% - ' + data.paintStrip + 'px)';
+      paintStrip = document.createElement('div');
+      paintStrip.style.height = data.paintStrip + 'px';
+    }
     frame.setAttribute('sandbox', 'allow-scripts');
+    if (data.snapshotMode) frame.style.backgroundColor = data.panel?.tokens?.surface || '#ffffff';
     frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
     frame.title = 'Interactive content';
-    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
+    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, widgetProbe: data.widgetProbe, desktopEditor: data.desktopEditor === true, desktopSurface: !!paintStrip, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
     const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" +
       (chartScript ? '; font-src data:' : '');
     frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -225,6 +322,7 @@
       (spec.library === 'three' ? script(library) : '') + (chartScript ? script(chartScript) : '') + '</head><body>' + spec.html +
       script('Promise.resolve((async()=>{\n' + spec.js + '\n})()).then(__tinybotReady).catch(__tinybotError);\n//# sourceURL=tinybot-generated.js') + '</body></html>';
     document.body.append(frame);
+    if (paintStrip) document.body.append(paintStrip);
   }
   addEventListener('message', event => {
     if (!port && event.data === 'tinybot-web-port' && event.ports.length === 1 && !frame) {
@@ -247,13 +345,19 @@
       }
       else if (data.type === 'annotationTarget') send({ type: 'annotationTarget', target: data.target });
       else if (data.type === 'storageLoad') send({ type: 'storageLoad', id: data.id, scope: data.scope });
+      else if (data.type === 'editorFrame' && typeof data.message === 'string' && data.message.length <= 2048)
+        send({type:'editorFrame', id:data.id, message:data.message});
+      else if (data.type === 'desktopResult') send({ type: 'desktopResult' });
       else if (data.type === 'panelRefresh') send({ type: 'panelRefresh', id: data.id, inputs: data.inputs });
       else if (data.type === 'panelMailRead') send({ type: 'panelMailRead', id: data.id, mail: data.mail });
       else if (data.type === 'storageSave') send({ type: 'storageSave', id: data.id, value: data.value, revision: data.revision, scope: data.scope });
       else if (data.type === 'save') send({ type: 'save', id: data.id, values: data.values });
       else if (data.type === 'resize') send({ type: 'resize', height: data.height });
       else if (data.type === 'ready') send({ type: 'ready' });
-      else if (data.type === 'snapshotReady') send({ type: 'snapshotReady' });
+      else if (data.type === 'snapshotReady') {
+        if (paintStrip) paintStrip.style.backgroundColor = '#00ff00';
+        send({ type: 'snapshotReady', message: typeof data.message === 'string' && data.message.length <= 16384 ? data.message : undefined });
+      }
       else if (data.type === 'error') send({ type: 'error', message: String(data.message) });
     }
   });

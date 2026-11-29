@@ -23,6 +23,15 @@ export struct BuiltinWidgetGallery {
       if (widget.id === 'ascii') {
         Text('    .:-=+***+=-:.\n .:+*  .:@@:.  *+:.\n :=#  :@  @:  #=:\n  .:+*=-::-=*+:.').fontFamily('monospace').fontSize(12).lineHeight(17)
           .fontColor(widget.color).textAlign(TextAlign.Center).margin({ top: 10 })
+      } else if (widget.id === 'tarot') {
+        Row({ space: 5 }) {
+          ForEach(['I', 'II', 'III'], (name: string) => {
+            Column({ space: 3 }) {
+              Text('✴').fontSize(14).fontColor('#DCC797')
+              Text(name).fontSize(9).fontColor('#DCC797')
+            }.width(24).height(48).justifyContent(FlexAlign.Center).borderRadius(4).backgroundColor('#253547')
+          })
+        }.margin({ top: 6 })
       } else if (widget.id === 'balance') {
         Text('—').fontSize(30).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
           .height(50).margin({ top: 5 })

@@ -11,6 +11,7 @@ import { ThreadViewModel } from '../viewmodel/SessionViewModels';
 import { deliveredFiles, PresentedFile } from '../model/Deliverables';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
 import { WebUiPreflightHost } from '../views/WebUiPreflightHost';
+import { BoardWidgetHost } from '../views/BoardWidgetHost';
 import { PreviewCaptureHost } from '../views/PreviewCaptureHost';
 import { OfficeReviewHost } from '../views/OfficeReviewHost';
 import { BrowserPanel } from '../views/BrowserPanel';
@@ -619,6 +620,11 @@ struct Index {
     if (!this.privacy.allowed || this.startupBackupDialog || this.startupBackupRestoring) { return; }
     const action = LaunchActions.take();
     if (!action) { return; }
+    if (action === 'board-widget') {
+      const widget = LaunchActions.takeWidget();
+      if (widget) { this.openLifePanels(false, JSON.stringify({ widget: widget, request: Date.now() })); }
+      return;
+    }
     // Continue-chat keeps the current conversation unless the intent specifies a thread.
     if (action === 'continue-chat') {
       const threadId = LaunchActions.takeThreadId();
@@ -2126,6 +2132,7 @@ struct Index {
     Navigation(this.paths) {
       Stack() {
         // Render the capture card at chat width behind the opaque page.
+        if (this.app.ready && this.privacy.allowed) { BoardWidgetHost() }
         PreviewCaptureHost()
         OfficeReviewHost()
         Column().width('100%').height('100%').backgroundColor(this.desktop || this.windowWidth >= 840 ? $r('app.color.surface') : $r('app.color.page_background'))

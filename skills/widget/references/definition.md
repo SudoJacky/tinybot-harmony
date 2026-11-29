@@ -24,6 +24,8 @@ Supply `htmlPath` to `validate_life_panel` / `publish_life_panel`, or embed `vie
 
 The supported input types are `string`, `number` and `boolean`; defaults and optional options must match. For API/json-url sources, `source.query:{ticker:"symbol"}` maps fixed query parameter names to declared input names. Inputs cannot select arbitrary URLs, credentials or other cards.
 
+For a network-backed card, also declare `desktop` when its data has useful glanceable values. Each of up to three fields uses a short label and a JSON Pointer into the transformed data, for example `"desktop":[{"label":"Temperature","path":"/current/temperature_2m","suffix":" °C"}]`. Select only values intended to appear on the home screen. This allows manual desktop refresh of API data without opening the HTML page. Without desktop fields the home widget shows a foreground-rendered preview of the card.
+
 HTML authoring requires `dataSchema` and `checks`; `checks:[]` is valid for display-only cards. Schemas support `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`, `null`), `properties`, `required`, `additionalProperties`, `items`, `enum`, `minimum`, `maximum`; maximum nesting depth is 8. Example:
 
 ```json

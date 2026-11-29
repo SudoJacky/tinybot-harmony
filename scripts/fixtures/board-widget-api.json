@@ -1,0 +1,88 @@
+[
+  {
+    "id": "weather",
+    "definition": {
+      "version": 2,
+      "title": "新加坡实况气温",
+      "size": "M",
+      "nodes": [],
+      "data": {
+        "timestamp": "—",
+        "data": [
+          {
+            "value": 0
+          }
+        ]
+      },
+      "dataSchema": {
+        "type": "object"
+      },
+      "checks": [],
+      "source": {
+        "type": "json-url",
+        "url": "https://api-open.data.gov.sg/v2/real-time/api/air-temperature",
+        "pointer": "/data/readings/0"
+      },
+      "desktop": [
+        {
+          "label": "气温",
+          "path": "/data/0/value",
+          "suffix": " °C"
+        },
+        {
+          "label": "观测",
+          "path": "/timestamp"
+        }
+      ],
+      "view": {
+        "version": 1,
+        "html": "<style>body{margin:0;background:#103e42;color:#fff;padding:12px;font:16px sans-serif}strong{display:block;font-size:30px}</style><div>新加坡实况气温</div><strong id=\"value\"></strong><script>function render(ctx){document.querySelector('#value').textContent=ctx.data.data[0].value+' °C'}render(tinybot.panel.context);tinybot.panel.onUpdate(render);</script>",
+        "css": "",
+        "js": "",
+        "library": "none",
+        "height": 240,
+        "autoHeight": false
+      }
+    }
+  },
+  {
+    "id": "github",
+    "definition": {
+      "version": 2,
+      "title": "OpenHarmony 文档动态",
+      "size": "M",
+      "nodes": [],
+      "data": {
+        "full_name": "openharmony/docs",
+        "stargazers_count": 0
+      },
+      "dataSchema": {
+        "type": "object"
+      },
+      "checks": [],
+      "source": {
+        "type": "json-url",
+        "url": "https://api.github.com/repos/openharmony/docs"
+      },
+      "desktop": [
+        {
+          "label": "Stars",
+          "path": "/stargazers_count"
+        },
+        {
+          "label": "项目",
+          "path": "/full_name"
+        }
+      ],
+      "view": {
+        "version": 1,
+        "html": "<style>body{margin:0;background:#103e42;color:#fff;padding:12px;font:16px sans-serif}strong{display:block;font-size:30px}</style><div>OpenHarmony 文档动态</div><strong id=\"value\"></strong><script>function render(ctx){document.querySelector('#value').textContent=ctx.data.stargazers_count+' stars'}render(tinybot.panel.context);tinybot.panel.onUpdate(render);</script>",
+        "css": "",
+        "js": "",
+        "library": "none",
+        "height": 240,
+        "autoHeight": false
+      }
+    }
+  }
+]

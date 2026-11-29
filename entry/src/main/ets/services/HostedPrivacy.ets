@@ -311,6 +311,12 @@ export class HostedPrivacy {
     this.exit();
   }
 
+  widgetNetworkAllowed(): boolean {
+    if (this.simulatorDebug) { return true; }
+    const policy = this.policy();
+    return this.findConsent(privacyManager.getAppPrivacyResult(), policy)?.result === privacyManager.AppPrivacyResultType.FULL_MODE_AGREED;
+  }
+
   private policy(): privacyManager.AppPrivacyLink {
     const info = privacyManager.getAppPrivacyMgmtInfo();
     const link = info.privacyInfo.find((item) => item.type === privacyManager.AppPrivacyLinkType.PRIVACY_STATEMENT_LINK);
