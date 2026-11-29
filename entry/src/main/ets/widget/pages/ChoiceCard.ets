@@ -19,7 +19,9 @@ struct ChoiceCard {
   @LocalStorageProp('openToRefresh') openToRefresh: boolean = false;
   @State private turning: ChoiceTarget | undefined = undefined;
   @State private frontPicture: string = '';
+  @State private frontReady: boolean = false;
   @State private flipping: boolean = false;
+  @State private showPending: boolean = false;
   @State private frontAngle: number = 0;
   @State private backAngle: number = -90;
   @State private refreshAngle: number = 0;
@@ -30,10 +32,24 @@ struct ChoiceCard {
     this.tappedAt = Date.now();
     this.refreshing = false;
     this.frontPicture = this.picture;
+    this.frontReady = false;
     this.frontAngle = 0;
     this.backAngle = -90;
     this.flipping = false;
+    this.showPending = false;
     this.turning = target;
+    this.tiltBack(this.tappedAt, 33, 420);
+  }
+
+  private tiltBack(tap: number, angle: number, duration: number): void {
+    // The next face may arrive at any point, including during a cold start. Approach the edge continuously
+    // while leaving enough of the back visible to finish the turn once that face is decoded.
+    animateTo({ duration: duration, curve: Curve.Linear, onFinish: () => {
+      if (!this.turning || this.flipping || tap !== this.tappedAt) { return; }
+      const remaining = 80 - angle;
+      if (Date.now() - tap > 2000 || remaining < 3) { this.showPending = true; }
+      if (remaining >= 3) { this.tiltBack(tap, angle + remaining / 3, 760); }
+    } }, () => { this.frontAngle = angle; });
   }
 
   private finishTurn(): void {
@@ -51,7 +67,7 @@ struct ChoiceCard {
     if (!this.turning || this.flipping || picture !== this.picture || picture === this.frontPicture) { return; }
     this.flipping = true;
     // The back is already decoded. Forms do not support animation delay, so chain the two local halves.
-    animateTo({ duration: 240, curve: Curve.EaseIn, onFinish: () => {
+    animateTo({ duration: 160, curve: Curve.EaseIn, onFinish: () => {
       if (!this.flipping) { return; }
       animateTo({ duration: 280, curve: Curve.EaseOut, onFinish: () => this.finishTurn() },
         () => { this.backAngle = 0; });
@@ -83,7 +99,10 @@ struct ChoiceCard {
       Image('memory://' + picture).width((100 / target.w) + '%').height((100 / target.h) + '%').objectFit(ImageFit.Fill)
         .position({ x: (-100 * target.x / target.w) + '%', y: (-100 * target.y / target.h) + '%' })
         .onComplete((event) => {
-          if (incoming && event?.loadingStatus === 1) { this.playFlip(picture); }
+          if (event?.loadingStatus === 1) {
+            if (incoming) { this.playFlip(picture); }
+            else if (picture === this.frontPicture) { this.frontReady = true; }
+          }
         })
         .onError((event) => {
           if (incoming && picture === this.picture) {
@@ -99,9 +118,9 @@ struct ChoiceCard {
     Stack() {
       this.croppedFace(target, this.frontPicture, false)
       if (this.picture && this.picture !== this.frontPicture) { this.croppedFace(target, this.picture, true) }
-      if (!this.flipping) { BoardWidgetRefreshIcon({ artwork: true, busy: true }) }
+      if (this.showPending && !this.flipping) { BoardWidgetRefreshIcon({ artwork: true, busy: true }) }
     }.width((target.w * 100) + '%').height((target.h * 100) + '%').borderRadius(6).clip(true)
-      .backgroundColor(this.flipping ? '#18202B' : Color.Transparent)
+      .backgroundColor(this.frontReady || this.flipping ? '#18202B' : Color.Transparent)
       .position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' })
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
   }

@@ -11,9 +11,9 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
     check(definitions[id],'Missing packaged fixture: '+id);
   }
   async function mount(spec,options={}){
-    const viewport={width:options.width||page.viewportSize().width,height:spec.view.height};
+    const viewport={width:options.width||page.viewportSize().width,height:spec.view.height+(options.paintStrip||0)};
     await page.setViewportSize(viewport);
-    await page.goto('about:blank');await page.setContent(host);
+    await page.goto('data:text/html;charset=utf-8,'+encodeURIComponent(host));
     await page.waitForFunction(({width,height})=>window.__tinybotHostReady===true&&innerWidth===width&&innerHeight===height,viewport);
     const context={data:spec.data,inputs:Object.fromEntries(Object.entries(spec.inputs||{}).map(([key,input])=>[key,input.default])),title:spec.title,status:'ready',canRefresh:!!spec.source,locale:options.locale||'zh-CN',theme:'light',tokens:{text:'#202822','text-secondary':'#788078',surface:'#ffffff',accent:'#286b56',border:'#e4e7e2'}};
     await page.evaluate(({spec,context,options})=>{
@@ -37,7 +37,7 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
       };
       window.postMessage('tinybot-web-port','*',[channel.port2]);
       const view={...spec.view,css:spec.view.css+'\nhtml{--tinybot-card-height:'+(options.autoHeight&&!options.fixedViewport?'auto':'100vh')+'}'};
-      channel.port1.postMessage(JSON.stringify({type:'init',spec:view,values:{},active:true,widgetProbe:options.widgetProbe,snapshotMode:!!options.widgetProbe,preflight:!!options.probe,autoHeight:!!options.autoHeight,panel:context,
+      channel.port1.postMessage(JSON.stringify({type:'init',spec:view,values:{},active:true,paintStrip:options.paintStrip,widgetProbe:options.widgetProbe,snapshotMode:!!options.widgetProbe,preflight:!!(options.probe||options.widgetProbe),autoHeight:!!options.autoHeight,panel:context,
         panelProbe:options.probe?{width:options.width,height:spec.view.height,checks:spec.checks}:undefined}));
     },{spec,context,options});
     try { await page.waitForFunction(()=>messages.some(message=>message.type==='ready'||message.type==='error')); }
@@ -58,18 +58,26 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
     return frame;
   }
   async function captureChoice(spec, button, stored={value:null,revision:'initial'}) {
-    await mount(spec,{width:344,widgetProbe:button,stored});
+    const frame=await mount(spec,{width:344,widgetProbe:button,stored,paintStrip:2});
+    check(await frame.evaluate(()=>innerHeight)===spec.view.height,'Paint strip changed the card viewport');
+    check(!await page.evaluate(()=>document.querySelector('iframe').nextElementSibling.style.backgroundColor),'Paint strip signalled before the click');
     await page.evaluate(()=>nativePort.postMessage(JSON.stringify({type:'snapshot'})));
     await page.waitForFunction(()=>messages.some(m=>m.type==='snapshotReady'||m.type==='error'));
     return page.evaluate(revision=>{
       const result=messages.find(m=>m.type==='snapshotReady');
       if(!result) throw Error(JSON.stringify(messages));
+      if(document.querySelector('iframe').nextElementSibling.style.backgroundColor!=='rgb(0, 255, 0)') throw Error('Missing presented-frame marker');
       if(stored.revision!==revision||messages.some(m=>m.type==='storageSave')) throw Error('Rehearsal wrote live data');
       return JSON.parse(result.message);
     },stored.revision);
   }
   const tarotTargets=await captureChoice(definitions.tarot,'?');
   check(tarotTargets.map(t=>t.id).join(',')==='left,middle,right','Discover all original tarot controls in display order');
+  const slowFlip={...definitions.tarot,view:{...definitions.tarot.view,
+    css:definitions.tarot.view.css+' .card.face{animation-duration:900ms!important}'}};
+  await captureChoice(slowFlip,'middle');
+  const revealed=page.frames().find(frame=>frame.parentFrame()).locator('#middle');
+  check(await revealed.evaluate(el=>getComputedStyle(el).transform==='none'),'Snapshot kept the HTML flip edge-on');
   for(const [position,target] of tarotTargets.entries()){
     const edit=await captureChoice(definitions.tarot,target.id);
     check(edit.scope==='shared'&&edit.revision==='initial'&&edit.value.position===position,'Use the actual selected HTML button');

@@ -3,7 +3,7 @@
   'use strict';
   const config = JSON.parse(document.getElementById('vendor').textContent);
   const library = config.library;
-  let port, frame, initialized = false;
+  let port, frame, paintStrip, initialized = false;
   const chartChunks = [];
   const send = data => port.postMessage(JSON.stringify(data));
   const script = text => '<script>' + text.replace(/<\/script/gi, '<\\/script') + '</script>';
@@ -80,6 +80,20 @@
     // A detached rehearsal can only change its own in-memory copy. Normal snapshot and native write guards stay enabled.
     let rehearsing = false, edit, unsupported = false;
     const loaded = new Map();
+    async function settleWidgetArtwork() {
+      if (!initial.desktopSurface) return;
+      // ArkWeb may start compositor animations late on a windowless surface. Settle short entrance effects
+      // that would normally finish within the preview's one-second wait, leaving ongoing artwork alone.
+      let finished = false;
+      for (const motion of document.getAnimations()) {
+        const timing = motion.effect?.getComputedTiming();
+        if ((motion instanceof CSSAnimation || motion instanceof CSSTransition) && motion.playState === 'running' &&
+            motion.playbackRate > 0 && timing?.iterations === 1 && timing.endTime / motion.playbackRate <= 1000) {
+          motion.finish(); finished = true;
+        }
+      }
+      if (finished) await new Promise(requestAnimationFrame);
+    }
     async function widgetFrame() {
       if (!initial.widgetProbe) return undefined;
       const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -102,6 +116,7 @@
         });
         return targets.length <= 3 ? targets : [];
       };
+      await settleWidgetArtwork();
       const targets = discover();
       if (initial.widgetProbe === '?') return JSON.stringify(targets);
       const target = targets.find(t => t.id === initial.widgetProbe);
@@ -111,6 +126,7 @@
         usable.get(target.id).click();
         for (let i=0; i<12 && !edit && !unsupported; i++) await pause(50);
         await pause(250);
+        await settleWidgetArtwork();
         return JSON.stringify(!unsupported && edit ? { ...edit, target, targets: discover() } : null);
       } finally { rehearsing = false; }
     }
@@ -203,6 +219,9 @@
       if (initial.preflight && animate && !failed) {
         try { animate(0, 0); } catch (error) { failure(error); }
       }
+      // After validation a real tap can use an installed click handler as soon as the script has initialized.
+      const tapReady = initial.desktopSurface && initial.widgetProbe !== '?' &&
+        typeof document.getElementById(initial.widgetProbe)?.onclick === 'function';
       // Catch initial unhandled rejections, timers and WebGL errors before publication.
       setTimeout(async () => {
         if (failed) return;
@@ -253,7 +272,7 @@
           }
           if (!failed) send({ type: 'ready' });
         } catch (error) { checking = false; failure(error); }
-      }, initial.preflight ? 250 : 0);
+      }, initial.preflight && !tapReady ? 250 : 0);
     };
     window.__tinybotError = failure;
   }
@@ -266,11 +285,16 @@
     chartChunks.length = 0;
     if (spec.library === 'charts' && (!chartScript || !/^[A-Za-z0-9+/=]+$/.test(data.chartFont))) throw new Error('Chart preview assets are missing');
     frame = document.createElement('iframe');
+    if (data.paintStrip) {
+      frame.style.height = 'calc(100% - ' + data.paintStrip + 'px)';
+      paintStrip = document.createElement('div');
+      paintStrip.style.height = data.paintStrip + 'px';
+    }
     frame.setAttribute('sandbox', 'allow-scripts');
     if (data.snapshotMode) frame.style.backgroundColor = data.panel?.tokens?.surface || '#ffffff';
     frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
     frame.title = 'Interactive content';
-    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, widgetProbe: data.widgetProbe, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
+    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, widgetProbe: data.widgetProbe, desktopSurface: !!paintStrip, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
     const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" +
       (chartScript ? '; font-src data:' : '');
     frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -285,6 +309,7 @@
       (spec.library === 'three' ? script(library) : '') + (chartScript ? script(chartScript) : '') + '</head><body>' + spec.html +
       script('Promise.resolve((async()=>{\n' + spec.js + '\n})()).then(__tinybotReady).catch(__tinybotError);\n//# sourceURL=tinybot-generated.js') + '</body></html>';
     document.body.append(frame);
+    if (paintStrip) document.body.append(paintStrip);
   }
   addEventListener('message', event => {
     if (!port && event.data === 'tinybot-web-port' && event.ports.length === 1 && !frame) {
@@ -313,7 +338,10 @@
       else if (data.type === 'save') send({ type: 'save', id: data.id, values: data.values });
       else if (data.type === 'resize') send({ type: 'resize', height: data.height });
       else if (data.type === 'ready') send({ type: 'ready' });
-      else if (data.type === 'snapshotReady') send({ type: 'snapshotReady', message: typeof data.message === 'string' && data.message.length <= 16384 ? data.message : undefined });
+      else if (data.type === 'snapshotReady') {
+        if (paintStrip) paintStrip.style.backgroundColor = '#00ff00';
+        send({ type: 'snapshotReady', message: typeof data.message === 'string' && data.message.length <= 16384 ? data.message : undefined });
+      }
       else if (data.type === 'error') send({ type: 'error', message: String(data.message) });
     }
   });

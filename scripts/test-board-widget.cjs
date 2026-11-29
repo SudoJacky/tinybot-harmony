@@ -15,7 +15,7 @@ const mocks = {
   '@kit.ImageKit': { image: { createImagePacker: () => ({
     packToFile: async (_, fd) => fs.writeSync(fd, 'rendered image'), release: async () => {}
   }) } },
-  'services/BoardWidgetRenderer': { BoardWidgetRenderer: { render: async () => { throw Error('Unexpected Web render'); } } },
+  'services/BoardWidgetRenderer': { BoardWidgetRenderer: { prepare() {}, render: async () => { throw Error('Unexpected Web render'); } } },
   '@kit.ArkTS': { util: { generateRandomUUID: randomUUID } },
   '@kit.CoreFileKit': { fileIo: { mkdirSync: (p, recurse) => fs.mkdirSync(p, { recursive: recurse }),
     accessSync: fs.existsSync, listFileSync: fs.readdirSync, readTextSync: p => fs.readFileSync(p, 'utf8'),
@@ -48,6 +48,25 @@ function load(id) {
   return exports;
 }
 async function main() {
+  const { captureWidgetSurface } = load('services/WidgetSurface');
+  const framesReleased = [];
+  let attempts = 0;
+  mocks['@kit.ImageKit'].image.createPixelMapFromSurface = async () => {
+    const frame = ++attempts;
+    return {
+      getImageInfoSync: () => ({ size: { width: 600, height: 606 } }),
+      readPixelsSync: ({ pixels, region }) => {
+        assert.equal(region.y, 605);
+        new Uint8Array(pixels).set(frame === 1 ? [255, 255, 255, 255] : [0, 255, 0, 255]);
+      },
+      crop: async region => assert.deepEqual(region, { x: 0, y: 0, size: { width: 600, height: 600 } }),
+      release: async () => framesReleased.push(frame)
+    };
+  };
+  const presented = await captureWidgetSurface('widget', 202, () => true);
+  assert.deepEqual(framesReleased, [1]);
+  await presented.release();
+  assert.deepEqual(framesReleased, [1, 2]);
   const { desktopLines, boardWidgetWidth, boardWidgetHeight } = load('model/HomePanel');
   const { parsePanelSpec } = load('model/LifePanel');
   const { LaunchActions } = load('services/LaunchActions');

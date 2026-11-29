@@ -8,6 +8,7 @@ import { t } from '../model/I18n';
 import { UiValues } from '../model/InteractiveUi';
 import { WebUiSpec, parseWebUi, parseWebUiMessage, webUiHost, webUiAutoHeight, WEB_UI_ORIGIN, WebUiStorage, WebUiSnapshot, WebUiPanelContext } from '../model/WebUi';
 import { WebChartAssets, webChartAssets, webUiAssets } from '../services/WebUiAssets';
+import { captureWidgetSurface, WIDGET_PAINT_STRIP } from '../services/WidgetSurface';
 import { Btn } from '../common/Theme';
 import { PreviewBrowserRuntime } from '../services/PreviewBrowserRuntime';
 import { browserAutomationScript } from '../model/BrowserScripts';
@@ -34,6 +35,7 @@ export struct WebUiView {
   @Prop preflight: boolean = false;
   @Prop snapshotMode: boolean = false;
   widgetProbe: string = '';
+  widgetActivation?: Promise<string>;
   widgetContext?: common.FormExtensionContext;
   private renderActive(): boolean { return this.foreground || (this.snapshotMode && !!this.widgetContext); }
   onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
@@ -214,7 +216,7 @@ export struct WebUiView {
       if (this.mounted && generation === this.generation && ready === 'true') { this.connect(); }
     } catch (error) { if (this.mounted && generation === this.generation) { this.report(error as Error); } }
   }
-  private connect(): void {
+  private async connect(): Promise<void> {
     if (!this.mounted || !this.spec || this.ports.length) { return; }
     try {
       const generation = this.generation;
@@ -226,6 +228,8 @@ export struct WebUiView {
       if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'web', 'port_connected', { instanceId: this.instanceId }); };
       // loadData may use an opaque data: origin; transfer only to the verified top-level host.
       this.controller.postMessage('tinybot-web-port', [this.ports[1]], '*');
+      const probe = this.widgetActivation ? await this.widgetActivation : this.widgetProbe;
+      if (!this.mounted || generation !== this.generation || (this.widgetActivation && !probe)) { return; }
       const chartScript = this.chartAssets?.script || '';
       const chunkSize = 128 * 1024;
       for (let offset = 0; offset < chartScript.length; offset += chunkSize) {
@@ -234,7 +238,7 @@ export struct WebUiView {
       this.ports[0].postMessageEvent(JSON.stringify({ type: 'init', spec: this.spec, chartFont: this.chartAssets?.font,
         autoHeight: webUiAutoHeight(this.spec), values: this.values, panel: this.panelContext, placement: !!this.viewStorage,
         active: this.renderActive() && (this.preflight || (this.interactive && this.visible)), preflight: this.preflight,
-        widgetProbe: this.widgetProbe, panelProbe: this.panelProbe, snapshotMode: this.snapshotMode, automation: !!this.browserRuntime, annotations: !!this.onAnnotationTarget }));
+        paintStrip: this.widgetContext ? WIDGET_PAINT_STRIP : 0, widgetProbe: probe, panelProbe: this.panelProbe, snapshotMode: this.snapshotMode, automation: !!this.browserRuntime, annotations: !!this.onAnnotationTarget }));
     } catch (error) { this.report(error as Error); }
   }
   private sync(): void {
@@ -353,10 +357,12 @@ export struct WebUiView {
       if (message.type === 'snapshotReady' && this.snapshotMode) {
         if (!this.snapshotRequested || this.error) { return; }
         this.snapshotRequested = false;
-        // RAF completes before ArkWeb commits its independent native surface. Allow that commit to settle.
-        await new Promise<void>((resolve) => { setTimeout(resolve, 1000); });
+        // Foreground previews have no paint strip and retain their existing surface settle time.
+        if (!this.widgetContext) { await new Promise<void>((resolve) => { setTimeout(resolve, 1000); }); }
         if (!this.mounted || !this.renderActive() || generation !== this.generation || this.error) { return; }
-        const pixel = await image.createPixelMapFromSurface(this.controller.getSurfaceId());
+        const surface = this.controller.getSurfaceId();
+        const pixel = this.widgetContext ? await captureWidgetSurface(surface, this.viewportHeight,
+          () => this.mounted && generation === this.generation && !this.error) : await image.createPixelMapFromSurface(surface);
         if (!this.mounted || !this.renderActive() || generation !== this.generation || this.error) { await pixel.release(); return; }
         if (this.onSnapshot) { this.onSnapshot(pixel, message.message); return; }
         this.snapshot = pixel;

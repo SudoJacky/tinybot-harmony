@@ -80,7 +80,7 @@ export class BoardWidgetSource {
         const content = widgetContent(source.panel, source.item, true);
         if (target && cached.stamp && cached.stamp !== content.stamp) { throw new Error(t('卡片已更改，请重新刷新')); }
         const rendered = await BoardWidgetRenderer.render(context, source.panel, source.item.viewState,
-          boardWidgetWidth(instance.size), instance.frameHeight, target?.id || '?');
+          boardWidgetWidth(instance.size), instance.frameHeight, target?.id || '?', frame + content.stamp);
         let picture = '';
         try {
           if (!store.current(id, selection.token) || store.cached(id, selection.token)?.imageName !== frame) { return; }
@@ -110,6 +110,10 @@ export class BoardWidgetSource {
           content.imageName = picture;
           await store.show(id, selection.token, content);
           picture = '';
+          if (instance.interactive && content.targets.length && store.current(id, selection.token)) {
+            BoardWidgetRenderer.prepare(context, source.panel, source.item.viewState, boardWidgetWidth(instance.size),
+              instance.frameHeight, content.imageName + content.stamp);
+          }
         } finally {
           await rendered.pixel.release();
           if (picture) { store.discardImage(id, picture); }
