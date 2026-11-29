@@ -16,36 +16,57 @@ struct ChoiceCard {
   @LocalStorageProp('status') status: string = '';
   @LocalStorageProp('choiceError') @Watch('answerChanged') choiceError: string = '';
   @LocalStorageProp('inlineRefresh') inlineRefresh: boolean = false;
-  @State private turning: ChoiceTarget | undefined = undefined;
   @LocalStorageProp('openToRefresh') openToRefresh: boolean = false;
-  @State private angle: number = 0;
+  @State private turning: ChoiceTarget | undefined = undefined;
+  @State private frontPicture: string = '';
+  @State private flipping: boolean = false;
+  @State private frontAngle: number = 0;
+  @State private backAngle: number = -90;
   @State private refreshAngle: number = 0;
   @State private refreshing: boolean = false;
-  private frameAtTap: string = '';
   private tappedAt: number = 0;
-  private edgeReached: boolean = false;
 
   private turn(target: ChoiceTarget): void {
-    this.turning = target;
     this.tappedAt = Date.now();
-    this.frameAtTap = this.picture;
-    this.edgeReached = false;
-    animateTo({ duration: 280, curve: Curve.EaseIn, onFinish: () => {
-      this.edgeReached = true;
-      this.answerChanged();
-    } }, () => { this.angle = 88; });
-  }
-  private answerChanged(): void {
     this.refreshing = false;
-    if (!this.turning || !this.edgeReached || (this.picture === this.frameAtTap && !this.choiceError)) { return; }
-    this.edgeReached = false;
-    animateTo({ duration: 340, curve: Curve.EaseOut, onFinish: () => { this.turning = undefined; } },
-      () => { this.angle = 0; });
+    this.frontPicture = this.picture;
+    this.frontAngle = 0;
+    this.backAngle = -90;
+    this.flipping = false;
+    this.turning = target;
   }
+
+  private finishTurn(): void {
+    this.turning = undefined;
+    this.frontPicture = '';
+    this.flipping = false;
+  }
+
+  private answerChanged(field: string): void {
+    this.refreshing = false;
+    if (!this.picture || (field === 'choiceError' && this.choiceError)) { this.finishTurn(); }
+  }
+
+  private playFlip(picture: string): void {
+    if (!this.turning || this.flipping || picture !== this.picture || picture === this.frontPicture) { return; }
+    this.flipping = true;
+    // The back is already decoded. Forms do not support animation delay, so chain the two local halves.
+    animateTo({ duration: 240, curve: Curve.EaseIn, onFinish: () => {
+      if (!this.flipping) { return; }
+      animateTo({ duration: 280, curve: Curve.EaseOut, onFinish: () => this.finishTurn() },
+        () => { this.backAngle = 0; });
+    } }, () => { this.frontAngle = 90; });
+  }
+
+  private actionPending(): boolean {
+    return this.flipping || ((!!this.turning || this.refreshing) && Date.now() - this.tappedAt < 8000);
+  }
+
   @Builder
   face() {
     if (this.picture) {
-      Image('memory://' + this.picture).width('100%').height('100%').objectFit(ImageFit.Fill).accessibilityText(this.title)
+      Image('memory://' + (this.turning && this.backAngle < 0 ? this.frontPicture : this.picture))
+        .width('100%').height('100%').objectFit(ImageFit.Fill).accessibilityText(this.title)
     } else if (this.title) {
       BoardWidgetFields({ title: this.title, line1: this.line1, line2: this.line2, line3: this.line3, status: this.status })
     } else {
@@ -57,19 +78,37 @@ struct ChoiceCard {
     }
   }
   @Builder
-  turnLayer(target: ChoiceTarget) {
+  croppedFace(target: ChoiceTarget, picture: string, incoming: boolean) {
     Stack({ alignContent: Alignment.TopStart }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        Image('memory://' + this.picture).width((100 / target.w) + '%').height((100 / target.h) + '%').objectFit(ImageFit.Fill)
-          .position({ x: (-100 * target.x / target.w) + '%', y: (-100 * target.y / target.h) + '%' })
-      }.width('100%').height('100%').clip(true).rotate({ x: 0, y: 1, z: 0, angle: this.angle })
+      Image('memory://' + picture).width((100 / target.w) + '%').height((100 / target.h) + '%').objectFit(ImageFit.Fill)
+        .position({ x: (-100 * target.x / target.w) + '%', y: (-100 * target.y / target.h) + '%' })
+        .onComplete((event) => {
+          if (incoming && event?.loadingStatus === 1) { this.playFlip(picture); }
+        })
+        .onError((event) => {
+          if (incoming && picture === this.picture) {
+            console.error('Choice widget image load failed: ' + event?.message);
+            this.finishTurn();
+          }
+        })
+    }.width('100%').height('100%').clip(true).rotate({ x: 0, y: 1, z: 0, angle: incoming ? this.backAngle : this.frontAngle })
+  }
+
+  @Builder
+  turnLayer(target: ChoiceTarget) {
+    Stack() {
+      this.croppedFace(target, this.frontPicture, false)
+      if (this.picture && this.picture !== this.frontPicture) { this.croppedFace(target, this.picture, true) }
+      if (!this.flipping) { BoardWidgetRefreshIcon({ artwork: true, busy: true }) }
     }.width((target.w * 100) + '%').height((target.h * 100) + '%').borderRadius(6).clip(true)
-      .backgroundColor('#18202B').position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' })
+      .backgroundColor(this.flipping ? '#18202B' : Color.Transparent)
+      .position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' })
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
   }
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack() { this.face() }.width('100%').height('100%').onClick(() => {
+        if (this.turning && this.actionPending()) { return; }
         postCardAction(this, { action: 'router', abilityName: 'EntryAbility', moduleName: 'entry',
           params: { tinybotAction: 'board-widget', widgetAction: this.title ? 'open' : 'choose', widgetId: this.widgetId } });
       })
@@ -77,7 +116,7 @@ struct ChoiceCard {
         Row().width((target.w * 100) + '%').height((target.h * 100) + '%')
           .position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' })
           .accessibilityText(target.label).accessibilityLevel('yes').onClick(() => {
-            if (!this.turning || Date.now() - this.tappedAt > 8000) {
+            if (!this.actionPending()) {
               this.turn(target);
               postCardAction(this, { action: 'message', params: { message: 'chooseButton', button: target.id, frame: this.picture } });
             }
@@ -88,7 +127,10 @@ struct ChoiceCard {
         Stack() { BoardWidgetRefreshIcon({ artwork: !!this.picture, busy: this.refreshing }).rotate({ angle: this.refreshAngle }) }.width(36).height(36)
           .position({ right: 0, top: 0 }).accessibilityText(this.openToRefresh && !this.inlineRefresh ? $r('app.string.board_form_refresh_app') : $r('app.string.board_form_refresh')).accessibilityLevel('yes')
           .onClick(() => {
+            if (this.actionPending()) { return; }
+            if (this.turning) { this.finishTurn(); }
             if (this.inlineRefresh || !this.openToRefresh) {
+              this.tappedAt = Date.now();
               this.refreshing = !!this.picture && !this.choiceError;
               animateTo({ duration: 450 }, () => { this.refreshAngle += 360; });
               postCardAction(this, { action: 'message', params: { message: 'refresh' } });
