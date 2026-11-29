@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
+import { BoardEditorFrame } from '../services/WidgetSurface';
 import { PanelInputs, resolvePanelInputs } from '../model/PanelContract';
 import { MailBody, MailReadRequest } from '../model/Mail';
 import { Cancellation } from '../services/Cancellation';
@@ -160,6 +161,8 @@ export struct LifePanelCard {
   widgetActivation?: Promise<string>;
   widgetContext?: common.FormExtensionContext;
   onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
+  onEditorReady?: (capture: (aspect: number) => Promise<BoardEditorFrame>) => void;
+  onEditorFinish?: () => void;
   onSnapshotError: (error: string) => void = () => {};
   @Prop timestamp: string = '';
   @Prop showFooter: boolean = true;
@@ -332,6 +335,7 @@ export struct LifePanelCard {
       if (this.panel.definition.view) {
         if (this.storage) {
           WebUiView({ content: this.viewContent(), storage: this.storage, viewStorage: this.viewStorage, panelContext: this.context(),
+            onEditorReady: this.onEditorReady, onEditorFinish: this.onEditorFinish,
             widgetProbe: this.widgetProbe, widgetActivation: this.widgetActivation, widgetContext: this.widgetContext, snapshotMode: this.snapshotMode, preflight: this.snapshotMode, onSnapshot: this.onSnapshot, onValidation: this.onSnapshotError,
             interactive: this.interactive && !this.panel.archived && !this.editing && !this.layoutAction, preferParentScroll: !this.detail, viewportHeight: this.viewHeight, onPanelRefresh: this.onRun, onPanelReadMail: this.onReadMail,
             onHeight: (height: number) => { this.contentHeight = height; },

@@ -63,6 +63,14 @@
       } else if (data.type === 'panelMailResult' && mailPending?.id === data.id) {
         const request = mailPending; mailPending = undefined;
         if (data.error) request.reject(new Error(data.error)); else request.resolve(copy(data.mail));
+      } else if (data.type === 'editorFrame' && initial.desktopEditor && active) {
+        // Capture the hit regions from the same responsive document and viewport as the published image.
+        const report = () => {
+          if (Math.abs(innerWidth - data.aspect * innerHeight) <= 2) {
+            send({type:'editorFrame', id:data.id, message:JSON.stringify(discover(new Map()))});
+          }
+        };
+        requestAnimationFrame(() => requestAnimationFrame(report));
       } else if (data.type === 'snapshot' && initial.snapshotMode) {
         widgetFrame().then(message => requestAnimationFrame(() => requestAnimationFrame(() => {
           if (!failed) send({ type: 'snapshotReady', message });
@@ -94,6 +102,22 @@
       }
       if (finished) await new Promise(requestAnimationFrame);
     }
+    function discover(usable) {
+      usable.clear();
+      if (document.querySelector('input:not([type="hidden"]),textarea,select,[contenteditable="true"]')) return [];
+      const buttons = [...document.querySelectorAll('button,[role="button"]')];
+      const targets = buttons.flatMap((el, index) => {
+        const rect = el.getBoundingClientRect(), label = (el.getAttribute('aria-label') || el.textContent || '').trim();
+        if (!label || el.disabled || el.matches('[aria-disabled="true"], [inert] *') || !rect.width || !rect.height ||
+            rect.left < 0 || rect.top < 0 || rect.right > innerWidth + .01 || rect.bottom > innerHeight + .01 ||
+            !el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return [];
+        const id = /^[a-zA-Z][\w-]{0,63}$/.test(el.id) && !usable.has(el.id) ? el.id : '@' + index;
+        usable.set(id, el);
+        return [{ id, label: label.slice(0,96), x: rect.left / innerWidth, y: rect.top / innerHeight,
+          w: rect.width / innerWidth, h: rect.height / innerHeight }];
+      });
+      return targets.length <= 3 ? targets : [];
+    }
     async function widgetFrame() {
       if (!initial.widgetProbe) return undefined;
       const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -101,23 +125,8 @@
       for (let i = 0; i < 40 && storagePending.size; i++) await pause(50);
       if (storagePending.size) throw new Error('Timed out loading desktop choice state');
       const usable = new Map();
-      const discover = () => {
-        usable.clear();
-        const buttons = [...document.querySelectorAll('button,[role="button"]')];
-        const targets = buttons.flatMap((el, index) => {
-          const rect = el.getBoundingClientRect(), label = (el.getAttribute('aria-label') || el.textContent || '').trim();
-          if (!label || el.disabled || el.matches('[aria-disabled="true"], [inert] *') || !rect.width || !rect.height ||
-              rect.left < 0 || rect.top < 0 || rect.right > innerWidth + .01 || rect.bottom > innerHeight + .01 ||
-              !el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return [];
-          const id = /^[a-zA-Z][\w-]{0,63}$/.test(el.id) && !usable.has(el.id) ? el.id : '@' + index;
-          usable.set(id, el);
-          return [{ id, label: label.slice(0,96), x: rect.left / innerWidth, y: rect.top / innerHeight,
-            w: rect.width / innerWidth, h: rect.height / innerHeight }];
-        });
-        return targets.length <= 3 ? targets : [];
-      };
       await settleWidgetArtwork();
-      const targets = discover();
+      const targets = discover(usable);
       if (initial.widgetProbe === '?') return JSON.stringify(targets);
       const target = targets.find(t => t.id === initial.widgetProbe);
       if (!target) return 'null';
@@ -127,7 +136,7 @@
         for (let i=0; i<12 && !edit && !unsupported; i++) await pause(50);
         await pause(250);
         await settleWidgetArtwork();
-        return JSON.stringify(!unsupported && edit ? { ...edit, target, targets: discover() } : null);
+        return JSON.stringify(!unsupported && edit ? { ...edit, target, targets: discover(usable) } : null);
       } finally { rehearsing = false; }
     }
     function storageRequest(type, value, revision, scope) {
@@ -166,6 +175,10 @@
         save(value, revision) { return storageRequest('storageSave', value, revision); }
       }),
       panel: Object.freeze({
+        get desktopEditor() { return initial.desktopEditor === true; },
+        finish() {
+          if (initial.desktopEditor && active && navigator.userActivation.hasBeenActive) send({type:'desktopResult'});
+        },
         get context() { return copy(panel); },
         viewState: Object.freeze({
           get available() { return initial.placement === true; },
@@ -294,7 +307,7 @@
     if (data.snapshotMode) frame.style.backgroundColor = data.panel?.tokens?.surface || '#ffffff';
     frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
     frame.title = 'Interactive content';
-    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, widgetProbe: data.widgetProbe, desktopSurface: !!paintStrip, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
+    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, widgetProbe: data.widgetProbe, desktopEditor: data.desktopEditor === true, desktopSurface: !!paintStrip, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
     const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" +
       (chartScript ? '; font-src data:' : '');
     frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -332,6 +345,9 @@
       }
       else if (data.type === 'annotationTarget') send({ type: 'annotationTarget', target: data.target });
       else if (data.type === 'storageLoad') send({ type: 'storageLoad', id: data.id, scope: data.scope });
+      else if (data.type === 'editorFrame' && typeof data.message === 'string' && data.message.length <= 2048)
+        send({type:'editorFrame', id:data.id, message:data.message});
+      else if (data.type === 'desktopResult') send({ type: 'desktopResult' });
       else if (data.type === 'panelRefresh') send({ type: 'panelRefresh', id: data.id, inputs: data.inputs });
       else if (data.type === 'panelMailRead') send({ type: 'panelMailRead', id: data.id, mail: data.mail });
       else if (data.type === 'storageSave') send({ type: 'storageSave', id: data.id, value: data.value, revision: data.revision, scope: data.scope });

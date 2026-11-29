@@ -51,6 +51,7 @@ async function main() {
   const definitions = {};
   for (const { id } of builtinWidgets().concat(guideWidgets())) definitions[id] = await service.definition(id);
   const host = webUiHost(fs.readFileSync(path.join(raw, 'interactive-web/host.js'), 'utf8'), '');
+  const departure = fs.readFileSync(path.resolve(__dirname, '../skills/widget/assets/departure.html'), 'utf8');
   const runWidgets = browserFixture('test-builtin-widgets');
   const balanceMotion = browserFixture('test-balance-panel-motion');
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -61,7 +62,7 @@ async function main() {
       watchdog = setTimeout(() => reject(Error('Built-in widget browser tests did not finish')), 90000);
     });
     const start = performance.now();
-    const checked = await Promise.race([runWidgets(page, host, definitions, output, balanceMotion), deadline]);
+    const checked = await Promise.race([runWidgets(page, host, definitions, output, balanceMotion, departure), deadline]);
     console.log('PASS packaged widget and guide browser fixtures in ' + Math.round(performance.now() - start) + ' ms', checked);
   } finally {
     clearTimeout(watchdog);

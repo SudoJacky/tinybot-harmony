@@ -8,7 +8,8 @@ import { t } from '../model/I18n';
 import { UiValues } from '../model/InteractiveUi';
 import { WebUiSpec, parseWebUi, parseWebUiMessage, webUiHost, webUiAutoHeight, WEB_UI_ORIGIN, WebUiStorage, WebUiSnapshot, WebUiPanelContext } from '../model/WebUi';
 import { WebChartAssets, webChartAssets, webUiAssets } from '../services/WebUiAssets';
-import { captureWidgetSurface, WIDGET_PAINT_STRIP } from '../services/WidgetSurface';
+import { ChoiceTarget, choiceTargets } from '../model/WidgetChoice';
+import { BoardEditorFrame, captureWidgetSurface, WIDGET_PAINT_STRIP } from '../services/WidgetSurface';
 import { Btn } from '../common/Theme';
 import { PreviewBrowserRuntime } from '../services/PreviewBrowserRuntime';
 import { browserAutomationScript } from '../model/BrowserScripts';
@@ -39,6 +40,8 @@ export struct WebUiView {
   widgetContext?: common.FormExtensionContext;
   private renderActive(): boolean { return this.foreground || (this.snapshotMode && !!this.widgetContext); }
   onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
+  onEditorReady?: (capture: (aspect: number) => Promise<BoardEditorFrame>) => void;
+  onEditorFinish?: () => void;
   @Prop retainedHeight: number = 0;
   @Prop @Watch('viewportChanged') viewportHeight: number = 0;
   browserRuntime?: PreviewBrowserRuntime;
@@ -238,7 +241,7 @@ export struct WebUiView {
       this.ports[0].postMessageEvent(JSON.stringify({ type: 'init', spec: this.spec, chartFont: this.chartAssets?.font,
         autoHeight: webUiAutoHeight(this.spec), values: this.values, panel: this.panelContext, placement: !!this.viewStorage,
         active: this.renderActive() && (this.preflight || (this.interactive && this.visible)), preflight: this.preflight,
-        paintStrip: this.widgetContext ? WIDGET_PAINT_STRIP : 0, widgetProbe: probe, panelProbe: this.panelProbe, snapshotMode: this.snapshotMode, automation: !!this.browserRuntime, annotations: !!this.onAnnotationTarget }));
+        desktopEditor: !!this.onEditorReady, paintStrip: this.widgetContext ? WIDGET_PAINT_STRIP : 0, widgetProbe: probe, panelProbe: this.panelProbe, snapshotMode: this.snapshotMode, automation: !!this.browserRuntime, annotations: !!this.onAnnotationTarget }));
     } catch (error) { this.report(error as Error); }
   }
   private sync(): void {
@@ -255,6 +258,26 @@ export struct WebUiView {
         marks: this.annotationMarks, selected: this.annotationSelection }));
       this.sentAnnotationRevision = this.annotationRevision;
     } catch (error) { this.report(error as Error); }
+  }
+  private editorFrameId: number = 0;
+  private editorTargets?: ChoiceTarget[];
+  private async captureEditor(aspect: number, generation: number): Promise<BoardEditorFrame> {
+    const id = ++this.editorFrameId;
+    this.editorTargets = undefined;
+    // Keep the live document, including unsaved DOM results, while it reflows to the launcher aspect ratio.
+    for (let attempt = 0; attempt < 24; attempt++) {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 65); });
+      if (!this.ready || !this.visible || !this.foreground || generation !== this.generation) { throw new Error(t('卡片页面已关闭')); }
+      if (!this.editorTargets) {
+        this.ports[0].postMessageEvent(JSON.stringify({ type: 'editorFrame', id: id, aspect: aspect }));
+        continue;
+      }
+      const pixel = await image.createPixelMapFromSurface(this.controller.getSurfaceId());
+      const size = pixel.getImageInfoSync().size;
+      if (!this.saving && Math.abs(size.width - size.height * aspect) <= 4) { return { pixel: pixel, targets: this.editorTargets }; }
+      await pixel.release();
+    }
+    throw new Error(t('桌面卡片画面尚未就绪，请重试'));
   }
   private async receive(data: webview.WebMessage, generation: number): Promise<void> {
     if (!this.mounted || generation !== this.generation) { return; }
@@ -337,9 +360,18 @@ export struct WebUiView {
         this.onHeight(this.heightValue);
         return;
       }
+      if (message.type === 'editorFrame') {
+        if (this.onEditorReady && message.id === this.editorFrameId) { this.editorTargets = choiceTargets(message.message!); }
+        return;
+      }
+      if (message.type === 'desktopResult') {
+        if (this.ready && this.foreground && this.interactive && this.visible) { this.onEditorFinish?.(); }
+        return;
+      }
       if (message.type === 'ready') {
         if (this.error) { return; } // A late ready must not erase a startup failure.
         clearTimeout(this.timer); this.ready = true;
+        this.onEditorReady?.((aspect: number) => this.captureEditor(aspect, generation));
         this.syncAnnotations();
         this.browserRuntime?.ready();
         if (Diagnostics.recording) { Diagnostics.event('web.ready', { generation: this.generation }, this.instanceId); }

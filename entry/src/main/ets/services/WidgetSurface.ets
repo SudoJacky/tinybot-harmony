@@ -1,5 +1,9 @@
 import { image } from '@kit.ImageKit';
 
+import { ChoiceTarget } from '../model/WidgetChoice';
+
+export interface BoardEditorFrame { pixel: image.PixelMap; targets: ChoiceTarget[]; }
+
 // The trusted Web host paints this extra strip after the sandbox has drawn the requested state.
 export const WIDGET_PAINT_STRIP = 2;
 

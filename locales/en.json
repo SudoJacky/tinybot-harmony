@@ -3198,5 +3198,17 @@
   "允许上传文件到腾讯 ima？": "Allow this file to be uploaded to Tencent ima?",
   "腾讯 ima 目标文件夹中已有同名文件。": "A file with the same name already exists in the target Tencent ima folder.",
   "允许导入链接到腾讯 ima？": "Allow these links to be imported into Tencent ima?",
-  "允许添加资料到腾讯 ima？": "Allow this reference to be added to Tencent ima?"
+  "允许添加资料到腾讯 ima？": "Allow this reference to be added to Tencent ima?",
+  "请选择看板卡片": "Choose a board card",
+  "桌面卡片绑定已更改": "The home screen widget binding has changed",
+  "卡片已更改，请重新打开": "The card has changed. Reopen it to continue.",
+  "请先在 Tinybot 中打开看板": "Open the board in Tinybot first",
+  "卡片页面已关闭": "The card page has closed",
+  "桌面卡片画面尚未就绪，请重试": "The home screen widget is still rendering. Try again.",
+  "未找到这张桌面卡片": "Home screen widget not found",
+  "已更新桌面卡片": "Home screen widget updated",
+  "轻点桌面卡片即可打开半屏表单": "Tap the home screen widget to open its form",
+  "请稍后重试": "Please try again shortly",
+  "此卡片的数据源需要在 Tinybot 中运行": "Open Tinybot to run this card’s data source",
+  "选择看板卡片": "Choose a board card"
 }

@@ -17,6 +17,8 @@ Life Panel is a persistent card, separate from temporary previews. Use the exist
 
 Choose only the additional references needed:
 
+- For home-screen forms, read [the runtime contract](references/runtime.md). Use the same working HTML form in the app and the desktop editor. The [departure note](assets/departure.html) shows text, time and choice input followed by a generated result.
+
 - Read [data sources](references/sources.md) for local JSON, public/API queries or mail; [transforms](references/transforms.md) for response calculations. Mail cards can display full plain-text bodies with native `tinybot.panel.readMail({uidValidity,uid})` on a user click; use an Agent source only for model-based summaries/extraction.
 - Read [refresh tasks](references/tasks.md) for Agent-backed acquisition, periodic updates, pause/resume or run failures. Tinybot has no separate Automation/Binding objects: `source`, `inputs`, `dataSchema` and `refreshMinutes` on the card define that connection.
 - Read [provider balances](references/provider-balance.md) for balance/quota widgets. Use `get_life_panel_catalog({section:"balance"})` for current allowed accounts and a matching definition; read `assets/balance.html` only when using that reference design.

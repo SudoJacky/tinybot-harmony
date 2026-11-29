@@ -8,6 +8,7 @@ const storage = new LocalStorage();
 struct ChoiceCard {
   @LocalStorageProp('widgetId') widgetId: string = '';
   @LocalStorageProp('title') title: string = '';
+  @LocalStorageProp('editor') editor: boolean = false;
   @LocalStorageProp('line1') line1: string = '';
   @LocalStorageProp('line2') line2: string = '';
   @LocalStorageProp('line3') line3: string = '';
@@ -128,6 +129,10 @@ struct ChoiceCard {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack() { this.face() }.width('100%').height('100%').onClick(() => {
         if (this.turning && this.actionPending()) { return; }
+        if (this.editor) {
+          postCardAction(this, { action: 'message', params: { message: 'editWidget' } });
+          return;
+        }
         postCardAction(this, { action: 'router', abilityName: 'EntryAbility', moduleName: 'entry',
           params: { tinybotAction: 'board-widget', widgetAction: this.title ? 'open' : 'choose', widgetId: this.widgetId } });
       })

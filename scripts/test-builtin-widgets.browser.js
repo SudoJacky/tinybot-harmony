@@ -1,5 +1,5 @@
 // Driven by test-builtin-widgets-browser.cjs using the production host and packaged definitions.
-async (page, host, definitions, outputDirectory, balanceMotion) => {
+async (page, host, definitions, outputDirectory, balanceMotion, departure) => {
   const failures=[],requests=[];
   page.on('pageerror',error=>failures.push(error.message));
   await page.route('**/*',route=>{requests.push(route.request().url());route.abort();});
@@ -37,7 +37,7 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
       };
       window.postMessage('tinybot-web-port','*',[channel.port2]);
       const view={...spec.view,css:spec.view.css+'\nhtml{--tinybot-card-height:'+(options.autoHeight&&!options.fixedViewport?'auto':'100vh')+'}'};
-      channel.port1.postMessage(JSON.stringify({type:'init',spec:view,values:{},active:true,paintStrip:options.paintStrip,widgetProbe:options.widgetProbe,snapshotMode:!!options.widgetProbe,preflight:!!(options.probe||options.widgetProbe),autoHeight:!!options.autoHeight,panel:context,
+      channel.port1.postMessage(JSON.stringify({type:'init',spec:view,values:{},active:true,desktopEditor:options.desktopEditor,paintStrip:options.paintStrip,widgetProbe:options.widgetProbe,snapshotMode:!!options.widgetProbe,preflight:!!(options.probe||options.widgetProbe),autoHeight:!!options.autoHeight,panel:context,
         panelProbe:options.probe?{width:options.width,height:spec.view.height,checks:spec.checks}:undefined}));
     },{spec,context,options});
     try { await page.waitForFunction(()=>messages.some(message=>message.type==='ready'||message.type==='error')); }
@@ -71,6 +71,30 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
       return JSON.parse(result.message);
     },stored.revision);
   }
+  const form = { title: 'Departure', data: {}, view: { ...definitions.tarot.view, html: departure, css: '', js: '' } };
+  for (const desktopEditor of [false, true]) {
+    const frame = await mount(form, { width: 344, desktopEditor });
+    check(await frame.evaluate(() => tinybot.panel.desktopEditor) === desktopEditor, 'Desktop capability reflects the host');
+    await frame.locator('#place').fill('Marina');
+    await frame.locator('#time').fill('10:01');
+    await frame.locator('#mode').selectOption('骑行');
+    await frame.locator('#generate').click();
+    await frame.locator('#destination').waitFor({state:'visible'});
+    check(await frame.locator('#destination').textContent() === 'Marina', 'Show the saved result');
+    if (desktopEditor) {
+      await page.waitForFunction(() => messages.some(m => m.type === 'desktopResult'));
+      await page.evaluate(() => nativePort.postMessage(JSON.stringify({type:'editorFrame', id:7, aspect:innerWidth/innerHeight})));
+      await page.waitForFunction(() => messages.some(m => m.type === 'editorFrame' && m.id === 7 && m.message === '[]'));
+    } else {
+      check(!await page.evaluate(() => messages.some(m=>m.type==='desktopResult')), 'Ordinary app cards must not publish to the launcher');
+    }
+  }
+  const oldCard = await mount(definitions.tarot, { width:344, desktopEditor:true });
+  await oldCard.locator('#middle').click();
+  await page.waitForFunction(() => stored.value?.position === 1);
+  await page.evaluate(() => nativePort.postMessage(JSON.stringify({ type:'editorFrame', id:8, aspect:innerWidth/innerHeight })));
+  await page.waitForFunction(() => messages.some(m => m.type === 'editorFrame' && m.id === 8 &&
+    JSON.parse(m.message).some(target => target.id === 'again')));
   const tarotTargets=await captureChoice(definitions.tarot,'?');
   check(tarotTargets.map(t=>t.id).join(',')==='left,middle,right','Discover all original tarot controls in display order');
   const slowFlip={...definitions.tarot,view:{...definitions.tarot.view,

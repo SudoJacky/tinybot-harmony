@@ -11,6 +11,7 @@ export interface WidgetSelection {
 }
 export interface WidgetContent {
   title: string; lines: string[]; stamp: string; imageName: string; inlineRefresh: boolean; updated: number; notice?: string; targets?: ChoiceTarget[]; openToRefresh?: boolean;
+  editor?: boolean;
   choices?: StoredChoice[]; // Cached by the original single-tap widget.
 }
 export function widgetTargets(content?: WidgetContent): ChoiceTarget[] {
@@ -155,9 +156,12 @@ export class BoardWidgetStore {
   async restore(id: string, token: string, data: WidgetContent): Promise<void> {
     if (this.current(id, token)) { await this.publish(id, data); }
   }
-  private async publish(id: string, content: WidgetContent, status: string = ''): Promise<void> {
+  async preview(id: string, previewId: string, content: WidgetContent): Promise<void> {
+    if (formIdValid(previewId) && previewId !== id) { await this.publish(id, content, '', previewId); }
+  }
+  private async publish(id: string, content: WidgetContent, status: string = '', target: string = id): Promise<void> {
     const binding = this.bindingData(id, content, status);
-    try { await formProvider.updateForm(id, binding.data); }
+    try { await formProvider.updateForm(target, binding.data); }
     finally { if (binding.file) { fs.closeSync(binding.file); } }
   }
   bindingData(id: string, content?: WidgetContent, status: string = ''): WidgetData {
@@ -170,7 +174,7 @@ export class BoardWidgetStore {
     const data = formBindingData.createFormBindingData({ widgetId: id, title: content?.title || '',
       line1: content?.lines[0] || '', line2: content?.lines[1] || '', line3: content?.lines[2] || '',
       picture: content?.imageName || '', targets: widgetTargets(content), openToRefresh: content?.openToRefresh ?? !content?.imageName,
-      inlineRefresh: content?.inlineRefresh || false,
+      inlineRefresh: content?.inlineRefresh || false, editor: content?.editor ?? !!content?.imageName,
       choiceError: status, status: status || widgetStatus(content), formImages: files });
     return { data: data, file: file };
   }

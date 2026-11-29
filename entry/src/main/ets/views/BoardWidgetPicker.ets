@@ -8,7 +8,7 @@ import { t } from '../model/I18n';
 import { LifeBoards } from '../services/LifeBoards';
 import { LifePanels } from '../services/LifePanels';
 import { WidgetContent, WidgetInstance, widgetStatus } from '../services/BoardWidgetStore';
-import { supportsInlineRefresh, widgetContent, widgetStamp } from '../services/BoardWidgetSource';
+import { supportsDesktopEditor, supportsInlineRefresh, widgetContent, widgetStamp } from '../services/BoardWidgetSource';
 import { BoardWidgetFields, BoardWidgetRefreshIcon } from '../widget/BoardWidgetFace';
 import { boardWidgetWidth } from '../model/HomePanel';
 import { BoardWidgetArtwork } from './BoardWidgetArtwork';
@@ -161,8 +161,10 @@ export struct BoardWidgetPicker {
         Scroll() {
           Column({ space: 12 }) {
             this.preview()
-            if (this.instance.interactive && this.pixelKey === this.renderKey() && this.showsArtwork()) {
-              Text(this.availableTargets.length ? t('可在桌面点选 {0} 个按钮', [String(this.availableTargets.length)]) : t('这张卡片需打开应用交互'))
+            if (this.card().entry.panel.definition.view) {
+              Text(this.instance.interactive && this.showsArtwork() && this.pixelKey === this.renderKey() && this.availableTargets.length ?
+                t('可在桌面点选 {0} 个按钮', [String(this.availableTargets.length)]) : !supportsDesktopEditor(this.card().entry.panel) ?
+                  t('此卡片的数据源需要在 Tinybot 中运行') : t('轻点桌面卡片即可打开半屏表单'))
                 .fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
             }
             if (this.card().entry.panel.definition.desktop) {

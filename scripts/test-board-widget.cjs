@@ -196,6 +196,10 @@ async function main() {
   assert.equal(reads, restoreReads, 'Restoring an original card does not run its network source');
 
   store.create('44', '4*4', 0, 0, true);
+  for (const form of manifest.forms) {
+    assert.deepEqual([...form.supportDimensions].sort(), ['2*2', '2*4', '4*4']);
+    assert.equal(form.formConfigAbility, 'ability://BoardEditAbility');
+  }
   assert.ok(manifest.forms.some(form => form.name === 'tiny_board_choices' && form.isDynamic));
   delete record.definition.source;
   delete record.definition.refreshMinutes;
@@ -205,6 +209,7 @@ async function main() {
     const draw = { id:'middle', label:'Middle', x:.4, y:.2, w:.2, h:.6 };
     const again = { id:'again', label:'Draw again', x:.7, y:.85, w:.2, h:.1 };
     const content = widgetContent(record, board.items[0], true);
+    assert.equal(content.editor, true);
     content.imageName = token + '.back.jpg';
     fs.writeFileSync(store.imagePath(id, content.imageName), 'initial back');
     // Simulate an existing installation that cached only the first tap.
@@ -223,9 +228,20 @@ async function main() {
       return {pixel:{release:async()=>{}},report:JSON.stringify(report)};
     };
     assert.deepEqual(published.get(id).targets,[draw]);
+    await store.preview(id, '450', content);
+    assert.equal(published.get('450').picture, content.imageName);
+    assert.equal(published.get('450').editor, true);
     assert.ok(!JSON.stringify(published.get(id)).includes('"revision"'));
     await BoardWidgetSource.choose(context,id,'old-frame','middle');
     assert.equal(paints,0);
+    const render = renderer.render;
+    let editorId;
+    provider.openFormEditAbility = (ability, id) => { assert.equal(ability, 'ability://BoardEditAbility'); editorId = id; };
+    renderer.render = async () => ({ pixel:{release:async()=>{}}, report:'null' });
+    await BoardWidgetSource.choose(context,id,content.imageName,draw.id);
+    assert.equal(editorId,id,'Previously cached multi-step buttons open the original HTML editor');
+    assert.equal(store.cached(id,token).imageName,content.imageName);
+    renderer.render = render;
     const updated = record.updatedAt;
     record.updatedAt++;
     await assert.rejects(BoardWidgetSource.choose(context,id,content.imageName,'middle'),/卡片已更改/);

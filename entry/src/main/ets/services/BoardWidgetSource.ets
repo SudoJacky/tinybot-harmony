@@ -1,3 +1,4 @@
+import { formProvider } from '@kit.FormKit';
 import { common } from '@kit.AbilityKit';
 import { boardPath, BoardItem, LifeBoard, parseLifeBoard } from '../model/LifeBoard';
 import { PanelRecord, parsePanelRecord, panelPath, validatePanelData, validatePanelViewState } from '../model/LifePanel';
@@ -19,6 +20,9 @@ export function widgetStamp(panel: PanelRecord, item: BoardItem): string {
   return JSON.stringify([panel.configRevision, panel.refreshedAt, panel.updatedAt, panel.inputs || {},
     panel.user, panel.viewState?.revision || '', item.viewState?.revision || '']);
 }
+export function supportsDesktopEditor(panel: PanelRecord): boolean {
+  return !!panel.definition.view && !['agent', 'provider-balance'].includes(panel.definition.source?.type || '');
+}
 export function supportsInlineRefresh(panel: PanelRecord): boolean {
   return !!panel.definition.desktop && ['api', 'json-url'].includes(panel.definition.source?.type || '');
 }
@@ -28,7 +32,7 @@ export function widgetContent(panel: PanelRecord, item: BoardItem, preview: bool
   const localWeb = !!panel.definition.view && !panel.definition.source && (preview || !panel.definition.desktop);
   const inline = localWeb || (!preview && supportsInlineRefresh(panel));
   return { title: panel.definition.title, lines: !preview && panel.definition.desktop ? desktopLines(panel.definition.desktop, panel.data) : [],
-    imageName: '', inlineRefresh: inline, openToRefresh: !inline, stamp: stamp, updated: panel.refreshedAt,
+    imageName: '', editor: supportsDesktopEditor(panel), inlineRefresh: inline, openToRefresh: !inline, stamp: stamp, updated: panel.refreshedAt,
     notice: panel.definition.source && !panel.refreshedAt ? t('尚未刷新') : '' };
 }
 class UnavailablePlacement extends Error {}
@@ -87,7 +91,12 @@ export class BoardWidgetSource {
           let edit: ChoiceResult | undefined;
           if (target) {
             edit = choiceEdit(rendered.report, target);
-            if (!edit) { throw new Error(t('此操作需要在 Tinybot 中完成')); }
+            if (!edit) {
+              // Older launcher caches can still contain buttons that lead to forms or transient DOM interactions.
+              await store.show(id, selection.token, cached, t('轻点桌面卡片即可打开半屏表单'));
+              if (store.current(id, selection.token)) { formProvider.openFormEditAbility('ability://BoardEditAbility', id); }
+              return;
+            }
           }
           content.targets = edit ? edit.targets : choiceTargets(rendered.report);
           const latest = await readPlacement(db, selection);
@@ -155,6 +164,10 @@ export class BoardWidgetSource {
       const db = await ArkDataRecords.open(context, selectedDatabaseName(context), true);
       try {
         const placement = await readPlacement(db, selection), panel = placement.panel, item = placement.item;
+        if (cached && cached.editor === undefined) {
+          cached.editor = supportsDesktopEditor(panel);
+          await store.show(id, selection.token, cached);
+        }
         if (!supportsInlineRefresh(panel)) { return; }
         if (!cached || cached.stamp !== widgetStamp(panel, item)) { current = widgetContent(panel, item); }
         const minutes = panel.definition.refreshMinutes;

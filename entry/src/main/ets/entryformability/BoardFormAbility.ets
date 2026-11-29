@@ -1,5 +1,5 @@
 import { Want } from '@kit.AbilityKit';
-import { FormExtensionAbility, formBindingData, formInfo } from '@kit.FormKit';
+import { FormExtensionAbility, formBindingData, formInfo, formProvider } from '@kit.FormKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { BoardWidgetStore, formIdValid } from '../services/BoardWidgetStore';
 import { LanguagePreferences } from '../services/LanguagePreferences';
@@ -23,14 +23,18 @@ export default class BoardFormAbility extends FormExtensionAbility {
     return result.data;
   }
   onFormEvent(id: string, message: string): void {
+    let action: Record<string, string>;
+    try { action = JSON.parse(message) as Record<string, string>; }
+    catch (error) { console.error('Invalid board widget action: ' + (error as Error).message); return; }
     try {
-      const action = JSON.parse(message) as Record<string, string>;
       if (action.message === 'chooseButton') {
         LanguagePreferences.initialize(this.context);
         BoardWidgetSource.choose(this.context, id, action.frame, action.button)
           .catch((error: Error) => console.error('Board choice failed: ' + error.message));
+      } else if (action.message === 'editWidget') {
+        formProvider.openFormEditAbility('ability://BoardEditAbility', id);
       } else if (action.message === 'refresh') { this.refresh(id, true); }
-    } catch (error) { console.error('Invalid board widget action: ' + (error as Error).message); }
+    } catch (error) { console.error('Board widget ' + action?.message + ' failed for ' + id + ': ' + (error as Error).message); }
   }
   onUpdateForm(id: string): void { this.refresh(id, false); }
   private refresh(id: string, manual: boolean): void {
