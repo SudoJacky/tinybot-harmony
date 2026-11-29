@@ -11,7 +11,7 @@ import { LifeBoards } from '../services/LifeBoards';
 import { LifePanels } from '../services/LifePanels';
 import { BoardWidgetArtwork } from './BoardWidgetArtwork';
 
-interface WidgetRender { key: number; panel: PanelRecord; selection: WidgetSelection; size: BoardWidgetSize; frameHeight: number; interactive: boolean; }
+interface WidgetRender { key: number; panel: PanelRecord; selection: WidgetSelection; size: BoardWidgetSize; frameHeight: number; }
 @Component
 export struct BoardWidgetHost {
   @StorageProp('tinybot.foreground') @Watch('changed') private foreground: boolean = false;
@@ -64,7 +64,7 @@ export struct BoardWidgetHost {
     const content = widgetContent(panel, item, selection.preview), id = instance.id, cached = store.cached(id, selection.token);
     if (cached?.stamp === content.stamp) { return; }
     if (selection.preview || !panel.definition.desktop) {
-      const job: WidgetRender = { key: ++this.sequence, panel: panel, selection: selection, size: instance.size, frameHeight: instance.frameHeight, interactive: !!instance.interactive };
+      const job: WidgetRender = { key: ++this.sequence, panel: panel, selection: selection, size: instance.size, frameHeight: instance.frameHeight };
       const pixel = await this.render(job);
       try {
         if (!this.foreground || !store.current(id, selection.token) || store.cached(id, selection.token)?.imageName !== cached?.imageName) { return; }
@@ -89,7 +89,7 @@ export struct BoardWidgetHost {
   build() {
     Column() {
       ForEach(this.renders, (job: WidgetRender) => {
-        BoardWidgetArtwork({ enableChoices: job.interactive, panel: job.panel, formSize: job.size, frameHeight: job.frameHeight,
+        BoardWidgetArtwork({ panel: job.panel, formSize: job.size, frameHeight: job.frameHeight,
           storage: new LifePanels(this.filesDir()).repository(job.selection.workspaceId).binding(job.panel.id, job.panel.configRevision),
           viewStorage: new LifeBoards(this.filesDir()).binding(job.selection.boardWorkspace, job.selection.boardId, job.selection.mountId),
           onReady: (pixel: image.PixelMap, choices: ChoiceTarget[]) => {

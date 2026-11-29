@@ -26,7 +26,7 @@ async (page, host, definitions, outputDirectory, balanceMotion, departure) => {
         if(data.type==='resize'&&options.autoHeight&&!options.fixedViewport&&window.messages.filter(message=>message.type==='resize').length<24){
           document.documentElement.style.height=(data.height+2)+'px';
         }
-        if(data.type==='storageLoad')channel.port1.postMessage(JSON.stringify({type:'storageResult',id:data.id,snapshot:window.stored}));
+        if(data.type==='storageLoad' && !options.holdStartupRead)channel.port1.postMessage(JSON.stringify({type:'storageResult',id:data.id,snapshot:window.stored}));
         if(data.type==='storageSave'){
           if(window.failSave||data.revision!==window.stored.revision)channel.port1.postMessage(JSON.stringify({type:'storageResult',id:data.id,error:'Test save conflict'}));
           else {window.stored={value:data.value,revision:'saved-'+ ++window.seq};channel.port1.postMessage(JSON.stringify({type:'storageResult',id:data.id,snapshot:window.stored}));}
@@ -40,12 +40,33 @@ async (page, host, definitions, outputDirectory, balanceMotion, departure) => {
       channel.port1.postMessage(JSON.stringify({type:'init',spec:view,values:{},active:true,desktopEditor:options.desktopEditor,paintStrip:options.paintStrip,widgetProbe:options.widgetProbe,snapshotMode:!!options.widgetProbe,preflight:!!(options.probe||options.widgetProbe),autoHeight:!!options.autoHeight,panel:context,
         panelProbe:options.probe?{width:options.width,height:spec.view.height,checks:spec.checks}:undefined}));
     },{spec,context,options});
+    if (options.holdStartupRead) {
+      await page.waitForFunction(() => messages.some(m => m.type === 'storageLoad'));
+      await page.evaluate(async () => {
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+        if (messages.some(m => m.type === 'ready')) throw Error('View reported ready before restoring the card');
+        const {id} = messages.find(m => m.type === 'storageLoad');
+        nativePort.postMessage(JSON.stringify({type:'storageResult', id, snapshot:window.stored}));
+      });
+    }
     try { await page.waitForFunction(()=>messages.some(message=>message.type==='ready'||message.type==='error')); }
     catch(error){
       const observed=await page.evaluate(()=>messages.map(message=>message.type));
       throw Error('Host did not complete '+spec.title+' startup at '+viewport.width+'px. Messages: '+JSON.stringify(observed),{cause:error});
     }
     const errors=await page.evaluate(()=>messages.filter(message=>message.type==='error'));
+    if (options.holdStartupRead && !errors.length) {
+      await page.evaluate(() => {
+        if (document.elementFromPoint(0, 0)?.tagName !== 'IFRAME' ||
+            document.body.lastElementChild.style.backgroundColor !== 'rgb(0, 255, 0)') throw Error('Missing unobtrusive content paint marker');
+        nativePort.postMessage(JSON.stringify({type:'contentPresentation', painted:false}));
+      });
+      await page.waitForFunction(() => messages.filter(m => m.type === 'ready').length >= 2);
+    }
+    if (!options.probe && !options.widgetProbe && !errors.length) {
+      await page.evaluate(() => nativePort.postMessage(JSON.stringify({type:'contentPresentation', painted:true})));
+      await page.waitForFunction(() => document.body.lastElementChild.tagName === 'IFRAME');
+    }
     const frame=page.frames().find(frame=>frame.parentFrame());
     if(errors.length){
       const layout=frame&&await frame.evaluate(()=>({width:innerWidth,height:innerHeight,controls:[...document.querySelectorAll('button')]
@@ -73,28 +94,41 @@ async (page, host, definitions, outputDirectory, balanceMotion, departure) => {
   }
   const form = { title: 'Departure', data: {}, view: { ...definitions.tarot.view, html: departure, css: '', js: '' } };
   for (const desktopEditor of [false, true]) {
-    const frame = await mount(form, { width: 344, desktopEditor });
+    const frame = await mount(form, { width: 344, desktopEditor, holdStartupRead: true });
     check(await frame.evaluate(() => tinybot.panel.desktopEditor) === desktopEditor, 'Desktop capability reflects the host');
+    check(!await page.evaluate(() => messages.some(m => m.type === 'desktopResult')), 'Opening an editor must not publish');
     await frame.locator('#place').fill('Marina');
+    if (desktopEditor) await page.waitForFunction(() => messages.some(m => m.type === 'desktopResult'));
     await frame.locator('#time').fill('10:01');
     await frame.locator('#mode').selectOption('骑行');
     await frame.locator('#generate').click();
     await frame.locator('#destination').waitFor({state:'visible'});
     check(await frame.locator('#destination').textContent() === 'Marina', 'Show the saved result');
     if (desktopEditor) {
+      check(await page.evaluate(() => stored.value.place === 'Marina'), 'Generated result uses persistent storage');
+      await page.evaluate(() => { messages.length = 0; });
+      await frame.locator('#edit').click();
       await page.waitForFunction(() => messages.some(m => m.type === 'desktopResult'));
-      await page.evaluate(() => nativePort.postMessage(JSON.stringify({type:'editorFrame', id:7, aspect:innerWidth/innerHeight})));
-      await page.waitForFunction(() => messages.some(m => m.type === 'editorFrame' && m.id === 7 && m.message === '[]'));
+      await frame.locator('#place').fill('Sentosa');
+      await frame.locator('#generate').click();
+      await page.waitForFunction(() => stored.value.place === 'Sentosa');
     } else {
       check(!await page.evaluate(() => messages.some(m=>m.type==='desktopResult')), 'Ordinary app cards must not publish to the launcher');
     }
   }
+  const mixed = { ...form, view: { ...form.view, html: `<input type="date"><div>${['prev','next','today','draw','reset'].map(id =>
+    '<button id="'+id+'">'+id+'</button>').join('')}</div><script>
+    let snapshot; tinybot.storage.load().then(s => {snapshot=s; document.querySelectorAll('button').forEach(b =>
+      b.onclick=async()=>{snapshot=await tinybot.storage.save({action:b.id},snapshot.revision)})});</script>` } };
+  const mixedTargets = await captureChoice(mixed,'?');
+  check(mixedTargets.length === 5 && mixedTargets.every(t => !t.flip), 'A date picker can share a widget with five ordinary actions');
+  const redraw = await captureChoice(mixed,'draw');
+  check(redraw.value.action === 'draw' && redraw.targets.length === 5, 'Run the original one-tap handler alongside a date picker');
   const oldCard = await mount(definitions.tarot, { width:344, desktopEditor:true });
   await oldCard.locator('#middle').click();
   await page.waitForFunction(() => stored.value?.position === 1);
-  await page.evaluate(() => nativePort.postMessage(JSON.stringify({ type:'editorFrame', id:8, aspect:innerWidth/innerHeight })));
-  await page.waitForFunction(() => messages.some(m => m.type === 'editorFrame' && m.id === 8 &&
-    JSON.parse(m.message).some(target => target.id === 'again')));
+  await oldCard.locator('#again').click();
+  await page.waitForFunction(() => stored.value === null);
   const tarotTargets=await captureChoice(definitions.tarot,'?');
   check(tarotTargets.map(t=>t.id).join(',')==='left,middle,right','Discover all original tarot controls in display order');
   const slowFlip={...definitions.tarot,view:{...definitions.tarot.view,

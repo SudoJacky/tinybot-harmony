@@ -1,7 +1,8 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { PageStyles } from '../common/PageStyles';
 import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Btn, Font, Radius, Space } from '../common/Theme';
+import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
 import { Banner, GroupCard, IconButton, NavRow, SectionHeader } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { contextualError } from '../model/DetailedError';
@@ -205,7 +206,7 @@ export struct FeedbackPanel {
         .enabled(!this.draftLocked()).onChange((enabled: boolean) => this.setLogAttached(enabled))
       Text(t('附加最近日志，帮助定位问题')).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_primary')).layoutWeight(1)
         .onClick(() => this.setLogAttached(!this.service.uploads.some((file: FeedbackUpload) => file.kind === 'log')))
-      if (this.fileBusy) { LoadingProgress().width(20).height(20) }
+      if (this.fileBusy) { LoadingProgress().width(20).height(20).transition(Motion.loadingExit) }
     }.width('100%').constraintSize({ minHeight: 44 }).margin({ top: Space.xs })
     Text(t('仅发送你填写的内容和所选附件，请勿包含密码、密钥或聊天隐私。最近日志仅在勾选后附加。'))
       .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(19).fontColor($r('app.color.text_tertiary')).width('100%')
@@ -335,7 +336,7 @@ export struct FeedbackPanel {
           if (this.service.error) { Banner({ text: this.service.error, compId: 'feedback-error' }) }
           if (this.service.notice) { Banner({ text: this.service.notice, danger: false }) }
           if (!this.service.ready && !this.service.busy) { Button(t('重试')).attributeModifier(Btn.tonal).onClick(() => this.start()) }
-          if (this.service.busy) { LoadingProgress().width(24).height(24).id('feedback-loading') }
+          if (this.service.busy) { ShuffleLoader({ diameter: 24, label: t('等待中') }).id('feedback-loading').transition(Motion.loadingExit) }
           if (this.service.progress) { Text(this.service.progress).fontSize(Font.small).fontColor($r('app.color.text_secondary')) }
           if (this.service.uncertain) {
             Banner({ text: t('提交结果尚未确认，请先查询近期反馈，避免重复提交。'), compId: 'feedback-uncertain' })

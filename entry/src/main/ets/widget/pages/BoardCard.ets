@@ -1,5 +1,7 @@
 import { BoardWidgetFields, BoardWidgetRefreshIcon } from '../BoardWidgetFace';
 
+import { ChoiceTarget } from '../../model/WidgetChoice';
+
 const storage = new LocalStorage();
 
 @Entry(storage)
@@ -13,6 +15,8 @@ struct BoardCard {
   @LocalStorageProp('editor') editor: boolean = false;
   @LocalStorageProp('picture') picture: string = '';
   @LocalStorageProp('inlineRefresh') inlineRefresh: boolean = false;
+  @LocalStorageProp('targets') targets: ChoiceTarget[] = [];
+  @LocalStorageProp('choiceError') feedback: string = '';
   @LocalStorageProp('status') status: string = '';
 
   @Builder
@@ -50,6 +54,16 @@ struct BoardCard {
         FormLink({ action: 'router', abilityName: 'EntryAbility', moduleName: 'entry',
           params: { tinybotAction: 'board-widget', widgetAction: this.title ? 'open' : 'choose', widgetId: this.widgetId } }) { this.face() }
           .width('100%').height('100%')
+      }
+      ForEach(this.targets, (target: ChoiceTarget) => {
+        FormLink({ action: 'message', params: { message: 'chooseButton', button: target.id, frame: this.picture } }) {
+          Row().width('100%').height('100%')
+        }.width((target.w * 100) + '%').height((target.h * 100) + '%')
+          .position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' }).accessibilityText(target.label)
+      }, (target: ChoiceTarget) => this.picture + target.id)
+      if (this.feedback && this.picture) {
+        Text(this.feedback).fontSize(12).fontColor(Color.White).backgroundColor('#D5222932').padding(6)
+          .position({ bottom: 4, left: 8 }).borderRadius(6)
       }
       if (this.title) { this.refreshButton() }
     }.width('100%').height('100%').clip(true).backgroundColor($r('app.color.surface'))

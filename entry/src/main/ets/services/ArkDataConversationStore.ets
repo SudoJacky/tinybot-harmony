@@ -3,7 +3,19 @@ import { ConversationCapture, CapturedConversation } from '../model/Conversation
 import { SessionRepository, ThreadCheckpoint } from './SessionContracts';
 import { ArkDataRecords, StoredRecord } from './ArkDataRecords';
 
+import { ProviderProfile, migrateProfiles, validateProviderProfiles } from '../model/ProviderProfiles';
+
 interface ConversationIndex { metadata: string; threadIds: string[]; }
+
+// Launcher requests need the saved provider settings, without loading conversations or starting a UI session.
+export async function savedProviderProfiles(db: ArkDataRecords): Promise<ProviderProfile[]> {
+  const raw = await db.read('app', 'index');
+  if (!raw) { throw new Error('ArkData conversation index is missing'); }
+  const header = JSON.parse((JSON.parse(raw) as ConversationIndex).metadata) as AppData;
+  const profiles = header.providerProfiles || migrateProfiles(header.config);
+  validateProviderProfiles(profiles);
+  return profiles;
+}
 
 export function conversationRecords(snapshot: CapturedConversation): StoredRecord[] {
   const index: ConversationIndex = { metadata: snapshot.header, threadIds: Array.from(snapshot.threads.keys()) };

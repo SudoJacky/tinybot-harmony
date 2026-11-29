@@ -1,7 +1,7 @@
 import { image } from '@kit.ImageKit';
 import { BoardWidgetSize, boardWidgetWidth } from '../model/HomePanel';
 import { WebUiStorage } from '../model/WebUi';
-import { ChoiceTarget, choiceEdit, choiceTargets } from '../model/WidgetChoice';
+import { ChoiceTarget, choiceTargets } from '../model/WidgetChoice';
 import { PanelRecord } from '../model/LifePanel';
 import { t } from '../model/I18n';
 import { LifePanelCard } from './LifePanelCard';
@@ -13,12 +13,6 @@ export struct BoardWidgetArtwork {
   @Prop frameHeight: number = 172;
   storage?: WebUiStorage;
   viewStorage?: WebUiStorage;
-  enableChoices: boolean = false;
-  @State private probe: string = '';
-  private base?: image.PixelMap;
-  private targets: ChoiceTarget[] = [];
-  private availableTargets: ChoiceTarget[] = [];
-  private index: number = 0;
   onReady: (pixel: image.PixelMap, choices: ChoiceTarget[]) => void = (pixel: image.PixelMap) => { pixel.release(); };
   onError: (reason: string) => void = () => {};
   private timer: number = -1;
@@ -29,47 +23,22 @@ export struct BoardWidgetArtwork {
 
   aboutToAppear(): void {
     this.mounted = true;
-    if (this.enableChoices && this.panel.definition.view && !this.panel.definition.source) { this.probe = '?'; }
     this.watchCapture();
   }
   private watchCapture(): void {
     clearTimeout(this.timeout);
     this.timeout = setTimeout(() => this.failed(t('生成桌面预览超时')), 12000);
   }
-  aboutToDisappear(): void { this.mounted = false; this.base?.release(); this.base = undefined; clearTimeout(this.timer); clearTimeout(this.timeout); }
-  private ready(pixel: image.PixelMap): void {
+  aboutToDisappear(): void { this.mounted = false; clearTimeout(this.timer); clearTimeout(this.timeout); }
+  private ready(pixel: image.PixelMap, report?: string): void {
     if (!this.mounted || this.finished) { pixel.release(); return; }
-    this.finished = true; clearTimeout(this.timeout); this.onReady(pixel, this.availableTargets);
-  }
-  private captured(probe: string, pixel: image.PixelMap, report?: string): void {
-    if (!this.mounted || this.finished || probe !== this.probe) { pixel.release(); return; }
-    clearTimeout(this.timeout);
-    if (!this.probe) { this.ready(pixel); return; }
-    if (this.probe === '?') {
-      this.base = pixel;
-      this.targets = choiceTargets(report || '[]');
-    } else {
-      try {
-        const edit = choiceEdit(report || '', this.targets[this.index]);
-        if (edit) {
-          this.availableTargets.push(this.targets[this.index]);
-        }
-      } finally { pixel.release(); }
-      this.index++;
-    }
-    if (!this.mounted) { return; }
-    this.nextChoice();
-  }
-  private nextChoice(): void {
-    if (this.index < this.targets.length) { this.probe = this.targets[this.index].id; this.watchCapture(); return; }
-    const base = this.base!;
-    this.base = undefined; this.ready(base);
+    let targets: ChoiceTarget[] = [];
+    try { if (report) { targets = choiceTargets(report); } }
+    catch (error) { pixel.release(); this.failed((error as Error).message); return; }
+    this.finished = true; clearTimeout(this.timeout); this.onReady(pixel, targets);
   }
   private failed(message: string): void {
     if (!message || !this.mounted || this.finished) { return; }
-    if (this.base && this.probe !== '?' && this.index < this.targets.length) {
-      console.warn('Desktop choice unavailable: ' + message); this.index++; this.nextChoice(); return;
-    }
     this.finished = true; clearTimeout(this.timeout); this.onError(message);
   }
   private captureNative(): void {
@@ -81,15 +50,13 @@ export struct BoardWidgetArtwork {
     }, 200);
   }
   build() {
-    ForEach([this.probe], (probe: string) => {
     LifePanelCard({ panel: this.panel, interactive: false, onBoard: true, cardSize: 'L', showFooter: false,
-      viewHeight: this.frameHeight, frameHeight: this.frameHeight, snapshotMode: true,
+      viewHeight: this.frameHeight, frameHeight: this.frameHeight, snapshotMode: true, desktopArtwork: true,
       storage: this.storage, viewStorage: this.viewStorage,
-      widgetProbe: probe, onSnapshot: (pixel: image.PixelMap, report?: string) => {
-        try { this.captured(probe, pixel, report); } catch (error) { this.failed((error as Error).message); }
-      }, onSnapshotError: (reason: string) => { if (this.probe === probe) { this.failed(reason); } } })
+      widgetProbe: this.panel.definition.view && !this.panel.definition.source ? '?' : '', onSnapshot: (pixel: image.PixelMap, report?: string) => {
+        this.ready(pixel, report);
+      }, onSnapshotError: (reason: string) => { this.failed(reason); } })
       .width(boardWidgetWidth(this.formSize)).height(this.frameHeight).clip(true).id(this.captureId)
       .onAreaChange(() => this.captureNative())
-    }, (probe: string) => probe)
   }
 }

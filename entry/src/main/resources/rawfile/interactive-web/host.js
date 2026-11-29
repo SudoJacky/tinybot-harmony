@@ -3,7 +3,7 @@
   'use strict';
   const config = JSON.parse(document.getElementById('vendor').textContent);
   const library = config.library;
-  let port, frame, paintStrip, initialized = false;
+  let port, frame, paintStrip, paintMark, initialized = false;
   const chartChunks = [];
   const send = data => port.postMessage(JSON.stringify(data));
   const script = text => '<script>' + text.replace(/<\/script/gi, '<\\/script') + '</script>';
@@ -22,6 +22,36 @@
     theme();
     const copy = value => JSON.parse(JSON.stringify(value));
     const send = value => parent.postMessage({ channel: 'tinybot-frame', ...value }, '*');
+    // Only user edits produce drafts. Timers, clocks and animations never drive launcher updates.
+    let draftTimer, persistentEdit = false;
+    function publishDraft() {
+      clearTimeout(draftTimer); draftTimer = undefined;
+      if (initial.desktopEditor && active && !persistentEdit && !refreshPending && !storagePending.size) send({type:'desktopResult'});
+    }
+    function draftAfterPaint(delay) {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(publishDraft)), delay);
+    }
+    if (initial.desktopEditor) {
+      for (const type of ['pointerdown', 'keydown']) addEventListener(type, event => {
+        if (event.isTrusted) persistentEdit = false;
+      }, true);
+      for (const type of ['input', 'change', 'compositionend']) addEventListener(type, event => {
+        if (!event.isTrusted || event.isComposing) return;
+        persistentEdit = false; draftAfterPaint(type === 'input' ? 180 : 0);
+      }, true);
+      addEventListener('click', event => {
+        if (!event.isTrusted || !event.target.closest?.('button,[role="button"],a,summary')) return;
+        persistentEdit = false;
+        // Detect older buttons that only change the DOM, without observing the card's ongoing animations.
+        const observer = new MutationObserver(() => { observer.disconnect(); draftAfterPaint(0); });
+        observer.observe(document.body, {subtree:true, childList:true, attributes:true, characterData:true});
+        requestAnimationFrame(() => observer.disconnect());
+      }, true);
+      const flushDraft = () => { if (draftTimer !== undefined) publishDraft(); };
+      addEventListener('pagehide', flushDraft);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) flushDraft(); });
+    }
     const failure = error => {
       failed = true;
       let detail = String(error?.stack || error?.message || error);
@@ -63,14 +93,6 @@
       } else if (data.type === 'panelMailResult' && mailPending?.id === data.id) {
         const request = mailPending; mailPending = undefined;
         if (data.error) request.reject(new Error(data.error)); else request.resolve(copy(data.mail));
-      } else if (data.type === 'editorFrame' && initial.desktopEditor && active) {
-        // Capture the hit regions from the same responsive document and viewport as the published image.
-        const report = () => {
-          if (Math.abs(innerWidth - data.aspect * innerHeight) <= 2) {
-            send({type:'editorFrame', id:data.id, message:JSON.stringify(discover(new Map()))});
-          }
-        };
-        requestAnimationFrame(() => requestAnimationFrame(report));
       } else if (data.type === 'snapshot' && initial.snapshotMode) {
         widgetFrame().then(message => requestAnimationFrame(() => requestAnimationFrame(() => {
           if (!failed) send({ type: 'snapshotReady', message });
@@ -104,19 +126,18 @@
     }
     function discover(usable) {
       usable.clear();
-      if (document.querySelector('input:not([type="hidden"]),textarea,select,[contenteditable="true"]')) return [];
       const buttons = [...document.querySelectorAll('button,[role="button"]')];
       const targets = buttons.flatMap((el, index) => {
         const rect = el.getBoundingClientRect(), label = (el.getAttribute('aria-label') || el.textContent || '').trim();
-        if (!label || el.disabled || el.matches('[aria-disabled="true"], [inert] *') || !rect.width || !rect.height ||
+        if (!label || el.disabled || (el.type === 'submit' && el.form?.querySelector('input:not([type="hidden"]),select,textarea')) || el.matches('[aria-disabled="true"], [inert] *') || !rect.width || !rect.height ||
             rect.left < 0 || rect.top < 0 || rect.right > innerWidth + .01 || rect.bottom > innerHeight + .01 ||
             !el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return [];
         const id = /^[a-zA-Z][\w-]{0,63}$/.test(el.id) && !usable.has(el.id) ? el.id : '@' + index;
         usable.set(id, el);
-        return [{ id, label: label.slice(0,96), x: rect.left / innerWidth, y: rect.top / innerHeight,
+        return [{ id, label: label.slice(0,96), flip: el.matches('[data-tinybot-motion="flip"], .spread > .card'), x: rect.left / innerWidth, y: rect.top / innerHeight,
           w: rect.width / innerWidth, h: rect.height / innerHeight }];
       });
-      return targets.length <= 3 ? targets : [];
+      return targets.slice(0, 32);
     }
     async function widgetFrame() {
       if (!initial.widgetProbe) return undefined;
@@ -160,6 +181,7 @@
       if (type === 'storageSave' && (value === undefined || typeof revision !== 'string' || !revision)) {
         return Promise.reject(new Error('Use the revision returned by tinybot.storage.load() or save().'));
       }
+      if (type === 'storageSave') persistentEdit = true;
       const request = JSON.parse(JSON.stringify({ type, id: ++seq, value, revision, scope }));
       return new Promise((resolve, reject) => { storagePending.set(request.id, { resolve: result => {
         if (initial.widgetProbe && type === 'storageLoad') loaded.set(scope || 'shared', copy(result));
@@ -177,7 +199,7 @@
       panel: Object.freeze({
         get desktopEditor() { return initial.desktopEditor === true; },
         finish() {
-          if (initial.desktopEditor && active && navigator.userActivation.hasBeenActive) send({type:'desktopResult'});
+          if (initial.desktopEditor && active && navigator.userActivation.hasBeenActive) draftAfterPaint(0);
         },
         get context() { return copy(panel); },
         viewState: Object.freeze({
@@ -204,6 +226,7 @@
           if (rehearsing) unsupported = true;
           if (!active || initial.preflight || initial.snapshotMode || !panel?.canRefresh) return Promise.reject(new Error('Card refresh is unavailable in this view.'));
           if (refreshPending) return Promise.reject(new Error('A refresh is already in progress.'));
+          persistentEdit = true;
           return new Promise((resolve, reject) => { refreshPending = { id: ++seq, resolve, reject }; send({ type: 'panelRefresh', id: seq, inputs }); });
         }
       }),
@@ -283,6 +306,11 @@
             await eventually(() => { if (storagePending.size) throw Error('Storage operation did not finish'); });
             await pause(); checking = false;
           }
+          if (!initial.snapshotMode && !initial.preflight) {
+            // Older cards often start storage.load().then(render) without returning that promise.
+            do { await new Promise(requestAnimationFrame); } while (storagePending.size && !failed);
+            await new Promise(requestAnimationFrame);
+          }
           if (!failed) send({ type: 'ready' });
         } catch (error) { checking = false; failure(error); }
       }, initial.preflight && !tapReady ? 250 : 0);
@@ -298,6 +326,12 @@
     chartChunks.length = 0;
     if (spec.library === 'charts' && (!chartScript || !/^[A-Za-z0-9+/=]+$/.test(data.chartFont))) throw new Error('Chart preview assets are missing');
     frame = document.createElement('iframe');
+    if (!data.snapshotMode && !data.preflight) {
+      // The native loading cover hides this marker until ArkWeb presents the mounted document.
+      paintMark = document.createElement('i');
+      paintMark.setAttribute('aria-hidden','true');
+      paintMark.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;pointer-events:none;z-index:1';
+    }
     if (data.paintStrip) {
       frame.style.height = 'calc(100% - ' + data.paintStrip + 'px)';
       paintStrip = document.createElement('div');
@@ -323,6 +357,7 @@
       script('Promise.resolve((async()=>{\n' + spec.js + '\n})()).then(__tinybotReady).catch(__tinybotError);\n//# sourceURL=tinybot-generated.js') + '</body></html>';
     document.body.append(frame);
     if (paintStrip) document.body.append(paintStrip);
+    if (paintMark) document.body.append(paintMark);
   }
   addEventListener('message', event => {
     if (!port && event.data === 'tinybot-web-port' && event.ports.length === 1 && !frame) {
@@ -334,6 +369,10 @@
             if (typeof data.chunk !== 'string' || data.chunk.length > 131072 || chartChunks.length >= 24) throw new Error('Invalid chart preview asset chunk');
             chartChunks.push(data.chunk);
           } else if (data.type === 'init') mount(data);
+          else if (data.type === 'contentPresentation' && paintMark) {
+            if (data.painted) { paintMark.remove(); paintMark = undefined; }
+            else requestAnimationFrame(() => { if (paintMark) send({type:'ready'}); });
+          }
           else if (frame) frame.contentWindow.postMessage({ channel: 'tinybot-host', ...data }, '*');
         } catch (error) { send({ type: 'error', message: String(error.stack || error.message) }); }
       };
@@ -345,15 +384,16 @@
       }
       else if (data.type === 'annotationTarget') send({ type: 'annotationTarget', target: data.target });
       else if (data.type === 'storageLoad') send({ type: 'storageLoad', id: data.id, scope: data.scope });
-      else if (data.type === 'editorFrame' && typeof data.message === 'string' && data.message.length <= 2048)
-        send({type:'editorFrame', id:data.id, message:data.message});
       else if (data.type === 'desktopResult') send({ type: 'desktopResult' });
       else if (data.type === 'panelRefresh') send({ type: 'panelRefresh', id: data.id, inputs: data.inputs });
       else if (data.type === 'panelMailRead') send({ type: 'panelMailRead', id: data.id, mail: data.mail });
       else if (data.type === 'storageSave') send({ type: 'storageSave', id: data.id, value: data.value, revision: data.revision, scope: data.scope });
       else if (data.type === 'save') send({ type: 'save', id: data.id, values: data.values });
       else if (data.type === 'resize') send({ type: 'resize', height: data.height });
-      else if (data.type === 'ready') send({ type: 'ready' });
+      else if (data.type === 'ready') {
+        if (paintMark) paintMark.style.backgroundColor = '#00ff00';
+        send({ type: 'ready' });
+      }
       else if (data.type === 'snapshotReady') {
         if (paintStrip) paintStrip.style.backgroundColor = '#00ff00';
         send({ type: 'snapshotReady', message: typeof data.message === 'string' && data.message.length <= 16384 ? data.message : undefined });

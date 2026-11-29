@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Btn } from '../common/Theme';
+import { Motion, Btn } from '../common/Theme';
 import { Banner } from '../common/Widgets';
 import { PanelEntry } from '../model/LifePanel';
 import { LifePanels } from '../services/LifePanels';
@@ -56,7 +56,7 @@ export struct PanelConnectionPanel {
         if (this.connected) {
           Button(t('断开连接')).attributeModifier(Btn.tonal).enabled(!this.busy).onClick(() => { this.run('disconnect'); })
         }
-        if (this.busy) { LoadingProgress().width(28).height(28) }
+        if (this.busy) { LoadingProgress().width(28).height(28).transition(Motion.loadingExit) }
         if (this.error) { Banner({ text: this.error }) }
       }.width('100%').padding(24).alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%').align(Alignment.TopStart)

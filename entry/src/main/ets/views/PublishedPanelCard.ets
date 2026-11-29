@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { common } from '@kit.AbilityKit';
 import { PublishedPanel } from '../model/PublishedPanel';
 import { PanelEntry } from '../model/LifePanel';
@@ -6,7 +7,7 @@ import { LifeBoards } from '../services/LifeBoards';
 import { PanelChanges } from '../services/PanelChanges';
 import { Diagnostics } from '../model/Diagnostics';
 import { LifePanelCard } from './LifePanelCard';
-import { Btn, Radius, systemInsets } from '../common/Theme';
+import { Motion, Btn, Radius, systemInsets } from '../common/Theme';
 import { t } from '../model/I18n';
 import { PanelTarget, PanelReference, BoardEntry, referenceKey } from '../model/LifeBoard';
 @Component
@@ -90,14 +91,14 @@ export struct PublishedPanelCard {
     Scroll() {
       Column({ space: 14 }) {
         Text(t('可选择多个看板，勾选后立即保存。')).fontSize(12).fontColor($r('app.color.text_secondary'))
-        if (this.pinLoading) { LoadingProgress().width(24).height(24) }
+        if (this.pinLoading) { ShuffleLoader({ diameter: 24, label: t('等待中') }).transition(Motion.loadingExit) }
         ForEach(this.boards.filter((entry: BoardEntry) => !entry.board.archived).map((entry: BoardEntry) => entry.workspaceId + '/' + entry.board.id), (key: string) => {
           Row({ space: 12 }) {
             Checkbox().select(this.pinned(key)).enabled(!this.pinSaving && !this.pinLoading)
               .accessibilityText(this.board(key).board.title)
               .onChange((present: boolean) => { if (present !== this.pinned(key)) { this.pin(this.board(key), present); } })
             Text(this.board(key).board.title).fontSize(16).layoutWeight(1)
-          }.width('100%').constraintSize({ minHeight: 48 })
+          }.width('100%').constraintSize({ minHeight: 48 }).transition(Motion.contentEnter)
         }, (key: string) => key)
         TextInput({ text: this.boardTitle, placeholder: t('看板名称') }).maxLength(80).enabled(!this.pinSaving && !this.pinLoading)
           .onChange((value: string) => { this.boardTitle = value; })
@@ -127,14 +128,14 @@ export struct PublishedPanelCard {
         onOpen: () => this.open({ workspaceId: this.entry(key).workspaceId, panelId: this.entry(key).panel.id }) })
       Button(t('固定到看板')).attributeModifier(Btn.tonal).width('100%').id('pin-published-panel-' + this.entry(key).panel.id)
         .enabled(!this.entry(key).panel.archived && !this.pinSaving && !this.pinLoading).onClick(() => { this.openPicker(this.entry(key)); })
-    }.width('100%')
+    }.width('100%').transition(Motion.contentEnter)
   }
   build() {
     Column({ space: 12 }) {
       if (this.reference.target.boardId) {
         Button(this.title || this.reference.title).attributeModifier(Btn.text).onClick(() => this.open(this.reference.target))
       }
-      if (this.loading) { LoadingProgress().width(24).height(24) }
+      if (this.loading) { ShuffleLoader({ diameter: 24, label: t('等待中') }).transition(Motion.loadingExit) }
       ForEach(this.entries.map((entry: PanelEntry) => this.entryKey(entry)), (key: string) => {
         this.preview(key)
       }, (key: string) => key)

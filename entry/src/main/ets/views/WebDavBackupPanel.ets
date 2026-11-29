@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
-import { Btn, Font, Space, Styles } from '../common/Theme';
+import { Motion, Btn, Font, Space, Styles } from '../common/Theme';
 import { Banner, GroupCard, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
 import { getLocale, t } from '../model/I18n';
@@ -257,9 +257,9 @@ export struct WebDavBackupPanel {
         LoadingProgress().width(20).height(20).color(this.appearance.accent)
         Text(this.status).id('webdav-progress').fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
           .fontColor($r('app.color.text_secondary')).layoutWeight(1)
-      }.width('100%').padding({ left: Space.sm, right: Space.sm, top: Space.sm })
+      }.width('100%').padding({ left: Space.sm, right: Space.sm, top: Space.sm }).transition(Motion.loadingExit)
     } else if (this.status) {
-      Banner({ text: this.status, danger: false, compId: 'webdav-status', icon: $r('sys.symbol.checkmark') })
+      Banner({ text: this.status, danger: false, compId: 'webdav-status', icon: $r('sys.symbol.checkmark') }).transition(Motion.contentEnter)
         .margin({ top: Space.sm })
     }
     if (this.error) { Banner({ text: this.error, compId: 'webdav-error' }).margin({ top: Space.sm }) }

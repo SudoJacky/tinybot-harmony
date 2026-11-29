@@ -8,7 +8,7 @@ import { CloudBackup, CloudBackupItem, cloudBackupError, latestCloudBackup } fro
 import { reviewBackupRestore } from './BackupRestoreReview';
 import { AutoCloudBackup, autoCloudBackup } from '../services/AutoCloudBackup';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
-import { Btn, Space } from '../common/Theme';
+import { Motion, Btn, Space } from '../common/Theme';
 import { Banner, GroupCard, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
 import { BackupLoginRequired, huaweiAccount } from '../services/HuaweiAccount';
 import { NativeData } from '../services/NativeData';
@@ -265,9 +265,9 @@ export struct BackupPanel {
           Row({ space: Space.sm }) {
             LoadingProgress().width(20).height(20).color(this.appearance.accent)
             Text(this.status).fontSize(13).fontColor($r('app.color.text_secondary'))
-          }.width('100%')
+          }.width('100%').transition(Motion.loadingExit)
         } else if (this.status) {
-          Banner({ text: this.status, danger: false, compId: 'cloud-backup-status' })
+          Banner({ text: this.status, danger: false, compId: 'cloud-backup-status' }).transition(Motion.contentEnter)
         }
         if (this.error) { Banner({ text: this.error, compId: 'cloud-backup-error' }) }
         if (this.needsLogin) {

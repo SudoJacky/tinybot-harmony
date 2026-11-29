@@ -1,7 +1,8 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
-import { Btn, Font, Radius, Space } from '../common/Theme';
+import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, GroupCard, SwitchRow } from '../common/Widgets';
 
 @Component
@@ -62,10 +63,10 @@ export struct MemoryDraftPanel {
     Column() {
       if (this.loading) {
         Column({ space: Space.md }) {
-          LoadingProgress().width(36).height(36).color(this.appearance.accent)
+          ShuffleLoader({ diameter: 36, label: t('正在提炼值得记住的信息…') })
           Text(t("正在提炼值得记住的信息…")).fontFamily(this.appearance.fontFamily).fontSize(15).fontColor($r('app.color.text_primary'))
           Text(t("确认前不会写入记忆")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
-        }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+        }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).transition(Motion.loadingExit)
       } else {
         Scroll() {
           Column({ space: Space.md }) {
@@ -92,7 +93,7 @@ export struct MemoryDraftPanel {
             }
             if (this.error) { Banner({ text: this.error }) }
           }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.lg })
-        }.layoutWeight(1).width('100%').scrollBar(BarState.Off).align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
+        }.layoutWeight(1).width('100%').scrollBar(BarState.Off).align(Alignment.Top).edgeEffect(EdgeEffect.Spring).transition(Motion.contentEnter)
       }
       if (this.loading && this.error) { Banner({ text: this.error }).padding({ left: Space.page, right: Space.page }) }
       BottomBar({ sheet: true }) {

@@ -1,6 +1,7 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { image } from '@kit.ImageKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Btn } from '../common/Theme';
+import { Motion, Btn } from '../common/Theme';
 import { BoardEntry, BoardItem } from '../model/LifeBoard';
 import { ChoiceTarget } from '../model/WidgetChoice';
 import { PanelEntry } from '../model/LifePanel';
@@ -99,7 +100,7 @@ export struct BoardWidgetPicker {
       Stack() {
         if (this.showsArtwork()) {
           ForEach([this.renderKey()], (key: string) => {
-            BoardWidgetArtwork({ enableChoices: !!this.instance.interactive, panel: this.card().entry.panel, formSize: this.instance.size, frameHeight: this.instance.frameHeight,
+            BoardWidgetArtwork({ panel: this.card().entry.panel, formSize: this.instance.size, frameHeight: this.instance.frameHeight,
               storage: new LifePanels(this.filesDir).repository(this.card().entry.workspaceId)
                 .binding(this.card().entry.panel.id, this.card().entry.panel.configRevision),
               viewStorage: new LifeBoards(this.filesDir).binding(this.board().board.workspaceId, this.board().board.board.id, this.card().item.mountId!),
@@ -113,12 +114,12 @@ export struct BoardWidgetPicker {
             if (!this.showsArtwork()) {
               this.summary(this.fields())
             } else if (this.pixel && this.pixelKey === this.renderKey()) {
-              Image(this.pixel).width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityText(this.card().entry.panel.definition.title)
+              Image(this.pixel).width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityText(this.card().entry.panel.definition.title).transition(Motion.contentEnter)
             } else if (this.failure && this.failureKey === this.renderKey()) {
               Button(t('重试')).attributeModifier(Btn.tonal).align(Alignment.Center)
                 .onClick(() => { this.failure = ''; this.attempt++; })
             } else {
-              LoadingProgress().width(24).height(24).color(this.appearance.accent).align(Alignment.Center)
+              ShuffleLoader({ diameter: 24, label: t('等待中') }).align(Alignment.Center).transition(Motion.loadingExit)
             }
             BoardWidgetRefreshIcon({ artwork: this.showsArtwork() }).margin({ top: 10, right: 10 }).accessibilityLevel('no')
           }.width(this.previewWidth()).height(this.previewHeight())
@@ -162,8 +163,9 @@ export struct BoardWidgetPicker {
           Column({ space: 12 }) {
             this.preview()
             if (this.card().entry.panel.definition.view) {
-              Text(this.instance.interactive && this.showsArtwork() && this.pixelKey === this.renderKey() && this.availableTargets.length ?
+              Text(this.showsArtwork() && this.pixelKey === this.renderKey() && this.availableTargets.length ?
                 t('可在桌面点选 {0} 个按钮', [String(this.availableTargets.length)]) : !supportsDesktopEditor(this.card().entry.panel) ?
+                  this.card().entry.panel.definition.source?.type === 'provider-balance' ? t('点右上角可在桌面查询余额') :
                   t('此卡片的数据源需要在 Tinybot 中运行') : t('轻点桌面卡片即可打开半屏表单'))
                 .fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
             }
@@ -171,7 +173,7 @@ export struct BoardWidgetPicker {
               Row({ space: 12 }) {
                 Column({ space: 2 }) {
                   Text(t('数据摘要')).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
-                  Text(this.original ? (this.card().entry.panel.definition.source ? t('原样显示，刷新时打开 Tinybot') : t('原样显示，在桌面刷新')) : supportsInlineRefresh(this.card().entry.panel) ?
+                  Text(this.original ? (widgetContent(this.card().entry.panel, this.card().item, true).openToRefresh ? t('原样显示，刷新时打开 Tinybot') : t('原样显示，在桌面刷新')) : supportsInlineRefresh(this.card().entry.panel) ?
                     t('在桌面直接刷新数据') : t('只显示这张卡片的数据字段'))
                     .fontSize(12).fontColor($r('app.color.text_secondary'))
                 }.layoutWeight(1).alignItems(HorizontalAlign.Start)

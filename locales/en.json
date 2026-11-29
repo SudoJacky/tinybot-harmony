@@ -3210,5 +3210,6 @@
   "轻点桌面卡片即可打开半屏表单": "Tap the home screen widget to open its form",
   "请稍后重试": "Please try again shortly",
   "此卡片的数据源需要在 Tinybot 中运行": "Open Tinybot to run this card’s data source",
-  "选择看板卡片": "Choose a board card"
+  "选择看板卡片": "Choose a board card",
+  "点右上角可在桌面查询余额": "Tap the top-right button to check your balance on the home screen"
 }
