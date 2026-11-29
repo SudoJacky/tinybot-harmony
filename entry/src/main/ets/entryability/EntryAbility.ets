@@ -98,7 +98,7 @@ export default class EntryAbility extends UIAbility {
     try { this.mainWindow.setWindowBackgroundColor(dark ? '#151719' : '#F7F8FA'); }
     catch (error) { Diagnostics.log('error', 'app', 'bar_failed', undefined, error as Error); }
     this.mainWindow.setWindowSystemBarProperties({ statusBarColor: '#00000000',
-      navigationBarColor: dark ? '#151719' : '#F7F8FA', statusBarContentColor: dark ? '#FFFFFF' : '#000000' })
+      navigationBarColor: '#00000000', statusBarContentColor: dark ? '#FFFFFF' : '#000000' })
       .catch((err: Error) => Diagnostics.log('error', 'app', 'bar_failed', undefined, err));
   }
 
