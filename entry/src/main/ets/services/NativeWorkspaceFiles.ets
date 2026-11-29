@@ -384,7 +384,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
         throw new ToolFailure('FS_STALE_VERSION', t('文件自上次读取后已变化，请重新读取再修改。'), 'read_file', { path: path });
       }
       cancellation.check();
-      await store.write(path, content); NativeWorkspaceFiles.contentRevision++;
+      await store.writeChecked(path, content, before); NativeWorkspaceFiles.contentRevision++;
       return { path: path, bytes: bytes, written: true, before: before || '', after: content, created: before === undefined, version: version };
     });
   }

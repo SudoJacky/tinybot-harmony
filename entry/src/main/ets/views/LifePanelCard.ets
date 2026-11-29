@@ -1,3 +1,6 @@
+import { common } from '@kit.AbilityKit';
+import { image } from '@kit.ImageKit';
+import { BoardEditorFrame } from '../services/WidgetSurface';
 import { PanelInputs, resolvePanelInputs } from '../model/PanelContract';
 import { MailBody, MailReadRequest } from '../model/Mail';
 import { Cancellation } from '../services/Cancellation';
@@ -153,6 +156,14 @@ export struct LifePanelCard {
   @Prop onBoard: boolean = false;
   @Prop cardSize: string = '';
   @Prop detail: boolean = false;
+  @Prop snapshotMode: boolean = false;
+  widgetProbe: string = '';
+  widgetActivation?: Promise<string>;
+  widgetContext?: common.FormExtensionContext;
+  onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
+  onEditorReady?: (capture: (aspect: number) => Promise<BoardEditorFrame>) => void;
+  onEditorFinish?: () => void;
+  onSnapshotError: (error: string) => void = () => {};
   @Prop timestamp: string = '';
   @Prop showFooter: boolean = true;
   @Prop editing: boolean = false;
@@ -296,32 +307,36 @@ export struct LifePanelCard {
           Button({ type: ButtonType.Normal }) { Text('⋯').fontSize(24).fontColor($r('app.color.text_secondary')) }
             .backgroundColor(Color.Transparent).borderRadius(8).width(36).height(40).padding(0)
             .clickEffect(Motion.pressSmall).bindMenu(this.menu()).accessibilityText(t('卡片选项'))
-        } else if (!this.interactive) {
+        } else if (!this.interactive && !this.snapshotMode) {
           IconButton({ chevron: 'right', label: t('打开卡片「{0}」', [this.panel.definition.title]),
             diameter: 36, onTap: this.onOpen })
         }
       }.width('100%').padding(this.panel.definition.view ? { left: 12, right: 12, top: 4, bottom: 4 } : 0)
       }
-      if (this.panel.runtimeError) {
-        Text(this.panel.runtimeError).fontSize(12).fontColor($r('app.color.danger')).maxLines(3).padding(12)
-        if (this.interactive) { Button(t('让 AI 修复')).attributeModifier(Btn.tonal).onClick(this.onEdit).margin(8) }
-      }
-      if (this.panel.error) {
-        Text(panelErrorText(this.panel.error)).fontSize(12).fontColor($r('app.color.danger')).maxLines(this.detail ? 8 : 3)
-          .width('100%').accessibilityText(t('刷新失败：{0}', [panelErrorText(this.panel.error)]))
-          .padding(this.panel.definition.view ? { left: 12, right: 12, bottom: 8 } : 0)
-      }
-      if (this.panel.definition.source && !this.panel.refreshedAt) {
-        Text(t('初始数据 · 尚未从数据源更新')).fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
-          .padding(this.panel.definition.view ? { left: 12, right: 12, bottom: 8 } : 0)
-      }
-      if (this.panel.paused && this.panel.definition.source) {
-        Text(t('自动更新已暂停')).fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
-          .padding(this.panel.definition.view ? { left: 12, right: 12, bottom: 8 } : 0)
+      if (!this.snapshotMode || !this.panel.definition.view) {
+        if (this.panel.runtimeError) {
+          Text(this.panel.runtimeError).fontSize(12).fontColor($r('app.color.danger')).maxLines(3).padding(12)
+          if (this.interactive) { Button(t('让 AI 修复')).attributeModifier(Btn.tonal).onClick(this.onEdit).margin(8) }
+        }
+        if (this.panel.error) {
+          Text(panelErrorText(this.panel.error)).fontSize(12).fontColor($r('app.color.danger')).maxLines(this.detail ? 8 : 3)
+            .width('100%').accessibilityText(t('刷新失败：{0}', [panelErrorText(this.panel.error)]))
+            .padding(this.panel.definition.view ? { left: 12, right: 12, bottom: 8 } : 0)
+        }
+        if (this.panel.definition.source && !this.panel.refreshedAt) {
+          Text(t('初始数据 · 尚未从数据源更新')).fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+            .padding(this.panel.definition.view ? { left: 12, right: 12, bottom: 8 } : 0)
+        }
+        if (this.panel.paused && this.panel.definition.source) {
+          Text(t('自动更新已暂停')).fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+            .padding(this.panel.definition.view ? { left: 12, right: 12, bottom: 8 } : 0)
+        }
       }
       if (this.panel.definition.view) {
         if (this.storage) {
           WebUiView({ content: this.viewContent(), storage: this.storage, viewStorage: this.viewStorage, panelContext: this.context(),
+            onEditorReady: this.onEditorReady, onEditorFinish: this.onEditorFinish,
+            widgetProbe: this.widgetProbe, widgetActivation: this.widgetActivation, widgetContext: this.widgetContext, snapshotMode: this.snapshotMode, preflight: this.snapshotMode, onSnapshot: this.onSnapshot, onValidation: this.onSnapshotError,
             interactive: this.interactive && !this.panel.archived && !this.editing && !this.layoutAction, preferParentScroll: !this.detail, viewportHeight: this.viewHeight, onPanelRefresh: this.onRun, onPanelReadMail: this.onReadMail,
             onHeight: (height: number) => { this.contentHeight = height; },
             onRuntimeError: (message: string) => this.onRuntimeError(message, this.panel.configRevision) })

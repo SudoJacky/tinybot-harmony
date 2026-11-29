@@ -66,7 +66,7 @@ export class LifePanelTools implements AgentTools {
   }
   private publicationTool(validateOnly: boolean): ToolDefinition {
     const properties: Record<string, ToolProperty> = {
-      'path': { type: 'string', description: 'Current workspace .panel.json path' },
+      'path': { type: 'string', description: 'Workspace .panel.json path. For API cards add desktop display fields, e.g. desktop:[{label:"Temperature",path:"/current/temp",suffix:" °C"}], to enable refresh directly on the home screen. Paths select scalar values from transformed card data.' },
       'htmlPath': { type: 'string', description: 'Self-contained HTML; optional when view is embedded. Uses definition view height if supplied, otherwise 320.' },
       'panelId': { type: 'string', description: 'Existing card ID for update/validation against saved user state.' },
       'workspaceId': { type: 'string', description: 'Existing card owner, defaults to current workspace.' },

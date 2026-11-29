@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { relationalStore } from '@kit.ArkData';
+import { preferences, relationalStore } from '@kit.ArkData';
 
 export interface StoredRecord { scope: string; id: string; text?: string; }
 export interface RecordSize { id: string; bytes: number; }
@@ -7,6 +7,11 @@ type WriteRecord = (record: StoredRecord) => Promise<void>;
 const CHUNK_LENGTH = 128 * 1024;
 export const LOCAL_DATABASE = 'tinybot.db';
 export const DATABASE_KEY_UNAVAILABLE = 14800020;
+
+export function selectedDatabaseName(context: common.Context): string {
+  const name = preferences.getPreferencesSync(context, { name: 'tinybot-local-data' }).getSync('database', '') as string;
+  return /^tinybot-recovery-[0-9a-f-]{36}\.db$/.test(name) ? name : LOCAL_DATABASE;
+}
 
 // A record may hold a long transcript. Keep each SQL row below the ResultSet
 // limit, including for UTF-8 text, and never split a UTF-16 surrogate pair.
@@ -29,13 +34,15 @@ export class ArkDataRecords {
 
   private constructor(store: relationalStore.RdbStore) { this.store = store; }
 
-  static async open(context: common.UIAbilityContext, name: string = LOCAL_DATABASE): Promise<ArkDataRecords> {
+  static async open(context: common.Context, name: string = LOCAL_DATABASE, readOnly: boolean = false): Promise<ArkDataRecords> {
     const store = await relationalStore.getRdbStore(context, {
-      name: name, securityLevel: relationalStore.SecurityLevel.S3, encrypt: true
+      name: name, securityLevel: relationalStore.SecurityLevel.S3, encrypt: true, isReadOnly: readOnly
     });
-    await store.executeSql('CREATE TABLE IF NOT EXISTS records (scope TEXT NOT NULL, record_id TEXT NOT NULL, part INTEGER NOT NULL, part_count INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (scope, record_id, part))');
+    if (!readOnly) { await store.executeSql('CREATE TABLE IF NOT EXISTS records (scope TEXT NOT NULL, record_id TEXT NOT NULL, part INTEGER NOT NULL, part_count INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (scope, record_id, part))'); }
     return new ArkDataRecords(store);
   }
+
+  async close(): Promise<void> { await this.store.close(); }
 
   async read(scope: string, id: string): Promise<string | undefined> {
     const rows = await this.store.querySql('SELECT part, part_count, body FROM records WHERE scope = ? AND record_id = ? ORDER BY part', [scope, id]);
@@ -74,9 +81,14 @@ export class ArkDataRecords {
     } finally { rows.close(); }
   }
 
-  commit(records: StoredRecord[]): Promise<void> {
+  commit(records: StoredRecord[], expected: StoredRecord[] = []): Promise<void> {
     if (!records.length) { return Promise.resolve(); }
     const operation = this.writes.then(() => this.transact(async (transaction) => {
+      for (const before of expected) {
+        const rows = await transaction.querySql('SELECT part, part_count, body FROM records WHERE scope = ? AND record_id = ? ORDER BY part',
+          [before.scope, before.id]);
+        if (this.readParts(rows) !== before.text) { throw new Error('Record changed before saving: ' + before.id); }
+      }
       for (const record of records) { await this.replace(transaction, record); }
     }));
     this.writes = operation.catch(() => {});
