@@ -26,7 +26,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'updateScrollState',
     'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages']), {
     TextArea: editor, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
-    ATTACHMENT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
+    PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, ATTACHMENT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
     Space: { sm: 8 }, LengthMetrics: { vp: value => value },
     ChatLayoutFrame: class { constructor(action) { this.action = action; } onIdle() { this.action(); } }
   });

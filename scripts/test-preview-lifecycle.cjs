@@ -193,11 +193,11 @@ const logs = [], context = { Diagnostics: from('model/Diagnostics').Diagnostics,
   clearTimeout(id) { timers.delete(id); }
 };
 function advance(ms) { now += ms; for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); } }
-const Web = native('WebUiView', 'WebUiView', ['viewportChanged', 'aboutToAppear', 'aboutToDisappear', 'releaseWeb', 'visibilityChanged', 'foregroundChanged', 'syncActivity', 'closePorts', 'sync', 'report', 'receive', 'restart'], context);
+const Web = native('WebUiView', 'WebUiView', ['renderActive', 'viewportChanged', 'aboutToAppear', 'aboutToDisappear', 'releaseWeb', 'visibilityChanged', 'foregroundChanged', 'startReadyTimer', 'syncActivity', 'closePorts', 'sync', 'report', 'receive', 'restart'], context);
 const spec = JSON.stringify({ version: 1, html: '<p>Preview</p>', css: '', js: '', library: 'none', height: 400, autoHeight: true });
-const make = (extra = {}) => Object.assign(new Web(), { content: spec, mounted: false, visible: false, foreground: true, scrolling: false, preflight: false,
+const make = (extra = {}) => Object.assign(new Web(), { content: spec, mounted: false, visible: false, foreground: true, scrolling: false, preflight: false, snapshotMode: false,
   renderWeb: false, saving: false, error: '', generation: 0, ports: [], timer: -1, releaseTimer: -1, retainedHeight: 650, reloadPending: false,
-  onHeight() {}, onValidation() {}, ...extra });
+  onHeight() {}, onValidation() {}, onRuntimeError(message) { throw Error(message); }, ...extra });
 const web = make(); web.aboutToAppear(); assert.equal(controllers, 0); assert.equal(web.heightValue, 650);
 web.visible = true; web.visibilityChanged(); assert.equal(controllers, 1);
 web.visibilityChanged(); assert.equal(controllers, 1, 'Do not duplicate an active Web');

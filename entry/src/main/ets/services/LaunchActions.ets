@@ -1,3 +1,4 @@
+import { Diagnostics } from '../model/Diagnostics';
 import { Want } from '@kit.AbilityKit';
 
 export type LaunchAction = 'new-chat' | 'voice-input' | 'continue-chat' | 'board-widget';
@@ -22,7 +23,7 @@ export class LaunchActions {
       try {
         const link = JSON.parse(envelope) as Record<string, string>;
         action = link.tinybotAction; mode = link.widgetAction;
-      } catch (error) { console.warn('Invalid widget router parameters'); return; }
+      } catch (error) { Diagnostics.log('warn', 'widget', 'invalid_route', {}, error as Error); return; }
     }
     const editor = parameters?.['formId'];
     const id = action === 'board-widget' ? String(systemId || parameters?.['widgetId'] || '') : editor;

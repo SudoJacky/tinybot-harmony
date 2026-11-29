@@ -63,6 +63,8 @@ EVENTS.backup = ['started', 'restored', 'restore_prepared', 'key_decrypt_failed'
   'deepseek_download_failed', 'deepseek_download_cleanup_failed'];
 EVENTS.sync = ['device_discovery_failed', 'device_store_close_failed', 'device_published', 'device_transfer_failed', 'dfs_status'];
 EVENTS['life-panel'] = ['published', 'refresh_skipped', 'refresh_started', 'refresh_complete', 'refresh_cancelled', 'refresh_failed', 'manifest_failed', 'action_failed', 'expiry_failed', 'connection_failed', 'api_response', 'api_failed', 'transform_started', 'transform_complete', 'transform_failed'];
+EVENTS.widget = ['missing_form_id', 'invalid_action', 'invalid_route', 'action_failed', 'choice_failed', 'image_failed',
+  'refresh_failed', 'preview_failed', 'scan_failed', 'prepare_failed', 'sync_failed'];
 EVENTS.background = ['acquired', 'released', 'cancelled', 'suspended', 'release_failed', 'stop_failed', 'transition_failed', 'window_expired'];
 EVENTS.notification = ['authorization_checked', 'authorization_denied', 'authorization_failed', 'disabled', 'published', 'publish_failed'];
 EVENTS.speech = ['preparing', 'listening', 'vad', 'complete', 'finishing', 'recognition_failed', 'cancel_failed', 'playback_requested', 'playback_failed', 'cleanup_failed', 'late_cleanup_failed'];

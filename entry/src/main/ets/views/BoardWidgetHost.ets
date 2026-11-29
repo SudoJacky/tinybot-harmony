@@ -1,3 +1,4 @@
+import { Diagnostics } from '../model/Diagnostics';
 import { image } from '@kit.ImageKit';
 import { BoardWidgetSize } from '../model/HomePanel';
 import { ChoiceTarget } from '../model/WidgetChoice';
@@ -32,7 +33,7 @@ export struct BoardWidgetHost {
   private changed(): void {
     if (!this.mounted || !this.foreground) { this.settle?.(undefined, new Error('Widget preview paused')); return; }
     this.dirty = true;
-    if (!this.scanning) { this.scan().catch((error: Error) => console.error('Board widget scan failed: ' + error.message)); }
+    if (!this.scanning) { this.scan().catch((error: Error) => Diagnostics.log('error', 'widget', 'scan_failed', {}, error)); }
   }
   private async scan(): Promise<void> {
     this.scanning = true;
@@ -47,7 +48,7 @@ export struct BoardWidgetHost {
           try { await this.sync(store, instance, selection); }
           catch (error) {
             if (!this.foreground || !this.mounted || !store.current(id, selection.token)) { continue; }
-            console.error('Board widget preview failed: ' + (error as Error).message);
+            Diagnostics.log('error', 'widget', 'preview_failed', {}, error as Error);
             const empty: WidgetContent = { title: '', lines: [], imageName: '', stamp: '', inlineRefresh: false, updated: 0,
               notice: (error as Error).message.slice(0, 120) };
             await store.show(id, selection.token, empty);

@@ -1,3 +1,4 @@
+import { Diagnostics } from '../model/Diagnostics';
 import { common } from '@kit.AbilityKit';
 import { ComponentContent, LevelOrder } from '@kit.ArkUI';
 import { Motion, Radius } from '../common/Theme';
@@ -158,7 +159,7 @@ struct BoardEditor {
           } finally { await frame.pixel.release(); }
           if (this.mounted) { this.syncError = ''; }
         } catch (error) {
-          console.warn('Unable to synchronize widget editor: ' + (error as Error).message);
+          Diagnostics.log('warn', 'widget', 'sync_failed', {}, error as Error);
           if (this.mounted) { this.failedKind = kind; this.syncError = (error as Error).message; }
         }
       }

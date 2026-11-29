@@ -106,9 +106,9 @@ struct ChoiceCard {
             else if (picture === this.frontPicture) { this.frontReady = true; }
           }
         })
-        .onError((event) => {
+        .onError(() => {
           if (incoming && picture === this.picture) {
-            console.error('Choice widget image load failed: ' + event?.message);
+            postCardAction(this, { action: 'message', params: { message: 'imageLoadFailed' } });
             this.finishTurn();
           }
         })

@@ -1,3 +1,4 @@
+import { Diagnostics } from '../model/Diagnostics';
 import { common } from '@kit.AbilityKit';
 import { BuilderNode, UIContext } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
@@ -43,7 +44,7 @@ export class BoardWidgetRenderer {
     job.catch((error: Error) => {
       if (BoardWidgetRenderer.prepared === slot) {
         BoardWidgetRenderer.discardPrepared();
-        console.warn('Widget host preparation failed: ' + error.message);
+        Diagnostics.log('warn', 'widget', 'prepare_failed', {}, error);
       }
     });
   }
