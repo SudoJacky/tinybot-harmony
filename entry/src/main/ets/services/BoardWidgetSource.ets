@@ -1,13 +1,14 @@
 import { common } from '@kit.AbilityKit';
 import { boardPath, BoardItem, LifeBoard, parseLifeBoard } from '../model/LifeBoard';
 import { PanelRecord, parsePanelRecord, panelPath, validatePanelData, validatePanelViewState } from '../model/LifePanel';
-import { StoredChoice } from '../model/WidgetChoice';
+import { ChoiceResult, choiceEdit, choiceTargets } from '../model/WidgetChoice';
+import { BoardWidgetRenderer } from './BoardWidgetRenderer';
 import { WebUiSnapshot } from '../model/WebUi';
-import { desktopLines } from '../model/HomePanel';
+import { boardWidgetWidth, desktopLines } from '../model/HomePanel';
 import { resolvePanelInputs } from '../model/PanelContract';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { ArkDataRecords, StoredRecord, selectedDatabaseName } from './ArkDataRecords';
-import { BoardWidgetStore, WidgetContent, WidgetSelection } from './BoardWidgetStore';
+import { BoardWidgetStore, WidgetContent, WidgetSelection, widgetTargets } from './BoardWidgetStore';
 import { NativeWorkspaceFiles } from './NativeWorkspaceFiles';
 import { NativePanelSourceReader } from './LifePanels';
 import { Cancellation } from './Cancellation';
@@ -24,8 +25,10 @@ export function supportsInlineRefresh(panel: PanelRecord): boolean {
 export function widgetContent(panel: PanelRecord, item: BoardItem, preview: boolean = false): WidgetContent {
   // Older preview images were rendered into a short thumbnail viewport. Recapture them once.
   const stamp = widgetStamp(panel, item) + (preview || !panel.definition.desktop ? '|full-frame-v1' : '');
+  const localWeb = !!panel.definition.view && !panel.definition.source && (preview || !panel.definition.desktop);
+  const inline = localWeb || (!preview && supportsInlineRefresh(panel));
   return { title: panel.definition.title, lines: !preview && panel.definition.desktop ? desktopLines(panel.definition.desktop, panel.data) : [],
-    imageName: '', inlineRefresh: !preview && supportsInlineRefresh(panel), stamp: stamp, updated: panel.refreshedAt,
+    imageName: '', inlineRefresh: inline, openToRefresh: !inline, stamp: stamp, updated: panel.refreshedAt,
     notice: panel.definition.source && !panel.refreshedAt ? t('尚未刷新') : '' };
 }
 class UnavailablePlacement extends Error {}
@@ -53,68 +56,94 @@ async function readPlacement(db: ArkDataRecords, selection: WidgetSelection): Pr
 
 export class BoardWidgetSource {
   private static choosing = new Set<string>();
-  static async choose(context: common.Context, id: string, frame: string, button: string): Promise<void> {
+  static async choose(context: common.FormExtensionContext, id: string, frame: string, button: string): Promise<void> {
+    await BoardWidgetSource.paint(context, id, frame, button);
+  }
+  private static async paint(context: common.FormExtensionContext, id: string, frame: string, button?: string): Promise<void> {
     if (BoardWidgetSource.choosing.has(id)) { return; }
     const store = new BoardWidgetStore(context.getApplicationContext().filesDir);
     const instance = store.get(id), selection = instance.selection;
-    if (!instance.interactive || !selection) { return; }
+    if (!selection) { return; }
     const cached = store.cached(id, selection.token);
-    const branch = cached?.choices?.find((c: StoredChoice) => c.target.id === button);
-    if (!cached || cached.imageName !== frame || !branch) { return; }
+    const target = button ? widgetTargets(cached).find((item) => item.id === button) : undefined;
+    if (!cached || cached.imageName !== frame || (button && (!instance.interactive || !target))) { return; }
     BoardWidgetSource.choosing.add(id);
     try {
-      const db = await ArkDataRecords.open(context, selectedDatabaseName(context));
+      const db = await ArkDataRecords.open(context, selectedDatabaseName(context), !target);
       try {
         const source = await readPlacement(db, selection);
-        const target = branch.edit.scope === 'placement' ? source.item : source.panel;
-        const before = target.viewState?.revision || 'initial';
-        // The frame filename is unique per prepared result. A retry after a failed launcher update is idempotent.
-        if (before !== branch.picture) {
-          if (before !== branch.edit.revision || widgetContent(source.panel, source.item, true).stamp !== cached.stamp) {
-            throw new Error(t('卡片已更改，请重新刷新'));
-          }
-          const next: WebUiSnapshot = { value: branch.edit.value, revision: branch.picture };
-          validatePanelViewState(next);
-          target.viewState = next;
-          const record = branch.edit.scope === 'placement' ? source.boardRecord : source.panelRecord;
-          if (!store.current(id, selection.token)) { return; }
-          await db.commit([{ scope: record.scope, id: record.id, text: JSON.stringify(branch.edit.scope === 'placement' ? source.board : source.panel) }],
-            [source.boardRecord, source.panelRecord]);
+        if (!source.panel.definition.view || source.panel.definition.source) {
+          // Upgrade a cached form that predates the distinction between a local redraw and an app refresh.
+          cached.openToRefresh = true;
+          await store.show(id, selection.token, cached); return;
         }
         const content = widgetContent(source.panel, source.item, true);
-        content.imageName = branch.picture;
-        // Rehearse the next set of actions when the original next opens.
-        content.stamp = '';
-        await store.show(id, selection.token, content);
+        if (target && cached.stamp && cached.stamp !== content.stamp) { throw new Error(t('卡片已更改，请重新刷新')); }
+        const rendered = await BoardWidgetRenderer.render(context, source.panel, source.item.viewState,
+          boardWidgetWidth(instance.size), instance.frameHeight, target?.id || '?');
+        let picture = '';
+        try {
+          if (!store.current(id, selection.token) || store.cached(id, selection.token)?.imageName !== frame) { return; }
+          let edit: ChoiceResult | undefined;
+          if (target) {
+            edit = choiceEdit(rendered.report, target);
+            if (!edit) { throw new Error(t('此操作需要在 Tinybot 中完成')); }
+          }
+          content.targets = edit ? edit.targets : choiceTargets(rendered.report);
+          const latest = await readPlacement(db, selection);
+          if (widgetStamp(latest.panel, latest.item) !== widgetStamp(source.panel, source.item)) {
+            throw new Error(t('卡片已更改，请重新刷新'));
+          }
+          picture = await store.writeImage(id, selection.token, rendered.pixel);
+          if (!store.current(id, selection.token) || store.cached(id, selection.token)?.imageName !== frame) { return; }
+          if (edit) {
+            const owner = edit.scope === 'placement' ? source.item : source.panel;
+            if ((owner.viewState?.revision || 'initial') !== edit.revision) { throw new Error(t('卡片已更改，请重新刷新')); }
+            const next: WebUiSnapshot = { value: edit.value, revision: picture };
+            validatePanelViewState(next);
+            owner.viewState = next;
+            const record = edit.scope === 'placement' ? source.boardRecord : source.panelRecord;
+            await db.commit([{ scope: record.scope, id: record.id, text: JSON.stringify(edit.scope === 'placement' ? source.board : source.panel) }],
+              [source.boardRecord, source.panelRecord]);
+            content.stamp = widgetContent(source.panel, source.item, true).stamp;
+          }
+          content.imageName = picture;
+          await store.show(id, selection.token, content);
+          picture = '';
+        } finally {
+          await rendered.pixel.release();
+          if (picture) { store.discardImage(id, picture); }
+        }
       } finally { await db.close(); }
     } catch (error) {
-      if (store.current(id, selection.token)) {
-        const current = store.cached(id, selection.token);
-        if (current?.imageName === frame && error instanceof UnavailablePlacement) {
+      if (store.current(id, selection.token) && store.cached(id, selection.token)?.imageName === frame) {
+        if (error instanceof UnavailablePlacement) {
           await store.show(id, selection.token, { title: '', lines: [], stamp: '', imageName: '', inlineRefresh: false,
             updated: 0, notice: error.message });
-        } else if (current?.imageName === frame) {
-          await store.show(id, selection.token, current, (error as Error).message.slice(0, 100));
-        }
+        } else { await store.show(id, selection.token, cached, (error as Error).message.slice(0, 100)); }
       }
       throw error as Error;
     } finally { BoardWidgetSource.choosing.delete(id); }
   }
   private static pending = new Map<string, WidgetUpdate>();
-  static update(context: common.Context, id: string, manual: boolean): Promise<void> {
+  static update(context: common.FormExtensionContext, id: string, manual: boolean): Promise<void> {
     const existing = BoardWidgetSource.pending.get(id);
     if (existing) { existing.manual = existing.manual || manual; return existing.operation!; }
     const update: WidgetUpdate = { manual: manual };
     update.operation = BoardWidgetSource.load(context, id, update).finally(() => { BoardWidgetSource.pending.delete(id); });
     BoardWidgetSource.pending.set(id, update); return update.operation;
   }
-  private static async load(context: common.Context, id: string, update: WidgetUpdate): Promise<void> {
+  private static async load(context: common.FormExtensionContext, id: string, update: WidgetUpdate): Promise<void> {
     const filesDir = context.getApplicationContext().filesDir;
     const store = new BoardWidgetStore(filesDir), selection = store.get(id).selection;
     if (!selection) { return; }
     const cached = store.cached(id, selection.token);
     // The launcher may rebuild its renderer during an upgrade even when no data refresh is due.
     if (!update.manual && cached) { await store.restore(id, selection.token, cached); }
+    if (cached?.imageName && ((update.manual && !cached.openToRefresh) ||
+      (!update.manual && cached.openToRefresh === undefined && store.get(id).interactive))) {
+      await BoardWidgetSource.paint(context, id, cached.imageName); return;
+    }
     if (selection.preview) { return; }
     let current: WidgetContent = cached || { title: '', lines: [], imageName: '', inlineRefresh: false, stamp: '', updated: 0 };
     try {

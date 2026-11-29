@@ -30,9 +30,14 @@ export struct BoardWidgetFields {
 @Component
 export struct BoardWidgetRefreshIcon {
   @Prop artwork: boolean = false;
+  @Prop busy: boolean = false;
   build() {
     Row() {
-      SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(14).fontColor([this.artwork ? Color.White : $r('app.color.text_primary')])
+      if (this.busy) {
+        LoadingProgress().width(14).height(14).color(this.artwork ? Color.White : $r('app.color.text_primary'))
+      } else {
+        SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(14).fontColor([this.artwork ? Color.White : $r('app.color.text_primary')])
+      }
     }.width(24).height(24).justifyContent(FlexAlign.Center).borderRadius(12)
       .backgroundColor(this.artwork ? '#A61B2525' : $r('app.color.surface'))
       .border({ width: 0.75, color: this.artwork ? '#66FFFFFF' : $r('app.color.divider') })

@@ -1,7 +1,7 @@
 import { image } from '@kit.ImageKit';
 import { BoardWidgetSize, boardWidgetWidth } from '../model/HomePanel';
 import { WebUiStorage } from '../model/WebUi';
-import { ChoiceTarget, PreparedChoice, choiceEdit, choiceTargets } from '../model/WidgetChoice';
+import { ChoiceTarget, choiceEdit, choiceTargets } from '../model/WidgetChoice';
 import { PanelRecord } from '../model/LifePanel';
 import { t } from '../model/I18n';
 import { LifePanelCard } from './LifePanelCard';
@@ -17,9 +17,9 @@ export struct BoardWidgetArtwork {
   @State private probe: string = '';
   private base?: image.PixelMap;
   private targets: ChoiceTarget[] = [];
-  private branches: PreparedChoice[] = [];
+  private availableTargets: ChoiceTarget[] = [];
   private index: number = 0;
-  onReady: (pixel: image.PixelMap, choices: PreparedChoice[]) => void = (pixel: image.PixelMap) => { pixel.release(); };
+  onReady: (pixel: image.PixelMap, choices: ChoiceTarget[]) => void = (pixel: image.PixelMap) => { pixel.release(); };
   onError: (reason: string) => void = () => {};
   private timer: number = -1;
   private timeout: number = -1;
@@ -39,9 +39,9 @@ export struct BoardWidgetArtwork {
   aboutToDisappear(): void { this.mounted = false; this.base?.release(); this.base = undefined; clearTimeout(this.timer); clearTimeout(this.timeout); }
   private ready(pixel: image.PixelMap): void {
     if (!this.mounted || this.finished) { pixel.release(); return; }
-    this.finished = true; clearTimeout(this.timeout); this.onReady(pixel, this.branches);
+    this.finished = true; clearTimeout(this.timeout); this.onReady(pixel, this.availableTargets);
   }
-  private async captured(probe: string, pixel: image.PixelMap, report?: string): Promise<void> {
+  private captured(probe: string, pixel: image.PixelMap, report?: string): void {
     if (!this.mounted || this.finished || probe !== this.probe) { pixel.release(); return; }
     clearTimeout(this.timeout);
     if (!this.probe) { this.ready(pixel); return; }
@@ -52,11 +52,7 @@ export struct BoardWidgetArtwork {
       try {
         const edit = choiceEdit(report || '', this.targets[this.index]);
         if (edit) {
-          const packer = image.createImagePacker();
-          try {
-            const jpeg = await packer.packToData(pixel, { format: 'image/jpeg', quality: 90 });
-            this.branches.push({ target: this.targets[this.index], edit: edit, jpeg: jpeg });
-          } finally { await packer.release(); }
+          this.availableTargets.push(this.targets[this.index]);
         }
       } finally { pixel.release(); }
       this.index++;
@@ -90,7 +86,7 @@ export struct BoardWidgetArtwork {
       viewHeight: this.frameHeight, frameHeight: this.frameHeight, snapshotMode: true,
       storage: this.storage, viewStorage: this.viewStorage,
       widgetProbe: probe, onSnapshot: (pixel: image.PixelMap, report?: string) => {
-        this.captured(probe, pixel, report).catch((error: Error) => { if (this.probe === probe) { this.failed(error.message); } });
+        try { this.captured(probe, pixel, report); } catch (error) { this.failed((error as Error).message); }
       }, onSnapshotError: (reason: string) => { if (this.probe === probe) { this.failed(reason); } } })
       .width(boardWidgetWidth(this.formSize)).height(this.frameHeight).clip(true).id(this.captureId)
       .onAreaChange(() => this.captureNative())

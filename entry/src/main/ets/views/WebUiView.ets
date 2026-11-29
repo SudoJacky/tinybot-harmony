@@ -34,6 +34,8 @@ export struct WebUiView {
   @Prop preflight: boolean = false;
   @Prop snapshotMode: boolean = false;
   widgetProbe: string = '';
+  widgetContext?: common.FormExtensionContext;
+  private renderActive(): boolean { return this.foreground || (this.snapshotMode && !!this.widgetContext); }
   onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
   @Prop retainedHeight: number = 0;
   @Prop @Watch('viewportChanged') viewportHeight: number = 0;
@@ -106,7 +108,7 @@ export struct WebUiView {
   }
   private visibilityChanged(): void {
     if (!this.mounted) { return; }
-    if (this.foreground && (this.preflight || this.visible)) {
+    if (this.renderActive() && (this.preflight || this.visible)) {
       clearTimeout(this.releaseTimer); this.releaseTimer = -1;
       if ((this.preflight || !this.scrolling) && !this.renderWeb && !this.error) {
         this.controller = new webview.WebviewController(); this.renderWeb = true;
@@ -127,13 +129,13 @@ export struct WebUiView {
     clearTimeout(this.releaseTimer); this.releaseTimer = -1;
     // Probe/capture queues replace paused attempts when the ability returns. ArkWeb
     // cannot complete painting in the background; do not emit a false startup failure.
-    if (!this.foreground && (this.preflight || this.snapshotMode)) { clearTimeout(this.timer); }
+    if (!this.renderActive() && (this.preflight || this.snapshotMode)) { clearTimeout(this.timer); }
     this.visibilityChanged();
   }
   private syncActivity(): void {
     if (!this.renderWeb || !this.attached) { return; }
     // Scrolling delays creation/loading, never painting an already visible document.
-    const active = this.foreground && (this.preflight || this.visible);
+    const active = this.renderActive() && (this.preflight || this.visible);
     if (this.nativeActive === active) { return; }
     try {
       if (active) { this.controller.onActive(); } else { this.controller.onInactive(); }
@@ -177,7 +179,7 @@ export struct WebUiView {
   }
   private async restart(): Promise<void> {
     if (!this.mounted || !this.attached) { return; }
-    if (!this.foreground || (!this.preflight && (this.scrolling || !this.visible))) { this.reloadPending = true; return; }
+    if (!this.renderActive() || (!this.preflight && (this.scrolling || !this.visible))) { this.reloadPending = true; return; }
     this.reloadPending = false;
     const generation = ++this.generation;
     this.measuredHeight = 0;
@@ -187,11 +189,11 @@ export struct WebUiView {
       this.spec = parseWebUi(this.content);
       if (!webUiAutoHeight(this.spec)) { this.heightValue = this.spec.height; }
       this.viewportChanged();
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const context = this.widgetContext || this.getUIContext().getHostContext()!;
       const assets = await webUiAssets(context, this.spec.library === 'three');
       const charts = this.spec.library === 'charts' ? await webChartAssets(context) : undefined;
       if (!this.mounted || generation !== this.generation) { return; }
-      if (!this.foreground || (!this.preflight && (this.scrolling || !this.visible))) { this.reloadPending = true; return; }
+      if (!this.renderActive() || (!this.preflight && (this.scrolling || !this.visible))) { this.reloadPending = true; return; }
       this.chartAssets = charts;
       const host = webUiHost(assets[0], assets[1], (this.browserRuntime ? browserAutomationScript() : '') +
         (this.onAnnotationTarget ? webAnnotationScript() : ''));
@@ -231,14 +233,14 @@ export struct WebUiView {
       }
       this.ports[0].postMessageEvent(JSON.stringify({ type: 'init', spec: this.spec, chartFont: this.chartAssets?.font,
         autoHeight: webUiAutoHeight(this.spec), values: this.values, panel: this.panelContext, placement: !!this.viewStorage,
-        active: this.foreground && (this.preflight || (this.interactive && this.visible)), preflight: this.preflight,
+        active: this.renderActive() && (this.preflight || (this.interactive && this.visible)), preflight: this.preflight,
         widgetProbe: this.widgetProbe, panelProbe: this.panelProbe, snapshotMode: this.snapshotMode, automation: !!this.browserRuntime, annotations: !!this.onAnnotationTarget }));
     } catch (error) { this.report(error as Error); }
   }
   private sync(): void {
     if (!this.foreground || !this.visible || !this.interactive) { this.mailRequest?.cancel(); }
     if (!this.mounted || !this.ports.length) { return; }
-    try { this.ports[0].postMessageEvent(JSON.stringify({ type: 'state', values: this.values, panel: this.panelContext, placement: !!this.viewStorage, active: this.foreground && (this.preflight || (this.interactive && this.visible)) })); }
+    try { this.ports[0].postMessageEvent(JSON.stringify({ type: 'state', values: this.values, panel: this.panelContext, placement: !!this.viewStorage, active: this.renderActive() && (this.preflight || (this.interactive && this.visible)) })); }
     catch (error) { this.report(error as Error); }
   }
   private syncAnnotations(): void {
@@ -252,7 +254,7 @@ export struct WebUiView {
   }
   private async receive(data: webview.WebMessage, generation: number): Promise<void> {
     if (!this.mounted || generation !== this.generation) { return; }
-    if (!this.foreground && (this.preflight || this.snapshotMode)) { return; }
+    if (!this.renderActive() && (this.preflight || this.snapshotMode)) { return; }
     let id: number = 0;
     try {
       if (typeof data !== 'string') { throw new Error('Web UI: expected a text message'); }
@@ -353,9 +355,9 @@ export struct WebUiView {
         this.snapshotRequested = false;
         // RAF completes before ArkWeb commits its independent native surface. Allow that commit to settle.
         await new Promise<void>((resolve) => { setTimeout(resolve, 1000); });
-        if (!this.mounted || !this.foreground || generation !== this.generation || this.error) { return; }
+        if (!this.mounted || !this.renderActive() || generation !== this.generation || this.error) { return; }
         const pixel = await image.createPixelMapFromSurface(this.controller.getSurfaceId());
-        if (!this.mounted || !this.foreground || generation !== this.generation || this.error) { await pixel.release(); return; }
+        if (!this.mounted || !this.renderActive() || generation !== this.generation || this.error) { await pixel.release(); return; }
         if (this.onSnapshot) { this.onSnapshot(pixel, message.message); return; }
         this.snapshot = pixel;
         this.onValidation(''); return;

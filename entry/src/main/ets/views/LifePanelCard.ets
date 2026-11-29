@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { PanelInputs, resolvePanelInputs } from '../model/PanelContract';
 import { MailBody, MailReadRequest } from '../model/Mail';
@@ -156,6 +157,7 @@ export struct LifePanelCard {
   @Prop detail: boolean = false;
   @Prop snapshotMode: boolean = false;
   widgetProbe: string = '';
+  widgetContext?: common.FormExtensionContext;
   onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
   onSnapshotError: (error: string) => void = () => {};
   @Prop timestamp: string = '';
@@ -329,7 +331,7 @@ export struct LifePanelCard {
       if (this.panel.definition.view) {
         if (this.storage) {
           WebUiView({ content: this.viewContent(), storage: this.storage, viewStorage: this.viewStorage, panelContext: this.context(),
-            widgetProbe: this.widgetProbe, snapshotMode: this.snapshotMode, preflight: this.snapshotMode, onSnapshot: this.onSnapshot, onValidation: this.onSnapshotError,
+            widgetProbe: this.widgetProbe, widgetContext: this.widgetContext, snapshotMode: this.snapshotMode, preflight: this.snapshotMode, onSnapshot: this.onSnapshot, onValidation: this.onSnapshotError,
             interactive: this.interactive && !this.panel.archived && !this.editing && !this.layoutAction, preferParentScroll: !this.detail, viewportHeight: this.viewHeight, onPanelRefresh: this.onRun, onPanelReadMail: this.onReadMail,
             onHeight: (height: number) => { this.contentHeight = height; },
             onRuntimeError: (message: string) => this.onRuntimeError(message, this.panel.configRevision) })

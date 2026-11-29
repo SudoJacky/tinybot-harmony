@@ -57,22 +57,25 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
     check(tap==='rgba(0, 0, 0, 0)','Default browser tap highlight must be transparent: '+tap);
     return frame;
   }
-  async function captureChoice(spec, button) {
-    await mount(spec,{width:344,widgetProbe:button});
+  async function captureChoice(spec, button, stored={value:null,revision:'initial'}) {
+    await mount(spec,{width:344,widgetProbe:button,stored});
     await page.evaluate(()=>nativePort.postMessage(JSON.stringify({type:'snapshot'})));
     await page.waitForFunction(()=>messages.some(m=>m.type==='snapshotReady'||m.type==='error'));
-    return page.evaluate(()=>{
+    return page.evaluate(revision=>{
       const result=messages.find(m=>m.type==='snapshotReady');
       if(!result) throw Error(JSON.stringify(messages));
-      if(stored.revision!=='initial'||messages.some(m=>m.type==='storageSave')) throw Error('Rehearsal wrote live data');
+      if(stored.revision!==revision||messages.some(m=>m.type==='storageSave')) throw Error('Rehearsal wrote live data');
       return JSON.parse(result.message);
-    });
+    },stored.revision);
   }
   const tarotTargets=await captureChoice(definitions.tarot,'?');
   check(tarotTargets.map(t=>t.id).join(',')==='left,middle,right','Discover all original tarot controls in display order');
   for(const [position,target] of tarotTargets.entries()){
     const edit=await captureChoice(definitions.tarot,target.id);
     check(edit.scope==='shared'&&edit.revision==='initial'&&edit.value.position===position,'Use the actual selected HTML button');
+    check(edit.targets.map(t=>t.id).join(',')==='again','The revealed card exposes its own reset control');
+    const reset=await captureChoice(definitions.tarot,'again',{value:edit.value,revision:'desktop'});
+    check(reset.value===null && reset.revision==='desktop' && reset.targets.length===3,'Reset restores all three draw controls');
     const frame=await mount(definitions.tarot,{stored:{value:edit.value,revision:'desktop'}});
     check(await frame.locator('#'+target.id).evaluate(el=>el.classList.contains('face')),'Original card restores the chosen face');
   }

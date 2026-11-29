@@ -1,6 +1,6 @@
 import { image } from '@kit.ImageKit';
 import { BoardWidgetSize } from '../model/HomePanel';
-import { PreparedChoice } from '../model/WidgetChoice';
+import { ChoiceTarget } from '../model/WidgetChoice';
 import { BoardItem } from '../model/LifeBoard';
 import { PanelRecord } from '../model/LifePanel';
 import { t } from '../model/I18n';
@@ -16,7 +16,7 @@ interface WidgetRender { key: number; panel: PanelRecord; selection: WidgetSelec
 export struct BoardWidgetHost {
   @StorageProp('tinybot.foreground') @Watch('changed') private foreground: boolean = false;
   @State private renders: WidgetRender[] = [];
-  private branches: PreparedChoice[] = [];
+  private availableTargets: ChoiceTarget[] = [];
   private sequence: number = 0;
   private mounted: boolean = false;
   private scanning: boolean = false;
@@ -67,8 +67,8 @@ export struct BoardWidgetHost {
       const job: WidgetRender = { key: ++this.sequence, panel: panel, selection: selection, size: instance.size, frameHeight: instance.frameHeight, interactive: !!instance.interactive };
       const pixel = await this.render(job);
       try {
-        if (!store.current(id, selection.token)) { return; }
-        content.choices = store.writeChoices(id, selection.token, this.branches);
+        if (!this.foreground || !store.current(id, selection.token) || store.cached(id, selection.token)?.imageName !== cached?.imageName) { return; }
+        content.targets = this.availableTargets;
         content.imageName = await store.writeImage(id, selection.token, pixel);
       } finally { await pixel.release(); }
     }
@@ -80,7 +80,7 @@ export struct BoardWidgetHost {
         this.settle = undefined; this.renders = [];
         if (pixel) { resolve(pixel); } else { reject(error || new Error('Empty home widget preview')); }
       };
-      this.branches = []; this.renders = [job];
+      this.availableTargets = []; this.renders = [job];
     });
   }
   private finish(key: number, pixel?: image.PixelMap, error?: Error): void {
@@ -92,8 +92,8 @@ export struct BoardWidgetHost {
         BoardWidgetArtwork({ enableChoices: job.interactive, panel: job.panel, formSize: job.size, frameHeight: job.frameHeight,
           storage: new LifePanels(this.filesDir()).repository(job.selection.workspaceId).binding(job.panel.id, job.panel.configRevision),
           viewStorage: new LifeBoards(this.filesDir()).binding(job.selection.boardWorkspace, job.selection.boardId, job.selection.mountId),
-          onReady: (pixel: image.PixelMap, choices: PreparedChoice[]) => {
-            if (this.renders[0]?.key === job.key) { this.branches = choices; }
+          onReady: (pixel: image.PixelMap, choices: ChoiceTarget[]) => {
+            if (this.renders[0]?.key === job.key) { this.availableTargets = choices; }
             this.finish(job.key, pixel);
           },
           onError: (message: string) => this.finish(job.key, undefined, new Error(message)) })

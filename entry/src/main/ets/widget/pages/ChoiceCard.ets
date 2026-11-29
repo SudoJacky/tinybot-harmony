@@ -17,7 +17,10 @@ struct ChoiceCard {
   @LocalStorageProp('choiceError') @Watch('answerChanged') choiceError: string = '';
   @LocalStorageProp('inlineRefresh') inlineRefresh: boolean = false;
   @State private turning: ChoiceTarget | undefined = undefined;
+  @LocalStorageProp('openToRefresh') openToRefresh: boolean = false;
   @State private angle: number = 0;
+  @State private refreshAngle: number = 0;
+  @State private refreshing: boolean = false;
   private frameAtTap: string = '';
   private tappedAt: number = 0;
   private edgeReached: boolean = false;
@@ -33,6 +36,7 @@ struct ChoiceCard {
     } }, () => { this.angle = 88; });
   }
   private answerChanged(): void {
+    this.refreshing = false;
     if (!this.turning || !this.edgeReached || (this.picture === this.frameAtTap && !this.choiceError)) { return; }
     this.edgeReached = false;
     animateTo({ duration: 340, curve: Curve.EaseOut, onFinish: () => { this.turning = undefined; } },
@@ -73,7 +77,7 @@ struct ChoiceCard {
         Row().width((target.w * 100) + '%').height((target.h * 100) + '%')
           .position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' })
           .accessibilityText(target.label).accessibilityLevel('yes').onClick(() => {
-            if (!this.turning || Date.now() - this.tappedAt > 2000) {
+            if (!this.turning || Date.now() - this.tappedAt > 8000) {
               this.turn(target);
               postCardAction(this, { action: 'message', params: { message: 'chooseButton', button: target.id, frame: this.picture } });
             }
@@ -81,10 +85,14 @@ struct ChoiceCard {
       }, (target: ChoiceTarget) => this.picture + target.id)
       if (this.turning) { this.turnLayer(this.turning) }
       if (this.title) {
-        Stack() { BoardWidgetRefreshIcon({ artwork: !!this.picture }) }.width(36).height(36)
-          .position({ right: 0, top: 0 }).accessibilityText($r('app.string.board_form_refresh')).accessibilityLevel('yes')
+        Stack() { BoardWidgetRefreshIcon({ artwork: !!this.picture, busy: this.refreshing }).rotate({ angle: this.refreshAngle }) }.width(36).height(36)
+          .position({ right: 0, top: 0 }).accessibilityText(this.openToRefresh && !this.inlineRefresh ? $r('app.string.board_form_refresh_app') : $r('app.string.board_form_refresh')).accessibilityLevel('yes')
           .onClick(() => {
-            if (this.inlineRefresh) { postCardAction(this, { action: 'message', params: { message: 'refresh' } }); }
+            if (this.inlineRefresh || !this.openToRefresh) {
+              this.refreshing = !!this.picture && !this.choiceError;
+              animateTo({ duration: 450 }, () => { this.refreshAngle += 360; });
+              postCardAction(this, { action: 'message', params: { message: 'refresh' } });
+            }
             else { postCardAction(this, { action: 'router', abilityName: 'EntryAbility', moduleName: 'entry',
               params: { tinybotAction: 'board-widget', widgetAction: 'refresh', widgetId: this.widgetId } }); }
           })

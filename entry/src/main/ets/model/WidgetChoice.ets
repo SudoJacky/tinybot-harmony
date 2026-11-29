@@ -1,11 +1,12 @@
 export interface ChoiceTarget { id: string; label: string; x: number; y: number; w: number; h: number; }
 export interface ChoiceEdit { scope: string; revision: string; value: Object | null; }
-export interface ChoiceProof { target: ChoiceTarget; edit: ChoiceEdit; }
-export interface PreparedChoice extends ChoiceProof { jpeg: ArrayBuffer; }
-export interface StoredChoice extends ChoiceProof { picture: string; }
+export interface StoredChoice { target: ChoiceTarget; picture: string; }
 
 export function choiceTargets(message: string): ChoiceTarget[] {
-  const items = JSON.parse(message) as ChoiceTarget[];
+  return checkedTargets(JSON.parse(message) as ChoiceTarget[]);
+}
+
+function checkedTargets(items: ChoiceTarget[]): ChoiceTarget[] {
   if (!Array.isArray(items) || items.length > 3) { throw new Error('Invalid widget choices'); }
   const ids = new Set<string>();
   for (const t of items) {
@@ -17,9 +18,10 @@ export function choiceTargets(message: string): ChoiceTarget[] {
   return items;
 }
 
-interface ChoiceReport extends ChoiceEdit { target: ChoiceTarget; }
+export interface ChoiceResult extends ChoiceEdit { targets: ChoiceTarget[]; }
+interface ChoiceReport extends ChoiceResult { target: ChoiceTarget; }
 
-export function choiceEdit(message: string, expected: ChoiceTarget): ChoiceEdit | undefined {
+export function choiceEdit(message: string, expected: ChoiceTarget): ChoiceResult | undefined {
   if (!message || message === 'null') { return undefined; }
   const edit = JSON.parse(message) as ChoiceReport;
   if (!edit || !['shared', 'placement'].includes(edit.scope) || typeof edit.revision !== 'string' ||
@@ -30,5 +32,5 @@ export function choiceEdit(message: string, expected: ChoiceTarget): ChoiceEdit 
     [actual.x - expected.x, actual.y - expected.y, actual.w - expected.w, actual.h - expected.h].some((n: number) => !Number.isFinite(n) || Math.abs(n) > 0.01)) {
     return undefined;
   }
-  return { scope: edit.scope, revision: edit.revision, value: edit.value };
+  return { scope: edit.scope, revision: edit.revision, value: edit.value, targets: checkedTargets(edit.targets) };
 }

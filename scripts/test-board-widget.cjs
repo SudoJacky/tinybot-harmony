@@ -12,7 +12,10 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tinybot-board-widget-')
 const published = new Map(), modules = new Map();
 let nextResponse, reads = 0, board, record;
 const mocks = {
-  '@kit.ImageKit': {},
+  '@kit.ImageKit': { image: { createImagePacker: () => ({
+    packToFile: async (_, fd) => fs.writeSync(fd, 'rendered image'), release: async () => {}
+  }) } },
+  'services/BoardWidgetRenderer': { BoardWidgetRenderer: { render: async () => { throw Error('Unexpected Web render'); } } },
   '@kit.ArkTS': { util: { generateRandomUUID: randomUUID } },
   '@kit.CoreFileKit': { fileIo: { mkdirSync: (p, recurse) => fs.mkdirSync(p, { recursive: recurse }),
     accessSync: fs.existsSync, listFileSync: fs.readdirSync, readTextSync: p => fs.readFileSync(p, 'utf8'),
@@ -136,29 +139,55 @@ async function main() {
 
   store.create('44', '4*4', 0, 0, true);
   assert.ok(manifest.forms.some(form => form.name === 'tiny_board_choices' && form.isDynamic));
+  delete record.definition.source;
+  delete record.definition.refreshMinutes;
+  record.definition.view = load('model/WebUi').webUiPage('example.html', '<button>Card</button>');
   for (const scope of ['shared', 'placement']) {
     const token = randomUUID(), id = '44', binding = {...selection, token, preview: true};
-    const target = { id: 'middle', label: 'Middle', x: .4, y: .2, w: .2, h: .6 };
+    const draw = { id:'middle', label:'Middle', x:.4, y:.2, w:.2, h:.6 };
+    const again = { id:'again', label:'Draw again', x:.7, y:.85, w:.2, h:.1 };
     const content = widgetContent(record, board.items[0], true);
     content.imageName = token + '.back.jpg';
-    const branch = { target, edit: { scope, value: {position: 1}, revision: 'initial' }, picture: token + '.face.jpg' };
-    for (const name of [content.imageName, branch.picture]) fs.writeFileSync(store.imagePath(id, name), 'picture');
-    content.choices = [branch];
-    await store.bindAndShow(id, binding, content);
-    assert.deepEqual(published.get(id).targets, [target]);
-    assert.ok(!JSON.stringify(published.get(id)).includes('"revision"'), 'Never publish prepared private writes to the launcher');
-    await BoardWidgetSource.choose(context, id, 'old-frame', 'middle');
-    assert.equal(store.cached(id, token).imageName, content.imageName);
-    const updatedAt = record.updatedAt;
+    fs.writeFileSync(store.imagePath(id, content.imageName), 'initial back');
+    // Simulate an existing installation that cached only the first tap.
+    content.choices = [{ target:draw, edit:{scope,revision:'initial',value:{old:true}}, picture:token+'.old.jpg' }];
+    fs.writeFileSync(store.imagePath(id, content.choices[0].picture),'obsolete option');
+    await store.bindAndShow(id,binding,content);
+    const owner = () => scope === 'shared' ? record : board.items[0];
+    const renderer = mocks['services/BoardWidgetRenderer'].BoardWidgetRenderer;
+    let draws = 0, paints = 0;
+    renderer.render = async (_, panel, placement, w, h, button) => {
+      const snapshot = (scope === 'shared' ? panel.viewState : placement) || {revision:'initial',value:null};
+      const target = snapshot.value ? again : draw;
+      paints++;
+      const value = button === draw.id ? {draw:++draws} : null;
+      const report = button === '?' ? [target] : {scope, revision:snapshot.revision, target, value, targets:value ? [again] : [draw]};
+      return {pixel:{release:async()=>{}},report:JSON.stringify(report)};
+    };
+    assert.deepEqual(published.get(id).targets,[draw]);
+    assert.ok(!JSON.stringify(published.get(id)).includes('"revision"'));
+    await BoardWidgetSource.choose(context,id,'old-frame','middle');
+    assert.equal(paints,0);
+    const updated = record.updatedAt;
     record.updatedAt++;
-    await assert.rejects(BoardWidgetSource.choose(context, id, content.imageName, 'middle'), /卡片已更改/);
-    record.updatedAt = updatedAt;
-    await Promise.all([1,2].map(() => BoardWidgetSource.choose(context, id, content.imageName, 'middle')));
-    assert.deepEqual((scope === 'shared' ? record : board.items[0]).viewState, {value:{position:1},revision:branch.picture});
-    assert.equal(published.get(id).picture, branch.picture);
-    assert.deepEqual(published.get(id).targets, []);
-    assert.ok(!fs.existsSync(store.imagePath(id, content.imageName)));
-    await BoardWidgetSource.choose(context, id, content.imageName, 'middle');
+    await assert.rejects(BoardWidgetSource.choose(context,id,content.imageName,'middle'),/卡片已更改/);
+    record.updatedAt=updated;
+    await Promise.all([1,2].map(()=>BoardWidgetSource.choose(context,id,content.imageName,'middle')));
+    const face = published.get(id).picture, first = {...owner().viewState};
+    assert.equal(draws,1);
+    assert.deepEqual(first,{value:{draw:1},revision:face});
+    assert.deepEqual(published.get(id).targets,[again]);
+    assert.ok(!fs.existsSync(store.imagePath(id,content.choices[0].picture)));
+    await BoardWidgetSource.update(context,id,true);
+    assert.notEqual(published.get(id).picture,face);
+    assert.deepEqual(owner().viewState,first,'Refresh preserves the original draw');
+    await BoardWidgetSource.choose(context,id,published.get(id).picture,'again');
+    assert.equal(owner().viewState.value,null);
+    assert.deepEqual(published.get(id).targets,[draw]);
+    await BoardWidgetSource.choose(context,id,published.get(id).picture,'middle');
+    assert.deepEqual(owner().viewState.value,{draw:2},'The next click executes a fresh draw');
+    await BoardWidgetSource.choose(context,id,face,'again');
+    assert.deepEqual(owner().viewState.value,{draw:2},'A stale face cannot reset the new draw');
   }
   store.remove('44');
   store.remove('42'); assert.deepEqual(store.ids(), ['43']);

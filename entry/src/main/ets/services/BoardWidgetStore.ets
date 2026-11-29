@@ -1,5 +1,5 @@
 import { BoardWidgetSize, boardWidgetHeight } from '../model/HomePanel';
-import { PreparedChoice, StoredChoice } from '../model/WidgetChoice';
+import { ChoiceTarget, StoredChoice } from '../model/WidgetChoice';
 import { image } from '@kit.ImageKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -9,7 +9,11 @@ export interface WidgetSelection {
   token: string; boardWorkspace: string; boardId: string; mountId: string; workspaceId: string; panelId: string; preview?: boolean;
 }
 export interface WidgetContent {
-  title: string; lines: string[]; stamp: string; imageName: string; inlineRefresh: boolean; updated: number; notice?: string; choices?: StoredChoice[];
+  title: string; lines: string[]; stamp: string; imageName: string; inlineRefresh: boolean; updated: number; notice?: string; targets?: ChoiceTarget[]; openToRefresh?: boolean;
+  choices?: StoredChoice[]; // Cached by the original single-tap widget.
+}
+export function widgetTargets(content?: WidgetContent): ChoiceTarget[] {
+  return content?.targets || (content?.choices || []).map((choice: StoredChoice) => choice.target);
 }
 export function widgetStatus(content?: WidgetContent): string {
   return content?.notice || (content && content.updated > 0 ? new Date(content.updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
@@ -34,7 +38,11 @@ export class BoardWidgetStore {
   }
   create(id: string, size: BoardWidgetSize, width: number = 0, height: number = 0, interactive: boolean = false): void {
     const dir = this.dir(id);
-    fs.mkdirSync(dir, true);
+    if (!fs.accessSync(dir)) {
+      try { fs.mkdirSync(dir, true); } catch (error) {
+        if (!fs.accessSync(dir) || !fs.statSync(dir).isDirectory()) { throw error as Error; }
+      }
+    }
     if (!fs.accessSync(dir + '/binding')) {
       this.write(dir + '/binding', { id: id, size: size, interactive: interactive, frameHeight: boardWidgetHeight(size, width, height) } as WidgetInstance);
     }
@@ -95,13 +103,9 @@ export class BoardWidgetStore {
     return fs.accessSync(path) ? JSON.parse(fs.readTextSync(path)) as WidgetContent : undefined;
   }
   imagePath(id: string, name: string): string { return this.dir(id) + '/' + name; }
-  writeChoices(id: string, token: string, branches: PreparedChoice[]): StoredChoice[] {
-    return branches.map((branch: PreparedChoice): StoredChoice => {
-      const name = token + '.' + util.generateRandomUUID() + '.jpg';
-      const file = fs.openSync(this.imagePath(id, name), fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
-      try { fs.writeSync(file.fd, branch.jpeg); } finally { fs.closeSync(file); }
-      return { target: branch.target, edit: branch.edit, picture: name };
-    });
+  discardImage(id: string, name: string): void {
+    const path = this.imagePath(id, name);
+    if (fs.accessSync(path)) { fs.unlinkSync(path); }
   }
   async writeImage(id: string, token: string, pixel: image.PixelMap): Promise<string> {
     const name = token + '.' + util.generateRandomUUID() + '.jpg';
@@ -147,7 +151,7 @@ export class BoardWidgetStore {
     }
     const data = formBindingData.createFormBindingData({ widgetId: id, title: content?.title || '',
       line1: content?.lines[0] || '', line2: content?.lines[1] || '', line3: content?.lines[2] || '',
-      picture: content?.imageName || '', targets: (content?.choices || []).map((c: StoredChoice) => c.target),
+      picture: content?.imageName || '', targets: widgetTargets(content), openToRefresh: content?.openToRefresh ?? !content?.imageName,
       inlineRefresh: content?.inlineRefresh || false,
       choiceError: status, status: status || widgetStatus(content), formImages: files });
     return { data: data, file: file };

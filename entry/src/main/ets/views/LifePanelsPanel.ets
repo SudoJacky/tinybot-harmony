@@ -1,6 +1,6 @@
 import { util } from '@kit.ArkTS';
 import { WidgetLaunch } from '../services/LaunchActions';
-import { PreparedChoice } from '../model/WidgetChoice';
+import { ChoiceTarget } from '../model/WidgetChoice';
 import { image } from '@kit.ImageKit';
 import { BoardWidgetPicker, WidgetBoardChoice, WidgetCardChoice } from './BoardWidgetPicker';
 import { widgetContent } from '../services/BoardWidgetSource';
@@ -203,13 +203,13 @@ export struct LifePanelsPanel {
       binding.token = util.generateRandomUUID(); store.bind(id, binding); PanelChanges.emit();
     }
   }
-  private async bindWidget(id: string, board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: PreparedChoice[]): Promise<void> {
+  private async bindWidget(id: string, board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: ChoiceTarget[]): Promise<void> {
     const store = this.widgets(), item = card.item;
     const selection: WidgetSelection = { token: util.generateRandomUUID(), boardWorkspace: board.workspaceId,
       boardId: board.board.id, mountId: item.mountId!, workspaceId: item.workspaceId, panelId: item.panelId, preview: original };
     const content = widgetContent(card.entry.panel, item, original);
     if (pixel) { content.imageName = await store.writeImage(id, selection.token, pixel); }
-    if (choices?.length) { content.choices = store.writeChoices(id, selection.token, choices); }
+    if (choices?.length) { content.targets = choices; }
     await store.bindAndShow(id, selection, content);
     if (!this.mounted || this.widgetInstance?.id !== id) { return; }
     this.sheetOpen = false; this.boardSelection = this.boardKey(board); this.selected = referenceKey(item); this.removed = false;
@@ -230,7 +230,7 @@ export struct LifePanelsPanel {
       ForEach([this.widgetInstance], (instance: WidgetInstance) => {
         BoardWidgetPicker({ instance: instance, boards: this.widgetBoards(), initialBoard: this.boardSelection,
           filesDir: this.getUIContext().getHostContext()!.getApplicationContext().filesDir,
-          onConfirm: (board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: PreparedChoice[]) =>
+          onConfirm: (board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: ChoiceTarget[]) =>
             this.bindWidget(instance.id, board, card, original, pixel, choices) })
       }, (instance: WidgetInstance) => instance.id)
     }

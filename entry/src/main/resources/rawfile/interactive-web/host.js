@@ -87,18 +87,23 @@
       for (let i = 0; i < 40 && storagePending.size; i++) await pause(50);
       if (storagePending.size) throw new Error('Timed out loading desktop choice state');
       const usable = new Map();
-      const buttons = [...document.querySelectorAll('button,[role="button"]')];
-      const targets = buttons.flatMap((el, index) => {
-        const rect = el.getBoundingClientRect(), label = (el.getAttribute('aria-label') || el.textContent || '').trim();
-        if (!label || el.disabled || el.matches('[aria-disabled="true"], [inert] *') || !rect.width || !rect.height ||
-            rect.left < 0 || rect.top < 0 || rect.right > innerWidth + .01 || rect.bottom > innerHeight + .01 ||
-            !el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return [];
-        const id = /^[a-zA-Z][\w-]{0,63}$/.test(el.id) && !usable.has(el.id) ? el.id : '@' + index;
-        usable.set(id, el);
-        return [{ id, label: label.slice(0,96), x: rect.left / innerWidth, y: rect.top / innerHeight,
-          w: rect.width / innerWidth, h: rect.height / innerHeight }];
-      });
-      if (initial.widgetProbe === '?') return JSON.stringify(targets.length <= 3 ? targets : []);
+      const discover = () => {
+        usable.clear();
+        const buttons = [...document.querySelectorAll('button,[role="button"]')];
+        const targets = buttons.flatMap((el, index) => {
+          const rect = el.getBoundingClientRect(), label = (el.getAttribute('aria-label') || el.textContent || '').trim();
+          if (!label || el.disabled || el.matches('[aria-disabled="true"], [inert] *') || !rect.width || !rect.height ||
+              rect.left < 0 || rect.top < 0 || rect.right > innerWidth + .01 || rect.bottom > innerHeight + .01 ||
+              !el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return [];
+          const id = /^[a-zA-Z][\w-]{0,63}$/.test(el.id) && !usable.has(el.id) ? el.id : '@' + index;
+          usable.set(id, el);
+          return [{ id, label: label.slice(0,96), x: rect.left / innerWidth, y: rect.top / innerHeight,
+            w: rect.width / innerWidth, h: rect.height / innerHeight }];
+        });
+        return targets.length <= 3 ? targets : [];
+      };
+      const targets = discover();
+      if (initial.widgetProbe === '?') return JSON.stringify(targets);
       const target = targets.find(t => t.id === initial.widgetProbe);
       if (!target) return 'null';
       rehearsing = true;
@@ -106,7 +111,7 @@
         usable.get(target.id).click();
         for (let i=0; i<12 && !edit && !unsupported; i++) await pause(50);
         await pause(250);
-        return JSON.stringify(!unsupported && edit ? { ...edit, target } : null);
+        return JSON.stringify(!unsupported && edit ? { ...edit, target, targets: discover() } : null);
       } finally { rehearsing = false; }
     }
     function storageRequest(type, value, revision, scope) {
