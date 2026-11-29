@@ -1,6 +1,7 @@
 import { BoardWidgetSize, boardWidgetHeight } from '../model/HomePanel';
 import { ChoiceTarget, StoredChoice } from '../model/WidgetChoice';
 import { image } from '@kit.ImageKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { formBindingData, formInfo, formProvider } from '@kit.FormKit';
@@ -20,6 +21,8 @@ export function widgetStatus(content?: WidgetContent): string {
 }
 export interface WidgetInstance { id: string; size: BoardWidgetSize; frameHeight: number; interactive?: boolean; selection?: WidgetSelection; }
 interface StoredWidgetInstance { id: string; size?: BoardWidgetSize; frameHeight?: number; interactive?: boolean; wide?: boolean; selection?: WidgetSelection; }
+const FILE_EXISTS = 13900015;
+const DIRECTORY_NOT_EMPTY = 13900032;
 export function formIdValid(id: string): boolean { return /^\d{1,20}$/.test(id); }
 export class BoardWidgetStore {
   readonly root: string;
@@ -27,6 +30,16 @@ export class BoardWidgetStore {
   private dir(id: string): string {
     if (!formIdValid(id)) { throw new Error('Invalid home widget ID'); }
     return this.root + '/' + id;
+  }
+  private bindingPath(id: string): string {
+    const dir = this.dir(id);
+    // Installed widgets keep their original flat binding file.
+    return fs.accessSync(dir + '/binding') ? dir + '/binding' : dir + '/state/binding';
+  }
+  private ensureDirectory(path: string): void {
+    try { fs.mkdirSync(path); } catch (error) {
+      if ((error as BusinessError).code !== FILE_EXISTS || !fs.statSync(path).isDirectory()) { throw error as Error; }
+    }
   }
   private write(path: string, value: Object): void {
     const temp = path + '.' + util.generateRandomUUID();
@@ -38,18 +51,23 @@ export class BoardWidgetStore {
   }
   create(id: string, size: BoardWidgetSize, width: number = 0, height: number = 0, interactive: boolean = false): void {
     const dir = this.dir(id);
-    if (!fs.accessSync(dir)) {
-      try { fs.mkdirSync(dir, true); } catch (error) {
-        if (!fs.accessSync(dir) || !fs.statSync(dir).isDirectory()) { throw error as Error; }
+    if (fs.accessSync(this.bindingPath(id))) { return; }
+    this.ensureDirectory(this.root);
+    this.ensureDirectory(dir);
+    // Renaming a complete directory cannot replace another process's nonempty state directory.
+    const staged = dir + '/.init-' + util.generateRandomUUID();
+    fs.mkdirSync(staged);
+    try {
+      this.write(staged + '/binding', { id: id, size: size, interactive: interactive, frameHeight: boardWidgetHeight(size, width, height) } as WidgetInstance);
+      try { fs.renameSync(staged, dir + '/state'); } catch (error) {
+        const code = (error as BusinessError).code;
+        if ((code !== FILE_EXISTS && code !== DIRECTORY_NOT_EMPTY) || !fs.accessSync(dir + '/state/binding')) { throw error as Error; }
       }
-    }
-    if (!fs.accessSync(dir + '/binding')) {
-      this.write(dir + '/binding', { id: id, size: size, interactive: interactive, frameHeight: boardWidgetHeight(size, width, height) } as WidgetInstance);
-    }
+    } finally { if (fs.accessSync(staged)) { fs.rmdirSync(staged); } }
   }
   ids(): string[] { return fs.accessSync(this.root) ? fs.listFileSync(this.root).filter(formIdValid) : []; }
   async published(id: string): Promise<WidgetInstance> {
-    if (!fs.accessSync(this.dir(id) + '/binding')) {
+    if (!fs.accessSync(this.bindingPath(id))) {
       const running = await formProvider.getPublishedRunningFormInfoById(id);
       if (running.formName !== 'tiny_board_panel' && running.formName !== 'tiny_board_choices') { throw new Error('Unknown board widget'); }
       this.create(id, running.dimension === formInfo.FormDimension.Dimension_4_4 ? '4*4' :
@@ -58,26 +76,26 @@ export class BoardWidgetStore {
     return this.get(id);
   }
   get(id: string): WidgetInstance {
-    const saved = JSON.parse(fs.readTextSync(this.dir(id) + '/binding')) as StoredWidgetInstance;
+    const saved = JSON.parse(fs.readTextSync(this.bindingPath(id))) as StoredWidgetInstance;
     // Earlier bindings only distinguished the wide card from the compact square.
     const size = saved.size ?? (saved.wide ? '2*4' : '2*2');
     return { id: saved.id, size: size, interactive: saved.interactive, frameHeight: saved.frameHeight ?? boardWidgetHeight(size), selection: saved.selection };
   }
   bind(id: string, selection: WidgetSelection): void {
     const instance = this.get(id); instance.selection = selection;
-    this.write(this.dir(id) + '/binding', instance);
+    this.write(this.bindingPath(id), instance);
     this.prune(id, selection.token);
   }
   async bindAndShow(id: string, selection: WidgetSelection, content: WidgetContent): Promise<void> {
     const previous = this.get(id), dir = this.dir(id);
     // Stage the ready frame before changing the binding so a launcher reload can read it immediately.
     this.write(dir + '/' + selection.token + '.json', content);
-    this.write(dir + '/binding', { id: id, size: previous.size, frameHeight: previous.frameHeight, interactive: previous.interactive, selection: selection } as WidgetInstance);
+    this.write(this.bindingPath(id), { id: id, size: previous.size, frameHeight: previous.frameHeight, interactive: previous.interactive, selection: selection } as WidgetInstance);
     try {
       await this.publish(id, content);
     } catch (error) {
       if (this.current(id, selection.token)) {
-        this.write(dir + '/binding', previous);
+        this.write(this.bindingPath(id), previous);
         this.prune(id, previous.selection?.token || '');
       }
       throw error as Error;
@@ -96,7 +114,7 @@ export class BoardWidgetStore {
     fs.rmdirSync(dir);
   }
   current(id: string, token: string): boolean {
-    return fs.accessSync(this.dir(id) + '/binding') && this.get(id).selection?.token === token;
+    return fs.accessSync(this.bindingPath(id)) && this.get(id).selection?.token === token;
   }
   cached(id: string, token: string): WidgetContent | undefined {
     const path = this.dir(id) + '/' + token + '.json';

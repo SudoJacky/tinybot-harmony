@@ -11,17 +11,27 @@ const root = path.resolve(__dirname, '../entry/src/main/ets');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tinybot-board-widget-'));
 const published = new Map(), modules = new Map();
 let nextResponse, reads = 0, board, record;
+function fileExistsError() { return Object.assign(new Error('File exists'), { code: 13900015 }); }
 const mocks = {
   '@kit.ImageKit': { image: { createImagePacker: () => ({
     packToFile: async (_, fd) => fs.writeSync(fd, 'rendered image'), release: async () => {}
   }) } },
   'services/BoardWidgetRenderer': { BoardWidgetRenderer: { prepare() {}, render: async () => { throw Error('Unexpected Web render'); } } },
   '@kit.ArkTS': { util: { generateRandomUUID: randomUUID } },
-  '@kit.CoreFileKit': { fileIo: { mkdirSync: (p, recurse) => fs.mkdirSync(p, { recursive: recurse }),
+  '@kit.CoreFileKit': { fileIo: { mkdirSync: (p, recurse = false) => {
+    if (fs.existsSync(p)) throw fileExistsError(); // HarmonyOS reports EEXIST even with recursion enabled.
+    fs.mkdirSync(p, { recursive: recurse });
+  }, statSync: fs.statSync,
     accessSync: fs.existsSync, listFileSync: fs.readdirSync, readTextSync: p => fs.readFileSync(p, 'utf8'),
     OpenMode: { CREATE: fs.constants.O_CREAT, WRITE_ONLY: fs.constants.O_WRONLY, READ_ONLY: fs.constants.O_RDONLY },
     openSync: (p, flags) => ({ fd: fs.openSync(p, flags) }), writeSync: fs.writeSync,
-    closeSync: f => fs.closeSync(f.fd), renameSync: fs.renameSync, unlinkSync: fs.unlinkSync,
+    closeSync: f => fs.closeSync(f.fd), unlinkSync: fs.unlinkSync,
+    renameSync: (src, dest) => {
+      if (fs.statSync(src).isDirectory() && fs.existsSync(dest) && fs.readdirSync(dest).length) {
+        throw Object.assign(new Error('Directory not empty'), { code: 13900032 });
+      }
+      fs.renameSync(src, dest);
+    },
     rmdirSync: p => fs.rmSync(p, { recursive: true }) } },
   '@kit.FormKit': { formBindingData: { createFormBindingData: data => data },
     formProvider: { updateForm: async (id, data) => published.set(id, data) } },
@@ -87,6 +97,34 @@ async function main() {
   const store = new BoardWidgetStore(directory);
   const selection = { token: randomUUID(), boardWorkspace: 'owner', boardId: 'board',
     workspaceId: 'author', panelId: 'weather', mountId: 'place' };
+  const io = mocks['@kit.CoreFileKit'].fileIo;
+  const mkdir = io.mkdirSync, close = io.closeSync;
+  const sharedRoot = store.root, instanceDir = sharedRoot + '/39';
+  const existing = { id: '39', size: '4*4', interactive: true, frameHeight: 392, selection };
+  // The launcher and the binding UI may initialize the same instance in separate processes.
+  io.mkdirSync = (p, recurse) => {
+    if (!fs.existsSync(sharedRoot)) fs.mkdirSync(sharedRoot);
+    if (p === instanceDir && !fs.existsSync(p)) fs.mkdirSync(p);
+    mkdir(p, recurse);
+  };
+  io.closeSync = file => {
+    close(file);
+    io.closeSync = close;
+    store.create('39', existing.size, 368, existing.frameHeight, existing.interactive);
+    store.bind('39', selection);
+  };
+  try { store.create('39', '2*2'); } finally { io.mkdirSync = mkdir; io.closeSync = close; }
+  store.create('39', '2*4');
+  assert.deepEqual(store.get('39'), existing, 'Repeated initialization preserves the winning binding and dimensions');
+  assert.deepEqual(fs.readdirSync(instanceDir), ['state']);
+  store.remove('39');
+  fs.writeFileSync(instanceDir, 'not a directory');
+  assert.throws(() => store.create('39', '2*2'), { code: 13900015 });
+  fs.unlinkSync(instanceDir);
+  const denied = Object.assign(new Error('Permission denied'), { code: 13900012 });
+  io.mkdirSync = () => { throw denied; };
+  try { assert.throws(() => store.create('39', '2*2'), error => error === denied); }
+  finally { io.mkdirSync = mkdir; }
   const item = { workspaceId: 'author', panelId: 'weather', mountId: 'place', x: 0, y: 0, w: 12, h: 4 };
   board = { version: 2, id: 'board', title: 'Custom board', description: '', items: [item], archived: false, createdAt: 1, updatedAt: 1 };
   record = { version: 1, id: 'weather', definition: specs[0], configRevision: 1, sourcePath: 'card.json',
@@ -99,6 +137,7 @@ async function main() {
     const dir = path.join(directory, 'board-widgets', id);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'binding'), JSON.stringify({ id, wide, selection }));
+    store.create(id, '4*4');
     assert.equal(store.get(id).size, expected);
     assert.equal(store.get(id).frameHeight, 172);
     assert.deepEqual(store.get(id).selection, selection);
