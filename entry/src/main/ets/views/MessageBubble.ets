@@ -32,6 +32,7 @@ import { ThinkingDisclosure } from './ThinkingDisclosure';
 import { ThreadReferenceCard } from './ThreadReferenceCard';
 import { ThreadReference } from '../model/ThreadReferences';
 import { DisclosureState } from '../viewmodel/DisclosureState';
+import { LinuxToolRow } from './LinuxToolRow';
 import { ToolDetails } from './ToolDetails';
 import { OrchestrationReceipts } from './OrchestrationReceipts';
 import { ProcessItem, TimelineEntry, durationLabel, elapsedMs, foldsToAnswer, persistentTool, persistentTools,
@@ -141,39 +142,45 @@ struct ToolRow {
 
   build() {
     Column() {
-      Row({ space: 6 }) {
-        if (this.name() === 'read_web' && this.execution.status === 'complete') {
-          WebsiteIcon({ source: toolFavicon(this.name(), this.execution.websiteIcon, this.execution.status, this.webEnabled) })
-          Text(toolTitle(this.name())).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1).flexShrink(0)
-            .fontColor($r('app.color.text_secondary'))
-        } else {
-          ThinkingLine({ label: this.execution.status === 'running' ? t('正在{0}', [toolTitle(this.name())]) : toolTitle(this.name()),
-            working: activeTool(this.execution), compact: true,
-            icon: this.execution.status === 'complete' ? $r('sys.symbol.checkmark') :
-              this.execution.status === 'failed' ? $r('sys.symbol.exclamationmark_circle') : toolIcon(this.name()),
-            danger: this.execution.status === 'failed' })
-        }
-        Text(toolDetail(this.execution)).fontFamily(this.appearance.fontFamily).fontSize(12).maxLines(1).layoutWeight(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
-        Stack() {
-          if (this.execution.status === 'running') {
-            LoadingProgress().width(12).height(12).color(this.appearance.accent)
-          } else if (this.execution.status === 'complete') {
-            Text(this.stat()).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
+      if (this.name() === 'run_linux') {
+        LinuxToolRow({ rowId: 'tool-' + this.execution.call.id, argumentsText: this.execution.call.function.arguments,
+          output: this.execution.output, status: this.execution.status, transcript: this.execution.linuxTranscript,
+          onInspect: this.onInspect })
+      } else {
+        Row({ space: 6 }) {
+          if (this.name() === 'read_web' && this.execution.status === 'complete') {
+            WebsiteIcon({ source: toolFavicon(this.name(), this.execution.websiteIcon, this.execution.status, this.webEnabled) })
+            Text(toolTitle(this.name())).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1).flexShrink(0)
+              .fontColor($r('app.color.text_secondary'))
           } else {
-            Text(toolStatusLabel(this.execution.status)).fontFamily(this.appearance.fontFamily).fontSize(12)
-              .fontColor(this.execution.status === 'failed' ? $r('app.color.danger') : $r('app.color.text_tertiary'))
+            ThinkingLine({ label: this.execution.status === 'running' ? t('正在{0}', [toolTitle(this.name())]) : toolTitle(this.name()),
+              working: activeTool(this.execution), compact: true,
+              icon: this.execution.status === 'complete' ? $r('sys.symbol.checkmark') :
+                this.execution.status === 'failed' ? $r('sys.symbol.exclamationmark_circle') : toolIcon(this.name()),
+              danger: this.execution.status === 'failed' })
           }
-        }.translate({ y: this.glyphShift }).opacity(this.glyphOpacity)
-        Stack({ alignContent: Alignment.Center }) {
-          Chevron({ pointing: 'right', subtle: true })
-        }.width(16).height(16).rotate({ angle: this.disclosure.open ? 90 : 0 })
-      }.id('tool-' + this.execution.call.id).width('100%').height(PROCESS_ROW_HEIGHT)
-      .accessibilityText((this.disclosure.open ? t('收起') : t('展开')) + ' ' + toolTitle(this.name()) + ' ' + toolStatusLabel(this.execution.status))
-      .onClick(() => {
-        this.onInspect();
-        this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.standard }, () => { this.disclosure.open = !this.disclosure.open; });
-      })
+          Text(toolDetail(this.execution)).fontFamily(this.appearance.fontFamily).fontSize(12).maxLines(1).layoutWeight(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
+          Stack() {
+            if (this.execution.status === 'running') {
+              LoadingProgress().width(12).height(12).color(this.appearance.accent)
+            } else if (this.execution.status === 'complete') {
+              Text(this.stat()).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
+            } else {
+              Text(toolStatusLabel(this.execution.status)).fontFamily(this.appearance.fontFamily).fontSize(12)
+                .fontColor(this.execution.status === 'failed' ? $r('app.color.danger') : $r('app.color.text_tertiary'))
+            }
+          }.translate({ y: this.glyphShift }).opacity(this.glyphOpacity)
+          Stack({ alignContent: Alignment.Center }) {
+            Chevron({ pointing: 'right', subtle: true })
+          }.width(16).height(16).rotate({ angle: this.disclosure.open ? 90 : 0 })
+        }.id('tool-' + this.execution.call.id).width('100%').height(PROCESS_ROW_HEIGHT)
+        .accessibilityText((this.disclosure.open ? t('收起') : t('展开')) + ' ' + toolTitle(this.name()) + ' ' + toolStatusLabel(this.execution.status))
+        .onClick(() => {
+          this.onInspect();
+          this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.standard }, () => { this.disclosure.open = !this.disclosure.open; });
+        })
+      }
       if (this.disclosure.open) {
         Column() {
           ToolDetails({ disclosure: this.disclosure, identity: this.execution.call.id, name: this.name(), argumentsText: this.execution.call.function.arguments,

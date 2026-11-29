@@ -84,6 +84,43 @@ assert.equal(reloaded.messages[0].disclosures.get('tool-read-1').detailPage, 0);
 assert.equal(Object.hasOwn(data.messages[0], 'disclosures'), false);
 console.log('PASS message isolation and compact history defaults without persisted UI state');
 
+// The composer tracks real execution, including silent and nested Linux commands.
+const linuxThread = new ThreadViewModel({ ...data, messages: [] });
+const linux = (transcript, status = 'running', output = '') => ({
+  call: { id: 'reused', type: 'function', function: { name: 'run_linux', arguments: '{"source":"pwd"}' } },
+  status, output, linuxTranscript: transcript
+});
+linuxThread.updateLinux('a', linux(undefined));
+assert.equal(linuxThread.activeLinux, undefined);
+linuxThread.updateLinux('a', linux(''));
+const opened = linuxThread.activeLinux;
+linuxThread.updateLinux('b', linux('unrelated', 'failed'));
+assert.equal(linuxThread.activeLinux, opened);
+linuxThread.updateLinux('a', linux('/work'));
+assert.equal(opened.linuxTranscript, '/work');
+linuxThread.updateLinux('a', linux('/work', 'complete', '{"exitCode":0}'));
+assert.equal(linuxThread.activeLinux, undefined);
+const stepWith = tool => [{ content: '', tools: [{ ...call('parent'), children: [tool] }] }];
+const worker = (id, status, tool) => ({ id, status, turn: { steps: stepWith(tool) } });
+const team = attempts => [{ id: 'team1', status: 'running', tasks: [{ task: { id: 'task1' }, attempts }] }];
+const firstAttempt = worker('attempt1', 'running', linux('worker'));
+linuxThread.syncLinuxTeams(team([firstAttempt]));
+const workerSheet = linuxThread.activeLinux;
+assert.equal(workerSheet.linuxTranscript, 'worker');
+assert.equal(opened.status, 'complete');
+assert.equal(opened.output, '{"exitCode":0}');
+linuxThread.syncLinuxTeams(team([worker('attempt1', 'failed', linux('stderr', 'failed', '{"exitCode":7}')),
+  worker('attempt2', 'running', linux('retry'))]));
+assert.equal(workerSheet.status, 'failed');
+assert.equal(workerSheet.output, '{"exitCode":7}');
+assert.equal(linuxThread.activeLinux.linuxTranscript, 'retry');
+linuxThread.syncLinuxTeams([]);
+assert.equal(linuxThread.activeLinux, undefined);
+linuxThread.updateLinux('removed-message', linux('live'));
+linuxThread.update({ ...data, messages: [] });
+assert.equal(linuxThread.activeLinux, undefined);
+console.log('PASS Linux composer activity, scoped receipts, team retries and open-sheet identity');
+
 const { summarizeUsage } = load(path.join(root, 'model/MessageUsage'));
 const { UsageStream } = load(path.join(root, 'model/Usage'));
 const usageRecord = tokens => ({ id: 'u', provider: 'p', model: 'm', startedAt: 1, durationMs: 800, status: 'complete', tokens });

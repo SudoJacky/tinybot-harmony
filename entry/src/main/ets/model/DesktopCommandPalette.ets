@@ -1,7 +1,7 @@
 import { ProjectData } from './Project';
 import { ThreadViewModel } from '../viewmodel/SessionViewModels';
 
-export type DesktopCommand = 'new-chat' | 'standalone' | 'history' | 'files' | 'browser' | 'detail' |
+export type DesktopCommand = 'new-chat' | 'standalone' | 'history' | 'files' | 'browser' | 'linux-console' | 'detail' |
   'tools' | 'skills' | 'life-panels' | 'settings' | 'help' | 'thread' | 'side-chat';
 
 export class DesktopCommandItem {

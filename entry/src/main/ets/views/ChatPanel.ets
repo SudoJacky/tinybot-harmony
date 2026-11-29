@@ -49,6 +49,7 @@ import { selectAttachments } from '../services/NativeActions';
 import { captureAttachment } from '../services/CameraCapture';
 import { ToolApproval } from '../services/ToolApproval';
 import { BrowserSession } from '../services/BrowserSession';
+import { ComposerLinuxCard } from './LinuxToolRow';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
 import { ChatTeamCard } from './ChatTeamCard';
@@ -1914,7 +1915,7 @@ export struct ChatPanel {
   contextUsageButton() {
     Button({ type: ButtonType.Circle }) {
       Progress({ value: this.contextRatio() * 100, total: 100, type: ProgressType.Ring })
-        .width(24).height(24).style({ strokeWidth: 3 })
+        .width(17).height(17).style({ strokeWidth: 1.5 })
         .color(this.contextRatio() >= 0.85 ? $r('app.color.danger') : this.appearance.accent)
         .backgroundColor($r('app.color.divider')).accessibilityLevel('no')
     }.id('context-usage').width(this.workbench ? 36 : 44).height(this.workbench ? 36 : 44)
@@ -2336,6 +2337,9 @@ export struct ChatPanel {
             actionLabel: t('去登录'), actionId: 'chat-open-account', onAction: this.onAccount })
         }
         if (this.workbench && this.thread.messages.length === 0) { this.workbenchContext() }
+        ForEach([this.thread], (thread: ThreadViewModel) => {
+          ComposerLinuxCard({ thread: thread })
+        }, (thread: ThreadViewModel) => thread.id)
         this.composer()
         Row() {
           this.toolApprovalButton()

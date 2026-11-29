@@ -112,6 +112,7 @@ export interface ModelTurn {
 }
 
 export interface ToolExecution {
+  linuxTranscript?: string;
   browserObservation?: BrowserObservation;
   previewScreenshot?: PreviewScreenshot;
   inspectedImage?: Attachment;
@@ -313,6 +314,10 @@ export function validateSteps(steps: AgentStep[]): void {
 function validateToolReceipt(tool: ToolExecution, ids: Set<string>, depth: number): void {
   if (ids.has(tool.call.id) || typeof tool.output !== 'string' ||
     !['pending', 'running', 'complete', 'failed', 'cancelled', 'interrupted'].includes(tool.status)) {
+    throw new Error(t("本地工具记录损坏，原文件已保留。"));
+  }
+  if (tool.linuxTranscript !== undefined && (tool.call.function.name !== 'run_linux' ||
+    typeof tool.linuxTranscript !== 'string' || tool.linuxTranscript.length > 68 * 1024)) {
     throw new Error(t("本地工具记录损坏，原文件已保留。"));
   }
   ids.add(tool.call.id);

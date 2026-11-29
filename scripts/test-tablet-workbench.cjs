@@ -488,14 +488,15 @@ header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-mo
 console.log('PASS empty phone header shows history and browser, then switches to conversation actions');
 
 async function testUtilityMenu() {
-  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'openLinuxConsole'], {
-    t: value => value, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 'singleton' }
+  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'openLinuxConsole', 'desktopCommands', 'runDesktopCommand'], {
+    t: value => value, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 'singleton' },
+    DesktopCommandItem, chatShortcuts: () => []
   });
   const opened = [];
   const routes = [];
   let choice = -1;
   const page = Object.assign(new MenuPage(), {
-    app: { ready: true }, foreground: true,
+    app: { ready: true }, foreground: true, browser: {}, canCreateSideChat: () => false,
     detailOpen: () => !opened.includes(false), setDetailPane: open => opened.push(open), openBrowser: () => opened.push('browser'),
     paths: { pushPath: ({ name }, options) => {
       assert.equal(options.launchMode, 'singleton');
@@ -515,7 +516,12 @@ async function testUtilityMenu() {
   await page.openUtilityMenu();
   assert.deepEqual(opened, ['browser', false]);
   assert.deepEqual(routes, ['linux-console']);
-  console.log('PASS utility menu cancels cleanly, opens the browser, and opens a single Linux console route');
+  routes.length = 0;
+  const [terminal] = desktopCommandResults(page.desktopCommands(), '> Linux', [], [], '');
+  assert.equal(terminal.action, 'linux-console');
+  await page.runDesktopCommand(terminal);
+  assert.deepEqual(routes, ['linux-console']);
+  console.log('PASS utility menu and searchable workbench command open the Linux console');
 }
 
 // The tablet plus opens the add menu in place, while the phone opens a sheet.
@@ -672,6 +678,10 @@ const paletteHost = Object.assign(new PaletteHost(), { largeScreen: true, foregr
   desktopCommands: () => commands, offerAnnouncement: () => { announcementsOffered++; },
   getUIContext() { throw Error('The detached dialog cannot transfer focus to its host'); }
 });
+paletteHost.announcementDialog = {};
+paletteHost.showDesktopCommands();
+assert.equal(paletteHost.desktopCommandsDialog, undefined, 'Search waits for the announcement to close');
+paletteHost.announcementDialog = undefined;
 paletteHost.showDesktopCommands();
 const openedDialog = paletteHost.desktopCommandsDialog;
 assert.ok(openedDialog.options.autoCancel, 'Tapping outside can dismiss the modal');

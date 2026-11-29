@@ -7,6 +7,7 @@ import { MemoryReviewRecord } from '../model/MemoryMaintenance';
 import { ThreadReference } from '../model/ThreadReferences';
 import { AgentStep, ToolCall, ToolExecution, RequestRetry, PreviewScreenshot, toolReceipts } from '../model/Agent';
 import { CompactionData, MessageData, ThreadData } from '../model/Conversation';
+import { TeamRun } from '../model/Team';
 import { ModelReference } from '../model/ProviderProfiles';
 import { PendingInput } from '../model/PendingInput';
 import { ToolApprovalMode, toolApprovalMode } from '../model/ToolApprovalMode';
@@ -20,6 +21,7 @@ import { buildTimeline, TimelineEntry } from '../model/ProcessPresentation';
 
 @Observed
 export class ToolExecutionViewModel implements ToolExecution {
+  linuxTranscript: string | undefined = undefined;
   previewScreenshot?: PreviewScreenshot;
   previewContent?: string;
   turnFileChange?: TurnFileChange;
@@ -31,6 +33,7 @@ export class ToolExecutionViewModel implements ToolExecution {
   children: ToolExecution[] = [];
   constructor(data: ToolExecution) { this.call = data.call; this.status = data.status; this.output = data.output; this.update(data); }
   update(data: ToolExecution): void {
+    this.linuxTranscript = data.linuxTranscript;
     this.output = data.output; this.previewScreenshot = data.previewScreenshot; this.previewContent = data.previewContent;
     this.turnFileChange = data.turnFileChange; this.fileDiff = data.fileDiff; this.websiteIcon = data.websiteIcon;
     this.children = data.children?.slice() || [];
@@ -173,6 +176,65 @@ export class MessageViewModel {
 
 @Observed
 export class ThreadViewModel {
+  activeLinux: ToolExecutionViewModel | undefined = undefined;
+  private linuxOwner: string = '';
+
+  updateLinux(owner: string, tool: ToolExecution): void {
+    if (tool.call.function.name !== 'run_linux') { return; }
+    const running = tool.status === 'running' && tool.linuxTranscript !== undefined;
+    const current = this.activeLinux;
+    if (current && this.linuxOwner === owner && current.call.id === tool.call.id) {
+      // An open sheet holds this execution even after the composer starts showing another call.
+      current.update(tool);
+      if (!running) { this.activeLinux = undefined; this.linuxOwner = ''; }
+    } else if (!current && running) {
+      this.linuxOwner = owner;
+      this.activeLinux = new ToolExecutionViewModel(tool);
+    }
+  }
+
+  syncLinuxTurn(owner: string, steps: AgentStep[], running: boolean): void {
+    // Only the latest round can still be executing. Older receipts are only
+    // needed to settle an already-open sheet across a full session snapshot.
+    if (this.activeLinux && this.linuxOwner === owner) {
+      const id = this.activeLinux.call.id;
+      let match: ToolExecution | undefined;
+      for (let i = steps.length - 1; i >= 0 && !match; i--) {
+        match = toolReceipts(steps[i].tools).find((tool) => tool.call.id === id);
+      }
+      if (match) { this.updateLinux(owner, match); }
+      if ((!running || !match) && this.activeLinux) {
+        this.activeLinux.status = 'interrupted';
+        this.activeLinux = undefined; this.linuxOwner = '';
+      }
+    }
+    if (running && !this.activeLinux && steps.length) {
+      for (const tool of toolReceipts(steps[steps.length - 1].tools)) { this.updateLinux(owner, tool); }
+    }
+  }
+
+  syncLinuxTeams(teams: TeamRun[]): void {
+    // A retry can already be visible when the last update for the previous worker arrives.
+    if (this.activeLinux && this.linuxOwner.startsWith('team/')) {
+      const parts = this.linuxOwner.split('/');
+      const team = teams.find((run) => run.id === parts[1]);
+      const task = team?.tasks.find((record) => record.task.id === parts[2]);
+      const attempt = task?.attempts.find((item) => item.id === parts[3]);
+      this.syncLinuxTurn(this.linuxOwner, attempt?.turn.steps || [], attempt?.status === 'running');
+    }
+    if (this.activeLinux) { return; }
+    for (const team of teams) {
+      if (team.status !== 'running') { continue; }
+      for (const task of team.tasks) {
+        const attempt = task.attempts[task.attempts.length - 1];
+        if (attempt?.status === 'running') {
+          this.syncLinuxTurn('team/' + team.id + '/' + task.task.id + '/' + attempt.id, attempt.turn.steps, true);
+          if (this.activeLinux) { return; }
+        }
+      }
+    }
+  }
+
   panelContext?: string;
   latestPreviewIds: string[] = [];
   refreshPreviews(): void {
@@ -240,6 +302,13 @@ export class ThreadViewModel {
       if (view) { view.update(message); return view; }
       return new MessageViewModel(message);
     });
+    const tail = this.messages[this.messages.length - 1];
+    if (this.activeLinux && this.linuxOwner !== tail?.id && !this.linuxOwner.startsWith('team/')) {
+      const previous = this.messages.find((message) => message.id === this.linuxOwner);
+      this.syncLinuxTurn(this.linuxOwner, previous?.steps || [], previous?.status === 'generating');
+    }
+    this.syncLinuxTeams(data.teams || []);
+    if (tail) { this.syncLinuxTurn(tail.id, tail.steps, tail.status === 'generating'); }
     this.refreshPreviews();
   }
 }

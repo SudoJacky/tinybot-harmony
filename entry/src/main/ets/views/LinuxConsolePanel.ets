@@ -3,6 +3,7 @@ import { webview } from '@kit.ArkWeb';
 import { preferences } from '@kit.ArkData';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
 import { Banner, IconButton } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
@@ -21,6 +22,7 @@ const CURSOR_STYLES: string[] = ['block', 'bar', 'underline'];
 interface TerminalAppearance {
   fontSize: number;
   cursor: string;
+  shortcutBar?: boolean;
 }
 const TERMINAL_PAGE: string = 'resource://rawfile/linux-console/index.html';
 const OUTPUT_LIMIT: number = 1024 * 1024;
@@ -53,6 +55,7 @@ export struct LinuxConsolePanel {
   @State private sandboxEnabled: boolean = linuxRuntime.snapshot().settings.enabled;
   @State private running: boolean = false;
   @State private terminalInUse: boolean = false;
+  @State private inlineTools: boolean = false;
   @State private startLabel: string = '';
   private unsubscribe?: () => void;
   @State private error: string = '';
@@ -89,7 +92,8 @@ export struct LinuxConsolePanel {
       const saved = this.styleStore().getSync('linuxConsoleAppearance', '');
       if (saved === '') { return; }
       const style = JSON.parse(saved as string) as TerminalAppearance;
-      if (!style || !FONT_SIZES.includes(style.fontSize) || !CURSOR_STYLES.includes(style.cursor)) {
+      if (!style || !FONT_SIZES.includes(style.fontSize) || !CURSOR_STYLES.includes(style.cursor) ||
+        (style.shortcutBar !== undefined && typeof style.shortcutBar !== 'boolean')) {
         throw new Error('Invalid Linux terminal appearance');
       }
       this.terminalStyle = style;
@@ -116,8 +120,8 @@ export struct LinuxConsolePanel {
       JSON.stringify(this.terminalStyle.cursor) + ')');
   }
 
-  private chooseStyle(fontSize: number, cursor: string): void {
-    const next: TerminalAppearance = { fontSize: fontSize, cursor: cursor };
+  private chooseStyle(fontSize: number, cursor: string, shortcutBar: boolean = this.terminalStyle.shortcutBar === true): void {
+    const next: TerminalAppearance = { fontSize: fontSize, cursor: cursor, shortcutBar: shortcutBar };
     try {
       const store = this.styleStore();
       store.putSync('linuxConsoleAppearance', JSON.stringify(next));
@@ -151,7 +155,7 @@ export struct LinuxConsolePanel {
     if (!this.mounted || this.pageReady) { return; }
     try {
       await this.controller.runJavaScript('window.tinybotTerminal.configure(' + JSON.stringify(t('Linux 终端')) + ',' +
-        JSON.stringify(this.locale) + ',' + JSON.stringify(t('回到最新输出')) + ')');
+        JSON.stringify(this.locale) + ',' + JSON.stringify(t('回到最新输出')) + ',' + String(IS_PC) + ')');
       if (!this.mounted) { return; }
       this.outputPorts = this.controller.createWebMessagePorts();
       this.outputPorts[0].onMessageEvent((data: webview.WebMessage) => {
@@ -241,15 +245,16 @@ export struct LinuxConsolePanel {
   }
 
   private updateInput(): void {
-    this.evaluate('window.tinybotTerminal.setConnected(' + String(!this.terminalInUse) + ')');
+    this.evaluate('window.tinybotTerminal.setConnected(true,' + String(this.terminalInUse) + ')');
   }
 
   private onInput(text: string): void {
+    if (!this.active || this.phase !== 'connected') { return; }
     if (this.terminalInUse) {
       if (text === '\x03') { linuxRuntime.stop(); }
       return;
     }
-    if (this.phase === 'connected' && typeof text === 'string' && text.length > 0) {
+    if (typeof text === 'string' && text.length > 0) {
       linuxRuntime.input(text).catch((error: Error) => {
         if (error instanceof ToolFailure && error.code === 'LIMIT_EXCEEDED') {
           this.toast(t('这段输入未发送，请分段输入。'));
@@ -405,6 +410,11 @@ export struct LinuxConsolePanel {
   @Builder
   styleMenu() {
     Menu() {
+      if (IS_PC) {
+        MenuItem({ content: t('显示屏幕快捷键') }).id('linux-console-toggle-keys')
+          .selected(this.terminalStyle.shortcutBar === true).selectIcon(true)
+          .onClick(() => this.chooseStyle(this.terminalStyle.fontSize, this.terminalStyle.cursor, !this.terminalStyle.shortcutBar))
+      }
       MenuItemGroup({ header: t('字号') }) {
         ForEach(FONT_SIZES, (size: number) => {
           MenuItem({ content: String(size) + ' px' }).id('linux-console-font-' + size)
@@ -424,21 +434,12 @@ export struct LinuxConsolePanel {
 
   @Builder
   sessionButton(stop: boolean) {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 6 }) {
-        if (stop) {
-          Rect().width(9).height(9).radius(2).fill(this.appearance.onAccentContainer)
-        } else {
-          SymbolGlyph($r('sys.symbol.play_fill')).fontSize(12).fontColor([this.appearance.onAccentContainer])
-        }
-        Text(stop ? t('断开连接') : t('连接终端')).fontSize(Font.small).fontWeight(FontWeight.Medium)
-          .fontColor(this.appearance.onAccentContainer).fontFamily(this.appearance.fontFamily)
-      }
-    }.id(stop ? 'linux-console-stop' : 'linux-console-start').height(44).padding({ left: 14, right: 14 })
-      .backgroundColor(this.appearance.accentContainer).borderRadius(12)
-      .accessibilityText(stop ? t('断开连接') : t('连接终端'))
-      .enabled(stop ? this.phase !== 'stopping' : this.pageReady && this.active && !this.running)
-      .onClick(() => { if (stop) { this.autoStart = false; this.stop(); } else { this.start(); } })
+    IconButton({ icon: $r('sys.symbol.power'), iconSize: 22,
+      fill: this.phase === 'connected' ? this.appearance.accentContainer : $r('app.color.surface_variant'),
+      tint: this.phase === 'connected' ? this.appearance.onAccentContainer : $r('app.color.text_secondary'),
+      label: stop ? t('断开连接') : t('连接终端'), compId: stop ? 'linux-console-stop' : 'linux-console-start',
+      disabled: stop ? this.phase === 'stopping' : !this.pageReady || !this.active || this.running,
+      onTap: () => { if (stop) { this.autoStart = false; this.stop(); } else { this.start(); } } })
   }
 
   @Builder
@@ -447,12 +448,19 @@ export struct LinuxConsolePanel {
       IconButton({ chevron: 'left', label: t('返回'), compId: 'linux-console-back',
         fill: $r('app.color.console_canvas'), onTap: this.onBack })
       Text(t('Linux 终端')).fontSize(Font.title).fontWeight(FontWeight.Bold).fontFamily(this.appearance.fontFamily)
-        .fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontColor($r('app.color.text_primary')).layoutWeight(this.inlineTools && linuxRuntime.available && this.sandboxEnabled ? 0 : 1)
+        .constraintSize({ maxWidth: this.inlineTools ? '38%' : '100%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (linuxRuntime.available && this.sandboxEnabled) {
+        if (this.inlineTools) {
+          this.connectionStatus()
+          this.clipboardControls()
+          Divider().vertical(true).height(20).color($r('app.color.divider')).margin({ left: 4, right: 4 })
+        }
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.textformat')).fontSize(18).fontColor([$r('app.color.text_secondary')])
         }.id('linux-console-appearance').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
-          .accessibilityText(t('终端外观')).bindMenu(this.styleMenu, { systemMaterial: this.appearance.menu, mask: false })
+          .accessibilityText(t('终端外观')).bindTips(t('终端外观'), { appearingTime: 550 })
+          .bindMenu(this.styleMenu, { systemMaterial: this.appearance.menu, mask: false })
         if (this.phase === 'starting' || this.phase === 'connected' || this.phase === 'stopping') {
           this.sessionButton(true)
         } else {
@@ -463,25 +471,38 @@ export struct LinuxConsolePanel {
   }
 
   @Builder
-  terminalBar() {
+  connectionStatus() {
     Row({ space: Space.xs }) {
-      Circle().width(8).height(8).fill(this.phase === 'connected' ? (this.terminalInUse ? '#E5BE72' : '#81D996') :
-        this.phase === 'failed' ? '#F0A090' : this.phase === 'starting' ? '#E5BE72' : '#A09F99').accessibilityLevel('no')
+      Circle().width(8).height(8).fill(this.statusColor()).accessibilityLevel('no')
       Text(this.status()).id('linux-console-status').fontFamily(this.appearance.fontFamily).margin({ left: 3 })
-        .fontSize(Font.small).fontColor(TOOLBAR_INK).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      Button({ type: ButtonType.Normal }) {
-        SymbolGlyph($r('sys.symbol.rectangle_on_rectangle')).fontSize(19).fontColor([TOOLBAR_INK])
-      }.id('linux-console-copy').width(44).height(44).padding(0).backgroundColor(TERMINAL_BACKGROUND)
-        .enabled(this.phase === 'connected' || this.phase === 'stopped').accessibilityText(t('复制选区或当前屏幕'))
-        .onClick(() => this.evaluate('window.tinybotTerminal.copy()'))
-      PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Normal })
-        .id('linux-console-paste').width(44).height(44).iconSize(19).iconColor(TOOLBAR_INK)
-        .backgroundColor(TERMINAL_BACKGROUND).borderRadius(8)
-        .enabled(this.phase === 'connected' && !this.terminalInUse).onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
-          if (result === PasteButtonOnClickResult.SUCCESS) { this.paste(); }
-          else { this.toast(t('无法访问剪贴板。')); }
-        })
-    }.width('100%').padding({ left: 12, right: 4 })
+        .fontSize(Font.small).fontColor(this.inlineTools ? $r('app.color.text_secondary') : TOOLBAR_INK)
+        .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    }.layoutWeight(1).margin({ left: this.inlineTools ? Space.md : 0 })
+  }
+
+  private statusColor(): ResourceColor {
+    if (this.phase === 'starting' || (this.phase === 'connected' && this.terminalInUse)) {
+      return this.inlineTools ? $r('app.color.warning') : '#E5BE72';
+    }
+    if (this.phase === 'failed') { return this.inlineTools ? $r('app.color.danger') : '#F0A090'; }
+    if (this.phase === 'connected') { return this.inlineTools ? $r('app.color.accent') : '#81D996'; }
+    return this.inlineTools ? $r('app.color.text_secondary') : '#A09F99';
+  }
+
+  @Builder
+  clipboardControls() {
+    IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), iconSize: 19,
+      tint: this.inlineTools ? $r('app.color.text_secondary') : TOOLBAR_INK, compId: 'linux-console-copy',
+      label: t('复制选区或当前屏幕'), disabled: this.phase !== 'connected' && this.phase !== 'stopped',
+      onTap: () => this.evaluate('window.tinybotTerminal.copy()') })
+    PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Normal })
+      .id('linux-console-paste').width(44).height(44).iconSize(19)
+      .iconColor(this.inlineTools ? $r('app.color.text_secondary') : TOOLBAR_INK)
+      .backgroundColor(this.inlineTools ? $r('app.color.console_canvas') : TERMINAL_BACKGROUND).borderRadius(8)
+      .enabled(this.phase === 'connected' && !this.terminalInUse).onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+        if (result === PasteButtonOnClickResult.SUCCESS) { this.paste(); }
+        else { this.toast(t('无法访问剪贴板。')); }
+      })
   }
 
   build() {
@@ -490,10 +511,16 @@ export struct LinuxConsolePanel {
       if (this.error) { Banner({ text: this.error, compId: 'linux-console-error' }) }
       if (linuxRuntime.available && this.sandboxEnabled) {
         Column() {
-          this.terminalBar()
-          Divider().strokeWidth(0.5).color('#464848').width('94%')
+          if (!this.inlineTools) {
+            Row({ space: Space.xs }) {
+              this.connectionStatus()
+              this.clipboardControls()
+            }.width('100%').padding({ left: 12, right: 4 })
+            Divider().strokeWidth(0.5).color('#464848').width('94%')
+          }
           Web({ src: TERMINAL_PAGE, controller: this.controller })
             .id('linux-console-web').width('100%').layoutWeight(1)
+            .defaultFocus(IS_PC)
             .backgroundColor(TERMINAL_BACKGROUND).javaScriptAccess(true).domStorageAccess(false)
             .fileAccess(false).onlineImageAccess(false).blockNetwork(true).multiWindowAccess(false)
             .javaScriptProxy({ object: this.bridge, name: 'tinybotConsoleHost',
@@ -507,22 +534,24 @@ export struct LinuxConsolePanel {
               this.fail(new Error(t('终端界面已退出，请重新打开。')));
             })
         }.width('100%').layoutWeight(1).backgroundColor(TERMINAL_BACKGROUND).borderRadius(Radius.md).clip(true)
-        Scroll() {
-          Row({ space: Space.xs }) {
-            this.specialKey('esc', 'Esc', t('Escape 键'))
-            this.specialKey('tab', 'Tab', t('Tab 键'))
-            this.specialKey('interrupt', 'Ctrl+C', t('中断当前命令'))
-            this.specialKey('left', '←', t('向左键'))
-            this.specialKey('down', '↓', t('向下键'))
-            this.specialKey('up', '↑', t('向上键'))
-            this.specialKey('right', '→', t('向右键'))
-            this.specialKey('lineStart', 'Ctrl+A', t('移到行首'))
-            this.specialKey('lineEnd', 'Ctrl+E', t('移到行尾'))
-            this.specialKey('clear', 'Ctrl+L', t('清屏'))
-            this.specialKey('pipe', '|', t('管道符'))
-            this.specialKey('slash', '/', t('斜杠'))
-          }.padding({ top: 2, bottom: 3, left: 1, right: 1 }).constraintSize({ minHeight: 44 })
-        }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto).width('100%').align(Alignment.Start)
+        if (!IS_PC || this.terminalStyle.shortcutBar === true) {
+          Scroll() {
+            Row({ space: Space.xs }) {
+              this.specialKey('esc', 'Esc', t('Escape 键'))
+              this.specialKey('tab', 'Tab', t('Tab 键'))
+              this.specialKey('interrupt', 'Ctrl+C', t('中断当前命令'))
+              this.specialKey('left', '←', t('向左键'))
+              this.specialKey('down', '↓', t('向下键'))
+              this.specialKey('up', '↑', t('向上键'))
+              this.specialKey('right', '→', t('向右键'))
+              this.specialKey('lineStart', 'Ctrl+A', t('移到行首'))
+              this.specialKey('lineEnd', 'Ctrl+E', t('移到行尾'))
+              this.specialKey('clear', 'Ctrl+L', t('清屏'))
+              this.specialKey('pipe', '|', t('管道符'))
+              this.specialKey('slash', '/', t('斜杠'))
+            }.padding({ top: 2, bottom: 3, left: 1, right: 1 }).constraintSize({ minHeight: 44 })
+          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto).width('100%').align(Alignment.Start)
+        }
       } else {
         Column({ space: Space.md }) {
           Text(this.status()).id('linux-console-status').fontSize(Font.small).fontColor($r('app.color.text_secondary'))
@@ -535,5 +564,6 @@ export struct LinuxConsolePanel {
       }
     }.width('100%').height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.sm })
       .backgroundColor($r('app.color.console_canvas'))
+      .onAreaChange((_oldArea, area) => { this.inlineTools = Number(area.width) >= 600; })
   }
 }

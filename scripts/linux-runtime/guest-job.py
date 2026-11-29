@@ -125,12 +125,18 @@ def drop_privileges():
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
 
 
-def run_captured(program, env):
+def run_captured(program, env, output=None):
     with (open(os.devnull, "wb", buffering=0) as discard,
           subprocess.Popen(program, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            env=env, preexec_fn=drop_privileges, start_new_session=True) as process):
         capture = CapturedOutput(discard.fileno())
         pipes = {process.stdout.fileno(): "stdout", process.stderr.fileno(): "stderr"}
+        def drain(fd, name, limit=65536):
+            count, sample = capture.drain(fd, name, limit)
+            if output is not None and sample:
+                write_all(output, sample)
+            return count
+
         try:
             done = os.pidfd_open(process.pid)
             try:
@@ -139,7 +145,7 @@ def run_captured(program, env):
                     if done in ready:
                         break
                     for fd in ready:
-                        count, _ = capture.drain(fd, pipes[fd])
+                        count = drain(fd, pipes[fd])
                         if not count:
                             del pipes[fd]
             finally:
@@ -153,13 +159,13 @@ def run_captured(program, env):
         for fd, name in pipes.items():
             remaining = pending_bytes(fd)
             while remaining:
-                count, _ = capture.drain(fd, name, remaining)
+                count = drain(fd, name, remaining)
                 remaining -= count
         return capture.receipt(process.wait())
 
 
-def run_job(request, disk):
-    program = {"shell": ["/bin/sh"], "python": ["/usr/bin/python3", "-B"]}[request["language"]]
+def run_job(request, disk, output=None):
+    program = {"shell": ["/bin/sh"], "python": ["/usr/bin/python3", "-B", "-u"]}[request["language"]]
     project = request.get("projectBytes")
     mounts = request.get("mountBytes")
     for length in (project, mounts):
@@ -182,7 +188,7 @@ def run_job(request, disk):
     if "input" in request:
         with open("input", "xb") as target:
             target.write(binascii.a2b_base64(request["input"], strict_mode=True))
-    receipt = run_captured(program + ["task"], env)
+    receipt = run_captured(program + ["task"], env, output)
     exit_code = receipt["exitCode"]
     if exit_code == 0 and request.get("collect"):
         fd = os.open("output", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -199,12 +205,12 @@ def run_job(request, disk):
     return receipt
 
 
-def main():
+def main(output=None):
     subprocess.run(["/bin/busybox", "mount", "--make-rprivate", "/"], check=True)
     subprocess.run(["/bin/busybox", "mount", "-t", "proc", "proc", "/proc"], check=True)
     with open("/dev/vdb", "r+b", buffering=0) as disk:
         try:
-            result = run_job(load_request(disk), disk)
+            result = run_job(load_request(disk), disk, output)
         except Exception as error:
             result = {"error": str(error)}
         store_result(disk, result)

@@ -1,4 +1,9 @@
 {
+  "Tinybot 的电脑": "Tinybot’s computer",
+  "终端": "Terminal",
+  "退出码 {0}": "Exit code {0}",
+  "命令没有输出": "Command produced no output",
+  "输出已截断": "Output truncated",
   "正在连接终端": "Connecting to terminal",
   "正在准备 Linux 镜像": "Preparing Linux images",
   "打开终端": "Open terminal",
@@ -1403,6 +1408,7 @@
   "首字耗时": "Time to first token",
   "模型分布": "Usage by model",
   "显示全部模型": "Show all models",
+  "显示屏幕快捷键": "Show on-screen shortcut keys",
   "没有匹配的用量记录": "No matching usage records",
   "请求明细": "Request history",
   "全部": "All",

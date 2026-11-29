@@ -25,6 +25,7 @@ export class LinuxSerial {
   private headerBytes: number = 0;
   private payload?: Uint8Array;
   private payloadBytes: number = 0;
+  private jobOutput?: (frame: Uint8Array) => void;
   private jobDone?: (error?: Error, busy?: string) => void;
   private events: LinuxSerialEvents;
 
@@ -53,7 +54,7 @@ export class LinuxSerial {
       }
       const kind = this.header[0];
       const size = this.header[1] | (this.header[2] << 8);
-      if (!(kind === 1 && size > 0 && size <= CHUNK || kind === 3 && size === 1)) {
+      if (!((kind === 1 || kind === 6) && size > 0 && size <= CHUNK || kind === 3 && size === 1)) {
         this.fail(new Error('Invalid Linux runtime frame'));
         return;
       }
@@ -75,6 +76,7 @@ export class LinuxSerial {
       }
       this.headerBytes = 0;
       if (kind === 1) { this.events.output(frame); }
+      else if (kind === 6) { this.jobOutput?.(frame); }
       else if (this.jobDone) {
         const status = frame[0];
         if (status > 4) { this.fail(new Error('Invalid Linux task status')); return; }
@@ -149,7 +151,7 @@ export class LinuxSerial {
     this.events.failed(error);
   }
 
-  async runJob(signal: Cancellation, seconds: number, shared: boolean): Promise<void> {
+  async runJob(signal: Cancellation, seconds: number, shared: boolean, output?: (frame: Uint8Array) => void): Promise<void> {
     signal.check();
     if (!this.ready || this.stopping || this.jobDone) { throw new Error('Linux job channel unavailable'); }
     let abort: Error | undefined;
@@ -167,7 +169,12 @@ export class LinuxSerial {
     const timeout = setTimeout(() => cancel(new Error('Linux task exceeded ' + seconds + ' seconds')), seconds * 1000);
     try {
       await new Promise<void>((resolve, reject) => {
+        this.jobOutput = (frame: Uint8Array): void => {
+          if (shared) { this.events.output(frame); }
+          output?.(frame);
+        };
         this.jobDone = (error?: Error, busy?: string): void => {
+          this.jobOutput = undefined;
           this.jobDone = undefined;
           if (abort || error) { reject(abort ?? error); }
           else if (busy) { reject(new ToolFailure('BUSY', busy, 'wait_then_check')); }

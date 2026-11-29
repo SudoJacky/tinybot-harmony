@@ -18,9 +18,9 @@ class LocalSocket {
 }
 
 const platform = {
-  '@kit.ArkTS': { util: { TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value); } } } },
+  '@kit.ArkTS': { util: { TextDecoder: class { decodeToString(bytes) { return new TextDecoder().decode(bytes); } }, TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value); } } } },
   '@kit.NetworkKit': { socket: { constructLocalSocketInstance: () => new LocalSocket() } },
-  '@kit.CoreFileKit': { fileIo: { access: async name => name.endsWith('/tty') } }
+  '@kit.CoreFileKit': { fileIo: { access: async name => name.endsWith('/tty') || name.endsWith('/qmp') } }
 };
 
 const modules = new Map();
@@ -72,11 +72,21 @@ async function main() {
   await assert.rejects(stream.input('x'.repeat(140000)), /input queue is full/);
   await stream.input('still connected');
   assert.equal(tty.sent.at(-1).subarray(3).toString(), 'still connected');
-  const job = stream.runJob(new Cancellation(), 30, true);
+  const transcript = [];
+  const record = bytes => transcript.push(Buffer.from(bytes).toString());
+  const job = stream.runJob(new Cancellation(), 30, true, record);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([...tty.sent.at(-1)], [5, 1, 0, 0]);
-  tty.emit([3, 1, 0, 0]);
+  tty.emit([1, 1, 0, 65, 6, 2, 0, 66]);
+  tty.emit([67, 3, 1, 0, 0, 1, 1, 0, 68]);
   await job;
+  assert.deepEqual(transcript, ['BC']);
+  assert.deepEqual(output.slice(-3).map(bytes => bytes.toString()), ['A', 'BC', 'D']);
+  const privateJob = stream.runJob(new Cancellation(), 30, false, record);
+  tty.emit([6, 1, 0, 69, 3, 1, 0, 0]);
+  await privateJob;
+  assert.deepEqual(transcript, ['BC', 'E']);
+  assert.equal(output.at(-1).toString(), 'D');
   const busy = stream.runJob(new Cancellation(), 30, true);
   await new Promise(resolve => setImmediate(resolve));
   tty.emit([3, 1, 0, 2]);
@@ -96,6 +106,29 @@ async function main() {
   assert.match(events.at(-1), /Invalid Linux console startup response/);
   await broken.close();
 
+  const { LinuxControl } = load(path.join(root, 'services/LinuxControl'));
+  const failures = [];
+  const control = new LinuxControl(error => failures.push(error.message));
+  const connected = control.connect('/cache');
+  const qmp = sockets.at(-1);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  await tick();
+  qmp.emit(Buffer.from('{"QM')); qmp.emit(Buffer.from('P":{}}\n'));
+  await tick();
+  assert.deepEqual(JSON.parse(qmp.sent[0]), { execute: 'qmp_capabilities', id: 1 });
+  qmp.emit(Buffer.from('{"event":"RESUME"}\n{"id":1,"return":{}}\n'));
+  await connected;
+  const resume = control.setRunning(true);
+  qmp.emit(Buffer.from('{"id":2,"return":{}}\n')); // reply before send() resumes
+  await resume;
+  const pause = control.setRunning(false);
+  await tick();
+  qmp.emit(Buffer.from('{"id":2,"return":{}}\n{"id":3,"error":{"desc":"denied"}}\n'));
+  await assert.rejects(pause, /denied/);
+  const interruptedControl = control.setRunning(true);
+  await tick(); await qmp.close();
+  await assert.rejects(interruptedControl, /closed its control connection/);
+  assert.equal(failures.length, 1);
   testScreenCopy();
   console.log('PASS Linux console serial handshake, UTF-8, resize, input framing and viewport copy');
 }
@@ -104,12 +137,14 @@ function testScreenCopy() {
   const rows = [
     ['off screen', false], ['wide  ', false], ['猫   ', true], ['  ', false], ['after viewport', false]
   ];
-  const host = { consoleCopy: (...args) => copies.push(args) };
-  const copies = [];
+  const copies = [], input = [];
+  const host = { consoleCopy: (...args) => copies.push(args), consoleInput: text => input.push(text) };
+  let handleKey;
   let selected = '', native = null;
   const surface = { contains: node => node === surface };
   class Terminal {
-    constructor() {
+    constructor(options) {
+      this.options = options;
       this.parser = { registerOscHandler() {}, registerCsiHandler() {} };
       this.rows = 3;
       this.buffer = { active: { viewportY: 1, length: rows.length, getLine: index => ({
@@ -117,6 +152,7 @@ function testScreenCopy() {
       }) } };
     }
     loadAddon() {} open() {} onScroll() {} onData() {}
+    attachCustomKeyEventHandler(handler) { handleKey = handler; }
     getSelection() { return selected; }
   }
   let connect, writes = [], complete;
@@ -125,7 +161,19 @@ function testScreenCopy() {
     addEventListener(name, callback) { if (name === 'message') connect = callback; },
     tinybotConsoleHost: host, getSelection: () => native };
   const document = { getElementById: id => id === 'terminal' ? surface : { addEventListener() {} } };
-  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/console.js'), 'utf8'), { window, document });
+  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-text.js'), 'utf8'), { window });
+  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/console.js'), 'utf8'),
+    { window, document, requestAnimationFrame: () => 1 });
+  const ctrlC = { type: 'keydown', key: 'c', ctrlKey: true, preventDefault() {} };
+  window.tinybotTerminal.setConnected(true);
+  assert.equal(handleKey(ctrlC), true);
+  window.tinybotTerminal.setConnected(true, true);
+  assert.equal(handleKey({ ...ctrlC, shiftKey: true }), true);
+  assert.equal(handleKey(ctrlC), false);
+  assert.equal(handleKey({ ...ctrlC, repeat: true }), false);
+  window.tinybotTerminal.setConnected(false);
+  assert.equal(handleKey(ctrlC), true);
+  assert.deepEqual(input, ['\x03']);
   const acknowledgements = [];
   const port = { postMessage: value => acknowledgements.push(value) };
   connect({ data: 'tinybot-terminal-output', ports: [port] });

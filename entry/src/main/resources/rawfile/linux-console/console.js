@@ -69,6 +69,15 @@
     window.addEventListener('resize', scheduleFit);
   }
   terminal.onData((text) => host().consoleInput(text));
+  let agentRunning = false;
+  terminal.attachCustomKeyEventHandler(event => {
+    if (!agentRunning || event.type !== 'keydown' || event.key.toLowerCase() !== 'c' ||
+        !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return true;
+    // Read-only input suppresses xterm's normal Ctrl+C while the agent owns the shell.
+    event.preventDefault();
+    if (!event.repeat) host().consoleInput('\x03');
+    return false;
+  });
 
   window.addEventListener('message', (event) => {
     if (event.data !== 'tinybot-terminal-output' || event.ports.length !== 1) return;
@@ -84,12 +93,13 @@
   });
 
   window.tinybotTerminal = {
-    configure(label, language, latestLabel) {
+    configure(label, language, latestLabel, focusInput) {
       document.documentElement.lang = language;
       surface.setAttribute('aria-label', label);
       terminal.textarea?.setAttribute('aria-label', label);
       latest.setAttribute('aria-label', latestLabel);
       latest.title = latestLabel;
+      if (focusInput) terminal.focus();
       scheduleFit();
     },
     setAppearance(fontSize, cursorStyle) {
@@ -98,11 +108,13 @@
       terminal.options.cursorInactiveStyle = cursorStyle;
       scheduleFit();
     },
-    setConnected(connected) {
-      terminal.options.disableStdin = !connected;
+    setConnected(connected, busy = false) {
+      agentRunning = connected && busy;
+      terminal.options.disableStdin = !connected || busy;
       if (connected) scheduleFit();
     },
     reset() {
+      agentRunning = false;
       terminal.options.disableStdin = true;
       terminal.reset();
       scheduleFit();
@@ -125,16 +137,7 @@
       if (selected) { host().consoleCopy(selected, false); return; }
       const buffer = terminal.buffer.active;
       const end = Math.min(buffer.length, buffer.viewportY + terminal.rows);
-      const lines = [];
-      for (let row = buffer.viewportY; row < end; row++) {
-        const line = buffer.getLine(row);
-        const wraps = row + 1 < end && buffer.getLine(row + 1)?.isWrapped;
-        const text = line.translateToString(!wraps);
-        if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
-        else lines.push(text);
-      }
-      while (lines.length && !lines[lines.length - 1]) lines.pop();
-      host().consoleCopy(lines.join('\n'), true);
+      host().consoleCopy(window.terminalText(buffer, buffer.viewportY, end), true);
     },
     paste(text) {
       if (terminal.options.disableStdin) return;
