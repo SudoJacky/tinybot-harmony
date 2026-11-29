@@ -89,6 +89,7 @@ export struct LegalDocumentPanel {
           }
         }.id('user-agreement-page').layoutWeight(1).height('100%').attributeModifier(PageStyles.reading)
           .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.xl)
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
           .onScrollIndex((first: number) => { this.selected = first; })
       }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
     }.width('100%').height('100%')
