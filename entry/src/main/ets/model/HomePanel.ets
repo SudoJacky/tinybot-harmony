@@ -1,5 +1,16 @@
 import { jsonPointer } from './PanelTransform';
 
+export type BoardWidgetSize = '2*2' | '2*4' | '4*4';
+
+export function boardWidgetWidth(size: BoardWidgetSize): number { return size === '2*2' ? 172 : 368; }
+// Grid rows include space between launcher items, so a four-row form can be taller than it is wide.
+export function boardWidgetHeight(size: BoardWidgetSize, width: number = 0, height: number = 0): number {
+  if (width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height)) {
+    return Math.round(boardWidgetWidth(size) * height / width);
+  }
+  return size === '4*4' ? 388 : 172;
+}
+
 export interface DesktopField { label: string; path: string; suffix?: string; }
 
 export function desktopLines(fields: DesktopField[], data: Object): string[] {

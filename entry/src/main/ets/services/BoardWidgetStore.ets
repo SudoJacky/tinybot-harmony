@@ -1,3 +1,4 @@
+import { BoardWidgetSize, boardWidgetHeight } from '../model/HomePanel';
 import { image } from '@kit.ImageKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -12,7 +13,8 @@ export interface WidgetContent {
 export function widgetStatus(content?: WidgetContent): string {
   return content?.notice || (content && content.updated > 0 ? new Date(content.updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
 }
-export interface WidgetInstance { id: string; wide: boolean; selection?: WidgetSelection; }
+export interface WidgetInstance { id: string; size: BoardWidgetSize; frameHeight: number; selection?: WidgetSelection; }
+interface StoredWidgetInstance { id: string; size?: BoardWidgetSize; frameHeight?: number; wide?: boolean; selection?: WidgetSelection; }
 export function formIdValid(id: string): boolean { return /^\d{1,20}$/.test(id); }
 export class BoardWidgetStore {
   readonly root: string;
@@ -29,13 +31,20 @@ export class BoardWidgetStore {
       fs.renameSync(temp, path);
     } finally { if (fs.accessSync(temp)) { fs.unlinkSync(temp); } }
   }
-  create(id: string, wide: boolean): void {
+  create(id: string, size: BoardWidgetSize, width: number = 0, height: number = 0): void {
     const dir = this.dir(id);
     fs.mkdirSync(dir, true);
-    if (!fs.accessSync(dir + '/binding')) { this.write(dir + '/binding', { id: id, wide: wide } as WidgetInstance); }
+    if (!fs.accessSync(dir + '/binding')) {
+      this.write(dir + '/binding', { id: id, size: size, frameHeight: boardWidgetHeight(size, width, height) } as WidgetInstance);
+    }
   }
   ids(): string[] { return fs.accessSync(this.root) ? fs.listFileSync(this.root).filter(formIdValid) : []; }
-  get(id: string): WidgetInstance { return JSON.parse(fs.readTextSync(this.dir(id) + '/binding')) as WidgetInstance; }
+  get(id: string): WidgetInstance {
+    const saved = JSON.parse(fs.readTextSync(this.dir(id) + '/binding')) as StoredWidgetInstance;
+    // Earlier bindings only distinguished the wide card from the compact square.
+    const size = saved.size ?? (saved.wide ? '2*4' : '2*2');
+    return { id: saved.id, size: size, frameHeight: saved.frameHeight ?? boardWidgetHeight(size), selection: saved.selection };
+  }
   bind(id: string, selection: WidgetSelection): void {
     const instance = this.get(id); instance.selection = selection;
     this.write(this.dir(id) + '/binding', instance);
@@ -45,7 +54,7 @@ export class BoardWidgetStore {
     const previous = this.get(id), dir = this.dir(id);
     // Stage the ready frame before changing the binding so a launcher reload can read it immediately.
     this.write(dir + '/' + selection.token + '.json', content);
-    this.write(dir + '/binding', { id: id, wide: previous.wide, selection: selection } as WidgetInstance);
+    this.write(dir + '/binding', { id: id, size: previous.size, frameHeight: previous.frameHeight, selection: selection } as WidgetInstance);
     try {
       await this.publish(id, content);
     } catch (error) {

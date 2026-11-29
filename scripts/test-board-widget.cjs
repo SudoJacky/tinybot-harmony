@@ -40,7 +40,7 @@ function load(id) {
   return exports;
 }
 async function main() {
-  const { desktopLines } = load('model/HomePanel');
+  const { desktopLines, boardWidgetWidth, boardWidgetHeight } = load('model/HomePanel');
   const { parsePanelSpec } = load('model/LifePanel');
   const { LaunchActions } = load('services/LaunchActions');
   const fixtures = require('./fixtures/board-widget-api.json');
@@ -65,7 +65,19 @@ async function main() {
   record = { version: 1, id: 'weather', definition: specs[0], configRevision: 1, sourcePath: 'card.json',
     sourceThreadId: 'author', data: specs[0].data, user: {}, archived: false, createdAt: 1, updatedAt: 1, refreshedAt: 0, attemptedAt: 0, error: '' };
   const context = { getApplicationContext: () => ({ filesDir: directory }) };
-  store.create('42', true); store.create('43', false); store.bind('42', selection);
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, '../resources/base/profile/board_form.json'), 'utf8'));
+  assert.deepEqual(Array.from(manifest.forms[0].supportDimensions, size => [size, boardWidgetWidth(size), boardWidgetHeight(size)]),
+    [['2*2', 172, 172], ['2*4', 368, 172], ['4*4', 368, 388]]);
+  for (const [id, wide, expected] of [['40', false, '2*2'], ['41', true, '2*4']]) {
+    const dir = path.join(directory, 'board-widgets', id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'binding'), JSON.stringify({ id, wide, selection }));
+    assert.equal(store.get(id).size, expected);
+    assert.equal(store.get(id).frameHeight, 172);
+    assert.deepEqual(store.get(id).selection, selection);
+    store.remove(id);
+  }
+  store.create('42', '2*4'); store.create('43', '4*4', 900, 960); store.bind('42', selection);
   nextResponse = async () => ({ timestamp: '11:00', data: [{ value: 28.3 }] });
   await BoardWidgetSource.update(context, '42', false); assert.equal(reads, 0, 'Manual-only source did not auto-poll');
   await Promise.all([BoardWidgetSource.update(context, '42', true), BoardWidgetSource.update(context, '42', true)]);
@@ -109,6 +121,8 @@ async function main() {
   const name = replaced.token + '.frame.jpg';
   fs.writeFileSync(store.imagePath('43', name), Buffer.from('cached preview'));
   await store.bindAndShow('43', replaced, { ...artwork, imageName: name });
+  assert.equal(store.get('43').size, '4*4');
+  assert.equal(store.get('43').frameHeight, 393, 'Preserve the launcher aspect ratio when binding, refreshing and restoring');
   published.delete('43');
   const restoreReads = reads;
   await BoardWidgetSource.update(context, '43', false);

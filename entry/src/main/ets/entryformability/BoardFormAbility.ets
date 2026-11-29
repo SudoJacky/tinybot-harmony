@@ -11,7 +11,11 @@ export default class BoardFormAbility extends FormExtensionAbility {
     const id = String(want.parameters?.[formInfo.FormParam.IDENTITY_KEY] || '');
     const store = this.store();
     if (!formIdValid(id)) { return formBindingData.createFormBindingData({ widgetId: '' }); }
-    store.create(id, want.parameters?.[formInfo.FormParam.DIMENSION_KEY] === formInfo.FormDimension.Dimension_2_4);
+    const params = want.parameters;
+    const dimension = params?.[formInfo.FormParam.DIMENSION_KEY];
+    store.create(id, dimension === formInfo.FormDimension.Dimension_4_4 ? '4*4' :
+      dimension === formInfo.FormDimension.Dimension_2_4 ? '2*4' : '2*2',
+      Number(params?.[formInfo.FormParam.WIDTH_KEY]), Number(params?.[formInfo.FormParam.HEIGHT_KEY]));
     const selection = store.get(id).selection;
     const result = store.bindingData(id, selection ? store.cached(id, selection.token) : undefined);
     // The native callback marshals the returned descriptor before yielding the JS event loop.

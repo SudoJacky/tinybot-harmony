@@ -9,7 +9,8 @@ import { LifePanels } from '../services/LifePanels';
 import { WidgetContent, WidgetInstance, widgetStatus } from '../services/BoardWidgetStore';
 import { supportsInlineRefresh, widgetContent, widgetStamp } from '../services/BoardWidgetSource';
 import { BoardWidgetFields, BoardWidgetRefreshIcon } from '../widget/BoardWidgetFace';
-import { BoardWidgetArtwork, BOARD_WIDGET_HEIGHT, boardWidgetWidth } from './BoardWidgetArtwork';
+import { boardWidgetWidth } from '../model/HomePanel';
+import { BoardWidgetArtwork } from './BoardWidgetArtwork';
 
 export interface WidgetCardChoice { item: BoardItem; entry: PanelEntry; }
 export interface WidgetBoardChoice { board: BoardEntry; cards: WidgetCardChoice[]; }
@@ -46,7 +47,8 @@ export struct BoardWidgetPicker {
       widgetStamp(this.card().entry.panel, this.card().item) + '/' + this.attempt;
   }
   private ready(): boolean { return this.boards.length > 0 && (!this.showsArtwork() || (!!this.pixel && this.pixelKey === this.renderKey())); }
-  private previewWidth(): number { return Math.min(this.stageWidth - 24, boardWidgetWidth(this.instance.wide)); }
+  private previewWidth(): number { return Math.min(this.stageWidth - 24, boardWidgetWidth(this.instance.size)); }
+  private previewHeight(): number { return this.previewWidth() * this.instance.frameHeight / boardWidgetWidth(this.instance.size); }
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -90,12 +92,12 @@ export struct BoardWidgetPicker {
     Column({ space: 8 }) {
       Row() {
         Text(t('桌面预览')).fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary')).layoutWeight(1)
-        Text(this.instance.wide ? '2 × 4' : '2 × 2').fontSize(12).fontColor($r('app.color.text_secondary'))
+        Text(this.instance.size.replace('*', ' × ')).fontSize(12).fontColor($r('app.color.text_secondary'))
       }.width('100%')
       Stack() {
         if (this.showsArtwork()) {
           ForEach([this.renderKey()], (key: string) => {
-            BoardWidgetArtwork({ panel: this.card().entry.panel, wide: this.instance.wide,
+            BoardWidgetArtwork({ panel: this.card().entry.panel, formSize: this.instance.size, frameHeight: this.instance.frameHeight,
               storage: new LifePanels(this.filesDir).repository(this.card().entry.workspaceId)
                 .binding(this.card().entry.panel.id, this.card().entry.panel.configRevision),
               viewStorage: new LifeBoards(this.filesDir).binding(this.board().board.workspaceId, this.board().board.board.id, this.card().item.mountId!),
@@ -117,10 +119,10 @@ export struct BoardWidgetPicker {
               LoadingProgress().width(24).height(24).color(this.appearance.accent).align(Alignment.Center)
             }
             BoardWidgetRefreshIcon({ artwork: this.showsArtwork() }).margin({ top: 10, right: 10 }).accessibilityLevel('no')
-          }.width(this.previewWidth()).height(this.previewWidth() * BOARD_WIDGET_HEIGHT / boardWidgetWidth(this.instance.wide))
+          }.width(this.previewWidth()).height(this.previewHeight())
             .borderRadius(20).clip(true).backgroundColor($r('app.color.surface'))
         }.width('100%').height('100%').backgroundColor($r('app.color.surface_variant'))
-      }.width('100%').height(this.previewWidth() * BOARD_WIDGET_HEIGHT / boardWidgetWidth(this.instance.wide) + 24)
+      }.width('100%').height(this.previewHeight() + 24)
         .borderRadius(20).clip(true).onAreaChange((_old: Area, area: Area) => { this.stageWidth = Number(area.width); })
     }.width('100%')
   }

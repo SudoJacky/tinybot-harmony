@@ -1,16 +1,15 @@
 import { image } from '@kit.ImageKit';
+import { BoardWidgetSize, boardWidgetWidth } from '../model/HomePanel';
 import { WebUiStorage } from '../model/WebUi';
 import { PanelRecord } from '../model/LifePanel';
 import { t } from '../model/I18n';
 import { LifePanelCard } from './LifePanelCard';
 
-export const BOARD_WIDGET_HEIGHT: number = 172;
-export function boardWidgetWidth(wide: boolean): number { return wide ? 368 : BOARD_WIDGET_HEIGHT; }
-
 @Component
 export struct BoardWidgetArtwork {
   @Prop panel: PanelRecord;
-  @Prop wide: boolean = false;
+  @Prop formSize: BoardWidgetSize = '2*2';
+  @Prop frameHeight: number = 172;
   storage?: WebUiStorage;
   viewStorage?: WebUiStorage;
   onReady: (pixel: image.PixelMap) => void = (pixel: image.PixelMap) => { pixel.release(); };
@@ -44,10 +43,10 @@ export struct BoardWidgetArtwork {
   }
   build() {
     LifePanelCard({ panel: this.panel, interactive: false, onBoard: true, cardSize: 'L', showFooter: false,
-      viewHeight: BOARD_WIDGET_HEIGHT, frameHeight: BOARD_WIDGET_HEIGHT, snapshotMode: true,
+      viewHeight: this.frameHeight, frameHeight: this.frameHeight, snapshotMode: true,
       storage: this.storage, viewStorage: this.viewStorage,
       onSnapshot: (pixel: image.PixelMap) => this.ready(pixel), onSnapshotError: (reason: string) => this.failed(reason) })
-      .width(boardWidgetWidth(this.wide)).height(BOARD_WIDGET_HEIGHT).clip(true).id(this.captureId)
+      .width(boardWidgetWidth(this.formSize)).height(this.frameHeight).clip(true).id(this.captureId)
       .onAreaChange(() => this.captureNative())
   }
 }
