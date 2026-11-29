@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { PageStyles } from '../common/PageStyles';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { Diagnostics } from '../model/Diagnostics';
@@ -7,7 +8,7 @@ import { AppearanceOptions, AppearanceMode, AccentName, LightEffect, APPEARANCE_
   FONT_SCALES, LIGHT_EFFECTS, accentPalette, defaultAppearance, copyAppearance, colorHsv, hsvColor } from '../model/Appearance';
 import { AppearancePreferences } from '../services/AppearancePreferences';
 import { t } from '../model/I18n';
-import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
+import { Motion, Btn, Font, Radius, Space, Styles } from '../common/Theme';
 import { Banner, GroupCard, NavRow, RowDivider, SectionHeader, Segmented } from '../common/Widgets';
 import { text } from '@kit.ArkGraphics2D';
 
@@ -196,14 +197,15 @@ export struct AppearancePanel {
           } else if (this.choice === 'font') {
             if (this.fontLoading) {
               Row({ space: Space.sm }) {
-                LoadingProgress().width(18).height(18).color(this.appearance.accent)
+                ShuffleLoader({ diameter: 18, label: t('正在读取字体…') })
                 Text(t('正在读取字体…')).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_secondary'))
-              }.width('100%').padding(Space.lg)
+              }.width('100%').padding(Space.lg).transition(Motion.loadingExit)
             }
             ForEach(this.fonts, (family: string, index: number) => {
               if (index > 0) { RowDivider() }
               NavRow({ title: this.fontName(family), active: this.options.fontFamily === family, trailing: 'select',
                 titleFont: family, disabled: this.saving, compId: 'appearance-font-' + index, onTap: () => this.selectFont(family) })
+                .transition(Motion.contentEnter)
             }, (family: string) => family)
           } else {
             if (!this.materialAvailable()) {

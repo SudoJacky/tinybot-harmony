@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { FileAnnotationList } from './FileAnnotationList';
 import { filePreviewIcon } from '../common/FileArtwork';
@@ -1527,9 +1528,9 @@ export struct ChatPanel {
             this.singleAttachment(this.regularAttachments()[0])
           }
           if (this.importing) {
-            Column() { LoadingProgress().width(24).height(24).color(this.appearance.accent) }
+            Column() { ShuffleLoader({ diameter: 24, label: t('等待中') }) }
               .width(64).height(64).justifyContent(FlexAlign.Center).borderRadius(Radius.md)
-              .backgroundColor($r('app.color.surface_variant'))
+              .backgroundColor($r('app.color.surface_variant')).transition(Motion.loadingExit)
           }
         }.width('100%').padding({ left: Space.md, top: Space.sm })
       }

@@ -7,7 +7,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { t } from '../model/I18n';
 import { UiCompiler, UiNode, UiPart, UiSavedState, UiValue, UiValues,
   copyUiValues, uiNodeText, uiNodeVisible, uiStepValue, uiText, uiParts, validateUiState } from '../model/InteractiveUi';
-import { Btn, Radius, Space, Styles } from '../common/Theme';
+import { Motion, Btn, Radius, Space, Styles } from '../common/Theme';
 import { Segmented } from '../common/Widgets';
 import { MarkdownView } from './MarkdownView';
 import { DataViewCard } from './DataViewCard';
@@ -267,7 +267,7 @@ struct UiSurface {
       if (!this.frameless) {
       Row({ space: 8 }) {
         Text(this.title || t('交互界面')).fontFamily(this.appearance.fontFamily).fontSize(17).fontWeight(FontWeight.Medium).layoutWeight(1).fontColor($r('app.color.text_primary'))
-        if (this.busy || (!this.complete && !this.failed)) { LoadingProgress().width(18).height(18) }
+        if (this.busy || (!this.complete && !this.failed)) { LoadingProgress().width(18).height(18).transition(Motion.loadingExit) }
       }.width('100%')
       }
       ForEach(this.nodes.filter((node: UiNode) => !node.parent && uiNodeVisible(node, this.values)), (node: UiNode) => {

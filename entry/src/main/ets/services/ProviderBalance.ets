@@ -1,3 +1,4 @@
+import { Cancellation } from './Cancellation';
 import { t } from '../model/I18n';
 import { contextualError, DetailedError, parseServiceJson } from '../model/DetailedError';
 import { Diagnostics } from '../model/Diagnostics';
@@ -32,7 +33,7 @@ export function supportsProviderBalance(protocol: string, baseUrl: string, setti
   catch (_) { return false; } // Invalid editor input is reported when querying/saving.
 }
 
-async function getBalanceJson(url: string, key: string, auth: string, userId?: string): Promise<Object> {
+async function getBalanceJson(url: string, key: string, auth: string, signal?: Cancellation, userId?: string): Promise<Object> {
   const headers: Record<string, string> = { 'Accept': 'application/json' };
   if (auth === 'bearer') { headers['Authorization'] = 'Bearer ' + key; }
   else if (auth === 'raw') { headers['Authorization'] = key; }
@@ -40,12 +41,15 @@ async function getBalanceJson(url: string, key: string, auth: string, userId?: s
   if (userId) { headers['New-Api-User'] = userId; }
   const request: CompatRequest = { url: url, method: 'GET', headers: headers, connectTimeout: 15000, readTimeout: 30000,
     maxBytes: 256 * 1024, dataType: 'string', redirect: 'refuse' };
-  const response = await CompatHttp.request(request);
+  signal?.check();
+  let unsubscribe: (() => void) | undefined;
+  const response = await CompatHttp.request(request, (abort: () => void) => { unsubscribe = signal?.onCancel(abort); })
+    .finally(() => { unsubscribe?.(); });
   if (response.status !== 200) { throw httpProviderError(response.status, response.text); }
   return parseServiceJson(response.text);
 }
 
-export async function queryProviderBalance(draft: ProviderDraft, profiles: ProviderProfile[]): Promise<ProviderBalance> {
+export async function queryProviderBalance(draft: ProviderDraft, profiles: ProviderProfile[], signal?: Cancellation): Promise<ProviderBalance> {
   let adapter = '';
   const started = Date.now();
   try {
@@ -60,21 +64,21 @@ export async function queryProviderBalance(draft: ProviderDraft, profiles: Provi
     const site = root.replace(/\/v1(?:beta)?$/, '');
     let result: ProviderBalance;
     if (adapter === 'deepseek') {
-      result = parseDeepSeekBalance(await getBalanceJson('https://api.deepseek.com/user/balance', key, auth));
+      result = parseDeepSeekBalance(await getBalanceJson('https://api.deepseek.com/user/balance', key, auth, signal));
     } else if (adapter === 'sub2api') {
-      result = parseSub2ApiBalance(await getBalanceJson(site + '/v1/usage', key, auth));
+      result = parseSub2ApiBalance(await getBalanceJson(site + '/v1/usage', key, auth, signal));
     } else if (adapter === 'newapi' || adapter === 'newapi-account') {
       const account = adapter === 'newapi-account';
-      const usage = await getBalanceJson(site + (account ? '/api/user/self' : '/api/usage/token/'), key, auth,
+      const usage = await getBalanceJson(site + (account ? '/api/user/self' : '/api/usage/token/'), key, auth, signal,
         account ? draft.balance!.userId : undefined);
       // Public station metadata controls the unit conversion; never guess a divisor.
-      const status = await getBalanceJson(site + '/api/status', '', 'none');
+      const status = await getBalanceJson(site + '/api/status', '', 'none', signal);
       result = account ? parseNewApiAccountBalance(usage, status, draft.balance!.userId!) : parseNewApiBalance(usage, status);
     } else if (adapter === 'zhipu') {
-      result = parseZhipuBalance(await getBalanceJson('https://open.bigmodel.cn/api/biz/account/query-customer-account-report', key, auth));
+      result = parseZhipuBalance(await getBalanceJson('https://open.bigmodel.cn/api/biz/account/query-customer-account-report', key, auth, signal));
     } else {
       const origin = root.match(/^https:\/\/[^/]+/)![0];
-      result = parseCustomBalance(await getBalanceJson(origin + draft.balance!.path!, key, auth), draft.balance!);
+      result = parseCustomBalance(await getBalanceJson(origin + draft.balance!.path!, key, auth, signal), draft.balance!);
     }
     Diagnostics.log('info', 'provider', 'balance_completed', { balanceAdapter: adapter, count: result.amounts.length, elapsedMs: Date.now() - started });
     return result;

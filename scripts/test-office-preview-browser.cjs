@@ -23,6 +23,7 @@ async function openOffice(page, format, input) {
     window.appendOfficeBytes(bytes);
     window.renderOffice(format, labels);
   }, { bytes, format, labels });
+  await page.waitForFunction(() => document.title.startsWith('office:'));
   assert.equal(JSON.parse((await page.title()).slice(7)).type, 'ready');
 }
 

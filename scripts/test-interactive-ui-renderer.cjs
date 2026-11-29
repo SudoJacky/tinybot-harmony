@@ -64,7 +64,7 @@ const globals = { exports: {}, ViewPU, SynchedPropertySimpleOneWayPU: Property, 
     if (id.includes('InteractiveUi&')) return model(path.join(root, 'model/InteractiveUi'));
     if (id.includes('Diagnostics&')) return { Diagnostics: { log: (...args) => errors.push(args), acceptsLog: () => false, recording: false, begin: () => 0 } };
     if (id.includes('I18n&')) return { t: text => text };
-    if (id.includes('Theme&')) return { Space: {}, Radius: {}, Btn: {} };
+    if (id.includes('Theme&')) return { Space: {}, Radius: {}, Btn: {}, Motion: {} };
     if (id.includes('AppearanceStyle&')) return { AppearanceStyle: class { constructor() { this.fontFamily = ''; } } };
     if (id.includes('MaterialAttributes&')) return { systemMaterialAttribute: () => ({}), menuMaterialAttribute: () => ({}) };
     if (id.includes('AppMaterials&')) return { AppMaterials: { control: {}, surface: {} } };
@@ -233,6 +233,7 @@ if (failed) process.exitCode = 1;
     getSurfaceId() { return 'web-surface'; }
   }
   let captureSurface = async () => ({ release: async () => {} });
+  let presented = false;
   const webGlobals = { ...globals, exports: {}, MessageLevel: { Error: 3 }, Stack: noUi, Image: noUi, ImageFit: {}, Alignment: {}, HitTestMode: {}, NestedScrollMode:{SELF_FIRST:1,PARENT_FIRST:2},
     Web: new Proxy({}, { get: (_, name) => (...args) => {
       if (name === 'create') callbacks.source = args[0].src;
@@ -246,6 +247,8 @@ if (failed) process.exitCode = 1;
       if (id.includes('BrowserScripts&')) return model(path.join(root, 'model/BrowserScripts'));
       if (id.includes('WebAnnotation&')) return model(path.join(root, 'model/WebAnnotation'));
       if (id.includes('WebUiAssets&')) return { webUiAssets: async () => ['', ''] };
+      if (id.includes('WidgetSurface&')) return { webFramePresented: async () => presented };
+      if (id.includes('ShuffleLoader&')) return { ShuffleLoader: class extends ViewPU {} };
       return globals.require(id);
     }
   };
@@ -268,7 +271,10 @@ if (failed) process.exitCode = 1;
     assert.equal(intercept('data:text/html;charset=UTF-8;base64,another'),true);
     assert.equal(intercept('https://example.com'),true); assert.equal(intercept('file:///private'),true);
     callbacks.onPageEnd({url:'data:text/html,host'}); await settle();
-    assert.equal(sent[0].type,'init'); await port.receive('{"type":"ready"}');
+    assert.equal(sent[0].type,'init'); await port.receive('{"type":"ready"}'); await settle();
+    assert.equal(view.ready,false); assert.equal(sent.at(-1).painted,false);
+    presented=true; await port.receive('{"type":"ready"}'); await settle();
+    assert.equal(sent.at(-1).painted,true);
     assert.equal(view.ready,true); assert.equal(view.error,'');
     const picked = [];
     view.onAnnotationTarget = (target) => { picked.push(target.location); return target.location !== '#rejected'; };
@@ -330,13 +336,13 @@ if (failed) process.exitCode = 1;
     await entered;
     const pixel={release:async()=>{}};finishCapture(pixel);await capturing;
     assert.equal(view.snapshot,pixel);assert.deepEqual(diagnostics,['']);
-    diagnostics.length=0;view.snapshot=undefined;
+    diagnostics.length=0;view.snapshot=undefined; await view.restart(); await view.pageReady();
     await view.receive('{"type":"ready"}',view.generation);
     entered=new Promise(resolve=>enteredCapture=resolve);
     const stale=view.receive('{"type":"snapshotReady"}',view.generation);await entered;view.generation++;
     let released=false;finishCapture({release:async()=>{released=true;}});await stale;
     assert.equal(released,true);assert.equal(view.snapshot,undefined);assert.equal(diagnostics.length,0);
-    view.error='';view.foreground=false;
+    view.error=''; await view.restart(); await view.pageReady(); view.foreground=false;
     await view.receive('{"type":"error","message":"Background startup timed out"}',view.generation);
     await view.receive('{"type":"ready"}',view.generation);
     assert.equal(view.error,'');assert.equal(diagnostics.length,0,'Background render callbacks cannot report source failures');
@@ -348,7 +354,7 @@ if (failed) process.exitCode = 1;
     finishCapture({release:async()=>{released=true;}});await backgroundCapture;
     assert.equal(released,true);assert.equal(view.snapshot,undefined);assert.equal(diagnostics.length,0);
     view.foreground=true;
-    captureSurface=async()=>{throw Error('Surface read failed');};view.error='';
+    await view.restart(); await view.pageReady(); captureSurface=async()=>{throw Error('Surface read failed');};view.error='';
     await view.receive('{"type":"ready"}',view.generation);
     await view.receive('{"type":"snapshotReady"}',view.generation);
     assert.deepEqual(diagnostics,['Surface read failed']);

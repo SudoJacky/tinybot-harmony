@@ -8,9 +8,9 @@ import { t } from '../model/I18n';
 import { UiValues } from '../model/InteractiveUi';
 import { WebUiSpec, parseWebUi, parseWebUiMessage, webUiHost, webUiAutoHeight, WEB_UI_ORIGIN, WebUiStorage, WebUiSnapshot, WebUiPanelContext } from '../model/WebUi';
 import { WebChartAssets, webChartAssets, webUiAssets } from '../services/WebUiAssets';
-import { ChoiceTarget, choiceTargets } from '../model/WidgetChoice';
-import { BoardEditorFrame, captureWidgetSurface, WIDGET_PAINT_STRIP } from '../services/WidgetSurface';
-import { Btn } from '../common/Theme';
+import { BoardEditorFrame, captureEditorDraft, captureWidgetSurface, webFramePresented, WIDGET_PAINT_STRIP } from '../services/WidgetSurface';
+import { Btn, Motion } from '../common/Theme';
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { PreviewBrowserRuntime } from '../services/PreviewBrowserRuntime';
 import { browserAutomationScript } from '../model/BrowserScripts';
 import { MailBody, MailReadRequest } from '../model/Mail';
@@ -37,7 +37,7 @@ export struct WebUiView {
   @Prop snapshotMode: boolean = false;
   widgetProbe: string = '';
   widgetActivation?: Promise<string>;
-  widgetContext?: common.FormExtensionContext;
+  widgetContext?: common.ExtensionContext;
   private renderActive(): boolean { return this.foreground || (this.snapshotMode && !!this.widgetContext); }
   onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
   onEditorReady?: (capture: (aspect: number) => Promise<BoardEditorFrame>) => void;
@@ -137,6 +137,12 @@ export struct WebUiView {
     if (!this.renderActive() && (this.preflight || this.snapshotMode)) { clearTimeout(this.timer); }
     this.visibilityChanged();
   }
+  private startReadyTimer(generation: number): void {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      if (this.mounted && generation === this.generation && !this.ready) { this.report(new Error(t('交互内容启动超时，请重试。'))); }
+    }, 20000);
+  }
   private syncActivity(): void {
     if (!this.renderWeb || !this.attached) { return; }
     // Scrolling delays creation/loading, never painting an already visible document.
@@ -145,6 +151,9 @@ export struct WebUiView {
     try {
       if (active) { this.controller.onActive(); } else { this.controller.onInactive(); }
       this.nativeActive = active;
+      if (!this.preflight && !this.snapshotMode && !this.ready && !this.error) {
+        if (active) { this.startReadyTimer(this.generation); } else { clearTimeout(this.timer); }
+      }
       if (Diagnostics.recording) { Diagnostics.event('web.activity', { active: active ? 1 : 0 }, this.instanceId); }
     } catch (error) { this.report(error as Error); }
   }
@@ -208,7 +217,7 @@ export struct WebUiView {
       this.controller.loadData(host, 'text/html', 'UTF-8', WEB_UI_ORIGIN, WEB_UI_ORIGIN);
       if (Diagnostics.recording) { Diagnostics.end('web.loadData', mark, { chars: host.length }); }
       if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'web', 'load_returned', { instanceId: this.instanceId }); };
-      this.timer = setTimeout(() => { if (this.mounted && generation === this.generation && !this.ready) { this.report(new Error(t('交互内容启动超时，请重试。'))); } }, 20000);
+      this.startReadyTimer(generation);
     } catch (error) { if (this.mounted && generation === this.generation) { this.report(error as Error); } }
   }
   private async pageReady(): Promise<void> {
@@ -259,25 +268,9 @@ export struct WebUiView {
       this.sentAnnotationRevision = this.annotationRevision;
     } catch (error) { this.report(error as Error); }
   }
-  private editorFrameId: number = 0;
-  private editorTargets?: ChoiceTarget[];
   private async captureEditor(aspect: number, generation: number): Promise<BoardEditorFrame> {
-    const id = ++this.editorFrameId;
-    this.editorTargets = undefined;
-    // Keep the live document, including unsaved DOM results, while it reflows to the launcher aspect ratio.
-    for (let attempt = 0; attempt < 24; attempt++) {
-      await new Promise<void>((resolve) => { setTimeout(resolve, 65); });
-      if (!this.ready || !this.visible || !this.foreground || generation !== this.generation) { throw new Error(t('卡片页面已关闭')); }
-      if (!this.editorTargets) {
-        this.ports[0].postMessageEvent(JSON.stringify({ type: 'editorFrame', id: id, aspect: aspect }));
-        continue;
-      }
-      const pixel = await image.createPixelMapFromSurface(this.controller.getSurfaceId());
-      const size = pixel.getImageInfoSync().size;
-      if (!this.saving && Math.abs(size.width - size.height * aspect) <= 4) { return { pixel: pixel, targets: this.editorTargets }; }
-      await pixel.release();
-    }
-    throw new Error(t('桌面卡片画面尚未就绪，请重试'));
+    if (!this.ready || !this.attached || generation !== this.generation) { throw new Error(t('卡片页面已关闭')); }
+    return captureEditorDraft(this.controller.getSurfaceId(), aspect, this.panelContext?.theme === 'dark');
   }
   private async receive(data: webview.WebMessage, generation: number): Promise<void> {
     if (!this.mounted || generation !== this.generation) { return; }
@@ -360,17 +353,20 @@ export struct WebUiView {
         this.onHeight(this.heightValue);
         return;
       }
-      if (message.type === 'editorFrame') {
-        if (this.onEditorReady && message.id === this.editorFrameId) { this.editorTargets = choiceTargets(message.message!); }
-        return;
-      }
       if (message.type === 'desktopResult') {
         if (this.ready && this.foreground && this.interactive && this.visible) { this.onEditorFinish?.(); }
         return;
       }
       if (message.type === 'ready') {
-        if (this.error) { return; } // A late ready must not erase a startup failure.
-        clearTimeout(this.timer); this.ready = true;
+        if (this.error || this.ready) { return; }
+        if (!this.preflight && !this.snapshotMode) {
+          const painted = this.foreground && this.visible && await webFramePresented(this.controller.getSurfaceId());
+          if (!this.mounted || generation !== this.generation || this.error) { return; }
+          this.ports[0].postMessageEvent(JSON.stringify({ type: 'contentPresentation', painted: painted }));
+          if (!painted) { return; }
+        }
+        clearTimeout(this.timer);
+        this.ready = true;
         this.onEditorReady?.((aspect: number) => this.captureEditor(aspect, generation));
         this.syncAnnotations();
         this.browserRuntime?.ready();
@@ -450,8 +446,10 @@ export struct WebUiView {
         .onRenderExited(() => { this.browserRuntime?.detach(this.browserAttachment); this.report(new Error(t('交互内容渲染进程已退出，请重试。'))); })
       }
       if (this.snapshot) { Image(this.snapshot).width('100%').height(this.heightValue).objectFit(ImageFit.Fill) }
-      if (!this.ready && !this.error) {
-        Text(t('正在加载交互内容…')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).hitTestBehavior(HitTestMode.None)
+      if (!this.ready && !this.error && !this.snapshotMode && !this.preflight) {
+        Stack() { ShuffleLoader().id('card-shuffle-loader') }
+          .width('100%').height('100%').backgroundColor($r('app.color.surface')).hitTestBehavior(HitTestMode.Block)
+          .transition(Motion.loadingExit)
       }
       }.width('100%').height(this.heightValue)
     }.width('100%').alignItems(HorizontalAlign.Start)

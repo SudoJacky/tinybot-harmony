@@ -2,7 +2,7 @@ import { AnimatorResult, ColorMetrics } from '@kit.ArkUI';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Radius } from '../common/Theme';
+import { Motion, Radius } from '../common/Theme';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { Cancellation } from '../services/Cancellation';
@@ -414,7 +414,7 @@ export struct GeneratedImageCard {
             Text(t('等待中')).fontSize(13).fontWeight(FontWeight.Medium).fontFamily(this.appearance.fontFamily)
               .fontColor('#202127')
           }.id(this.cardId + '-queued').height(28).padding({ left: 9, right: 11 })
-            .borderRadius(14).backgroundColor('#E6F7F7FA')
+            .borderRadius(14).backgroundColor('#E6F7F7FA').transition(Motion.loadingExit)
         }
       }
       if (this.showResult && this.compareReady && this.compareImage) {

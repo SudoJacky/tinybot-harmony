@@ -664,7 +664,7 @@ window.renderOffice = (type, strings) => {
     form.querySelector('button[type=button]').textContent = labels.cancel;
     modeButton.hidden = format === 'docx';
     render();
-    report('ready', {});
+    requestAnimationFrame(() => requestAnimationFrame(() => report('ready', {})));
   } catch (error) {
     report('error', { message: String(error.message || error).slice(0, 300) });
   }

@@ -102,7 +102,7 @@ struct ChatTeamRun {
   statusPill(input: TeamStatusInput) {
     Row({ space: 4 }) {
       if (input.status === 'running') {
-        LoadingProgress().width(12).height(12).color(toneForeground(input.status))
+        LoadingProgress().width(12).height(12).color(toneForeground(input.status)).transition(Motion.loadingExit)
       }
       Text(teamStatus(input.status)).fontFamily(this.appearance.fontFamily).fontSize(11).fontWeight(FontWeight.Medium).fontColor(toneForeground(input.status))
     }.id('team-status-' + this.runId).height(22).padding({ left: 8, right: 8 }).borderRadius(11)
@@ -113,7 +113,7 @@ struct ChatTeamRun {
   taskGlyph(input: TeamStatusInput) {
     Stack() {
       if (input.status === 'running') {
-        LoadingProgress().width(18).height(18).color(this.appearance.accent)
+        LoadingProgress().width(18).height(18).color(this.appearance.accent).transition(Motion.loadingExit)
       } else if (input.status === 'succeeded') {
         SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(18).fontColor([this.appearance.accent])
       } else if (input.status === 'failed') {

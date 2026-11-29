@@ -17,7 +17,9 @@ export default class BoardFormAbility extends FormExtensionAbility {
       dimension === formInfo.FormDimension.Dimension_2_4 ? '2*4' : '2*2',
       Number(params?.[formInfo.FormParam.WIDTH_KEY]), Number(params?.[formInfo.FormParam.HEIGHT_KEY]), params?.[formInfo.FormParam.NAME_KEY] === 'tiny_board_choices');
     const selection = store.get(id).selection;
-    const result = store.bindingData(id, selection ? store.cached(id, selection.token) : undefined);
+    const cached = selection ? store.cached(id, selection.token) : undefined;
+    const result = store.bindingData(id, cached);
+    if (cached?.imageName && !cached.stamp?.endsWith('|desktop-actions-v2')) { setTimeout(() => this.refresh(id, false), 0); }
     // The native callback marshals the returned descriptor before yielding the JS event loop.
     if (result.file) { const file = result.file; setTimeout(() => fs.closeSync(file), 0); }
     return result.data;

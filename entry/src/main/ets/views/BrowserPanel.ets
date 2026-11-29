@@ -509,7 +509,7 @@ export struct BrowserPanel {
         }
         if (this.browser.loading) {
           Progress({ value: this.browser.progress, total: 100, type: ProgressType.Linear }).id('browser-progress')
-            .width('100%').color(this.appearance.accent).style({ strokeWidth: 2 }).accessibilityText(t('正在加载网页'))
+            .width('100%').color(this.appearance.accent).style({ strokeWidth: 2 }).accessibilityText(t('正在加载网页')).transition(Motion.loadingExit)
         } else {
           Divider().strokeWidth(0.5).color($r('app.color.divider'))
         }

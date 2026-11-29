@@ -1,5 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { BoardEditorFrame } from './WidgetSurface';
+import { boardWidgetWidth } from '../model/HomePanel';
+import { choiceTargets } from '../model/WidgetChoice';
+import { BoardWidgetRenderer } from './BoardWidgetRenderer';
 import { PanelRecord } from '../model/LifePanel';
 import { WebUiStorage, WebUiSnapshot } from '../model/WebUi';
 import { BoardItem } from '../model/LifeBoard';
@@ -8,7 +11,7 @@ import { t } from '../model/I18n';
 import { ArkDataRecords, selectedDatabaseName } from './ArkDataRecords';
 import { registerWorkspaceDatabase, workspaceDatabase } from './ArkDataWorkspace';
 import { BoardWidgetStore, WidgetInstance, WidgetSelection } from './BoardWidgetStore';
-import { requirePlacement, widgetContent } from './BoardWidgetSource';
+import { requirePlacement, widgetContent, widgetStamp } from './BoardWidgetSource';
 import { PanelRepository, LifePanels } from './LifePanels';
 import { LifeBoards } from './LifeBoards';
 
@@ -61,18 +64,26 @@ export class BoardEditorSession {
     if (panel.archived) { throw new Error(t('卡片已归档，请重新选择')); }
     return panel;
   }
-  storage(placement: boolean, revision: number): WebUiStorage {
+  storage(placement: boolean, revision: number, onSaved: () => void): WebUiStorage {
     const binding = placement ? this.boards.binding(this.selection.boardWorkspace, this.selection.boardId, this.selection.mountId) :
       this.repository.binding(this.selection.panelId, revision);
     return new EditorStorage(binding, async () => {
       if ((await this.panel()).configRevision !== revision) { throw new Error(t('卡片已更改，请重新打开')); }
     }, (snapshot: WebUiSnapshot) => {
       if (placement) { this.placementRevision = snapshot.revision; } else { this.sharedRevision = snapshot.revision; }
-    });
+    }, onSaved);
+  }
+  async savedFrame(context: common.FormEditExtensionContext): Promise<BoardEditorFrame> {
+    const panel = await this.panel(), item = await this.placement();
+    const frame = await BoardWidgetRenderer.render(context, panel, item.viewState, boardWidgetWidth(this.instance.size),
+      this.instance.frameHeight, panel.definition.source ? '' : '?', '');
+    try { return { pixel: frame.pixel, targets: frame.report ? choiceTargets(frame.report) : [], stamp: widgetStamp(panel, item) }; }
+    catch (error) { await frame.pixel.release(); throw error as Error; }
   }
   async publish(frame: BoardEditorFrame, displayed: PanelRecord, previewId: string): Promise<void> {
     const panel = await this.panel(), item = await this.placement();
-    if (panel.configRevision !== displayed.configRevision || panel.refreshedAt !== displayed.refreshedAt ||
+    if ((frame.stamp && frame.stamp !== widgetStamp(panel, item)) ||
+      panel.configRevision !== displayed.configRevision || panel.refreshedAt !== displayed.refreshedAt ||
       (this.sharedRevision && this.sharedRevision !== (panel.viewState?.revision || 'initial')) ||
       (this.placementRevision && this.placementRevision !== (item.viewState?.revision || 'initial'))) {
       throw new Error(t('卡片已更改，请重新打开'));
@@ -81,7 +92,7 @@ export class BoardEditorSession {
     const artwork = this.selection.preview || !panel.definition.desktop;
     if (artwork) {
       content.imageName = await this.store.writeImage(this.id, token, frame.pixel);
-      if (this.instance.interactive && !panel.definition.source) { content.targets = frame.targets; }
+      if (!panel.definition.source) { content.targets = frame.targets; }
     }
     try {
       if (!this.store.current(this.id, token)) { throw new Error(t('桌面卡片绑定已更改')); }
@@ -98,8 +109,9 @@ class EditorStorage implements WebUiStorage {
   private binding: WebUiStorage;
   private validate: () => Promise<void>;
   private observe: (snapshot: WebUiSnapshot) => void;
-  constructor(binding: WebUiStorage, validate: () => Promise<void>, observe: (snapshot: WebUiSnapshot) => void) {
-    this.binding = binding; this.validate = validate; this.observe = observe;
+  private onSaved: () => void;
+  constructor(binding: WebUiStorage, validate: () => Promise<void>, observe: (snapshot: WebUiSnapshot) => void, onSaved: () => void) {
+    this.binding = binding; this.validate = validate; this.observe = observe; this.onSaved = onSaved;
   }
   async load(): Promise<WebUiSnapshot> {
     await this.validate();
@@ -107,6 +119,6 @@ class EditorStorage implements WebUiStorage {
   }
   async save(value: Object | null, revision: string): Promise<WebUiSnapshot> {
     await this.validate();
-    const snapshot = await this.binding.save(value, revision); this.observe(snapshot); return snapshot;
+    const snapshot = await this.binding.save(value, revision); this.observe(snapshot); this.onSaved(); return snapshot;
   }
 }

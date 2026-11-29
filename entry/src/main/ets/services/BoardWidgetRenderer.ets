@@ -9,7 +9,7 @@ import { WIDGET_PAINT_STRIP } from './WidgetSurface';
 
 export interface WidgetWebFrame { pixel: image.PixelMap; report: string; }
 interface RenderRequest {
-  panel: PanelRecord; width: number; height: number; probe: string; context: common.FormExtensionContext;
+  panel: PanelRecord; width: number; height: number; probe: string; context: common.ExtensionContext;
   activation?: Promise<string>;
   shared: PanelValidationStorage; placement: PanelValidationStorage;
   done: (pixel: image.PixelMap, report?: string) => void; fail: (message: string) => void;
@@ -19,7 +19,7 @@ interface RenderRequest {
 function widgetWeb(request: RenderRequest) {
   Stack() {
     LifePanelCard({ panel: request.panel, interactive: false, onBoard: true, cardSize: 'L', showFooter: false,
-      frameHeight: request.height, viewHeight: request.height, snapshotMode: true, widgetProbe: request.probe,
+      frameHeight: request.height, viewHeight: request.height, snapshotMode: true, desktopArtwork: true, widgetProbe: request.probe,
       widgetContext: request.context, widgetActivation: request.activation, storage: request.shared, viewStorage: request.placement,
       onSnapshot: request.done, onSnapshotError: request.fail })
   }.width(request.width).height(request.height)
@@ -31,7 +31,7 @@ export class BoardWidgetRenderer {
   private static prepared?: PreparedWidget;
 
   // Keep one empty host briefly for a follow-up action. No card script runs until the next verified tap or refresh.
-  static prepare(context: common.FormExtensionContext, panel: PanelRecord, placement: WebUiSnapshot | undefined,
+  static prepare(context: common.ExtensionContext, panel: PanelRecord, placement: WebUiSnapshot | undefined,
     width: number, height: number, key: string): void {
     BoardWidgetRenderer.discardPrepared();
     let activate: (probe: string) => void = () => {};
@@ -56,7 +56,7 @@ export class BoardWidgetRenderer {
     slot.activate('');
   }
 
-  static render(context: common.FormExtensionContext, panel: PanelRecord, placement: WebUiSnapshot | undefined,
+  static render(context: common.ExtensionContext, panel: PanelRecord, placement: WebUiSnapshot | undefined,
     width: number, height: number, probe: string, key: string): Promise<WidgetWebFrame> {
     const slot = BoardWidgetRenderer.prepared;
     if (slot && slot.key === key) {
@@ -69,13 +69,13 @@ export class BoardWidgetRenderer {
     return BoardWidgetRenderer.enqueue(context, panel, placement, width, height, probe);
   }
 
-  private static enqueue(context: common.FormExtensionContext, panel: PanelRecord, placement: WebUiSnapshot | undefined,
+  private static enqueue(context: common.ExtensionContext, panel: PanelRecord, placement: WebUiSnapshot | undefined,
     width: number, height: number, probe: string, activation?: Promise<string>): Promise<WidgetWebFrame> {
     const task = BoardWidgetRenderer.queue.then(() => BoardWidgetRenderer.capture(context, panel, placement, width, height, probe, activation));
     BoardWidgetRenderer.queue = task.then(() => {}, () => {});
     return task;
   }
-  private static async capture(context: common.FormExtensionContext, panel: PanelRecord, placement: WebUiSnapshot | undefined,
+  private static async capture(context: common.ExtensionContext, panel: PanelRecord, placement: WebUiSnapshot | undefined,
     width: number, height: number, probe: string, activation?: Promise<string>): Promise<WidgetWebFrame> {
     const ui = UIContext.createUIContextWithoutWindow(context);
     if (!ui) { throw new Error('Cannot create widget rendering context'); }

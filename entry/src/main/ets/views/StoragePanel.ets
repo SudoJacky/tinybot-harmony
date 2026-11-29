@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
@@ -6,7 +7,7 @@ import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { StorageUsage } from '../services/StorageUsage';
 import { StorageCategorySummary, StorageEntry, StorageEntryResult, StorageReport, emptyStorageEntryResult,
   emptyStorageReport, storageCategoryKey, storageSize } from '../model/StoragePlan';
-import { Btn, Font, Radius, Space } from '../common/Theme';
+import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
 import { Banner, EmptyState, GroupCard, IconButton, NavRow, RowDivider, SectionHeader, Tag } from '../common/Widgets';
 
 function categoryIcon(id: string): Resource {
@@ -145,7 +146,7 @@ export struct StoragePanel {
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           if (this.busy) {
-            LoadingProgress().width(24).height(24).color(this.appearance.accent)
+            LoadingProgress().width(24).height(24).color(this.appearance.accent).transition(Motion.loadingExit)
           }
         }.width('100%').alignItems(VerticalAlign.Top)
         Button(t('清理')).fontFamily(this.appearance.fontFamily).id('clean-storage').attributeModifier(Btn.primarySmall)
@@ -176,10 +177,10 @@ export struct StoragePanel {
       Column({ space: Space.md }) {
         if (this.loading) {
           Row({ space: Space.sm }) {
-            LoadingProgress().width(20).height(20).color(this.appearance.accent)
+            ShuffleLoader({ diameter: 20, label: t('正在统计存储占用…') })
             Text(t('正在统计存储占用…')).fontFamily(this.appearance.fontFamily).fontSize(13)
               .fontColor($r('app.color.text_secondary'))
-          }.width('100%').padding({ top: Space.sm })
+          }.width('100%').padding({ top: Space.sm }).transition(Motion.loadingExit)
         }
         if (this.status.length > 0) { Banner({ text: this.status, danger: false, compId: 'storage-status' }) }
         if (this.error.length > 0) { Banner({ text: this.error, compId: 'storage-error' }) }
@@ -308,12 +309,12 @@ export struct StorageCategoryPanel {
         }
         if (this.loading) {
           Row({ space: Space.sm }) {
-            LoadingProgress().width(20).height(20).color(this.appearance.accent)
+            ShuffleLoader({ diameter: 20, label: t('正在统计存储占用…') })
             Text(t('正在统计存储占用…')).fontFamily(this.appearance.fontFamily).fontSize(13)
               .fontColor($r('app.color.text_secondary'))
-          }.width('100%').padding(Space.md)
+          }.width('100%').padding(Space.md).transition(Motion.loadingExit)
         } else if (this.result.entries.length === 0) {
-          EmptyState({ icon: $r('sys.symbol.folder'), title: t('这里还没有占用空间的文件') })
+          EmptyState({ icon: $r('sys.symbol.folder'), title: t('这里还没有占用空间的文件') }).transition(Motion.contentEnter)
         } else {
           GroupCard() {
             Column() {
@@ -336,7 +337,7 @@ export struct StorageCategoryPanel {
                 }.width('100%').constraintSize({ minHeight: 56 })
                 .padding({ left: Space.lg, right: Space.xs, top: 8, bottom: 8 })
               }, (entry: StorageEntry) => entry.path + ':' + entry.bytes)
-            }
+            }.transition(Motion.contentEnter)
           }
           if (this.result.entries.length >= 300) {
             Text(t('仅显示占用最大的 300 项。')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)

@@ -157,9 +157,10 @@ export struct LifePanelCard {
   @Prop cardSize: string = '';
   @Prop detail: boolean = false;
   @Prop snapshotMode: boolean = false;
+  desktopArtwork: boolean = false;
   widgetProbe: string = '';
   widgetActivation?: Promise<string>;
-  widgetContext?: common.FormExtensionContext;
+  widgetContext?: common.ExtensionContext;
   onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
   onEditorReady?: (capture: (aspect: number) => Promise<BoardEditorFrame>) => void;
   onEditorFinish?: () => void;
@@ -249,7 +250,12 @@ export struct LifePanelCard {
     // Content-measured lists must not feed their viewport height back into the card.
     // A board/detail supplies an explicit viewport, so viewport-filling layouts are safe there.
     const height = this.viewHeight > 0 ? '100vh' : 'auto';
-    const css = view.css + '\nhtml{--tinybot-card-height:' + height + ';user-select:none;-webkit-user-select:none}input,textarea,[contenteditable=true]{user-select:text;-webkit-user-select:text}';
+    const desktopCss = this.desktopArtwork && this.panel.definition.source?.type === 'provider-balance' ?
+      '\narticle.wallet #refresh.icon-button{visibility:hidden!important}' +
+      '@media(max-height:204px){article.wallet:has(#wallet-header){padding:8px 16px;border:0;border-radius:0}' +
+      'article.wallet #wallet-header button{min-height:32px}article.wallet #wallet-header .icon-button{height:32px}' +
+      'article.wallet .hero{padding-top:4px}article.wallet #time{margin-top:4px}}' : '';
+    const css = view.css + desktopCss + '\nhtml{--tinybot-card-height:' + height + ';user-select:none;-webkit-user-select:none}input,textarea,[contenteditable=true]{user-select:text;-webkit-user-select:text}';
     const content: WebUiSpec = { version: view.version, html: view.html, css: css, js: view.js,
       library: view.library, height: view.height, autoHeight: true };
     return JSON.stringify(content);

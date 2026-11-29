@@ -13,6 +13,11 @@ const published = new Map(), modules = new Map();
 let nextResponse, reads = 0, board, record;
 function fileExistsError() { return Object.assign(new Error('File exists'), { code: 13900015 }); }
 const mocks = {
+  '@kit.ArkGraphics2D': { drawing: { Canvas: class {
+    constructor(pixel) { this.pixel = pixel; }
+    clear(color) { this.pixel.background = color; }
+    drawImage(source, x, y) { assert.deepEqual([x, y], [0, 0]); this.pixel.source = source; }
+  } } },
   '@kit.ImageKit': { image: { createImagePacker: () => ({
     packToFile: async (_, fd) => fs.writeSync(fd, 'rendered image'), release: async () => {}
   }) } },
@@ -35,7 +40,7 @@ const mocks = {
     rmdirSync: p => fs.rmSync(p, { recursive: true }) } },
   '@kit.FormKit': { formBindingData: { createFormBindingData: data => data },
     formProvider: { updateForm: async (id, data) => published.set(id, data) } },
-  'model/I18n': { t: text => text }, 'services/Cancellation': { Cancellation: class {} },
+  'model/I18n': { t: (text, values=[]) => text.replace(/\{(\d+)\}/g, (_, index) => values[index]) }, 'services/Cancellation': { Cancellation: class {} },
   'services/ArkDataRecords': { selectedDatabaseName: () => 'test', ArkDataRecords: { open: async () => ({
     read: async (_, p) => JSON.stringify(p.startsWith('life-boards/') ? board : record),
     commit: async ([update], expected) => {
@@ -45,6 +50,7 @@ const mocks = {
     }, close: async () => {} }) } },
   'services/NativeWorkspaceFiles': { NativeWorkspaceFiles: class {} },
   'services/HostedPrivacy': { hostedPrivacy: { widgetNetworkAllowed: () => true } },
+  'services/ProviderBalanceSource': { ProviderBalanceSource: { read: async () => { throw Error('Unexpected balance query'); } } },
   'services/LifePanels': { NativePanelSourceReader: class { async read() { reads++; return nextResponse(); } } }
 };
 function load(id) {
@@ -58,7 +64,7 @@ function load(id) {
   return exports;
 }
 async function main() {
-  const { captureWidgetSurface } = load('services/WidgetSurface');
+  const { captureWidgetSurface, captureEditorDraft, webFramePresented } = load('services/WidgetSurface');
   const framesReleased = [];
   let attempts = 0;
   mocks['@kit.ImageKit'].image.createPixelMapFromSurface = async () => {
@@ -77,6 +83,32 @@ async function main() {
   assert.deepEqual(framesReleased, [1]);
   await presented.release();
   assert.deepEqual(framesReleased, [1, 2]);
+  Object.assign(mocks['@kit.ImageKit'].image, { PixelMapFormat: { RGBA_8888: 3 }, createPixelMapSync: options => ({ ...options }) });
+  for (const aspect of [1, 2]) {
+    const draft = await captureEditorDraft('editor', aspect, false);
+    assert.deepEqual(draft.pixel.size, { width: 600, height: 600 / aspect });
+    assert.equal(draft.pixel.background, 0xffffffff);
+    assert.ok(draft.pixel.source);
+    assert.deepEqual(draft.targets, []);
+  }
+  assert.deepEqual(framesReleased, [1, 2, 3, 4]);
+  let releasedSamples = 0, sample = [255, 255, 255, 255];
+  mocks['@kit.ImageKit'].image.createPixelMapFromSurface = async (id, region) => {
+    assert.equal(id, 'editor');
+    assert.deepEqual(region, { x: 0, y: 0, size: { width: 1, height: 1 } });
+    return { readPixelsToBufferSync: buffer => new Uint8Array(buffer).set(sample), release: async () => releasedSamples++ };
+  };
+  assert.equal(await webFramePresented('editor'), false);
+  sample = [0, 255, 0, 255];
+  assert.equal(await webFramePresented('editor'), true);
+  assert.equal(releasedSamples, 2);
+  assert.equal(await webFramePresented(''), false);
+  for (const pending of [62980178, { code: 62980105 }]) {
+    mocks['@kit.ImageKit'].image.createPixelMapFromSurface = async () => { throw pending; };
+    assert.equal(await webFramePresented('starting'), false);
+  }
+  mocks['@kit.ImageKit'].image.createPixelMapFromSurface = async () => { throw 401; };
+  await assert.rejects(webFramePresented('invalid'), /401/);
   const { desktopLines, boardWidgetWidth, boardWidgetHeight } = load('model/HomePanel');
   const { parsePanelSpec } = load('model/LifePanel');
   const { LaunchActions } = load('services/LaunchActions');
@@ -194,6 +226,33 @@ async function main() {
   await BoardWidgetSource.update(context, '43', false);
   assert.equal(published.get('43').picture, name, 'A recreated launcher receives the saved full-frame image');
   assert.equal(reads, restoreReads, 'Restoring an original card does not run its network source');
+
+  // A widget bound before upgrading must route a balance refresh in place and retain its last good picture on failure.
+  const previousDefinition = record.definition, previousData = record.data;
+  const view = load('model/WebUi').webUiPage('wallet.html','<output>Balance</output>');
+  record.definition = { ...previousDefinition, source: {type:'provider-balance',providerIds:['wallet']},
+    inputs: {providerId:{type:'string',default:'wallet',options:['wallet']}}, desktop:undefined, view };
+  await store.bindAndShow('43',replaced,{...artwork, imageName:name, stamp:'old|full-frame-v1', inlineRefresh:false, openToRefresh:true});
+  const walletRenderer = mocks['services/BoardWidgetRenderer'].BoardWidgetRenderer;
+  walletRenderer.render = async (_,panel) => ({ pixel:{release:async()=>{}},report:'' });
+  await BoardWidgetSource.update(context,'43',false);
+  assert.equal(published.get('43').inlineRefresh,true);
+  const refreshedData = { ...previousData, timestamp:'13:00' };
+  const wallet = mocks['services/ProviderBalanceSource'].ProviderBalanceSource;
+  wallet.read = async (ids, inputs) => {
+    assert.deepEqual(Array.from(ids), ['wallet']);
+    assert.equal(inputs.providerId, 'wallet');
+    return refreshedData;
+  };
+  await BoardWidgetSource.update(context,'43',true);
+  const goodFace = published.get('43').picture;
+  assert.notEqual(goodFace,name);
+  assert.equal(record.data.timestamp,'13:00');
+  wallet.read = async () => { throw Error('wallet offline'); };
+  await assert.rejects(BoardWidgetSource.update(context,'43',true),/wallet offline/);
+  assert.equal(published.get('43').picture,goodFace);
+  assert.match(published.get('43').choiceError,/wallet offline/);
+  record.definition = previousDefinition; record.data = previousData;
 
   store.create('44', '4*4', 0, 0, true);
   for (const form of manifest.forms) {

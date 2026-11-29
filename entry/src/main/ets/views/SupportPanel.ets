@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
@@ -6,7 +7,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { ThirdPartyLicensesPanel } from './ThirdPartyLicensesPanel';
 import { LegalDocumentPanel } from './LegalDocumentPanel';
 import { readAppInformation } from '../services/AppInformation';
-import { Font, Radius, Space } from '../common/Theme';
+import { Motion, Font, Radius, Space } from '../common/Theme';
 import { Banner, GroupCard, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
 import { HelpDemo } from './HelpDemo';
 import { HelpDemoKind } from '../model/HelpTutorial';
@@ -274,7 +275,7 @@ export struct SupportPanel {
             if (!this.announcementService.configured) {
               this.article(t('公告'), t('公告暂未开放。'))
             } else if (this.announcementService.loading) {
-              LoadingProgress().width(32).height(32)
+              ShuffleLoader({ diameter: 32, label: t('等待中') }).transition(Motion.loadingExit)
             } else if (this.announcementService.error) {
               Banner({ text: this.announcementService.error, compId: 'announcement-error' })
             } else if (this.announcementService.current) {
@@ -283,7 +284,7 @@ export struct SupportPanel {
                   Text(this.announcementService.current.title).fontFamily(this.appearance.fontFamily)
                     .fontSize(Font.title).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%')
                   MarkdownView({ content: this.announcementService.current.body, fontSize: Font.body })
-                }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg)
+                }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg).transition(Motion.contentEnter)
               }
             } else {
               this.article(t('暂无公告'), t('有新的公告时，会显示在这里。'))

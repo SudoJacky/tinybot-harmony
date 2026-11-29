@@ -9,7 +9,7 @@ import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { ProductivityData, MemoryEntry, McpServer, validateProductivity } from '../model/Productivity';
 import { MEMORY_CHAR_LIMIT, memoryCharacters } from '../model/MemoryMaintenance';
 import { Cancellation } from '../services/Cancellation';
-import { Btn, Font, Radius, Space, Styles, shortTime } from '../common/Theme';
+import { Motion, Btn, Font, Radius, Space, Styles, shortTime } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, IconBadge, Segmented, Tag } from '../common/Widgets';
 
 const TABS: string[] = ['memory', 'mcp'];
@@ -252,7 +252,7 @@ export struct ProductivityPanel {
             Button(t("完成登录")).fontFamily(this.appearance.fontFamily).id('mcp-oauth-finish').attributeModifier(Btn.primarySmall).height(40).width('100%')
               .enabled(this.oauthCallback.trim().length > 0).onClick(() => McpOAuth.receive(this.oauthCallback))
           }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor(this.appearance.accentContainer)
-        }
+        }.transition(Motion.loadingExit)
       }
       if (this.app.productivity.servers.length === 0) {
         ListItem() { EmptyState({ icon: $r('sys.symbol.connection'), title: t("还没有 MCP 服务"), caption: t("添加远程 MCP 服务后，助手可以调用它提供的工具。") }) }
@@ -288,7 +288,7 @@ export struct ProductivityPanel {
             Divider().strokeWidth(0.5).color($r('app.color.divider'))
             Row({ space: Space.xs }) {
               if (this.testingId === item.id) {
-                LoadingProgress().width(16).height(16).color(this.appearance.accent).margin({ left: 10 })
+                LoadingProgress().width(16).height(16).color(this.appearance.accent).margin({ left: 10 }).transition(Motion.loadingExit)
               }
               Button(this.testingId === item.id ? t("连接中…") : t("测试连接")).fontFamily(this.appearance.fontFamily).id('test-mcp-' + item.id).attributeModifier(Btn.textSmall)
                 .padding({ left: 10, right: 10 }).enabled(!this.testingId).onClick(() => this.test(item))
