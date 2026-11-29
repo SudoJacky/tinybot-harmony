@@ -24,7 +24,12 @@ const mocks = {
     formProvider: { updateForm: async (id, data) => published.set(id, data) } },
   'model/I18n': { t: text => text }, 'services/Cancellation': { Cancellation: class {} },
   'services/ArkDataRecords': { selectedDatabaseName: () => 'test', ArkDataRecords: { open: async () => ({
-    read: async (_, p) => JSON.stringify(p.startsWith('life-boards/') ? board : record), close: async () => {} }) } },
+    read: async (_, p) => JSON.stringify(p.startsWith('life-boards/') ? board : record),
+    commit: async ([update], expected) => {
+      assert.equal(expected.length, 2);
+      for (const row of expected) assert.equal(row.text, JSON.stringify(row.id.startsWith('life-boards/') ? board : record));
+      if (update.id.startsWith('life-boards/')) board = JSON.parse(update.text); else record = JSON.parse(update.text);
+    }, close: async () => {} }) } },
   'services/NativeWorkspaceFiles': { NativeWorkspaceFiles: class {} },
   'services/HostedPrivacy': { hostedPrivacy: { widgetNetworkAllowed: () => true } },
   'services/LifePanels': { NativePanelSourceReader: class { async read() { reads++; return nextResponse(); } } }
@@ -129,7 +134,34 @@ async function main() {
   assert.equal(published.get('43').picture, name, 'A recreated launcher receives the saved full-frame image');
   assert.equal(reads, restoreReads, 'Restoring an original card does not run its network source');
 
+  store.create('44', '4*4', 0, 0, true);
+  assert.ok(manifest.forms.some(form => form.name === 'tiny_board_choices' && form.isDynamic));
+  for (const scope of ['shared', 'placement']) {
+    const token = randomUUID(), id = '44', binding = {...selection, token, preview: true};
+    const target = { id: 'middle', label: 'Middle', x: .4, y: .2, w: .2, h: .6 };
+    const content = widgetContent(record, board.items[0], true);
+    content.imageName = token + '.back.jpg';
+    const branch = { target, edit: { scope, value: {position: 1}, revision: 'initial' }, picture: token + '.face.jpg' };
+    for (const name of [content.imageName, branch.picture]) fs.writeFileSync(store.imagePath(id, name), 'picture');
+    content.choices = [branch];
+    await store.bindAndShow(id, binding, content);
+    assert.deepEqual(published.get(id).targets, [target]);
+    assert.ok(!JSON.stringify(published.get(id)).includes('"revision"'), 'Never publish prepared private writes to the launcher');
+    await BoardWidgetSource.choose(context, id, 'old-frame', 'middle');
+    assert.equal(store.cached(id, token).imageName, content.imageName);
+    const updatedAt = record.updatedAt;
+    record.updatedAt++;
+    await assert.rejects(BoardWidgetSource.choose(context, id, content.imageName, 'middle'), /卡片已更改/);
+    record.updatedAt = updatedAt;
+    await Promise.all([1,2].map(() => BoardWidgetSource.choose(context, id, content.imageName, 'middle')));
+    assert.deepEqual((scope === 'shared' ? record : board.items[0]).viewState, {value:{position:1},revision:branch.picture});
+    assert.equal(published.get(id).picture, branch.picture);
+    assert.deepEqual(published.get(id).targets, []);
+    assert.ok(!fs.existsSync(store.imagePath(id, content.imageName)));
+    await BoardWidgetSource.choose(context, id, content.imageName, 'middle');
+  }
+  store.remove('44');
   store.remove('42'); assert.deepEqual(store.ids(), ['43']);
-  console.log('PASS custom HTML definitions, launcher intents, native field mapping, per-widget binding, manual refresh, offline errors and rebind races');
+  console.log('PASS custom HTML definitions, launcher intents, native field mapping, per-widget binding, manual refresh, offline errors, rebind races and revision-checked desktop choices');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(directory, { recursive: true, force: true }));

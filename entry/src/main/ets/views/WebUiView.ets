@@ -33,7 +33,8 @@ export struct WebUiView {
   onRuntimeError: (message: string) => void = () => {};
   @Prop preflight: boolean = false;
   @Prop snapshotMode: boolean = false;
-  onSnapshot?: (pixel: image.PixelMap) => void;
+  widgetProbe: string = '';
+  onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
   @Prop retainedHeight: number = 0;
   @Prop @Watch('viewportChanged') viewportHeight: number = 0;
   browserRuntime?: PreviewBrowserRuntime;
@@ -231,7 +232,7 @@ export struct WebUiView {
       this.ports[0].postMessageEvent(JSON.stringify({ type: 'init', spec: this.spec, chartFont: this.chartAssets?.font,
         autoHeight: webUiAutoHeight(this.spec), values: this.values, panel: this.panelContext, placement: !!this.viewStorage,
         active: this.foreground && (this.preflight || (this.interactive && this.visible)), preflight: this.preflight,
-        panelProbe: this.panelProbe, snapshotMode: this.snapshotMode, automation: !!this.browserRuntime, annotations: !!this.onAnnotationTarget }));
+        widgetProbe: this.widgetProbe, panelProbe: this.panelProbe, snapshotMode: this.snapshotMode, automation: !!this.browserRuntime, annotations: !!this.onAnnotationTarget }));
     } catch (error) { this.report(error as Error); }
   }
   private sync(): void {
@@ -355,7 +356,7 @@ export struct WebUiView {
         if (!this.mounted || !this.foreground || generation !== this.generation || this.error) { return; }
         const pixel = await image.createPixelMapFromSurface(this.controller.getSurfaceId());
         if (!this.mounted || !this.foreground || generation !== this.generation || this.error) { await pixel.release(); return; }
-        if (this.onSnapshot) { this.onSnapshot(pixel); return; }
+        if (this.onSnapshot) { this.onSnapshot(pixel, message.message); return; }
         this.snapshot = pixel;
         this.onValidation(''); return;
       }

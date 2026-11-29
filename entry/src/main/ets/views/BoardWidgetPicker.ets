@@ -2,6 +2,7 @@ import { image } from '@kit.ImageKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn } from '../common/Theme';
 import { BoardEntry, BoardItem } from '../model/LifeBoard';
+import { PreparedChoice } from '../model/WidgetChoice';
 import { PanelEntry } from '../model/LifePanel';
 import { t } from '../model/I18n';
 import { LifeBoards } from '../services/LifeBoards';
@@ -22,7 +23,7 @@ export struct BoardWidgetPicker {
   @Prop instance: WidgetInstance;
   initialBoard: string = '';
   filesDir: string = '';
-  onConfirm: (board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap) => Promise<void> =
+  onConfirm: (board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: PreparedChoice[]) => Promise<void> =
     async () => {};
   @State private boardKey: string = '';
   @State private mountId: string = '';
@@ -35,6 +36,7 @@ export struct BoardWidgetPicker {
   @State private saving: boolean = false;
   @State private stageWidth: number = 320;
   private mounted: boolean = false;
+  private branches: PreparedChoice[] = [];
   private publishingPixel?: image.PixelMap;
 
   private boardId(board: BoardEntry): string { return board.workspaceId + '/' + board.board.id; }
@@ -62,10 +64,10 @@ export struct BoardWidgetPicker {
     this.boardKey = this.boardId(board.board); this.mountId = card.item.mountId!; this.original = true;
     this.failure = '';
   }
-  private received(key: string, pixel: image.PixelMap): void {
+  private received(key: string, pixel: image.PixelMap, choices: PreparedChoice[]): void {
     if (!this.mounted || !this.boards.length || key !== this.renderKey()) { pixel.release(); return; }
     const previous = this.pixel;
-    this.pixel = pixel; this.pixelKey = key; this.failure = '';
+    this.branches = choices; this.pixel = pixel; this.pixelKey = key; this.failure = '';
     if (previous !== this.publishingPixel) { previous?.release(); }
   }
   private async confirm(): Promise<void> {
@@ -73,7 +75,7 @@ export struct BoardWidgetPicker {
     this.saving = true; this.failure = '';
     this.publishingPixel = this.showsArtwork() ? this.pixel : undefined;
     try {
-      await this.onConfirm(this.board().board, this.card(), this.showsArtwork(), this.publishingPixel);
+      await this.onConfirm(this.board().board, this.card(), this.showsArtwork(), this.publishingPixel, this.showsArtwork() ? this.branches : []);
     } catch (err) {
       if (this.mounted && this.boards.length) { this.failure = (err as Error).message; this.failureKey = this.renderKey(); }
     } finally {
@@ -97,11 +99,11 @@ export struct BoardWidgetPicker {
       Stack() {
         if (this.showsArtwork()) {
           ForEach([this.renderKey()], (key: string) => {
-            BoardWidgetArtwork({ panel: this.card().entry.panel, formSize: this.instance.size, frameHeight: this.instance.frameHeight,
+            BoardWidgetArtwork({ enableChoices: !!this.instance.interactive, panel: this.card().entry.panel, formSize: this.instance.size, frameHeight: this.instance.frameHeight,
               storage: new LifePanels(this.filesDir).repository(this.card().entry.workspaceId)
                 .binding(this.card().entry.panel.id, this.card().entry.panel.configRevision),
               viewStorage: new LifeBoards(this.filesDir).binding(this.board().board.workspaceId, this.board().board.board.id, this.card().item.mountId!),
-              onReady: (pixel: image.PixelMap) => this.received(key, pixel),
+              onReady: (pixel: image.PixelMap, choices: PreparedChoice[]) => this.received(key, pixel, choices),
               onError: (reason: string) => { if (this.mounted && this.boards.length && key === this.renderKey()) { this.failureKey = key; this.failure = reason; } } })
               .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
           }, (key: string) => key)
@@ -159,6 +161,10 @@ export struct BoardWidgetPicker {
         Scroll() {
           Column({ space: 12 }) {
             this.preview()
+            if (this.instance.interactive && this.pixelKey === this.renderKey() && this.showsArtwork()) {
+              Text(this.branches.length ? t('可在桌面点选 {0} 个按钮', [String(this.branches.length)]) : t('这张卡片需打开应用交互'))
+                .fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
+            }
             if (this.card().entry.panel.definition.desktop) {
               Row({ space: 12 }) {
                 Column({ space: 2 }) {

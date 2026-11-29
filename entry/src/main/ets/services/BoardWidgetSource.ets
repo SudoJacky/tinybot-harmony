@@ -1,10 +1,12 @@
 import { common } from '@kit.AbilityKit';
-import { boardPath, BoardItem, parseLifeBoard } from '../model/LifeBoard';
-import { PanelRecord, parsePanelRecord, panelPath, validatePanelData } from '../model/LifePanel';
+import { boardPath, BoardItem, LifeBoard, parseLifeBoard } from '../model/LifeBoard';
+import { PanelRecord, parsePanelRecord, panelPath, validatePanelData, validatePanelViewState } from '../model/LifePanel';
+import { StoredChoice } from '../model/WidgetChoice';
+import { WebUiSnapshot } from '../model/WebUi';
 import { desktopLines } from '../model/HomePanel';
 import { resolvePanelInputs } from '../model/PanelContract';
 import { WorkspaceStore } from '../model/WorkspaceStore';
-import { ArkDataRecords, selectedDatabaseName } from './ArkDataRecords';
+import { ArkDataRecords, StoredRecord, selectedDatabaseName } from './ArkDataRecords';
 import { BoardWidgetStore, WidgetContent, WidgetSelection } from './BoardWidgetStore';
 import { NativeWorkspaceFiles } from './NativeWorkspaceFiles';
 import { NativePanelSourceReader } from './LifePanels';
@@ -28,7 +30,7 @@ export function widgetContent(panel: PanelRecord, item: BoardItem, preview: bool
 }
 class UnavailablePlacement extends Error {}
 interface WidgetUpdate { manual: boolean; operation?: Promise<void>; }
-interface WidgetPlacement { panel: PanelRecord; item: BoardItem; }
+interface WidgetPlacement { panel: PanelRecord; item: BoardItem; board: LifeBoard; panelRecord: StoredRecord; boardRecord: StoredRecord; }
 
 export function requirePlacement(items: BoardItem[], selection: WidgetSelection): BoardItem {
   const item = items.find((i: BoardItem) => i.mountId === selection.mountId && i.workspaceId === selection.workspaceId && i.panelId === selection.panelId);
@@ -44,10 +46,60 @@ async function readPlacement(db: ArkDataRecords, selection: WidgetSelection): Pr
   if (board.archived) { throw new UnavailablePlacement(t('看板已归档，请重新选择')); }
   const panel = parsePanelRecord(panelText, selection.panelId);
   if (panel.archived) { throw new UnavailablePlacement(t('卡片已归档，请重新选择')); }
-  return { panel: panel, item: requirePlacement(board.items, selection) };
+  return { panel: panel, item: requirePlacement(board.items, selection), board: board,
+    panelRecord: { scope: 'workspace:' + selection.workspaceId, id: panelPath(selection.panelId), text: panelText },
+    boardRecord: { scope: 'workspace:' + selection.boardWorkspace, id: boardPath(selection.boardId), text: boardText } };
 }
 
 export class BoardWidgetSource {
+  private static choosing = new Set<string>();
+  static async choose(context: common.Context, id: string, frame: string, button: string): Promise<void> {
+    if (BoardWidgetSource.choosing.has(id)) { return; }
+    const store = new BoardWidgetStore(context.getApplicationContext().filesDir);
+    const instance = store.get(id), selection = instance.selection;
+    if (!instance.interactive || !selection) { return; }
+    const cached = store.cached(id, selection.token);
+    const branch = cached?.choices?.find((c: StoredChoice) => c.target.id === button);
+    if (!cached || cached.imageName !== frame || !branch) { return; }
+    BoardWidgetSource.choosing.add(id);
+    try {
+      const db = await ArkDataRecords.open(context, selectedDatabaseName(context));
+      try {
+        const source = await readPlacement(db, selection);
+        const target = branch.edit.scope === 'placement' ? source.item : source.panel;
+        const before = target.viewState?.revision || 'initial';
+        // The frame filename is unique per prepared result. A retry after a failed launcher update is idempotent.
+        if (before !== branch.picture) {
+          if (before !== branch.edit.revision || widgetContent(source.panel, source.item, true).stamp !== cached.stamp) {
+            throw new Error(t('卡片已更改，请重新刷新'));
+          }
+          const next: WebUiSnapshot = { value: branch.edit.value, revision: branch.picture };
+          validatePanelViewState(next);
+          target.viewState = next;
+          const record = branch.edit.scope === 'placement' ? source.boardRecord : source.panelRecord;
+          if (!store.current(id, selection.token)) { return; }
+          await db.commit([{ scope: record.scope, id: record.id, text: JSON.stringify(branch.edit.scope === 'placement' ? source.board : source.panel) }],
+            [source.boardRecord, source.panelRecord]);
+        }
+        const content = widgetContent(source.panel, source.item, true);
+        content.imageName = branch.picture;
+        // Rehearse the next set of actions when the original next opens.
+        content.stamp = '';
+        await store.show(id, selection.token, content);
+      } finally { await db.close(); }
+    } catch (error) {
+      if (store.current(id, selection.token)) {
+        const current = store.cached(id, selection.token);
+        if (current?.imageName === frame && error instanceof UnavailablePlacement) {
+          await store.show(id, selection.token, { title: '', lines: [], stamp: '', imageName: '', inlineRefresh: false,
+            updated: 0, notice: error.message });
+        } else if (current?.imageName === frame) {
+          await store.show(id, selection.token, current, (error as Error).message.slice(0, 100));
+        }
+      }
+      throw error as Error;
+    } finally { BoardWidgetSource.choosing.delete(id); }
+  }
   private static pending = new Map<string, WidgetUpdate>();
   static update(context: common.Context, id: string, manual: boolean): Promise<void> {
     const existing = BoardWidgetSource.pending.get(id);

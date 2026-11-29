@@ -155,7 +155,8 @@ export struct LifePanelCard {
   @Prop cardSize: string = '';
   @Prop detail: boolean = false;
   @Prop snapshotMode: boolean = false;
-  onSnapshot?: (pixel: image.PixelMap) => void;
+  widgetProbe: string = '';
+  onSnapshot?: (pixel: image.PixelMap, report?: string) => void;
   onSnapshotError: (error: string) => void = () => {};
   @Prop timestamp: string = '';
   @Prop showFooter: boolean = true;
@@ -328,7 +329,7 @@ export struct LifePanelCard {
       if (this.panel.definition.view) {
         if (this.storage) {
           WebUiView({ content: this.viewContent(), storage: this.storage, viewStorage: this.viewStorage, panelContext: this.context(),
-            snapshotMode: this.snapshotMode, preflight: this.snapshotMode, onSnapshot: this.onSnapshot, onValidation: this.onSnapshotError,
+            widgetProbe: this.widgetProbe, snapshotMode: this.snapshotMode, preflight: this.snapshotMode, onSnapshot: this.onSnapshot, onValidation: this.onSnapshotError,
             interactive: this.interactive && !this.panel.archived && !this.editing && !this.layoutAction, preferParentScroll: !this.detail, viewportHeight: this.viewHeight, onPanelRefresh: this.onRun, onPanelReadMail: this.onReadMail,
             onHeight: (height: number) => { this.contentHeight = height; },
             onRuntimeError: (message: string) => this.onRuntimeError(message, this.panel.configRevision) })

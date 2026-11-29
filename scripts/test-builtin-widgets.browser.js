@@ -7,7 +7,7 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
   const capture=async(frame,id)=>{
     if(outputDirectory)await frame.locator('article').screenshot({path:outputDirectory+'/'+id+'.png'});
   };
-  for(const id of ['ascii','balance','clock','focus','todo','countdown','guide-welcome','guide-move','guide-resize']){
+  for(const id of ['tarot','ascii','balance','clock','focus','todo','countdown','guide-welcome','guide-move','guide-resize']){
     check(definitions[id],'Missing packaged fixture: '+id);
   }
   async function mount(spec,options={}){
@@ -37,7 +37,7 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
       };
       window.postMessage('tinybot-web-port','*',[channel.port2]);
       const view={...spec.view,css:spec.view.css+'\nhtml{--tinybot-card-height:'+(options.autoHeight&&!options.fixedViewport?'auto':'100vh')+'}'};
-      channel.port1.postMessage(JSON.stringify({type:'init',spec:view,values:{},active:true,preflight:!!options.probe,autoHeight:!!options.autoHeight,panel:context,
+      channel.port1.postMessage(JSON.stringify({type:'init',spec:view,values:{},active:true,widgetProbe:options.widgetProbe,snapshotMode:!!options.widgetProbe,preflight:!!options.probe,autoHeight:!!options.autoHeight,panel:context,
         panelProbe:options.probe?{width:options.width,height:spec.view.height,checks:spec.checks}:undefined}));
     },{spec,context,options});
     try { await page.waitForFunction(()=>messages.some(message=>message.type==='ready'||message.type==='error')); }
@@ -57,6 +57,31 @@ async (page, host, definitions, outputDirectory, balanceMotion) => {
     check(tap==='rgba(0, 0, 0, 0)','Default browser tap highlight must be transparent: '+tap);
     return frame;
   }
+  async function captureChoice(spec, button) {
+    await mount(spec,{width:344,widgetProbe:button});
+    await page.evaluate(()=>nativePort.postMessage(JSON.stringify({type:'snapshot'})));
+    await page.waitForFunction(()=>messages.some(m=>m.type==='snapshotReady'||m.type==='error'));
+    return page.evaluate(()=>{
+      const result=messages.find(m=>m.type==='snapshotReady');
+      if(!result) throw Error(JSON.stringify(messages));
+      if(stored.revision!=='initial'||messages.some(m=>m.type==='storageSave')) throw Error('Rehearsal wrote live data');
+      return JSON.parse(result.message);
+    });
+  }
+  const tarotTargets=await captureChoice(definitions.tarot,'?');
+  check(tarotTargets.map(t=>t.id).join(',')==='left,middle,right','Discover all original tarot controls in display order');
+  for(const [position,target] of tarotTargets.entries()){
+    const edit=await captureChoice(definitions.tarot,target.id);
+    check(edit.scope==='shared'&&edit.revision==='initial'&&edit.value.position===position,'Use the actual selected HTML button');
+    const frame=await mount(definitions.tarot,{stored:{value:edit.value,revision:'desktop'}});
+    check(await frame.locator('#'+target.id).evaluate(el=>el.classList.contains('face')),'Original card restores the chosen face');
+  }
+  const anonymous = {...definitions.tarot,view:{...definitions.tarot.view,html:definitions.tarot.view.html.replace("initialize(render,value", "cards.forEach(el => el.removeAttribute('id')); initialize(render,value")}};
+  const anonymousTarget=(await captureChoice(anonymous,'?'))[1];
+  check(anonymousTarget.id==='@1' && (await captureChoice(anonymous,anonymousTarget.id)).value.position===1,'Adapt an old button without an ID');
+  const clock=await captureChoice(definitions.clock,'format');
+  check(clock.value.hour12===true,'Existing clock adapts through its original handler');
+  check(await captureChoice(definitions.ascii,'warp')===null,'A transient animation must open the original');
   for(const width of [174,344]){
     await page.setViewportSize({width,height:600});
     for(const [id,spec]of Object.entries(definitions))if(id!=='guide-welcome'||width===344)await mount(spec,{probe:true,width});

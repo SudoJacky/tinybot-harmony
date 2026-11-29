@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>/*BUILTIN_STYLE*/
+html,body{height:100%;background:#172230;color:#f2e8d1}article{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;align-items:center;gap:clamp(4px,2vh,14px);padding:clamp(10px,5vh,24px) 7%;background:radial-gradient(ellipse at 45% 30%,#334153,#182533 68%,#121d29)}
+header{font:500 clamp(16px,7vh,24px)/1.3 Georgia,serif;letter-spacing:.08em}.spread{display:flex;align-items:center;justify-content:center;gap:5%;height:100%;min-height:0}.card{position:relative;display:grid;place-content:center;gap:5px;width:28%;height:94%;max-height:165px;border:1px solid #beac83;border-radius:8px;background:repeating-linear-gradient(45deg,#263647 0 3px,#2a3a4b 3px 5px);color:#e8d3a5;padding:4px;text-align:center}.card:before{content:"";position:absolute;inset:5px;border:1px solid #887d68;border-radius:4px;pointer-events:none}.card:not(.face) .sigil{color:#e3c991;text-shadow:0 0 9px #a99a6b50}.sigil{font:clamp(23px,11vh,46px)/1 Georgia,serif}.name{font:clamp(10px,4vh,15px)/1.2 Georgia,serif;letter-spacing:.06em}.card.face{background:#eaddbf;color:#263a49;animation:turn 240ms ease-out}.card.dim{opacity:.48}.card:disabled{opacity:1}.card.dim:disabled{opacity:.48}
+footer{display:flex;align-items:center;justify-content:space-between;min-height:20px;color:#d5c7aa;font-size:clamp(10px,4.5vh,14px)}#again{min-height:22px;padding:1px 6px;color:#f7e7c5;border:1px solid #998b6e;font-size:12px}#status{color:#ffc0a8;position:absolute;bottom:2px} @keyframes turn{from{transform:perspective(380px) rotateY(-85deg)}to{transform:perspective(380px) rotateY(0)}}
+</style></head><body><article><header data-zh="一张塔罗" data-en="One Tarot Card"></header><div class="spread"><button class="card" id="left"></button><button class="card" id="middle"></button><button class="card" id="right"></button></div><footer><span id="prompt"></span><button id="again" hidden data-zh="重新抽牌" data-en="Draw again"></button></footer><p class="status" id="status" role="status"></p></article><script>/*BUILTIN_RUNTIME*/
+const deck = [['星星','The Star','✧'],['月亮','The Moon','☾'],['太阳','The Sun','☀'],['世界','The World','◎'],['力量','Strength','∞'],['命运之轮','Fortune','⊕']];
+const cards = ['left','middle','right'].map($), numerals = ['I','II','III'];
+function render() {
+  const draw = snapshot.value;
+  cards.forEach((button,i) => {
+    const face = draw && draw.position === i, entry = face && deck[draw.card];
+    button.setAttribute('aria-disabled', String(!!draw));
+    button.className = 'card' + (face ? ' face' : draw ? ' dim' : '');
+    button.setAttribute('aria-label',face ? tr(entry[0],entry[1]) : tr('选择第'+(i+1)+'张牌','Draw card '+(i+1)));
+    const symbol = document.createElement('span'), name = document.createElement('span');
+    symbol.className = 'sigil'; name.className = 'name'; symbol.textContent = face ? entry[2] + '\uFE0E' : '✧';
+    name.textContent = face ? tr(entry[0],entry[1]) : numerals[i]; button.replaceChildren(symbol,name);
+  });
+  $('prompt').textContent = draw ? tr('你抽到了','You drew ') + tr(deck[draw.card][0],deck[draw.card][1]) : tr('凭直觉，选一张牌','Choose the card that draws you.');
+  $('again').hidden = !draw;
+}
+cards.forEach((button,position) => { button.onclick = () => { if (!snapshot.value) commit({position,card:Math.floor(Math.random()*deck.length)}); }; });
+$('again').onclick = () => commit(null);
+initialize(render,value => { if(value !== null && (!value || !Number.isInteger(value.position) || !cards[value.position] || !Number.isInteger(value.card) || !deck[value.card])) invalidState(); });
+</script></body></html>

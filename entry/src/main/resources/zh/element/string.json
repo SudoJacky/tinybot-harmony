@@ -1,5 +1,7 @@
 {
   "string": [
+    {"name":"board_choice_name","value":"互动看板（实验）"},
+    {"name":"board_choice_desc","value":"在桌面直接点选看板卡片中的按钮"},
     {"name":"board_form_name","value":"看板卡片"},
     {"name":"board_form_desc","value":"在桌面查看并刷新自己创建的看板卡片"},
     {"name":"board_form_choose","value":"选择看板卡片"},

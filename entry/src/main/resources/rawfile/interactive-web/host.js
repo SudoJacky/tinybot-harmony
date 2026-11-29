@@ -64,7 +64,9 @@
         const request = mailPending; mailPending = undefined;
         if (data.error) request.reject(new Error(data.error)); else request.resolve(copy(data.mail));
       } else if (data.type === 'snapshot' && initial.snapshotMode) {
-        requestAnimationFrame(() => requestAnimationFrame(() => { if (!failed) send({ type: 'snapshotReady' }); }));
+        widgetFrame().then(message => requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (!failed) send({ type: 'snapshotReady', message });
+        }))).catch(failure);
       } else if (data.type === 'storageResult' && storagePending.has(data.id)) {
         const request = storagePending.get(data.id); storagePending.delete(data.id);
         if (data.error) request.reject(new Error(data.error));
@@ -75,7 +77,53 @@
         else { state = data.values; saved.resolve(copy(state)); }
       }
     });
+    // A detached rehearsal can only change its own in-memory copy. Normal snapshot and native write guards stay enabled.
+    let rehearsing = false, edit, unsupported = false;
+    const loaded = new Map();
+    async function widgetFrame() {
+      if (!initial.widgetProbe) return undefined;
+      const pause = ms => new Promise(done => setTimeout(done, ms));
+      // The native storage load can finish after the document reports ready.
+      for (let i = 0; i < 40 && storagePending.size; i++) await pause(50);
+      if (storagePending.size) throw new Error('Timed out loading desktop choice state');
+      const usable = new Map();
+      const buttons = [...document.querySelectorAll('button,[role="button"]')];
+      const targets = buttons.flatMap((el, index) => {
+        const rect = el.getBoundingClientRect(), label = (el.getAttribute('aria-label') || el.textContent || '').trim();
+        if (!label || el.disabled || el.matches('[aria-disabled="true"], [inert] *') || !rect.width || !rect.height ||
+            rect.left < 0 || rect.top < 0 || rect.right > innerWidth + .01 || rect.bottom > innerHeight + .01 ||
+            !el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return [];
+        const id = /^[a-zA-Z][\w-]{0,63}$/.test(el.id) && !usable.has(el.id) ? el.id : '@' + index;
+        usable.set(id, el);
+        return [{ id, label: label.slice(0,96), x: rect.left / innerWidth, y: rect.top / innerHeight,
+          w: rect.width / innerWidth, h: rect.height / innerHeight }];
+      });
+      if (initial.widgetProbe === '?') return JSON.stringify(targets.length <= 3 ? targets : []);
+      const target = targets.find(t => t.id === initial.widgetProbe);
+      if (!target) return 'null';
+      rehearsing = true;
+      try {
+        usable.get(target.id).click();
+        for (let i=0; i<12 && !edit && !unsupported; i++) await pause(50);
+        await pause(250);
+        return JSON.stringify(!unsupported && edit ? { ...edit, target } : null);
+      } finally { rehearsing = false; }
+    }
     function storageRequest(type, value, revision, scope) {
+      if (initial.widgetProbe && type === 'storageLoad') {
+        const result = loaded.get(scope || 'shared');
+        if (result) return Promise.resolve(copy(result));
+      }
+      if (initial.widgetProbe && type === 'storageSave') {
+        const owner = scope || 'shared', before = loaded.get(owner);
+        if (!rehearsing || edit || !before || before.revision !== revision || value === undefined ||
+            (value !== null && typeof value !== 'object') || JSON.stringify(value).length > 12000) {
+          unsupported = true; return Promise.reject(new Error('Unsupported widget edit'));
+        }
+        edit = { scope: owner, revision, value: copy(value) };
+        const next = { value, revision: 'detached-choice' };
+        loaded.set(owner, next); return Promise.resolve(copy(next));
+      }
       if (type === 'storageSave' && ((initial.preflight && !checking) || initial.snapshotMode || !active)) {
         return Promise.reject(new Error('Save persistent data only during an active user interaction.'));
       }
@@ -83,7 +131,10 @@
         return Promise.reject(new Error('Use the revision returned by tinybot.storage.load() or save().'));
       }
       const request = JSON.parse(JSON.stringify({ type, id: ++seq, value, revision, scope }));
-      return new Promise((resolve, reject) => { storagePending.set(request.id, { resolve, reject }); send(request); });
+      return new Promise((resolve, reject) => { storagePending.set(request.id, { resolve: result => {
+        if (initial.widgetProbe && type === 'storageLoad') loaded.set(scope || 'shared', copy(result));
+        resolve(result);
+      }, reject }); send(request); });
     }
     Object.defineProperty(window, 'tinybot', { value: Object.freeze({
       get state() { return copy(state); }, get active() { return active; },
@@ -102,6 +153,7 @@
         }),
         onUpdate(listener) { panelListeners.add(listener); return () => panelListeners.delete(listener); },
         readMail(request) {
+          if (rehearsing) unsupported = true;
           if (!active || initial.preflight || initial.snapshotMode || !panel?.canReadMail) return Promise.reject(new Error('Mail reading is unavailable in this view.'));
           if (!request || typeof request !== 'object' || Array.isArray(request) ||
             Object.keys(request).some(key => !['uidValidity', 'uid'].includes(key)) ||
@@ -115,12 +167,14 @@
           });
         },
         refresh(inputs) {
+          if (rehearsing) unsupported = true;
           if (!active || initial.preflight || initial.snapshotMode || !panel?.canRefresh) return Promise.reject(new Error('Card refresh is unavailable in this view.'));
           if (refreshPending) return Promise.reject(new Error('A refresh is already in progress.'));
           return new Promise((resolve, reject) => { refreshPending = { id: ++seq, resolve, reject }; send({ type: 'panelRefresh', id: seq, inputs }); });
         }
       }),
       save(values) {
+        if (initial.snapshotMode) { unsupported = true; return Promise.reject(new Error('Interactive web state is unavailable in a desktop preview.')); }
         if (initial.preflight) return Promise.reject(new Error('Save state only on user interaction, not during initialization/preflight.'));
         if (!active) return Promise.reject(new Error('This interface is currently read-only.'));
         if (pending) return Promise.reject(new Error('A save is already in progress.'));
@@ -208,9 +262,10 @@
     if (spec.library === 'charts' && (!chartScript || !/^[A-Za-z0-9+/=]+$/.test(data.chartFont))) throw new Error('Chart preview assets are missing');
     frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');
+    if (data.snapshotMode) frame.style.backgroundColor = data.panel?.tokens?.surface || '#ffffff';
     frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
     frame.title = 'Interactive content';
-    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
+    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, widgetProbe: data.widgetProbe, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
     const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" +
       (chartScript ? '; font-src data:' : '');
     frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -253,7 +308,7 @@
       else if (data.type === 'save') send({ type: 'save', id: data.id, values: data.values });
       else if (data.type === 'resize') send({ type: 'resize', height: data.height });
       else if (data.type === 'ready') send({ type: 'ready' });
-      else if (data.type === 'snapshotReady') send({ type: 'snapshotReady' });
+      else if (data.type === 'snapshotReady') send({ type: 'snapshotReady', message: typeof data.message === 'string' && data.message.length <= 16384 ? data.message : undefined });
       else if (data.type === 'error') send({ type: 'error', message: String(data.message) });
     }
   });

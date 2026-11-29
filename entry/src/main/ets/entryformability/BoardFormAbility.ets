@@ -15,15 +15,23 @@ export default class BoardFormAbility extends FormExtensionAbility {
     const dimension = params?.[formInfo.FormParam.DIMENSION_KEY];
     store.create(id, dimension === formInfo.FormDimension.Dimension_4_4 ? '4*4' :
       dimension === formInfo.FormDimension.Dimension_2_4 ? '2*4' : '2*2',
-      Number(params?.[formInfo.FormParam.WIDTH_KEY]), Number(params?.[formInfo.FormParam.HEIGHT_KEY]));
+      Number(params?.[formInfo.FormParam.WIDTH_KEY]), Number(params?.[formInfo.FormParam.HEIGHT_KEY]), params?.[formInfo.FormParam.NAME_KEY] === 'tiny_board_choices');
     const selection = store.get(id).selection;
     const result = store.bindingData(id, selection ? store.cached(id, selection.token) : undefined);
     // The native callback marshals the returned descriptor before yielding the JS event loop.
     if (result.file) { const file = result.file; setTimeout(() => fs.closeSync(file), 0); }
     return result.data;
   }
-  // The only message action on this form is Refresh. The framework supplies the originating instance ID.
-  onFormEvent(id: string, _message: string): void { this.refresh(id, true); }
+  onFormEvent(id: string, message: string): void {
+    try {
+      const action = JSON.parse(message) as Record<string, string>;
+      if (action.message === 'chooseButton') {
+        LanguagePreferences.initialize(this.context);
+        BoardWidgetSource.choose(this.context, id, action.frame, action.button)
+          .catch((error: Error) => console.error('Board choice failed: ' + error.message));
+      } else if (action.message === 'refresh') { this.refresh(id, true); }
+    } catch (error) { console.error('Invalid board widget action: ' + (error as Error).message); }
+  }
   onUpdateForm(id: string): void { this.refresh(id, false); }
   private refresh(id: string, manual: boolean): void {
     LanguagePreferences.initialize(this.context);

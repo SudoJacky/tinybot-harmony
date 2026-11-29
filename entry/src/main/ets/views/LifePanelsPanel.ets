@@ -1,5 +1,6 @@
 import { util } from '@kit.ArkTS';
 import { WidgetLaunch } from '../services/LaunchActions';
+import { PreparedChoice } from '../model/WidgetChoice';
 import { image } from '@kit.ImageKit';
 import { BoardWidgetPicker, WidgetBoardChoice, WidgetCardChoice } from './BoardWidgetPicker';
 import { widgetContent } from '../services/BoardWidgetSource';
@@ -157,7 +158,7 @@ export struct LifePanelsPanel {
       const widget = (JSON.parse(this.requestedTarget) as WidgetRequest).widget;
       if (widget) {
         this.lastTarget = this.requestedTarget;
-        this.openWidget(widget);
+        this.openWidget(widget).catch((error: Error) => this.report(error));
         return;
       }
       const target = parsePanelTarget(this.requestedTarget);
@@ -174,8 +175,11 @@ export struct LifePanelsPanel {
   private widgets(): BoardWidgetStore {
     return new BoardWidgetStore(this.getUIContext().getHostContext()!.getApplicationContext().filesDir);
   }
-  private openWidget(request: WidgetLaunch): void {
-    this.widgetInstance = this.widgets().get(request.id);
+  private async openWidget(request: WidgetLaunch): Promise<void> {
+    const target = this.requestedTarget;
+    const instance = await this.widgets().published(request.id);
+    if (!this.mounted || this.requestedTarget !== target) { return; }
+    this.widgetInstance = instance;
     const binding = this.widgetInstance.selection;
     if (request.action === 'choose' || !binding) { this.openSheet('widget'); return; }
     const board = this.boards.find((entry: BoardEntry) => entry.workspaceId === binding.boardWorkspace && entry.board.id === binding.boardId);
@@ -199,12 +203,13 @@ export struct LifePanelsPanel {
       binding.token = util.generateRandomUUID(); store.bind(id, binding); PanelChanges.emit();
     }
   }
-  private async bindWidget(id: string, board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap): Promise<void> {
+  private async bindWidget(id: string, board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: PreparedChoice[]): Promise<void> {
     const store = this.widgets(), item = card.item;
     const selection: WidgetSelection = { token: util.generateRandomUUID(), boardWorkspace: board.workspaceId,
       boardId: board.board.id, mountId: item.mountId!, workspaceId: item.workspaceId, panelId: item.panelId, preview: original };
     const content = widgetContent(card.entry.panel, item, original);
     if (pixel) { content.imageName = await store.writeImage(id, selection.token, pixel); }
+    if (choices?.length) { content.choices = store.writeChoices(id, selection.token, choices); }
     await store.bindAndShow(id, selection, content);
     if (!this.mounted || this.widgetInstance?.id !== id) { return; }
     this.sheetOpen = false; this.boardSelection = this.boardKey(board); this.selected = referenceKey(item); this.removed = false;
@@ -225,8 +230,8 @@ export struct LifePanelsPanel {
       ForEach([this.widgetInstance], (instance: WidgetInstance) => {
         BoardWidgetPicker({ instance: instance, boards: this.widgetBoards(), initialBoard: this.boardSelection,
           filesDir: this.getUIContext().getHostContext()!.getApplicationContext().filesDir,
-          onConfirm: (board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap) =>
-            this.bindWidget(instance.id, board, card, original, pixel) })
+          onConfirm: (board: BoardEntry, card: WidgetCardChoice, original: boolean, pixel?: image.PixelMap, choices?: PreparedChoice[]) =>
+            this.bindWidget(instance.id, board, card, original, pixel, choices) })
       }, (instance: WidgetInstance) => instance.id)
     }
   }
@@ -471,7 +476,16 @@ export struct LifePanelsPanel {
     const board = this.currentBoard(), item = board?.board.items.find((item: BoardItem) => referenceKey(item) === key);
     return board && item?.mountId ? this.boardStore().binding(board.workspaceId, board.board.id, item.mountId) : undefined;
   }
+  private desktopStateKey(key: string): string {
+    const shared = this.entryFor(key).panel.viewState?.revision || '';
+    const placed = this.currentBoard()?.board.items.find((item: BoardItem) => referenceKey(item) === key)?.viewState?.revision || '';
+    return key + ':' + (shared.endsWith('.jpg') ? shared : '') + ':' + (placed.endsWith('.jpg') ? placed : '');
+  }
   @Builder private card(key: string, detail: boolean = false) {
+    // A retained HTML document reads storage once at startup. Reload after another process commits a desktop choice.
+    ForEach([this.desktopStateKey(key)], (_: string) => { this.cardSurface(key, detail) }, (stamp: string) => stamp)
+  }
+  @Builder private cardSurface(key: string, detail: boolean) {
     LifePanelCard({ panel: this.entryFor(key).panel, cardSize: this.currentBoard() ? 'L' : 'M', onBoard: !!this.currentBoard(), busy: this.pending.includes(key) || this.entryFor(key).panel.runs?.[0]?.status === 'running' && this.panels().repository(this.entryFor(key).workspaceId).isRefreshing(this.entryFor(key).panel.id), detail: detail, timestamp: this.timestamp(this.entryFor(key)),
       editing: false, pageScroller: detail ? undefined : this.contentScroller,
       frameHeight: !detail ? this.heightOnBoard(this.entryFor(key)) : 0, viewHeight: detail ? this.detailHeight : this.heightOnBoard(this.entryFor(key)),

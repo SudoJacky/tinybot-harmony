@@ -29,6 +29,9 @@ export class ArkDataWorkspace {
   }
   async paths(): Promise<string[]> { return (await this.database()).ids(this.scope); }
   async read(path: string): Promise<string | undefined> { return (await this.database()).read(this.scope, path); }
+  async writeChecked(path: string, text: string, before?: string): Promise<void> {
+    await (await this.database()).commit([{ scope: this.scope, id: path, text: text }], [{ scope: this.scope, id: path, text: before }]);
+  }
   async write(path: string, text?: string): Promise<void> {
     await (await this.database()).commit([{ scope: this.scope, id: path, text: text }]);
   }

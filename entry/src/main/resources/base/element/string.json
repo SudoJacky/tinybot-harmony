@@ -1,5 +1,7 @@
 {
   "string": [
+    {"name":"board_choice_name","value":"Interactive board (experimental)"},
+    {"name":"board_choice_desc","value":"Use supported board card buttons on the home screen."},
     {"name":"board_form_name","value":"Board card"},
     {"name":"board_form_desc","value":"View and refresh your own board cards on the home screen."},
     {"name":"board_form_choose","value":"Choose a board card"},

@@ -81,9 +81,14 @@ export class ArkDataRecords {
     } finally { rows.close(); }
   }
 
-  commit(records: StoredRecord[]): Promise<void> {
+  commit(records: StoredRecord[], expected: StoredRecord[] = []): Promise<void> {
     if (!records.length) { return Promise.resolve(); }
     const operation = this.writes.then(() => this.transact(async (transaction) => {
+      for (const before of expected) {
+        const rows = await transaction.querySql('SELECT part, part_count, body FROM records WHERE scope = ? AND record_id = ? ORDER BY part',
+          [before.scope, before.id]);
+        if (this.readParts(rows) !== before.text) { throw new Error('Record changed before saving: ' + before.id); }
+      }
       for (const record of records) { await this.replace(transaction, record); }
     }));
     this.writes = operation.catch(() => {});

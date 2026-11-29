@@ -1,5 +1,6 @@
 import { image } from '@kit.ImageKit';
 import { BoardWidgetSize } from '../model/HomePanel';
+import { PreparedChoice } from '../model/WidgetChoice';
 import { BoardItem } from '../model/LifeBoard';
 import { PanelRecord } from '../model/LifePanel';
 import { t } from '../model/I18n';
@@ -10,11 +11,12 @@ import { LifeBoards } from '../services/LifeBoards';
 import { LifePanels } from '../services/LifePanels';
 import { BoardWidgetArtwork } from './BoardWidgetArtwork';
 
-interface WidgetRender { key: number; panel: PanelRecord; selection: WidgetSelection; size: BoardWidgetSize; frameHeight: number; }
+interface WidgetRender { key: number; panel: PanelRecord; selection: WidgetSelection; size: BoardWidgetSize; frameHeight: number; interactive: boolean; }
 @Component
 export struct BoardWidgetHost {
   @StorageProp('tinybot.foreground') @Watch('changed') private foreground: boolean = false;
   @State private renders: WidgetRender[] = [];
+  private branches: PreparedChoice[] = [];
   private sequence: number = 0;
   private mounted: boolean = false;
   private scanning: boolean = false;
@@ -62,10 +64,11 @@ export struct BoardWidgetHost {
     const content = widgetContent(panel, item, selection.preview), id = instance.id, cached = store.cached(id, selection.token);
     if (cached?.stamp === content.stamp) { return; }
     if (selection.preview || !panel.definition.desktop) {
-      const job: WidgetRender = { key: ++this.sequence, panel: panel, selection: selection, size: instance.size, frameHeight: instance.frameHeight };
+      const job: WidgetRender = { key: ++this.sequence, panel: panel, selection: selection, size: instance.size, frameHeight: instance.frameHeight, interactive: !!instance.interactive };
       const pixel = await this.render(job);
       try {
         if (!store.current(id, selection.token)) { return; }
+        content.choices = store.writeChoices(id, selection.token, this.branches);
         content.imageName = await store.writeImage(id, selection.token, pixel);
       } finally { await pixel.release(); }
     }
@@ -77,7 +80,7 @@ export struct BoardWidgetHost {
         this.settle = undefined; this.renders = [];
         if (pixel) { resolve(pixel); } else { reject(error || new Error('Empty home widget preview')); }
       };
-      this.renders = [job];
+      this.branches = []; this.renders = [job];
     });
   }
   private finish(key: number, pixel?: image.PixelMap, error?: Error): void {
@@ -86,10 +89,13 @@ export struct BoardWidgetHost {
   build() {
     Column() {
       ForEach(this.renders, (job: WidgetRender) => {
-        BoardWidgetArtwork({ panel: job.panel, formSize: job.size, frameHeight: job.frameHeight,
+        BoardWidgetArtwork({ enableChoices: job.interactive, panel: job.panel, formSize: job.size, frameHeight: job.frameHeight,
           storage: new LifePanels(this.filesDir()).repository(job.selection.workspaceId).binding(job.panel.id, job.panel.configRevision),
           viewStorage: new LifeBoards(this.filesDir()).binding(job.selection.boardWorkspace, job.selection.boardId, job.selection.mountId),
-          onReady: (pixel: image.PixelMap) => this.finish(job.key, pixel),
+          onReady: (pixel: image.PixelMap, choices: PreparedChoice[]) => {
+            if (this.renders[0]?.key === job.key) { this.branches = choices; }
+            this.finish(job.key, pixel);
+          },
           onError: (message: string) => this.finish(job.key, undefined, new Error(message)) })
       }, (job: WidgetRender) => String(job.key))
     }.hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
