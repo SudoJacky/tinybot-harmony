@@ -5,7 +5,7 @@ description: 查阅本版 Tinybot 的使用手册。用户问这个 App 能做�
 
 # Tinybot 使用手册
 
-把用户的日常说法对应到本技能的章节。用 `read_skill` 读取相关页面后再回答。例如「刚才做的表去哪了」读 `guide/files.md`，「另一个聊天能用同一份资料吗」读 `guide/projects.md`，「换手机怎么带走聊天记录」读 `guide/cloud-backup.md`。问「我能用它做什么」时读 `guide/index.md`，按用户的目标挑两三个能马上尝试的操作。
+把用户的日常说法对应到本技能的章节。先用 `search_user_guide` 查找相关操作。命中的小节带有 `links` 时，把与问题直接相关的入口写成 Markdown 链接，沿用工具返回的地址。需要更多上下文时，用 `read_skill` 读取对应页面。例如「刚才做的表去哪了」读 `guide/files.md`，「另一个聊天能用同一份资料吗」读 `guide/projects.md`，「换手机怎么带走聊天记录」读 `guide/cloud-backup.md`。问「我能用它做什么」时读 `guide/index.md`，按用户的目标挑两三个能马上尝试的操作。
 
 正文和章节都随当前应用提供。可读路径见工具返回的 `files`。文中的站内链接如 `/guide/chat#引用` 对应 `guide/chat.md` 的“引用”一节。只读取解决当前问题需要的页面；有 `nextOffset` 且所需段落还在后面时继续翻页。
 

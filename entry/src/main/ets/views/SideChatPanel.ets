@@ -8,6 +8,7 @@ import { MarkdownView } from './MarkdownView';
 
 @Component
 struct SideChatMessage {
+  onGuideLink?: (id: string) => void;
   @ObjectLink message: MessageViewModel;
 
   build() {
@@ -16,7 +17,7 @@ struct SideChatMessage {
         Text(this.message.content).fontSize(15).fontColor($r('app.color.text_primary'))
           .width('100%').padding(Space.md).borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
       } else if (this.message.content) {
-        MarkdownView({ content: this.message.content, streaming: this.message.status === 'generating', fontSize: 15 }).transition(Motion.contentEnter)
+        MarkdownView({ onGuideLink: this.onGuideLink, content: this.message.content, streaming: this.message.status === 'generating', fontSize: 15 }).transition(Motion.contentEnter)
       } else if (this.message.status === 'generating') {
         LoadingProgress().width(20).height(20).accessibilityText(t('正在执行')).transition(Motion.loadingExit)
       }
@@ -29,6 +30,7 @@ struct SideChatMessage {
 
 @Component
 export struct SideChatPanel {
+  onGuideLink?: (id: string) => void;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink app: ChatViewModel;
   @ObjectLink thread: ThreadViewModel;
@@ -57,7 +59,7 @@ export struct SideChatPanel {
       } else {
         List({ scroller: this.scroller }) {
           ForEach(this.thread.messages, (message: MessageViewModel) => {
-            ListItem() { SideChatMessage({ message: message }) }
+            ListItem() { SideChatMessage({ onGuideLink: this.onGuideLink, message: message }) }
           }, (message: MessageViewModel) => message.id)
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto)
       }
