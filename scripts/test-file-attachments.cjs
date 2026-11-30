@@ -11,6 +11,7 @@ fs.mkdirSync(fixture, { recursive: true });
 const disk = value => value.startsWith('file://') ? disk(value.slice(7)) : value.startsWith('/sandbox/') ? path.join(fixture, value.slice(9)) : value;
 const handles = new Map(), cache = new Map();
 let copyFailure = false, pdfReads = 0, pdfPages = [], jsReads = 0;
+let scanText = '', releasedBitmaps = 0, releasedConversions = 0;
 let selectedUris = [], sharedRecords = [], pickerMaximum;
 let cameraOutcome = 'photo', cameraPath, expectedCameraPosition = 1;
 let cameraDevices = [];
@@ -73,6 +74,10 @@ const kits = {
   } } },
   '@kit.ShareKit': { systemShare: { getSharedData: async () => ({ getRecords: () => sharedRecords }) } },
   '@kit.ImageKit': { image: {
+    PixelMapFormat: { RGBA_8888: 3 }, createPixelMap: async (pixels, options) => {
+      assert.equal(options.srcPixelFormat, 4); assert.equal(options.pixelFormat, 3);
+      return { rgba: true, release: async () => { releasedConversions++; } };
+    },
     createImageSource: () => ({ getImageInfo: async () => ({ size: { width: 16, height: 16 } }),
       createPixelMap: async () => ({ release: async () => {} }), release: async () => {} }),
     createImagePacker: () => ({ packing: async () => Uint8Array.from([255, 216, 255]).buffer, release: async () => {} })
@@ -90,9 +95,22 @@ const kits = {
     let size = 0; return { inflateInit2: async () => {}, inflateEnd: async () => {}, getZStream: async () => ({ totalOut: size }),
       inflate: async stream => { const bytes = zlib.inflateRawSync(Buffer.from(stream.nextIn), { maxOutputLength: stream.availableOut }); new Uint8Array(stream.nextOut).set(bytes); size = bytes.length; return 1; } };
   } } },
-  '@kit.PDFKit': { pdfService: { PdfDocument: class {
-    loadDocument(p) { assert.equal(fs.readFileSync(disk(p)).subarray(0, 4).toString(), '%PDF'); pdfReads++; }
-    getPageCount() { return pdfPages.length; } getPage(i) { return { getTextContent: () => pdfPages[i], release() {} }; }
+  '@kit.CoreVisionKit': { textRecognition: { recognizeText: async ({ pixelMap }) => {
+    assert.equal(pixelMap.rgba, true, 'OCR only accepts RGBA pixels');
+    if (scanText instanceof Error) throw scanText;
+    return { value: scanText };
+  } } },
+  '@kit.PDFKit': { pdfService: { ParseResult: { PARSE_SUCCESS: 0 }, PdfMatrix: class {}, PdfDocument: class {
+    loadDocument(p) { this.path = disk(p); assert.equal(fs.readFileSync(this.path).subarray(0, 4).toString(), '%PDF'); pdfReads++; return 0; }
+    getPageCount() { return pdfPages.length; }
+    getPage(i) { return { getTextContent: () => pdfPages[i], getWidth: () => 960, getHeight: () => 540,
+      getAreaPixelMap: (area, width, height) => {
+        assert.ok(fs.existsSync(this.path), 'Snapshot remains open across asynchronous page reads');
+        assert.deepEqual([area.width, area.height, width, height], [960, 540, 2560, 1440]);
+        return { getImageInfo: async () => ({ size: { width, height }, pixelFormat: 4 }),
+          getPixelBytesNumber: () => 4, readPixelsToBuffer: async () => {},
+          release: async () => { releasedBitmaps++; } };
+      }, release() {} }; }
     releaseDocument() {}
   } } }
 };
@@ -108,7 +126,8 @@ function load(name) {
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
   vm.runInNewContext(compile(fs.readFileSync(file, 'utf8')), { exports, ArrayBuffer, Uint8Array, DataView, Error, Map, Set, console,
-    setTimeout, clearTimeout, Observed: cls => cls, canIUse: capability => capability === 'SystemCapability.Multimedia.Camera.Core',
+    setTimeout, clearTimeout, Observed: cls => cls, canIUse: capability =>
+      ['SystemCapability.Multimedia.Camera.Core', 'SystemCapability.AI.OCR.TextRecognition'].includes(capability),
     require: id => id === './HuaweiAccount' ? { huaweiAccount: backupAccount } : id.startsWith('.') ? load(path.resolve(path.dirname(file), id)) : assert.ok(id in kits, id) || kits[id]
   }, { filename: file });
   return exports;
@@ -184,6 +203,14 @@ async function main() {
   assert.ok(pdfText.includes('page-105')); assert.ok(pdfText.length > 31000); assert.equal(pdfReads, 1);
   assert.ok(!fs.readdirSync(disk(workspace.pathFor('chat'))).some(name => name.startsWith('.tinybot-pdf-')));
   pdfPages = ['']; await assert.rejects(invoke(tools('chat'), 'read_file', { path: pdf.path }), /没有可提取的文字/);
+  pdfPages = ['native', ' ', '']; scanText = '扫描内容';
+  const mixed = JSON.parse(await invoke(tools('chat'), 'read_file', { path: pdf.path })).content;
+  assert.equal(mixed, '\n[第 1 页]\nnative\n[第 2 页]\n扫描内容\n[第 3 页]\n扫描内容');
+  assert.equal(releasedBitmaps, 3, 'Only image-only pages render a bitmap, including the blank test');
+  scanText = Error('OCR service unavailable');
+  await assert.rejects(invoke(tools('chat'), 'read_file', { path: pdf.path }), /第 2 页文字识别失败.*OCR service unavailable/);
+  assert.equal(releasedBitmaps, 4, 'An OCR failure also releases the bitmap');
+  assert.equal(releasedConversions, releasedBitmaps, 'Every converted OCR input was released');
   const emptyOffice = [
     ['empty.docx', { 'word/document.xml': '<w:document><w:body><w:p/></w:body></w:document>' }],
     ['empty.pptx', { 'ppt/slides/slide1.xml': '<a:p><a:t> </a:t></a:p>' }],

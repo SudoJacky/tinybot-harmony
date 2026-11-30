@@ -116,17 +116,44 @@ function pageText(page: pdfService.PdfPage): string {
   return lines.join('\n');
 }
 
-export function pdfText(path: string, cancellation: Cancellation = new Cancellation()): string {
+export async function pdfText(path: string, cancellation: Cancellation = new Cancellation()): Promise<string> {
   assertPdfTextAvailable();
   const document = new pdfService.PdfDocument();
   try {
-    document.loadDocument(path); const count = document.getPageCount(); let text = '';
+    const result = document.loadDocument(path);
+    if (result !== pdfService.ParseResult.PARSE_SUCCESS) {
+      throw new Error(t('PDF 打开失败（PDFKit 错误码 {0}）。', [result]));
+    }
+    const count = document.getPageCount();
+    const sections: string[] = [];
+    let hasText = false;
+    let unavailable = '';
     for (let i = 0; i < count; i++) {
       cancellation.check();
       const page = document.getPage(i);
-      try { text += '\n[第 ' + (i + 1) + ' 页]\n' + pageText(page); } finally { page.release(); }
+      try {
+        const header = '\n[第 ' + (i + 1) + ' 页]\n';
+        let content = pageText(page);
+        if (!content.trim()) {
+          if (!canIUse('SystemCapability.AI.OCR.TextRecognition')) {
+            const message = t('第 {0} 页没有文字层，此设备不支持文字识别。', [i + 1]);
+            if (!unavailable) { unavailable = message; }
+            sections.push(header + message);
+            continue;
+          }
+          try {
+            const ocr = await import('./PdfOcr');
+            content = await ocr.recognizePage(page);
+          } catch (error) {
+            throw new Error(t('第 {0} 页文字识别失败：{1}', [i + 1, (error as Error).message]));
+          }
+          cancellation.check();
+        }
+        if (content.trim()) { hasText = true; }
+        sections.push(header + content);
+      } finally { page.release(); }
     }
-    if (!text.replace(/\[第 \d+ 页\]/g, '').trim()) { throw new Error(t("PDF 没有可提取的文字，扫描件请使用图片输入。")); }
-    return text;
+    if (!hasText) { throw new Error(unavailable || t('PDF 没有可提取的文字，文字识别也未发现可读内容。')); }
+    return sections.join('');
   } finally { document.releaseDocument(); }
 }

@@ -20,6 +20,6 @@ export async function readDocumentFile(fd: number, path: string, temporaryDir: s
   }
   // PDFKit takes a path, so use a private snapshot even for a shared-folder URI.
   const temporary = temporaryDir + '/.tinybot-pdf-' + util.generateRandomUUID() + '.pdf';
-  try { await copyOpenFileBytes(fd, temporary); cancellation.check(); return documentText.pdfText(temporary, cancellation); }
+  try { await copyOpenFileBytes(fd, temporary); cancellation.check(); return await documentText.pdfText(temporary, cancellation); }
   finally { if (await fs.access(temporary)) { await fs.unlink(temporary); } }
 }
