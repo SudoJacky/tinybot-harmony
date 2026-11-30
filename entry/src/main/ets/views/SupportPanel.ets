@@ -220,7 +220,7 @@ export struct SupportPanel {
       NavRow({ title: t('首次使用指引'), subtitle: t('配置模型服务'), image: $r('app.media.tinybot'),
         compId: 'help-startup-guide', onTap: () => this.onOpen('guide') })
     }
-    this.article(t('开始对话'), t('先在“设置 → 添加模型服务”选择服务商，填写自己的 API Key 和模型。保存后，点击聊天顶部的模型名称选择模型，再输入问题并发送。'), 'chat')
+    this.article(t('开始对话'), t('在“设置 → 添加模型服务”选择服务商，填写自己的 API Key 和模型并保存。点聊天顶部选择模型，就可以直接问“你生成的文件去哪找？”等使用问题。'), 'chat')
     this.article(t('附件与语音'), t('点击输入框的“+”添加图片或文档；图片需要支持视觉的模型。点击麦克风切换到按住说话，按住录音、松开发送；滑到左侧取消后松手可取消，滑到右侧编辑后松手可修改文字。点击键盘按钮可返回文字输入。'), 'attachments')
     this.article(t('让助手记住偏好'), t('在“设置 → 助手偏好 → 称呼与回答偏好”填写个人偏好；在“记忆与上下文 → 管理长期记忆”中查看、编辑或删除记忆。'), 'preferences')
     this.article(t('文件与备份'), t('在“设置 → 备份与恢复”创建或恢复备份。华为云每个账号只保留一份配置，新备份验证后会删除旧备份。WebDAV 每台设备保留最近 3 个版本。连接凭据使用华为账号信息加密，换设备需登录同一账号。'), 'backup')

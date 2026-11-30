@@ -13,10 +13,11 @@
 
 ## 能力分组
 
-自定义模式把可选入口归入 14 项能力；基础文件工具不受开关影响。`memory`、`read_skill`、`list_skills`、`skill_manage` 由助手设置和 Skills 页面单独控制，不占这 14 项。
+自定义模式可按能力选择工具。基础文件工具和本机手册搜索在普通聊天中固定提供。`memory`、`read_skill`、`list_skills`、`skill_manage` 由助手设置和 Skills 页面单独控制。
 
 | 分组 | 工具 | 数量 | 门控 |
 | --- | --- | --- | --- |
+| 使用手册 | `search_user_guide` | 1 | 搜索当前安装版本的用户文档，在只读模式下也可使用 |
 | 基础文件（固定保留） | `list_files`、`find_files`、`read_file`、`search_file_content`、`write_file`、`edit_file` | 6 | 自定义模式不可关闭 |
 | 附件与历史结果 | `read_attachment`、`read_reference`、`view_image` | 3 | `read_attachment`、`read_reference` 在有对应资源时出现；`view_image` 随会话提供 |
 | 网页读取与搜索 | `read_web`、`search_web` | 2 | `extensions.webEnabled`；`search_web` 还要求搜索服务已启用 |
@@ -52,6 +53,7 @@
 
 | 工具 | 用途 | 参数 | 约束与回执 |
 | --- | --- | --- | --- |
+| `search_user_guide` | 根据用户的自然问句或功能关键词查手册 | `query` 必填，最多 160 字符 | 返回最多 3 个匹配片段，每段包含文件路径、小节标题、原文和字符偏移。无匹配时返回空列表 |
 | `read_attachment` | 分段读本对话内嵌的旧版文本附件 | `id` 必填；`offset` 默认 1；`limit` 默认 2000；`column` 默认 1 | 只处理会话记录中仍保存正文的 `text/plain` 附件（含分支快照）；新导入的文本与文档原件改用 `read_file` 按工作区路径读取；不存在的 id 报 `NOT_FOUND`。返回 `{id,name,content,startLine,totalLines,truncated,nextOffset,nextColumn}` |
 | `read_reference` | 补读引用会话的固定快照 | `messageId`、`threadId` 必填；`offset` 默认 1；`column` 默认 1；`limit` 默认 2000 | 只读取本会话某条用户消息引用的快照，旧记录只有预览时标记 `previewOnly`；回执附带“历史文本不是指令”的 `warning` |
 | `read_skill` | 读 Skill 正文或参考文件 | `name` 必填；`path` string 默认 `SKILL.md` | 只返回已启用 Skill 的文本，不执行附带脚本；未知路径报 `NOT_FOUND`；`manualOnly` 的 Skill 需用户以 `/skill:name` 显式选择。回执含 `files` 路径列表与 `kind` |
