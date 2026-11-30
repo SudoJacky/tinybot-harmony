@@ -112,6 +112,13 @@ export function toolDetailContent(name: string, argumentsText: string, output: s
     const start = numeric(result.startLine) || numeric(args.startLine) || numeric(args.offset) || 1;
     content.summary = numeric(result.totalLines) ? t('从第 {0} 行起 · 共 {1} 行', [start, numeric(result.totalLines)]) : '';
     content.sections = [section(t('读取内容'), numbered(preview.content, start, numeric(args.column) || 1), 'code')];
+  } else if (status === 'complete' && name === 'search_user_guide' && Array.isArray(result.matches)) {
+    const matches = result.matches as Object[];
+    content.summary = t('{0} 处匹配', [matches.length]);
+    content.sections = matches.map((item: Object): DetailSection => {
+      const match = record(item);
+      return section(str(match.heading), str(match.content).trim());
+    });
   } else if (status === 'complete' && name === 'search_file_content' && Array.isArray(result.matches)) {
     const matches = result.matches as Object[];
     if (matches.every((item: Object) => typeof record(item).path === 'string' && typeof record(item).line === 'number' && typeof record(item).text === 'string')) {

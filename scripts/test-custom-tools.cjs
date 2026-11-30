@@ -53,7 +53,7 @@ function fixture(data = seed()) {
   f.calls = calls; return f;
 }
 async function main() {
-  assert.equal(all.length, 65); assert.equal(new Set(all).size, 65); assert.equal(BASIC_FILE_TOOLS.length, 6);
+  assert.equal(all.length, 66); assert.equal(new Set(all).size, 66); assert.equal(BASIC_FILE_TOOLS.length, 6);
   assert.equal(optional.length, 55);
   for (const name of ['list_mail_accounts', 'search_mail', 'read_mail']) assert.ok(all.includes(name));
   assert.ok(!all.includes('list_mini_apps')); assert.ok(!all.includes('publish_mini_app'));
@@ -209,7 +209,7 @@ async function main() {
   await sdk.session.setDisabledTools(optional); sdk.session.setDraft('basic files only'); await sdk.session.send();
   const basic = sdk.provider.requests.at(-1).tools;
   assert.deepEqual(Array.from(basic, item => item.function.name).sort(),
-    ['list_files','find_files','read_file','search_file_content','write_file','edit_file','list_skills','read_skill','skill_manage'].sort());
+    ['list_files','find_files','read_file','search_file_content','write_file','edit_file','search_user_guide','list_skills','read_skill','skill_manage'].sort());
   for (const name of ['list_files', 'find_files', 'search_file_content']) assert.ok(basic.some(tool => tool.function.name === name));
   console.log('PASS SDK children respect custom selection and disabling orchestration retains direct file tools');
 

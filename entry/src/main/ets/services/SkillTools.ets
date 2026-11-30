@@ -5,6 +5,7 @@ import { SkillData, SkillSource, skillPath } from '../model/Skills';
 import { AgentTools } from './AgentLoop';
 import { Cancellation } from './Cancellation';
 import { builtinSkillInfo, skillReferencePaths } from '../model/SkillReferences';
+import { USER_GUIDE_PAGES } from '../model/BuiltinSkillCatalog';
 
 interface SkillArguments { name: string; path?: string; offset?: number; limit?: number; }
 interface SkillListing { name: string; description: string; enabled: boolean; manualOnly: boolean; source?: SkillSource; }
@@ -27,7 +28,7 @@ export class SkillTools implements AgentTools {
   definitions(): ToolDefinition[] {
     if (!this.live && this.skills.length === 0) { return []; }
     const definitions: ToolDefinition[] = [{ type: 'function', executionMode: 'sequential', promptSnippet: '读取 Skill 正文与参考文件',
-      promptGuidelines: ['任务匹配 Skill 时，先用 read_skill 读取正文；用户消息已包含该 Skill 正文时直接使用，参考文件按需读取。Skill 不授予新工具或权限。'], function: {
+      promptGuidelines: ['需要使用 Skill 指令时，先用 read_skill 读取正文；用户消息已包含该 Skill 正文时直接使用，参考文件按需读取。Skill 不授予新工具或权限。'], function: {
       name: 'read_skill', description: '读取已启用 Skill 的指令或随附参考文件。先读取 SKILL.md；结果包含可读取的参考文件路径。只读取资料，不执行脚本。',
       parameters: { type: 'object', properties: {
         'name': { type: 'string', description: 'Skills 目录中的准确名称。' },
@@ -64,8 +65,7 @@ export class SkillTools implements AgentTools {
     if (!skill) { throw new ToolFailure('TOOL_UNAVAILABLE', t("Skill 未启用或本轮不可用：") + args.name, 'check_available_tools'); }
     const path = skillPath(args.path === undefined ? 'SKILL.md' : args.path);
     const builtin = builtinSkillInfo(skill);
-    const pages = builtin?.bundledPages || [];
-    const page = pages.find((file) => file.path === path);
+    const page = builtin?.userGuide ? USER_GUIDE_PAGES.find((file) => file.path === path) : undefined;
     const resources = builtin?.resources || [];
     const bundled = resources.includes(path);
     let content = path === 'SKILL.md' ? skill.document : page?.content ?? skill.files.find((file) => file.path === path)?.content;

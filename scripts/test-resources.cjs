@@ -44,6 +44,7 @@ const { ToolApproval } = from('services/ToolApproval');
 const { prepareNativeMcp } = from('services/NativeResourceSetup');
 const { SkillInstaller } = from('services/SkillInstaller');
 const { SkillTools } = from('services/SkillTools');
+const { UserGuideTools } = from('services/UserGuideTools');
 const { McpTools } = from('services/McpTools');
 const { ToolSet } = from('services/ToolSet');
 const { ProviderRegistry } = from('services/providers/ProviderRegistry');
@@ -72,7 +73,7 @@ async function fixture(data = seed(), beforeSave = async () => {}) {
   const approval = { request: async (_title, _detail, cancel) => cancel.check() };
   const resources = { createId: () => 'id-' + ++ids, ensureWorkspace: async () => {}, configureProviders: () => {},
     tools: (_id, extensions, selected, extras, _attachments, live) => {
-      liveTools = new ToolSet([new SkillTools(extensions.skills, selected, () => live.skills()), new McpTools(extras.servers, approval, server => new FakeMcp(server), () => live.servers())]); return liveTools;
+      liveTools = new ToolSet([new UserGuideTools(), new SkillTools(extensions.skills, selected, () => live.skills()), new McpTools(extras.servers, approval, server => new FakeMcp(server), () => live.servers())]); return liveTools;
     }, reportError: (_event, error) => errors.push(typeof error === 'string' ? error : error.message), reportResources: s => logs.push(s),
     installSkill: async source => ({ ...parseSkill(document('downloaded')), source: { url: source, installedAt: 1, modified: false } }),
     prepareMcp: async (server, request, cancel) => { cancel.check(); if (request.auth === 'bearer') { server.credentialAlias = 'secret-' + ++ids; await keys.write(server.credentialAlias, 'PRIVATE-TOKEN'); } return server; },
@@ -136,6 +137,36 @@ async function main() {
   const expandedHelp = from('model/Skills').expandSkillCommand('/skill:tinybot-help 怎么做一张卡片？', [installedHelp]);
   assert.ok(expandedHelp.includes('guide/life-boards.md') && !expandedHelp.includes('## 做第一张卡片'));
   console.log('PASS normal chat and explicit help discover version-matched, paged user docs without web access or persisted chapter bodies');
+  const manualData = seed();
+  manualData.extensions = { webEnabled: false, skills: [], seededBuiltinSkills: bundledNames };
+  const guideChat = await fixture(manualData);
+  assert.equal(guideChat.session.snapshot().extensions.skills.length, 0);
+  const guideQuestion = '请问怎么导入 deepseek 会话？';
+  guideChat.provider.respond = async request => {
+    if (request.messages.some(message => message.role === 'tool')) return reply('完成');
+    assert.ok(request.tools.some(tool => tool.function.name === 'search_user_guide'));
+    assert.ok(request.messages.every(message => !message.content.includes('选择本地 ZIP 文件')));
+    return reply('', [call('search_user_guide', { query: guideQuestion })]);
+  };
+  guideChat.session.setDraft(guideQuestion); await guideChat.session.send();
+  const found = JSON.parse(receipts(guideChat).at(-1)).matches;
+  assert.equal(found[0].heading, '导入 DeepSeek 会话'); assert.equal(found[0].path, 'guide/chat.md');
+  assert.match(found[0].content, /选择本地 ZIP 文件/);
+  assert.ok(found.length <= 3);
+  for (const hit of found) {
+    const source = fs.readFileSync(path.join(__dirname, '../docs', hit.path), 'utf8').replace(/\r\n/g, '\n');
+    assert.ok(hit.content.length <= 1200 && source.startsWith(hit.content, hit.offset));
+  }
+  const guideTools = new UserGuideTools();
+  const search = async query => JSON.parse(await invoke(guideTools, 'search_user_guide', { query })).matches;
+  assert.match((await search('WEBdav 文件夹'))[0].heading, /WebDAV.*文件夹/);
+  assert.equal((await search('怎么让它记住我的偏好'))[0].heading, '记忆');
+  assert.equal((await search('换手机怎么带走聊天记录？'))[0].path, 'guide/cloud-backup.md');
+  assert.equal((await search('qzxvbnmjkl')).length, 0);
+  for (const query of ['', '   ', 1, 'a'.repeat(161)]) {
+    await assert.rejects(search(query), error => error.code === 'INVALID_ARGUMENTS');
+  }
+  console.log('PASS local guide search returns ranked, bounded source passages in ordinary chat without Skills or web access');
   const guideIndex = JSON.parse(await invoke(builtinTools, 'read_skill', { name: 'modern-web-guidance', path: 'references/index.md' }));
   assert.match(guideIndex.content, /ui-behaviors\/animate-to-from-top-layer/);
   builtins.session.setDraft('/skill:modern-web-guidance 改进对话框动画'); await builtins.session.send();
