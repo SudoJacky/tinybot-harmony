@@ -1,3 +1,5 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
+import { Motion } from '../common/Theme';
 import { webview } from '@kit.ArkWeb';
 import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
@@ -164,7 +166,11 @@ export struct OfficePreview {
               if (event.request.isMainFrame()) { this.fail('page_failed', new Error(event.error.getErrorInfo())); }
             })
             .onRenderExited(() => this.fail('process_exited', new Error(t('无法渲染 Office 文件。'))))
-          if (!this.ready) { LoadingProgress().width(28).height(28).hitTestBehavior(HitTestMode.None) }
+          if (!this.ready && !this.onReview) {
+            Stack() { ShuffleLoader({ diameter: 28, label: t('等待中') }) }
+              .width('100%').height('100%').backgroundColor($r('app.color.surface'))
+              .hitTestBehavior(HitTestMode.Block).transition(Motion.loadingExit)
+          }
         }.width('100%').layoutWeight(1)
       }
     }.width('100%').height('100%')

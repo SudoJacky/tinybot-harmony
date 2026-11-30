@@ -4,14 +4,14 @@ layout: home
 hero:
   name: Tinybot
   text: 运行在 HarmonyOS 上的 AI Agent
-  tagline: 把模型、工具、项目工作区、团队与预览收进手机、平板与 2in1；这份文档讲清它怎么用，也讲清它怎么实现。
+  tagline: 在手机、平板或 2in1 上用自己的模型聊天、整理文件、做卡片。配置好模型后，遇到不会用的地方，也可以直接问 Tinybot。
   actions:
     - theme: brand
       text: 快速开始
       link: /getting-started/install
     - theme: alt
-      text: 架构总览
-      link: /internals/overview
+      text: 按任务查手册
+      link: /guide/
     - theme: alt
       text: 工具参考
       link: /reference/tools

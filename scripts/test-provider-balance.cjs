@@ -327,6 +327,11 @@ async function checkLifePanelSource() {
   ProviderBalanceSource.configure([]);
   assert.equal(JSON.parse(providerBalanceCatalog()).definition,undefined);
   await assert.rejects(ProviderBalanceSource.read([profile.id],{providerId:profile.id},new Cancellation()),/已移除/);
+  const stored = await ProviderBalanceSource.read([profile.id],{providerId:profile.id},new Cancellation(),async () => [profile]);
+  assert.equal(stored.providerId,profile.id,'A launcher process can refresh through persisted settings with no foreground session');
+  let profileReads = 0;
+  await assert.rejects(ProviderBalanceSource.read([profile.id],{providerId:profile.id},new Cancellation(),
+    async () => ++profileReads === 1 ? [profile] : []), /配置已改变/);
   console.log('PASS Life Panel native balance source, HTML catalog/schema, credential redaction, allowlist, failure, cancellation and configuration race');
 }
 (async () => {

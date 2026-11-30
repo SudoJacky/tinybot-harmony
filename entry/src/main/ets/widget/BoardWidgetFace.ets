@@ -1,3 +1,5 @@
+import { loadingTransition } from '../common/LoadingTransition';
+
 @Component
 export struct BoardWidgetFields {
   @Prop title: string = '';
@@ -32,13 +34,15 @@ export struct BoardWidgetRefreshIcon {
   @Prop artwork: boolean = false;
   @Prop busy: boolean = false;
   build() {
-    Row() {
+    Stack() {
       if (this.busy) {
         LoadingProgress().width(14).height(14).color(this.artwork ? Color.White : $r('app.color.text_primary'))
+          .transition(loadingTransition(false))
       } else {
         SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(14).fontColor([this.artwork ? Color.White : $r('app.color.text_primary')])
+          .transition(loadingTransition(true))
       }
-    }.width(24).height(24).justifyContent(FlexAlign.Center).borderRadius(12)
+    }.width(24).height(24).borderRadius(12)
       .backgroundColor(this.artwork ? '#A61B2525' : $r('app.color.surface'))
       .border({ width: 0.75, color: this.artwork ? '#66FFFFFF' : $r('app.color.divider') })
   }

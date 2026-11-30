@@ -3,6 +3,7 @@ import { FileDiff } from './FileDiff';
 
 export function toolTitle(name: string): string {
   const titles: Record<string, string> = {
+    'search_user_guide': t('搜索使用手册'),
     'list_mail_accounts': t('查看邮箱连接'), 'search_mail': t('查询邮件'), 'read_mail': t('读取邮件'),
     'list_ima_knowledge_bases': t('列出腾讯 ima 知识库'), 'browse_ima_knowledge': t('浏览腾讯 ima 知识库'),
     'search_ima_knowledge': t('搜索腾讯 ima 知识库'),
@@ -40,6 +41,7 @@ export function toolTitle(name: string): string {
 
 export function toolGroupTitle(id: string): string {
   const titles: Record<string, string> = {
+    'user-guide': t('Tinybot 使用手册'),
     'mail': t('邮件读取'),
     'ima': t('腾讯 ima 知识库'),
     'workspace-read': t('文件读取与检索'), 'workspace-write': t('文件编辑'), 'context-read': t('附件与历史结果'),
@@ -137,7 +139,7 @@ export function toolStat(name: string, argumentsText: string, output: string, st
   if (['read_file', 'read_file_lines', 'read_attachment'].includes(name) && typeof result.content === 'string') {
     return t('{0} 行', [lineCount(result.content)]);
   }
-  if (name === 'search_file_content' && Array.isArray(result.matches)) { return t('{0} 处匹配', [result.matches.length]); }
+  if (['search_file_content', 'search_user_guide'].includes(name) && Array.isArray(result.matches)) { return t('{0} 处匹配', [result.matches.length]); }
   if (name === 'list_files' && Array.isArray(result.entries)) { return t('{0} 项', [result.entries.length]); }
   return '';
 }

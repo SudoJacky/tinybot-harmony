@@ -20,8 +20,7 @@ assert.throws(()=>parseWebUiMessage('{"type":"resize","height":-1}'));
 assert.throws(()=>parseWebUiMessage('{"type":"resize","height":"200"}'));
 
 async function checkHtmlAnnotation(page) {
-  await page.goto('about:blank');
-  await page.setContent(html);
+  await page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   await page.evaluate(() => {
     const channel = new MessageChannel();
     window.annotationMessages = [];
@@ -30,7 +29,10 @@ async function checkHtmlAnnotation(page) {
     }));
     channel.port1.onmessage = (event) => {
       const message = JSON.parse(event.data);
-      if (message.type === 'ready') { window.annotationReady = true; window.annotationState(''); }
+      if (message.type === 'ready') {
+        channel.port1.postMessage(JSON.stringify({type:'contentPresentation',painted:true}));
+        window.annotationReady = true; window.annotationState('');
+      }
       if (message.type === 'annotationTarget') window.annotationMessages.push(message.target);
     };
     window.postMessage('tinybot-web-port', '*', [channel.port2]);
@@ -74,13 +76,13 @@ async function checkHtmlAnnotation(page) {
   const consoleErrors=[];page.on('console',message=>{if(message.type()==='error')consoleErrors.push(message.text());});
   const requests=[];await page.route('**/*',route=>{requests.push(route.request().url());route.abort();});
   async function mount(values,specOverride=spec,expectedError='',preflight=false,snapshotMode=false,automation=false,panelProbe,panel,placement=!!panel){
-   // setContent retains the previous window and message listeners; a remount needs a fresh host.
-   await page.goto('about:blank');
-   await page.setContent(html);
+   // ArkWeb loadData navigates to a new document for each mounted host.
+   await page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(html));
    await page.evaluate(({spec,values,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement})=>{
     window.messages=[];window.saved=values;window.failSave=false;window.probeState={value:{count:9},revision:'initial'};window.placementState={value:null,revision:'initial'};
     const channel=new MessageChannel();window.nativePort=channel.port1;
     channel.port1.onmessage=event=>{const data=JSON.parse(event.data);window.messages.push(data);
+    if(data.type==='ready'&&!preflight&&!snapshotMode)channel.port1.postMessage(JSON.stringify({type:'contentPresentation',painted:true}));
     if(data.type==='storageLoad'||data.type==='storageSave'){
       const key=data.scope==='placement'?'placementState':'probeState';
       if(data.type==='storageSave')window[key]={value:data.value,revision:String(Number(window[key].revision)||0)+':next'};

@@ -20,7 +20,7 @@ function checkCompiledPanel(f) {
   }).outputText, { PageStyles: {form:{}}, exports, t: (s, args = []) => s.replace(/\{(\d+)\}/g, (_, i) => args[i]), getLocale: () => 'en-US',
     Scroll: widget, Column: widget, Text: widget, Row: widget, If: widget, ForEach: widget, SymbolGlyph: widget, LoadingProgress: widget, __Common__: widget,
     SectionHeader: Child, GroupCard: Child, SwitchRow: Child, NavRow: Child, RowDivider: Child, Banner: Child, IconButton: Child,
-    ViewPU: { create() {} }, Space: {}, Radius: {}, BarState: { Off: 0 }, Alignment: { Top: 0 }, VerticalAlign: { Top: 0 } });
+    ViewPU: { create() {} }, Motion: { loadingExit: {}, contentEnter: {} }, Space: {}, Radius: {}, BarState: { Off: 0 }, Alignment: { Top: 0 }, VerticalAlign: { Top: 0 } });
   const actions = [];
   const panel = Object.assign(new exports.Probe(), { devices: [], automatic: f.service, app: { sharedBusy: false }, busy: false, status: '', error: '', backupDate: '', cloud: value => actions.push(value), chooseRestore:()=>actions.push('versions'),
     localBackup: restore => actions.push(restore ? 'import-file' : 'export-file'), appearance: {},

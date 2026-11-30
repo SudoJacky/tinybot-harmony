@@ -1,6 +1,7 @@
 import { webview } from '@kit.ArkWeb';
 import { image } from '@kit.ImageKit';
-import { Space } from '../common/Theme';
+import { Motion, Space } from '../common/Theme';
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { MAX_MERMAID_SNAPSHOT_PIXELS, MermaidPreview, mermaidPreviewHasContent, mermaidPreviews, mermaidStartup } from '../services/MermaidResources';
@@ -236,9 +237,12 @@ export struct MermaidView {
         if (this.preview && !this.rendered) {
           Image(this.preview.pixel).width('100%').height(this.preview.height).objectFit(ImageFit.Fill)
             .accessibilityText('Mermaid')
+            .transition(Motion.loadingExit)
             .onClick(() => { if (this.selectable) { this.useLive = true; this.activate(); } })
-        } else if (!this.showHost) {
-          Blank().width('100%').height(this.diagramHeight)
+        } else if (!this.rendered) {
+          Stack() { ShuffleLoader({ diameter: 20, label: t('等待中') }) }
+            .width('100%').height(this.diagramHeight).backgroundColor($r('app.color.surface'))
+            .hitTestBehavior(HitTestMode.None).transition(Motion.loadingExit)
         }
       }
     }.width('100%')

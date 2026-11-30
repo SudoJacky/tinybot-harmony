@@ -156,8 +156,17 @@ function card(wide) {
         formInfo: { FormParam: { DIMENSION_KEY: 'ohos.extra.param.key.form_dimension' }, FormDimension: { Dimension_2_4: 3 }, FormState: { READY: 0 } } };
     }
   });
-  vm.runInNewContext(compile(fs.readFileSync(path.join(root, 'entry/src/main/ets/services/LaunchActions.ets'), 'utf8')), { exports: launchExports });
+  const routeLogs = [];
+  vm.runInNewContext(compile(fs.readFileSync(path.join(root, 'entry/src/main/ets/services/LaunchActions.ets'), 'utf8')), {
+    exports: launchExports, require: id => {
+      assert.equal(id, '../model/Diagnostics');
+      return { Diagnostics: { log: (level, module, event) => routeLogs.push([level, module, event]) } };
+    }
+  });
   const actualLaunch = launchExports.LaunchActions, provider = new providerExports.default();
+  actualLaunch.receive({ parameters: { 'ohos.extra.param.key.form_identity': '42', params: '{' } });
+  assert.equal(actualLaunch.peek(), undefined);
+  assert.deepEqual(routeLogs, [['warn', 'widget', 'invalid_route']]);
   for (const dimension of [2, 3]) {
     const data = provider.onAddForm({ parameters: { 'ohos.extra.param.key.form_dimension': dimension } });
     assert.equal(data.wide, dimension === 3);

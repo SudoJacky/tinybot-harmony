@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -187,7 +188,7 @@ struct ThreadRow {
           Row({ space: 4 }) {
             if (this.running || this.opening) {
               LoadingProgress().width(14).height(14).color(this.appearance.accent)
-                .accessibilityText(t(this.opening ? '正在打开本地会话…' : '正在执行'))
+                .accessibilityText(t(this.opening ? '正在打开本地会话…' : '正在执行')).transition(Motion.loadingExit)
             }
             if (this.thread.pinned) {
               SymbolGlyph($r('sys.symbol.pin_fill')).fontSize(13).fontColor([this.appearance.accent])
@@ -763,15 +764,15 @@ export struct ThreadList {
         Column({ space: Space.md }) {
           if (this.cloudLoading) {
             Row({ space: Space.sm }) {
-              LoadingProgress().width(20).height(20).color(this.appearance.accent)
+              ShuffleLoader({ diameter: 20, label: t('正在读取云端目录…') })
               Text(t('正在读取云端目录…')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
                 .fontColor($r('app.color.text_secondary'))
-            }.width('100%').justifyContent(FlexAlign.Center).padding(Space.xl)
+            }.width('100%').justifyContent(FlexAlign.Center).padding(Space.xl).transition(Motion.loadingExit)
           } else if (this.projectFolderError) {
             Banner({ text: this.projectFolderError, actionLabel: t('重试'), actionId: 'project-cloud-retry',
               onAction: () => this.browseCloud(this.cloudPath.slice()) })
           } else if (this.cloudEntries.length === 0) {
-            EmptyState({ icon: $r('sys.symbol.folder'), title: t('没有子文件夹'), caption: t('可以将当前文件夹添加到项目。') })
+            EmptyState({ icon: $r('sys.symbol.folder'), title: t('没有子文件夹'), caption: t('可以将当前文件夹添加到项目。') }).transition(Motion.contentEnter)
           } else {
             GroupCard() {
               Column() {
@@ -780,7 +781,7 @@ export struct ThreadList {
                   NavRow({ title: entry.name, icon: $r('sys.symbol.folder'), compId: 'project-cloud-folder-' + index,
                     onTap: () => this.browseCloud(this.cloudPath.concat(entry)) })
                 }, (entry: WebDavDirectoryEntry) => entry.uri)
-              }
+              }.transition(Motion.contentEnter)
             }
           }
         }.width('100%').padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.lg })

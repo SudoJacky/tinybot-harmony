@@ -73,6 +73,7 @@ import { nativeWorkspaceDiffs } from './NativeWorkspaceDiff';
 import { NativeWebTransport } from './NativeWebTransport';
 import { WebTools } from './WebTools';
 import { SkillTools } from './SkillTools';
+import { UserGuideTools } from './UserGuideTools';
 import { ToolSet } from './ToolSet';
 import { profileProvider } from './providers/DefaultProviders';
 import { ProviderRegistry } from './providers/ProviderRegistry';
@@ -148,7 +149,7 @@ export class NativeSessionResources implements SessionResources {
         (path, cancellation) => this.approval.request(t('允许写入云端共享文件夹？'), path, cancellation));
     const workspaceTools = new WorkspaceTools(files, nativeWorkspaceDiffs);
     const context = this.context;
-    const groups: AgentTools[] = [workspaceTools, new AttachmentTools(attachments),
+    const groups: AgentTools[] = [workspaceTools, new AttachmentTools(attachments), new UserGuideTools(),
       new SkillTools(extensions.skills, selected, live ? () => live.skills() : undefined, context ? async (name: string, path: string) => {
         const bytes = await context.resourceManager.getRawFileContent('skills/' + name + '/' + path);
         return new util.TextDecoder('utf-8', { fatal: true }).decodeToString(bytes);

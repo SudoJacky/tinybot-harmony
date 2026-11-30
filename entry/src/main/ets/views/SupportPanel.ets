@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
@@ -6,7 +7,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { ThirdPartyLicensesPanel } from './ThirdPartyLicensesPanel';
 import { LegalDocumentPanel } from './LegalDocumentPanel';
 import { readAppInformation } from '../services/AppInformation';
-import { Font, Radius, Space } from '../common/Theme';
+import { Motion, Font, Radius, Space } from '../common/Theme';
 import { Banner, GroupCard, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
 import { HelpDemo } from './HelpDemo';
 import { HelpDemoKind } from '../model/HelpTutorial';
@@ -219,7 +220,7 @@ export struct SupportPanel {
       NavRow({ title: t('首次使用指引'), subtitle: t('配置模型服务'), image: $r('app.media.tinybot'),
         compId: 'help-startup-guide', onTap: () => this.onOpen('guide') })
     }
-    this.article(t('开始对话'), t('先在“设置 → 添加模型服务”选择服务商，填写自己的 API Key 和模型。保存后，点击聊天顶部的模型名称选择模型，再输入问题并发送。'), 'chat')
+    this.article(t('开始对话'), t('在“设置 → 添加模型服务”选择服务商，填写自己的 API Key 和模型并保存。点聊天顶部选择模型，就可以直接问“你生成的文件去哪找？”等使用问题。'), 'chat')
     this.article(t('附件与语音'), t('点击输入框的“+”添加图片或文档；图片需要支持视觉的模型。点击麦克风切换到按住说话，按住录音、松开发送；滑到左侧取消后松手可取消，滑到右侧编辑后松手可修改文字。点击键盘按钮可返回文字输入。'), 'attachments')
     this.article(t('让助手记住偏好'), t('在“设置 → 助手偏好 → 称呼与回答偏好”填写个人偏好；在“记忆与上下文 → 管理长期记忆”中查看、编辑或删除记忆。'), 'preferences')
     this.article(t('文件与备份'), t('在“设置 → 备份与恢复”创建或恢复备份。华为云每个账号只保留一份配置，新备份验证后会删除旧备份。WebDAV 每台设备保留最近 3 个版本。连接凭据使用华为账号信息加密，换设备需登录同一账号。'), 'backup')
@@ -228,6 +229,7 @@ export struct SupportPanel {
 
   @Builder
   updates() {
+    this.article(t('1.3.6 · 2026-11-29'), t('把自定义看板卡片添加到桌面，可直接翻牌、查询余额，在编辑面板输入内容后自动同步。会话可选择消息并导出为 Markdown 或三种样式的 PNG 图片。改善交互卡片和文件预览加载时的过渡。'))
     this.article(t('1.3.1 · 2026-11-13'), t('会话、配置、用量和生活看板迁入本机加密数据库。华为云空间和 WebDAV 支持按设备选择历史备份恢复，冲突会话可另存副本。新增文件预览批注、离线图表和可编辑的 PowerPoint 图表。优化手机输入区、空会话右滑侧栏、平板工作区与快捷键。移除本地小程序和提示词模板入口。'))
     this.article(t('1.3.0 · 2026-11-08'), t('升级生活看板：支持交互 HTML 卡片、12 列网格、长按拖动和调整大小，改善看板与卡片内部的滑动配合，避免编辑时误触下拉刷新。新增模型服务余额查询与余额看板；优化手机和平板布局，修复设置分类切换、返回对话后输入按钮异常放大和看板预览重复。内置 Widget、Widget Design 与 Canvas Skills，按需读取创建规范和参考资料。支持离线数学公式显示和拍照附件。完整备份纳入生活看板、小程序、设置、用量及加密连接凭据；自动与手动备份共用一份云端文件，恢复时自动下载并合并，保留本机已有数据。隐私授权、系统权限和华为账号登录仍需在新设备完成。'))
     this.article(t('1.2.3 · 2026-10-30'), t('新增退后台自动云备份，已登录并开启 Tinybot 云空间时默认启用，可在备份设置关闭，上传状态清晰可见。隐私等待页新增“继续授权”入口。修复聊天输入、会话切换与 Markdown 渲染回调问题；浏览器和文档提取按需加载，改善启动时的初始化。修复光感材质能力误判，完善网络状态权限与共享文件夹重新授权提示。自动备份受系统后台时限约束，卸载前请确认已上传。'))
@@ -274,7 +276,7 @@ export struct SupportPanel {
             if (!this.announcementService.configured) {
               this.article(t('公告'), t('公告暂未开放。'))
             } else if (this.announcementService.loading) {
-              LoadingProgress().width(32).height(32)
+              ShuffleLoader({ diameter: 32, label: t('等待中') }).transition(Motion.loadingExit)
             } else if (this.announcementService.error) {
               Banner({ text: this.announcementService.error, compId: 'announcement-error' })
             } else if (this.announcementService.current) {
@@ -283,7 +285,7 @@ export struct SupportPanel {
                   Text(this.announcementService.current.title).fontFamily(this.appearance.fontFamily)
                     .fontSize(Font.title).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%')
                   MarkdownView({ content: this.announcementService.current.body, fontSize: Font.body })
-                }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg)
+                }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg).transition(Motion.contentEnter)
               }
             } else {
               this.article(t('暂无公告'), t('有新的公告时，会显示在这里。'))

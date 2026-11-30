@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AnimatedPage } from '../common/AnimatedPage';
@@ -63,6 +64,7 @@ export struct WorkspacePanel {
   private version: string = '';
   private fileThreadId: string = '';
   @State private imagePath: string = '';
+  @State private imageDecoded: boolean = false;
   @State private officeSource: OfficePreviewSource | undefined = undefined;
   @State private previewError: string = '';
   @State private previewing: boolean = false;
@@ -170,6 +172,7 @@ export struct WorkspacePanel {
     const threadId = office || HTML_FILE.test(path) ? this.app.active.id : '';
     this.busy = true;
     this.fileThreadId = threadId;
+    this.imageDecoded = false;
     this.selected = path; this.editing = false; this.content = ''; this.original = ''; this.version = ''; this.imagePath = ''; this.previewError = '';
     this.baseline = undefined; this.csv = []; this.selection = ''; this.officeSource = undefined;
     try {
@@ -489,7 +492,16 @@ export struct WorkspacePanel {
           .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_tertiary'))
           .onChange((value) => { this.content = value; })
       } else if (this.imagePath.length > 0) {
-        Image('file://' + this.imagePath).width('100%').layoutWeight(1).objectFit(ImageFit.Contain)
+        Stack() {
+          Image('file://' + this.imagePath).width('100%').height('100%').objectFit(ImageFit.Contain)
+            .onComplete((event) => { if (event?.loadingStatus === 1) { this.imageDecoded = true; } })
+            .onError(() => { this.previewError = t('图片加载失败'); })
+          if (!this.imageDecoded && !this.previewError) {
+            Stack() { ShuffleLoader({ diameter: 32, label: t('等待中') }) }
+              .width('100%').height('100%').backgroundColor($r('app.color.page_background'))
+              .hitTestBehavior(HitTestMode.None).transition(Motion.loadingExit)
+          }
+        }.width('100%').layoutWeight(1)
       } else if (this.officeSource) {
         ForEach([this.officeSource], (source: OfficePreviewSource) => {
           Column() {
@@ -552,46 +564,49 @@ export struct WorkspacePanel {
             .padding({ left: Space.page, right: Space.page, bottom: Space.sm })
         }
         Refresh({ refreshing: $$this.refreshing }) {
-          List() {
-            if (this.entries.length === 0 && this.listingPending) {
-              ListItem() {
-                Row({ space: Space.sm }) {
-                  LoadingProgress().width(20).height(20).color(this.appearance.accent)
-                  Text(this.files?.isCloudPath(this.directory) ? t('正在读取云端目录…') : t('正在读取目录…'))
-                    .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-                }.id('workspace-list-loading').width('100%').justifyContent(FlexAlign.Center).padding(Space.xl)
-              }
-            } else if (this.entries.length === 0 && !this.error && !this.listingError) {
-              ListItem() {
-                EmptyState({ icon: $r('sys.symbol.folder'), title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
-                  caption: this.files?.isCloudPath(this.directory) ? t('在此新建的笔记会保存到 WebDAV。') :
-                    t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
-              }
-            }
-            ForEach(this.entries, (entry: WorkspaceEntry) => {
-              ListItem() {
-                if (entry.kind === 'file' && !this.files?.isCloudPath(this.join(entry.name))) {
-                  SwipeRow({ rowKey: this.join(entry.name), label: entry.name, radius: 0,
-                    activeRow: this.swipeRow, disabled: this.locked(), onOpen: (key: string) => { this.swipeRow = key; },
-                    onShare: () => this.fileAction('share', this.join(entry.name)),
-                    onExport: () => this.fileAction('export', this.join(entry.name)),
-                    onDelete: () => this.confirmDelete(this.join(entry.name)) }) {
-                    this.entryRow(entry)
-                  }
-                } else {
-                  this.entryRow(entry)
+          Stack({ alignContent: Alignment.Top }) {
+            List() {
+              if (!this.listingPending && this.entries.length === 0 && !this.error && !this.listingError) {
+                ListItem() {
+                  EmptyState({ icon: $r('sys.symbol.folder'), title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
+                    caption: this.files?.isCloudPath(this.directory) ? t('在此新建的笔记会保存到 WebDAV。') :
+                      t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
                 }
               }
-            }, (entry: WorkspaceEntry) => this.directory + '/' + entry.name)
-            if (this.truncated) {
-              ListItem() {
-                Text(t("仅显示前 200 项")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%')
-                  .textAlign(TextAlign.Center).padding(Space.md)
+              ForEach(this.entries, (entry: WorkspaceEntry) => {
+                ListItem() {
+                  if (entry.kind === 'file' && !this.files?.isCloudPath(this.join(entry.name))) {
+                    SwipeRow({ rowKey: this.join(entry.name), label: entry.name, radius: 0,
+                      activeRow: this.swipeRow, disabled: this.locked(), onOpen: (key: string) => { this.swipeRow = key; },
+                      onShare: () => this.fileAction('share', this.join(entry.name)),
+                      onExport: () => this.fileAction('export', this.join(entry.name)),
+                      onDelete: () => this.confirmDelete(this.join(entry.name)) }) {
+                      this.entryRow(entry)
+                    }
+                  } else {
+                    this.entryRow(entry)
+                  }
+                }
+              }, (entry: WorkspaceEntry) => this.directory + '/' + entry.name)
+              if (this.truncated) {
+                ListItem() {
+                  Text(t("仅显示前 200 项")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%')
+                    .textAlign(TextAlign.Center).padding(Space.md)
+                }
               }
+            }.width('100%').height('100%')
+            .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68, endMargin: 0 })
+            .scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.lg)
+            if (this.listingPending && this.entries.length === 0) {
+              Column() {
+                Row({ space: Space.sm }) {
+                  ShuffleLoader({ diameter: 20, label: t('等待中') })
+                  Text(this.files?.isCloudPath(this.directory) ? t('正在读取云端目录…') : t('正在读取目录…'))
+                    .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
+                }.id('workspace-list-loading').justifyContent(FlexAlign.Center).padding(Space.xl)
+              }.width('100%').height('100%').backgroundColor($r('app.color.page_background')).transition(Motion.loadingExit)
             }
           }.width('100%').height('100%')
-          .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68, endMargin: 0 })
-          .scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.lg)
         }.layoutWeight(1).onRefreshing(() => { this.error = ''; this.refresh(); })
         BottomBar() {
           Row({ space: Space.md }) {
@@ -612,8 +627,8 @@ export struct WorkspacePanel {
     if (this.directImage) {
       NavDestination() {
         Stack() {
-          if (this.previewing) { this.preview() }
-          else { LoadingProgress().width(32).height(32).color(this.appearance.accent) }
+          if (this.previewing) { Column() { this.preview() }.width('100%').height('100%').transition(Motion.contentEnter) }
+          else { ShuffleLoader({ diameter: 32, label: t('等待中') }).transition(Motion.loadingExit) }
         }.width('100%').height('100%')
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
         .onBackPressed(() => this.previewing && this.busy)

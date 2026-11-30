@@ -1,4 +1,5 @@
 import { BoardWidgetFields, BoardWidgetRefreshIcon } from '../BoardWidgetFace';
+import { loadingTransition } from '../../common/LoadingTransition';
 import { ChoiceTarget } from '../../model/WidgetChoice';
 
 const storage = new LocalStorage();
@@ -105,9 +106,9 @@ struct ChoiceCard {
             else if (picture === this.frontPicture) { this.frontReady = true; }
           }
         })
-        .onError((event) => {
+        .onError(() => {
           if (incoming && picture === this.picture) {
-            console.error('Choice widget image load failed: ' + event?.message);
+            postCardAction(this, { action: 'message', params: { message: 'imageLoadFailed' } });
             this.finishTurn();
           }
         })
@@ -119,7 +120,7 @@ struct ChoiceCard {
     Stack() {
       this.croppedFace(target, this.frontPicture, false)
       if (this.picture && this.picture !== this.frontPicture) { this.croppedFace(target, this.picture, true) }
-      if (this.showPending && !this.flipping) { BoardWidgetRefreshIcon({ artwork: true, busy: true }) }
+      if (this.showPending && !this.flipping) { BoardWidgetRefreshIcon({ artwork: true, busy: true }).transition(loadingTransition(false)) }
     }.width((target.w * 100) + '%').height((target.h * 100) + '%').borderRadius(6).clip(true)
       .backgroundColor(this.frontReady || this.flipping ? '#18202B' : Color.Transparent)
       .position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' })
@@ -141,7 +142,8 @@ struct ChoiceCard {
           .position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' })
           .accessibilityText(target.label).accessibilityLevel('yes').onClick(() => {
             if (!this.actionPending()) {
-              this.turn(target);
+              if (target.flip !== false) { this.turn(target); }
+              else { this.tappedAt = Date.now(); this.refreshing = true; }
               postCardAction(this, { action: 'message', params: { message: 'chooseButton', button: target.id, frame: this.picture } });
             }
           })

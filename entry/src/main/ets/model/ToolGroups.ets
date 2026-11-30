@@ -2,6 +2,7 @@
 export interface ToolGroup { id: string; readOnly: boolean; tools: string[]; }
 export const BASIC_FILE_TOOLS: string[] = ['list_files', 'find_files', 'read_file', 'search_file_content', 'write_file', 'edit_file'];
 export const TOOL_GROUPS: ToolGroup[] = [
+  { id: 'user-guide', readOnly: true, tools: ['search_user_guide'] },
   { id: 'workspace-read', readOnly: true, tools: ['list_files', 'find_files', 'read_file', 'search_file_content'] },
   { id: 'workspace-write', readOnly: false, tools: ['write_file', 'edit_file'] },
   { id: 'context-read', readOnly: true, tools: ['read_attachment', 'read_reference', 'view_image'] },
@@ -27,8 +28,8 @@ export const TOOL_GROUPS: ToolGroup[] = [
   { id: 'team-coordination', readOnly: true, tools: ['team_recruit', 'team_wait', 'team_inspect', 'team_read_result', 'team_control', 'team_resume'] },
   { id: 'team-handoff', readOnly: true, tools: ['team_complete_task', 'team_list_messages', 'team_read_message'] }
 ];
-// Governed by assistant settings and the dedicated Skills page, never conversation switches.
-export const MANAGED_TOOL_NAMES: string[] = ['memory', 'read_skill', 'list_skills', 'skill_manage'];
+// App help and assistant-managed tools are independent of conversation switches.
+export const MANAGED_TOOL_NAMES: string[] = ['search_user_guide', 'memory', 'read_skill', 'list_skills', 'skill_manage'];
 
 // User-facing capabilities are independent of the read-only permission groups above.
 export interface ToolCapability { id: string; section: string; tools: string[]; }

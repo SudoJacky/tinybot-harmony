@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -8,7 +9,7 @@ import { UsageCursor, UsageQuery } from '../model/UsageQuery';
 import { UsageLedger } from '../services/UsageLedger';
 import { ContributionCell, ContributionWeek, UsageContributions, usageContributions } from '../model/UsageContributions';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
-import { Btn, Font, Radius, Space, compactNumber } from '../common/Theme';
+import { Motion, Btn, Font, Radius, Space, compactNumber } from '../common/Theme';
 import { Banner, EmptyState, GroupCard, NavRow, RowDivider, SectionHeader, Segmented, StatTile, Tag } from '../common/Widgets';
 
 const CONTRIBUTION_CELL_SIZE: number = 16;
@@ -645,7 +646,7 @@ export struct UsagePanel {
           this.filters()
           Segmented({ options: [t('总览'), t('会话'), t('活动'), t('请求')], selected: this.tab, compIdPrefix: 'usage-tab',
             onSelect: (index: number) => { this.tab = index; this.loadDetails(); } }).margin({ top: Space.md })
-          if (this.loading || this.pageLoading) { LoadingProgress().width(24).height(24).margin({ top: Space.sm }) }
+          if (this.loading || this.pageLoading) { ShuffleLoader({ diameter: 24, label: t('等待中') }).margin({ top: Space.sm }).transition(Motion.loadingExit) }
           if (this.error) { Banner({ text: this.error }).margin({ top: Space.md }) }
           if (this.tab === 0 && (this.loading || this.stats.totals.calls > 0)) {
             this.overview()

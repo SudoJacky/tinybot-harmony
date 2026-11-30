@@ -2,7 +2,8 @@ import { t, getLocale } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
 import { ColorMetrics, curves, window } from '@kit.ArkUI';
 import { SwitchSize } from './SwitchSize';
-import { currentAppearanceStyle } from './AppearanceStyle';
+import { AppearanceStyle, currentAppearanceStyle } from './AppearanceStyle';
+import { loadingTransition } from './LoadingTransition';
 // Shared phone/tablet tokens. Neutral surfaces live in resources; accents follow appearance preferences.
 export function gradientColor(resource: ResourceColor, opacity: number): string {
   const color = ColorMetrics.resourceColor(resource);
@@ -27,6 +28,14 @@ export class Motion {
   // Press feedback: the desktop scales pressed controls to 0.97.
   static readonly press: ClickEffect = { level: ClickEffectLevel.LIGHT, scale: 0.97 };
   static readonly pressSmall: ClickEffect = { level: ClickEffectLevel.LIGHT, scale: 0.92 };
+
+  // Animate only the handoff. A new loading state must cover the old content immediately.
+  private static loadingFade(enter: boolean): TransitionEffect {
+    if (AppStorage.get<AppearanceStyle>('tinybot.appearance.style')?.effectStrength === 0) { return TransitionEffect.IDENTITY; }
+    return loadingTransition(enter);
+  }
+  static get loadingExit(): TransitionEffect { return Motion.loadingFade(false); }
+  static get contentEnter(): TransitionEffect { return Motion.loadingFade(true); }
 
   // Fade up into place; index staggers siblings 40 ms apart (desktop list-enter).
   static rise(index: number = 0, distance: number = 8): TransitionEffect {

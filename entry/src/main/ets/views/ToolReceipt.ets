@@ -1,3 +1,4 @@
+import { Motion } from '../common/Theme';
 import { Chevron } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { ToolExecution } from '../model/Agent';
@@ -25,7 +26,7 @@ export struct ToolReceipt {
           Text(toolTitle(this.execution.call.function.name)).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).layoutWeight(1)
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           if (this.execution.status === 'running') {
-            LoadingProgress().width(14).height(14).color(this.appearance.accent)
+            LoadingProgress().width(14).height(14).color(this.appearance.accent).transition(Motion.loadingExit)
           }
           Text(toolStat(this.execution.call.function.name, this.execution.call.function.arguments, this.execution.output, this.execution.status, this.execution.fileDiff) ||
             toolStatusLabel(this.execution.status)).fontFamily(this.appearance.fontFamily).fontSize(12)

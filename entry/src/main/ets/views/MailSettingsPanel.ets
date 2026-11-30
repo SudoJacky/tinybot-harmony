@@ -1,7 +1,7 @@
 import { PageStyles } from '../common/PageStyles';
 import { util } from '@kit.ArkTS';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Btn, Space, Styles } from '../common/Theme';
+import { Motion, Btn, Space, Styles } from '../common/Theme';
 import { Banner, GroupCard, NavRow, SectionHeader, SwitchRow, BottomBar, EmptyState } from '../common/Widgets';
 import { MailAccount } from '../model/Mail';
 import { t } from '../model/I18n';
@@ -114,7 +114,7 @@ export struct MailSettingsPanel {
           }, (account: MailAccount) => account.id)
           Button(t('添加邮箱连接')).attributeModifier(Btn.primary).id('mail-add').enabled(!this.busy).onClick(() => this.edit())
         }
-        if (this.busy) { LoadingProgress().width(28).height(28) }
+        if (this.busy) { LoadingProgress().width(28).height(28).transition(Motion.loadingExit) }
       }.width('100%').padding(Space.page).alignItems(HorizontalAlign.Start)
     }.layoutWeight(1).width('100%').align(Alignment.Top)
     if (this.editing) { BottomBar() {

@@ -74,7 +74,7 @@ function toolIcon(name: string): Resource {
   if (name === 'list_files') { return $r('sys.symbol.rectangle_stack'); }
   if (name === 'write_file' || name === 'edit_file') { return $r('sys.symbol.square_and_pencil'); }
   if (name === 'read_file' || name === 'read_file_lines' || name === 'read_attachment') { return $r('sys.symbol.doc_text'); }
-  if (name === 'find_files' || name === 'search_file_content' || name === 'mcp_search_tools') { return $r('sys.symbol.magnifyingglass'); }
+  if (name === 'find_files' || name === 'search_file_content' || name === 'search_user_guide' || name === 'mcp_search_tools') { return $r('sys.symbol.magnifyingglass'); }
   if (name === 'generate_image' || name === 'image_gen' || name === 'view_image') { return $r('sys.symbol.picture'); }
   if (name === 'update_plan') { return $r('sys.symbol.list_bullet'); }
   if (name === 'request_user_input') { return $r('sys.symbol.questionmark_circle'); }
@@ -163,7 +163,7 @@ struct ToolRow {
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
           Stack() {
             if (this.execution.status === 'running') {
-              LoadingProgress().width(12).height(12).color(this.appearance.accent)
+              LoadingProgress().width(12).height(12).color(this.appearance.accent).transition(Motion.loadingExit)
             } else if (this.execution.status === 'complete') {
               Text(this.stat()).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
             } else {
@@ -662,7 +662,7 @@ export struct MessageBubble {
               if (this.traceEntry(entry) && !this.folded()) {
                 Column() {
                   if (this.traceState(entry) === 'active') {
-                    LoadingProgress().width(14).height(14).color(this.appearance.accent)
+                    LoadingProgress().width(14).height(14).color(this.appearance.accent).transition(Motion.loadingExit)
                   } else {
                     SymbolGlyph(this.traceState(entry) === 'failed' ? $r('sys.symbol.exclamationmark_circle') :
                       this.traceState(entry) === 'stopped' ? $r('sys.symbol.stop_circle') : $r('sys.symbol.checkmark'))

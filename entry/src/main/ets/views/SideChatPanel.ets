@@ -1,5 +1,5 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Btn, Radius, Space } from '../common/Theme';
+import { Motion, Btn, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
@@ -16,9 +16,9 @@ struct SideChatMessage {
         Text(this.message.content).fontSize(15).fontColor($r('app.color.text_primary'))
           .width('100%').padding(Space.md).borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
       } else if (this.message.content) {
-        MarkdownView({ content: this.message.content, streaming: this.message.status === 'generating', fontSize: 15 })
+        MarkdownView({ content: this.message.content, streaming: this.message.status === 'generating', fontSize: 15 }).transition(Motion.contentEnter)
       } else if (this.message.status === 'generating') {
-        LoadingProgress().width(20).height(20).accessibilityText(t('正在执行'))
+        LoadingProgress().width(20).height(20).accessibilityText(t('正在执行')).transition(Motion.loadingExit)
       }
       if (this.message.error) {
         Text(this.message.error).fontSize(13).fontColor($r('app.color.text_secondary'))

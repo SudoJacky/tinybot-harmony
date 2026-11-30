@@ -1,3 +1,4 @@
+import { ShuffleLoader } from '../common/ShuffleLoader';
 import { ConversationShareData } from '../model/ConversationShare';
 import { ConversationSharePanel } from '../views/ConversationSharePanel';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -2189,7 +2190,8 @@ struct Index {
         PreviewCaptureHost()
         OfficeReviewHost()
         Column().width('100%').height('100%').backgroundColor(this.desktop || this.windowWidth >= 840 ? $r('app.color.surface') : $r('app.color.page_background'))
-          .expandSafeArea([SafeAreaType.SYSTEM], this.desktop || this.windowWidth >= 840 ? [] : [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+          .expandSafeArea([SafeAreaType.SYSTEM], this.desktop ? [] :
+            (this.windowWidth >= 840 ? [SafeAreaEdge.BOTTOM] : [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]))
         Column() {
           if (this.app.ready) {
             ChatPanel({ app: this.app, thread: this.app.active, workbench: this.desktop || this.windowWidth >= 840,
@@ -2214,11 +2216,11 @@ struct Index {
                 onOpenImage: (path: string) => this.openImageFile(path),
                 previewInspectable: true, inspectedPreviewId: this.hasPreview() ? this.previewId : '',
                 onInspectPreview: (messageId: string, previewId: string) => this.openPreview(messageId, previewId) })
-              .width('100%').constraintSize({ maxWidth: this.desktop ? 784 : 800 }).layoutWeight(1)
+              .width('100%').constraintSize({ maxWidth: this.desktop ? 784 : 800 }).layoutWeight(1).transition(Motion.contentEnter)
           } else {
             Column({ space: Space.lg }) {
               if (this.app.loading) {
-                LoadingProgress().width(32).height(32).color(this.appearance.accent)
+                ShuffleLoader({ diameter: 32, label: t('正在打开本地会话…') })
                 Text(t("正在打开本地会话…")).fontColor($r('app.color.text_secondary'))
               } else {
                 Text(this.app.error).fontColor($r('app.color.danger')).textAlign(TextAlign.Center)
@@ -2251,7 +2253,7 @@ struct Index {
                 }
                 Button(t("重试读取")).attributeModifier(Btn.tonal).enabled(!this.recoveryBusy).onClick(() => this.startBusiness())
               }
-            }.padding(Space.xl).layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+            }.padding(Space.xl).layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).transition(Motion.loadingExit)
           }
         }.width('100%').height('100%')
         // The page drifts aside a little under the drawer, giving the layers depth.

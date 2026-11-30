@@ -31,7 +31,7 @@ export struct ChatPlanPanel {
       if (input.item.status === 'completed') {
         SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(16).fontColor([this.appearance.accent])
       } else if (input.item.status === 'in_progress' && input.running) {
-        LoadingProgress().width(16).height(16).color(this.appearance.accent)
+        LoadingProgress().width(16).height(16).color(this.appearance.accent).transition(Motion.loadingExit)
       } else {
         SymbolGlyph($r('sys.symbol.circle')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
       }
@@ -48,7 +48,7 @@ export struct ChatPlanPanel {
         Button({ type: ButtonType.Normal }) {
           Row({ space: Space.sm }) {
             if (this.plan.running) {
-              LoadingProgress().width(16).height(16).color(this.appearance.accent)
+              LoadingProgress().width(16).height(16).color(this.appearance.accent).transition(Motion.loadingExit)
             } else {
               SymbolGlyph(this.plan.finished ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.list_bullet'))
                 .fontSize(16).fontColor([this.appearance.accent])

@@ -1,3 +1,4 @@
+import { Diagnostics } from '../model/Diagnostics';
 import { image } from '@kit.ImageKit';
 import { BoardWidgetSize } from '../model/HomePanel';
 import { ChoiceTarget } from '../model/WidgetChoice';
@@ -11,7 +12,7 @@ import { LifeBoards } from '../services/LifeBoards';
 import { LifePanels } from '../services/LifePanels';
 import { BoardWidgetArtwork } from './BoardWidgetArtwork';
 
-interface WidgetRender { key: number; panel: PanelRecord; selection: WidgetSelection; size: BoardWidgetSize; frameHeight: number; interactive: boolean; }
+interface WidgetRender { key: number; panel: PanelRecord; selection: WidgetSelection; size: BoardWidgetSize; frameHeight: number; }
 @Component
 export struct BoardWidgetHost {
   @StorageProp('tinybot.foreground') @Watch('changed') private foreground: boolean = false;
@@ -32,7 +33,7 @@ export struct BoardWidgetHost {
   private changed(): void {
     if (!this.mounted || !this.foreground) { this.settle?.(undefined, new Error('Widget preview paused')); return; }
     this.dirty = true;
-    if (!this.scanning) { this.scan().catch((error: Error) => console.error('Board widget scan failed: ' + error.message)); }
+    if (!this.scanning) { this.scan().catch((error: Error) => Diagnostics.log('error', 'widget', 'scan_failed', {}, error)); }
   }
   private async scan(): Promise<void> {
     this.scanning = true;
@@ -47,7 +48,7 @@ export struct BoardWidgetHost {
           try { await this.sync(store, instance, selection); }
           catch (error) {
             if (!this.foreground || !this.mounted || !store.current(id, selection.token)) { continue; }
-            console.error('Board widget preview failed: ' + (error as Error).message);
+            Diagnostics.log('error', 'widget', 'preview_failed', {}, error as Error);
             const empty: WidgetContent = { title: '', lines: [], imageName: '', stamp: '', inlineRefresh: false, updated: 0,
               notice: (error as Error).message.slice(0, 120) };
             await store.show(id, selection.token, empty);
@@ -64,7 +65,7 @@ export struct BoardWidgetHost {
     const content = widgetContent(panel, item, selection.preview), id = instance.id, cached = store.cached(id, selection.token);
     if (cached?.stamp === content.stamp) { return; }
     if (selection.preview || !panel.definition.desktop) {
-      const job: WidgetRender = { key: ++this.sequence, panel: panel, selection: selection, size: instance.size, frameHeight: instance.frameHeight, interactive: !!instance.interactive };
+      const job: WidgetRender = { key: ++this.sequence, panel: panel, selection: selection, size: instance.size, frameHeight: instance.frameHeight };
       const pixel = await this.render(job);
       try {
         if (!this.foreground || !store.current(id, selection.token) || store.cached(id, selection.token)?.imageName !== cached?.imageName) { return; }
@@ -89,7 +90,7 @@ export struct BoardWidgetHost {
   build() {
     Column() {
       ForEach(this.renders, (job: WidgetRender) => {
-        BoardWidgetArtwork({ enableChoices: job.interactive, panel: job.panel, formSize: job.size, frameHeight: job.frameHeight,
+        BoardWidgetArtwork({ panel: job.panel, formSize: job.size, frameHeight: job.frameHeight,
           storage: new LifePanels(this.filesDir()).repository(job.selection.workspaceId).binding(job.panel.id, job.panel.configRevision),
           viewStorage: new LifeBoards(this.filesDir()).binding(job.selection.boardWorkspace, job.selection.boardId, job.selection.mountId),
           onReady: (pixel: image.PixelMap, choices: ChoiceTarget[]) => {

@@ -157,6 +157,7 @@ export struct SettingsPanel {
         }
       }.width('100%').padding(Space.page)
     }.width('100%').height('100%').attributeModifier(PageStyles.form).align(Alignment.Top).scrollBar(BarState.Auto)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
   }
 
   @Builder
@@ -354,6 +355,7 @@ export struct SettingsPanel {
         }
       }.padding({ left: Space.page, right: Space.page, bottom: Space.xl }).width('100%').attributeModifier(PageStyles.form)
     }.id(this.viewportId).height('100%').width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).align(Alignment.Top)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
   }
   build() {
     if (this.presetsOnly) { this.presetsPage() }
