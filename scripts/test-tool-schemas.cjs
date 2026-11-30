@@ -26,6 +26,7 @@ const { MemoryTools } = from('services/MemoryTools');
 const { ResourceTools } = from('services/ResourceTools');
 const { CodeExecutionTools } = from('services/CodeExecutionTools');
 const { WorkspaceTools } = from('services/WorkspaceTools');
+const { UserGuideTools } = from('services/UserGuideTools');
 const { McpTools } = from('services/McpTools');
 const { ToolApproval } = from('services/ToolApproval');
 const { Cancellation } = from('services/Cancellation');
@@ -52,7 +53,7 @@ async function main() {
     call: async (name, args) => { remoteCalls.push({ name, args: plain(args) }); return { content: [] }; } });
   const mcp = new McpTools(servers, approval, connect);
   const workspace = new WorkspaceTools({});
-  const definitions = [interaction, memory, resources, code, mcp, workspace].flatMap(group => group.definitions());
+  const definitions = [interaction, memory, resources, code, mcp, workspace, new UserGuideTools()].flatMap(group => group.definitions());
   const schemas = new Map(definitions.map(tool => [tool.function.name, tool.function.parameters]));
   const validators = new Map([...schemas].map(([name, schema]) => [name, ajv.compile(plain(schema))]));
   const check = (name, args, valid = true) => {
@@ -74,6 +75,8 @@ async function main() {
     ['edit_file', { path: 'a.txt', edits: [{ oldText: 'a', newText: 'b' }] }]
   ]);
   for (const [name, args] of nativeArgs) check(name, args);
+  check('search_user_guide', { query: '导入 DeepSeek 会话' });
+  check('search_user_guide', { query: '', path: '../' }, false);
   assert.ok(!schemas.has('publish_data_view'), 'Retired chart tool has no provider schema');
   for (const name of ['request_user_input', 'update_plan']) check(name, { data: JSON.stringify(nativeArgs.get(name)) }, false);
   check('memory', { operations: JSON.stringify(operations) }, false);

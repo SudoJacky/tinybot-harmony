@@ -8,12 +8,12 @@
 | --- | --- | --- | --- |
 | `tinybot.db`（ArkData，加密） | 本机数据库 | 会话索引与每段会话、`config`、`providerProfiles`、`extensions`、`productivity`、`projects`、`activeThreadId`、用量、看板与卡片 | 是（凭据字段被剥离） |
 | `sessions-v2/`、`tinybot-v1.json`、`usage-records/` | 旧版文件 | 升级前副本，迁移后只读保留 | 否 |
-| `tinybot-ui` Preferences | 键值 | `appearance`、`language`、`onboardingComplete`、`reviewInvitation`、`startupBackupState`、`pc.historyCollapsed`、`pc.historyWidth`、`pc.detailWidth` | 否 |
+| `tinybot-ui` Preferences | 键值 | 外观、语言、引导和评分记录、窗口分栏等 | 外观和语言可随配置或完整备份恢复，评分记录进入完整备份。首次使用进度和窗口分栏仅保存在原设备 |
 | `tinybot-developer` Preferences | 键值 | `enabled`（开发者模式） | 否 |
-| Asset Store | 凭据别名 | 模型 API Key、MCP Token、搜索 Key | 否；模型 API Key 另以账号加密区随备份导出 |
+| Asset Store | 凭据别名 | 模型、搜索、MCP、邮箱等连接凭据 | 支持的凭据通过账号加密区备份，恢复时重新建立安全存储别名 |
 | `usage-records` | 旧版分块账本，升级后保留 | 请求与工具用量 | 否 |
 
-语言偏好与用量账本都不在备份范围内；换机恢复后需要重新选择语言，用量从零开始累计。
+语言和外观随配置备份或完整备份恢复。用量账本随完整备份恢复，并按请求 ID 合并。各项范围见[备份与恢复](/guide/cloud-backup)。
 
 `startupBackupState` 记录新安装备份提示的阶段（`pending`、`done`）：只有安装时间等于更新时间、没有 v2 清单或 v1 会话、且未完成引导的全新安装才可能设为 `pending`；升级或旧版本没有该键时直接视为 `done`，不会反复弹窗。
 
@@ -55,7 +55,7 @@
 | `productivity.options.saveSummary` | 把成功回答归档到工作区“任务结果” | `false` | 下一次任务结束 |
 | `productivity.options.readOnly` | 全局只读模式 | `false` | 下一轮 |
 | `productivity.options.autoRoute` | 按内容自动选择快/深模型 | `false` | 下一次请求 |
-| `productivity.memories[]` | 长期记忆条目 | 空 | 新会话首次组装上下文时固定 |
+| `productivity.memories[]` | 长期记忆条目，含适用范围 | 空 | 新会话载入适用记忆，手动修改或删除会更新受影响会话 |
 | `productivity.templates[]` | 旧版提示词模板；入口已移除，数据仅为兼容保留 | 空 | 不提供编辑入口 |
 
 - 记忆上限 100 条、合计 16000 字符；注入上下文按更新时间取到预算为止。
@@ -119,7 +119,7 @@
 
 | 键 | 含义 | 默认 |
 | --- | --- | --- |
-| `options.fast`、`options.deep`、`options.vision`、`options.memory` | 快速、深入、图片、记忆整理分别使用的模型 | 未设置时沿用当前模型 |
+| `options.fast`、`options.deep`、`options.vision`、`options.memory`、`options.title` | 快速、深入、图片、记忆整理、会话标题分别使用的模型 | 未设置时沿用当前模型 |
 | `options.imageGeneration` | 图片生成的 `providerId`、`modelId`、`protocol` 和可选 `baseUrl`。旧配置由对应服务解析协议和地址 | 未设置时不提供 `image_gen` |
 | `options.capabilities[]` | 每个模型的 `images`、`reasoning`、`contextWindow`、`requestUsage` 覆盖 | 空 |
 | `threads[].reasoningEffort` | 本会话推理强度，`default` 表示跟随服务 | 未设置 |
@@ -143,7 +143,7 @@
 
 ## 评价邀请
 
-邀请记录保存在 `tinybot-ui` 的 `reviewInvitation` 键：成功任务计数、最近一次询问时间与“不再提醒”。本机完成第 5 个任务后才会询问，两次询问至少间隔 7 天；计数只统计本机实际完成的任务，恢复或导入的会话不会增加。该记录不进入聊天备份，随卸载或清除数据消失；系统评价弹窗的返回值不代表评论已发布。
+邀请记录保存在 `tinybot-ui` 的 `reviewInvitation` 键：成功任务计数、最近一次询问时间与“不再提醒”。本机完成第 5 个任务后才会询问，两次询问至少间隔 7 天；计数只统计本机实际完成的任务，恢复或导入的会话不会增加。本地完整备份会保存这份邀请记录。系统评价弹窗的返回值不代表评论已发布。
 
 ## 诊断
 
@@ -167,7 +167,7 @@
 | MCP 保存、启用、停用 | 保存后全局配置立即更新；会话级停用立即影响下一轮 |
 | 自定义工具选择 | 当前会话立即，随下一条有效消息保存 |
 | 推理强度 | 当前会话下一条消息；空会话跟随默认值 |
-| 长期记忆 | 当前会话的背景快照不随之变化 |
+| 长期记忆 | 手动编辑或删除会更新受影响会话，可以在管理页主动将最新记忆用于本对话 |
 
 ## 代码入口
 
