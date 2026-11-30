@@ -90,10 +90,11 @@ Tavily 地址与密钥在切换提供方后保留，切回同一地址无需重�
 
 ## Skills
 
-Skill 是一份带元数据的 Markdown 工作说明，只提供工作指导，不增加工具或权限，也不能覆盖用户当前要求。应用内置七个默认启用的文本 Skill：
+Skill 是一份带元数据的 Markdown 工作说明，只提供工作指导，不增加工具或权限，也不能覆盖用户当前要求。应用内置以下默认启用的文本 Skill：
 
 | 名称 | 标识 | 用途 |
 | --- | --- | --- |
+| Tinybot 使用手册 | `tinybot-help` | 在普通聊天中直接询问本应用的功能、操作入口和常见问题，助手按需查阅随包指南 |
 | Modern Web Guidance | `modern-web-guidance` | 查阅 HTML、CSS 和浏览器端 JavaScript 的前端实践与浏览器兼容性 |
 | Lieflat Charts | `lieflat-charts` | 用模板制作交互式 HTML 图表、数据故事与完整报告 |
 | 草图变原型 | `sketch-to-prototype` | 把草图、截图或布局说明变成可预览的 HTML/SVG 或交互演示 |

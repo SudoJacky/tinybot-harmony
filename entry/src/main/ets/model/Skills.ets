@@ -1,5 +1,6 @@
 import { t } from './I18n';
 import { isConfigurationName } from './ConfigurationValue';
+import { skillReferencePaths } from './SkillReferences';
 export const MAX_SKILL_TEXT: number = 32000;
 export const MAX_SKILL_TOTAL: number = 512000;
 
@@ -155,7 +156,7 @@ export function expandSkillCommand(text: string, skills: SkillData[]): string | 
   const body = lines.slice(end + 1).join('\n').trim();
   const args = text.slice('/skill:'.length + name.length).trim();
   return '<skill name="' + name + '">\n' + body + '\n</skill>\n' +
-    'Skill 参考文件请使用 read_skill(name, path) 按需读取，path 相对此 Skill：' + JSON.stringify(skill.files.map((file) => file.path)) +
+    'Skill 参考文件请使用 read_skill(name, path) 按需读取，path 相对此 Skill：' + JSON.stringify(skillReferencePaths(skill)) +
     (args ? '\n\n' + args : '');
 }
 

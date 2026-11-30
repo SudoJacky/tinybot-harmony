@@ -50,6 +50,7 @@ export default defineConfig({
             { text: '模型服务与上下文', link: '/guide/models' },
             { text: '网页、搜索与 Skills', link: '/guide/web-and-skills' },
             { text: '团队协作', link: '/guide/teams' },
+            { text: '生活看板', link: '/guide/life-boards' },
             { text: '语音输入', link: '/guide/speech' },
             { text: '云备份', link: '/guide/cloud-backup' }
           ]

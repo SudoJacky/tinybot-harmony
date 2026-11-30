@@ -97,6 +97,41 @@ async function main() {
   }
   assert.ok(skillCatalog(builtins.session.snapshot().extensions.skills).includes(bundledNames[0]));
   assert.ok(!bundledNames.some(name => ['document-brief', 'web-research', 'notes-to-actions', 'data-analysis'].includes(name)));
+  const helpName = 'tinybot-help';
+  const helpData = seed();
+  helpData.extensions = { webEnabled: false, skills: [], seededBuiltinSkills: bundledNames.filter(name => name !== helpName) };
+  const help = await fixture(helpData);
+  const installedHelp = (await help.repo.load()).extensions.skills.find(skill => skill.name === helpName);
+  assert.equal(installedHelp.files.length, 0, 'Upgrades install the Skill without persisting a stale copy of the manual');
+  const helpTools = new SkillTools([installedHelp]);
+  const helpIndex = JSON.parse(await invoke(helpTools, 'read_skill', { name: helpName }));
+  for (const [, file] of helpIndex.content.matchAll(/`((?:getting-started|guide)\/[\w-]+\.md)`/g)) {
+    assert.ok(helpIndex.files.includes(file), 'Skill instructions refer to a missing guide: ' + file);
+  }
+  assert.ok(helpIndex.files.includes('guide/life-boards.md'));
+  assert.ok(helpIndex.files.every(file => /^(getting-started|guide)\/[\w-]+\.md$/.test(file)));
+  for (const file of helpIndex.files) {
+    const source = fs.readFileSync(path.join(__dirname, '../docs', file), 'utf8').replace(/\r\n/g, '\n');
+    let content = '', nextOffset = 0;
+    do {
+      const page = JSON.parse(await invoke(helpTools, 'read_skill', { name: helpName, path: file, offset: nextOffset, limit: 2048 }));
+      assert.equal(page.kind, 'reference_data');
+      content += page.content; nextOffset = page.nextOffset;
+    } while (nextOffset !== undefined);
+    assert.equal(content, source, file);
+  }
+  const changed = parseSkill(document(helpName, 'My own guide.'));
+  await assert.rejects(() => invoke(new SkillTools([changed]), 'read_skill', { name: helpName, path: 'guide/chat.md' }), /guide\/chat\.md/);
+  const question = '换手机怎么带走聊天记录？';
+  const steps = [{ name: helpName }, { name: helpName, path: 'guide/cloud-backup.md' }];
+  help.provider.respond = async () => steps.length ? reply('', [call('read_skill', steps.shift())]) : reply('完成');
+  help.session.setDraft(question); await help.session.send();
+  assert.ok(help.requests[0].messages.some(message => message.content.includes(helpName)));
+  assert.ok(help.requests[0].messages.every(message => !message.content.includes('## 本地完整备份')));
+  assert.ok(help.requests.at(-1).messages.some(message => message.role === 'tool' && message.content.includes('导出完整备份')));
+  const expandedHelp = from('model/Skills').expandSkillCommand('/skill:tinybot-help 怎么做一张卡片？', [installedHelp]);
+  assert.ok(expandedHelp.includes('guide/life-boards.md') && !expandedHelp.includes('## 做第一张卡片'));
+  console.log('PASS normal chat and explicit help discover version-matched, paged user docs without web access or persisted chapter bodies');
   const guideIndex = JSON.parse(await invoke(builtinTools, 'read_skill', { name: 'modern-web-guidance', path: 'references/index.md' }));
   assert.match(guideIndex.content, /ui-behaviors\/animate-to-from-top-layer/);
   builtins.session.setDraft('/skill:modern-web-guidance 改进对话框动画'); await builtins.session.send();

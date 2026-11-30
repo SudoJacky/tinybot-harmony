@@ -35,6 +35,8 @@ docs/
 
 新增页面时同时改两处：写 Markdown，并在 `.vitepress/config.mts` 的 `sidebar` 中登记。`nav` 只放一级入口。
 
+普通聊天中的「Tinybot 使用手册」与本站共用 `getting-started/` 和 `guide/` 下的 Markdown 页面。修改这些页面后，在仓库根目录运行 `node scripts/build-builtin-skills.cjs` 更新应用内置目录，使用 `--check` 核对打包内容。章节随安装包更新，用户升级后就能读到新版。只调整用户指南时无需修改 Skill 指令。
+
 ## 写作规范
 
 - 一个页面只写一个 H1；标题层级连续，不跳级。

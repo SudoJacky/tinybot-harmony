@@ -4,7 +4,7 @@ import { ToolCall, ToolDefinition } from '../model/Agent';
 import { SkillData, SkillSource, skillPath } from '../model/Skills';
 import { AgentTools } from './AgentLoop';
 import { Cancellation } from './Cancellation';
-import { builtinSkillInfo } from '../model/BuiltinSkills';
+import { builtinSkillInfo, skillReferencePaths } from '../model/SkillReferences';
 
 interface SkillArguments { name: string; path?: string; offset?: number; limit?: number; }
 interface SkillListing { name: string; description: string; enabled: boolean; manualOnly: boolean; source?: SkillSource; }
@@ -63,20 +63,23 @@ export class SkillTools implements AgentTools {
       item.enabled && (!item.manualOnly || item.name === this.selected));
     if (!skill) { throw new ToolFailure('TOOL_UNAVAILABLE', t("Skill 未启用或本轮不可用：") + args.name, 'check_available_tools'); }
     const path = skillPath(args.path === undefined ? 'SKILL.md' : args.path);
-    const resources = builtinSkillInfo(skill)?.resources || [];
+    const builtin = builtinSkillInfo(skill);
+    const pages = builtin?.bundledPages || [];
+    const page = pages.find((file) => file.path === path);
+    const resources = builtin?.resources || [];
     const bundled = resources.includes(path);
-    let content = path === 'SKILL.md' ? skill.document : skill.files.find((file) => file.path === path)?.content;
+    let content = path === 'SKILL.md' ? skill.document : page?.content ?? skill.files.find((file) => file.path === path)?.content;
     if (bundled) {
       if (!this.readResource) { throw new Error('Bundled Skill resource reader unavailable'); }
       content = await this.readResource(skill.name, path);
       cancellation.check();
     }
     if (content === undefined) { throw new ToolFailure('NOT_FOUND', t("Skill 参考文件尚未导入：") + path, 'check_resource'); }
-    const paged = bundled || args.offset !== undefined || args.limit !== undefined;
+    const paged = bundled || page !== undefined || args.offset !== undefined || args.limit !== undefined;
     const offset = args.offset ?? 0;
     const end = paged ? Math.min(offset + (args.limit ?? 12000), content.length) : content.length;
     return JSON.stringify({ name: skill.name, path: path, content: content.slice(offset, end),
-      files: skill.files.map((file) => file.path).concat(resources), totalChars: paged ? content.length : undefined,
+      files: skillReferencePaths(skill, builtin), totalChars: paged ? content.length : undefined,
       nextOffset: end < content.length ? end : undefined, kind: path === 'SKILL.md' ? 'skill_instructions' : 'reference_data' });
   }
 }
