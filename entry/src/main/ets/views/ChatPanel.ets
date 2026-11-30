@@ -236,6 +236,11 @@ export struct ChatPanel {
     if (!this.keyboardVisibleInLayout() && !this.composerFocused) { this.keyboardRestingHeight = height; }
   }
 
+  @Prop devicesOnline: boolean = false;
+  onDeviceGroup: (text: string) => void = () => {};
+  private canRouteText(): boolean {
+    return this.thread.attachments.length === 0 && this.thread.references.length === 0 && this.thread.annotations.length === 0;
+  }
   onToolScope: () => void = () => {};
   @Prop @Watch('speechAvailabilityChanged') speechEnabled: boolean = true;
   @StorageProp('tinybot.foreground') @Watch('focusForegroundChanged') private foreground: boolean = true;
@@ -1254,6 +1259,10 @@ export struct ChatPanel {
   @Builder
   plusRootPane() {
     Column({ space: 2 }) {
+      if (this.devicesOnline) {
+        this.plusMenuRow($r('sys.symbol.connection'), t('在其他设备执行'), 'plus-menu-device', this.canRouteText(), true,
+          () => this.dismissPlusMenu(() => this.onDeviceGroup(this.app.draft)))
+      }
       if (AdaptiveUi.compactComposer(this.panelWidth)) {
         this.plusMenuRow($r('sys.symbol.wrench_and_screwdriver'), t('工具范围'), 'plus-menu-tools', !this.app.busy, true,
           () => this.dismissPlusMenu(this.onToolScope))
@@ -1308,6 +1317,10 @@ export struct ChatPanel {
         }.width('100%').alignItems(VerticalAlign.Top)
         Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
           .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%').textAlign(TextAlign.Center)
+        if (this.devicesOnline) {
+          Button(t('在其他设备执行')).attributeModifier(Btn.tonal).width('100%').enabled(this.canRouteText())
+            .onClick(() => this.fromSheet(() => this.onDeviceGroup(this.app.draft)))
+        }
         Button(t('引用其他会话')).fontFamily(this.appearance.fontFamily).id('add-thread-reference').attributeModifier(Btn.tonal).width('100%')
           .enabled(this.canAttach() && this.thread.references.length < 4)
           .onClick(() => this.fromSheet(() => this.addThreadReference()))

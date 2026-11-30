@@ -75,6 +75,31 @@ async function start(f, id, prompt = id) {
 }
 async function main() {
   {
+    const f = await fixture(() => {}, undefined, () => {});
+    const networkText = []; f.session.subscribeDeviceStream(update => networkText.push(update.content));
+    f.session.setDraft('private local draft', 'a');
+    const id = await f.session.createCollaborationThread('remote-test');
+    assert.equal(await f.session.createCollaborationThread(id), id);
+    await f.session.renameThread(id, 'Remote execution');
+    assert.equal(f.session.snapshot().activeThreadId, 'a');
+    f.repository.beforeSave = async () => { throw Error('disk full'); };
+    await assert.rejects(f.session.submitCollaborationInput(id, 'first', 'ticket'), /disk full/);
+    assert.equal(thread(f, id).pendingInputs.length, 0);
+    assert.equal(f.requests.length, 0);
+    f.repository.beforeSave = async () => {};
+    await f.session.submitCollaborationInput(id, 'first', 'ticket');
+    await until(() => f.requests.length > 0 || f.session.collaborationOutput(id).thread.error);
+    assert.ok(f.requests.length, JSON.stringify({ errors: f.errors, thread: f.session.collaborationOutput(id) }));
+    await f.session.submitCollaborationInput(id, 'first', 'ticket');
+    f.requests[0].text('streamed'); assert.ok(networkText.includes('streamed')); f.requests[0].finish('streamed');
+    await until(() => f.session.collaborationOutput(id).thread.phase === 'idle');
+    assert.deepEqual(Array.from(thread(f, id, true).collaborationReceipts), ['ticket']);
+    assert.equal(f.session.collaborationOutput(id).messages.at(-1).content, 'streamed');
+    assert.equal(thread(f, 'a').draft, 'private local draft');
+    assert.equal(f.requests.length, 1);
+    console.log('PASS remote admission persists before executing, preserves drafts and deduplicates retried commands');
+  }
+  {
     const f = await fixture(data => {
       data.threads[0].messages = [
         { id: 'user', role: 'user', content: 'Question', status: 'complete', error: '' },

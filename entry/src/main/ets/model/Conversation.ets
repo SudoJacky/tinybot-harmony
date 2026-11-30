@@ -105,6 +105,7 @@ export interface ThreadData extends ContextState, ToolSelection {
   modelRef?: ModelReference;
   pendingInputs?: PendingInput[];
   queuePaused?: boolean;
+  collaborationReceipts?: string[];
 }
 
 export interface AppData {
@@ -288,6 +289,10 @@ export function normalizeAppData(decoded: AppData): AppData {
     if (thread.teams !== undefined) { recoverTeams(thread.teams); }
     if (thread.attachments) { validateAttachments(thread.attachments); }
     if (thread.annotations !== undefined) { validateFileAnnotations(thread.annotations); }
+    if (thread.collaborationReceipts !== undefined && (!Array.isArray(thread.collaborationReceipts) ||
+      thread.collaborationReceipts.length > 512 || thread.collaborationReceipts.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(id)))) {
+      throw new Error('Invalid device command receipts');
+    }
     if (thread.pendingInputs !== undefined) { validatePendingInputs(thread.pendingInputs); }
     if (thread.panelContext !== undefined && (typeof thread.panelContext !== 'string' || thread.panelContext.length > 32768)) { throw new Error('Invalid board context'); }
     if (thread.references !== undefined) { validateThreadReferences(thread.references); }

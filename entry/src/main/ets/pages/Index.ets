@@ -1,3 +1,5 @@
+import { DeviceGroup } from '../services/DeviceGroup';
+import { DeviceGroupPanel } from '../views/DeviceGroupPanel';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { ConversationShareData, sharingMessages } from '../model/ConversationShare';
 import { ConversationSharePanel } from '../views/ConversationSharePanel';
@@ -123,6 +125,7 @@ struct Index {
   @StorageProp('tinybot.locale') @Watch('syncNavigationLocale') private locale: string = 'zh-CN';
   @State private navigationLocale: string = getLocale();
   @StorageProp('tinybot.freeWindow') @Watch('desktopModeChanged') private desktop: boolean = false;
+  @State private deviceGroup: DeviceGroup = new DeviceGroup();
   @State private app: ChatViewModel = new ChatViewModel();
   @State private account: HuaweiAccount = huaweiAccount;
   @State private windowWidth: number = 0;
@@ -267,6 +270,7 @@ struct Index {
     }
     this.app.initialize(this.session, LaunchActions.peek() === 'continue-chat').then(() => {
       if (!this.privacy.allowed) { return; }
+      this.deviceGroup.initialize(context); this.deviceGroup.sessions.attach(this.session!);
       const data = NativeData.forFilesDir(context.filesDir);
       this.recoveryNeeded = !this.app.ready && data?.needsRecovery === true;
       if (this.recoveryNeeded && data) { this.findRecoverySources(context, data); }
@@ -478,6 +482,7 @@ struct Index {
   private privacyChanged(): void {
     if (this.privacyAllowed) { this.startBusiness(); }
     else {
+      this.deviceGroup.disable();
       this.panelUpdates?.setActive(false);
       autoCloudBackup.dispose();
       this.closeAnnouncement();
@@ -1298,6 +1303,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.deviceGroup.disable();
     this.privacy.onPageHide();
     this.panelUpdates?.setActive(false);
     autoCloudBackup.dispose();
@@ -1645,6 +1651,8 @@ struct Index {
       }
       MenuItem(() => this.moreMenuContent($r('sys.symbol.square_grid_2x2'), t('生活看板')))
         .id('open-life-panels-menu').enabled(this.app.ready).onClick(() => this.openLifePanels())
+      MenuItem(() => this.moreMenuContent($r('sys.symbol.connection'), t('设备组')))
+        .enabled(this.app.ready).onClick(() => this.paths.pushPath({ name: 'device-group' }))
       MenuItem(() => this.moreMenuContent($r('sys.symbol.gearshape'), t('设置')))
         .onClick(() => this.openSettings())
       MenuItem(() => this.moreMenuContent($r('sys.symbol.keyboard'), t('键盘快捷键')))
@@ -1721,7 +1729,11 @@ struct Index {
 
   @Builder
   destination(name: string, param: Object) {
-    if (name === 'onboarding') {
+    if (name === 'device-group') {
+      NavDestination() { DeviceGroupPanel({ group: this.deviceGroup, sessions: this.deviceGroup.sessions,
+        initialText: typeof param === 'string' ? param as string : '' }) }
+        .title(t('设备组')).backgroundColor($r('app.color.page_background'))
+    } else if (name === 'onboarding') {
       NavDestination() {
         OnboardingPanel({ app: this.app, active: this.onboardingActive, account: this.account,
           initialStep: this.onboardingStep, backRequest: this.onboardingBackRequest,
@@ -2141,7 +2153,8 @@ struct Index {
             (this.windowWidth >= 840 ? [SafeAreaEdge.BOTTOM] : [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]))
         Column() {
           if (this.app.ready) {
-            ChatPanel({ app: this.app, thread: this.app.active, workbench: this.desktop || this.windowWidth >= 840,
+            ChatPanel({ app: this.app, thread: this.app.active, devicesOnline: this.deviceGroup.online.length > 0,
+                onDeviceGroup: (text: string) => this.paths.pushPath({ name: 'device-group', param: text }), workbench: this.desktop || this.windowWidth >= 840,
                 desktop: this.desktop, commandSearch: this.largeScreen, focusDraftRequest: this.focusDraftRequest,
                 shortcutsEnabled: this.chatVisible && !this.rootSection && !this.onboardingActive && !this.showToolScope &&
                   !this.keyboardShortcutsOpen && !this.desktopCommandsOpen && !this.historyProjectSheetOpen,

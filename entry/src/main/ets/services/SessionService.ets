@@ -1,3 +1,4 @@
+import { CollaborationThread, CollaborationOutput, CollaborationMessage, CollaborationTool } from '../model/DeviceCollaboration';
 import { commitBackupKeys } from './BackupKeyRestore';
 import { cloudConfiguration } from '../model/CloudConfiguration';
 import { prepareBackupImport, finishBackupImport, discardBackupImport, rollbackBackupFailure } from '../model/BackupImport';
@@ -118,6 +119,84 @@ export class SessionService {
     });
   }
   configurationSnapshot(): AppData { return JSON.parse(JSON.stringify(cloudConfiguration(this.data))) as AppData; }
+  // A separate projection: never share provider credentials, preferences or unsent local drafts.
+  collaborationThreads(): CollaborationThread[] {
+    return this.data.threads.filter((thread) => !thread.archived && thread.sideChatContext === undefined).map((thread): CollaborationThread => ({
+      id: thread.id, title: thread.title, updatedAt: thread.updatedAt,
+      phase: this.executions.get(thread.id)?.state.phase || 'idle', waiting: !!this.waitingTools.get(thread.id)?.size,
+      status: thread.messages[thread.messages.length - 1]?.status,
+      error: this.application.saveError || this.executions.get(thread.id)?.state.error || thread.messages[thread.messages.length - 1]?.error || '',
+      queued: (thread.pendingInputs || []).length, model: thread.modelRef?.modelId || ''
+    }));
+  }
+  collaborationOutput(id: string): CollaborationOutput {
+    const thread = this.requireThread(id);
+    const summary = this.collaborationThreads().find((item) => item.id === id);
+    if (!summary) { throw new Error(t('请先恢复对话。')); }
+    const messages = thread.messages.map((message): CollaborationMessage => {
+      const tools: CollaborationTool[] = [];
+      for (const step of message.steps || []) {
+        for (const tool of toolReceipts(step.tools)) {
+          tools.push({ id: tool.call.id, name: tool.call.function.name, status: tool.status });
+        }
+      }
+      return { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
+        thinking: (message.steps || []).some((step) => !!step.reasoningContent), tools: tools };
+    });
+    return { thread: summary, messages: messages };
+  }
+  async createCollaborationThread(requestId: string): Promise<string> {
+    const existing = this.data.threads.find((item) => item.id === requestId);
+    if (existing) { return existing.id; }
+    const thread = this.freshThread(); thread.id = requestId;
+    const created = await this.mutate(t('新建对话失败：'), async () => {
+      await this.ensureThreadWorkspace(thread);
+      const candidate = copyAppMetadata(this.data);
+      candidate.threads = [thread].concat(this.data.threads);
+      await this.commitCandidate(candidate, () => { this.data.threads.unshift(thread); }, [thread.id]);
+    }, 'snapshot', 'navigation');
+    if (!created) { throw new Error(this.state.error || this.state.saveError || t('当前无法创建协同会话。')); }
+    return thread.id;
+  }
+  async submitCollaborationInput(id: string, text: string, requestId: string, admission?: Cancellation): Promise<void> {
+    text = text.trim();
+    if (!text || text.length > MAX_INPUT_TEXT) { throw new Error(t('协同消息需要包含 1 至 24000 个字符。')); }
+    if (/^\/compact(?:\s|$)/i.test(text)) { throw new Error(t('请在执行设备的对话页面使用 /compact。')); }
+    admission?.check();
+    if (this.requireThread(id).collaborationReceipts?.includes(requestId)) { return; }
+    await this.resources.authorizeGeneration?.(); admission?.check();
+    await this.exclusive(async () => {
+      admission?.check();
+      const thread = this.requireThread(id); const state = this.execution(id).state;
+      if (thread.collaborationReceipts?.includes(requestId)) { return; }
+      if (!this.canNavigate || thread.archived || thread.sideChatContext !== undefined || !['idle', 'running'].includes(state.phase)) {
+        throw new Error(this.application.saveError || t('当前会话无法接收指令，请稍后重试。'));
+      }
+      if (!this.threadConfig(thread).configured) { throw new Error(t('请先在执行设备配置可用模型。')); }
+      if (state.phase === 'idle' && thread.queuePaused && (thread.pendingInputs || []).length > 0) {
+        throw new Error(t('执行端有暂停的指令队列，请先处理后再发送。'));
+      }
+      const resume = state.phase === 'idle' && thread.queuePaused === true && !thread.pendingInputs?.length;
+      const pending = (thread.pendingInputs || []).concat([{ id: requestId, mode: 'followUp', text: text } as PendingInput]);
+      validatePendingInputs(pending);
+      const receipts = (thread.collaborationReceipts || []).concat(requestId).slice(-512);
+      const candidate = copyAppMetadata(this.data);
+      const updated = JSON.parse(JSON.stringify(thread)) as ThreadData;
+      updated.pendingInputs = pending; updated.collaborationReceipts = receipts;
+      if (state.phase === 'idle') { updated.queuePaused = false; }
+      candidate.threads = this.data.threads.map((item) => item === thread ? updated : item);
+      await this.commitCandidate(candidate, () => {
+        thread.pendingInputs = (thread.pendingInputs || []).concat(pending[pending.length - 1]);
+        thread.collaborationReceipts = receipts;
+        if (resume && state.phase === 'idle') { thread.queuePaused = false; }
+      }, [id]);
+      this.publishThread(thread);
+    });
+    const thread = this.requireThread(id);
+    if (this.execution(id).state.phase === 'idle' && !thread.queuePaused && (thread.pendingInputs || []).length > 0) {
+      this.runTasks(undefined, thread).catch((error: Error) => this.resources.reportError('tasks_failed', error, { threadId: id }));
+    }
+  }
   snapshot(): AppData { return JSON.parse(JSON.stringify(this.data)) as AppData; }
   get workspaceId(): string { return workspaceIdFor(this.data, this.active); }
   attributeUsage(records: RequestUsage[]): RequestUsage[] { return attributeLegacyUsage(records, this.data.threads); }
@@ -273,6 +352,10 @@ export class SessionService {
   private get providerProfiles(): ProviderProfile[] { return this.data.providerProfiles || []; }
   private get extensions(): ExtensionSettings { return this.data.extensions || defaultExtensions(); }
 
+  private deviceStreams: Set<(update: SessionStreamUpdate) => void> = new Set();
+  subscribeDeviceStream(listener: (update: SessionStreamUpdate) => void): () => void {
+    this.deviceStreams.add(listener); return () => { this.deviceStreams.delete(listener); };
+  }
   subscribe(listener: (event: SessionEvent) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
@@ -1362,10 +1445,17 @@ export class SessionService {
     return this.withToolApproval(thread, tools);
   }
 
+  private waitingTools: Map<string, Set<string>> = new Map();
   private withToolApproval(thread: ThreadData, tools: AgentTools): AgentTools {
     return this.approval && toolApprovalMode(thread.toolApprovalMode) === 'ask' ?
       new ApprovalTools(tools, this.approval, thread.title,
-        (path) => cloudSharedFolder(projectFor(this.data, thread)?.sharedFolders, path) !== undefined) : tools;
+        (path) => cloudSharedFolder(projectFor(this.data, thread)?.sharedFolders, path) !== undefined,
+        (callId, pending) => {
+          const waiting = this.waitingTools.get(thread.id) || new Set<string>();
+          if (pending) { waiting.add(callId); } else { waiting.delete(callId); }
+          if (waiting.size) { this.waitingTools.set(thread.id, waiting); } else { this.waitingTools.delete(thread.id); }
+          this.publish('state');
+        }) : tools;
   }
 
   private checkResourceMutation(thread: ThreadData, cancellation: Cancellation): void {
@@ -1779,6 +1869,12 @@ export class SessionService {
     } finally { if (Diagnostics.recording) { Diagnostics.end('session.publish', diagnosticMark); } }
   }
   private queueStream(threadId: string, answer: MessageData, step: number, reasoning: boolean): void {
+    // A remote viewer can keep rendering while this device's UI frame callbacks are suspended.
+    if (this.deviceStreams.size) {
+      const frame: SessionStreamUpdate = { threadId, messageId: answer.id, step,
+        content: reasoning ? undefined : answer.content, reasoningContent: reasoning ? answer.steps![step].reasoningContent : undefined };
+      for (const listener of this.deviceStreams) { listener(frame); }
+    }
     let update = this.pendingStream.get(threadId);
     if (update && (update.messageId !== answer.id || update.step !== step)) {
       this.emit({ kind: 'stream', state: this.state });

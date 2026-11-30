@@ -1,0 +1,293 @@
+import { applyCollaborationUpdate, collaborationUpdate, CollaborationPacket, CollaborationOutput,
+  CollaborationMessage, CollaborationThread, CollaborationMessageState, MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
+import { Diagnostics } from '../model/Diagnostics';
+import { t } from '../model/I18n';
+import { Cancellation } from './Cancellation';
+import { SessionEvent, SessionStreamUpdate } from './SessionContracts';
+import { SessionService } from './SessionService';
+
+export interface CollaborationLink {
+  send(packet: CollaborationPacket): Promise<void>;
+  close(error?: Error): void;
+}
+interface PendingCommand { key: string; retryKey: string; resolve: (id: string) => void; reject: (error: Error) => void; timer: number; }
+interface OutputFeed { epoch: string; seq: number; value: CollaborationOutput; history: CollaborationPacket[]; size: number; }
+interface Viewer {
+  link: CollaborationLink; admission: Cancellation; thread: string; watch: string; epoch: string; seq: number;
+  catalog: number; sending: boolean;
+}
+interface UnconfirmedCommand { id: string; text: string; }
+interface RemoteView { epoch: string; seq: number; output: CollaborationOutput; }
+
+@Observed
+export class CollaborationSessions {
+  selected: string = '';
+  threadId: string = '';
+  threads: CollaborationThread[] = [];
+  messages: CollaborationMessageState[] = [];
+  current?: CollaborationThread;
+  draft: string = '';
+  busy: boolean = false;
+  online: boolean = false;
+  runningDevices: string[] = [];
+  error: string = '';
+  private session?: SessionService;
+  private unsubscribe?: () => void;
+  private viewers: Map<string, Viewer> = new Map();
+  private feeds: Map<string, OutputFeed> = new Map();
+  private catalogs: Map<string, CollaborationThread[]> = new Map();
+  private catalog: CollaborationThread[] = [];
+  private revision: number = 0;
+  private unconfirmed: Map<string, UnconfirmedCommand> = new Map();
+  private readonly streamBatch: Map<string, SessionStreamUpdate> = new Map();
+  private timer: number = -1;
+  private stopStream?: () => void;
+  private watchId: string = '';
+  private remote?: RemoteView;
+  private drafts: Map<string, string> = new Map();
+  private pending: Map<string, PendingCommand> = new Map();
+  private createId: () => string;
+
+  constructor(createId: () => string) { this.createId = createId; }
+  attach(session: SessionService): void {
+    if (session === this.session) { return; }
+    this.unsubscribe?.(); this.stopStream?.(); this.stopStream = undefined; this.session = session;
+    this.unsubscribe = session.subscribe((event) => this.changed(event));
+  }
+  connect(key: string, link: CollaborationLink): void {
+    this.disconnect(key);
+    const viewer: Viewer = { link, admission: new Cancellation(), thread: '', watch: '', epoch: '', seq: 0,
+      catalog: -1, sending: false };
+    this.viewers.set(key, viewer);
+    if (!this.stopStream) { this.stopStream = this.session!.subscribeDeviceStream(update => this.queue(update)); }
+    this.catalog = this.session!.collaborationThreads(); this.revision++;
+    this.publish();
+    if (this.selected === key) { this.online = true; this.subscribe(); }
+  }
+  disconnect(key: string): void {
+    this.viewers.get(key)?.admission.cancel(); this.viewers.delete(key);
+    if (this.selected === key) { this.online = false; }
+    for (const id of this.pending.keys()) {
+      const item = this.pending.get(id)!;
+      if (item.key === key) {
+        clearTimeout(item.timer); this.pending.delete(id);
+        item.reject(new Error(t('未收到执行端确认，请先检查会话状态，避免重复提交。')));
+      }
+    }
+    this.prune();
+    if (!this.viewers.size) {
+      this.stopStream?.(); this.stopStream = undefined; clearTimeout(this.timer); this.timer = -1; this.streamBatch.clear();
+    }
+  }
+  clear(): void {
+    for (const key of Array.from(this.viewers.keys())) { this.disconnect(key); }
+    this.select('', ''); this.drafts.clear(); this.unconfirmed.clear(); this.catalogs.clear(); this.runningDevices = []; this.error = '';
+  }
+  select(key: string, thread: string = ''): void {
+    if (key === this.selected && thread === this.threadId) { return; }
+    this.drafts.set(this.selected + '/' + this.threadId, this.draft);
+    if (this.selected !== key && this.threadId) {
+      this.transmit(this.selected, { version: 2, kind: 'watch', threadId: '', watchId: this.createId() });
+    }
+    this.selected = key; this.threadId = thread; this.threads = this.catalogs.get(key) || [];
+    this.online = this.viewers.has(key); this.remote = undefined; this.messages = []; this.current = undefined;
+    this.error = ''; this.draft = this.drafts.get(key + '/' + thread) || ''; this.subscribe();
+  }
+  private subscribe(): void {
+    this.watchId = this.createId();
+    this.transmit(this.selected, { version: 2, kind: 'watch', threadId: this.threadId, watchId: this.watchId,
+      epoch: this.remote?.epoch, seq: this.remote?.seq });
+  }
+  private transmit(key: string, packet: CollaborationPacket): void {
+    const link = this.viewers.get(key)?.link;
+    if (link) { link.send(packet).catch((error: Error) => link.close(error)); }
+  }
+  async command(action: 'create' | 'send' | 'stop'): Promise<void> {
+    const key = this.selected; const thread = this.threadId; const input = this.draft;
+    if (this.busy || !this.online || (action === 'send' && !input.trim())) { return; }
+    this.busy = true; this.error = '';
+    try {
+      const retryKey = key + '/' + (action === 'create' ? '' : thread) + '/' + action;
+      const previous = this.unconfirmed.get(retryKey);
+      const text = action === 'send' ? input : '';
+      const id = previous?.text === text ? previous.id : this.createId();
+      if (action !== 'stop') { this.unconfirmed.set(retryKey, { id, text }); }
+      const result = await new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pending.delete(id); reject(new Error(t('未收到执行端确认，请先检查会话状态，避免重复提交。')));
+        }, 20000);
+        this.pending.set(id, { key, retryKey, resolve, reject, timer });
+        this.transmit(key, { version: 2, kind: 'command', requestId: id, action, threadId: thread,
+          text: action === 'send' ? input : undefined });
+      });
+      if (this.selected === key && this.threadId === thread) {
+        if (action === 'create') { this.select(key, result); }
+        if (action === 'send' && this.draft === input) { this.draft = ''; }
+      } else if (action === 'send' && this.drafts.get(key + '/' + thread) === input) { this.drafts.delete(key + '/' + thread); }
+    } catch (error) { this.error = (error as Error).message; }
+    finally { this.busy = false; }
+  }
+  receive(key: string, packet: CollaborationPacket): void {
+    const viewer = this.viewers.get(key);
+    if (!viewer) { return; }
+    switch (packet.kind) {
+      case 'command':
+        this.execute(viewer, packet); break;
+      case 'receipt': {
+        const item = this.pending.get(packet.requestId || '');
+        if (!item || item.key !== key) { return; }
+        this.pending.delete(packet.requestId!); this.unconfirmed.delete(item.retryKey); clearTimeout(item.timer);
+        if (packet.error) { item.reject(new Error(packet.error)); } else { item.resolve(packet.threadId || ''); }
+        break;
+      }
+      case 'watch':
+        if (typeof packet.threadId !== 'string' || !packet.watchId) { throw new Error('Invalid watch'); }
+        viewer.thread = packet.threadId; viewer.watch = packet.watchId; viewer.epoch = packet.epoch || ''; viewer.seq = packet.seq || 0;
+        this.prune(); this.pump(viewer); break;
+      case 'catalog':
+        if (!Array.isArray(packet.threads)) { throw new Error('Invalid catalog'); }
+        this.catalogs.set(key, packet.threads);
+        const running = packet.threads.some(thread => thread.phase === 'running');
+        if (this.runningDevices.includes(key) !== running) {
+          this.runningDevices = running ? this.runningDevices.concat(key) : this.runningDevices.filter(device => device !== key);
+        }
+        if (this.selected === key) { this.threads = packet.threads; }
+        break;
+      case 'output':
+        if (key !== this.selected || packet.watchId !== this.watchId) { return; }
+        if (packet.error) { this.error = packet.error; return; }
+        if (packet.output?.thread.id !== this.threadId || !packet.epoch || !Number.isSafeInteger(packet.seq)) { throw new Error('Invalid output'); }
+        if (!packet.snapshot && (this.remote?.epoch !== packet.epoch || this.remote.seq + 1 !== packet.seq)) {
+          this.remote = undefined; this.subscribe(); return;
+        }
+        const value = applyCollaborationUpdate(packet.snapshot ? undefined : this.remote?.output, packet);
+        this.remote = { epoch: packet.epoch, seq: packet.seq!, output: value };
+        this.current = value.thread;
+        const start = packet.snapshot ? 0 : packet.from || 0;
+        const rows = this.messages.slice(0, start);
+        value.messages.slice(start).forEach((message, index) => {
+          const previous = this.messages[start + index];
+          if (previous?.id === message.id) { previous.update(message); rows.push(previous); }
+          else { rows.push(new CollaborationMessageState(message)); }
+        });
+        this.messages = rows; break;
+      default: throw new Error('Unexpected collaboration packet');
+    }
+  }
+  private async execute(viewer: Viewer, packet: CollaborationPacket): Promise<void> {
+    const started = Date.now();
+    const id = packet.requestId || '';
+    const reply: CollaborationPacket = { version: 2, kind: 'receipt', requestId: id, threadId: packet.threadId };
+    try {
+      if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) { throw new Error('Invalid command ID'); }
+      const session = this.session!;
+      if (packet.action === 'create') { reply.threadId = await session.createCollaborationThread('remote-' + id); }
+      else if (!session.collaborationThreads().some(item => item.id === packet.threadId)) { throw new Error(t('协同会话已不存在。')); }
+      else if (packet.action === 'stop') { await session.stop(undefined, packet.threadId); }
+      else if (packet.action === 'send' && typeof packet.text === 'string') {
+        await session.submitCollaborationInput(packet.threadId!, packet.text, id, viewer.admission);
+      } else { throw new Error('Invalid command'); }
+      Diagnostics.log('info', 'collaboration', 'admitted', { action: packet.action, durationMs: Date.now() - started });
+    } catch (error) {
+      reply.error = (error as Error).message; Diagnostics.log('warn', 'collaboration', 'command_failed', {}, error as Error);
+    }
+    if (!viewer.admission.cancelled) { viewer.link.send(reply).catch((error: Error) => viewer.link.close(error)); }
+  }
+  private changed(event: SessionEvent): void {
+    if (!this.viewers.size) { return; }
+    if (event.kind === 'stream') { return; }
+    this.flushStreams();
+    if (!['stream', 'preferences', 'draft', 'selection', 'reasoning-effort'].includes(event.kind)) {
+      const next = this.session!.collaborationThreads();
+      if (JSON.stringify(next) !== JSON.stringify(this.catalog)) { this.catalog = next; this.revision++; }
+      for (const id of this.feeds.keys()) {
+        const feed = this.feeds.get(id)!;
+        if (event.threadId && event.threadId !== id) { continue; }
+        if (!next.some(item => item.id === id)) { this.feeds.delete(id); continue; }
+        const value = this.session!.collaborationOutput(id);
+        const change = collaborationUpdate(feed.value, value);
+        if (change) { feed.value = value; this.record(feed, change); }
+      }
+    }
+    this.publish();
+  }
+  private queue(update: SessionStreamUpdate): void {
+    if (!this.feeds.has(update.threadId)) { return; }
+    const before = this.streamBatch.get(update.threadId);
+    if (before && before.messageId === update.messageId && before.step === update.step) {
+      if (update.content !== undefined) { before.content = update.content; }
+      if (update.reasoningContent) { before.reasoningContent = '1'; }
+    } else {
+      if (before) { this.flushStreams(); }
+      this.streamBatch.set(update.threadId, { threadId: update.threadId, messageId: update.messageId, step: update.step,
+        content: update.content, reasoningContent: update.reasoningContent ? '1' : undefined });
+    }
+    if (this.timer < 0) { this.timer = setTimeout(() => { this.flushStreams(); this.publish(); }, 32); }
+  }
+  private flushStreams(): void {
+    clearTimeout(this.timer); this.timer = -1;
+    for (const update of this.streamBatch.values()) { this.stream(update); }
+    this.streamBatch.clear();
+  }
+  private stream(update: SessionStreamUpdate): void {
+    const feed = this.feeds.get(update.threadId);
+    if (!feed) { return; }
+    const index = feed.value.messages.length - 1; const last = feed.value.messages[index];
+    if (!last || last.id !== update.messageId) { return; }
+    const text = update.content ?? last.content;
+    const thinking = last.thinking || !!update.reasoningContent;
+    if (text === last.content && thinking === last.thinking) { return; }
+    const offset = text.startsWith(last.content) ? last.content.length : undefined;
+    const message: CollaborationMessage = { id: last.id, role: last.role, status: last.status, error: last.error, tools: last.tools, thinking, content: offset === undefined ? text : text.slice(offset), contentOffset: offset };
+    feed.value.messages[index] = { id: last.id, role: last.role, status: last.status, error: last.error,
+      tools: last.tools, content: text, thinking };
+    this.record(feed, { version: 2, kind: 'output', from: index, output: { thread: feed.value.thread, messages: [message] } });
+  }
+  private record(feed: OutputFeed, packet: CollaborationPacket): void {
+    packet.epoch = feed.epoch; packet.seq = ++feed.seq;
+    feed.history.push(packet); feed.size += JSON.stringify(packet).length;
+    while (feed.history.length > 64 || feed.size > 256 * 1024) { feed.size -= JSON.stringify(feed.history.shift()!).length; }
+  }
+  private prune(): void {
+    for (const id of this.feeds.keys()) {
+      if (!Array.from(this.viewers.values()).some(viewer => viewer.thread === id)) { this.feeds.delete(id); }
+    }
+  }
+  private publish(): void { for (const viewer of this.viewers.values()) { this.pump(viewer); } }
+  private next(viewer: Viewer): CollaborationPacket | undefined {
+    if (viewer.catalog !== this.revision) {
+      viewer.catalog = this.revision;
+      return { version: 2, kind: 'catalog', threads: this.catalog };
+    }
+    if (!viewer.thread) { return undefined; }
+    let feed = this.feeds.get(viewer.thread);
+    if (!feed) {
+      if (!this.catalog.some(item => item.id === viewer.thread)) {
+        viewer.thread = ''; return { version: 2, kind: 'output', watchId: viewer.watch, error: t('协同会话已不存在。') };
+      }
+      feed = { epoch: this.createId(), seq: 0, value: this.session!.collaborationOutput(viewer.thread), history: [], size: 0 };
+      this.feeds.set(viewer.thread, feed);
+    }
+    if (feed.epoch === viewer.epoch && viewer.seq === feed.seq) { return undefined; }
+    const change = feed.epoch === viewer.epoch ? feed.history.find(item => item.seq === viewer.seq + 1) : undefined;
+    viewer.epoch = feed.epoch; viewer.seq = change?.seq ?? feed.seq;
+    if (change) { return { version: 2, kind: 'output', watchId: viewer.watch, epoch: change.epoch, seq: change.seq, from: change.from, output: change.output }; }
+    Diagnostics.log('debug', 'collaboration', 'snapshot_sent', { revision: feed.seq });
+    return { kind: 'output', version: 2, epoch: feed.epoch, seq: feed.seq, snapshot: true, watchId: viewer.watch, output: feed.value };
+  }
+  private async pump(viewer: Viewer): Promise<void> {
+    if (viewer.sending) { return; }
+    viewer.sending = true;
+    try {
+      while (!viewer.admission.cancelled) {
+        const packet = this.next(viewer);
+        if (!packet) { break; }
+        if (packet.kind === 'output' && JSON.stringify(packet).length > MAX_PACKET_CHARS) {
+          viewer.thread = ''; this.prune();
+          await viewer.link.send({ version: 2, kind: 'output', watchId: viewer.watch, error: t('此会话超出设备协同传输上限。') });
+        } else { await viewer.link.send(packet); }
+      }
+    } catch (error) { viewer.link.close(error as Error); }
+    finally { viewer.sending = false; }
+  }
+}
