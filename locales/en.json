@@ -527,6 +527,8 @@
   "文档没有可提取的文字。": "The document has no extractable text.",
   "PDF 没有可提取的文字，文字识别也未发现可读内容。": "The PDF has no extractable text and OCR found no readable content.",
   "PDF 打开失败（PDFKit 错误码 {0}）。": "Could not open the PDF (PDFKit error {0}).",
+  "forceOcr 是 read_file 的布尔参数，仅可对 PDF 启用。": "forceOcr is a boolean read_file option and can only be enabled for PDFs.",
+  "此设备不支持强制 OCR。": "This device does not support forced OCR.",
   "第 {0} 页没有文字层，此设备不支持文字识别。": "Page {0} has no text layer and this device does not support OCR.",
   "第 {0} 页文字识别失败：{1}": "OCR failed on page {0}: {1}",
   "图片描述需为 1–8000 字符。": "Image descriptions must contain 1–8000 characters.",

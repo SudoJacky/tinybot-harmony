@@ -211,6 +211,19 @@ async function main() {
   await assert.rejects(invoke(tools('chat'), 'read_file', { path: pdf.path }), /第 2 页文字识别失败.*OCR service unavailable/);
   assert.equal(releasedBitmaps, 4, 'An OCR failure also releases the bitmap');
   assert.equal(releasedConversions, releasedBitmaps, 'Every converted OCR input was released');
+  const readSchema = tools('chat').definitions().find(def => def.function.name === 'read_file').function.parameters;
+  assert.equal(readSchema.properties.forceOcr.type, 'boolean');
+  assert.ok(!readSchema.required.includes('forceOcr'));
+  pdfPages = ['Title only']; scanText = 'Title only\nText inside diagram';
+  const readPdf = async args => JSON.parse(await invoke(tools('chat'), 'read_file', { path: pdf.path, ...args }));
+  assert.equal((await readPdf({ forceOcr: false })).content, '\n[第 1 页]\nTitle only');
+  const forced = await readPdf({ forceOcr: true, limit: 3 });
+  assert.equal(forced.content, '\n[第 1 页]\nTitle only\n');
+  assert.ok(forced.truncated);
+  assert.equal((await readPdf({ forceOcr: true, offset: forced.nextOffset, column: forced.nextColumn })).content, 'Text inside diagram');
+  assert.equal((await readPdf({})).content, '\n[第 1 页]\nTitle only', 'Forced OCR only affects one call');
+  await assert.rejects(readPdf({ forceOcr: 'true' }), /forceOcr/);
+  await assert.rejects(invoke(tools('chat'), 'read_file', { path: item.path, forceOcr: true }), /forceOcr/);
   const emptyOffice = [
     ['empty.docx', { 'word/document.xml': '<w:document><w:body><w:p/></w:body></w:document>' }],
     ['empty.pptx', { 'ppt/slides/slide1.xml': '<a:p><a:t> </a:t></a:p>' }],

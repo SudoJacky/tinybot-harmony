@@ -316,6 +316,8 @@ async function main() {
   atApi(26);
   assert.match(await load('services/DocumentText').pdfText('/tmp/a.pdf'), /High version text/, 'API 23+ uses getTextContent');
   assert.equal(pages[0].released, 1, 'Pages are always released');
+  await assert.rejects(load('services/DocumentText').pdfText('/tmp/a.pdf', undefined, true), /此设备不支持强制 OCR/,
+    'Explicit OCR fails clearly on devices without OCR even when a text layer exists');
 
   pages.length = 0;
   pages.push({ objects: [{ type: 1, text: '第一行' }, { type: 3, text: 'ignored' }, { type: 1, text: 'second line' }], released: 0 });

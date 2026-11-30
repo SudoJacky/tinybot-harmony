@@ -116,8 +116,10 @@ function pageText(page: pdfService.PdfPage): string {
   return lines.join('\n');
 }
 
-export async function pdfText(path: string, cancellation: Cancellation = new Cancellation()): Promise<string> {
+export async function pdfText(path: string, cancellation: Cancellation = new Cancellation(), forceOcr: boolean = false): Promise<string> {
   assertPdfTextAvailable();
+  const ocrAvailable = canIUse('SystemCapability.AI.OCR.TextRecognition');
+  if (forceOcr && !ocrAvailable) { throw new Error(t('此设备不支持强制 OCR。')); }
   const document = new pdfService.PdfDocument();
   try {
     const result = document.loadDocument(path);
@@ -133,9 +135,9 @@ export async function pdfText(path: string, cancellation: Cancellation = new Can
       const page = document.getPage(i);
       try {
         const header = '\n[第 ' + (i + 1) + ' 页]\n';
-        let content = pageText(page);
+        let content = forceOcr ? '' : pageText(page);
         if (!content.trim()) {
-          if (!canIUse('SystemCapability.AI.OCR.TextRecognition')) {
+          if (!ocrAvailable) {
             const message = t('第 {0} 页没有文字层，此设备不支持文字识别。', [i + 1]);
             if (!unavailable) { unavailable = message; }
             sections.push(header + message);

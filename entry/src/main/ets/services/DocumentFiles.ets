@@ -6,7 +6,7 @@ import { Cancellation } from './Cancellation';
 
 export function isDocumentPath(path: string): boolean { return /\.(pdf|docx|xlsx|pptx)$/i.test(path); }
 
-export async function readDocumentFile(fd: number, path: string, temporaryDir: string, cancellation: Cancellation): Promise<string> {
+export async function readDocumentFile(fd: number, path: string, temporaryDir: string, cancellation: Cancellation, forceOcr?: boolean): Promise<string> {
   cancellation.check();
   if (!isDocumentPath(path)) { return readUtf8File(fd, cancellation); }
   // Loading DocumentText also loads native PDFKit; plain workspace/chat startup needs neither.
@@ -20,6 +20,6 @@ export async function readDocumentFile(fd: number, path: string, temporaryDir: s
   }
   // PDFKit takes a path, so use a private snapshot even for a shared-folder URI.
   const temporary = temporaryDir + '/.tinybot-pdf-' + util.generateRandomUUID() + '.pdf';
-  try { await copyOpenFileBytes(fd, temporary); cancellation.check(); return await documentText.pdfText(temporary, cancellation); }
+  try { await copyOpenFileBytes(fd, temporary); cancellation.check(); return await documentText.pdfText(temporary, cancellation, forceOcr); }
   finally { if (await fs.access(temporary)) { await fs.unlink(temporary); } }
 }
