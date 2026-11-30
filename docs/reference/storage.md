@@ -124,7 +124,7 @@ UIAbility 的 `filesDir` 保留旧版会话和用量，并存放诊断日志。�
 
 v3 容器依次为：8 字节 ASCII `TINYBOT3`、4 字节小端无符号索引长度、UTF-8 JSON 索引 `{metadata: string, sizes: number[]}`、按序连续保存的原始文件字节、32 字节 SHA-256。`metadata` 是备份 envelope 的 JSON 字符串；摘要覆盖从文件头到最后一个文件的所有字节，不含摘要自身。读取时校验总长度并使用本地产生的数字文件名解包到 `cacheDir/restore-<uuid>/`；通过整包校验与语义校验后再导入。正常退出或错误路径均清理暂存目录。文件没有压缩，对话和文件没有加密。
 
-envelope 的可选 `protectedKeys` 区域为 `{version:2,salt,iv,ciphertext}`，二进制字段以 Base64 编码。PBKDF2-HMAC-SHA256 使用 `tinybot-backup-openid-v2:` 加当前账号 OpenID、随机 16 字节盐、600000 次迭代派生 32 字节 AES 密钥；AES-256-GCM 使用随机 12 字节 IV、固定 AAD `tinybot-provider-keys-v2`，16 字节认证标签附在密文末尾。加密载荷包含模型服务配置、对应 API Key 与所选模型，认证服务地址防止密钥被重定向。解密发生在原始文件解包前，OpenID 不写入备份。无加密区的旧备份仍可恢复；不支持开发阶段的密码加密格式。
+envelope 的可选 `protectedKeys` 区域为 `{version:2,salt,iv,ciphertext}`，二进制字段以 Base64 编码。PBKDF2-HMAC-SHA256 使用 `tinybot-backup-openid-v2:` 加当前账号 OpenID、随机 16 字节盐、600000 次迭代派生 32 字节 AES 密钥；AES-256-GCM 使用随机 12 字节 IV、固定 AAD `tinybot-provider-keys-v2`，16 字节认证标签附在密文末尾。加密载荷保存模型配置和密钥，以及备份范围内的搜索、MCP、邮箱等连接凭据。完整备份还可保存 API 卡片和反馈身份凭据。恢复时会验证服务地址。解密发生在原始文件解包前，OpenID 不写入备份。无加密区的旧备份仍可恢复；不支持开发阶段的密码加密格式。
 
 这是基于账号标识派生的加密：同一应用、同一 OpenID 可跨设备解密，但 OpenID 不被视为独立的保密密钥，持有 OpenID 与备份即可派生密钥。其保护边界依赖账号标识和云空间的访问控制，不等同于用户独立密码或系统托管随机密钥。
 

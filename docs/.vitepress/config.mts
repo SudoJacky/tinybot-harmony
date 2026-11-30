@@ -41,6 +41,7 @@ export default defineConfig({
             { text: '指南总览', link: '/guide/' },
             { text: '对话与消息', link: '/guide/chat' },
             { text: '文件与工作区', link: '/guide/files' },
+            { text: '给文件和网页加批注', link: '/guide/annotations' },
             { text: '项目与共享工作区', link: '/guide/projects' }
           ]
         },
@@ -49,10 +50,11 @@ export default defineConfig({
           items: [
             { text: '模型服务与上下文', link: '/guide/models' },
             { text: '网页、搜索与 Skills', link: '/guide/web-and-skills' },
+            { text: '连接邮箱和 MCP 服务', link: '/guide/connections' },
             { text: '团队协作', link: '/guide/teams' },
             { text: '生活看板', link: '/guide/life-boards' },
             { text: '语音输入', link: '/guide/speech' },
-            { text: '云备份', link: '/guide/cloud-backup' }
+            { text: '备份与恢复', link: '/guide/cloud-backup' }
           ]
         },
         {

@@ -119,6 +119,10 @@ async function main() {
       content += page.content; nextOffset = page.nextOffset;
     } while (nextOffset !== undefined);
     assert.equal(content, source, file);
+    for (const [, target] of content.matchAll(/\]\(\/(?!\/)([^)#\s]+)(?:#[^)]*)?\)/g)) {
+      const chapter = (target.endsWith('/') ? target + 'index' : target) + '.md';
+      assert.ok(helpIndex.files.includes(chapter), file + ' links to a chapter unavailable in chat: ' + chapter);
+    }
   }
   const changed = parseSkill(document(helpName, 'My own guide.'));
   await assert.rejects(() => invoke(new SkillTools([changed]), 'read_skill', { name: helpName, path: 'guide/chat.md' }), /guide\/chat\.md/);

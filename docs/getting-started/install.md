@@ -1,6 +1,6 @@
 # 安装与首次启动
 
-这页说明 Tinybot 在什么设备上可安装、安装包从哪里获取、第一次打开时应用写了哪些数据，以及卸载、清除数据和升级各自会影响什么。
+第一次安装的话，先确认设备系统版本，再准备好你要用的模型服务账号。已经在旧设备上用过 Tinybot，想换机后接着聊，最好先在旧设备上[导出完整备份](/guide/cloud-backup#本地完整备份)。
 
 ## 设备与系统要求
 
@@ -30,7 +30,7 @@
 | --- | --- | --- |
 | 华为应用市场 | 已签名的发布包 | 应用已上架且对该设备可见；上架状态、年龄分级与发布地区以市场页面为准 |
 | 交付目录 | `packages/Tinybot-<版本>-<versionCode>-release-UNSIGNED.app` 与同名 `.hap` | 需完成正式签名后才能安装或提交审核 |
-| 本地构建 | `entry/build/default/outputs/default/entry-default-unsigned.hap` | 需要 DevEco Studio API 26 SDK 与 DevEco CLI，见[环境、构建与签名](/dev/setup) |
+| 本地构建 | `entry/build/default/outputs/default/entry-default-unsigned.hap` | 需要 DevEco Studio API 26 SDK 与 DevEco CLI，开发者可查阅网站上的[环境、构建与签名](https://sudojacky.github.io/tinybot-harmony/dev/setup.html) |
 
 交付目录由准备脚本生成：
 
@@ -121,11 +121,11 @@ powershell -ExecutionPolicy Bypass -File scripts\prepare-distribution.ps1 -Studi
 
 | 数据 | 位置 | 进入备份 |
 | --- | --- | --- |
-| 首次使用记录、界面偏好、2in1 分栏宽度 | 偏好库 `tinybot-ui`（由系统管理） | 否 |
-| 模型与 MCP 凭据 | 系统安全存储 | 模型 API Key 经华为账号信息加密后进入备份；MCP 与搜索凭据不导出 |
+| 首次使用记录、界面偏好、2in1 分栏宽度 | 偏好库（由系统管理） | 语言和外观可随备份恢复，首次使用进度和窗口分栏保留在原设备 |
+| 模型、搜索、MCP 和邮箱凭据 | 系统安全存储 | 完整备份与配置云备份都会单独加密保存支持的凭据，换机时用同一个华为账号恢复 |
 | 云备份快照 | 系统云目录 `tinybot-backups` | 本身就是备份产物 |
 
-具体目录职责与字段见[磁盘布局](/reference/storage)。
+想看聊天之外的附件、看板或用量能否带到新手机，可以对照[完整备份的范围](/guide/cloud-backup#完整备份的范围)。
 
 ## 卸载、清除数据与升级
 
@@ -141,7 +141,7 @@ powershell -ExecutionPolicy Bypass -File scripts\prepare-distribution.ps1 -Studi
 - 2in1 的分栏宽度与收起状态保存在 `tinybot-ui`，覆盖升级后继续生效；手机与平板不受这些键影响。
 - 本地备份与云备份都兼容 v1 格式，v1 备份恢复为无项目归属的普通会话。
 
-升级后的回归重点是会话、模型配置、草稿与工作区是否完整，可参考[发布清单](/dev/release)。
+升级后可以先打开一条旧会话，看草稿、附件和工作区文件是否还在，再到设置里核对常用的模型服务。
 
 ## 接下来
 
