@@ -333,11 +333,28 @@ async function checkInserts(browser, width) {
   }
   await dragBy(corner.x + corner.width / 2, corner.y + corner.height / 2, -slideRect.width * .07, -slideRect.height * .07);
   await dragBy(initial.x + initial.width / 2, initial.y + initial.height / 2, -slideRect.width * .04, 0);
+  const grip = outline.locator('.draft-move');
+  async function dragGrip(dx, dy) {
+    const centre = await grip.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      if (!node.contains(document.elementFromPoint(x, y))) throw new Error('Move handle is covered');
+      return {x, y};
+    });
+    await dragBy(centre.x, centre.y, dx, dy);
+  }
+  const resized = await outline.boundingBox();
+  await dragGrip(0, slideRect.y + slideRect.height - resized.y - resized.height + 3);
+  const atBottom = await outline.boundingBox();
+  assert.ok(Math.abs(atBottom.y + atBottom.height - slideRect.y - slideRect.height) < 2);
+  const flipped = await grip.boundingBox();
+  assert.ok(flipped.y + flipped.height <= atBottom.y + 2);
+  await dragGrip(slideRect.width * .04, -slideRect.height * .15);
   await note.fill('Compare channels');
   await page.getByRole('button', {name:labels.toDraft}).click();
   const updated = await page.evaluate(() => JSON.parse(window.getOfficeAnnotation()).target);
   assert.ok(Math.abs(updated.bounds.w - (initialBounds.w - .07)) < .02 && Math.abs(updated.bounds.h - (initialBounds.h - .07)) < .02);
-  assert.ok(Math.abs(updated.bounds.x - (initialBounds.x - .04)) < .02);
+  assert.ok(Math.abs(updated.bounds.x - initialBounds.x) < .02 && Math.abs(updated.bounds.y + updated.bounds.h - .85) < .02);
   await page.evaluate(() => window.ackOfficeAnnotation(true));
   assert.equal(await area.locator('.request-outline').count(), 0);
   assert.equal(await pins.count(), pinCount);
