@@ -1,5 +1,6 @@
 import { children, elements, escapeXml, OFFICE_REL, PACKAGE_REL, part, relPath, saveXml, xml } from './package.mjs';
 import { addSlideChart, CHART, slideChart, updateSlideChart } from './slide-charts.mjs';
+import { readSlideTable, TABLE_URI, tableXml } from './slide-tables.mjs';
 
 export const PRESENTATION = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 export const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -189,38 +190,49 @@ export function renderSlideElements(document, slide, entries, path, links) {
   const tree = child(contents, PRESENTATION, 'spTree');
   for (const item of children(tree, PRESENTATION, 'sp')) tree.removeChild(item);
   setChild(contents, PRESENTATION, 'bg', '<p:bg><p:bgPr>' + paint(slide.background ?? 'background') + '<a:effectLst/></p:bgPr></p:bg>', tree);
-  const ids = new Set();
-  slide.elements.forEach((item, index) => {
+  appendSlideElements(document, slide.elements, entries, path, links);
+}
+
+export function appendSlideElements(document, items, entries, path, links) {
+  if (!Array.isArray(items) || items.length > 150) throw new Error('Expected up to 150 elements to insert.');
+  const tree = elements(document, PRESENTATION, 'spTree')[0];
+  const identities = elements(tree, PRESENTATION, 'cNvPr');
+  const ids = new Set(identities.map((node) => node.getAttribute('name')));
+  let nextId = Math.max(1, ...identities.map((node) => Number(node.getAttribute('id')))) + 1;
+  const append = (source) => tree.insertBefore(fragment(document, source), child(tree, PRESENTATION, 'extLst') || null);
+  items.forEach((item) => {
     if (!item || typeof item.id !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(item.id) || ids.has(item.id)) {
       throw new Error('Each slide element needs a unique ID.');
     }
     ids.add(item.id);
-    const id = index + 2;
+    const id = nextId++;
     const description = item.alt === undefined ? '' : ' descr="' + escapeXml(item.alt) + '"';
     const identity = '<p:cNvPr id="' + id + '" name="' + item.id + '"' + description + '/>';
-    if (item.type === 'chart') {
+    if (item.type === 'chart' || item.type === 'table') {
       const box = transform(item, 'p');
-      const relation = addSlideChart(entries, path, links, id, item);
-      tree.appendChild(fragment(document, '<p:graphicFrame><p:nvGraphicFramePr>' + identity +
-        '<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>' + box + '<a:graphic><a:graphicData uri="' + CHART + '">' +
-        '<c:chart xmlns:c="' + CHART + '" r:id="' + relation + '"/></a:graphicData></a:graphic></p:graphicFrame>'));
+      const table = item.type === 'table';
+      const content = table ? tableXml(item.rows, item.w * EMU, item.h * EMU) :
+        '<c:chart xmlns:c="' + CHART + '" r:id="' + addSlideChart(entries, path, links, id, item) + '"/>';
+      append('<p:graphicFrame><p:nvGraphicFramePr>' + identity +
+        '<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>' + box + '<a:graphic><a:graphicData uri="' +
+        (table ? TABLE_URI : CHART) + '">' + content + '</a:graphicData></a:graphic></p:graphicFrame>');
       return;
     }
     const box = transform(item);
     if (item.type === 'image') {
       const relation = addImage(entries, path, links, item.data, id);
-      tree.appendChild(fragment(document, '<p:pic><p:nvPicPr>' + identity + '<p:cNvPicPr/><p:nvPr/></p:nvPicPr>' +
+      append('<p:pic><p:nvPicPr>' + identity + '<p:cNvPicPr/><p:nvPr/></p:nvPicPr>' +
         '<p:blipFill><a:blip r:embed="' + relation + '"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
-        '<p:spPr>' + box + geometry('rect') + '</p:spPr></p:pic>'));
+        '<p:spPr>' + box + geometry('rect') + '</p:spPr></p:pic>');
       return;
     }
     if (item.type !== 'text' && item.type !== 'shape') throw new Error('Unsupported slide element type: ' + item.type);
     const shape = item.type === 'text' ? 'rect' : item.shape;
     const properties = box + geometry(shape) + paint(item.fill ?? 'none') +
       line(item.stroke ?? (shape === 'line' ? 'accent' : 'none'), item.strokeWidth);
-    tree.appendChild(fragment(document, '<p:sp><p:nvSpPr>' + identity + '<p:cNvSpPr' +
+    append('<p:sp><p:nvSpPr>' + identity + '<p:cNvSpPr' +
       (item.type === 'text' ? ' txBox="1"' : '') + '/><p:nvPr/></p:nvSpPr><p:spPr>' + properties + '</p:spPr>' +
-      (item.type === 'text' ? textBody(item) : '') + '</p:sp>'));
+      (item.type === 'text' ? textBody(item) : '') + '</p:sp>');
   });
 }
 
@@ -245,6 +257,8 @@ export function inspectSlideElements(document, entries, path) {
   return slideElements(document).flatMap((element) => {
     const descriptor = identity(element);
     if (element.localName === 'graphicFrame') {
+      const rows = readSlideTable(element);
+      if (rows) return [{ id: descriptor?.getAttribute('name'), type: 'table', ...readBox(child(element, PRESENTATION, 'xfrm')), rows }];
       const chart = slideChart(entries, path, element);
       if (!chart) return [];
       const { chartPath: _path, ...data } = chart;
@@ -286,14 +300,18 @@ export function updateSlideElement(document, entries, path, links, name, changes
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new Error('Expected element changes.');
   const geometryKeys = ['x', 'y', 'w', 'h', 'rotate'];
   if (item.localName === 'graphicFrame') {
-    const fields = ['chart', 'categories', 'series', 'title', 'legend', 'colors'];
-    if (Object.keys(changes).some((key) => !geometryKeys.includes(key) && !fields.includes(key))) throw new Error('Invalid chart change for ' + name);
-    if (!slideChart(entries, path, item)) throw new Error('Unsupported chart element: ' + name);
+    const table = elements(item, DRAWING, 'tbl')[0];
+    const fields = table ? ['rows'] : ['chart', 'categories', 'series', 'title', 'legend', 'colors'];
+    if (Object.keys(changes).some((key) => !geometryKeys.includes(key) && !fields.includes(key))) throw new Error('Invalid graphic change for ' + name);
+    if (!table && !slideChart(entries, path, item)) throw new Error('Unsupported chart element: ' + name);
     if (geometryKeys.some((key) => Object.hasOwn(changes, key))) {
       const previous = readBox(child(item, PRESENTATION, 'xfrm'));
       setChild(item, PRESENTATION, 'xfrm', transform({ ...previous, ...changes }, 'p'), child(item, DRAWING, 'graphic'));
     }
-    if (fields.some((key) => Object.hasOwn(changes, key))) updateSlideChart(entries, path, item, changes);
+    if (table && Object.hasOwn(changes, 'rows')) {
+      const box = readBox(child(item, PRESENTATION, 'xfrm'));
+      table.parentNode.replaceChild(fragment(document, tableXml(changes.rows, box.w * EMU, box.h * EMU)), table);
+    } else if (!table && fields.some((key) => Object.hasOwn(changes, key))) updateSlideChart(entries, path, item, changes);
     return;
   }
   const textKeys = ['text', 'fontSize', 'fontFace', 'color', 'bold', 'italic', 'align', 'verticalAlign'];

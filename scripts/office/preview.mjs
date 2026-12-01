@@ -1,6 +1,7 @@
 import { children, elements, OFFICE_REL, openPackage, related, relPath, root, xml } from './package.mjs';
 import { deckTheme } from './slide-elements.mjs';
 import { slideChart } from './slide-charts.mjs';
+import { readSlideTable } from './slide-tables.mjs';
 
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const SHEET = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -128,9 +129,10 @@ function presentation(bytes) {
     const shapes = children(first(contents, SLIDE, 'spTree'), SLIDE).flatMap((shape) => {
       if (!['sp', 'pic', 'graphicFrame'].includes(shape.localName)) return [];
       const chart = shape.localName === 'graphicFrame' ? slideChart(entries, path, shape) : undefined;
-      if (shape.localName === 'graphicFrame' && !chart) return [];
+      const table = shape.localName === 'graphicFrame' ? readSlideTable(shape) : undefined;
+      if (shape.localName === 'graphicFrame' && !chart && !table) return [];
       const properties = first(shape, SLIDE, 'spPr');
-      const transform = chart ? first(shape, SLIDE, 'xfrm') : first(properties, DRAW, 'xfrm');
+      const transform = chart || table ? first(shape, SLIDE, 'xfrm') : first(properties, DRAW, 'xfrm');
       const offset = first(transform, DRAW, 'off');
       const extent = first(transform, DRAW, 'ext');
       if (!offset || !extent) return [];
@@ -154,7 +156,7 @@ function presentation(bytes) {
       const blip = first(first(shape, SLIDE, 'blipFill'), DRAW, 'blip');
       const identity = elements(shape, SLIDE, 'cNvPr')[0];
       const stroke = first(properties, DRAW, 'ln');
-      return [{ ...coordinates, paragraphs, chart, image: image(entries, path, value(blip, OFFICE_REL, 'embed')),
+      return [{ ...coordinates, paragraphs, chart, table, image: image(entries, path, value(blip, OFFICE_REL, 'embed')),
         label: identity?.getAttribute('name'), id: identity?.getAttribute('id'),
         alt: identity?.getAttribute('descr'), preset: first(properties, DRAW, 'prstGeom')?.getAttribute('prst'),
         verticalAlign: first(textBody, DRAW, 'bodyPr')?.getAttribute('anchor'),

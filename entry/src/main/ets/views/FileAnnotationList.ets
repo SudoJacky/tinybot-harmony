@@ -1,7 +1,7 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
-import { FileAnnotation, MAX_ANNOTATION_COMMENT } from '../model/FileAnnotation';
+import { FileAnnotation, fileAnnotationLabel, MAX_ANNOTATION_COMMENT } from '../model/FileAnnotation';
 import { t } from '../model/I18n';
 
 @Component
@@ -29,14 +29,14 @@ export struct FileAnnotationList {
 
   @Builder
   private entry(item: FileAnnotation, index: number) {
-    Column({ space: 5 }) {
+    Column({ space: Space.sm }) {
       Row({ space: 6 }) {
-        Text(String(index + 1)).fontSize(11).fontWeight(FontWeight.Medium).width(22).height(22)
-          .borderRadius(11).textAlign(TextAlign.Center).backgroundColor(this.appearance.accent).fontColor(this.appearance.onAccent)
+        Text(String(index + 1)).fontSize(12).fontWeight(FontWeight.Medium).width(24).height(24)
+          .borderRadius(8).textAlign(TextAlign.Center).backgroundColor(this.appearance.accentContainer).fontColor(this.appearance.onAccentContainer)
         Column({ space: 2 }) {
-          Text(item.path.split('/').pop()).fontSize(12).fontWeight(FontWeight.Medium)
+          Text(fileAnnotationLabel(item)).fontSize(13).fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(item.location).fontSize(11).fontColor($r('app.color.text_secondary'))
+          Text(item.path.split('/').pop()).fontSize(11).fontColor($r('app.color.text_secondary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         if (this.editable) {
@@ -55,9 +55,11 @@ export struct FileAnnotationList {
             .onClick(() => this.change(item.id, this.comment))
         }.justifyContent(FlexAlign.End).width('100%')
       } else {
-        Text(item.comment).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary')).width('100%')
+        Text(item.comment).fontFamily(this.appearance.fontFamily).fontSize(14).lineHeight(21)
+          .fontColor($r('app.color.text_primary')).width('100%')
       }
-    }.padding(Space.sm).width('100%').alignItems(HorizontalAlign.Start)
+    }.padding({ top: Space.md, bottom: Space.md, left: Space.md, right: Space.md })
+    .width('100%').alignItems(HorizontalAlign.Start)
   }
 
   build() {
@@ -66,14 +68,18 @@ export struct FileAnnotationList {
         Scroll() {
           Column() {
             ForEach(this.items, (item: FileAnnotation, index: number) => {
+              if (index > 0) {
+                Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: Space.md, right: Space.md })
+              }
               this.entry(item, index)
-            }, (item: FileAnnotation) => item.id + ':' + item.comment)
+            }, (item: FileAnnotation, index: number) => item.id + ':' + index + ':' + item.comment)
           }.width('100%')
         }.constraintSize({ maxHeight: 238 }).scrollBar(BarState.Auto).width('100%')
           .backgroundColor($r('app.color.surface')).borderRadius(Radius.md)
           .border({ width: 0.5, color: $r('app.color.divider') })
       }
-      Button(t('{0} 条批注', [this.items.length])).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.tonalSmall)
+      Button(this.items.some((item: FileAnnotation) => item.insert !== undefined) ? t('{0} 条改稿要求', [this.items.length]) :
+        t('{0} 条批注', [this.items.length])).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.tonalSmall)
         .id(this.editable ? 'draft-file-annotations' : 'sent-file-annotations')
         .onClick(() => { this.expanded = !this.expanded; this.editing = ''; })
     }.alignItems(this.editable ? HorizontalAlign.Start : HorizontalAlign.End)

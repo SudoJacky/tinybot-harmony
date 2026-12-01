@@ -1,4 +1,14 @@
+import { t } from './I18n';
+
 export type FileAnnotationKind = 'element' | 'slide' | 'cells' | 'text';
+export type SlideInsertKind = 'slide' | 'text' | 'image' | 'chart' | 'shape' | 'table';
+export interface SlideBounds { x: number; y: number; w: number; h: number; }
+
+export interface SlideInsert {
+  type: SlideInsertKind;
+  preset?: string;
+  asset?: string;
+}
 
 export interface FileAnnotationTarget {
   kind: FileAnnotationKind;
@@ -6,6 +16,8 @@ export interface FileAnnotationTarget {
   excerpt?: string;
   slide?: number;
   elementId?: string;
+  insert?: SlideInsert;
+  bounds?: SlideBounds;
 }
 
 export interface FileAnnotation extends FileAnnotationTarget {
@@ -17,6 +29,13 @@ export interface FileAnnotation extends FileAnnotationTarget {
 
 export const MAX_FILE_ANNOTATIONS = 20;
 export const MAX_ANNOTATION_COMMENT = 2000;
+
+export function fileAnnotationLabel(item: FileAnnotation): string {
+  if (item.kind !== 'slide' || !item.slide || item.insert) { return item.location; }
+  const detail = item.excerpt?.trim() || item.elementId;
+  const page = t('第 {0} 页', [item.slide]);
+  return detail ? page + ' · ' + detail : page;
+}
 
 export function validateFileAnnotations(items: FileAnnotation[]): void {
   if (!Array.isArray(items) || items.length > MAX_FILE_ANNOTATIONS) { throw new Error('Invalid file annotation count'); }
@@ -34,6 +53,22 @@ export function validateFileAnnotations(items: FileAnnotation[]): void {
       throw new Error('Invalid file annotation');
     }
     ids.add(item.id);
+    if (item.insert !== undefined) {
+      const insert = item.insert;
+      if (!insert || item.kind !== 'slide' || !item.slide || item.elementId !== undefined ||
+        !['slide', 'text', 'image', 'chart', 'shape', 'table'].includes(insert.type) ||
+        (insert.asset !== undefined && (insert.type !== 'image' || typeof insert.asset !== 'string' ||
+          !insert.asset.trim() || insert.asset.length > 1024)) ||
+        (insert.preset !== undefined && !(insert.type === 'chart' && ['bar', 'line', 'doughnut'].includes(insert.preset)) &&
+          !(insert.type === 'shape' && ['rect', 'ellipse', 'rightArrow', 'line'].includes(insert.preset))) ||
+        (insert.type === 'slide' && item.bounds !== undefined)) { throw new Error('Invalid slide insertion request'); }
+    }
+    if (item.bounds !== undefined) {
+      const box = item.bounds;
+      if (item.kind !== 'slide' || !item.slide || !box ||
+        ![box.x, box.y, box.w, box.h].every((value: number) => Number.isFinite(value) && value >= 0 && value <= 1) ||
+        box.x + box.w > 1.000001 || box.y + box.h > 1.000001) { throw new Error('Invalid slide selection bounds'); }
+    }
   }
 }
 
@@ -41,7 +76,7 @@ export function fileAnnotationContext(items?: FileAnnotation[]): string {
   if (!items?.length) { return ''; }
   return JSON.stringify({ type: 'file_annotations', annotations: items.map((item): FileAnnotationContext => {
     return { path: item.path, version: item.version, kind: item.kind, location: item.location,
-      excerpt: item.excerpt, slide: item.slide, elementId: item.elementId, comment: item.comment };
+      excerpt: item.excerpt, slide: item.slide, elementId: item.elementId, insert: item.insert, bounds: item.bounds, comment: item.comment };
   }) });
 }
 
