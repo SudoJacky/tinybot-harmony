@@ -55,7 +55,8 @@
   min-height: var(--tool-size); min-width: var(--tool-size); padding: 0 5px; border: 0; border-radius: var(--item-radius); margin: 0; color: var(--ink); background: transparent;
 }
 .presentation .creation-tools { gap: 1px; margin-inline-end: auto; }
-.presentation #toolbar button { border-radius: var(--pill); }
+.presentation #toolbar button { border-radius: var(--pill); -webkit-tap-highlight-color: transparent; }
+.presentation #toolbar button:enabled:active { background: var(--field); box-shadow: none; }
 .presentation #toolbar .tool-icon { width: 16px; height: 16px; }
 .presentation #toolbar .page-switch { gap: 6px; padding-inline: 9px; }
 .presentation .slide-navigation[inert] { opacity: .6; }
