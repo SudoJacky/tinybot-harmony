@@ -126,13 +126,13 @@ export class MarkdownDocument {
 }
 function tableCells(line: string): string[] { return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim()); }
 // Bare URLs stop before CJK/fullwidth punctuation and trailing sentence punctuation.
-const SPAN_PATTERN: RegExp = new RegExp('!?\\[([^\\]]*)\\]\\((https?://[^\\s)]+)\\)|\\*\\*([^*]+)\\*\\*|__([^_]+)__|`([^`]+)`|\\*([^*]+)\\*|~~([^~]+)~~|' +
+const SPAN_PATTERN: RegExp = new RegExp('!?\\[([^\\]]*)\\]\\((https?://[^\\s)]+|tinybot://go/[a-z][a-z0-9-]*)\\)|\\*\\*([^*]+)\\*\\*|__([^_]+)__|`([^`]+)`|\\*([^*]+)\\*|~~([^~]+)~~|' +
   '(https?://[^\\s<>()\\[\\]\\u3000-\\u303f\\uff01-\\uff1f]*[^\\s<>()\\[\\].,;:!?\'"\\u3000-\\u303f\\uff01-\\uff1f])', 'g');
 export function markdownSpans(text: string): MarkdownSpan[] {
   if (!text.includes('$') && !text.includes('\\(')) { return plainSpans(text); }
   const spans: MarkdownSpan[] = [];
   // Consume the earliest token, so code protects delimiters and math protects TeX asterisks.
-  const protectedToken = /(`+)[\s\S]*?\1|!?\[[^\]]*\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|~~[^~]+~~/g;
+  const protectedToken = /(`+)[\s\S]*?\1|!?\[[^\]]*\]\((?:https?:\/\/[^\s)]+|tinybot:\/\/go\/[a-z][a-z0-9-]*)\)|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|~~[^~]+~~/g;
   let start = 0; let index = 0; let match = protectedToken.exec(text);
   while (index < text.length) {
     if (match && index === match.index) {

@@ -293,6 +293,7 @@ struct UiSurface {
 
 @Component
 export struct InteractiveAnswer {
+  onGuideLink?: (id: string) => void;
   @Prop viewportHeight: number = 0;
   @Prop frameless: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
@@ -318,7 +319,7 @@ export struct InteractiveAnswer {
       // ForEach retains keyed item closures. Read the current state by index so reused children receive new chunks.
       ForEach(this.parts, (part: UiPart, index: number) => {
         if (part.kind === 'text') {
-          MarkdownView({ content: this.parts[index].content, streaming: this.streaming, selectable: this.selectable,
+          MarkdownView({ onGuideLink: this.onGuideLink, content: this.parts[index].content, streaming: this.streaming, selectable: this.selectable,
             chatSpacing: this.chatSpacing })
         }
         else if (!this.allowSurface) {

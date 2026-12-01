@@ -165,13 +165,13 @@ export class WebDavWorkspaceFiles {
       truncated: more, nextOffset: more ? offset + 200 : undefined };
   }
 
-  read(mount: WebDavMount, path: string, cancellation: Cancellation, maximumTextBytes?: number): Promise<WorkspaceText> {
+  read(mount: WebDavMount, path: string, cancellation: Cancellation, maximumTextBytes?: number, forceOcr?: boolean): Promise<WorkspaceText> {
     return withWebDavShare(mount.folder.webDavConnectionId as string, mount.folder.uri,
-      (session) => this.readFile(session, remoteUrl(mount), path, cancellation, maximumTextBytes));
+      (session) => this.readFile(session, remoteUrl(mount), path, cancellation, maximumTextBytes, forceOcr));
   }
 
   private async readFile(session: rcp.Session, address: string, path: string, cancellation: Cancellation,
-    maximumTextBytes?: number): Promise<WorkspaceText> {
+    maximumTextBytes?: number, forceOcr?: boolean): Promise<WorkspaceText> {
     if (address.endsWith('/')) { throw new Error(t('请选择共享文件夹中的文件。')); }
     if (maximumTextBytes !== undefined && isDocumentPath(path)) {
       throw new ToolFailure('INVALID_ARGUMENTS', t('请用 read_file 读取云端文档的提取文本。'), 'fix_arguments');
@@ -182,7 +182,7 @@ export class WebDavWorkspaceFiles {
       cancellation.check();
       const file = await fs.open(temporary, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
       try {
-        const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation) :
+        const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation, forceOcr) :
           await readUtf8File(file.fd, cancellation, maximumTextBytes);
         return { path: path, content: content, version: strongEtag(response.headers) };
       } finally { await fs.close(file); }
