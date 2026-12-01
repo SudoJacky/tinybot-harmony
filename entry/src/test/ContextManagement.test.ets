@@ -78,7 +78,7 @@ export default function contextTests(): void {
       }
       const config = emptyData().config; config.contextWindow = 32768;
       const model = new SummaryModel(); let saves = 0;
-      const history = await prepareSessionContext(thread, model, new Cancellation(), false, config, 'rules', [], async () => { saves++; }, () => {});
+      const history = await prepareSessionContext(thread, model, new Cancellation(), false, config, [{ name: 'instructions', content: 'rules' }], [], async () => { saves++; }, () => {});
       expect(saves).assertEqual(1); expect((thread.compaction?.firstKeptStep || 0) > 0).assertTrue();
       expect(history.some((item) => item.content === 'finish the task')).assertTrue();
       expect(estimateContextTokens(history) <= contextInputBudget(32768)).assertTrue();
@@ -94,7 +94,7 @@ export default function contextTests(): void {
       const thread = fixture(); const full = '中'.repeat(20000) + 'END';
       thread.messages[3].steps = [{ content: '', tools: [{ call: { id: 'large', type: 'function', function: { name: 'execute_code', arguments: '{}' } }, status: 'complete', output: full }] }];
       const config = emptyData().config; config.contextWindow = 400000;
-      const history = await prepareSessionContext(thread, new SummaryModel(), new Cancellation(), false, config, '', [], async () => {}, () => {});
+      const history = await prepareSessionContext(thread, new SummaryModel(), new Cancellation(), false, config, [], [], async () => {}, () => {});
       const result = history.find((item) => item.toolCallId === 'large');
       expect(result?.content).assertEqual(full);
       expect(result?.content.includes('contextPreview')).assertFalse();
@@ -107,7 +107,7 @@ export default function contextTests(): void {
       const before = estimateContextTokens(projectedHistory(threadEntries(thread), thread.compaction));
       expect(before > contextInputBudget(32768) && before < 32768 - 4096).assertTrue();
       const model = new SummaryModel(); let saved = 0;
-      const history = await prepareSessionContext(thread, model, new Cancellation(), false, config, '', [],
+      const history = await prepareSessionContext(thread, model, new Cancellation(), false, config, [], [],
         async () => { saved++; }, () => {});
       expect(saved).assertEqual(1);
       expect(model.limits[0]).assertEqual(4096);

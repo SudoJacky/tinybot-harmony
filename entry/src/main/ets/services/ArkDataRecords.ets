@@ -1,6 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { preferences, relationalStore } from '@kit.ArkData';
 
+const SELECT_RECORD = 'SELECT part, part_count, body, record_id FROM records WHERE scope = ? AND record_id = ? ORDER BY part';
+
 export interface StoredRecord { scope: string; id: string; text?: string; }
 export interface RecordSize { id: string; bytes: number; }
 type WriteRecord = (record: StoredRecord) => Promise<void>;
@@ -45,21 +47,30 @@ export class ArkDataRecords {
   async close(): Promise<void> { await this.store.close(); }
 
   async read(scope: string, id: string): Promise<string | undefined> {
-    const rows = await this.store.querySql('SELECT part, part_count, body FROM records WHERE scope = ? AND record_id = ? ORDER BY part', [scope, id]);
-    return this.readParts(rows);
+    const rows = await this.store.querySql(SELECT_RECORD, [scope, id]);
+    return this.collectRecords(rows).get(id);
   }
 
-  private readParts(rows: relationalStore.ResultSet): string | undefined {
+  async readScope(scope: string): Promise<Map<string, string>> {
+    const rows = await this.store.querySql('SELECT part, part_count, body, record_id FROM records WHERE scope = ? ORDER BY record_id, part', [scope]);
+    return this.collectRecords(rows);
+  }
+
+  private collectRecords(rows: relationalStore.ResultSet): Map<string, string> {
+    const result = new Map<string, string>();
     try {
-      const parts: string[] = [];
-      let count = 0;
+      let parts: string[] = [];
+      let count = 0, id = '';
       while (rows.goToNextRow()) {
-        if (!parts.length) { count = rows.getLong(1); }
-        if (rows.getLong(0) !== parts.length || rows.getLong(1) !== count) { throw new Error('Invalid ArkData record chunks'); }
+        if (!parts.length) { count = rows.getLong(1); id = rows.getString(3); }
+        if (rows.getString(3) !== id || rows.getLong(0) !== parts.length || rows.getLong(1) !== count || count < 1) {
+          throw new Error('Invalid ArkData record chunks');
+        }
         parts.push(rows.getString(2));
+        if (parts.length === count) { result.set(id, parts.join('')); parts = []; }
       }
-      if (parts.length !== count) { throw new Error('Incomplete ArkData record'); }
-      return parts.length ? parts.join('') : undefined;
+      if (parts.length) { throw new Error('Incomplete ArkData record'); }
+      return result;
     } finally { rows.close(); }
   }
 
@@ -72,8 +83,13 @@ export class ArkDataRecords {
     } finally { rows.close(); }
   }
 
-  async sizes(scope: string): Promise<RecordSize[]> {
-    const rows = await this.store.querySql('SELECT record_id, SUM(length(CAST(body AS BLOB))) FROM records WHERE scope = ? GROUP BY record_id', [scope]);
+  async sizes(scope: string, childScopePrefix?: string): Promise<RecordSize[]> {
+    // Child records belong to the parent whose ID follows the scope prefix.
+    const rows = childScopePrefix ? await this.store.querySql(
+      'SELECT owner, SUM(bytes) FROM (SELECT record_id AS owner, length(CAST(body AS BLOB)) AS bytes FROM records WHERE scope = ? ' +
+      'UNION ALL SELECT substr(scope, ?), length(CAST(body AS BLOB)) FROM records WHERE scope GLOB ?) GROUP BY owner',
+      [scope, childScopePrefix.length + 1, childScopePrefix + '*']) :
+      await this.store.querySql('SELECT record_id, SUM(length(CAST(body AS BLOB))) FROM records WHERE scope = ? GROUP BY record_id', [scope]);
     try {
       const result: RecordSize[] = [];
       while (rows.goToNextRow()) { result.push({ id: rows.getString(0), bytes: rows.getLong(1) }); }
@@ -85,9 +101,9 @@ export class ArkDataRecords {
     if (!records.length) { return Promise.resolve(); }
     const operation = this.writes.then(() => this.transact(async (transaction) => {
       for (const before of expected) {
-        const rows = await transaction.querySql('SELECT part, part_count, body FROM records WHERE scope = ? AND record_id = ? ORDER BY part',
+        const rows = await transaction.querySql(SELECT_RECORD,
           [before.scope, before.id]);
-        if (this.readParts(rows) !== before.text) { throw new Error('Record changed before saving: ' + before.id); }
+        if (this.collectRecords(rows).get(before.id) !== before.text) { throw new Error('Record changed before saving: ' + before.id); }
       }
       for (const record of records) { await this.replace(transaction, record); }
     }));
@@ -101,16 +117,16 @@ export class ArkDataRecords {
     if (version === '1') { return false; }
     if (version !== undefined) { throw new Error('Unsupported ArkData storage version'); }
     return this.transact(async (transaction) => {
-      const marker = await transaction.querySql('SELECT part, part_count, body FROM records WHERE scope = ? AND record_id = ? ORDER BY part',
+      const marker = await transaction.querySql(SELECT_RECORD,
         ['migration', 'version']);
-      const current = this.readParts(marker);
+      const current = this.collectRecords(marker).get('version');
       if (current === '1') { return false; }
       if (current !== undefined) { throw new Error('Unsupported ArkData storage version'); }
       await source(async (record) => {
         await this.replace(transaction, record);
-        const rows = await transaction.querySql('SELECT part, part_count, body FROM records WHERE scope = ? AND record_id = ? ORDER BY part',
+        const rows = await transaction.querySql(SELECT_RECORD,
           [record.scope, record.id]);
-        if (this.readParts(rows) !== record.text) { throw new Error('ArkData migration readback mismatch'); }
+        if (this.collectRecords(rows).get(record.id) !== record.text) { throw new Error('ArkData migration readback mismatch'); }
       });
       await this.replace(transaction, { scope: 'migration', id: 'version', text: '1' });
       return true;

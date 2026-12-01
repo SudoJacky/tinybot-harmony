@@ -85,6 +85,7 @@ class EmptyTools implements AgentTools {
   async execute(_call: ToolCall, cancellation: Cancellation): Promise<string> { cancellation.check(); return 'ok'; }
 }
 class Resources implements SessionResources {
+  authorizeGeneration?: () => Promise<void>;
   agentTools: AgentTools = new EmptyTools();
   ids: number = 100;
   workspaces: string[] = [];
@@ -935,6 +936,7 @@ export default function sessionServiceTests(): void {
     });
     it('resumesInterruptedFormWithoutReplayingWritesOrConsumingDraftAndWaitsThroughContinuation', 0, async () => {
       const data = seed(); const thread = data.threads[0]; thread.draft = 'unsent draft';
+      data.providerProfiles![0].models.push('new-model');
       const definition: InputForm = { title: 'Choose', fields: [{ name: 'choice', label: 'Choice', type: 'text', required: true }] };
       const form: ToolCall = { id: 'ask', type: 'function', function: { name: 'request_user_input', arguments: JSON.stringify(definition) } };
       const write: ToolCall = { id: 'write', type: 'function', function: { name: 'write_file', arguments: '{"path":"a.txt","content":"saved"}' } };
@@ -943,10 +945,17 @@ export default function sessionServiceTests(): void {
           { call: write, status: 'complete', output: 'saved' }, { call: form, status: 'interrupted', output: '' }] }] }];
       const f = new Fixture(data); const approval = new ToolApproval(); f.resources.agentTools = new InteractionTools(approval); await f.session.initialize();
       const entered = new Gate(); const release = new Gate(); f.provider.respond = async () => { entered.open(); await release.promise; return reply('continued'); };
-      const resume = f.session.resumeForm('a', 'ask'); let idle = false; const waiting = f.session.waitForIdle().then(() => { idle = true; });
+      const authorization = new Gate(); f.resources.authorizeGeneration = () => authorization.promise;
+      const resume = f.session.resumeForm('a', 'ask');
+      expect(await f.session.selectModel('test', 'new-model')).assertTrue();
+      const started = new Gate();
+      const unsubscribe = f.session.subscribe((event) => { if (event.state.phase === 'running') { started.open(); } });
+      authorization.open(); await started.promise; unsubscribe();
+      let idle = false; const waiting = f.session.waitForIdle().then(() => { idle = true; });
       approval.submit(['yes']); await entered.promise; expect(idle).assertFalse();
       expect(f.provider.requests[0].messages.some((item) => item.toolCallId === 'ask' && item.content.includes('yes'))).assertTrue();
       release.open(); await resume; await waiting; const saved = await f.repository.load();
+      expect(active(saved).modelRef?.modelId).assertEqual('new-model'); expect(f.provider.requests[0].model).assertEqual('new-model');
       expect(active(saved).draft).assertEqual('unsent draft'); expect(active(saved).messages[1].steps?.[0].tools[0].output).assertEqual('saved');
       expect(active(saved).messages[1].steps?.[0].tools[1].status).assertEqual('complete'); expect(active(saved).messages[3].content).assertEqual('continued');
     });

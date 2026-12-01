@@ -18,8 +18,9 @@ import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelChoice, ProviderProfile, availableModels } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
-import { ExtensionSettings, SkillData, defaultExtensions } from '../model/Skills';
+import { ExtensionSettings, SkillData, defaultExtensions, expandSkillCommand } from '../model/Skills';
 import { SkillQuery, skillDraft } from '../model/SkillCompletion';
+import { chatTurnInput } from '../services/SessionContext';
 import { InputMode } from '../model/PendingInput';
 import { matchingThreads } from '../model/SessionManagement';
 import { SessionEvent, SessionPhase, SessionState, SettingsToggle } from '../services/SessionContracts';
@@ -30,7 +31,8 @@ import { MessageViewModel, ThreadViewModel } from './SessionViewModels';
 
 export { AgentStepViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
-interface ThreadSearchCache {
+interface ThreadListCache {
+  lists: Map<boolean, ThreadViewModel[]>;
   query: string;
   archived: boolean;
   results?: ThreadViewModel[];
@@ -95,8 +97,7 @@ export class ChatViewModel {
   visibleMessageCount: number = 60;
   config: ModelConfig = defaultConfig();
   threads: ThreadViewModel[] = [];
-  private readonly threadSearch: ThreadSearchCache = { query: '', archived: false };
-  private readonly threadLists: Map<boolean, ThreadViewModel[]> = new Map();
+  private threadListCache: ThreadListCache = { query: '', archived: false, lists: new Map() };
   active: ThreadViewModel = new ThreadViewModel({ id: '', title: '新对话', updatedAt: 0, messages: [] });
   settings: SettingsViewModel = new SettingsViewModel();
   providerEditor: ProviderEditorViewModel = new ProviderEditorViewModel();
@@ -125,9 +126,9 @@ export class ChatViewModel {
   private project(event: SessionEvent): void {
     const diagnosticMark = Diagnostics.begin();
     try {
-      if (event.data || event.kind === 'thread') { this.threadLists.clear(); }
+      if (event.data || event.kind === 'thread') { this.threadListCache.lists.clear(); }
       if (event.data || event.kind === 'thread' || event.kind === 'message' || event.stream?.some((update) => update.content !== undefined)) {
-        this.threadSearch.results = undefined;
+        this.threadListCache.results = undefined;
       }
       this.projectState(event.state);
       if (event.data) { this.projectData(event.data); }
@@ -147,7 +148,13 @@ export class ChatViewModel {
       }
       if (event.kind === 'teams' && event.threadId === this.active.id) { this.teams = event.teams || []; }
       if (event.kind === 'thread' && event.thread) {
-        this.threads.find((thread) => thread.id === event.threadId)?.updateMetadata(event.thread);
+        const view = this.threads.find((thread) => thread.id === event.threadId);
+        if (view) {
+          const listChanged = view.title !== event.thread.title || view.pinned !== (event.thread.pinned === true);
+          view.updateMetadata(event.thread);
+          // Publish the changed filter/order to the sidebar while retaining the thread and message views.
+          if (listChanged) { this.threadListCache = { query: '', archived: false, lists: new Map() }; }
+        }
         if (event.threadId === this.active.id) { this.draft = event.thread.draft || ''; }
       }
       if (event.kind === 'draft') {
@@ -235,8 +242,12 @@ export class ChatViewModel {
     const name = this.providerProfiles.find((item) => item.id === ref.providerId)?.name || t('已删除服务');
     return name + ' · ' + ref.modelId + (this.configured ? '' : t(' · 不可用'));
   }
-  get contextDraft(): ContextTokenItem[] { return draftBreakdown(this.draft,
-    referenceContext(this.active.references) + (this.active.panelContext || '') + fileAnnotationContext(this.active.annotations), this.active.attachments); }
+  get contextDraft(): ContextTokenItem[] {
+    const input = chatTurnInput(this.draft, this.active.sideChat, this.active.teamEnabled, this.extensions.skills);
+    const text = input.skill ? expandSkillCommand(input.text, this.extensions.skills)! : input.text;
+    return draftBreakdown(text, referenceContext(this.active.references) + (this.active.panelContext || '') +
+      fileAnnotationContext(this.active.annotations), this.active.attachments);
+  }
   get contextDetails(): ContextTokenItem[] { return this.contextItems.concat(this.contextDraft); }
   get contextUsed(): number { return this.contextTokens + this.contextDraft.reduce((sum, item) => sum + item.tokens, 0); }
   get contextWindow(): number { return contextSettings(this.currentConfig).window; }
@@ -246,13 +257,13 @@ export class ChatViewModel {
   }
   filteredThreads(query: string, archived: boolean): ThreadViewModel[] {
     const search = query.trim();
-    const cache = this.threadSearch;
+    const cache = this.threadListCache;
     const existing = search ? (cache.query === search && cache.archived === archived ? cache.results : undefined) :
-      this.threadLists.get(archived);
+      cache.lists.get(archived);
     if (existing) { return existing; }
     const results = matchingThreads(this.threads.filter((thread) => !thread.sideChat), search, archived) as ThreadViewModel[];
     if (search) { cache.query = search; cache.archived = archived; cache.results = results; }
-    else { this.threadLists.set(archived, results); }
+    else { cache.lists.set(archived, results); }
     return results;
   }
 
