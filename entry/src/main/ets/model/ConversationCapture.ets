@@ -1,7 +1,7 @@
-import { AppData, MessageData, ThreadData } from './Conversation';
+import { AppData, MessageData, ThreadData, TurnVersions } from './Conversation';
 import { ThreadCheckpoint } from '../services/SessionContracts';
 
-interface CapturedMessage { source: MessageData; text: string; }
+interface CapturedMessage { source: MessageData; replyVersions?: TurnVersions; text: string; }
 interface CapturedThread { text: string; messages: Map<string, CapturedMessage>; }
 export interface CapturedConversation { header: string; threads: Map<string, string>; }
 
@@ -32,10 +32,10 @@ export class ConversationCapture {
       const messages = new Map<string, CapturedMessage>(); const texts: string[] = [];
       for (const item of thread.messages) {
         const cached = previous?.messages.get(item.id);
-        // A checkpoint explicitly identifies the only changed message, if any.
-        // Other writes recapture the whole changed thread.
-        const snapshot: CapturedMessage = checkpoint?.threadId === thread.id && checkpoint.messageId !== item.id && cached?.source === item ?
-          cached : { source: item, text: JSON.stringify(item) };
+        // Regeneration changes the prompt's selector as well as the checkpointed answer.
+        // The selector object is replaced only when the displayed path changes.
+        const snapshot: CapturedMessage = checkpoint?.threadId === thread.id && checkpoint.messageId !== item.id && cached?.source === item &&
+          cached.replyVersions === item.replyVersions ? cached : { source: item, replyVersions: item.replyVersions, text: JSON.stringify(item) };
         messages.set(item.id, snapshot); texts.push(snapshot.text);
       }
       const text = threadJson(thread, texts);

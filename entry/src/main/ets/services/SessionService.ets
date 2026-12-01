@@ -50,6 +50,7 @@ import { defaultSearchConfig, isSupportedSearchProvider } from '../model/WebSear
 import { InputMode, MAX_INPUT_TEXT, PendingInput, nextPendingInput, validatePendingInputs } from '../model/PendingInput';
 import { BrowserPolicy, ExtensionSettings, SkillData, SkillFile, defaultExtensions, explicitSkill, expandSkillCommand, parseSkill, validateExtensions } from '../model/Skills';
 import { seedBuiltinSkills } from '../model/BuiltinSkills';
+import { replaceTurnPath } from '../model/TurnVersions';
 import { threadTitle } from '../model/SessionManagement';
 import { CONVERSATION_TITLE_PROMPT, sanitizeConversationTitle, shouldGenerateTitle, titleCharacters } from '../model/ConversationTitle';
 import { CONTENT_GUARD_REFUSAL } from '../model/ContentGuard';
@@ -61,6 +62,8 @@ import { prepareSessionContext, sessionPromptSections, sessionContextSource } fr
 import { PromptSection, renderPrompt } from '../model/ContextProjection';
 interface UiComputeReceipt { status: string; result: UiValues; error: string; resultTruncated: boolean; }
 interface FormReceipt { status: string; }
+
+interface TurnRevision { prompt: MessageData; priorAnswer?: MessageData; started: () => void; }
 
 class ThreadExecution {
   state: SessionState = { ready: true, phase: 'idle', error: '', saveError: '',
@@ -353,7 +356,7 @@ export class SessionService {
       const candidate = this.snapshot();
       const thread = candidate.threads.find((item) => item.id === candidate.activeThreadId);
       if (!thread) { throw new Error(t('对话不存在：') + candidate.activeThreadId); }
-      thread.memorySnapshot = memoryContext(candidate.productivity || defaultProductivity(), thread.id);
+      thread.memorySnapshot = this.currentPathMemory(thread, candidate.productivity || defaultProductivity());
       await this.commitSettings(candidate);
     });
   }
@@ -597,16 +600,16 @@ export class SessionService {
     }, 'snapshot', 'thread');
   }
 
-  // A regenerated answer is a new branch; existing answers and later turns stay intact.
   async regenerateReply(messageId: string, started?: (threadId: string) => void): Promise<boolean> {
-    if (!this.canMutate) { return false; }
-    const threadId = this.active.id;
-    if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId) { return false; }
-    const index = this.active.messages.findIndex((item) => item.id === messageId && item.role === 'assistant');
-    if (index < 1 || this.active.messages[index - 1].role !== 'user') { return false; }
-    if (!await this.forkThread(this.active.messages[index - 1].id)) { return false; }
-    started?.(this.active.id);
-    await this.send(); return true;
+    if (!this.canMutate || this.active.archived) { return false; }
+    const thread = this.active;
+    const index = thread.messages.findIndex((message) => message.id === messageId && message.role === 'assistant');
+    const prompt = thread.messages[index - 1];
+    if (prompt?.role !== 'user') { return false; }
+    let accepted = false;
+    await this.runRevision(thread, prompt.content, { prompt: prompt, priorAnswer: thread.messages[index],
+      started: () => { accepted = true; started?.(thread.id); } });
+    return accepted && !this.application.saveError;
   }
   async selectThread(id: string): Promise<boolean> {
     if (this.data.activeThreadId === id) { return this.canNavigate; }
@@ -922,6 +925,35 @@ export class SessionService {
     if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId || (this.active.draft || '').trim() !== text) { return; }
     await this.runTasks(text);
   }
+  async resendEditedTurn(threadId: string, id: string, input: string, started: () => void): Promise<void> {
+    const thread = this.active;
+    const text = input.trim();
+    const source = thread.messages.find((item) => item.id === id && item.role === 'user');
+    if (!this.canMutate || thread.id !== threadId || thread.archived || !source || text === source.content.trim() ||
+      input.length > MAX_INPUT_TEXT || (!text && !source.attachments?.length && !source.annotations?.length && !source.references?.length)) { return; }
+    if (/^\/compact(?:\s|$)/i.test(text) || (teamCommand(text) === '' && !source.attachments?.length && !source.annotations?.length)) {
+      this.status.error = t('请在聊天输入框中单独发送此命令。'); this.publish('state'); return;
+    }
+    await this.runRevision(thread, text, { prompt: source, started: started });
+  }
+
+  private async runRevision(thread: ThreadData, text: string, revision: TurnRevision): Promise<void> {
+    if ((this.resources.authorizeGeneration && !await this.authorizeGeneration(thread.id)) || !this.canMutate ||
+      this.active !== thread || thread.archived || !thread.messages.includes(revision.priorAnswer || revision.prompt)) { return; }
+    await this.runTasks(text, thread, revision);
+  }
+
+  async selectTurnVersion(threadId: string, id: string, version: number): Promise<boolean> {
+    return this.mutate('', async () => {
+      const thread = this.active;
+      const source = thread.messages.find((item) => item.id === id);
+      if (thread.id !== threadId || !source) { throw new Error(t('消息版本已变更，请重试。')); }
+      replaceTurnPath(thread, source, version);
+      this.status.contextStatus = '';
+      await this.persist(thread.id);
+    }, 'snapshot', 'thread');
+  }
+
   private async authorizeGeneration(threadId: string = this.data.activeThreadId): Promise<boolean> {
     const status = this.execution(threadId).state;
     try { await this.resources.authorizeGeneration?.(); return true; }
@@ -994,13 +1026,13 @@ export class SessionService {
     }
   }
 
-  private async runTasks(initial?: string, thread: ThreadData = this.active): Promise<void> {
+  private async runTasks(initial?: string, thread: ThreadData = this.active, revision?: TurnRevision): Promise<void> {
     const execution = this.execution(thread.id); const status = execution.state;
     if (initial !== undefined && (thread.pendingInputs || []).length === 0) { thread.queuePaused = false; }
     status.phase = 'running'; this.publish('state');
     Diagnostics.log('info', 'session', 'run_started', { threadId: thread.id, count: this.runningThreadIds.length });
     try {
-      if (initial !== undefined && !await this.runTask(thread, initial)) { return; }
+      if (initial !== undefined && !await this.runTask(thread, initial, undefined, revision)) { return; }
       let next = nextPendingInput(thread.pendingInputs || [], thread.queuePaused === true);
       while (next && this.application.saveError.length === 0) {
         if (!await this.runTask(thread, next.text, next.id)) { return; }
@@ -1017,14 +1049,14 @@ export class SessionService {
     }
   }
 
-  private async runTask(thread: ThreadData, text: string, queuedId?: string): Promise<boolean> {
+  private async runTask(thread: ThreadData, text: string, queuedId?: string, revision?: TurnRevision): Promise<boolean> {
     const execution = this.execution(thread.id); const status = execution.state;
     const queued = queuedId ? thread.pendingInputs?.find((item) => item.id === queuedId) : undefined;
     const draft = thread.draft;
-    const attachments = (queuedId ? queued?.attachments : thread.attachments) || [];
-    const annotations = queuedId ? queued?.annotations : thread.annotations;
+    const attachments = (revision ? revision.prompt.attachments : queuedId ? queued?.attachments : thread.attachments) || [];
+    const annotations = revision ? revision.prompt.annotations : queuedId ? queued?.annotations : thread.annotations;
     const sideChat = thread.sideChatContext !== undefined;
-    const command = sideChat ? undefined : teamCommand(text);
+    const command = sideChat || revision?.priorAnswer ? undefined : teamCommand(text);
     if (command !== undefined) { text = command; }
     const options = this.data.productivity?.options || defaultAssistantOptions();
     const config = this.threadConfig(thread); const selected = sideChat ? '' : explicitSkill(text);
@@ -1034,7 +1066,7 @@ export class SessionService {
     }
     if (annotations?.length && this.resources.verifyFileAnnotations) {
       await this.resources.verifyFileAnnotations(thread.id, annotations, projectFor(this.data, thread));
-      if (queued ? !thread.pendingInputs?.includes(queued) : thread.draft !== draft || thread.annotations !== annotations) { return false; }
+      if (!revision && (queued ? !thread.pendingInputs?.includes(queued) : thread.draft !== draft || thread.annotations !== annotations)) { return false; }
     }
     // Commit the choice with the message through the runtime's initial checkpoint, before requesting the model.
     thread.teamEnabled = !sideChat && (command !== undefined || this.selectedTeamMode(thread));
@@ -1042,7 +1074,21 @@ export class SessionService {
     const selection = this.selectedToolSelection(thread); const readOnly = this.readOnly(thread);
     thread.agentMode = selection.agentMode; thread.disabledTools = selection.disabledTools;
     this.pendingToolSelections.delete(thread.id);
-    let tools = this.chatTools(thread, selected);
+    const user: MessageData = revision?.priorAnswer ? revision.prompt : { id: this.resources.createId(), role: 'user', content: text, skillPrompt: sideChat ? undefined : expandSkillCommand(text, this.extensions.skills), status: 'complete', error: '',
+      attachments: attachments, annotations: annotations, references: revision ? revision.prompt.references : queuedId ? [] : thread.references,
+      panelContext: revision ? revision.prompt.panelContext : queuedId ? undefined : thread.panelContext };
+    if (!queuedId && !revision) { thread.attachments = []; thread.references = []; thread.annotations = undefined; thread.panelContext = undefined; }
+    const answer: MessageData = { id: this.resources.createId(), role: 'assistant', content: '', status: 'generating', error: '', modelRef: thread.modelRef };
+    const generateTitle = !sideChat && text.length > 0 && shouldGenerateTitle(thread);
+    if (text.length > 0 && thread.messages.length === 0 && !thread.titleEdited) { thread.title = titleCharacters(text.replace(/\s+/g, ' '), 32); }
+    const fallbackTitle = thread.title;
+    // Team catalogs must see attachments after they move from the composer to history.
+    if (revision) {
+      if (revision.priorAnswer) { replaceTurnPath(thread, revision.priorAnswer, [answer]); }
+      else { replaceTurnPath(thread, revision.prompt, [user, answer]); }
+      revision.started();
+    } else { thread.messages = thread.messages.concat([user, answer]); }
+    let tools = this.chatTools(thread, selected, this.tools(thread, selected, false));
     const sections = sessionPromptSections(config, this.extensions, selected);
     const memory: PromptSection = { name: 'memory', content: this.memoryPrompt(thread, true), dynamic: true };
     sections.push(memory);
@@ -1054,15 +1100,6 @@ export class SessionService {
     }
     this.addModeInstructions(sections, thread);
     const instructions = renderPrompt(sections.filter((section) => !section.dynamic));
-    const user: MessageData = { id: this.resources.createId(), role: 'user', content: text, skillPrompt: sideChat ? undefined : expandSkillCommand(text, this.extensions.skills), status: 'complete', error: '',
-      attachments: attachments, annotations: annotations, references: queuedId ? [] : thread.references, panelContext: queuedId ? undefined : thread.panelContext };
-    if (!queuedId) { thread.attachments = []; thread.references = []; thread.annotations = undefined; thread.panelContext = undefined; }
-    const answer: MessageData = { id: this.resources.createId(), role: 'assistant', content: '', status: 'generating', error: '', modelRef: thread.modelRef };
-    const generateTitle = !sideChat && text.length > 0 && shouldGenerateTitle(thread);
-    if (text.length > 0 && thread.messages.length === 0 && !thread.titleEdited) { thread.title = titleCharacters(text.replace(/\s+/g, ' '), 32); }
-    const fallbackTitle = thread.title;
-    // Team catalogs must see attachments after they move from the composer to history.
-    thread.messages = thread.messages.concat([user, answer]);
     let chatTeams: ChatTeamTools | undefined = undefined;
     if (thread.teamEnabled) {
       chatTeams = new ChatTeamTools({ thread: thread, messageId: answer.id,
@@ -1070,8 +1107,8 @@ export class SessionService {
         toolSelection: selection,
         usageOrigin: { threadId: thread.id, threadTitle: thread.title, turnId: user.id, turnLabel: text.slice(0, 80), skill: selected || undefined },
         configFor: (model) => { const saved = this.configFor(model, thread); saved.systemPrompt = instructions; return saved; },
-        base: () => this.tools(thread, selected),
-        workerBase: () => this.withToolApproval(thread, this.tools(thread, selected)),
+        base: () => this.tools(thread, selected, false),
+        workerBase: () => this.withToolApproval(thread, this.tools(thread, selected, false)),
         runtime: () => execution.runtime.fork(), createId: () => this.resources.createId(),
         contextSections: sections.filter((section) => section.dynamic),
         checkpoint: () => this.persist(thread.id), changed: () => this.publishTeams(thread) });
@@ -1081,7 +1118,7 @@ export class SessionService {
         JSON.stringify((thread.teams || []).filter((run) => run.ownerMessageId).map((run) => run.id + ' ' + run.status)) });
     }
     if (queuedId) { thread.pendingInputs = (thread.pendingInputs || []).filter((item: PendingInput) => item.id !== queuedId); }
-    else { thread.draft = ''; }
+    else if (!revision) { thread.draft = ''; }
     thread.updatedAt = Date.now();
     this.data.threads = [thread].concat(this.data.threads.filter((item) => item.id !== thread.id));
     status.error = ''; status.contextStatus = ''; this.refreshContext(thread.id); this.publish('snapshot');
@@ -1328,9 +1365,14 @@ export class SessionService {
     return added;
   }
 
+  private currentPathMemory(thread: ThreadData, data: ProductivityData): string {
+    const visible = thread.messages.some((item) => !!item.versions || !!item.replyVersions) ? new Set(thread.messages.map((item) => item.id)) : undefined;
+    return memoryContext(data, thread.id, visible);
+  }
+
   private memoryPrompt(thread: ThreadData, capture: boolean = false): string {
     if (thread.memorySnapshot !== undefined) { return thread.memorySnapshot; }
-    const content = memoryContext(this.data.productivity || defaultProductivity(), thread.id);
+    const content = this.currentPathMemory(thread, this.data.productivity || defaultProductivity());
     if (capture) { thread.memorySnapshot = content; }
     return content;
   }
@@ -1510,7 +1552,9 @@ export class SessionService {
     this.memoryReviewRunning = true;
     const threadId = thread.id;
     const existing = JSON.parse(JSON.stringify(this.data.productivity?.memories || [])) as MemoryEntry[];
-    const reviewedId = turns[turns.length - 1].id;
+    const lastUser = turns[turns.length - 1];
+    const reviewedId = lastUser.id;
+    const reviewedAnswerId = thread.messages[thread.messages.indexOf(lastUser) + 1].id;
     try {
       const reference = this.data.productivity?.options?.memory;
       const selected = reference ? this.configFor(reference, thread) : config;
@@ -1521,7 +1565,7 @@ export class SessionService {
       while (this.hasActiveRuns || this.application.phase !== 'idle') { await this.waitForIdle(); }
       const current = this.data.threads.find((item) => item.id === threadId);
       const options = this.data.productivity?.options || defaultAssistantOptions();
-      if (!current || current.archived || !options.autoMemory || this.readOnly(current) || !this.canMutateShared) {
+      if (!current || !current.messages.some((item) => item.id === reviewedAnswerId) || current.archived || !options.autoMemory || this.readOnly(current) || !this.canMutateShared) {
         this.resources.reportMemory?.('review_discarded', { threadId: threadId }); return;
       }
       const live = this.data.productivity?.memories || [];
@@ -1551,7 +1595,7 @@ export class SessionService {
     } finally { this.memoryReviewRunning = false; }
   }
 
-  private tools(thread: ThreadData, selected: string = ''): AgentTools {
+  private tools(thread: ThreadData, selected: string = '', includeDraft: boolean = true): AgentTools {
     const extras = JSON.parse(JSON.stringify(this.data.productivity || defaultProductivity())) as ProductivityData;
     extras.options = extras.options || defaultAssistantOptions();
     if (extras.options.search && !isSupportedSearchProvider(extras.options.search.provider)) { extras.options.search.enabled = false; }
@@ -1563,7 +1607,7 @@ export class SessionService {
       imageAttachments: messageAttachments,
       servers: () => (this.data.productivity?.servers || []).filter((item) => !(thread.disabledMcpIds || []).includes(item.id)) };
     return new SelectedTools(new RuleTools(new ToolSet([this.resources.tools(thread.id, this.extensions, selected, extras,
-      (thread.attachments || []).concat(messageAttachments()), live,
+      (includeDraft ? thread.attachments || [] : []).concat(messageAttachments()), live,
       thread.sideChatContext !== undefined ? workspaceIdFor(this.data, thread) : projectFor(this.data, thread)?.workspaceId,
       projectFor(this.data, thread), (previewId) => resolveBrowserPreview(thread.messages, previewId)), new ReferenceTools(() => thread.messages)]), extras.options.readOnly), this.selectedToolSelection(thread));
   }

@@ -14,7 +14,7 @@ if (!fs.existsSync(emitted) || fs.statSync(source).mtimeMs > fs.statSync(emitted
 }
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'MessageBubble');
-const methods = ['actionButton', 'aiMark', 'messageActions', 'selectText'].map(name =>
+const methods = ['actionButton', 'aiMark', 'versionArrow', 'messageActions', 'selectText'].map(name =>
   component.members.find(node => node.name?.getText(tree) === name).getText(tree));
 
 let current;
@@ -53,7 +53,7 @@ const Text = new Proxy({}, { get: (_, method) => value => {
   else if (method === 'letterSpacing') node.spacing = value;
 } });
 const globals = { exports: {}, ViewPU, Button, Flex: noUi, Row: noUi, FlexWrap: {}, FlexAlign: {}, VerticalAlign: { Center: 'Center' }, FontWeight: { Bold: 'Bold' },
-  SymbolGlyph, AnimatedIcon: class {}, Text, Image: noUi, If: noUi, ButtonType: {}, Color: {}, Motion: {}, ImageFit: {},
+  SymbolGlyph, AnimatedIcon: class {}, Chevron: class {}, Font: {}, Text, Image: noUi, If: noUi, ButtonType: {}, Color: {}, Motion: {}, ImageFit: {},
   Context: { animation() {} }, HitTestMode: { None: 'none', Default: 'default' }, HoverEffect: { Highlight: 'highlight' },
   t: text => text };
 const probe = `class Probe extends ViewPU { ${methods.join('\n')} } exports.Probe = Probe;`;
@@ -75,6 +75,8 @@ for (const [role, content, expected] of [
   const view = new globals.exports.Probe(), invoked = [];
   view.appearance = { fontFamily: '' };
   view.message = { id: 'message', role, content };
+  view.canEdit = true;
+  view.onEdit = id => invoked.push('edit:' + id);
   view.onFork = id => invoked.push('fork:' + id);
   view.onRegenerate = id => invoked.push('regenerate:' + id);
   view.onRemember = id => invoked.push('remember:' + id);
@@ -129,10 +131,25 @@ for (const [role, content, expected] of [
   view.message.content = '最新消息文本';
   for (const button of controls.values()) button.onClick();
   assert.deepEqual(invoked, expected.filter(action => action !== 'select-text').map(action =>
-    action === 'copy' ? 'copy' : (action === 'edit' ? 'fork' : action === 'read-answer' ? 'read' : action) + ':message'));
+    action === 'copy' ? 'copy' : (action === 'read-answer' ? 'read' : action) + ':message'));
   if (controls.has('select-text-message')) {
     assert.equal(view.documentOpen, true); assert.equal(view.selectingText, true);
     assert.equal(view.documentText, '最新消息文本', 'Selection opens the current full text');
+  }
+}
+for (const role of ['user', 'assistant']) {
+  for (const [index, allowed] of [[0, true], [1, true], [2, true], [1, false]]) {
+    effects.clear(); buttons.clear(); texts.clear();
+    const view = new globals.exports.Probe(), selections = [];
+    Object.assign(view, { message: { id: 'm', role, content: '', versionIndex: index, versionCount: 3 },
+      appearance: {}, actionsEnabled: allowed, canEdit: true, onVersion: (id, to) => selections.push([id, to]) });
+    view.messageActions();
+    assert.ok([...texts.values()].some(node => node.text === (index + 1) + ' / 3'));
+    for (const [prefix, delta] of [['previous', -1], ['next', 1]]) {
+      const button = [...buttons.values()].find(item => item.id === prefix + '-version-m');
+      assert.equal(button.enabled, allowed && index + delta >= 0 && index + delta < 3);
+      if (button.enabled) { button.onClick(); assert.deepEqual(selections.pop(), ['m', index + delta]); }
+    }
   }
 }
 console.log('PASS compact message actions: unique assistant/user controls, empty content, live permissions, reading/stop icon, selection, callbacks and the answer-only AI mark');

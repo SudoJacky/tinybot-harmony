@@ -57,6 +57,7 @@ import { ChatPlanPanel } from './ChatPlanPanel';
 import { MemoryDraftPanel } from './MemoryDraftPanel';
 import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { UiValues } from '../model/InteractiveUi';
+import { BubbleAnchor, TurnEditor } from './TurnEditor';
 import { MessageBubble } from './MessageBubble';
 import { ImageViewer } from './ImageViewer';
 import { InputQueuePanel } from './InputQueuePanel';
@@ -117,6 +118,10 @@ export struct ChatPanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink @Watch('syncMessages') app: ChatViewModel;
   @ObjectLink @Watch('syncMessages') thread: ThreadViewModel;
+  @State private editingMessage?: MessageViewModel = undefined;
+  @State private submittingEdit: boolean = false;
+  @State private editError: string = '';
+  private editAnchor: BubbleAnchor = { top: 0, right: 0, width: 280 };
   private messageSource: MessageListSource = new MessageListSource();
   private messageSyncRevision: number = 0;
   private positionedThreadId: string = '';
@@ -435,6 +440,7 @@ export struct ChatPanel {
     this.afterRender(() => {
       if (this.activeThreadId !== threadId) { return; }
       this.cancelPlusAction(); this.cancelAttachmentDrop();
+      if (this.editingMessage) { this.closeTurnEditor(); }
       if (this.showAttachments) { this.showAttachments = false; }
       if (this.composerSelectionStart !== -1) { this.composerSelectionStart = -1; }
       if (this.composerSelectionEnd !== -1) { this.composerSelectionEnd = -1; }
@@ -484,7 +490,7 @@ export struct ChatPanel {
     const request = ++this.keyboardFocusRequest;
     this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
       if (request !== this.keyboardFocusRequest || !this.composerActionCurrent(owner, threadId) ||
-        this.showPlus || this.showPlusMenu || this.showDrawing || this.previewing ||
+        this.showPlus || this.showPlusMenu || this.showDrawing || this.previewing || this.editingMessage ||
         this.showAttachments || this.showContext || this.showQueue || this.showSummary || this.showMemoryDraft ||
         this.showModelMenu || this.showToolApprovalMode || (expectedDraft !== undefined && this.app.draft !== expectedDraft) ||
         this.thread.archived || this.voiceMode || this.speechActive()) { return; }
@@ -701,7 +707,7 @@ export struct ChatPanel {
   }
 
   private chatShortcutsAvailable(): boolean {
-    return this.shortcutsEnabled && this.foreground && !this.showDrawing && !this.previewing &&
+    return this.shortcutsEnabled && this.foreground && !this.editingMessage && !this.showDrawing && !this.previewing &&
       !this.showPlus && !this.showPlusMenu && !this.showAttachments && !this.showContext && !this.showQueue && !this.showMemoryDraft &&
       !this.showModelMenu && !this.showToolApprovalMode && !this.voiceOverlayVisible();
   }
@@ -858,29 +864,86 @@ export struct ChatPanel {
   }
   @Builder
   chatCover() {
-    if (this.showDrawing) { this.drawingSheet() }
+    if (this.editingMessage) {
+      TurnEditor({ anchor: this.editAnchor, original: this.editingMessage.content,
+        hasAttachmentsOrContext: !!(this.editingMessage.attachments.length || this.editingMessage.references.length || this.editingMessage.annotations.length),
+        submitting: this.submittingEdit, error: this.editError, onCancel: () => this.closeTurnEditor(),
+        onSubmit: (text: string) => this.resendEdit(text) })
+    } else if (this.showDrawing) { this.drawingSheet() }
     else { this.imageViewer() }
   }
   @Builder
   memoryDraftSheet() {
     MemoryDraftPanel({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId, onClose: () => { this.showMemoryDraft = false; } })
   }
-  private async fork(id: string): Promise<void> {
+  private openTurnEditor(id: string): void {
+    const source = this.thread.messages.find((item) => item.id === id && item.role === 'user');
+    if (!source || this.thread.archived || this.app.busy || this.app.saveError) { return; }
+    const ui = this.getUIContext();
+    const rect = ui.getComponentUtils().getRectangleById('sent-bubble-' + id);
+    this.editAnchor = { top: ui.px2vp(rect.windowOffset.y), right: ui.px2vp(rect.windowOffset.x + rect.size.width),
+      width: Math.max(280, Math.min(520, ui.px2vp(rect.size.width))) };
+    this.keyboardFocusRequest++; this.reading.stop(); this.editError = ''; this.editingMessage = source;
+  }
+
+  private focusTurnEditor(): void {
+    const source = this.editingMessage;
+    if (!source) { return; }
     const owner = this.focusOwner;
-    const editing = this.thread.messages.some((message) => message.id === id && message.role === 'user');
-    if (await this.app.forkThread(id)) {
-      if (owner !== this.focusOwner || !this.speechEnabled || !this.foreground) { return; }
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("已切换到新分支，原对话保留在列表中") });
-      if (editing) {
-        const branchId = this.app.active.id;
-        // The model switches before ArkUI applies the new thread prop and its Watch callback.
-        this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
-          if (this.composerActionCurrent(owner, branchId)) { this.showSpeechKeyboard(); }
-        }));
+    const threadId = this.thread.id;
+    this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
+      if (this.editingMessage === source && this.composerActionCurrent(owner, threadId)) {
+        this.getUIContext().getFocusController().requestFocus('turn-edit-input');
+      }
+    }));
+  }
+
+  private closeTurnEditor(): void {
+    this.editingMessage = undefined; this.editError = ''; this.submittingEdit = false;
+  }
+
+  private async resendEdit(text: string): Promise<void> {
+    const source = this.editingMessage;
+    if (!source || this.submittingEdit || this.app.busy || this.app.saveError) { return; }
+    if (!this.account.signedIn) { this.editError = t('登录华为账号后即可使用 AI 生成功能。'); return; }
+    const threadId = this.thread.id;
+    this.submittingEdit = true; this.editError = '';
+    try {
+      await this.app.resendEditedTurn(threadId, source.id, text, () => {
+        if (this.thread.id !== threadId || this.editingMessage?.id !== source.id) { return; }
+        this.getUIContext().getFocusController().clearFocus();
+        this.closeTurnEditor(); this.inspectingOutput = false; this.followOutput = true;
+      }, () => this.follow());
+    } finally {
+      if (this.thread.id === threadId && this.editingMessage?.id === source.id) {
+        this.submittingEdit = false; this.editError = this.app.saveError || this.app.error;
       }
     }
   }
+
+  private async changeTurnVersion(id: string, version: number): Promise<void> {
+    const threadId = this.thread.id;
+    const position = this.thread.messages.findIndex((item) => item.id === id);
+    const row = this.messageSource.indexOf(id) + (this.messageSource.totalCount() < this.thread.messages.length ? 1 : 0);
+    const y = this.scroller.getItemRect(row).y;
+    this.reading.stop(); this.followOutput = false;
+    clearTimeout(this.scrollTimer); this.scrollTimer = -1;
+    if (await this.app.selectTurnVersion(threadId, id, version) && this.thread.id === threadId) {
+      this.app.visibleMessageCount = Math.max(this.app.visibleMessageCount, this.thread.messages.length - position);
+      this.earlierAnchor = { threadId: threadId, messageId: this.thread.messages[position].id, y: y };
+      this.syncMessages();
+    }
+  }
+
+  private async fork(id: string): Promise<void> {
+    const owner = this.focusOwner;
+    if (await this.app.forkThread(id) && owner === this.focusOwner && this.speechEnabled && this.foreground) {
+      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("已切换到新分支，原对话保留在列表中") });
+    }
+  }
   private async regenerate(id: string): Promise<void> {
+    if (!this.account.signedIn) { this.onAccount(); return; }
+    this.reading.stop();
     this.getUIContext().getFocusController().clearFocus();
     this.inspectingOutput = false; this.followOutput = true;
     await this.app.regenerateReply(id, () => this.follow());
@@ -1116,6 +1179,8 @@ export struct ChatPanel {
               sendOrigin: this.sendingMessageId === message.id ? this.sendOrigin : undefined,
               onSendReady: (): void => { this.scroller.scrollEdge(Edge.Bottom); }, onSendFinish: (): void => { this.finishSendFlight(message.id); },
               readingMessageId: this.reading.messageId, onRead: (id: string) => this.readAnswer(id),
+              canEdit: !this.thread.archived, onEdit: (id: string) => this.openTurnEditor(id),
+              onVersion: (id: string, version: number) => this.changeTurnVersion(id, version),
               actionsEnabled: !this.app.busy && !this.app.saveError, onRegenerate: (id: string) => this.regenerate(id),
               onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); }, onRemember: (id: string) => { this.remember(id); },
               onInspect: () => { this.inspectingOutput = true; this.followOutput = false; clearTimeout(this.scrollTimer); this.scrollTimer = -1; },
@@ -2393,9 +2458,11 @@ export struct ChatPanel {
       .onDragLeave(() => { this.dropHover = false; })
       .onDrop((event: DragEvent) => { this.receiveAttachmentDrop(event); }, { disableDataPrefetch: true })
       .onAreaChange((_old: Area, area: Area) => this.updatePanelArea(area))
-      .bindContentCover(this.showDrawing || this.previewing, this.chatCover(), { modalTransition: ModalTransition.ALPHA,
-        backgroundColor: $r('app.color.page_background'), onWillDismiss: () => {
-          if (this.showDrawing) { this.closeDrawing(); } else { this.previewing = false; }
+      .bindContentCover(!!this.editingMessage || this.showDrawing || this.previewing, this.chatCover(), { modalTransition: ModalTransition.ALPHA,
+        backgroundColor: this.editingMessage ? Color.Transparent : $r('app.color.page_background'),
+        onAppear: () => this.focusTurnEditor(), onWillDismiss: () => {
+          if (this.editingMessage) { if (!this.submittingEdit) { this.closeTurnEditor(); } }
+          else if (this.showDrawing) { this.closeDrawing(); } else { this.previewing = false; }
         } })
   }
 }

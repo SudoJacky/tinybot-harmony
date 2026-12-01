@@ -118,8 +118,9 @@ export function validateProductivity(data: ProductivityData): void {
   }
 }
 
-export function memoryContext(data: ProductivityData, threadId: string): string {
-  const memories = data.memories.filter((item) => !item.threadId || item.threadId === threadId)
+export function memoryContext(data: ProductivityData, threadId: string, visibleIds?: Set<string>): string {
+  const memories = data.memories.filter((item) => (!item.threadId || item.threadId === threadId) &&
+    (!visibleIds || !item.automatic || item.sourceThreadId !== threadId || !item.sourceMessageId || visibleIds.has(item.sourceMessageId)))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   const selected: MemoryEntry[] = []; let length = 0;
   for (const item of memories) {

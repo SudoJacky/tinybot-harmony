@@ -272,6 +272,9 @@ export struct MessageBubble {
   @Prop uiAvailable: boolean = false;
   onUi: (key: string, values: UiValues, action: string) => Promise<UiValues> = async () => { throw new Error('Interactive UI handler is not connected'); };
   @ObjectLink message: MessageViewModel;
+  @Prop canEdit: boolean = true;
+  onEdit: (id: string) => void = () => {};
+  onVersion: (id: string, version: number) => void = () => {};
   onFork: (id: string) => void = () => {};
   onRemember: (messageId: string) => void = () => {};
   onReference: (text: string) => void = () => {};
@@ -405,9 +408,13 @@ export struct MessageBubble {
           .onClick(() => this.copy())
         MenuItem(() => materialMenuContent.bind(this)({ label: t('选择文本'), icon: $r('sys.symbol.rectangle_line_2_right_viewfinder') })).onClick(() => this.selectText())
       }
-      MenuItem(() => materialMenuContent.bind(this)({ label: this.message.role === 'user' ? t("从这里改写（新分支）") : t("从这里创建分支"),
-        icon: $r('app.media.message_branch'), image: true }))
-        .enabled(this.actionsEnabled).onClick(() => this.onFork(this.message.id))
+      if (this.message.role === 'user') {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('改写'), icon: $r('sys.symbol.square_and_pencil') }))
+          .enabled(this.actionsEnabled && this.canEdit).onClick(() => this.onEdit(this.message.id))
+      } else {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t("从这里创建分支"), icon: $r('app.media.message_branch'), image: true }))
+          .enabled(this.actionsEnabled).onClick(() => this.onFork(this.message.id))
+      }
       if (this.message.role === 'assistant' && this.message.status !== 'generating') {
         if (this.message.content.trim().length > 0) {
           MenuItem(() => materialMenuContent.bind(this)({ label: this.readingMessageId === this.message.id ? t('停止朗读') : t('朗读回答'),
@@ -415,7 +422,7 @@ export struct MessageBubble {
             .id('read-answer-' + this.message.id).onClick(() => this.onRead(this.message.id))
         }
         MenuItem(() => materialMenuContent.bind(this)({ label: t('重新生成（保留原回答）'), icon: $r('sys.symbol.arrow_clockwise') }))
-          .enabled(this.actionsEnabled).onClick(() => this.onRegenerate(this.message.id))
+          .enabled(this.actionsEnabled && this.canEdit).onClick(() => this.onRegenerate(this.message.id))
       }
       if (this.message.content.length > 0) {
         MenuItem(() => materialMenuContent.bind(this)({ label: t("提炼为记忆…"), icon: $r('sys.symbol.lightbulb') }))
@@ -478,16 +485,24 @@ export struct MessageBubble {
         }
         if (this.message.role === 'user') {
           this.actionButton($r('sys.symbol.square_and_pencil'), t('改写'), 'edit-' + this.message.id,
-            () => this.onFork(this.message.id), () => this.actionsEnabled)
+            () => this.onEdit(this.message.id), () => this.actionsEnabled && this.canEdit)
         } else {
           this.actionButton($r('sys.symbol.arrow_clockwise'), t('重新生成（保留原回答）'), 'regenerate-' + this.message.id,
-            () => this.onRegenerate(this.message.id), () => this.actionsEnabled)
+            () => this.onRegenerate(this.message.id), () => this.actionsEnabled && this.canEdit)
           this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
             () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch')
         }
         if (this.message.role === 'assistant' && this.message.content.length > 0) {
           this.actionButton($r('sys.symbol.lightbulb'), t('提炼为记忆…'), 'remember-' + this.message.id,
             () => this.onRemember(this.message.id), () => this.actionsEnabled)
+        }
+        if (this.message.versionCount > 1) {
+          Row() {
+            this.versionArrow(-1)
+            Text((this.message.versionIndex + 1) + ' / ' + this.message.versionCount)
+              .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
+            this.versionArrow(1)
+          }
         }
         if (this.desktop) {
           Button({ type: ButtonType.Normal }) {
@@ -501,6 +516,17 @@ export struct MessageBubble {
         this.aiMark()
       }
     }.width('100%').alignItems(VerticalAlign.Center).margin({ top: this.message.role === 'user' ? 0 : -6 })
+  }
+
+  @Builder
+  versionArrow(delta: number) {
+    Button({ type: ButtonType.Normal }) {
+      Chevron({ pointing: delta < 0 ? 'left' : 'right', subtle: true })
+    }.id((delta < 0 ? 'previous-version-' : 'next-version-') + this.message.id)
+      .width(36).height(this.desktop ? 34 : 44).padding(0).borderRadius(8).backgroundColor(Color.Transparent)
+      .accessibilityText(delta < 0 ? t('上一个版本') : t('下一个版本'))
+      .enabled(this.actionsEnabled && this.message.versionIndex + delta >= 0 && this.message.versionIndex + delta < this.message.versionCount)
+      .onClick(() => this.onVersion(this.message.id, this.message.versionIndex + delta))
   }
 
   @Builder

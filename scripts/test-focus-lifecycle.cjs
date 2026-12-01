@@ -102,7 +102,7 @@ check('onboarding opens and renders invalid fields before requesting focus', () 
   }
   const absent = onboarding('context'); absent.panel.focusInvalidField(); absent.render(); assert.deepEqual(absent.focus, []);
 });
-function chat() { return fixture('ChatPanel', ['fork', 'showSpeechKeyboard', 'speechActive', 'selectSkill', 'dismissPlusMenu',
+function chat() { return fixture('ChatPanel', ['fork', 'openTurnEditor', 'closeTurnEditor', 'resendEdit', 'focusTurnEditor', 'showSpeechKeyboard', 'speechActive', 'selectSkill', 'dismissPlusMenu',
   'queueComposerFocus', 'composerActionCurrent', 'speechAvailabilityChanged', 'focusForegroundChanged', 'afterRender'], {
   focusOwner: 0, foreground: true, speechEnabled: true, keyboardFocusRequest: 0, composerMounted: true, lifecycle: 0,
   thread: { id: 'source', messages: [{ id: 'user', role: 'user' }], archived: false },
@@ -111,15 +111,39 @@ function chat() { return fixture('ChatPanel', ['fork', 'showSpeechKeyboard', 'sp
   currentSkillQuery: () => ({}), skillSuggested: () => true, cancelPlusAction() {},
   endSpeech() { this.keyboardFocusRequest++; }, reading: { stop() {} }, receiveVoiceShortcut() {}
 }); }
-check('fork waits for render and rejects completion after leaving the chat', async () => {
+check('opening and cancelling the editor leaves the original chat and draft intact', async () => {
+  const f = chat();
+  f.panel.app.draft = 'separate draft';
+  f.panel.thread.messages[0].content = 'original';
+  const requests = [];
+  f.panel.app.forkThread = () => { throw Error('Editing must not fork the chat'); };
+  f.panel.app.resendEditedTurn = async (thread, id, text, started) => { requests.push([thread, id, text]); started(); };
+  f.panel.account = { signedIn: true };
+  const ui = f.panel.getUIContext();
+  f.panel.getUIContext = () => ({ ...ui, px2vp: x => x, getComponentUtils: () => ({
+    getRectangleById: () => ({ windowOffset: { x: 70, y: 80 }, size: { width: 150 } }) }) });
+  f.panel.openTurnEditor('user');
+  assert.equal(f.panel.editingMessage.content, 'original'); f.panel.closeTurnEditor();
+  assert.equal(f.panel.editingMessage, undefined); assert.equal(requests.length, 0);
+  f.panel.openTurnEditor('user'); await f.panel.resendEdit('updated');
+  assert.deepEqual(requests, [['source', 'user', 'updated']]);
+  assert.equal(f.panel.editingMessage, undefined); assert.equal(f.panel.app.draft, 'separate draft');
+});
+check('editing focuses the bubble once rendered and cancellation discards pending focus', () => {
   const normal = chat();
-  normal.panel.app.forkThread = async () => { normal.panel.app.active = { id: 'branch' }; return true; };
-  await normal.panel.fork('user'); assert.deepEqual(normal.focus, []);
-  normal.panel.thread = { id: 'branch', archived: false }; normal.panel.endSpeech(); normal.render(); normal.render();
-  assert.deepEqual(normal.focus, ['composer']);
+  normal.panel.editingMessage = normal.panel.thread.messages[0];
+  normal.panel.focusTurnEditor(); assert.deepEqual(normal.focus, []);
+  normal.render(); assert.deepEqual(normal.focus, ['turn-edit-input']);
+  for (const change of [p => { p.editingMessage = undefined; }, p => { p.foreground = false; },
+    p => { p.app.active = { id: 'other' }; }]) {
+    const stale = chat(); stale.panel.editingMessage = stale.panel.thread.messages[0];
+    stale.panel.focusTurnEditor(); change(stale.panel); stale.render(); assert.deepEqual(stale.focus, []);
+  }
+});
+check('explicit fork rejects completion after leaving the chat', async () => {
   const f = chat(); let release;
   f.panel.app.forkThread = () => new Promise(resolve => { release = resolve; });
-  const work = f.panel.fork('user'); f.panel.speechEnabled = false; f.panel.speechAvailabilityChanged();
+  const work = f.panel.fork('answer'); f.panel.speechEnabled = false; f.panel.speechAvailabilityChanged();
   f.panel.speechEnabled = true; f.nativeReady(); release(true); await work; f.render(); assert.deepEqual(f.focus, []);
 });
 check('composer and Skill focus reject covered/background/overlay targets', () => {
