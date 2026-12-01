@@ -970,10 +970,12 @@ export class SessionService {
     execution.teams?.stop(); execution.recovering?.cancel(); execution.runtime.abort(reason);
   }
   async stop(reason?: string, threadId: string = this.data.activeThreadId): Promise<void> {
+    if (!this.application.ready) { return; }
     this.cancelThread(threadId, reason); this.publish('snapshot');
     try { await this.persist(threadId); } catch (_) { /* Persist failure remains visible; no queue is drained. */ }
   }
   async stopAll(reason?: string): Promise<void> {
+    if (!this.application.ready) { return; }
     for (const id of this.runningThreadIds) { this.cancelThread(id, reason); }
     this.publish('state');
     try { await this.persist(); } catch (_) { /* persist reports the failure and stops every run. */ }

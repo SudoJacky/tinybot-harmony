@@ -63,9 +63,10 @@ async function fixture(configure = () => {}, approval, requestStreamFrame) {
   const resources = { createId: () => 'id-' + ++sequence, ensureWorkspace: async () => {},
     configureProviders: () => {}, reportError: (event, error) => errors.push({ event, error }),
     tools: () => ({ definitions: () => [], execute: async () => 'ok' }) };
-  const session = new SessionService(repository, new AgentRuntime(providers, credentials), credentials, resources, approval, requestStreamFrame);
+  const createSession = () => new SessionService(repository, new AgentRuntime(providers, credentials), credentials, resources, approval, requestStreamFrame);
+  const session = createSession();
   const app = new ChatViewModel(); await app.initialize(session);
-  return { session, app, repository, requests, resources, errors, writeScopes };
+  return { session, app, repository, requests, resources, errors, writeScopes, createSession };
 }
 function thread(f, id, saved = false) { return (saved ? JSON.parse(f.repository.saved) : f.session.snapshot()).threads.find(t => t.id === id); }
 async function start(f, id, prompt = id) {
@@ -74,6 +75,21 @@ async function start(f, id, prompt = id) {
   return { done: f.session.send() };
 }
 async function main() {
+  for (const action of ['stop', 'stopAll']) {
+    const f = await fixture();
+    const before = f.repository.saved;
+    const loading = gate();
+    f.repository.load = async () => { await loading.promise; return parseAppData(f.repository.saved); };
+    const session = f.createSession();
+    const started = session.initialize();
+    await session[action]();
+    assert.deepEqual(JSON.parse(f.repository.saved).threads.map(t => t.id), ['a', 'b'], action + ' during startup erased history');
+    assert.equal(f.repository.saved, before);
+    loading.open();
+    await started;
+    assert.equal(session.snapshot().activeThreadId, 'a');
+  }
+  console.log('PASS stopping during cold startup preserves the existing index and provider settings');
   {
     const f = await fixture(data => {
       data.threads[0].messages = [
