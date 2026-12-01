@@ -6,12 +6,13 @@ import { systemDateTime } from '@kit.BasicServicesKit';
 import { taskpool, util } from '@kit.ArkTS';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { hidebug, hiAppEvent } from '@kit.PerformanceAnalysisKit';
-import { Diagnostics, PerfEvent, PerfSnapshot, TIMED_DIAGNOSTICS_FILE } from '../model/Diagnostics';
+import { Diagnostics, PerfEvent, PerfSnapshot, TIMED_DIAGNOSTICS_FILE, TIMED_DIAGNOSTICS_JOURNAL } from '../model/Diagnostics';
 import { LogLevel } from '../model/DiagnosticLog';
 import { t } from '../model/I18n';
 import { collectPerformanceResources, ResourceProbe } from './PerformanceProbe';
 import { readAppInformation, AppInformation } from './AppInformation';
 import { clearRecentDiagnosticLogs } from './NativeDiagnosticLog';
+import { TimedDiagnosticExport, TimedDiagnosticJournal } from './TimedDiagnosticJournal';
 
 interface HeapProbe { usedKiB: number; totalKiB: number; arraysKiB: number; }
 interface TraceEntry { name: string; cat: string; ph: string; ts: number; dur?: number; pid: number; tid: number; args: Record<string, Object>; s?: string; }
@@ -19,7 +20,6 @@ interface DiagnosticExport {
   schema: number; application: AppInformation; platform: string; clock: string; definitions: string[];
   capture: PerfSnapshot; traceEvents: TraceEntry[]; displayTimeUnit: string; journal: string; previousJournal: string; diagnosticError: string;
 }
-interface TimedDiagnosticExport { schema: number; application: AppInformation; platform: string; capture: PerfSnapshot; }
 interface CaptureOptions { detailed: boolean; logLevel: LogLevel; }
 const TIMED_CAPTURE_MS: number = 5 * 60 * 1000;
 
@@ -47,6 +47,7 @@ export class DeveloperDiagnostics {
   private static timedDeadline: number = 0;
   private static timedTimer: number = -1;
   private static timedSession: number = -1;
+  private static timedJournal?: TimedDiagnosticJournal;
   private static priorOptions?: CaptureOptions;
   private static pendingTimedCapture?: PerfSnapshot;
   private static timedSaving: boolean = false;
@@ -61,8 +62,8 @@ export class DeveloperDiagnostics {
     } catch (error) { DeveloperDiagnostics.fail(1, error as Error); }
     AppStorage.setOrCreate('tinybot.developer.enabled', DeveloperDiagnostics.unlocked);
     AppStorage.setOrCreate('tinybot.developer.recording', false);
-    fs.access(DeveloperDiagnostics.timedPath()).then((exists: boolean) => {
-      if (exists) { AppStorage.setOrCreate('tinybot.diagnostics.available', true); }
+    Promise.all([fs.access(DeveloperDiagnostics.timedPath()), fs.access(DeveloperDiagnostics.journalPath())]).then((exists: boolean[]) => {
+      if (exists.some((present: boolean) => present)) { AppStorage.setOrCreate('tinybot.diagnostics.available', true); }
     }).catch((error: Error) => DeveloperDiagnostics.fail(8, error));
   }
   static enable(): void {
@@ -91,15 +92,28 @@ export class DeveloperDiagnostics {
     if (Diagnostics.recording) { throw new Error(t('请先停止开发者模式中的诊断采集。')); }
     DeveloperDiagnostics.priorOptions = { detailed: Diagnostics.detailed, logLevel: Diagnostics.logLevel };
     Diagnostics.detailed = true; Diagnostics.logLevel = 'debug';
+    AppStorage.setOrCreate('tinybot.diagnostics.saveError', false);
     DeveloperDiagnostics.timedDeadline = Diagnostics.now() + TIMED_CAPTURE_MS;
-    DeveloperDiagnostics.startCapture();
-    DeveloperDiagnostics.timedSession = Diagnostics.session;
+    try { DeveloperDiagnostics.startCapture(); }
+    catch (error) {
+      DeveloperDiagnostics.closeTimedJournal();
+      Diagnostics.stop();
+      DeveloperDiagnostics.timedDeadline = 0;
+      DeveloperDiagnostics.restoreCaptureOptions();
+      DeveloperDiagnostics.fail(8, error as Error);
+      throw error as Error;
+    }
     AppStorage.setOrCreate('tinybot.diagnostics.recording', true);
     DeveloperDiagnostics.timedTimer = setTimeout(() => DeveloperDiagnostics.stop(), TIMED_CAPTURE_MS);
   }
   private static startCapture(): void {
     AppStorage.setOrCreate('tinybot.developer.error', '');
     Diagnostics.start(); DeveloperDiagnostics.marker = 0;
+    if (DeveloperDiagnostics.timedDeadline > 0) {
+      DeveloperDiagnostics.timedSession = Diagnostics.session;
+      DeveloperDiagnostics.timedJournal = new TimedDiagnosticJournal(DeveloperDiagnostics.journalPath());
+      Diagnostics.captureEventSink = (event: PerfEvent) => DeveloperDiagnostics.recordTimedEntry(event);
+    }
     Diagnostics.log('info', 'diagnostics', 'started');
     AppStorage.setOrCreate('tinybot.developer.recording', true);
     DeveloperDiagnostics.watch(); DeveloperDiagnostics.resume();
@@ -255,15 +269,41 @@ export class DeveloperDiagnostics {
     if (!DeveloperDiagnostics.context) { throw new Error(t('诊断存储不可用。')); }
     return DeveloperDiagnostics.context.filesDir + '/' + TIMED_DIAGNOSTICS_FILE;
   }
-  private static finishTimedCapture(): void {
-    clearTimeout(DeveloperDiagnostics.timedTimer); DeveloperDiagnostics.timedTimer = -1;
-    DeveloperDiagnostics.timedDeadline = 0;
-    DeveloperDiagnostics.pendingTimedCapture = Diagnostics.snapshot();
+  private static journalPath(): string {
+    if (!DeveloperDiagnostics.context) { throw new Error(t('诊断存储不可用。')); }
+    return DeveloperDiagnostics.context.filesDir + '/' + TIMED_DIAGNOSTICS_JOURNAL;
+  }
+  private static closeTimedJournal(): void {
+    Diagnostics.captureEventSink = undefined;
+    const journal = DeveloperDiagnostics.timedJournal;
+    DeveloperDiagnostics.timedJournal = undefined;
+    if (journal) { journal.close(); }
+  }
+  private static recordTimedEntry(event?: PerfEvent): void {
+    const journal = DeveloperDiagnostics.timedJournal;
+    if (!journal) { return; }
+    try {
+      if (event) { journal.record(event); } else { journal.recordStatistics(); }
+    } catch (error) {
+      // Detach before logging the failure so a full disk cannot recurse into the writer.
+      DeveloperDiagnostics.closeTimedJournal();
+      AppStorage.setOrCreate('tinybot.diagnostics.saveError', true);
+      DeveloperDiagnostics.fail(8, error as Error);
+    }
+  }
+  private static restoreCaptureOptions(): void {
     const options = DeveloperDiagnostics.priorOptions;
     if (options) {
       Diagnostics.detailed = options.detailed; Diagnostics.logLevel = options.logLevel;
       DeveloperDiagnostics.priorOptions = undefined;
     }
+  }
+  private static finishTimedCapture(): void {
+    clearTimeout(DeveloperDiagnostics.timedTimer); DeveloperDiagnostics.timedTimer = -1;
+    DeveloperDiagnostics.timedDeadline = 0;
+    DeveloperDiagnostics.pendingTimedCapture = Diagnostics.snapshot();
+    DeveloperDiagnostics.closeTimedJournal();
+    DeveloperDiagnostics.restoreCaptureOptions();
     AppStorage.setOrCreate('tinybot.diagnostics.recording', false);
     AppStorage.setOrCreate('tinybot.diagnostics.available', true);
     DeveloperDiagnostics.saveTimedCapture();
@@ -286,11 +326,14 @@ export class DeveloperDiagnostics {
     return DeveloperDiagnostics.timedWriting;
   }
   private static async writeTimedCapture(capture: PerfSnapshot): Promise<void> {
-    const path = DeveloperDiagnostics.timedPath();
+    const data: TimedDiagnosticExport = { schema: 1, application: readAppInformation(), platform: 'HarmonyOS', capture: capture };
+    await DeveloperDiagnostics.writeTimedFile(DeveloperDiagnostics.timedPath(), data);
+    await fs.unlink(DeveloperDiagnostics.journalPath());
+  }
+  private static async writeTimedFile(path: string, data: TimedDiagnosticExport): Promise<void> {
     const temporary = path + '.tmp';
     const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
     try {
-      const data: TimedDiagnosticExport = { schema: 1, application: readAppInformation(), platform: 'HarmonyOS', capture: capture };
       await DeveloperDiagnostics.writeAll(file.fd, JSON.stringify(data));
     } finally { await fs.close(file); }
     await fs.rename(temporary, path);
@@ -299,6 +342,14 @@ export class DeveloperDiagnostics {
     if (DeveloperDiagnostics.timedDeadline > 0) { throw new Error(t('请先停止诊断日志采集。')); }
     await DeveloperDiagnostics.saveTimedCapture();
     if (DeveloperDiagnostics.pendingTimedCapture) { throw new Error(t('诊断日志保存失败，请重试。')); }
+    const journal = DeveloperDiagnostics.journalPath();
+    if (await fs.access(journal)) {
+      const context = DeveloperDiagnostics.context;
+      if (!context) { throw new Error(t('诊断存储不可用。')); }
+      const recovered = context.cacheDir + '/' + TIMED_DIAGNOSTICS_FILE;
+      await DeveloperDiagnostics.writeTimedFile(recovered, await TimedDiagnosticJournal.recover(journal));
+      return recovered;
+    }
     const path = DeveloperDiagnostics.timedPath();
     if (!await fs.access(path)) { throw new Error(t('暂无可导出的诊断日志。')); }
     return path;
@@ -319,7 +370,8 @@ export class DeveloperDiagnostics {
     return written;
   }
   static flush(): void {
-    if (DeveloperDiagnostics.journalBusy || Diagnostics.session === 0 || Diagnostics.session === DeveloperDiagnostics.timedSession) { return; }
+    if (Diagnostics.session === DeveloperDiagnostics.timedSession) { DeveloperDiagnostics.recordTimedEntry(); return; }
+    if (DeveloperDiagnostics.journalBusy || Diagnostics.session === 0) { return; }
     const snapshot = Diagnostics.snapshot(false); const events = Diagnostics.eventsSince(DeveloperDiagnostics.journalSession === Diagnostics.session ? DeveloperDiagnostics.journalSequence : 0);
     if (events.length === 0 && DeveloperDiagnostics.journalSession === Diagnostics.session) { return; }
     DeveloperDiagnostics.journalBusy = true;
@@ -375,7 +427,9 @@ export class DeveloperDiagnostics {
     DeveloperDiagnostics.journalSession = -1; DeveloperDiagnostics.journalSequence = 0; DeveloperDiagnostics.journalBytes = 0;
     if (DeveloperDiagnostics.context) {
       for (const path of [DeveloperDiagnostics.context.cacheDir + '/tinybot-performance.json', DeveloperDiagnostics.cpuProfilePath(),
-        DeveloperDiagnostics.timedPath(), DeveloperDiagnostics.timedPath() + '.tmp']) {
+        DeveloperDiagnostics.timedPath(), DeveloperDiagnostics.timedPath() + '.tmp',
+        DeveloperDiagnostics.journalPath(), DeveloperDiagnostics.journalPath() + '.tmp',
+        DeveloperDiagnostics.context.cacheDir + '/' + TIMED_DIAGNOSTICS_FILE, DeveloperDiagnostics.context.cacheDir + '/' + TIMED_DIAGNOSTICS_FILE + '.tmp']) {
         if (await fs.access(path)) { await fs.unlink(path); }
       }
     }
