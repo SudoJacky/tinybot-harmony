@@ -106,7 +106,7 @@ export class NativeData {
     let threads = 0, requests = 0, panels = 0, boards = 0;
     const migrated = await db.importLegacy(async (write) => {
       const data = useLegacy ? await new ConversationStore(this.context.filesDir).load(false) : emptyData();
-      const records = conversationRecords(new ConversationCapture().capture(data));
+      const records = conversationRecords(new ConversationCapture().captureRecords(data));
       for (const record of records) { await write(record); }
       if (!useLegacy) { return; }
       threads = data.threads.length;
