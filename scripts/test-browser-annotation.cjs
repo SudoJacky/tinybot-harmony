@@ -167,12 +167,17 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
   const staged = active(files.session).annotations;
   await files.session.editFileAnnotation('thread-1', staged[0].id);
   await files.session.editFileAnnotation('thread-1', staged[1].id, 'Which currency is this?');
-  assert.equal((await files.repository.load()).threads[0].annotations.length, 1);
+  const imageTarget = { kind:'slide', slide:1, location:'Slide 1 · Insert image',
+    insert:{type:'image',asset:'photos/team.png'}, bounds:{x:.2,y:.1,w:.35,h:.6} };
+  await files.session.addFileAnnotation('thread-1', 'budget.pptx', 'v1', imageTarget, 'Use the team photo');
+  const imageId = active(files.session).annotations[1].id;
+  await files.session.editFileAnnotation('thread-1', imageId, 'Crop the team photo to this box');
+  assert.equal((await files.repository.load()).threads[0].annotations.length, 2);
   files.session.setDraft('');
   files.resources.verifyFileAnnotations = async () => { throw Error('Stale file'); };
   await files.session.send();
   assert.match(files.session.state.error, /Stale file/);
-  assert.equal(active(files.session).annotations.length, 1);
+  assert.equal(active(files.session).annotations.length, 2);
   assert.equal(files.provider.requests.length, 0);
   files.resources.verifyFileAnnotations = async () => {};
   await files.session.send();
@@ -197,6 +202,10 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
     assert.equal(blocks.length, 2);
     assert.equal(blocks[0].text, user.content);
     const annotation = JSON.parse(blocks[1].text).annotations[0];
+    const image = JSON.parse(blocks[1].text).annotations[1];
+    assert.deepEqual(image.insert, imageTarget.insert);
+    assert.deepEqual(image.bounds, imageTarget.bounds);
+    assert.equal(image.comment, 'Crop the team photo to this box');
     assert.equal(annotation.comment, savedFileTurn.annotations[0].comment);
     assert.equal(annotation.slide, target.slide);
     assert.equal(annotation.elementId, target.elementId);

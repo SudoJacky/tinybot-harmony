@@ -507,6 +507,8 @@ export struct WorkspacePanel {
         ForEach([this.officeSource], (source: OfficePreviewSource) => {
           Column() {
             OfficePreview({ source: source, annotations: this.app.active.annotations,
+              imagePaths: this.entries.filter((entry: WorkspaceEntry) => entry.kind === 'file' && /\.(png|jpe?g)$/i.test(entry.name))
+                .map((entry: WorkspaceEntry) => this.join(entry.name)),
               onAnnotation: (target, comment) => this.app.addFileAnnotation(source.threadId, source.path, source.version, target, comment) })
           }.width('100%').layoutWeight(1)
         }, (source: OfficePreviewSource) => this.selected + ':' + source.version)
