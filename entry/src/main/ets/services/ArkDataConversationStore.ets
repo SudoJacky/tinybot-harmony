@@ -1,10 +1,13 @@
-import { AppData, ThreadData, normalizeAppData } from '../model/Conversation';
-import { ConversationCapture, CapturedConversation } from '../model/ConversationCapture';
+import { AppData, MessageData, ThreadData, normalizeAppData } from '../model/Conversation';
+import { ConversationCapture, CapturedRecords, CapturedThread } from '../model/ConversationCapture';
 import { SessionRepository, ThreadCheckpoint } from './SessionContracts';
 import { ArkDataRecords, StoredRecord } from './ArkDataRecords';
 
 import { ProviderProfile, migrateProfiles, validateProviderProfiles } from '../model/ProviderProfiles';
 
+export const MESSAGE_SCOPE_PREFIX = 'thread-messages:';
+interface ThreadManifest { version: number; metadata: string; messageIds: string[]; }
+interface SavedThread { manifest: string; messages: Map<string, string>; legacy?: boolean; }
 interface ConversationIndex { metadata: string; threadIds: string[]; }
 
 // Launcher requests need the saved provider settings, without loading conversations or starting a UI session.
@@ -17,17 +20,51 @@ export async function savedProviderProfiles(db: ArkDataRecords): Promise<Provide
   return profiles;
 }
 
-export function conversationRecords(snapshot: CapturedConversation): StoredRecord[] {
+function appIndex(snapshot: CapturedRecords): string {
   const index: ConversationIndex = { metadata: snapshot.header, threadIds: Array.from(snapshot.threads.keys()) };
-  const records: StoredRecord[] = [{ scope: 'app', id: 'index', text: JSON.stringify(index) }];
-  snapshot.threads.forEach((text: string, id: string) => { records.push({ scope: 'thread', id: id, text: text }); });
+  return JSON.stringify(index);
+}
+
+function threadManifest(thread: CapturedThread): string {
+  const manifest: ThreadManifest = { version: 2, metadata: thread.metadata, messageIds: Array.from(thread.messages.keys()) };
+  return JSON.stringify(manifest);
+}
+
+function threadChanges(records: StoredRecord[], id: string, thread: CapturedThread, previous?: SavedThread): SavedThread {
+  if (previous && thread.messages === previous.messages) { return previous; }
+  const manifest = threadManifest(thread);
+  const scope = MESSAGE_SCOPE_PREFIX + id;
+  if (previous?.legacy) {
+    // Convert an inline transcript atomically on its first change. An unrelated save can leave it in place.
+    if (manifest === previous.manifest) {
+      let unchanged = true;
+      for (const key of thread.messages.keys()) {
+        if (previous.messages.get(key) !== thread.messages.get(key)) { unchanged = false; break; }
+      }
+      if (unchanged) { return previous; }
+    }
+    previous = undefined;
+  }
+  if (manifest !== previous?.manifest) { records.push({ scope: 'thread', id: id, text: manifest }); }
+  thread.messages.forEach((text, key) => {
+    if (text !== previous?.messages.get(key)) { records.push({ scope: scope, id: key, text: text }); }
+  });
+  previous?.messages.forEach((_text, key) => {
+    if (!thread.messages.has(key)) { records.push({ scope: scope, id: key }); }
+  });
+  return { manifest: manifest, messages: thread.messages };
+}
+
+export function conversationRecords(snapshot: CapturedRecords): StoredRecord[] {
+  const records: StoredRecord[] = [{ scope: 'app', id: 'index', text: appIndex(snapshot) }];
+  snapshot.threads.forEach((thread, id) => { threadChanges(records, id, thread); });
   return records;
 }
 
 export class ArkDataConversationStore implements SessionRepository {
   private database: () => Promise<ArkDataRecords>;
   private capture: ConversationCapture = new ConversationCapture();
-  private saved: Map<string, string> = new Map();
+  private saved: Map<string, SavedThread> = new Map();
   private index: string = '';
   private pending: Promise<void> = Promise.resolve();
   private failed: boolean = false;
@@ -43,33 +80,61 @@ export class ArkDataConversationStore implements SessionRepository {
       throw new Error('ArkData conversation index is invalid');
     }
     const data = JSON.parse(index.metadata) as AppData;
-    const saved = new Map<string, string>();
+    const saved = new Map<string, SavedThread>();
     for (const id of index.threadIds) {
       const text = await db.read('thread', id);
       if (text === undefined) { throw new Error('ArkData conversation is missing'); }
-      const thread = JSON.parse(text) as ThreadData;
+      const value = JSON.parse(text) as Object;
+      let thread = value as ThreadData;
+      if (Array.isArray(thread.messages)) {
+        const inline = new CapturedThread(thread);
+        saved.set(id, { manifest: threadManifest(inline), messages: inline.messages, legacy: true });
+      } else {
+        const manifest = value as ThreadManifest;
+        if (manifest.version !== 2 || typeof manifest.metadata !== 'string' || !Array.isArray(manifest.messageIds)) {
+          throw new Error('Invalid ArkData conversation manifest');
+        }
+        thread = JSON.parse(manifest.metadata) as ThreadData;
+        const messages = await db.readScope(MESSAGE_SCOPE_PREFIX + id);
+        if (messages.size !== manifest.messageIds.length) { throw new Error('ArkData message count does not match its manifest'); }
+        thread.messages = manifest.messageIds.map((key: string): MessageData => {
+          const body = messages.get(key);
+          if (body === undefined) { throw new Error('ArkData conversation message is missing'); }
+          const message = JSON.parse(body) as MessageData;
+          if (message.id !== key) { throw new Error('ArkData message does not match its manifest'); }
+          return message;
+        });
+        saved.set(id, { manifest: text, messages: messages });
+      }
       if (thread.id !== id) { throw new Error('ArkData conversation does not match its index'); }
-      data.threads.push(thread); saved.set(id, text);
+      data.threads.push(thread);
     }
     const loaded = normalizeAppData(data);
     this.index = raw; this.saved = saved;
-    this.capture.clear(); this.capture.capture(loaded); this.failed = false;
+    this.capture.clear(); this.capture.captureRecords(loaded); this.failed = false;
     return loaded;
   }
 
   save(data: AppData, changedThreadIds?: string[], checkpoint?: ThreadCheckpoint): Promise<void> {
     if (this.failed) { this.capture.clear(); }
-    const snapshot = this.capture.capture(data, this.failed ? undefined : changedThreadIds, this.failed ? undefined : checkpoint);
+    const snapshot = this.capture.captureRecords(data, this.failed ? undefined : changedThreadIds, this.failed ? undefined : checkpoint);
     this.failed = false;
     const result = this.pending.then(async () => {
       const db = await this.database();
-      const records = conversationRecords(snapshot);
-      const changed = records.filter((record) => record.scope === 'app' ? record.text !== this.index : record.text !== this.saved.get(record.id));
-      for (const id of this.saved.keys()) {
-        if (!snapshot.threads.has(id)) { changed.push({ scope: 'thread', id: id }); }
-      }
-      await db.commit(changed);
-      this.index = records[0].text!; this.saved = snapshot.threads;
+      const index = appIndex(snapshot);
+      const changes: StoredRecord[] = [];
+      if (index !== this.index) { changes.push({ scope: 'app', id: 'index', text: index }); }
+      const next = new Map<string, SavedThread>();
+      snapshot.threads.forEach((thread, id) => { next.set(id, threadChanges(changes, id, thread, this.saved.get(id))); });
+      this.saved.forEach((before, id) => {
+        if (next.has(id)) { return; }
+        changes.push({ scope: 'thread', id: id });
+        if (!before.legacy) {
+          for (const key of before.messages.keys()) { changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key }); }
+        }
+      });
+      await db.commit(changes);
+      this.index = index; this.saved = next;
     });
     this.pending = result.catch(() => { this.failed = true; });
     return result;

@@ -10,6 +10,7 @@ import { t } from '../model/I18n';
 import { WorkspaceRetention, withWorkspaceLifecycle } from './WorkspaceRetention';
 import { workspaceDatabase } from './ArkDataWorkspace';
 import { RecordSize } from './ArkDataRecords';
+import { MESSAGE_SCOPE_PREFIX } from './ArkDataConversationStore';
 import { DiskFile, StorageCategoryId, StorageCleanResult, StorageEntry, StorageEntryResult, StorageReport,
   emptyStorageReport, isCacheCleanable, isStaleTemporary, orphanAttachmentPaths } from '../model/StoragePlan';
 
@@ -81,7 +82,7 @@ export class StorageUsage {
   private static async arkDataSizes(roots: StorageRoots, scope: string, failures: string[]): Promise<RecordSize[] | undefined> {
     const database = workspaceDatabase(StorageUsage.workspaceRoot(roots));
     if (!database) { return undefined; }
-    try { return await (await database()).sizes(scope); }
+    try { return await (await database()).sizes(scope, scope === 'thread' ? MESSAGE_SCOPE_PREFIX : undefined); }
     catch (error) { StorageUsage.failed(failures, 'ArkData/' + scope, error as Error, 'read'); return []; }
   }
 
