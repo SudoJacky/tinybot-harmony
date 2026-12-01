@@ -148,7 +148,7 @@ vm.runInNewContext(ts.transpileModule(`class Probe { ${persistMethods} } exports
     syncEmptyThreadPreferences: () => [], publish() {}, repository: { async save() { throw failure; } },
     resources: { reportError: (event, error, fields) => Diagnostics.log('error', 'session', event, fields, error) }
   });
-  await assert.rejects(view.persist('private-thread', 'private-message'), /disk full/);
+  await assert.rejects(view.persist({ threadId: 'private-thread', messageId: 'private-message' }), /disk full/);
   const record = recentDiagnosticLogs().records.at(-1).data;
   assert.equal(record.fields.errorCode, 28, 'Preserve the native error object before formatting a user-facing message');
   assert.equal(record.fields.errorKind, 'storage');

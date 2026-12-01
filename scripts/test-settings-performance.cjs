@@ -174,6 +174,26 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   assert.equal((await effortFixture.repository.load()).threads[0].reasoningEffort, 'high');
   console.log('PASS reasoning effort saves do not traverse unrelated transcripts or reproject messages');
 
+  const other = effortApp.threads[1], otherMessages = other.messages;
+  const updatedMessages = MessageViewModel.prototype.update;
+  MessageViewModel.prototype.update = function(message) { effortUpdates++; return updatedMessages.call(this, message); };
+  try {
+    assert.equal(await effortApp.renameThread(other.id, 'Target title'), true);
+    assert.equal(await effortApp.pinThread(other.id), true);
+  } finally { MessageViewModel.prototype.update = updatedMessages; }
+  assert.equal(effortSnapshots, 0); assert.equal(effortUpdates, 0); assert.equal(contextRefreshes, 0);
+  assert.equal(effortApp.threads, effortViews); assert.equal(other.messages, otherMessages);
+  assert.equal(effortCaptures.length, 3);
+  for (const write of effortCaptures.slice(1)) {
+    assert.deepEqual(Array.from(write.ids), [other.id]); assert.equal(write.checkpoint.threadId, other.id);
+    assert.equal(write.checkpoint.messageId, undefined);
+  }
+  assert.equal(effortApp.filteredThreads('Target title', false)[0], other);
+  assert.equal(effortApp.filteredThreads('', false)[0], other);
+  const savedOther = (await effortFixture.repository.load()).threads.find(t => t.id === other.id);
+  assert.equal(savedOther.title, 'Target title'); assert.equal(savedOther.pinned, true);
+  console.log('PASS rename and pin target one thread without updating any of 1,000 historical messages');
+
   const empty = await setup(); await empty.f.session.newThread();
   const emptyViews = empty.app.threads;
   const pendingEffort = holdSave();
