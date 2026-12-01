@@ -1,10 +1,11 @@
 import { USER_GUIDE_PAGES } from './BuiltinSkillCatalog';
+import { GuideLink, passageLinks } from './UserGuideLinks';
 import { SkillFile } from './Skills';
 
 const PASSAGE_LENGTH = 1200;
 const MAX_MATCHES = 3;
 
-export interface UserGuideMatch { path: string; heading: string; offset: number; content: string; }
+export interface UserGuideMatch { path: string; heading: string; offset: number; content: string; links?: GuideLink[]; }
 interface Passage { match: UserGuideMatch; heading: string; text: string; topics: string; }
 interface RankedPassage { passage: Passage; score: number; }
 let index: Passage[] | undefined;
@@ -125,5 +126,9 @@ export function searchUserGuide(query: string): UserGuideMatch[] {
   }
   ranked.sort((a: RankedPassage, b: RankedPassage): number => b.score - a.score);
   return ranked.slice(0, MAX_MATCHES).filter((item: RankedPassage) => item.score >= ranked[0].score * 0.3)
-    .map((item: RankedPassage): UserGuideMatch => item.passage.match);
+    .map((item: RankedPassage): UserGuideMatch => {
+      const match = item.passage.match;
+      return { path: match.path, heading: match.heading, offset: match.offset, content: match.content,
+        links: passageLinks(match.path, match.heading, match.content, phrase) };
+    });
 }

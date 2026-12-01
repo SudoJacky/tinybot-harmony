@@ -6,6 +6,7 @@ import { MarkdownChunkView } from './MarkdownChunkView';
 
 @Component
 export struct MarkdownView {
+  onGuideLink?: (id: string) => void;
   @Prop @Watch('refresh') content: string = '';
   @Prop @Watch('refresh') streaming: boolean = false;
   @Prop fontSize: number = 16;
@@ -68,7 +69,7 @@ export struct MarkdownView {
   build() {
     Column({ space: this.chatSpacing ? Space.lg : 10 }) {
       ForEach(this.chunks, (chunk: MarkdownChunkModel, index: number) => {
-        MarkdownChunkView({ model: chunk, blockOffset: index * MARKDOWN_CHUNK_BLOCKS,
+        MarkdownChunkView({ onGuideLink: this.onGuideLink, model: chunk, blockOffset: index * MARKDOWN_CHUNK_BLOCKS,
           fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing })
       }, (_chunk: MarkdownChunkModel, index: number) => `${index}`)
     }.width('100%').alignItems(HorizontalAlign.Start)

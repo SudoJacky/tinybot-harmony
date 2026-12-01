@@ -37,7 +37,7 @@ export struct DiagnosticLogsCard {
       Column() {
         SwitchRow({ title: t('诊断日志'), icon: $r('sys.symbol.doc_text'),
           subtitle: this.developerRecording && !this.recording ? t('请先停止开发者模式中的诊断采集。') :
-            t('收集脱敏的详细日志，5 分钟后自动停止。'), compId: 'about-diagnostic-logs',
+            t('收集脱敏的详细日志，5 分钟后自动停止。采集期间可能影响性能。'), compId: 'about-diagnostic-logs',
           isOn: this.recording, disabled: this.saving || this.exporting || (this.developerRecording && !this.recording),
           onChange: (enabled: boolean) => this.setRecording(enabled) })
         RowDivider()
