@@ -143,7 +143,11 @@ async function main() {
   assert.equal(guideChat.session.snapshot().extensions.skills.length, 0);
   const guideQuestion = '请问怎么导入 deepseek 会话？';
   guideChat.provider.respond = async request => {
-    if (request.messages.some(message => message.role === 'tool')) return reply('完成');
+    const result = request.messages.findLast(message => message.role === 'tool');
+    if (result) {
+      const entry = JSON.parse(result.content).matches[0].links.find(link => link.url.endsWith('/import-deepseek'));
+      return reply('打开 [' + entry.title + '](' + entry.url + ') 选择文件。');
+    }
     assert.ok(request.tools.some(tool => tool.function.name === 'search_user_guide'));
     assert.ok(request.messages.every(message => !message.content.includes('选择本地 ZIP 文件')));
     return reply('', [call('search_user_guide', { query: guideQuestion })]);
@@ -167,6 +171,37 @@ async function main() {
     await assert.rejects(search(query), error => error.code === 'INVALID_ARGUMENTS');
   }
   console.log('PASS local guide search returns ranked, bounded source passages in ordinary chat without Skills or web access');
+  const savedReply = (await guideChat.repo.load()).threads.flatMap(thread => thread.messages)
+    .find(message => message.role === 'assistant' && message.content.includes('tinybot://go/'));
+  assert.ok(savedReply && from('model/Markdown').markdownSpans(savedReply.content)
+    .some(span => span.kind === 'link' && span.url === 'tinybot://go/import-deepseek'));
+  const { GUIDE_SECTIONS, guideLinkId } = from('model/UserGuideLinks');
+  const { markdownSpans } = from('model/Markdown');
+  const { GUIDE_SETTINGS } = from('model/SettingsSearch');
+  for (const [location, ids] of Object.entries(GUIDE_SECTIONS)) {
+    const [page, heading] = location.split('#');
+    const content = fs.readFileSync(path.join(__dirname, '../docs', page), 'utf8');
+    if (heading) assert.ok(content.split(/\r?\n/).some(line => line.replace(/^#{1,6} /, '') === heading), location);
+    for (const id of ids.split(' ').filter(Boolean)) assert.equal(guideLinkId('tinybot://go/' + id), id, location);
+  }
+  for (const item of GUIDE_SETTINGS) assert.equal(guideLinkId('tinybot://go/' + item.id), item.id);
+  for (const [question, id] of [
+    ['导入 DeepSeek 会话', 'import-deepseek'], ['只读模式', 'read-only'], ['让助手查看邮箱', 'open-mail-settings'],
+    ['把 WebDAV 文件夹放进项目', 'webdav-backup-settings'], ['做第一张卡片', 'boards'], ['工作区在哪里', 'workspace']
+  ]) {
+    const hits = await search(question), url = 'tinybot://go/' + id;
+    assert.ok(hits.some(hit => hit.links.some(link => link.url === url)), question);
+    const reply = '[打开入口](' + url + ')';
+    for (const text of [reply, '费用 $x=1$，' + reply]) {
+      assert.equal(markdownSpans(text).find(span => span.kind === 'link').url, url);
+    }
+    assert.ok(!markdownSpans('`' + reply + '`').some(span => span.kind === 'link'));
+  }
+  for (const url of ['tinybot://go/open-developer', 'tinybot://go/open-rating', 'tinybot://go/provider?id=1',
+    'tinybot://go/constructor', 'tinybot://go/not-a-page', 'https://go/read-only', 'tinybot://go/read-only/extra']) {
+    assert.equal(guideLinkId(url), '');
+  }
+  console.log('PASS guide destinations match real manual sections, resolve stable IDs and survive chat Markdown and inline math');
   const guideIndex = JSON.parse(await invoke(builtinTools, 'read_skill', { name: 'modern-web-guidance', path: 'references/index.md' }));
   assert.match(guideIndex.content, /ui-behaviors\/animate-to-from-top-layer/);
   builtins.session.setDraft('/skill:modern-web-guidance 改进对话框动画'); await builtins.session.send();

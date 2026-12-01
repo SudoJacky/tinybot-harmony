@@ -114,8 +114,12 @@ export class AgentRuntime {
   }
 
   inspectContext(source: ContextSource, config: ModelConfig, tools: AgentTools, extra: ToolDefinition[] = [], selection: ToolSelection = {}): PreparedRequest {
-    return new RequestContext(source, config).inspect(orderedToolDefinitions(this.contextTools(tools, selection).definitions()
-      .concat(extra.filter((tool) => toolEnabled(tool.function.name, selection)))));
+    return new RequestContext(source, config).inspect(this.contextDefinitions(tools, extra, selection));
+  }
+
+  contextDefinitions(tools: AgentTools, extra: ToolDefinition[], selection: ToolSelection): ToolDefinition[] {
+    return orderedToolDefinitions(this.contextTools(tools, selection).definitions()
+      .concat(extra.filter((tool) => toolEnabled(tool.function.name, selection))));
   }
 
   get isRunning(): boolean {

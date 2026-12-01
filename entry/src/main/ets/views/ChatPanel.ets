@@ -113,6 +113,7 @@ struct ChatViewportLayout {
 
 @Component
 export struct ChatPanel {
+  onGuideLink?: (id: string) => void;
   @ObjectLink account: HuaweiAccount;
   onAccount: () => void = () => {};
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
@@ -1171,7 +1172,7 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
-            MessageBubble({ message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.onOpenFile,
+            MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.onOpenFile,
               workspaceRoot: this.messageWorkspaceRoot(),
               readImageReference: (path: string, signal: Cancellation) => this.readImageReference(this.messageWorkspaceRoot(), path, signal),
               onOpenImage: this.onOpenImage, onOpenImageReference: (path: string) => this.openImageReference(path),
@@ -1186,7 +1187,7 @@ export struct ChatPanel {
               onInspect: () => { this.inspectingOutput = true; this.followOutput = false; clearTimeout(this.scrollTimer); this.scrollTimer = -1; },
               onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id),
               hasExtra: message.role === 'assistant' && this.app.teams.some((run) => run.ownerMessageId === message.id) }) {
-              ChatTeamCard({ app: this.app, messageId: message.id, onFiles: this.onFiles })
+              ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, messageId: message.id, onFiles: this.onFiles })
             }
           }
             .onAreaChange((previous: Area, current: Area) => this.messageAreaChanged(message.id, previous, current))
@@ -1196,7 +1197,7 @@ export struct ChatPanel {
             .onAppear(() => { this.baseline.add(message.id); })
         }, (message: MessageViewModel) => this.thread.id + ":" + message.id)
         if (this.app.teams.some((run) => !run.ownerMessageId)) {
-          ListItem() { ChatTeamCard({ app: this.app, onFiles: this.onFiles }) }.width('100%')
+          ListItem() { ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, onFiles: this.onFiles }) }.width('100%')
         }
       }
       .id('message-list').width('100%').height('100%').clip(!this.sendingMessageId)

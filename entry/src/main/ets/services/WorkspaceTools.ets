@@ -21,6 +21,7 @@ interface FileArguments {
   limit?: number;
   column?: number;
   maxBytes?: number;
+  forceOcr?: boolean;
   glob?: string;
   ignoreCase?: boolean;
   context?: number;
@@ -64,10 +65,11 @@ export class WorkspaceTools implements AgentTools {
     const definitions: ToolDefinition[] = [
       this.extraDefinition('list_files', '列出工作区目录，每页最多 200 项；用 nextOffset 续页。',
         { 'path': { type: 'string', description: '目录相对路径，根目录用 .' }, 'offset': { type: 'integer', description: '列表偏移，默认 0；接续 nextOffset' } }, ['path']),
-      this.extraDefinition('read_file', '按路径读取工作区文件。UTF-8 文本直接读取；PDF、DOCX、XLSX、PPTX 按需提取文字（扫描 PDF 不支持 OCR，图片和排版不包含在文字中）。无固定文件大小上限。默认每页 2000 行或 50 KiB，可调大 limit/maxBytes。截断时按 nextOffset/nextColumn 续读。原文件不会被修改。',
+      this.extraDefinition('read_file', '按路径读取工作区文件。UTF-8 文本直接读取；PDF、DOCX、XLSX、PPTX 按需提取文字（没有文字层的 PDF 页面使用端侧 OCR，返回文字和页码）。无固定文件大小上限。默认每页 2000 行或 50 KiB，可调大 limit/maxBytes。截断时按 nextOffset/nextColumn 续读。原文件不会被修改。',
         { 'path': { type: 'string', description: '文件相对路径' }, 'offset': { type: 'integer', description: '起始行，默认 1' },
           'limit': { type: 'integer', description: '最多读取的行数，默认 2000' }, 'maxBytes': { type: 'integer', minimum: 4, description: '本页 UTF-8 正文字节预算，默认 51200，可调大' },
-          'column': { type: 'integer', description: '首行起始 UTF-16 列，默认 1；续读时使用 nextColumn' } }, ['path']),
+          'column': { type: 'integer', description: '首行起始 UTF-16 列，默认 1；续读时使用 nextColumn' },
+          'forceOcr': { type: 'boolean', description: '仅用于 PDF。默认 false；图文混排、只读到页码或标题时，设为 true 可对每页整页 OCR 并返回识别文字。分页续读时保持相同取值。' } }, ['path']),
       this.definition('write_file', '创建或完整覆盖 UTF-8 文件，自动建父目录。覆盖前须在本轮读取或成功写入；版本变化后重读。', true),
       this.searchDefinition(false), this.searchDefinition(true),
       this.extraDefinition('edit_file', '按原文批量替换。本轮先读取或成功写入，版本变化后重读。各 oldText 匹配同一份原文，须唯一且不重叠；全部校验后一次写入。仅兼容 CRLF/LF。',
@@ -118,11 +120,15 @@ export class WorkspaceTools implements AgentTools {
       throw new ToolFailure('FS_INVALID_ARGUMENTS', t("工具参数必须是有效的 JSON 对象。"), 'fix_arguments');
     }
     if (!args || Array.isArray(args) || typeof args.path !== 'string' ||
-      Object.keys(args).some((key: string) => !['path', 'content', 'oldText', 'newText', 'edits', 'query', 'offset', 'limit', 'column', 'maxBytes', 'glob', 'ignoreCase', 'context', 'cursor'].includes(key)) ||
+      Object.keys(args).some((key: string) => !['path', 'content', 'oldText', 'newText', 'edits', 'query', 'offset', 'limit', 'column', 'maxBytes', 'forceOcr', 'glob', 'ignoreCase', 'context', 'cursor'].includes(key)) ||
       (name === 'write_file' && typeof args.content !== 'string')) {
       throw new ToolFailure('FS_INVALID_ARGUMENTS', t("工具参数不符合要求：必须包含 path，写入还需要 content。"), 'fix_arguments');
     }
     const path = workspaceRelativePath(args.path, ['list_files', 'search_file_content', 'find_files'].includes(name));
+    if (args.forceOcr !== undefined && (name !== 'read_file' || typeof args.forceOcr !== 'boolean' ||
+      (args.forceOcr && !/\.pdf$/i.test(path)))) {
+      throw new ToolFailure('FS_INVALID_ARGUMENTS', t('forceOcr 是 read_file 的布尔参数，仅可对 PDF 启用。'), 'fix_arguments');
+    }
     if (name === 'search_file_content' || name === 'find_files') {
       return this.searcher.execute(name === 'find_files', { path: path, query: args.query, glob: args.glob,
         ignoreCase: args.ignoreCase, context: args.context, limit: args.limit, cursor: args.cursor }, cancellation);
@@ -145,7 +151,7 @@ export class WorkspaceTools implements AgentTools {
       return JSON.stringify(await this.files.list(path, cancellation, args.offset));
     }
     if (name === 'read_file') {
-      return this.read(path, cancellation, args.offset, args.limit, args.column, args.maxBytes);
+      return this.read(path, cancellation, args);
     }
     const version = this.observed.get(path);
     return this.receipt(await this.files.write(path, args.content as string, cancellation,
@@ -164,9 +170,9 @@ export class WorkspaceTools implements AgentTools {
     return JSON.stringify({ path: receipt.path, bytes: receipt.bytes, written: receipt.written });
   }
 
-  private async read(path: string, cancellation: Cancellation, offset?: number, limit?: number, column?: number, maxBytes?: number): Promise<string> {
-    const result = await this.files.read(path, cancellation);
-    const output = this.readPage(path, result.content, offset, limit, column, maxBytes);
+  private async read(path: string, cancellation: Cancellation, args: FileArguments): Promise<string> {
+    const result = await this.files.read(path, cancellation, undefined, args.forceOcr);
+    const output = this.readPage(path, result.content, args.offset, args.limit, args.column, args.maxBytes);
     this.observed.set(path, result.version);
     return output;
   }

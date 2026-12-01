@@ -265,12 +265,12 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
       nextOffset: names.length > offset + 200 ? offset + 200 : undefined };
   }
 
-  async read(path: string, cancellation: Cancellation, maximumTextBytes?: number): Promise<WorkspaceText> {
+  async read(path: string, cancellation: Cancellation, maximumTextBytes?: number, forceOcr?: boolean): Promise<WorkspaceText> {
     const cloud = this.cloudMount(path);
-    if (cloud) { workspaceRelativePath(path, false); return this.cloud.read(cloud, path, cancellation, maximumTextBytes); }
+    if (cloud) { workspaceRelativePath(path, false); return this.cloud.read(cloud, path, cancellation, maximumTextBytes, forceOcr); }
     // Public shared-folder writes happen in place. Readers must wait for the whole
     // mutation, otherwise a partial write could become an observed file version.
-    return withFileMutation(await this.fileKey(path), () => this.readUnlocked(path, cancellation, maximumTextBytes));
+    return withFileMutation(await this.fileKey(path), () => this.readUnlocked(path, cancellation, maximumTextBytes, forceOcr));
   }
 
   private async fileKey(path: string): Promise<string> {
@@ -282,7 +282,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
     return this.root + '/' + path;
   }
 
-  private async readUnlocked(path: string, cancellation: Cancellation, maximumTextBytes?: number): Promise<WorkspaceText> {
+  private async readUnlocked(path: string, cancellation: Cancellation, maximumTextBytes?: number, forceOcr?: boolean): Promise<WorkspaceText> {
     const managed = this.managed(path);
     if (managed) {
       await this.resolve('', false, cancellation);
@@ -303,7 +303,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
       cancellation.check();
       const file = await this.openExternal(mount.folder, mount.relative, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
       try {
-        const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation) :
+        const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation, forceOcr) :
           await readUtf8File(file.fd, cancellation, maximumTextBytes);
         return { path: path, content: content, version: await contentVersion(content) };
       } finally {
@@ -314,7 +314,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
     cancellation.check();
     const file = await fs.open(absolute, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
     try {
-      const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation) :
+      const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation, forceOcr) :
         await readUtf8File(file.fd, cancellation, maximumTextBytes);
       return { path: path, content: content, version: await contentVersion(content) };
     } finally {

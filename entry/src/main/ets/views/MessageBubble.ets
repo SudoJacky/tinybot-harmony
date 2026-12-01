@@ -245,6 +245,7 @@ struct ProcessGroup {
 
 @Component
 export struct MessageBubble {
+  onGuideLink?: (id: string) => void;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop latestPreviewIds: string[] = [];
   @Prop @Watch('syncWorkflow') turnStatus: string = '';
@@ -696,7 +697,7 @@ export struct MessageBubble {
               } else if (entry.kind === 'text') {
                 ForEach(this.answerParts(entry.step), (part: PublishedAnswerPart, partIndex: number) => {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
-                InteractiveAnswer({ content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
+                InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
                   allowSurface: false, chatSpacing: true,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
@@ -736,7 +737,7 @@ export struct MessageBubble {
           Text(this.retryStatus()).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).id('request-retry-' + this.message.id)
         }
       } else if (this.message.content.length > 0) {
-        InteractiveAnswer({ content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
+        InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
           selectable: false, allowSurface: false, chatSpacing: true })
       }

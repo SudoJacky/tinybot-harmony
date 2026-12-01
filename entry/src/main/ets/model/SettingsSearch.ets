@@ -113,6 +113,10 @@ const ITEMS: SettingsSearchItem[] = [
   { id: 'open-developer', section: 'help', title: '开发者模式', route: 'support', param: 'developer', keywords: '诊断日志 性能 diagnostics performance' }
 ];
 
+// Only stable navigation entries belong in saved replies. Rating and onboarding start system flows.
+export const GUIDE_SETTINGS: SettingsSearchItem[] = ITEMS.filter((item: SettingsSearchItem) =>
+  item.id !== 'open-developer' && item.id !== 'open-rating' && item.id !== 'open-startup-guide');
+
 interface SearchMatch { item: SettingsSearchItem; rank: number; }
 
 function searchable(text: string): string {
