@@ -1,10 +1,10 @@
 import { ArrowRight, ArrowUp, ChartColumn, ChartLine, ChartPie, ChevronLeft, ChevronRight, Circle, Image,
-  LayoutGrid, MessageSquareText, Minus, PanelLeft, Paperclip, Plus, Scan, Shapes, Square, SquarePlus,
+  LayoutGrid, MessageSquareText, Minus, Move, PanelLeft, Paperclip, Plus, Scan, Shapes, Square, SquarePlus,
   Table2, Type, X, createElement } from 'lucide';
 
 const icons = { slide: SquarePlus, text: Type, image: Image, chart: ChartColumn, shape: Shapes,
   table: Table2, annotate: MessageSquareText, pages: PanelLeft, previous: ChevronLeft, next: ChevronRight,
-  insert: LayoutGrid, plus: Plus, place: Scan, asset: Paperclip, submit: ArrowUp, close: X,
+  insert: LayoutGrid, plus: Plus, place: Scan, move: Move, asset: Paperclip, submit: ArrowUp, close: X,
   bar: ChartColumn, lineChart: ChartLine, doughnut: ChartPie, rect: Square, ellipse: Circle, rightArrow: ArrowRight, line: Minus };
 
 const presets = { chart: ['bar', 'line', 'doughnut'], shape: ['rect', 'ellipse', 'rightArrow', 'line'] };

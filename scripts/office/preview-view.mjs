@@ -91,19 +91,22 @@ function positionComment() {
     const stage = viewport.querySelector('.stage').getBoundingClientRect();
     const selection = viewport.querySelector('.request-outline');
     const box = (selection || viewport.querySelector('.stage .slide-frame')).getBoundingClientRect();
+    const grip = selection?.querySelector('.draft-move')?.getBoundingClientRect();
+    const selectionTop = grip ? Math.min(box.top, grip.top) : box.top;
+    const selectionBottom = grip ? Math.max(box.bottom, grip.bottom) : box.bottom;
     const gap = 12, w = form.offsetWidth, h = form.offsetHeight;
     const left = Math.max(visibleViewport?.offsetLeft ?? 0, stage.left) + overlayMargin;
     const top = Math.max(visibleViewport?.offsetTop ?? 0, stage.top) + overlayMargin;
     const right = Math.min((visibleViewport?.offsetLeft ?? 0) + width, stage.right) - overlayMargin;
     const bottom = Math.min((visibleViewport?.offsetTop ?? 0) + height, stage.bottom) - overlayMargin;
     const centreX = box.left + (box.width - w) / 2, centreY = box.top + (box.height - h) / 2;
-    const candidates = [[centreX, box.top - h - gap], [centreX, box.bottom + gap],
+    const candidates = [[centreX, selectionTop - h - gap], [centreX, selectionBottom + gap],
       [box.right + gap, centreY], [box.left - w - gap, centreY]];
     let leastOverlap = Infinity;
     for (const [cx, cy] of candidates) {
       const px = Math.max(left, Math.min(cx, right - w)), py = Math.max(top, Math.min(cy, bottom - h));
       const overlap = Math.max(0, Math.min(px + w, box.right + gap) - Math.max(px, box.left - gap)) *
-        Math.max(0, Math.min(py + h, box.bottom + gap) - Math.max(py, box.top - gap));
+        Math.max(0, Math.min(py + h, selectionBottom + gap) - Math.max(py, selectionTop - gap));
       if (overlap < leastOverlap) { leastOverlap = overlap; x = px; y = py; }
       if (!overlap) break;
     }
@@ -273,11 +276,11 @@ function drawRequestOutline() {
   canvas?.querySelector('.request-outline')?.remove();
   if (!canvas || !pending?.bounds) return;
   const box = element('div', undefined, canvas, 'request-outline');
-  positionDraft(box, pending.bounds);
   if (pending.insert) {
     decorateDraft(box, pending.insert);
     bindDraftDrag(box, canvas, pending, positionComment, () => placing || submitting);
   }
+  positionDraft(box, pending.bounds);
 }
 
 function insertLocation(type, name) {
@@ -561,7 +564,11 @@ function scaleSlide(container, canvas, frame) {
       frame.style.height = height * scale + 'px';
     }
     canvas.style.transform = 'scale(' + scale + ')';
-    if (frame && scale > 0) canvas.style.setProperty('--slide-pixel', 1 / scale + 'px');
+    if (frame && scale > 0) {
+      canvas.style.setProperty('--slide-pixel', 1 / scale + 'px');
+      const draft = canvas.querySelector('.insert-draft');
+      if (draft && pending?.bounds) positionDraft(draft, pending.bounds);
+    }
     if (frame && pending && (visibleViewport?.width ?? innerWidth) > 600) positionComment();
   };
   slideResize.observe(container);

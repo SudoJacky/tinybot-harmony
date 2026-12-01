@@ -37,6 +37,19 @@ export function positionDraft(box, bounds) {
   for (const [property, value] of Object.entries({ left: bounds.x, top: bounds.y, width: bounds.w, height: bounds.h })) {
     box.style[property] = value * 100 + '%';
   }
+  const grip = box.querySelector('.draft-move');
+  if (grip) {
+    const canvas = box.parentElement;
+    const size = grip.offsetHeight;
+    const left = bounds.x * canvas.clientWidth, top = bounds.y * canvas.clientHeight;
+    const width = bounds.w * canvas.clientWidth, height = bounds.h * canvas.clientHeight;
+    const centre = Math.max(size / 2, Math.min(left + width / 2, canvas.clientWidth - size / 2));
+    // Prefer the space under the object, then above it. A full-height object keeps its grip inside.
+    const y = top + height + size <= canvas.clientHeight ? top + height
+      : Math.max(0, top >= size ? top - size : canvas.clientHeight - size);
+    grip.style.left = centre - left - box.clientLeft + 'px';
+    grip.style.top = y - top - box.clientTop + 'px';
+  }
 }
 
 // These are schematic placeholders. Only the requested kind, placement and user's words go to the agent.
@@ -62,6 +75,11 @@ export function decorateDraft(box, insert) {
   }
   box.classList.add('insert-draft');
   box.append(preview);
+  const grip = document.createElement('span');
+  grip.className = 'draft-move';
+  grip.setAttribute('aria-hidden', 'true');
+  grip.append(slideIcon('move'));
+  box.append(grip);
   for (const corner of ['nw', 'ne', 'sw', 'se']) {
     const handle = document.createElement('span');
     handle.className = 'draft-handle';

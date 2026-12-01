@@ -137,6 +137,16 @@
 .presentation .draft-text i { width: 85%; height: calc(3 * var(--slide-pixel)); max-height: 12%; border-radius: 4px; background: var(--line); }
 .presentation .draft-text i:first-child { width: 50%; background: var(--accent); }
 .presentation .draft-text i:last-child { width: 68%; }
+.presentation .draft-move {
+  position: absolute; transform: translateX(-50%); display: grid; place-items: center; cursor: grab;
+  width: calc(44 * var(--slide-pixel)); height: calc(44 * var(--slide-pixel));
+}
+.presentation .draft-move .tool-icon {
+  pointer-events: none; width: calc(26 * var(--slide-pixel)); height: calc(26 * var(--slide-pixel)); padding: calc(4 * var(--slide-pixel));
+  color: var(--accent); background: var(--surface); border: var(--slide-pixel) solid var(--accent); border-radius: 50%;
+}
+.presentation .insert-draft:active, .presentation .draft-move:active { cursor: grabbing; }
+.presentation:has(#placement-hint:not([hidden])) .draft-move { visibility: hidden; }
 .presentation .draft-handle {
   position: absolute; display: grid; place-items: center; width: calc(20 * var(--slide-pixel)); height: calc(20 * var(--slide-pixel)); transform: translate(-50%,-50%);
 }
