@@ -1,9 +1,10 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
+import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Motion } from '../common/Theme';
 import { webview } from '@kit.ArkWeb';
 import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
-import { FileAnnotation, FileAnnotationTarget } from '../model/FileAnnotation';
+import { FileAnnotation, fileAnnotationLabel, FileAnnotationTarget, SlideBounds, SlideInsert } from '../model/FileAnnotation';
 import { Banner } from '../common/Widgets';
 
 const HOST = 'resource://rawfile/office/preview.html';
@@ -29,8 +30,31 @@ interface OfficePreviewAnnotation {
 
 interface OfficeAnnotationMark {
   number: number;
+  label: string;
   location: string;
   comment: string;
+  slide?: number;
+  bounds?: SlideBounds;
+  insert?: SlideInsert;
+}
+
+interface SlideInsertTypes {
+  slide: string;
+  text: string;
+  image: string;
+  chart: string;
+  shape: string;
+  table: string;
+}
+
+interface SlideInsertLabels extends SlideInsertTypes {
+  bar: string;
+  line: string;
+  lineChart: string;
+  doughnut: string;
+  rect: string;
+  ellipse: string;
+  rightArrow: string;
 }
 
 interface OfficePreviewLabels {
@@ -38,6 +62,7 @@ interface OfficePreviewLabels {
   placeholder: string;
   add: string;
   cancel: string;
+  close: string;
   previous: string;
   next: string;
   previousRows: string;
@@ -45,12 +70,24 @@ interface OfficePreviewLabels {
   previousColumns: string;
   nextColumns: string;
   thumbnails: string;
+  insert: string;
+  page: string;
+  afterPage: string;
+  place: string;
+  chooseArea: string;
+  toDraft: string;
+  asset: string;
+  kinds: SlideInsertLabels;
+  prompts: SlideInsertTypes;
 }
 
 @Component
 export struct OfficePreview {
+  @StorageProp('tinybot.appearance.style') @Watch('updateTheme') private appearance: AppearanceStyle = new AppearanceStyle();
+  @StorageProp('tinybot.appearance.dark') @Watch('updateTheme') private dark: boolean = false;
   source: OfficePreviewSource = { path: '', threadId: '', format: '', encoded: '', version: '' };
   @Prop @Watch('updateMarks') annotations: FileAnnotation[] = [];
+  @Prop @Watch('updateAssets') imagePaths: string[] = [];
   onAnnotation: (target: FileAnnotationTarget, comment: string) => Promise<void> = async () => {};
   onReview?: (result: string, error?: Error) => void = undefined;
   @State private error: string = '';
@@ -92,9 +129,17 @@ export struct OfficePreview {
         return;
       }
       const labels: OfficePreviewLabels = { annotate: t('批注'), placeholder: t('描述修改或提出问题…'),
-        add: t('添加批注'), cancel: t('取消'), previous: t('上一页'), next: t('下一页'),
+        add: t('添加批注'), cancel: t('取消'), close: t('关闭'), previous: t('上一页'), next: t('下一页'),
         previousRows: t('前 100 行'), nextRows: t('后 100 行'), previousColumns: t('向左 24 列'), nextColumns: t('向右 24 列'),
-        thumbnails: t('幻灯片缩略图') };
+        thumbnails: t('幻灯片缩略图'), insert: t('插入'), page: t('第 {0} 页', ['{0}']),
+        afterPage: t('在第 {0} 页后插入新页', ['{0}']), place: t('调整位置'), chooseArea: t('点选位置或拖框'),
+        toDraft: t('加入消息'), asset: t('工作区图片路径（可选）'),
+        prompts: { slide: t('这一页要讲什么？'), text: t('写下原文，或描述想表达的重点…'),
+          image: t('想放什么图片，怎么裁切？'), chart: t('图表要说明什么？数据来自哪里？'),
+          shape: t('要标出或连接哪些内容？'), table: t('想比较哪些内容？数据来自哪里？') },
+        kinds: { slide: t('新页'), text: t('文字'), image: t('图片'), chart: t('图表'), shape: t('形状'), table: t('表格'),
+          bar: t('柱状图'), line: t('线条'), lineChart: t('折线图'), doughnut: t('环形图'),
+          rect: t('矩形'), ellipse: t('椭圆'), rightArrow: t('右箭头') } };
       await this.controller.runJavaScript('window.renderOffice(' + JSON.stringify(this.source.format) + ',' + JSON.stringify(labels) + ')');
     } catch (error) { this.fail('load_failed', error as Error); }
   }
@@ -104,11 +149,26 @@ export struct OfficePreview {
     const marks: OfficeAnnotationMark[] = [];
     this.annotations.forEach((item, index) => {
       if (item.path === this.source.path && item.version === this.source.version) {
-        marks.push({ number: index + 1, location: item.location, comment: item.comment });
+        marks.push({ number: index + 1, label: fileAnnotationLabel(item), location: item.location, comment: item.comment,
+          slide: item.slide, bounds: item.bounds, insert: item.insert });
       }
     });
     try { await this.controller.runJavaScript('window.updateOfficeAnnotations(' + JSON.stringify(marks) + ')'); }
     catch (error) { this.fail('update_annotations_failed', error as Error); }
+  }
+
+  private async updateAssets(): Promise<void> {
+    if (!this.ready || !this.mounted || this.source.format !== 'pptx') { return; }
+    try { await this.controller.runJavaScript('window.updateOfficeImages(' + JSON.stringify(this.imagePaths) + ')'); }
+    catch (error) { this.fail('update_images_failed', error as Error); }
+  }
+
+  private async updateTheme(): Promise<void> {
+    if (!this.ready || !this.mounted || this.source.format !== 'pptx') { return; }
+    const colors = [this.appearance.accent, this.appearance.onAccent, this.appearance.accentContainer, this.appearance.onAccentContainer];
+    try {
+      await this.controller.runJavaScript('window.updateSlideTheme(' + this.dark + ',' + JSON.stringify(colors) + ')');
+    } catch (error) { this.fail('update_theme_failed', error as Error); }
   }
 
   private async receive(title: string): Promise<void> {
@@ -124,7 +184,9 @@ export struct OfficePreview {
       } else if (event.type === 'ready') {
         clearTimeout(this.timer);
         this.ready = true;
+        await this.updateTheme();
         await this.updateMarks();
+        await this.updateAssets();
       } else if (event.type === 'error') {
         this.fail('render_failed', new Error(event.message || t('无法渲染 Office 文件。')));
       } else if (event.type === 'annotation' && this.ready) {

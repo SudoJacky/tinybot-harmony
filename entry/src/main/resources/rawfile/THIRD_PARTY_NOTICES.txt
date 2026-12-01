@@ -110,6 +110,7 @@ Office file job and preview bundles
 fflate: https://github.com/101arrowz/fflate
 xmldom: https://github.com/xmldom/xmldom
 Slide template generated with PptxGenJS: https://github.com/gitbrent/PptxGenJS
+Slide preview controls use Lucide icons: https://lucide.dev
 License texts: licenses/office-bundle.txt
 
 -----------------------------------------------------------------------

@@ -13,7 +13,7 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const OFFICE_EXTENSION = /\.(docx|xlsx|pptx)$/i;
 const BRIDGE_CATALOG = '[{"name":"read_bytes"},{"name":"read_text"},{"name":"write_text"},{"name":"write_office"},{"name":"review_pptx"}]';
 
-interface Arguments { path: string; data?: string; replace?: boolean; }
+interface Arguments { path: string; data?: string; replace?: boolean; expectedVersion?: string; }
 interface Receipt { path: string; bytes: number; written?: boolean; }
 interface FileOperation { path: string; operation: string; status: string; }
 interface FileIssue { path: string; receipt: Object; }
@@ -39,6 +39,11 @@ const GUIDE = 'Use await workspace.read(path) for private-workspace bytes or awa
   'type:"chart" adds an editable chart with an embedded workbook. Use chart:"bar"|"line"|"doughnut", categories:["Q1","Q2"], series:[{name:"Revenue",values:[12,18]}], optional title, legend and colors. Doughnut uses one nonnegative series. ' +
   'Colors accept six-digit hex or the theme keys background,text,muted,accent,accent2; use none for transparent fill or stroke. ' +
   'To revise a PPT annotation, inspect its slide with office.inspectPptx(bytes,slide), then use office.editPptx(bytes,[{slide,element:elementId,changes:{x,y,fill}}]). ' +
+  'For slide insertion requests in file_annotations, read the reviewed version with await workspace.read(path, version). On a stale version ask for the target again. ' +
+  'Apply one batch to those original bytes. Every slide number refers to the original slide order. ' +
+  'Use {slide,insertSlide:{elements:[...]}} to add a page AFTER that original page, or {slide,insert:[...]} to add editable elements to it. ' +
+  'Multiply normalized bounds x,w by inspectPptx.width and y,h by inspectPptx.height (inches). Honor insert.type, preset, asset and comment. ' +
+  'Use type:"table", rows:[["Name","Cost"],["Plan A",12]] for native editable tables. Read named image assets from the workspace. Ask for missing data instead of inventing it. ' +
   'Changes may update geometry, text formatting, shape preset, image data or chart data, title, legend and colors; pass {theme} as the third argument for theme changes. ' +
   'Example: const bytes = await workspace.read(input.source); return await workspace.write(input.output, office.editXlsx(bytes,input.edits)); ' +
   'Call present_files for delivery. Await each operation before starting the next; committed writes are kept if later code fails. ' +
@@ -54,7 +59,7 @@ export function workspaceCodeSource(library: string, code: string, inputJson: st
     '  active = true; try { return await work(); } finally { active = false; }\n' +
     '}\n' +
     'const workspace = Object.freeze({\n' +
-    '  read: path => single(async () => Uint8Array.fromBase64(await bridge.read_bytes({path}))),\n' +
+    '  read: (path, expectedVersion) => single(async () => Uint8Array.fromBase64(await bridge.read_bytes({path, expectedVersion}))),\n' +
     '  readText: path => single(() => bridge.read_text({path})),\n' +
     '  reviewPptx: bytes => single(() => {\n' +
     '    if (!(bytes instanceof Uint8Array) || bytes.byteLength > ' + MAX_BYTES + ') throw Error("Expected PPTX bytes up to 20 MiB.");\n' +
@@ -157,7 +162,13 @@ export class WorkspaceCode implements WorkspaceCodeExecutor {
           if (operation === 'read_bytes') {
             const bytes = await this.workspace.readJobInput(path, readRemaining, current);
             receipt.bytes = bytes.byteLength;
-            if (/\.pptx$/i.test(path)) { pptxVersions.set(path, await version(bytes)); }
+            if (/\.pptx$/i.test(path)) {
+              const observed = await version(bytes);
+              if (args.expectedVersion !== undefined && args.expectedVersion !== observed) {
+                throw new ToolFailure('FS_STALE_VERSION', 'The annotated presentation has changed. Reopen it to select the target again.', 'inspect_result_before_retry');
+              }
+              pptxVersions.set(path, observed);
+            }
             response = JSON.stringify(bytes.byteLength ? await base64.encodeToString(bytes) : '');
           } else if (operation === 'read_text') {
             const text = await this.textFiles.readTextForCode(path, readRemaining, current);
