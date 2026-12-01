@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { Diagnostics, TIMED_DIAGNOSTICS_FILE } from '../model/Diagnostics';
+import { Diagnostics, TIMED_DIAGNOSTICS_FILE, TIMED_DIAGNOSTICS_JOURNAL } from '../model/Diagnostics';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs, storageStatistics } from '@kit.CoreFileKit';
 import { AppData, ThreadData } from '../model/Conversation';
@@ -265,6 +265,7 @@ export class StorageUsage {
     let diagnosticsBytes = 0, diagnosticsFiles = 0;
     const diagnosticPaths: string[] = [roots.abilityFilesDir + '/performance-current.jsonl',
       roots.abilityFilesDir + '/performance-previous.jsonl', roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_FILE,
+      roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_JOURNAL,
       roots.appFilesDir + '/tinybot-cpu.json'];
     for (const path of diagnosticPaths) {
       let operation: string = 'access';
@@ -418,6 +419,7 @@ export class StorageUsage {
     } else if (category === 'diagnostics') {
       const paths: string[] = [roots.abilityFilesDir + '/performance-current.jsonl',
         roots.abilityFilesDir + '/performance-previous.jsonl', roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_FILE,
+        roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_JOURNAL,
         roots.appFilesDir + '/tinybot-cpu.json'];
       for (const path of paths) {
         let operation: string = 'access';
