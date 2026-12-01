@@ -3247,5 +3247,10 @@
   "选择看板卡片": "Choose a board card",
   "点右上角可在桌面查询余额": "Tap the top-right button to check your balance on the home screen",
   "请在主对话中打开此入口。": "Open this link in the main conversation.",
-  "当前对话状态下无法打开此入口。": "This link is unavailable in the current conversation state."
+  "当前对话状态下无法打开此入口。": "This link is unavailable in the current conversation state.",
+  "消息版本已变更，请重试。": "The message version has changed. Please try again.",
+  "请在聊天输入框中单独发送此命令。": "Send this command separately in the chat composer.",
+  "上一个版本": "Previous version",
+  "下一个版本": "Next version",
+  "重新发送": "Resend"
 }

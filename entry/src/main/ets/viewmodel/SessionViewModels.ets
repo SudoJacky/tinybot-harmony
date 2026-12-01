@@ -69,6 +69,8 @@ export class AgentStepViewModel implements AgentStep {
 
 @Observed
 export class MessageViewModel {
+  versionIndex: number = 0;
+  versionCount: number = 1;
   uiPresentation: UiPresentation = new UiPresentation();
   plan: PlanProgressViewModel = new PlanProgressViewModel();
   uiStates: UiSavedState[] = [];
@@ -235,10 +237,13 @@ export class ThreadViewModel {
     this.updateMetadata(data);
     const existing = new Map<string, MessageViewModel>();
     for (const message of this.messages) { existing.set(message.id, message); }
-    this.messages = data.messages.map((message: MessageData) => {
-      const view = existing.get(message.id);
-      if (view) { view.update(message); return view; }
-      return new MessageViewModel(message);
+    this.messages = data.messages.map((message: MessageData, index: number) => {
+      const retained = existing.get(message.id);
+      const view = retained || new MessageViewModel(message);
+      if (retained) { retained.update(message); }
+      const versions = message.role === 'user' ? message.versions : data.messages[index - 1]?.replyVersions;
+      view.versionIndex = versions?.selected || 0; view.versionCount = (versions?.others.length || 0) + 1;
+      return view;
     });
     this.refreshPreviews();
   }

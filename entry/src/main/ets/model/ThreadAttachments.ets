@@ -1,11 +1,14 @@
 import { Attachment } from './Productivity';
+import { storedContinuations } from './TurnVersions';
 import { ThreadData } from './Conversation';
 import { toolReceipts } from './Agent';
 
 export function threadAttachments(thread: ThreadData): Attachment[] {
-  const result = (thread.attachments || []).concat(...thread.messages.map((message) => message.attachments || []));
+  const messages = storedContinuations(thread).flatMap((path) => path.messages);
+  const result = (thread.attachments || []).slice();
   result.push(...(thread.pendingInputs || []).flatMap((input) => input.attachments || []));
-  for (const message of thread.messages) {
+  for (const message of messages) {
+    result.push(...message.attachments || []);
     for (const step of message.steps || []) {
       result.push(...step.steering?.attachments || []);
       for (const tool of toolReceipts(step.tools)) { if (tool.previewScreenshot) { result.push(tool.previewScreenshot.image); }

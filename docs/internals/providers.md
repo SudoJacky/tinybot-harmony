@@ -126,7 +126,7 @@ API Key 保存在系统 Asset Store，写入属性为 `DEVICE_UNLOCKED` 且 `Syn
 账号校验不是会话数据的一部分，而是注册表级别的回调：
 
 - `createNativeSessionService()` 用 `new ProviderRegistry(() => huaweiAccount.requireLogin())` 创建注册表；`BoundModel` 在读取密钥后调用该回调，因此聊天、标题、摘要、记忆与团队请求都会经过同一检查。
-- `SessionService` 在发送、压缩、恢复队列、表单续跑与重新生成之前调用 `resources.authorizeGeneration()`，避免未登录时清空草稿或创建分支。
+- `SessionService` 在发送、压缩、恢复队列、表单续跑与重新生成之前调用 `resources.authorizeGeneration()`，避免未登录时清空草稿或新增回答版本。
 - `HuaweiAccount.requireLogin()` 先等待初始化完成，再在设备上查询 OpenID 状态；失败、账号切换或并发检查的旧结果都会阻止请求。并发请求共享同一次检查，退出登录用修订号阻止旧检查恢复登录态。
 - 登录记录只保存 OpenID，不使用或持久化授权码、ID Token、UnionID；账号信息不写入 `AppData`、备份或诊断日志。
 

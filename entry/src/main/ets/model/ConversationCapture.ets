@@ -1,4 +1,4 @@
-import { AppData, MessageData, ThreadData } from './Conversation';
+import { AppData, MessageData, ThreadData, TurnVersions } from './Conversation';
 import { ThreadCheckpoint } from '../services/SessionContracts';
 
 export interface CapturedConversation { header: string; threads: Map<string, string>; }
@@ -16,20 +16,23 @@ function metadataJson(record: Object, excluded: string): string {
   return '{' + parts.join(',') + '}';
 }
 
+interface MessageSource { message: MessageData; replyVersions?: TurnVersions; }
+
 export class CapturedThread {
   readonly metadata: string;
   readonly messages: Map<string, string> = new Map<string, string>();
-  private sources: Map<string, MessageData> = new Map<string, MessageData>();
+  private sources: Map<string, MessageSource> = new Map<string, MessageSource>();
   private fullText?: string;
 
   constructor(thread: ThreadData, previous?: CapturedThread, checkpoint?: ThreadCheckpoint) {
     this.metadata = metadataJson(thread, 'messages');
     for (const message of thread.messages) {
       if (this.messages.has(message.id)) { throw new Error('Duplicate message ID in conversation'); }
+      const source = previous?.sources.get(message.id);
       const cached = checkpoint?.threadId === thread.id && checkpoint.messageId !== message.id &&
-        previous?.sources.get(message.id) === message ? previous.messages.get(message.id) : undefined;
+        source?.message === message && source.replyVersions === message.replyVersions ? previous?.messages.get(message.id) : undefined;
       this.messages.set(message.id, cached ?? JSON.stringify(message));
-      this.sources.set(message.id, message);
+      this.sources.set(message.id, { message: message, replyVersions: message.replyVersions });
     }
   }
 

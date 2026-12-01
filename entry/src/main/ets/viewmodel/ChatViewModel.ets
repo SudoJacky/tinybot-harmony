@@ -344,6 +344,16 @@ export class ChatViewModel {
     const threadId = this.active.id; this.outputs.set(threadId, onUpdate);
     try { await this.requireSession().send(); } finally { if (this.outputs.get(threadId) === onUpdate) { this.outputs.delete(threadId); } }
   }
+  async resendEditedTurn(threadId: string, id: string, text: string, started: () => void, onUpdate: () => void): Promise<void> {
+    try {
+      await this.requireSession().resendEditedTurn(threadId, id, text, () => {
+        this.outputs.set(threadId, onUpdate); started();
+      });
+    } finally { if (this.outputs.get(threadId) === onUpdate) { this.outputs.delete(threadId); } }
+  }
+  selectTurnVersion(threadId: string, id: string, version: number): Promise<boolean> {
+    return this.requireSession().selectTurnVersion(threadId, id, version);
+  }
   async regenerateReply(id: string, onUpdate: () => void): Promise<boolean> {
     let threadId = '';
     try {
