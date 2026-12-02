@@ -270,6 +270,25 @@ async function main() {
       const data = fixture(); corrupt(data); assert.throws(() => parseAppData(JSON.stringify(data)));
     }
     console.log('PASS corrupt known structures and unsupported storage formats still fail fast');
+
+    assert.equal(await session.saveProvider({ id: '', name: 'Media fixture', protocol: 'chat-completions',
+      baseUrl: 'https://media.invalid/v1', apiKey: '', noApiKey: true, enabled: true, models: 'text\nvision\nart', contextWindow: '',
+      discoveredModels: [{ id: 'text', media: { imageInput: false, textOutput: true } },
+        { id: 'vision', media: { imageInput: true, textOutput: true } },
+        { id: 'art', media: { imageInput: true, textOutput: false, imageOutput: true } }] }), true, session.state.error);
+    const media = session.providerProfiles.find(item => item.name === 'Media fixture');
+    assert.equal(await session.selectModel(media.id, 'art'), true, session.state.error);
+    assert.equal(session.currentConfig.images, undefined, 'Discovery leaves the explicit image-input setting alone');
+    assert.equal(await session.selectModel(media.id, 'text'), true, session.state.error);
+    assert.equal(session.currentConfig.images, undefined);
+    const settings = session.snapshot().productivity;
+    settings.options.capabilities.push({ providerId: media.id, modelId: 'text', images: true, reasoning: 'default', requestUsage: true });
+    assert.equal(await session.saveProductivity(settings), true, session.state.error);
+    assert.equal(session.currentConfig.images, true, 'Reported image-input support never overrides an explicit setting');
+    assert.equal(await session.selectModel(media.id, 'vision'), true, session.state.error);
+    assert.equal(session.currentConfig.images, undefined);
+    assert.equal(session.snapshot().productivity.options.imageGeneration, undefined);
+    console.log('PASS reported capabilities leave the chat choices, image-input setting and image generation configuration alone');
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

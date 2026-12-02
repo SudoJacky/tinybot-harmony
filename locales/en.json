@@ -1,4 +1,6 @@
 {
+  "模型输入 {0}，输出 {1}": "Model input {0}, output {1}",
+  "文本和图片": "text and images",
   "上下文 {0} tokens": "Context {0} tokens",
   "输入上限 {0} tokens": "Max input {0} tokens",
   "输出上限 {0} tokens": "Max output {0} tokens",

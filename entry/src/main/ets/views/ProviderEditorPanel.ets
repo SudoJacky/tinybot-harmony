@@ -7,6 +7,8 @@ import { FrameCallback } from '@kit.ArkUI';
 import { Diagnostics } from '../model/Diagnostics';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { discoverModels } from '../services/ModelDiscovery';
+import { ListedModel, ModelLimits } from '../model/ModelMetadata';
+import { ModelMediaGlyphs } from './ModelMediaGlyphs';
 import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCatalogRefresh';
 import { ProviderEditorViewModel } from '../viewmodel/ProviderEditorViewModel';
 import { ProviderBalanceCard } from './ProviderBalanceCard';
@@ -197,8 +199,7 @@ export struct ProviderEditorPanel {
     }
   }
 
-  private modelLimitLabel(id: string): string {
-    const limits = this.editor.limitsForModel(id);
+  private modelLimitLabel(limits?: ModelLimits): string {
     const parts: string[] = [];
     if (limits?.contextWindow !== undefined) { parts.push(t('上下文 {0} tokens', [limits.contextWindow])); }
     if (limits?.maxInputTokens !== undefined) { parts.push(t('输入上限 {0} tokens', [limits.maxInputTokens])); }
@@ -242,6 +243,21 @@ export struct ProviderEditorPanel {
     }.height('100%').width('100%').padding({ top: 8, bottom: 24 }).attributeModifier(PageStyles.form)
   }
   @Builder
+  discoveredModelName(id: string, spec: ListedModel | undefined) {
+    Column({ space: 3 }) {
+      Row({ space: 6 }) {
+        Text(id).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary')).maxLines(2)
+          .flexShrink(1).constraintSize({ minWidth: 0 }).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (spec?.media) { ModelMediaGlyphs({ media: spec.media }) }
+      }.width('100%')
+      if (this.modelLimitLabel(spec?.limits)) {
+        Text(this.modelLimitLabel(spec?.limits)).fontFamily(this.appearance.fontFamily).fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+      }
+    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 6 })
+  }
+
+  @Builder
   discoveryPage() {
     Column({ space: Space.md }) {
       Search({ value: this.modelQuery, placeholder: t('搜索模型 ID') }).textFont({ family: this.appearance.fontFamily })
@@ -255,14 +271,7 @@ export struct ProviderEditorPanel {
               Checkbox({ name: id }).select(this.editor.modelList.includes(id) || this.selectedModels.includes(id))
                 .enabled(!this.editor.modelList.includes(id)).selectedColor(this.appearance.accent)
                 .onChange((value: boolean) => this.toggleFound(id, value)).accessibilityText(id)
-              Column({ space: 3 }) {
-                Text(id).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary')).maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                if (this.modelLimitLabel(id)) {
-                  Text(this.modelLimitLabel(id)).fontFamily(this.appearance.fontFamily).fontSize(12)
-                    .fontColor($r('app.color.text_secondary'))
-                }
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 6 })
+              this.discoveredModelName(id, this.editor.modelSpec(id))
               if (this.editor.modelList.includes(id)) { Text(t('已添加')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')) }
             }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 16 })
             .onClick(() => { if (!this.editor.modelList.includes(id)) { this.toggleFound(id, !this.selectedModels.includes(id)); } })

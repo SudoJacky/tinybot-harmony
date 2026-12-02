@@ -1,6 +1,6 @@
-import { ProviderProfile, modelIds, providerModelLimits, reportedModelLimits } from '../model/ProviderProfiles';
+import { ProviderProfile, modelIds, providerModelSpec, reportedModelSpec } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
-import { ListedModel, ModelLimits } from '../model/ModelMetadata';
+import { ListedModel } from '../model/ModelMetadata';
 import { ProviderDraft } from '../services/ProfileSettings';
 import { protocolUrl, providerEndpointRoot, sameCredentialScope } from '../model/ProviderEndpoint';
 import { t } from '../model/I18n';
@@ -103,8 +103,8 @@ export class ProviderEditorViewModel {
     const ids = new Set(models.map((model) => model.id).concat(previous?.map((model) => model.id) ?? []));
     const known: ListedModel[] = [];
     for (const id of ids) {
-      const limits = reportedModelLimits(draft.protocol, id, models, previous);
-      if (limits) { known.push({ id: id, limits: limits }); }
+      const spec = reportedModelSpec(draft.protocol, id, models, previous);
+      if (spec) { known.push(spec); }
     }
     this.discoveredSpecs = known.length ? { protocol: draft.protocol, baseUrl: draft.baseUrl, models: known } : undefined;
     return true;
@@ -118,10 +118,10 @@ export class ProviderEditorViewModel {
       discovery.models : undefined;
   }
 
-  limitsForModel(id: string): ModelLimits | undefined {
+  modelSpec(id: string): ListedModel | undefined {
     const canUseSaved = this.originalProtocol === this.protocol && this.originalNoApiKey === this.noApiKey &&
       !this.apiKey.trim() && sameCredentialScope(this.originalProtocol, this.originalUrl, this.protocol, this.baseUrl);
-    return providerModelLimits(this.protocol, this.baseUrl, id, this.reportedModels(), canUseSaved ? this.savedModelSpecs : undefined);
+    return providerModelSpec(this.protocol, this.baseUrl, id, this.reportedModels(), canUseSaved ? this.savedModelSpecs : undefined);
   }
 
   snapshot(): ProviderDraft {
