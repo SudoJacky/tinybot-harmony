@@ -41,7 +41,7 @@ export async function reviewSessionMemory(runtime: AgentRuntime, thread: ThreadD
       const messages: ModelMessage[] = [{ role: 'system', content: MEMORY_REVIEW_PROMPT },
         { role: 'user', content: JSON.stringify({ conversation: evidence,
           memories: existing.filter((item) => !item.threadId || item.threadId === threadId) }) }];
-      if (estimateContextTokens(messages) + 2000 > contextSettings(selected).window) {
+      if (estimateContextTokens(messages) > contextSettings(selected, 2000).inputBudget) {
         throw new Error(t('记忆复盘材料超过模型窗口，请整理已有记忆或选择更大窗口的记忆模型。'));
       }
       const response = await model.stream(messages, [], cancellation, () => {}, { maxOutputTokens: 2000 });

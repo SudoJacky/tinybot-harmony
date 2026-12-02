@@ -259,6 +259,8 @@ function page() {
     { ShareInbox: { peek: () => undefined } }), {
     app: { ready: true, exportSnapshot: fresh },
     onboardingPreferences: () => store,
+    getUIContext: () => ({ getHostContext: () => ({}) }),
+    refreshModelCatalogs: () => events.push('catalog'),
     paths: {
       size: () => paths.length,
       pushPath: path => paths.push(path.name),
@@ -298,7 +300,7 @@ function testIndex() {
   p.store.complete = () => p.events.push('complete');
   p.view.closeOnboarding(true);
   p.view.closeOnboarding(true);
-  assert.deepEqual(p.events, ['begin', 'complete', 'chat']);
+  assert.deepEqual(p.events, ['begin', 'complete', 'catalog', 'chat']);
 }
 
 function panel() {

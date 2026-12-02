@@ -89,6 +89,7 @@ import { HuaweiAccountPanel } from '../views/HuaweiAccountPanel';
 import { HostedPrivacy, hostedPrivacy } from '../services/HostedPrivacy';
 import { autoCloudBackup } from '../services/AutoCloudBackup';
 import { announcements } from '../services/Announcements';
+import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCatalogRefresh';
 import { AnnouncementDialog } from '../views/AnnouncementDialog';
 import { Diagnostics } from '../model/Diagnostics';
 import { WorkbenchLayout } from '../model/WorkbenchLayout';
@@ -241,6 +242,16 @@ struct Index {
     if (wasAllowed && this.privacy.allowed) { this.startBusiness(); }
   }
 
+  private async refreshModelCatalogs(context: common.Context): Promise<void> {
+    await initializeModelCatalog(context);
+    this.app.refreshModelMetadata();
+    for (const profile of this.app.providerProfiles.filter((item: ProviderProfile) => item.enabled)) {
+      refreshModelCatalog(context, profile.protocol, profile.baseUrl).then((changed) => {
+        if (changed) { this.app.refreshModelMetadata(); }
+      });
+    }
+  }
+
   onPageHide(): void {
     this.privacy.onPageHide();
   }
@@ -268,6 +279,7 @@ struct Index {
     }
     this.app.initialize(this.session, LaunchActions.peek() === 'continue-chat').then(() => {
       if (!this.privacy.allowed) { return; }
+      if (this.app.ready) { this.refreshModelCatalogs(context); }
       const data = NativeData.forFilesDir(context.filesDir);
       this.recoveryNeeded = !this.app.ready && data?.needsRecovery === true;
       if (this.recoveryNeeded && data) { this.findRecoverySources(context, data); }
@@ -586,7 +598,10 @@ struct Index {
 
   private closeOnboarding(completed: boolean): void {
     if (!this.onboardingActive) { return; }
-    if (completed) { this.onboardingPreferences().complete(); }
+    if (completed) {
+      this.onboardingPreferences().complete();
+      this.refreshModelCatalogs(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    }
     this.onboardingActive = false;
     this.revealChat();
     this.syncNavigationLocale();
