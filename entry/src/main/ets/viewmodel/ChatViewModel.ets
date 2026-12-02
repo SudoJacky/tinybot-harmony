@@ -147,6 +147,15 @@ export class ChatViewModel {
         this.selectedConfig = this.requireSession().currentConfig;
       }
       if (event.kind === 'teams' && event.threadId === this.active.id) { this.teams = event.teams || []; }
+      if (event.turnVersion) {
+        const thread = this.threads.find((item) => item.id === event.threadId);
+        thread?.applyTurnVersion(event.turnVersion);
+        this.threadListCache = { query: '', archived: false, lists: new Map() };
+        if (thread === this.active) {
+          this.teams = event.teams || [];
+          if (this.searchMessageId && !thread.messages.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
+        }
+      }
       if (event.kind === 'thread' && event.thread) {
         const view = this.threads.find((thread) => thread.id === event.threadId);
         if (view) {
@@ -186,7 +195,7 @@ export class ChatViewModel {
           (event.tool.children || []).some((child) => child.call.function.name === 'publish_preview'))) { thread?.refreshPreviews(); }
       }
       const activeOutputChanged = (!event.threadId || event.threadId === this.active.id) &&
-        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams'].includes(event.kind);
+        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams', 'turn-version'].includes(event.kind);
       if (activeStreamChanged || activeOutputChanged) { this.outputs.get(this.active.id)?.(); }
     } finally { if (Diagnostics.recording) { Diagnostics.end('viewmodel.project', diagnosticMark); } }
   }
@@ -344,10 +353,10 @@ export class ChatViewModel {
     const threadId = this.active.id; this.outputs.set(threadId, onUpdate);
     try { await this.requireSession().send(); } finally { if (this.outputs.get(threadId) === onUpdate) { this.outputs.delete(threadId); } }
   }
-  async resendEditedTurn(threadId: string, id: string, text: string, started: () => void, onUpdate: () => void): Promise<void> {
+  async resendEditedTurn(threadId: string, id: string, text: string, started: (userMessageId: string) => void, onUpdate: () => void): Promise<void> {
     try {
-      await this.requireSession().resendEditedTurn(threadId, id, text, () => {
-        this.outputs.set(threadId, onUpdate); started();
+      await this.requireSession().resendEditedTurn(threadId, id, text, (userMessageId: string) => {
+        this.outputs.set(threadId, onUpdate); started(userMessageId);
       });
     } finally { if (this.outputs.get(threadId) === onUpdate) { this.outputs.delete(threadId); } }
   }
