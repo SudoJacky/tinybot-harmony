@@ -154,9 +154,12 @@ export function editPptxEntries(entries, main, edits, options = {}) {
   let added = 0;
   let nextSlideId = Math.max(255, ...ids.map((node) => Number(node.getAttribute('id')))) + 1;
   const slides = new Map();
-  for (const { slide, find, replace, element, objectId, changes, background, insert, insertSlide } of edits) {
-    if (!Number.isInteger(slide) || slide < 1 || slide > ids.length) throw new Error('Invalid PowerPoint slide number: ' + slide);
-    const path = related(entries, main, 'slide', ids[slide - 1].getAttributeNS(OFFICE_REL, 'id'));
+  const insertedPaths = new Map();
+  for (const { slide, slideId, find, replace, element, objectId, changes, background, insert, insertSlide } of edits) {
+    const anchor = slideId === undefined ? (Number.isInteger(slide) ? ids[slide - 1] : undefined) :
+      children(list, NS, 'sldId').find((node) => node.getAttribute('id') === slideId);
+    if (!anchor) throw new Error('Invalid PowerPoint slide: ' + (slideId ?? slide));
+    const path = insertedPaths.get(anchor) || related(entries, main, 'slide', anchor.getAttributeNS(OFFICE_REL, 'id'));
     if ([find, element, objectId, background, insert, insertSlide].filter((value) => value !== undefined).length !== 1) {
       throw new Error('Choose one PowerPoint edit per operation.');
     }
@@ -172,16 +175,19 @@ export function editPptxEntries(entries, main, edits, options = {}) {
       const layout = related(entries, path, 'slideLayout');
       const relations = slideRelationships(entries, dest);
       appendXml(relations, PACKAGE_REL, 'Relationship', { Id: 'rIdLayout', Type: OFFICE_REL + '/slideLayout', Target: '/' + layout });
-      const doc = xml({ slide: part('<p:sld xmlns:p="' + NS + '" xmlns:a="' + DRAWING + '" xmlns:r="' + OFFICE_REL + '">' +
+      const blank = insertSlide.blank === true;
+      const doc = xml({ slide: part('<p:sld xmlns:p="' + NS + '" xmlns:a="' + DRAWING + '" xmlns:r="' + OFFICE_REL + '"' +
+        (blank ? ' showMasterSp="0"' : '') + '>' +
         '<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
         '<p:grpSpPr/></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>') }, 'slide');
-      renderSlideElements(doc, layoutSlide(insertSlide), entries, dest, relations);
+      renderSlideElements(doc, blank ? { elements: [] } : layoutSlide(insertSlide), entries, dest, relations);
       saveXml(entries, dest, doc);
       saveXml(entries, relPath(dest), relations);
       const node = presentation.createElementNS(NS, 'p:sldId');
       node.setAttribute('id', String(id));
       node.setAttributeNS(OFFICE_REL, 'r:id', relation);
-      list.insertBefore(node, ids[slide] || null);
+      list.insertBefore(node, (slideId === undefined ? ids[slide] : anchor.nextSibling) || null);
+      insertedPaths.set(node, dest);
       appendXml(links, PACKAGE_REL, 'Relationship', { Id: relation, Type: OFFICE_REL + '/slide', Target: '/' + dest });
       appendXml(types, CONTENT_TYPES, 'Override', { PartName: '/' + dest, ContentType: SLIDE_MIME });
       added++;

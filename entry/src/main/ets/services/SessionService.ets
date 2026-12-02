@@ -458,7 +458,7 @@ export class SessionService {
     const next = inputs.map((input: FileAnnotationInput): FileAnnotation => {
       const target = input.target;
       return { id: this.resources.createId(), path: path, version: version, kind: target.kind,
-        location: target.location, excerpt: target.excerpt, slide: target.slide, elementId: target.elementId,
+        location: target.location, excerpt: target.excerpt, slide: target.slide, slideId: target.slideId, elementId: target.elementId,
         objectId: target.objectId, insert: target.insert, bounds: target.bounds, comment: input.comment };
     });
     await this.setFileAnnotations(threadId, items.concat(next));

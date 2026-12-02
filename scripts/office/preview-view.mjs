@@ -314,18 +314,13 @@ function drawRequestOutline() {
   positionDraft(box, pending.bounds);
 }
 
-function insertLocation(type, name) {
-  const page = (type === 'slide' ? labels.afterPage : labels.page).replace('{0}', active + 1);
-  return type === 'slide' ? page : page + ' · ' + labels.insert + ' ' + name;
-}
-
 function markers() {
   if (markDialog.open) markDialog.close();
   for (const node of viewport.querySelectorAll('.pin, .stage-mark')) node.remove();
   const frame = viewport.querySelector('.stage .slide-frame');
   const groups = new Map();
   for (const mark of marks) {
-    if (mark.slide && mark.slide !== active + 1) continue;
+    if (mark.slideId && format === 'pptx' ? mark.slideId !== data.slides[active].id : mark.slide && mark.slide !== active + 1) continue;
     if (frame && (mark.bounds || mark.insert)) {
       const key = mark.bounds ? mark.bounds.x.toFixed(2) + ',' + mark.bounds.y.toFixed(2) : 'slide';
       if (!groups.has(key)) groups.set(key, []);
@@ -464,16 +459,21 @@ function renderSlides() {
     }
   });
   const thumbnails = [];
-  for (let index = 0; index < data.slides.length; index++) {
-    const item = button('', strip, () => show(index));
-    item.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
-    const miniature = element('span', undefined, item, 'slide-frame thumbnail');
-    miniature.setAttribute('aria-hidden', 'true');
-    const canvas = element('span', undefined, miniature, 'slide');
-    drawSlide(canvas, data.slides[index], index + 1, false);
-    element('span', String(index + 1), item, 'slide-number');
-    thumbnails.push(item);
-    scaleSlide(miniature, canvas);
+  function buildThumbnails() {
+    for (const item of thumbnails) slideResize.unobserve(item.firstElementChild);
+    thumbnails.length = 0;
+    strip.replaceChildren();
+    data.slides.forEach((slide, index) => {
+      const item = button('', strip, () => show(index));
+      item.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
+      const miniature = element('span', undefined, item, 'slide-frame thumbnail');
+      miniature.setAttribute('aria-hidden', 'true');
+      const preview = element('span', undefined, miniature, 'slide');
+      drawSlide(preview, slide, index + 1, false);
+      element('span', String(index + 1), item, 'slide-number');
+      thumbnails.push(item);
+      scaleSlide(miniature, preview);
+    });
   }
   const canvas = element('div', undefined, frame, 'slide');
   canvas.tabIndex = -1;
@@ -532,13 +532,14 @@ function renderSlides() {
   note.before(promptRow);
   promptRow.append(note, submitComment);
   function insert(type, preset, origin) {
+    if (['slide', 'text', 'image'].includes(type)) { slideEditor.insert(type); return; }
+    if (!slideEditor.finishText()) return;
     insertOrigin = origin;
     origin.setAttribute('data-editing', '');
-    const after = type === 'slide';
-    const location = insertLocation(type, labels.kinds[presetKey(type, preset)]);
+    const location = labels.page.replace('{0}', active + 1) + ' · ' + labels.insert + ' ' + labels.kinds[presetKey(type, preset)];
     const rect = canvas.getBoundingClientRect();
-    const bounds = after ? undefined : initialDraftBounds(type, preset, data.slides[active], data.width / data.height);
-    openComment({ kind: 'slide', slide: active + 1, location, insert: { type, preset }, bounds },
+    const bounds = initialDraftBounds(type, preset, data.slides[active], data.width / data.height);
+    openComment({ kind: 'slide', slide: active + 1, slideId: data.slides[active].id, location, insert: { type, preset }, bounds },
       rect.left + rect.width / 2, rect.top);
   }
 
@@ -560,9 +561,9 @@ function renderSlides() {
 
   function show(index) {
     const slide = data.slides[index];
-    if (!slide || submitting || pending) return;
-    clearTarget();
+    if (!slide || submitting || pending || (slideEditor && !slideEditor.finishText())) return;
     active = index;
+    clearTarget();
     canvas.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
     thumbnails.forEach((item, i) => item.setAttribute('aria-current', String(i === index)));
     counter.textContent = (index + 1) + ' / ' + data.slides.length;
@@ -580,7 +581,9 @@ function renderSlides() {
   }
 
   if (!data.slides.length) throw new Error('Presentation has no slides.');
+  buildThumbnails();
   slideEditor = buildSlideEditor({ base: slideBase, data, labels, toolbar, workbench, canvas, repaint, report, copy: slideCopy,
+    updatePages: (index) => { buildThumbnails(); show(index); },
     active: () => active, navigate: show, imagePaths: () => availableImages,
     areaMode: () => {
       setAnnotationMode(!mode);
@@ -654,6 +657,7 @@ function bindSlideAnnotations(canvas) {
   }
 
   canvas.onkeydown = (event) => {
+    if (event.target.closest('[contenteditable]')) return;
     if (placing) {
       const box = pending.bounds;
       const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -681,17 +685,20 @@ function bindSlideAnnotations(canvas) {
     if (!anchor) return;
     highlight(null);
     event.preventDefault();
-    if (!mode) { slideEditor?.select(anchor.dataset.object, true); return; }
+    if (!mode) { slideEditor?.editText(anchor.dataset.object); return; }
     const bounds = anchor.getBoundingClientRect();
     openComment({ kind: 'slide', slide: active + 1, slideId: data.slides[active].id, objectId: anchor.dataset.object,
       elementId: anchor.dataset.element, location: anchor.dataset.location,
       bounds: relativeBox(anchor, canvas), excerpt: (anchor.dataset.excerpt || anchor.textContent).slice(0, 1000) }, bounds.right, bounds.bottom);
   };
   canvas.onclick = (event) => {
-    if (!mode && !pending && !event.target.closest('button, .slide-edit-outline')) slideEditor?.select(shapeAt(event.target)?.dataset.object);
+    if (!mode && !pending && !event.target.closest('button, .slide-edit-outline, [contenteditable]')) {
+      slideEditor?.select(shapeAt(event.target)?.dataset.object);
+    }
   };
   canvas.ondblclick = (event) => {
-    if (!mode && !pending) slideEditor?.select(shapeAt(event.target)?.dataset.object, true);
+    const id = shapeAt(event.target)?.dataset.object;
+    if (id && !mode && !pending) slideEditor?.editText(id, event);
   };
   let drag;
   canvas.onpointerdown = (event) => {
@@ -778,7 +785,11 @@ function drawVector(box, shape) {
   path.setAttribute('fill-opacity', String(shape.fillOpacity / 100));
   path.setAttribute('stroke', shape.stroke || 'none');
   path.setAttribute('vector-effect', 'non-scaling-stroke');
-  path.style.strokeWidth = shape.strokeWidth / data.width * 100 + 'cqw';
+  const strokeWidth = shape.strokeWidth / data.width * 100;
+  path.style.strokeWidth = strokeWidth + 'cqw';
+  const dashes = { dot: [1, 3], dash: [4, 3], lgDash: [8, 3], dashDot: [4, 3, 1, 3], lgDashDot: [8, 3, 1, 3],
+    lgDashDotDot: [8, 3, 1, 3, 1, 3], sysDot: [1, 1], sysDash: [3, 1], sysDashDot: [3, 1, 1, 1], sysDashDotDot: [3, 1, 1, 1, 1, 1] }[shape.strokeDash];
+  if (dashes && strokeWidth > 0) path.style.strokeDasharray = dashes.map((length) => strokeWidth * length + 'cqw').join(' ');
   svg.append(path);
   box.append(svg);
 }
@@ -822,7 +833,9 @@ function drawSlide(canvas, slide, number, annotate) {
       box.style.backgroundColor = shape.background || '';
       if (shape.background && shape.fillOpacity < 100) box.style.backgroundColor = shape.background + Math.round(shape.fillOpacity * 2.55).toString(16).padStart(2, '0');
       if (shape.preset === 'roundRect') box.style.borderRadius = '12%';
-      if (shape.stroke) box.style.border = shape.strokeWidth / data.width * 100 + 'cqw solid ' + shape.stroke;
+      const borderStyle = shape.strokeDash === 'solid' ? 'solid' :
+        /^(?:dot|sysDot)$/.test(shape.strokeDash) ? 'dotted' : 'dashed';
+      if (shape.stroke) box.style.border = shape.strokeWidth / data.width * 100 + 'cqw ' + borderStyle + ' ' + shape.stroke;
       if (shape.verticalAlign === 'ctr' || shape.verticalAlign === 'b') {
         box.style.display = 'flex';
         box.style.flexDirection = 'column';
@@ -831,16 +844,38 @@ function drawSlide(canvas, slide, number, annotate) {
     }
     if (shape.shadow) box.classList.add('slide-shape-shadow');
     for (const paragraph of shape.paragraphs) {
-      const p = element('p', paragraph.bullet ? '• ' : '', box);
+      const p = element('p', undefined, box);
       const fontSize = Math.max(0, ...paragraph.runs.map((run) => run.size));
       if (fontSize) p.style.fontSize = (fontSize * 12700 / data.width * 100) + 'cqw';
       p.style.textAlign = { ctr: 'center', r: 'right', just: 'justify' }[paragraph.align] || 'left';
+      if (annotate) {
+        p.dataset.textSize = String(fontSize || 18);
+        p.dataset.textAlign = p.style.textAlign;
+      }
+      if (paragraph.bullet) {
+        const bullet = element('span', '• ', p);
+        bullet.setAttribute('data-slide-bullet', '');
+        bullet.contentEditable = 'false';
+      }
       for (const run of paragraph.runs) {
-        if (run.text === '\n') { element('br', undefined, p); continue; }
+        if (run.text === '\n') { element('br', undefined, p).setAttribute('data-slide-break', ''); continue; }
         const span = element('span', run.text, p);
         span.style.fontSize = (run.size * 12700 / data.width * 100) + 'cqw';
+        if (annotate) {
+          span.dataset.textSize = String(run.size);
+          if (run.font) span.dataset.textFont = run.font;
+          if (run.color) span.dataset.textColor = run.color;
+          for (const key of ['bold', 'italic', 'underline', 'strike']) span.toggleAttribute('data-text-' + key, run[key]);
+          if (run.link) span.dataset.textLink = run.link;
+        }
         styleRun(span, run);
+        span.style.textDecorationLine = [run.underline ? 'underline' : '', run.strike ? 'line-through' : ''].filter(Boolean).join(' ');
+        if (run.link) {
+          span.title = run.link;
+          if (!run.color) span.style.color = 'var(--slide-link, #2855a6)';
+        }
       }
+      if (!paragraph.runs.length || !paragraph.runs.at(-1).text || paragraph.runs.at(-1).text === '\n') element('br', undefined, p);
     }
   }
 }

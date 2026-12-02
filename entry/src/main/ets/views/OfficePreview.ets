@@ -56,6 +56,7 @@ interface OfficeAnnotationMark {
   location: string;
   comment: string;
   slide?: number;
+  slideId?: string;
   bounds?: SlideBounds;
   insert?: SlideInsert;
 }
@@ -121,6 +122,12 @@ function editorLabels(): Record<string, string> {
     'generating': t('正在生成背景图片…'), 'loadingImage': t('正在读取图片…'), 'applyImage': t('应用到第 {0} 页', ['{0}']),
     'cover': t('填满'), 'contain': t('适应'), 'stretch': t('恢复裁切'), 'crop': t('裁切（%）'), 'restoreRatio': t('恢复图片比例'),
     'apply': t('应用'), 'applyText': t('应用文字'), 'applyTextFirst': t('请先应用已修改的文字。'),
+    'underline': t('下划线'), 'link': t('链接'), 'linkAddress': t('链接地址'), 'applyLink': t('应用链接'),
+    'moreFormat': t('更多格式设置'), 'editText': t('编辑文字'), 'textStyle': t('文字样式'), 'strike': t('删除线'),
+    'textColor': t('文字颜色'), 'fillColor': t('填充颜色'), 'borderColor': t('边框颜色'), 'borderStyle': t('边框线型'),
+    'noBorder': t('移除边框'), 'dash': t('虚线'), 'dot': t('点线'), 'justify': t('两端对齐'), 'verticalAlign': t('垂直对齐'),
+    'invalidLink': t('请输入有效的网址或邮件链接。'), 'textLimit': t('单个文本框最多可输入 5000 个字符。'),
+    'textEditFailed': t('无法应用文字修改。'),
     'addComment': t('添加元素批注'), 'addPageComment': t('添加整页批注'), 'areaComment': t('框选批注'),
     'noComments': t('没有批注'),
     'missingPage': t('幻灯片已删除'), 'missingElement': t('元素已删除'), 'queueComment': t('选中'),
@@ -214,7 +221,7 @@ export struct OfficePreview {
     this.annotations.forEach((item, index) => {
       if (item.path === source.path && item.version === source.version) {
         marks.push({ number: index + 1, label: fileAnnotationLabel(item), location: item.location, comment: item.comment,
-          slide: item.slide, bounds: item.bounds, insert: item.insert });
+          slide: item.slide, slideId: item.slideId, bounds: item.bounds, insert: item.insert });
       }
     });
     try { await this.controller.runJavaScript('window.updateOfficeAnnotations(' + JSON.stringify(marks) + ')'); }

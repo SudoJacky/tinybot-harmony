@@ -130,7 +130,6 @@
 }
 .presentation .slide-editor-panel :is(input, select, textarea) { padding: 5px 8px; max-width: 100%; }
 .presentation .slide-editor-panel textarea { display: block; width: 100%; padding: 8px 10px; line-height: 1.5; resize: vertical; }
-.presentation .slide-editor-panel input[type="checkbox"] { min-height: auto; margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 .presentation .slide-editor-panel button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 9px; background: var(--surface);
   cursor: pointer; line-height: 1.3; white-space: normal;
@@ -171,7 +170,20 @@
 }
 .presentation .slide-fields-grid > .slide-editor-field { grid-template-columns: minmax(0,1fr); align-content: end; gap: 3px; }
 .presentation .slide-editor-field[data-field="checkbox"] { min-height: var(--inspector-control); cursor: pointer; }
-.presentation .slide-editor-field > input[type="checkbox"] { justify-self: end; }
+.presentation .slide-editor-panel .slide-checkbox {
+  appearance: none; display: grid; place-items: center; justify-self: end;
+  width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0;
+  border: 1px solid var(--ticks); border-radius: 4px; background: var(--surface); color: var(--on-accent); cursor: inherit;
+}
+.presentation .slide-checkbox::before {
+  content: ''; width: 8px; height: 5px;
+  border: solid currentColor; border-width: 0 0 1.5px 1.5px;
+  transform: translateY(-1px) rotate(-45deg); opacity: 0;
+}
+.presentation .slide-checkbox:checked { border-color: var(--accent); background: var(--accent); }
+.presentation .slide-checkbox:checked::before { opacity: 1; }
+.presentation .slide-checkbox:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.presentation .slide-checkbox:disabled { opacity: .48; cursor: not-allowed; }
 .presentation .slide-editor-panel .slide-color-control {
   justify-content: flex-start; gap: 7px; padding: 3px 8px; background: var(--panel-field);
   font-size: 12px; font-variant-numeric: tabular-nums;
@@ -306,19 +318,56 @@
 .presentation .slide-shape-shadow { filter: drop-shadow(0 .35cqw .42cqw #0005); }
 .presentation .slide-edit-outline {
   z-index: 1; position: absolute; pointer-events: none;
-  border: calc(1.5 * var(--slide-pixel, 1px)) solid var(--accent);
-  box-shadow: 0 0 0 var(--slide-pixel, 1px) color-mix(in srgb, var(--surface) 55%, transparent);
+  border: var(--slide-pixel, 1px) solid var(--accent);
 }
 .presentation .slide-edit-outline[data-comment-target] { border-style: dashed; }
-.presentation .slide-selection-tools {
-  position: absolute; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 3px;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--lift);
+.presentation :is(.slide-selection-tools, .slide-text-tools) {
+  position: absolute; z-index: 4; display: grid; align-items: center; gap: 3px; padding: 4px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--lift);
 }
-.presentation .slide-selection-tools button {
+.presentation :is(.slide-selection-tools, .slide-text-tools) button {
   display: grid; place-items: center; color: var(--ink); background: transparent; border: 0;
   padding: 0; min-width: var(--tool-size); min-height: var(--tool-size); border-radius: var(--item-radius);
 }
-.presentation .slide[data-review-page] { box-shadow: inset 0 0 0 calc(3 * var(--slide-pixel, 1px)) var(--accent); }
+.presentation .shape p { white-space: pre-wrap; overflow-wrap: break-word; }
+.presentation .shape[contenteditable] { outline: none; cursor: text; user-select: text; white-space: pre-wrap; }
+.presentation ::highlight(office-format-selection) { background: #3d79dc40; }
+.presentation :is(.slide-format-commands, .slide-format-options, .slide-format-pane, .slide-text-tool-row) {
+  display: flex; align-items: center; gap: 3px; flex-wrap: wrap; min-width: 0;
+}
+.presentation .slide-text-tool-row > .slide-format-commands { flex: 1; }
+.presentation :is(.slide-format-pane, .slide-text-link) { border-top: 1px solid var(--line); padding: 3px 0 0; }
+.presentation :is(.slide-format-pane select, .slide-text-tool-row input) {
+  min-width: 0; min-height: var(--tool-size); box-sizing: border-box; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: var(--item-radius); background: var(--field); color: var(--ink);
+  font: inherit; font-size: 13px;
+}
+.presentation .slide-text-size { width: 56px; font-variant-numeric: tabular-nums; }
+.presentation .slide-text-size::-webkit-inner-spin-button { appearance: none; }
+.presentation .slide-text-link input { width: 0; flex: 1; }
+.presentation .slide-text-font { flex: 1 1 116px; max-width: 100%; }
+.presentation .slide-border-pattern { flex: 1; }
+.presentation .slide-format-pane button:not([aria-label]) { padding: 0 8px; font-size: 13px; }
+.presentation :is(.slide-selection-tools, .slide-text-tools) button:is([aria-pressed="true"], [aria-pressed="mixed"], [aria-expanded="true"], [data-linked]) {
+  background: var(--tint); color: var(--on-tint);
+}
+.presentation :is(.slide-selection-tools, .slide-text-tools) :is(button, input, select):disabled { opacity: .42; }
+.presentation :is(.slide-selection-tools, .slide-text-tools) :is(button, input, select):focus-visible {
+  outline: 1px solid var(--accent); outline-offset: 1px;
+}
+.presentation .slide-format-swatch::before {
+  content: ''; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 50%;
+  background: linear-gradient(135deg, transparent 46%, var(--muted) 49%, var(--muted) 51%, transparent 54%);
+}
+.presentation .slide-format-swatch[data-has-color]::before { background: var(--format-color); }
+.presentation .slide-format-glyph { position: relative; }
+.presentation .slide-format-glyph[data-has-color]::after {
+  content: ''; position: absolute; inset: auto 4px 4px auto; width: 7px; height: 7px;
+  border-radius: 50%; border: 1px solid var(--surface); background: var(--format-color); pointer-events: none;
+}
+.presentation .slide-text-tools .slide-text-done { margin-left: 2px; color: var(--surface); background: var(--ink); }
+.presentation .slide-text-notice { max-width: 198px; padding: 2px 5px 4px; color: var(--ink); font-size: 12px; }
+.presentation .slide[data-review-page] { box-shadow: inset 0 0 0 var(--slide-pixel, 1px) var(--accent); }
 .presentation .slide-edit-move {
   position: absolute; left: 50%; top: 100%; transform: translate(-50%,-50%); display: grid; place-items: center;
   width: calc(38 * var(--slide-pixel)); height: calc(38 * var(--slide-pixel)); padding: 0; border: 0;
@@ -527,6 +576,12 @@
 .presentation #saved-marks button { color: var(--on-tint); background: var(--tint); }
 @container (max-width: 235px) { .presentation #target-page { display: none; } }
 @media (hover: hover) {
+  .presentation .slide-editor-field:hover .slide-checkbox:enabled:not(:checked) {
+    border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  }
+  .presentation .slide-editor-field:hover .slide-checkbox:enabled:checked {
+    background: color-mix(in srgb, var(--accent) 88%, var(--surface));
+  }
   .presentation #insert-picker button:hover, .presentation #toolbar button:enabled:hover, .presentation .slides button:enabled:hover,
   .presentation #comment button[type=button]:enabled:hover { background: var(--field); box-shadow: none; }
   .presentation #toolbar button[data-tip]:enabled:is(:hover,:focus-visible)::after {
@@ -535,18 +590,41 @@
   }
   .presentation #toolbar #annotate[data-tip]::after { left: auto; right: 0; }
   .presentation #toolbar .slide-editor-tools button[data-tip]:enabled:is(:hover,:focus-visible)::after { left: auto; right: 0; }
-  .presentation .slide-selection-tools button:hover,
+  .presentation :is(.slide-selection-tools, .slide-text-tools) button:enabled:not(.slide-text-done, [aria-pressed="true"], [aria-expanded="true"]):hover,
   .presentation .slide-editor-panel :is(.slide-quiet-action, .slide-inspector-actions button, .slide-history-tools button,
     .slide-layer-list button, .slide-comment-jump, .slide-comment-actions button):enabled:hover { background: var(--panel-field); box-shadow: none; }
   .presentation .slide-editor-panel .slide-delete-comment:hover { color: #b64745; }
   .presentation .slide-comment-create .slide-add-comment:hover::before { background: var(--field); }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .presentation .slide-checkbox {
+    transition: transform 85ms cubic-bezier(.23,1,.32,1), border-color 110ms ease, background-color 110ms ease;
+  }
+  .presentation .slide-editor-field[data-checkbox-press]:active .slide-checkbox { transform: scale(.92); }
+  .presentation .slide-checkbox[data-toggle] { transition-property: border-color, background-color; }
+  .presentation .slide-checkbox[data-toggle="on"] { animation: slide-checkbox-check 185ms; }
+  .presentation .slide-checkbox[data-toggle="on"]::before {
+    animation: slide-checkbox-mark 85ms cubic-bezier(.23,1,.32,1) 20ms both;
+  }
+  .presentation .slide-checkbox[data-toggle="off"] { animation: slide-checkbox-release 120ms cubic-bezier(.23,1,.32,1); }
+  @keyframes slide-checkbox-check {
+    0% { transform: scale(.92); animation-timing-function: cubic-bezier(.23,1,.32,1); }
+    52% { transform: scale(1.07); animation-timing-function: cubic-bezier(.23,1,.32,1); }
+    100% { transform: scale(1); }
+  }
+  @keyframes slide-checkbox-release { from { transform: scale(.92); } to { transform: scale(1); } }
+  @keyframes slide-checkbox-mark { from { opacity: 0; } to { opacity: 1; } }
   .presentation #insert-picker[open], .presentation #saved-marks[open] { animation: surface-in 120ms ease-out; }
   @keyframes surface-in { from { opacity: 0; } to { opacity: 1; } }
-  .presentation :is(.slide-editor-panel, .slide-selection-tools) button {
+  .presentation :is(.slide-editor-panel, .slide-selection-tools, .slide-text-tools) button {
     transition: transform 120ms cubic-bezier(.23,1,.32,1), background-color 120ms ease;
   }
+}
+@media (forced-colors: active) {
+  .presentation .slide-checkbox:checked {
+    forced-color-adjust: none; color: HighlightText; border-color: Highlight; background: Highlight;
+  }
+  .presentation .slide-checkbox:focus-visible { outline-color: Highlight; }
 }
 @media (max-width: 600px) {
   .presentation #toolbar { gap: 6px; }

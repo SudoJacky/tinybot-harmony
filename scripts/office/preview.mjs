@@ -1,4 +1,4 @@
-import { children, elements, OFFICE_REL, openPackage, related, relPath, root, xml } from './package.mjs';
+import { children, elements, OFFICE_REL, PACKAGE_REL, openPackage, related, relPath, root, xml } from './package.mjs';
 import { deckTheme } from './slide-elements.mjs';
 import { slideChart } from './slide-charts.mjs';
 import { readSlideTable } from './slide-tables.mjs';
@@ -106,6 +106,12 @@ function workbook(bytes) {
   });
 }
 
+const slideIdNodes = (deck) => children(first(deck, SLIDE, 'sldIdLst'), SLIDE, 'sldId');
+
+export function readPptxSlideIds(entries, main) {
+  return slideIdNodes(root(xml(entries, main), SLIDE, 'presentation')).map((node) => node.getAttribute('id'));
+}
+
 export function readPptxPreview(entries, main, slideIndex) {
   const deck = root(xml(entries, main), SLIDE, 'presentation');
   const size = first(deck, SLIDE, 'sldSz');
@@ -147,7 +153,7 @@ export function readPptxPreview(entries, main, slideIndex) {
     const color = paint(props);
     return color ? { type: 'solid', color } : undefined;
   }
-  const ids = children(first(deck, SLIDE, 'sldIdLst'), SLIDE, 'sldId');
+  const ids = slideIdNodes(deck);
   function readSlide(item) {
     const path = related(entries, main, 'slide', value(item, OFFICE_REL, 'id'));
     const slide = root(xml(entries, path), SLIDE, 'sld');
@@ -155,6 +161,18 @@ export function readPptxPreview(entries, main, slideIndex) {
     const slideId = item.getAttribute('id');
     const ownBackground = background(path, contents);
     const inherited = ownBackground ? undefined : inheritedBackground(entries, path, background);
+    let hyperlinks;
+    function textLink(format) {
+      const id = value(first(format, DRAW, 'hlinkClick'), OFFICE_REL, 'id');
+      if (!id) return undefined;
+      if (!hyperlinks) {
+        const root = Object.hasOwn(entries, relPath(path)) ? xml(entries, relPath(path)).documentElement : undefined;
+        hyperlinks = new Map(children(root, PACKAGE_REL, 'Relationship').filter((relation) =>
+          relation.getAttribute('Type') === OFFICE_REL + '/hyperlink' && relation.getAttribute('TargetMode') === 'External')
+          .map((relation) => [relation.getAttribute('Id'), relation.getAttribute('Target')]));
+      }
+      return hyperlinks.get(id);
+    }
     const shapes = children(first(contents, SLIDE, 'spTree'), SLIDE).flatMap((shape) => {
       if (!['sp', 'pic', 'graphicFrame'].includes(shape.localName)) return [];
       const chart = shape.localName === 'graphicFrame' ? slideChart(entries, path, shape) : undefined;
@@ -173,12 +191,18 @@ export function readPptxPreview(entries, main, slideIndex) {
       const textBody = first(shape, SLIDE, 'txBody');
       const paragraphs = textBody ? children(textBody, DRAW, 'p').map((paragraph) => {
         const properties = first(paragraph, DRAW, 'pPr');
+        const defaults = first(properties, DRAW, 'defRPr');
         const runs = children(paragraph, DRAW).filter((run) => ['r', 'br', 'fld'].includes(run.localName)).map((run) => {
           const format = first(run, DRAW, 'rPr');
-          const font = first(format, DRAW, 'latin')?.getAttribute('typeface');
-          return { text: run.localName === 'br' ? '\n' : first(run, DRAW, 't')?.textContent || '', size: Number(format?.getAttribute('sz')) / 100 || 18,
-            color: paint(format), font: font?.startsWith('+') ? theme?.fontFace : font,
-            bold: format?.getAttribute('b') === '1', italic: format?.getAttribute('i') === '1' };
+          const attr = (name) => format?.getAttribute(name) || defaults?.getAttribute(name);
+          const font = (first(format, DRAW, 'latin') || first(defaults, DRAW, 'latin'))?.getAttribute('typeface');
+          const underline = attr('u'), strike = attr('strike');
+          const link = textLink(format);
+          const directColor = rgb(first(first(format, DRAW, 'solidFill'), DRAW, 'srgbClr'));
+          return { text: run.localName === 'br' ? '\n' : first(run, DRAW, 't')?.textContent || '', size: Number(attr('sz')) / 100 || 18,
+            color: link ? directColor : paint(format) || paint(defaults), font: font?.startsWith('+') ? theme?.fontFace : font,
+            bold: ['1', 'true'].includes(attr('b')), italic: ['1', 'true'].includes(attr('i')),
+            underline: underline ? underline !== 'none' : !!link, strike: !!strike && strike !== 'noStrike', link, field: run.localName === 'fld' };
         });
         return { runs, bullet: !!first(properties, DRAW, 'buChar'), align: properties?.getAttribute('algn') };
       }) : [];
@@ -191,7 +215,8 @@ export function readPptxPreview(entries, main, slideIndex) {
         verticalAlign: first(textBody, DRAW, 'bodyPr')?.getAttribute('anchor'),
         background: paint(properties), fillOpacity: opacity(first(properties, DRAW, 'solidFill')),
         shadow: !!first(first(properties, DRAW, 'effectLst'), DRAW, 'outerShdw'),
-        stroke: paint(stroke), strokeWidth: Number(stroke?.getAttribute('w') || 12700) }];
+        stroke: paint(stroke), strokeWidth: Number(stroke?.getAttribute('w') || 12700),
+        strokeDash: first(stroke, DRAW, 'prstDash')?.getAttribute('val') || 'solid' }];
     });
     return { id: slideId, shapes, background: ownBackground || inherited || { type: 'solid', color: theme?.background ? '#' + theme.background : '#fff' } };
   }

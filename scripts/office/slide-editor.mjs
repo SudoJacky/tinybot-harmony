@@ -1,7 +1,10 @@
 import { editPptxEntries } from './presentation.mjs';
-import { readPptxPreview } from './preview.mjs';
+import { readPptxPreview, readPptxSlideIds } from './preview.mjs';
 import { zip } from './package.mjs';
 import { slideIcon } from './slide-controls.mjs';
+import { initialDraftBounds } from './slide-draft.mjs';
+import { buildInlineText, showFormatSelection } from './slide-inline-text.mjs';
+import { alignments, borderPatterns, formatPanels, formatToolbar, positionFormatTools, setSwatch, textAlign, textStyles } from './slide-format-tools.mjs';
 
 const EMU = 914400;
 const FILE_LIMIT = 20 * 1024 * 1024;
@@ -44,11 +47,11 @@ function compactEdits(sequence) {
   for (const { edit } of [...sequence].reverse()) {
     if (!edit) continue;
     if (Object.hasOwn(edit, 'background')) {
-      const key = 'background:' + edit.slide;
+      const key = 'background:' + edit.slideId;
       if (seen.has(key)) continue;
       seen.add(key);
-    } else if (edit.changes.data) {
-      const key = edit.slide + ':' + edit.objectId;
+    } else if (edit.changes?.data) {
+      const key = edit.slideId + ':' + edit.objectId;
       if (seen.has(key)) {
         const { data, ...changes } = edit.changes;
         if (Object.keys(changes).length) edits.push({ ...edit, changes });
@@ -90,7 +93,7 @@ async function imageFit(source, aspect, fit) {
 }
 
 export function buildSlideEditor(view) {
-  const { base, data, labels, toolbar, workbench, canvas, repaint, active, navigate, report, commentTarget, areaMode } = view;
+  const { base, data, labels, toolbar, workbench, canvas, repaint, updatePages, active, navigate, report, commentTarget, areaMode } = view;
   const strings = labels.editor;
   const tools = create('div', toolbar, undefined, 'slide-editor-tools');
   const panel = create('section', workbench, undefined, 'slide-editor-panel');
@@ -120,6 +123,7 @@ export function buildSlideEditor(view) {
   let saving;
   let assetRequest;
   let candidate;
+  let nextElement = 1;
   const queued = new Set();
   let showDirty = false;
   let entries = base.entries;
@@ -129,9 +133,12 @@ export function buildSlideEditor(view) {
   let showLayers = false;
   let previousContext;
   let colorRequest;
+  let detailRange;
+  let quickContext;
 
   const formatButton = control(tools, strings.format, (event) => toggle('format', event.detail === 0), 'format');
   const commentsButton = control(tools, strings.comments, (event) => toggle('comments', event.detail === 0), 'annotate');
+  const quickSave = control(tools, strings.save, () => save(), 'save');
   const layerButton = control(actions, strings.layers, () => {
     showLayers = !showLayers;
     refresh();
@@ -163,22 +170,66 @@ export function buildSlideEditor(view) {
   const queueButton = control(footer, labels.toDraft, () => queueComments(), 'submit');
   queueButton.className = 'slide-queue-button';
   const queueLabel = create('span', queueButton, labels.toDraft);
-  const quickFormat = control(quick, strings.formatSelection, () => { open('format'); heading.focus(); }, 'format');
+  const quickCommands = create('div', quick, undefined, 'slide-format-commands');
+  const quickPanels = formatPanels(positionQuickTools);
+  const quickEdit = control(quickCommands, strings.editText, () => editText(selected), 'edit');
+  const quickTextColor = quickColor(quickCommands, strings.textColor, (item) => {
+    const colors = new Set(item.paragraphs.flatMap((paragraph) => paragraph.runs.map((run) => run.color)));
+    return colors.size === 1 ? [...colors][0] : undefined;
+  }, (color) => ({ color }));
+  const quickFill = control(quickCommands, strings.fill, undefined, 'fill');
+  const quickBorder = control(quickCommands, strings.border, undefined, 'border');
+  quickFill.classList.add('slide-format-glyph');
+  quickBorder.classList.add('slide-format-glyph');
+  const quickTextAlign = control(quickCommands, strings.align, undefined, 'left');
+  const quickShapeAlign = control(quickCommands, strings.alignToSlide, undefined, 'left');
+  const quickFormat = control(quickCommands, strings.moreFormat, showFormatDetails, 'more');
   quickFormat.setAttribute('aria-controls', panel.id);
-  control(quick, strings.addComment, () => commentTarget(selected), 'annotate');
+  control(quickCommands, strings.addComment, () => commentTarget(selected), 'annotate');
+  const updateQuickNavigation = formatToolbar(quickCommands, strings.formatSelection);
+  const fillRow = create('div', quick, undefined, 'slide-format-pane');
+  quickFill.onclick = quickPanels.add(quickFill, fillRow, 'shape-fill-options');
+  const fillSwatch = quickColor(fillRow, strings.fillColor, (item) => item.background, (fill, item) => ({ fill, fillOpacity: item.fillOpacity }));
+  const clearFill = control(fillRow, strings.noFill, () => change({ fill: 'none' }));
+  const borderRow = create('div', quick, undefined, 'slide-format-pane');
+  quickBorder.onclick = quickPanels.add(quickBorder, borderRow, 'shape-border-options');
+  const strokeSwatch = quickColor(borderRow, strings.borderColor, (item) => item.stroke, (stroke, item) => withStroke(item, { stroke }));
+  const dash = create('select', borderRow, undefined, 'slide-border-pattern');
+  dash.setAttribute('aria-label', strings.borderStyle);
+  dash.append(new Option(strings.borderStyle, ''));
+  dash.firstElementChild.disabled = true;
+  for (const pattern of borderPatterns) dash.append(new Option(strings[pattern], pattern));
+  dash.onchange = () => change(withStroke(shape(), { strokeDash: dash.value }));
+  const clearStroke = control(borderRow, strings.noBorder, () => change({ stroke: 'none' }), 'close');
+  const quickTextAlignment = create('div', quick, undefined, 'slide-format-pane slide-format-options');
+  quickTextAlign.onclick = quickPanels.add(quickTextAlign, quickTextAlignment, 'object-text-alignment');
+  const textAlignmentCommands = alignments.map((key) => [key, control(quickTextAlignment, strings[key], () => change({ align: key }), key)]);
+  const quickShapeAlignment = create('div', quick, undefined, 'slide-format-pane slide-format-options');
+  quickShapeAlign.onclick = quickPanels.add(quickShapeAlign, quickShapeAlignment, 'shape-alignment');
+  for (const [axis, keys] of [['x', ['left', 'center', 'right']], ['y', ['top', 'middle', 'bottom']]]) {
+    keys.forEach((key, index) => control(quickShapeAlignment, strings[key], () => alignObject(axis, index), key));
+  }
   new ResizeObserver(positionQuickTools).observe(canvas.parentElement);
+  window.visualViewport?.addEventListener('resize', positionQuickTools);
+  window.visualViewport?.addEventListener('scroll', positionQuickTools);
+  document.addEventListener('pointerdown', ({ target }) => { if (!quick.contains(target)) quickPanels.close(); });
   for (const trigger of [formatButton, commentsButton]) trigger.setAttribute('aria-controls', panel.id);
+  const inline = buildInlineText({ canvas, strings, create, control, change, signal, select, selectionNode,
+    chooseColor, more: showFormatDetails, formatButton, inspectorId: panel.id,
+    refresh: (redraw) => { if (redraw) repaint(active()); refresh(); } });
 
   function dirty() { return cursor !== saved.length || saved.some((operation, index) => operation !== history[index]); }
   function status(message = '') { notice.textContent = message; notice.hidden = !message; }
   function error(reason) { status(reason instanceof Error ? reason.message : String(reason)); }
   function signal() {
-    const changed = dirty();
+    const changed = dirty() || inline.dirty();
     if (showDirty !== changed) {
       showDirty = changed;
       report('slideDirty', { dirty: changed });
     }
     saveButton.disabled = !changed || !!saving || locked;
+    quickSave.hidden = !!section || !changed;
+    quickSave.disabled = saveButton.disabled;
     undoButton.disabled = cursor === 0 || !!saving || locked;
     redoButton.disabled = cursor === history.length || !!saving || locked;
     annotateButton.hidden = section !== 'format' || !selected;
@@ -195,20 +246,34 @@ export function buildSlideEditor(view) {
     queueLabel.textContent = queued.size ? labels.toDraft + ' (' + queued.size + ')' : labels.toDraft;
   }
 
-  function applyTimeline(next, count, changedSlide) {
+  function applyTimeline(next, count, edit, forward = true) {
     const sequence = next.slice(0, count);
     const nextComments = sequence.reduce((list, operation) => operation.comments ?? list, initialComments);
     let nextEntries = entries;
-    if (changedSlide !== undefined) {
+    let replacedSlides = [];
+    let page;
+    let rebuilt = false;
+    if (edit) {
       const edits = compactEdits(sequence);
       nextEntries = { ...base.entries };
       if (edits.length) editPptxEntries(nextEntries, base.main, edits);
-      const previous = data.slides[changedSlide];
-      const updated = readPptxPreview(nextEntries, base.main, changedSlide);
-      data.slides[changedSlide] = updated;
-      repaint(changedSlide);
-      if (previous.background.type === 'image') URL.revokeObjectURL(previous.background.source);
-      for (const shape of previous.shapes) if (shape.image) URL.revokeObjectURL(shape.image);
+      if (edit.insertSlide) {
+        const before = slide().id;
+        const ids = readPptxSlideIds(nextEntries, base.main);
+        const anchor = ids.indexOf(edit.slideId);
+        const current = ids.indexOf(before);
+        const previous = new Map(data.slides.map((item) => [item.id, item]));
+        data.slides = ids.map((id, index) => previous.get(id) ?? readPptxPreview(nextEntries, base.main, index));
+        page = forward ? anchor + 1 : (current >= 0 ? current : anchor);
+        replacedSlides = [...previous.values()].filter((item) => !ids.includes(item.id));
+        rebuilt = true;
+      } else {
+        page = data.slides.findIndex((item) => item.id === edit.slideId);
+        const updated = readPptxPreview(nextEntries, base.main, page);
+        replacedSlides = [data.slides[page]];
+        data.slides[page] = updated;
+        if (page === active() && selected && !updated.shapes.some((item) => item.id === selected)) selected = undefined;
+      }
     }
     entries = nextEntries;
     comments = nextComments;
@@ -217,6 +282,12 @@ export function buildSlideEditor(view) {
     }
     history = next;
     cursor = count;
+    if (rebuilt) updatePages(page);
+    else if (page !== undefined) repaint(page);
+    for (const previous of replacedSlides) {
+      if (previous.background.type === 'image') URL.revokeObjectURL(previous.background.source);
+      for (const shape of previous.shapes) if (shape.image) URL.revokeObjectURL(shape.image);
+    }
     status();
     refresh();
   }
@@ -224,21 +295,23 @@ export function buildSlideEditor(view) {
   function commit(operation) {
     if (saving || locked) return false;
     try {
-      applyTimeline([...history.slice(0, cursor), operation], cursor + 1, operation.edit ? operation.edit.slide - 1 : undefined);
+      applyTimeline([...history.slice(0, cursor), operation], cursor + 1, operation.edit);
       return true;
     } catch (reason) { error(reason); return false; }
   }
 
   function step(direction) {
+    if (!inline.finish()) return;
     const count = cursor + direction;
     if (locked || saving || count < 0 || count > history.length) return;
+    detailRange = undefined;
     const edit = history[Math.min(cursor, count)].edit;
-    try { applyTimeline(history, count, edit ? edit.slide - 1 : undefined); }
+    try { applyTimeline(history, count, edit, direction > 0); }
     catch (reason) { error(reason); }
   }
 
   function save(after) {
-    if (saving || locked) return;
+    if (saving || locked || !inline.finish()) return;
     if (!dirty()) { after?.(); return; }
     try {
       const output = { ...entries };
@@ -283,6 +356,7 @@ export function buildSlideEditor(view) {
       body.scrollTop = 0;
       showLayers = false;
     }
+    if (next !== 'format') detailRange = undefined;
     section = next;
     panel.hidden = !section;
     panel.setAttribute('aria-label', section === 'format' ? strings.format : strings.comments);
@@ -294,8 +368,16 @@ export function buildSlideEditor(view) {
 
   function toggle(next, fromKeyboard) {
     status();
+    if (next === 'format' && section !== next && inline.active()) { showFormatDetails(); return; }
     open(section === next ? undefined : next);
     if (section && fromKeyboard) heading.focus();
+  }
+  function showFormatDetails() {
+    const range = inline.range();
+    if (!inline.finish()) return;
+    if (range) detailRange = range;
+    open('format');
+    heading.focus({ preventScroll: true });
   }
   function slide() { return data.slides[active()]; }
   function shape() { return slide().shapes.find((item) => item.id === selected); }
@@ -314,37 +396,117 @@ export function buildSlideEditor(view) {
     return caption || (item.label === kind ? labels.kinds[kind] : item.label) || labels.kinds[kind] || strings.shape;
   }
   function change(changes, item = shape(), index = active()) {
-    return !!item && commit({ edit: { slide: index + 1, objectId: item.id, changes } });
+    return !!item && commit({ edit: { slideId: data.slides[index].id, objectId: item.id, changes } });
   }
-  function background(value, index = active()) { return commit({ edit: { slide: index + 1, background: value } }); }
+  function background(value, index = active()) { return commit({ edit: { slideId: data.slides[index].id, background: value } }); }
+
+  function insertElement(type, payload, page = active(), aspect) {
+    const target = data.slides[page];
+    const slideWidth = data.width / EMU, slideHeight = data.height / EMU;
+    let id;
+    do { id = 'tinybot-' + type + '-' + nextElement++; } while (target.shapes.some((item) => item.label === id));
+    const bounds = initialDraftBounds(type, undefined, target, slideWidth / slideHeight);
+    let w = bounds.w * slideWidth, h = bounds.h * slideHeight;
+    if (aspect) { w = Math.min(w, h * aspect); h = w / aspect; }
+    const element = { type, id, ...payload, w, h,
+      x: (bounds.x + bounds.w / 2) * slideWidth - w / 2,
+      y: (bounds.y + bounds.h / 2) * slideHeight - h / 2 };
+    if (!commit({ edit: { slideId: target.id, insert: [element] } })) return false;
+    if (active() !== page) return true;
+    const inserted = slide().shapes.find((item) => item.label === id);
+    if (type === 'text') inline.begin(inserted.id);
+    else select(inserted.id);
+    return true;
+  }
+
+  function insert(type) {
+    if (locked || saving || !inline.finish()) return;
+    if (type === 'image') requestAsset('pick', {}, { slideId: slide().id, insert: true });
+    else if (!(type === 'text' ? insertElement(type, { text: '', fontSize: 24 }) :
+      commit({ edit: { slideId: slide().id, insertSlide: { blank: true } } }))) open('format');
+  }
 
   function select(id, reveal = false) {
+    if (!inline.finish()) return false;
+    detailRange = undefined;
     selected = id;
     highlighted = undefined;
     highlightBounds = undefined;
     if (reveal) open('format');
     else refresh();
     if (reveal) body.querySelector('textarea')?.focus();
+    return true;
+  }
+
+  function editText(id, point) {
+    if (selectingArea || locked || saving) return;
+    const item = slide().shapes.find((candidate) => candidate.id === id);
+    if (item?.paragraphs.length && !item.paragraphs.some((paragraph) => paragraph.runs.some((run) => run.field))) inline.begin(id, point);
+    else select(id, true);
+  }
+
+  function alignObject(axis, index) {
+    const item = shape();
+    const [size, scale] = axis === 'x' ? [item.w, data.width] : [item.h, data.height];
+    return change({ [axis]: index * (1 - size) * scale / (2 * EMU) });
+  }
+
+  function withStroke(item, changes) {
+    if (item.stroke) return changes;
+    return { stroke: '#000000', ...(item.strokeWidth ? {} : { strokeWidth: 1 }), ...changes };
+  }
+
+  function quickColor(parent, label, value, changeForColor) {
+    const node = control(parent, label, () => {
+      const item = shape();
+      chooseColor(node, label, value(item), (color) => { if (color) change(changeForColor(color, item)); });
+    });
+    node.className = 'slide-format-swatch';
+    node.title = node.dataset.tip = label;
+    node.setAttribute('aria-label', label);
+    node.textContent = '';
+    return { node, update: (item) => setSwatch(node, value(item)) };
   }
 
   function positionQuickTools() {
-    if (quick.hidden) return;
-    const node = selectionNode();
-    if (!node) { quick.hidden = true; return; }
-    const bounds = node.getBoundingClientRect(), stage = quick.parentElement.getBoundingClientRect();
-    const width = quick.offsetWidth, height = quick.offsetHeight;
-    const x = (bounds.left + bounds.right - width) / 2 - stage.left;
-    const above = bounds.top - stage.top - height - 8;
-    const y = above >= 4 ? above : bounds.bottom - stage.top + 8;
-    quick.style.left = Math.max(4, Math.min(stage.width - width - 4, x)) + 'px';
-    quick.style.top = Math.max(4, Math.min(stage.height - height - 4, y)) + 'px';
+    positionFormatTools(quick, selectionNode());
   }
 
   function drawSelection() {
     canvas.querySelector('.slide-edit-outline')?.remove();
     canvas.removeAttribute('data-review-page');
     const node = selectionNode();
-    quick.hidden = !node || !!section || locked || saving || selectingArea;
+    const item = shape();
+    showFormatSelection(node, detailRange);
+    quick.hidden = !node || !!section || locked || saving || selectingArea || inline.active();
+    const context = quick.hidden ? undefined : slide().id + ':' + selected;
+    if (context !== quickContext) {
+      quickContext = context;
+      quickPanels.close();
+    }
+    if (!quick.hidden) {
+      const kind = objectIcon(item);
+      quickEdit.hidden = quickTextColor.node.hidden = quickTextAlign.hidden = kind !== 'text';
+      quickFill.hidden = quickBorder.hidden = kind !== 'shape';
+      quickShapeAlign.hidden = kind === 'text';
+      if (kind === 'shape') {
+        fillSwatch.update(item);
+        strokeSwatch.update(item);
+        setSwatch(quickFill, item.background);
+        setSwatch(quickBorder, item.stroke);
+        clearFill.disabled = !item.background;
+        clearStroke.disabled = !item.stroke;
+        dash.value = borderPatterns.includes(item.strokeDash) ? item.strokeDash : '';
+      }
+      if (kind === 'text') {
+        quickTextColor.update(item);
+        const values = new Set(item.paragraphs.map((paragraph) => textAlign[paragraph.align] || 'left'));
+        const value = values.size === 1 ? [...values][0] : undefined;
+        quickTextAlign.replaceChildren(slideIcon(value || 'left'));
+        for (const [key, button] of textAlignmentCommands) button.setAttribute('aria-pressed', String(key === value));
+      }
+      updateQuickNavigation();
+    }
     positionQuickTools();
     if (!node && !highlightBounds) {
       if (highlighted) canvas.setAttribute('data-review-page', '');
@@ -359,12 +521,11 @@ export function buildSlideEditor(view) {
     }
     const { left, top, width, height, transform } = node.style;
     Object.assign(outline.style, { left, top, width, height, transform });
-    if (section !== 'format' || locked || saving || selectingArea) return;
+    if (section !== 'format' || locked || saving || selectingArea || inline.active()) return;
     const move = create('span', outline, undefined, 'slide-edit-move');
     move.append(slideIcon('move'));
     move.title = strings.move;
     move.setAttribute('aria-hidden', 'true');
-    const item = shape();
     const slideWidth = data.width / EMU, slideHeight = data.height / EMU;
     const base = { x: item.x * slideWidth, y: item.y * slideHeight, w: item.w * slideWidth, h: item.h * slideHeight };
     const radians = item.rotation * Math.PI / 180;
@@ -495,11 +656,18 @@ export function buildSlideEditor(view) {
     return number;
   }
 
+  function chooseColor(button, label, value, action, restoreFocus = true) {
+    if (colorRequest) return;
+    colorRequest = { action, button, label, restoreFocus, slideId: slide().id, objectId: selected };
+    report('slideColor', { label, value: hex(value).toUpperCase() });
+  }
+
   function receiveColor(color) {
     const request = colorRequest;
     colorRequest = undefined;
     if (!request || request.slideId !== slide().id || request.objectId !== selected) return;
-    if (color && /^#[\da-f]{6}$/i.test(color)) request.action(color);
+    request.action(color && /^#[\da-f]{6}$/i.test(color) ? color : undefined);
+    if (!request.restoreFocus) return;
     if (request.button.isConnected) request.button.focus({ preventScroll: true });
     else body.querySelector('button[data-color][aria-label="' + CSS.escape(request.label) + '"]')?.focus({ preventScroll: true });
   }
@@ -510,15 +678,11 @@ export function buildSlideEditor(view) {
       const row = create('div', parent, undefined, 'slide-editor-field');
       row.dataset.field = type;
       create('span', row, label);
-      const button = control(row, label, () => {
-        if (colorRequest) return;
-        colorRequest = { action: (color) => {
-          if (action(color) === false) return;
-          button.style.setProperty('--picked-color', color);
-          code.textContent = color.toUpperCase();
-        }, button, label, slideId: slide().id, objectId: selected };
-        report('slideColor', { label, value: code.textContent });
-      });
+      const button = control(row, label, () => chooseColor(button, label, code.textContent, (color) => {
+        if (!color || action(color) === false) return;
+        button.style.setProperty('--picked-color', color);
+        code.textContent = color.toUpperCase();
+      }));
       button.className = 'slide-color-control';
       button.setAttribute('aria-label', label);
       button.setAttribute('data-color', '');
@@ -531,16 +695,50 @@ export function buildSlideEditor(view) {
     row.dataset.field = type;
     create('span', row, label);
     const input = create(type === 'select' ? 'select' : 'input', row);
+    if (type === 'checkbox') {
+      bindCheckbox(row, input, label, value, action);
+      return input;
+    }
     if (type === 'select') {
       for (const [key, caption] of options.items) input.append(new Option(caption, key));
     } else input.type = type;
-    if (type === 'checkbox') input.checked = !!value;
-    else input.value = value ?? '';
+    input.value = value ?? '';
     for (const key of ['placeholder', 'maxLength']) {
       if (options[key] !== undefined) input.setAttribute(key, String(options[key]));
     }
-    input.onchange = () => action(type === 'checkbox' ? input.checked : input.value);
+    input.onchange = () => action(input.value);
     return input;
+  }
+
+  function bindCheckbox(row, input, label, value, action) {
+    input.type = 'checkbox';
+    input.className = 'slide-checkbox';
+    input.dataset.checkbox = label;
+    input.checked = !!value;
+    let pointerClick = false;
+    row.onpointerdown = (event) => {
+      if (event.button !== 0 || !event.isPrimary || input.disabled) return;
+      delete input.dataset.toggle;
+      row.setAttribute('data-checkbox-press', '');
+    };
+    row.onpointerup = row.onpointercancel = () => row.removeAttribute('data-checkbox-press');
+    input.onkeydown = () => {
+      row.removeAttribute('data-checkbox-press');
+      delete input.dataset.toggle;
+    };
+    input.onclick = ({ detail }) => { pointerClick = detail > 0; };
+    input.onchange = () => {
+      const focused = document.activeElement === input;
+      const animate = pointerClick && window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
+      pointerClick = false;
+      const checked = input.checked;
+      if (action(checked) === false) { input.checked = !checked; return; }
+      // Shape edits rebuild the inspector. Keep feedback and focus on the replacement checkbox.
+      const updated = input.isConnected ? input : body.querySelector('input[data-checkbox="' + CSS.escape(label) + '"]');
+      if (focused && updated !== input) updated?.focus({ preventScroll: true });
+      if (animate && updated) updated.dataset.toggle = checked ? 'on' : 'off';
+    };
+    input.onanimationend = ({ pseudoElement }) => { if (!pseudoElement) delete input.dataset.toggle; };
   }
 
   function buttonRow(parent) { return create('div', parent, undefined, 'slide-editor-row'); }
@@ -566,15 +764,24 @@ export function buildSlideEditor(view) {
 
   async function receiveAsset(bytes, mime, message) {
     const target = assetRequest;
-    assetRequest = undefined;
     if (!target) return;
     if (message || !bytes?.length) {
+      assetRequest = undefined;
+      if (message && target.insert) open('format');
       refresh();
       status(message);
       return;
     }
     const source = URL.createObjectURL(new Blob([bytes], { type: mime }));
     try {
+      if (target.insert) {
+        const aspect = await imageAspect(source);
+        const page = data.slides.findIndex((item) => item.id === target.slideId);
+        if (page < 0) throw new Error(strings.missingPage);
+        if (!inline.finish()) throw new Error(strings.applyTextFirst);
+        if (!insertElement('image', { data: bytes }, page, aspect)) open('format');
+        return;
+      }
       const fitting = await imageFit(source, target.aspect, 'cover');
       if (candidate) URL.revokeObjectURL(candidate.source);
       candidate = { ...target, bytes, source, fitting };
@@ -582,8 +789,13 @@ export function buildSlideEditor(view) {
       open('format');
     } catch (reason) {
       URL.revokeObjectURL(source);
+      if (target.insert) open('format');
       refresh();
       error(reason);
+    } finally {
+      assetRequest = undefined;
+      if (target.insert) URL.revokeObjectURL(source);
+      refresh();
     }
   }
 
@@ -713,12 +925,9 @@ export function buildSlideEditor(view) {
       { min: -360, max: 360, step: 0.01, unit: '°', coarse: { min: Math.min(0, item.rotation), max: 360, step: 15 },
         preview: (angle) => preview('rotate', angle) });
     const align = details(parent, strings.alignToSlide);
-    for (const [key, space, scale, names] of [
-      ['x', 1 - item.w, data.width, ['left', 'center', 'right']],
-      ['y', 1 - item.h, data.height, ['top', 'middle', 'bottom']]
-    ]) {
+    for (const [key, names] of [['x', ['left', 'center', 'right']], ['y', ['top', 'middle', 'bottom']]]) {
       const row = buttonRow(align);
-      names.forEach((name, index) => control(row, strings[name], () => change({ [key]: index * space * scale / (2 * EMU) })));
+      names.forEach((name, index) => control(row, strings[name], () => alignObject(key, index)));
     }
   }
 
@@ -739,10 +948,13 @@ export function buildSlideEditor(view) {
     else control(row, strings.solid, () => change({ fill: data.theme?.accent ? 'accent' : '#000000' }));
     const border = details(parent, strings.border);
     const strokeFields = fieldsGrid(border);
-    field(strokeFields, strings.color, 'color', hex(item.stroke), (stroke) => change({ stroke }));
+    field(strokeFields, strings.borderColor, 'color', hex(item.stroke), (stroke) => change(withStroke(item, { stroke })));
     field(strokeFields, strings.width, 'number', round(item.strokeWidth / 12700), (strokeWidth) => change({ strokeWidth }),
       { min: 0, max: 30, step: 0.01, unit: 'pt', coarse: { step: 1 } });
-    control(border, strings.noFill, () => change({ stroke: 'none' })).disabled = !item.stroke;
+    field(strokeFields, strings.borderStyle, 'select', borderPatterns.includes(item.strokeDash) ? item.strokeDash : '',
+      (strokeDash) => { if (strokeDash) change(withStroke(item, { strokeDash })); },
+      { items: [['', strings.borderStyle], ...borderPatterns.map((key) => [key, strings[key]])] });
+    control(border, strings.noBorder, () => change({ stroke: 'none' })).disabled = !item.stroke;
     if (['rect', 'roundRect'].includes(item.preset)) {
       field(parent, strings.corners, 'checkbox', item.preset === 'roundRect', (round) => change({ shape: round ? 'roundRect' : 'rect' }));
     }
@@ -757,10 +969,16 @@ export function buildSlideEditor(view) {
     editor.rows = 2;
     editor.maxLength = 5000;
     editor.value = original;
-    const applyText = labeledControl(content, strings.applyText, () => change({ text: editor.value }), 'check');
+    if (detailRange && detailRange.end > original.length) detailRange = undefined;
+    if (detailRange) editor.setSelectionRange(detailRange.start, detailRange.end);
+    const applyText = labeledControl(content, strings.applyText, () => {
+      const previous = detailRange;
+      detailRange = undefined;
+      if (!change({ text: editor.value })) detailRange = previous;
+    }, 'check');
     applyText.className = 'slide-primary-action';
     applyText.hidden = true;
-    editor.oninput = () => { applyText.hidden = !editor.value.trim() || editor.value === original; };
+    editor.oninput = () => { applyText.hidden = editor.value === original; };
     editor.onkeydown = (event) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       if (event.key === 'Enter' && !applyText.hidden) {
@@ -773,18 +991,40 @@ export function buildSlideEditor(view) {
         save();
       }
     };
-    let selection;
     function rememberRange() {
       const start = editor.selectionStart, end = editor.selectionEnd;
-      selection = editor.value === original && end > start ? { start, end } : undefined;
+      if (!editor.isConnected) return;
+      const range = editor.value === original ? { start, end } : undefined;
+      if (range?.start === detailRange?.start && range?.end === detailRange?.end) return;
+      detailRange = range;
+      showFormatSelection(selectionNode(), detailRange);
+      updateTextValues();
     }
-    editor.onselect = editor.onblur = rememberRange;
+    editor.onselect = rememberRange;
+    editor.onpointerup = rememberRange;
+    editor.onkeyup = rememberRange;
     function style(changes) {
       if (editor.value !== original) { status(strings.applyTextFirst); return false; }
-      return change(selection ? { ...changes, textRange: selection } : changes);
+      const scoped = detailRange && (detailRange.end > detailRange.start || changes.align);
+      return change(scoped ? { ...changes, textRange: detailRange } : changes);
     }
-    const runs = item.paragraphs.flatMap((paragraph) => paragraph.runs.filter((run) => run.text.trim()));
-    const common = (key) => runs.every((run) => run[key] === runs[0]?.[key]) ? runs[0]?.[key] : undefined;
+    function scopedRuns() {
+      const range = detailRange?.start === detailRange?.end ? undefined : detailRange;
+      let offset = 0;
+      return item.paragraphs.flatMap((paragraph) => {
+        const runs = paragraph.runs.filter((run) => {
+          const start = offset;
+          offset += run.text.length;
+          return run.text !== '\n' && (!range || (range.start < offset && start < range.end));
+        });
+        offset++;
+        return runs;
+      });
+    }
+    const common = (key) => {
+      const runs = scopedRuns();
+      return runs.every((run) => run[key] === runs[0]?.[key]) ? runs[0]?.[key] : undefined;
+    };
     const typography = sectionFields(body);
     const metrics = fieldsGrid(typography);
     field(metrics, strings.font, 'text', common('font'), (fontFace) => { if (fontFace.trim()) style({ fontFace }); }, { maxLength: 100, placeholder: strings.mixed });
@@ -792,19 +1032,36 @@ export function buildSlideEditor(view) {
     field(metrics, strings.fontSize, 'number', size, (fontSize) => style({ fontSize }),
       { min: 4, max: 300, step: 0.01, unit: 'pt', placeholder: strings.mixed,
         coarse: { max: Math.max(96, Math.ceil(size || 0)), start: 24, step: 2 } });
-    field(typography, strings.color, 'color', hex(common('color')), (color) => style({ color }));
+    field(typography, strings.textColor, 'color', hex(common('color')), (color) => style({ color }));
     const commands = create('div', typography, undefined, 'slide-text-commands');
     const emphases = create('div', commands, undefined, 'slide-segmented');
-    for (const key of ['bold', 'italic']) {
-      const button = control(emphases, strings[key], () => style({ [key]: !common(key) }), key);
-      button.setAttribute('aria-pressed', String(common(key) ?? 'mixed'));
-    }
+    const toggles = textStyles.map((key) => [key, control(emphases, strings[key], () => style({ [key]: !common(key) }), key)]);
     const alignment = create('div', commands, undefined, 'slide-segmented');
     alignment.setAttribute('role', 'group');
     alignment.setAttribute('aria-label', strings.align);
-    const value = { l: 'left', ctr: 'center', r: 'right' }[item.paragraphs[0].align] || 'left';
-    for (const key of ['left', 'center', 'right']) control(alignment, strings[key], () => change({ align: key }), key)
-      .setAttribute('aria-pressed', String(key === value));
+    const directions = alignments.map((key) => [key, control(alignment, strings[key], () => style({ align: key }), key)]);
+    const vertical = create('div', commands, undefined, 'slide-segmented');
+    vertical.setAttribute('role', 'group');
+    vertical.setAttribute('aria-label', strings.verticalAlign);
+    const anchor = { t: 'top', ctr: 'middle', b: 'bottom' }[item.verticalAlign] || 'top';
+    for (const key of ['top', 'middle', 'bottom']) control(vertical, strings[key], () => change({ verticalAlign: key }), key)
+      .setAttribute('aria-pressed', String(key === anchor));
+
+    function updateTextValues() {
+      for (const [key, button] of toggles) button.setAttribute('aria-pressed', String(common(key) ?? 'mixed'));
+      let offset = 0;
+      const values = new Set();
+      for (const paragraph of item.paragraphs) {
+        const end = offset + paragraph.runs.reduce((length, run) => length + run.text.length, 0);
+        if (!detailRange || (detailRange.start <= end &&
+          (detailRange.start === detailRange.end ? offset <= detailRange.start : offset < detailRange.end))) {
+          values.add(textAlign[paragraph.align] || 'left');
+        }
+        offset = end + 1;
+      }
+      for (const [key, button] of directions) button.setAttribute('aria-pressed', String(values.size === 1 && values.has(key)));
+    }
+    updateTextValues();
   }
 
   function pictureFields(item) {
@@ -930,7 +1187,7 @@ export function buildSlideEditor(view) {
         if (!target || target.missing) return [];
         const { item, page } = target;
         const pageLabel = labels.page.replace('{0}', page + 1);
-        return [{ comment: comment.comment, target: { kind: 'slide', slide: page + 1, objectId: item?.id,
+        return [{ comment: comment.comment, target: { kind: 'slide', slide: page + 1, slideId: comment.slideId, objectId: item?.id,
           elementId: item?.label, excerpt: item ? (item.alt || textOf(item)).slice(0, 1000) : undefined,
           bounds: comment.bounds, location: (item ? pageLabel + ' · ' + title(item) : pageLabel).slice(0, 1000) } }];
       });
@@ -1016,6 +1273,8 @@ export function buildSlideEditor(view) {
     const caption = readOnly ? strings.saveCopy : strings.save;
     saveButton.title = saveButton.dataset.tip = caption;
     saveButton.setAttribute('aria-label', caption);
+    quickSave.title = quickSave.dataset.tip = caption;
+    quickSave.setAttribute('aria-label', caption);
     saveLabel.textContent = caption;
     if (!section) return;
     const contextKey = section + ':' + slide().id + ':' + (selected || '');
@@ -1038,14 +1297,16 @@ export function buildSlideEditor(view) {
 
   workbench.onkeydown = (event) => {
     if (locked || event.defaultPrevented) return;
+    if (inline.key(event) || event.isComposing) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       if (event.target instanceof HTMLInputElement) event.target.blur();
       save();
       return;
     }
-    if (event.target.closest('textarea,input,select')) return;
+    if (event.target.closest('textarea,input,select,[contenteditable]')) return;
     if (event.key === 'Escape') {
+      if (quickPanels.close(quick.contains(event.target))) { event.preventDefault(); return; }
       if (selected) select(undefined);
       else if (section) closeButton.click();
       return;
@@ -1065,7 +1326,9 @@ export function buildSlideEditor(view) {
     }
   };
   open(undefined);
-  return { select, refresh, saveChunk, acknowledgeSave, receiveAsset, addComment, acknowledgeBatch,
+  return { select, insert, refresh, saveChunk, acknowledgeSave, receiveAsset, addComment, acknowledgeBatch,
+    finishText: inline.finish,
+    editText,
     getBatch: () => pendingBatch,
     canComment: () => {
       if (comments.length < 500) return true;
@@ -1084,6 +1347,6 @@ export function buildSlideEditor(view) {
       if (value) select(undefined);
       else refresh();
     },
-    changePage: () => { selected = highlighted = highlightBounds = undefined; refresh(); },
+    changePage: () => { selected = highlighted = highlightBounds = detailRange = undefined; refresh(); },
     setLock: (value) => { locked = value; tools.inert = value; refresh(); } };
 }
