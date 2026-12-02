@@ -17,6 +17,7 @@ import { latestPreviewIds } from '../model/PublishedPreview';
 import { DisclosureStore } from './DisclosureState';
 import { PlanProgressViewModel } from './PlanProgressViewModel';
 import { buildTimeline, TimelineEntry } from '../model/ProcessPresentation';
+import { TurnVersionUpdate } from '../services/SessionContracts';
 
 @Observed
 export class ToolExecutionViewModel implements ToolExecution {
@@ -214,6 +215,19 @@ export class ThreadViewModel {
   pendingInputs: PendingInput[] = [];
   queuePaused: boolean = false;
   constructor(data: ThreadData) { this.update(data); }
+  applyTurnVersion(update: TurnVersionUpdate): void {
+    const suffix = update.messages.map((message): MessageViewModel => {
+      const view = new MessageViewModel(message.data);
+      view.versionIndex = message.selected;
+      view.versionCount = message.count;
+      return view;
+    });
+    this.compaction = undefined;
+    this.updatedAt = update.updatedAt;
+    this.queuePaused = update.queuePaused;
+    this.messages = this.messages.slice(0, update.start).concat(suffix);
+    this.refreshPreviews();
+  }
   updateMetadata(data: ThreadData): void {
     this.panelContext = data.panelContext;
     this.agentMode = data.agentMode || 'full'; this.disabledTools = data.disabledTools || [];

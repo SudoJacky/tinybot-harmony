@@ -1,7 +1,8 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { HsvPalette } from '../common/HsvPalette';
 import { Btn, Font, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
-import { ColorPalette } from '../common/ColorPalette';
+import { rgbColor } from '../model/Appearance';
 import { MAX_BROWSER_ANNOTATION_NOTE } from '../model/BrowserAnnotationContent';
 import { BROWSER_STYLE_PROPERTIES, BrowserElementSelection } from '../model/BrowserScripts';
 import { t } from '../model/I18n';
@@ -25,6 +26,7 @@ export struct BrowserElementEditor {
   @State private value: string = '';
   @State private typed: boolean = false;
   @State private working: boolean = false;
+  @State private pickerColor: string = '#000000';
   private pendingValue?: string;
 
   private title(property: string): string {
@@ -58,10 +60,16 @@ export struct BrowserElementEditor {
     return undefined;
   }
   private hex(value: string): string {
-    if (/^#[a-f0-9]{6}$/i.test(value)) { return value; }
+    if (/^#[a-f0-9]{6}$/i.test(value)) { return value.toUpperCase(); }
     const match = /^rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)/i.exec(value);
     if (!match) { return '#000000'; }
-    return '#' + match.slice(1, 4).map((channel) => Number(channel).toString(16).padStart(2, '0')).join('');
+    const channels = match.slice(1, 4).map((channel) => Math.min(255, Number(channel)));
+    return rgbColor(channels[0], channels[1], channels[2]);
+  }
+  private displayedValue(property: string): string {
+    const value = this.current(property);
+    // Keep computed CSS visible when it may carry alpha or use another color space.
+    return this.color(property) && /^(#[a-f0-9]{6}$|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)$)/i.test(value) ? this.hex(value) : value;
   }
   private color(property: string): boolean { return property === 'color' || property === 'background-color'; }
 
@@ -69,6 +77,7 @@ export struct BrowserElementEditor {
     if (this.working || this.capturing || !await this.commit()) { return; }
     this.property = this.property === property ? '' : property;
     this.value = this.current(this.property);
+    if (this.color(this.property)) { this.pickerColor = this.hex(this.value); }
   }
   private async commit(): Promise<boolean> {
     if (!this.typed) { return true; }
@@ -77,12 +86,14 @@ export struct BrowserElementEditor {
       const value = this.property === 'text' ? this.value : this.value.trim();
       if (!await this.onStyle(this.property, value)) { return false; }
       this.typed = false;
+      if (this.color(this.property)) { this.pickerColor = this.hex(value); }
       return true;
     } finally { this.working = false; }
   }
   private async preview(value: string): Promise<void> {
     if (this.capturing) { return; }
     this.value = value; this.typed = false; this.pendingValue = value;
+    if (this.color(this.property)) { this.pickerColor = value; }
     if (this.working) { return; }
     this.working = true;
     try {
@@ -119,25 +130,32 @@ export struct BrowserElementEditor {
 
   @Builder
   private propertyRow(property: string) {
-    Column() {
+    Column({ space: this.color(property) ? Space.xs : 0 }) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: Space.xs }) {
           Text(this.title(property)).fontFamily(this.appearance.fontFamily).fontSize(Font.small).layoutWeight(1)
             .fontColor($r('app.color.text_primary'))
           Row({ space: Space.xs }) {
-            if (this.color(property)) {
-              Circle().width(15).height(15).fill(this.hex(this.current(property)))
-                .stroke($r('app.color.divider')).strokeWidth(0.5)
-            }
-            Text(this.current(property)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
+            Text(this.displayedValue(property)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary')).constraintSize({ maxWidth: 136 })
+            if (this.color(property)) {
+              Circle().width(20).height(20).fill(this.hex(this.current(property)))
+                .stroke($r('app.color.divider')).strokeWidth(0.5).accessibilityLevel('no')
+            }
           }.padding({ left: 8, right: 8, top: 5, bottom: 5 }).borderRadius(Radius.sm)
-            .backgroundColor($r('app.color.surface_variant'))
+            .backgroundColor(this.color(property) ? Color.Transparent : $r('app.color.surface_variant'))
         }.width('100%')
-      }.id('browser-annotation-property-' + property).height(38).width('100%').padding({ left: 4, right: 4 })
-        .backgroundColor(Color.Transparent).enabled(!this.capturing).onClick(() => this.choose(property))
+      }.id('browser-annotation-property-' + property).height(this.color(property) ? 42 : 38).width('100%')
+        .padding({ left: this.color(property) ? 12 : 4, right: 4 }).borderRadius(this.color(property) ? 14 : 0)
+        .backgroundColor(this.color(property) ? $r('app.color.surface') : Color.Transparent)
+        .border({ width: this.color(property) ? 0.5 : 0, color: $r('app.color.divider') })
+        .enabled(!this.capturing).onClick(() => this.choose(property))
       if (this.property === property) {
-        Column({ space: 2 }) {
+        Column({ space: this.color(property) ? Space.sm : 2 }) {
+          if (this.color(property)) {
+            HsvPalette({ color: this.pickerColor, compact: true, interactive: !this.capturing, idPrefix: 'browser-annotation-' + property,
+              onColor: (color: string) => { this.preview(color); } })
+          }
           Row({ space: Space.xs }) {
             TextInput({ text: this.value }).id('browser-annotation-value').fontFamily(this.appearance.fontFamily)
               .fontSize(Font.small).height(34).layoutWeight(1).maxLength(property === 'text' ? 160 : 120)
@@ -148,9 +166,6 @@ export struct BrowserElementEditor {
               disabled: !this.typed || this.working, onTap: () => this.commit() })
           }.width('100%')
           if (this.numeric(property)) { this.numericSlider(this.numeric(property)!) }
-          if (this.color(property)) {
-            ColorPalette({ color: this.hex(this.value), onColor: (color: string) => { this.preview(color); } })
-          }
         }.padding({ left: 4, right: 4, bottom: 4 }).width('100%')
       }
       Divider().strokeWidth(0.5).color($r('app.color.divider'))

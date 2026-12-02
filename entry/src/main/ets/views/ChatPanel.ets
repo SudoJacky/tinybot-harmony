@@ -77,6 +77,7 @@ class ChatLayoutFrame extends FrameCallback {
 
 interface PendingComposerAction { owner: number; threadId: string; run: () => void; }
 interface HistoryPageAnchor { threadId: string; messageId: string; y: number; }
+interface VersionEntrance { messages: MessageViewModel[]; ids: Set<string>; }
 
 const PHONE_COMPOSER_ACTION_SIZE: number = 44;
 const PHONE_COMPOSER_EDITOR_MIN_HEIGHT: number = 52;
@@ -85,6 +86,8 @@ const COMPOSER_FOOTER_CONTROL_HEIGHT: number = 36;
 const ATTACHMENT_FOLDER_WIDTH: number = 104;
 const ATTACHMENT_FOLDER_HEIGHT: number = 66;
 const ATTACHMENT_FLAP_SPRING: ICurve = curves.interpolatingSpring(0, 1, 420, 33);
+const MODEL_MENU_EXPAND_SPRING: ICurve = curves.springMotion(0.30, 0.84);
+const MODEL_MENU_COLLAPSE_SPRING: ICurve = curves.springMotion(0.24, 0.90);
 
 @Component
 struct ChatViewportLayout {
@@ -122,12 +125,17 @@ export struct ChatPanel {
   @State private editingMessage?: MessageViewModel = undefined;
   @State private submittingEdit: boolean = false;
   @State private editError: string = '';
-  private editAnchor: BubbleAnchor = { top: 0, right: 0, width: 280 };
+  @State private editTargetId: string = '';
+  @State private editBubbleLifted: boolean = false;
+  @State private editClosing: boolean = false;
+  @State private editReturnAnchor?: BubbleAnchor = undefined;
+  private editAnchor?: BubbleAnchor;
   private messageSource: MessageListSource = new MessageListSource();
   private messageSyncRevision: number = 0;
   private positionedThreadId: string = '';
   private transcriptAttached: boolean = false;
   private earlierAnchor?: HistoryPageAnchor;
+  private versionEntrance?: VersionEntrance;
 
   private loadEarlierMessages(): void {
     if (this.app.visibleMessageCount >= this.thread.messages.length) { return; }
@@ -147,7 +155,25 @@ export struct ChatPanel {
     this.afterRender(() => {
       if (revision !== this.messageSyncRevision || this.thread.id !== this.app.active.id) { return; }
       const attached = this.transcriptAttached && !!this.positionedThreadId && this.messageSource.totalCount() > 0;
-      this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount);
+      let editedSuffix = false;
+      if (this.editingMessage && this.editTargetId !== this.editingMessage.id) {
+        const previous = this.messageSource.indexOf(this.editingMessage.id);
+        const replacement = this.thread.messages.findIndex((message) => message.id === this.editTargetId);
+        if (previous >= 0 && replacement >= 0) {
+          const hidden = replacement - previous;
+          this.app.visibleMessageCount = hidden > 0 ? this.thread.messages.length - hidden :
+            Math.max(this.app.visibleMessageCount, this.thread.messages.length);
+          editedSuffix = true;
+        }
+      }
+      const entrance = this.versionEntrance;
+      this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount,
+        editedSuffix || entrance?.messages === this.thread.messages);
+      if (entrance) {
+        this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
+          if (entrance === this.versionEntrance) { this.versionEntrance = undefined; }
+        }));
+      }
       const visibleCount = this.messageSource.totalCount();
       const anchor = this.earlierAnchor;
       if (anchor) {
@@ -157,12 +183,16 @@ export struct ChatPanel {
           if (index >= 0) {
             const destination = index + (visibleCount < this.thread.messages.length ? 1 : 0);
             const lifetime = this.lifecycle;
+            const messages = this.thread.messages;
             // Anchor to the previous message, even when the button itself stayed visible.
             this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
               if (!this.composerMounted || this.lifecycle !== lifetime || this.thread.id !== anchor.threadId ||
-                this.messageSource.totalCount() !== visibleCount || this.app.searchMessageId) { return; }
-              this.scroller.scrollToIndex(destination, false, ScrollAlign.START,
-                { extraOffset: LengthMetrics.vp(this.topInset + Space.sm - anchor.y) });
+                this.thread.messages !== messages || this.messageSource.totalCount() !== visibleCount || this.app.searchMessageId) { return; }
+              const rect = this.scroller.getItemRect(destination);
+              if (rect.height <= 0 || Math.abs(rect.y - anchor.y) > 1) {
+                this.scroller.scrollToIndex(destination, false, ScrollAlign.START,
+                  { extraOffset: LengthMetrics.vp(this.topInset + Space.sm - anchor.y) });
+              }
             }));
           }
         }
@@ -281,6 +311,7 @@ export struct ChatPanel {
   @State private showModelMenu: boolean = false;
   @State private showModelList: boolean = false;
   @State private modelButtonTop: number = 0;
+  @State private modelButtonCenterX: number = 0;
   @State private showDrawing: boolean = false;
   @State private drawingDraft: DrawingDraft = new DrawingDraft();
   private drawingThreadId: string = '';
@@ -337,6 +368,12 @@ export struct ChatPanel {
   }
   // The user's turn lifts in first; the answer follows a beat later.
   private messageEnter(message: MessageViewModel): TransitionEffect {
+    if (message.id === this.editTargetId) { return TransitionEffect.IDENTITY; }
+    if (this.versionEntrance?.messages === this.thread.messages && this.versionEntrance.ids.has(message.id)) {
+      return this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(
+        TransitionEffect.opacity(0.65).animation({ duration: Motion.fast, curve: Motion.enter }),
+        TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY;
+    }
     if (message.id === this.sendingMessageId) { return TransitionEffect.IDENTITY; }
     if (!this.isLive(message.id)) { return TransitionEffect.IDENTITY; }
     return message.role === 'user' ? Motion.rise(0, 16) : Motion.rise(2, 10);
@@ -393,6 +430,7 @@ export struct ChatPanel {
     this.transcriptAttached = false;
     this.composerEditRevision++; this.composerSelectionRevision++;
     this.focusOwner++;
+    if (this.editingMessage) { this.finishTurnEditor(false); }
     this.cancelPlusAction();
     this.cancelAttachmentDrop();
     this.setScrollActivity(false);
@@ -441,7 +479,7 @@ export struct ChatPanel {
     this.afterRender(() => {
       if (this.activeThreadId !== threadId) { return; }
       this.cancelPlusAction(); this.cancelAttachmentDrop();
-      if (this.editingMessage) { this.closeTurnEditor(); }
+      if (this.editingMessage) { this.finishTurnEditor(false); }
       if (this.showAttachments) { this.showAttachments = false; }
       if (this.composerSelectionStart !== -1) { this.composerSelectionStart = -1; }
       if (this.composerSelectionEnd !== -1) { this.composerSelectionEnd = -1; }
@@ -598,12 +636,12 @@ export struct ChatPanel {
   }
 
   private follow(): void {
-    if (!this.followOutput || this.sendingMessageId || this.scrollTimer !== -1) {
+    if (!this.followOutput || this.editingMessage || this.sendingMessageId || this.scrollTimer !== -1) {
       return;
     }
     this.scrollTimer = setTimeout(() => {
       this.scrollTimer = -1;
-      if (this.followOutput && this.thread.messages.length > 0) {
+      if (this.followOutput && !this.editingMessage && this.thread.messages.length > 0) {
         if (Diagnostics.recording) { Diagnostics.event('scroll.follow'); }
         this.scroller.scrollEdge(Edge.Bottom);
       }
@@ -866,10 +904,12 @@ export struct ChatPanel {
   @Builder
   chatCover() {
     if (this.editingMessage) {
-      TurnEditor({ anchor: this.editAnchor, original: this.editingMessage.content,
+      TurnEditor({ anchor: this.editAnchor, returnAnchor: this.editReturnAnchor, committed: this.editTargetId !== this.editingMessage.id,
+        closing: this.editClosing, original: this.editingMessage.content,
         hasAttachmentsOrContext: !!(this.editingMessage.attachments.length || this.editingMessage.references.length || this.editingMessage.annotations.length),
         submitting: this.submittingEdit, error: this.editError, onCancel: () => this.closeTurnEditor(),
-        onSubmit: (text: string) => this.resendEdit(text) })
+        onSubmit: (text: string) => this.resendEdit(text), onLift: () => { this.editBubbleLifted = true; },
+        onOpened: () => this.focusTurnEditor(), onClosed: () => this.finishTurnEditor() })
     } else if (this.showDrawing) { this.drawingSheet() }
     else { this.imageViewer() }
   }
@@ -879,61 +919,105 @@ export struct ChatPanel {
   }
   private openTurnEditor(id: string): void {
     const source = this.thread.messages.find((item) => item.id === id && item.role === 'user');
-    if (!source || this.thread.archived || this.app.busy || this.app.saveError) { return; }
-    const ui = this.getUIContext();
-    const rect = ui.getComponentUtils().getRectangleById('sent-bubble-' + id);
-    this.editAnchor = { top: ui.px2vp(rect.windowOffset.y), right: ui.px2vp(rect.windowOffset.x + rect.size.width),
-      width: Math.max(280, Math.min(520, ui.px2vp(rect.size.width))) };
+    if (!source || this.editingMessage || this.thread.archived || this.app.busy || this.app.saveError) { return; }
+    this.editAnchor = this.turnBubbleAnchor(source);
+    if (!this.editAnchor) { Diagnostics.log('warn', 'composer', 'edit_bubble_origin_unavailable', { messageId: id }); }
+    this.editTargetId = id;
     this.keyboardFocusRequest++; this.reading.stop(); this.editError = ''; this.editingMessage = source;
+  }
+
+  private turnBubbleAnchor(message: MessageViewModel): BubbleAnchor | undefined {
+    const ui = this.getUIContext();
+    const rect = ui.getComponentUtils().getRectangleById((message.content.length > 0 ? 'turn-message-bubble-' : 'sent-bubble-') + message.id);
+    if (rect.size.width <= 0 || rect.size.height <= 0) { return undefined; }
+    return { left: ui.px2vp(rect.windowOffset.x), top: ui.px2vp(rect.windowOffset.y),
+      width: ui.px2vp(rect.size.width), height: ui.px2vp(rect.size.height) };
   }
 
   private focusTurnEditor(): void {
     const source = this.editingMessage;
-    if (!source) { return; }
+    if (!source || this.editClosing) { return; }
     const owner = this.focusOwner;
     const threadId = this.thread.id;
     this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
-      if (this.editingMessage === source && this.composerActionCurrent(owner, threadId)) {
+      if (this.editingMessage === source && !this.editClosing && this.composerActionCurrent(owner, threadId)) {
         this.getUIContext().getFocusController().requestFocus('turn-edit-input');
       }
     }));
   }
 
   private closeTurnEditor(): void {
+    const source = this.editingMessage;
+    if (!source || this.editClosing || (this.submittingEdit && this.editTargetId === source.id)) { return; }
+    const target = this.thread.messages.find((item) => item.id === this.editTargetId);
+    this.editReturnAnchor = target ? this.turnBubbleAnchor(target) : undefined;
+    this.editClosing = true;
+  }
+
+  private finishTurnEditor(resumeOutput: boolean = true): void {
+    const source = this.editingMessage;
+    if (!source) { return; }
+    const sent = this.editTargetId !== source.id;
+    if (resumeOutput) { this.getUIContext().getFocusController().clearFocus(); }
     this.editingMessage = undefined; this.editError = ''; this.submittingEdit = false;
+    this.editTargetId = ''; this.editBubbleLifted = false; this.editClosing = false; this.editReturnAnchor = undefined;
+    if (sent && resumeOutput) {
+      this.inspectingOutput = false; this.followOutput = true;
+      this.follow();
+    }
   }
 
   private async resendEdit(text: string): Promise<void> {
     const source = this.editingMessage;
-    if (!source || this.submittingEdit || this.app.busy || this.app.saveError) { return; }
+    if (!source || this.editClosing || this.submittingEdit || this.app.busy || this.app.saveError) { return; }
     if (!this.account.signedIn) { this.editError = t('登录华为账号后即可使用 AI 生成功能。'); return; }
     const threadId = this.thread.id;
     this.submittingEdit = true; this.editError = '';
     try {
-      await this.app.resendEditedTurn(threadId, source.id, text, () => {
-        if (this.thread.id !== threadId || this.editingMessage?.id !== source.id) { return; }
-        this.getUIContext().getFocusController().clearFocus();
-        this.closeTurnEditor(); this.inspectingOutput = false; this.followOutput = true;
+      await this.app.resendEditedTurn(threadId, source.id, text, (userMessageId: string) => {
+        if (this.thread.id !== threadId || this.editingMessage !== source) { return; }
+        this.editTargetId = userMessageId;
+        // Let the replacement bubble lay out before measuring the return destination.
+        this.afterRender(() => {
+          this.syncMessages();
+          this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
+            if (this.composerMounted && this.thread.id === threadId && this.editingMessage === source) { this.closeTurnEditor(); }
+          }));
+        });
       }, () => this.follow());
     } finally {
-      if (this.thread.id === threadId && this.editingMessage?.id === source.id) {
+      if (this.thread.id === threadId && this.editingMessage === source && this.editTargetId === source.id) {
         this.submittingEdit = false; this.editError = this.app.saveError || this.app.error;
       }
     }
   }
 
-  private async changeTurnVersion(id: string, version: number): Promise<void> {
+  private changeTurnVersion(id: string, version: number): void {
     const threadId = this.thread.id;
-    const position = this.thread.messages.findIndex((item) => item.id === id);
-    const row = this.messageSource.indexOf(id) + (this.messageSource.totalCount() < this.thread.messages.length ? 1 : 0);
-    const y = this.scroller.getItemRect(row).y;
+    const previous = this.thread.messages;
+    const position = previous.findIndex((item) => item.id === id);
+    const index = this.messageSource.indexOf(id);
+    if (position < 0 || index < 0) { return; }
+    const hidden = position - index;
+    const rect = this.scroller.getItemRect(index + (hidden > 0 ? 1 : 0));
+    // The service publishes the selected path synchronously and saves it in the background.
+    this.app.selectTurnVersion(threadId, id, version);
+    const current = this.thread.messages;
+    if (current === previous) { return; }
     this.reading.stop(); this.followOutput = false;
     clearTimeout(this.scrollTimer); this.scrollTimer = -1;
-    if (await this.app.selectTurnVersion(threadId, id, version) && this.thread.id === threadId) {
-      this.app.visibleMessageCount = Math.max(this.app.visibleMessageCount, this.thread.messages.length - position);
-      this.earlierAnchor = { threadId: threadId, messageId: this.thread.messages[position].id, y: y };
-      this.syncMessages();
+    const ids = new Set<string>();
+    for (let i = position; i < current.length; i++) {
+      ids.add(current[i].id);
+      this.baseline.add(current[i].id);
     }
+    this.versionEntrance = { messages: current, ids: ids };
+    // Keep the same history window so the shared prefix stays in the list when the suffix changes length.
+    this.app.visibleMessageCount = hidden > 0 ? current.length - hidden : Math.max(this.app.visibleMessageCount, current.length);
+    if (rect.height > 0) {
+      this.earlierAnchor = { threadId: threadId, messageId: current[position].id, y: Math.max(rect.y, this.topInset + Space.sm) };
+    }
+    this.syncMessages();
   }
 
   private async fork(id: string): Promise<void> {
@@ -1181,6 +1265,7 @@ export struct ChatPanel {
               onSendReady: (): void => { this.scroller.scrollEdge(Edge.Bottom); }, onSendFinish: (): void => { this.finishSendFlight(message.id); },
               readingMessageId: this.reading.messageId, onRead: (id: string) => this.readAnswer(id),
               canEdit: !this.thread.archived, onEdit: (id: string) => this.openTurnEditor(id),
+              editBubbleHidden: this.editBubbleLifted && this.editTargetId === message.id,
               onVersion: (id: string, version: number) => this.changeTurnVersion(id, version),
               actionsEnabled: !this.app.busy && !this.app.saveError, onRegenerate: (id: string) => this.regenerate(id),
               onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); }, onRemember: (id: string) => { this.remember(id); },
@@ -1798,23 +1883,57 @@ export struct ChatPanel {
     this.showModelMenu = !this.showModelMenu;
   }
 
+  private modelMenuMotion(): TransitionEffect {
+    if (this.appearance.effectStrength === 0) { return TransitionEffect.IDENTITY; }
+    // Native popup transitions use window coordinates, including the trigger's actual width.
+    const centerX = this.modelButtonCenterX;
+    const centerY = this.modelButtonTop + COMPOSER_FOOTER_CONTROL_HEIGHT / 2;
+    const scale: ScaleOptions = { x: 0.44, y: 0.32, centerX: centerX, centerY: centerY };
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.scale(scale)).animation({ curve: MODEL_MENU_EXPAND_SPRING }),
+      TransitionEffect.OPACITY.combine(TransitionEffect.scale(scale)).animation({ curve: MODEL_MENU_COLLAPSE_SPRING }));
+  }
+
+  private setModelMenuPage(models: boolean): void {
+    if (!this.showModelMenu || this.showModelList === models) { return; }
+    if (this.appearance.effectStrength === 0) {
+      this.showModelList = models;
+      return;
+    }
+    this.getUIContext().animateTo({ curve: models ? MODEL_MENU_EXPAND_SPRING : MODEL_MENU_COLLAPSE_SPRING },
+      () => { this.showModelList = models; });
+  }
+
+  private modelMenuPageMotion(): TransitionEffect {
+    if (this.appearance.effectStrength === 0) { return TransitionEffect.IDENTITY; }
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.97, y: 0.92, centerX: '100%', centerY: '100%' }))
+        .animation({ duration: Motion.fast, curve: Motion.enter }),
+      TransitionEffect.OPACITY.animation({ duration: 100, curve: Motion.standard }));
+  }
+
   @Builder
   modelMenu() {
     Column() {
       if (this.showModelList) {
-        ModelPickerPanel({ app: this.app, thread: this.thread,
-          onSelected: () => { if (this.showModelMenu) { this.showModelList = false; } },
-          onSettings: () => { this.showModelMenu = false; this.onSettings(); } }).height(this.modelMenuHeight())
+        Column() {
+          ModelPickerPanel({ app: this.app, thread: this.thread, onSelected: () => this.setModelMenuPage(false),
+            onSettings: () => { this.showModelMenu = false; this.onSettings(); } })
+        }.width('100%').height(this.modelMenuHeight()).transition(this.modelMenuPageMotion())
       } else {
-        ReasoningEffortPicker({ value: this.thread.reasoningEffort, modelName: this.thread.modelRef?.modelId || '',
-          providerPreset: this.selectedProvider()?.presetId || '',
-          selectionKey: JSON.stringify([this.thread.id, this.thread.modelRef?.providerId, this.thread.modelRef?.modelId]),
-          efforts: reasoningEfforts(this.selectedProvider()?.protocol || '', this.thread.modelRef?.modelId || ''),
-          disabled: this.app.busy || this.thread.archived || this.app.saveError.length > 0,
-          onChooseModel: () => { this.showModelList = true; },
-          onSelect: (value: string): Promise<boolean> => this.app.setReasoningEffort(value) })
+        Column() {
+          ReasoningEffortPicker({ value: this.thread.reasoningEffort, modelName: this.thread.modelRef?.modelId || '',
+            providerPreset: this.selectedProvider()?.presetId || '',
+            selectionKey: JSON.stringify([this.thread.id, this.thread.modelRef?.providerId, this.thread.modelRef?.modelId]),
+            efforts: reasoningEfforts(this.selectedProvider()?.protocol || '', this.thread.modelRef?.modelId || ''),
+            disabled: this.app.busy || this.thread.archived || this.app.saveError.length > 0,
+            onChooseModel: () => this.setModelMenuPage(true),
+            onSelect: (value: string): Promise<boolean> => this.app.setReasoningEffort(value) })
+        }.width('100%').transition(this.modelMenuPageMotion())
       }
-    }.width(Math.min(320, Math.max(240, this.panelWidth - 24))).borderRadius(20).clip(true)
+    }.width(Math.min(320, Math.max(240, this.panelWidth - 24)))
+      .backgroundColor($r('app.color.surface')).borderRadius(20).clip(true).renderFit(RenderFit.BOTTOM)
+      .shadow({ radius: 12, color: '#1A000000', offsetY: 4 })
   }
 
   // Size the card to the catalog instead of reserving a full menu's height: two
@@ -1855,11 +1974,15 @@ export struct ChatPanel {
       .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .enabled(this.app.ready && !this.app.busy && !this.thread.archived && !this.app.saveError)
       .accessibilityText(this.thread.modelRef ? t('选择模型') + '：' + this.app.currentModelLabel : t('选择模型'))
-      .onAreaChange((_previous: Area, current: Area) => { this.modelButtonTop = Number(current.globalPosition.y); })
+      .onAreaChange((_previous: Area, current: Area) => {
+        this.modelButtonTop = Number(current.globalPosition.y);
+        this.modelButtonCenterX = Number(current.globalPosition.x) + Number(current.width) / 2;
+      })
       .onClick(() => this.toggleModelMenu())
       .bindPopup(this.showModelMenu, { builder: this.modelMenu, placement: Placement.TopRight, targetSpace: 4,
-        popupColor: $r('app.color.surface'), backgroundBlurStyle: BlurStyle.NONE,
+        popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE, shadow: { radius: 0, color: Color.Transparent },
         radius: 20, enableArrow: false, autoCancel: true, mask: false, focusable: false, followTransformOfTarget: true,
+        transition: this.modelMenuMotion(),
         onStateChange: (event) => { if (!event.isVisible) { this.showModelMenu = false; } } })
   }
 
@@ -2459,9 +2582,10 @@ export struct ChatPanel {
       .onDragLeave(() => { this.dropHover = false; })
       .onDrop((event: DragEvent) => { this.receiveAttachmentDrop(event); }, { disableDataPrefetch: true })
       .onAreaChange((_old: Area, area: Area) => this.updatePanelArea(area))
-      .bindContentCover(!!this.editingMessage || this.showDrawing || this.previewing, this.chatCover(), { modalTransition: ModalTransition.ALPHA,
+      .bindContentCover(!!this.editingMessage || this.showDrawing || this.previewing, this.chatCover(), {
+        modalTransition: this.editingMessage ? ModalTransition.NONE : ModalTransition.ALPHA,
         backgroundColor: this.editingMessage ? Color.Transparent : $r('app.color.page_background'),
-        onAppear: () => this.focusTurnEditor(), onWillDismiss: () => {
+        onWillDismiss: () => {
           if (this.editingMessage) { if (!this.submittingEdit) { this.closeTurnEditor(); } }
           else if (this.showDrawing) { this.closeDrawing(); } else { this.previewing = false; }
         } })

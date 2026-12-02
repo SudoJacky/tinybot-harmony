@@ -108,6 +108,23 @@ export struct ProviderEditorPanel {
   }
   private matches(): string[] { return this.foundModels.filter((id) => id.toLowerCase().includes(this.modelQuery.trim().toLowerCase())); }
 
+  private matchingUnaddedModels(): string[] {
+    const added = new Set(this.editor.modelList);
+    return this.matches().filter((id) => !added.has(id));
+  }
+  private allMatchingModelsSelected(models: string[]): boolean {
+    return models.length > 0 && models.every((id) => this.selectedModels.includes(id));
+  }
+  private toggleAllMatchingModels(): void {
+    const models = this.matchingUnaddedModels();
+    if (this.allMatchingModelsSelected(models)) {
+      const matching = new Set(models);
+      this.selectedModels = this.selectedModels.filter((id) => !matching.has(id));
+    } else {
+      this.selectedModels = Array.from(new Set(this.selectedModels.concat(models)));
+    }
+  }
+
   @Builder
   label(text: string) {
     Text(text).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').margin({ bottom: 6 })
@@ -221,9 +238,14 @@ export struct ProviderEditorPanel {
   @Builder
   discoveryPage() {
     Column({ space: Space.md }) {
-      Search({ value: this.modelQuery, placeholder: t('搜索模型 ID') }).textFont({ family: this.appearance.fontFamily })
-        .placeholderFont({ family: this.appearance.fontFamily }).id('discovered-model-search').height(44)
-        .margin({ left: Space.page, right: Space.page }).onChange((value: string) => { this.modelQuery = value; })
+      Row({ space: Space.sm }) {
+        Search({ value: this.modelQuery, placeholder: t('搜索模型 ID') }).textFont({ family: this.appearance.fontFamily })
+          .placeholderFont({ family: this.appearance.fontFamily }).id('discovered-model-search').height(44).layoutWeight(1)
+          .onChange((value: string) => { this.modelQuery = value; })
+        Button(this.allMatchingModelsSelected(this.matchingUnaddedModels()) ? t('取消全选') : t('全选'))
+          .fontFamily(this.appearance.fontFamily).id('select-all-discovered-models').attributeModifier(Btn.text).height(44)
+          .enabled(this.matchingUnaddedModels().length > 0).onClick(() => this.toggleAllMatchingModels())
+      }.width('100%').padding({ left: Space.page, right: Space.page })
       if (this.matches().length === 0) { Text(t('没有匹配的模型')).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary')).padding(16) }
       List() {
         ForEach(this.matches(), (id: string) => {

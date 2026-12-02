@@ -57,7 +57,7 @@ import { CONTENT_GUARD_REFUSAL } from '../model/ContentGuard';
 import { AgentEvent, AgentRuntime } from './AgentRuntime';
 import { AgentTools } from './AgentLoop';
 import { CredentialVault, ProfileSettings, ProviderDraft } from './ProfileSettings';
-import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, ThreadCheckpoint } from './SessionContracts';
+import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, ThreadCheckpoint, TurnVersionMessage, TurnVersionUpdate } from './SessionContracts';
 import { ChatTurnInput, chatTurnInput, prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
 import { PromptSection, renderPrompt } from '../model/ContextProjection';
 interface UiComputeReceipt { status: string; result: UiValues; error: string; resultTruncated: boolean; }
@@ -68,7 +68,7 @@ interface ChatPrompt {
 }
 interface FormReceipt { status: string; }
 
-interface TurnRevision { prompt: MessageData; priorAnswer?: MessageData; started: () => void; }
+interface TurnRevision { prompt: MessageData; priorAnswer?: MessageData; started: (userMessageId: string) => void; }
 
 class ThreadExecution {
   state: SessionState = { ready: true, phase: 'idle', error: '', saveError: '',
@@ -961,7 +961,7 @@ export class SessionService {
     if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId || (this.active.draft || '').trim() !== text) { return; }
     await this.runTasks(text);
   }
-  async resendEditedTurn(threadId: string, id: string, input: string, started: () => void): Promise<void> {
+  async resendEditedTurn(threadId: string, id: string, input: string, started: (userMessageId: string) => void): Promise<void> {
     const thread = this.active;
     const text = input.trim();
     const source = thread.messages.find((item) => item.id === id && item.role === 'user');
@@ -980,14 +980,45 @@ export class SessionService {
   }
 
   async selectTurnVersion(threadId: string, id: string, version: number): Promise<boolean> {
-    return this.mutate('', async () => {
-      const thread = this.active;
-      const source = thread.messages.find((item) => item.id === id);
+    if (!this.canMutate) { return false; }
+    const thread = this.active;
+    const status = this.status;
+    const start = thread.messages.findIndex((item) => item.id === id);
+    const source = thread.messages[start];
+    const mark = Diagnostics.begin();
+    status.error = '';
+    try {
       if (thread.id !== threadId || !source) { throw new Error(t('消息版本已变更，请重试。')); }
       replaceTurnPath(thread, source, version);
-      this.status.contextStatus = '';
-      await this.persist(thread.id);
-    }, 'snapshot', 'thread');
+    } catch (error) {
+      status.error = (error as Error).message;
+      this.resources.reportError('mutation_failed', error as Error, { threadId: threadId, messageId: id });
+      this.publish('state');
+      return false;
+    }
+    status.contextStatus = '';
+    const messages = thread.messages.slice(start).map((message, offset): TurnVersionMessage => {
+      const versions = message.role === 'user' ? message.versions : thread.messages[start + offset - 1]?.replyVersions;
+      const data: MessageData = { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
+        attachments: message.attachments, annotations: message.annotations, references: message.references, steps: message.steps,
+        modelRef: message.modelRef, uiStates: message.uiStates };
+      return { data: data, selected: versions?.selected || 0, count: (versions?.others.length || 0) + 1 };
+    });
+    const update: TurnVersionUpdate = { start: start, messages: messages, updatedAt: thread.updatedAt, queuePaused: thread.queuePaused === true };
+    try {
+      this.refreshContext(threadId);
+    } catch (error) {
+      status.error = (error as Error).message;
+      this.resources.reportError('turn_version_context_failed', error as Error, { threadId: threadId, messageId: id });
+    }
+    // Publish the new path before disk IO and let the repository serialize saves.
+    // Subsequent actions see the selected path, including while this write is pending.
+    this.emit({ kind: 'turn-version', state: this.state, threadId: threadId,
+      turnVersion: JSON.parse(JSON.stringify(update)) as TurnVersionUpdate,
+      teams: JSON.parse(JSON.stringify(thread.teams || [])) as TeamRun[] });
+    if (Diagnostics.recording) { Diagnostics.end('session.turnVersion', mark, { rows: messages.length }); }
+    try { await this.persist({ threadId: threadId }); return true; }
+    catch (_) { return false; } // persist publishes the retained unsaved state and its error.
   }
 
   private async authorizeGeneration(threadId: string = this.data.activeThreadId): Promise<boolean> {
@@ -1125,7 +1156,7 @@ export class SessionService {
     if (revision) {
       if (revision.priorAnswer) { replaceTurnPath(thread, revision.priorAnswer, [answer]); }
       else { replaceTurnPath(thread, revision.prompt, [user, answer]); }
-      revision.started();
+      revision.started(user.id);
     } else { thread.messages = thread.messages.concat([user, answer]); }
     const prompt = this.chatPrompt(thread, config, input, true);
     let chatTeams: ChatTeamTools | undefined = undefined;
