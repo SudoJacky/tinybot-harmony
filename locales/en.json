@@ -1,4 +1,6 @@
 {
+  "1.3.8 · 2026-12-02": "1.3.8 · Dec 2, 2026",
+  "可在 PPT 预览里编辑文字、调整格式和添加批注。模型列表显示已知的输入输出能力和 token 上限，发现模型时可按搜索结果全选。工作区支持导入任意类型的文件。": "Edit and format text and add comments in PowerPoint previews. Model lists show known input and output capabilities and token limits. Select all matching models during discovery. Import any file type into the workspace.",
   "高度": "Height",
   "设置所选元素格式": "Format selection",
   "展开编辑面板": "Expand editor panel",
