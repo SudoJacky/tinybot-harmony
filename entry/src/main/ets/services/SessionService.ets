@@ -4,7 +4,7 @@ import { prepareBackupImport, finishBackupImport, discardBackupImport, rollbackB
 import { SessionImportCandidate } from './SessionCandidates';
 import { resolveBrowserPreview } from '../model/BrowserPreview';
 import { Diagnostics } from '../model/Diagnostics';
-import { FileAnnotation, FileAnnotationTarget, MAX_FILE_ANNOTATIONS, validateFileAnnotations } from '../model/FileAnnotation';
+import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, MAX_FILE_ANNOTATIONS, validateFileAnnotations } from '../model/FileAnnotation';
 import { configurationIssues } from '../model/ConfigurationCompatibility';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
 import { ToolExecution, toolReceipts } from '../model/Agent';
@@ -450,12 +450,18 @@ export class SessionService {
     this.refreshContext(threadId);
   }
   async addFileAnnotation(threadId: string, path: string, version: string, target: FileAnnotationTarget, comment: string): Promise<void> {
+    await this.addFileAnnotations(threadId, path, version, [{ target: target, comment: comment }]);
+  }
+  async addFileAnnotations(threadId: string, path: string, version: string, inputs: FileAnnotationInput[]): Promise<void> {
     const items = this.requireThread(threadId).annotations || [];
-    if (items.length >= MAX_FILE_ANNOTATIONS) { throw new Error(t('每条消息最多 {0} 条批注。', [MAX_FILE_ANNOTATIONS])); }
-    const item: FileAnnotation = { id: this.resources.createId(), path: path, version: version,
-      kind: target.kind, location: target.location, excerpt: target.excerpt, slide: target.slide, elementId: target.elementId,
-      insert: target.insert, bounds: target.bounds, comment: comment };
-    await this.setFileAnnotations(threadId, items.concat([item]));
+    if (items.length + inputs.length > MAX_FILE_ANNOTATIONS) { throw new Error(t('每条消息最多 {0} 条批注。', [MAX_FILE_ANNOTATIONS])); }
+    const next = inputs.map((input: FileAnnotationInput): FileAnnotation => {
+      const target = input.target;
+      return { id: this.resources.createId(), path: path, version: version, kind: target.kind,
+        location: target.location, excerpt: target.excerpt, slide: target.slide, elementId: target.elementId,
+        objectId: target.objectId, insert: target.insert, bounds: target.bounds, comment: input.comment };
+    });
+    await this.setFileAnnotations(threadId, items.concat(next));
   }
   async editFileAnnotation(threadId: string, id: string, comment?: string): Promise<void> {
     const items = this.requireThread(threadId).annotations || [];
@@ -466,7 +472,8 @@ export class SessionService {
     if (comment === undefined) { next.splice(index, 1); }
     else {
       next[index] = { id: item.id, path: item.path, version: item.version, kind: item.kind, location: item.location,
-        excerpt: item.excerpt, slide: item.slide, elementId: item.elementId, insert: item.insert, bounds: item.bounds, comment: comment };
+        excerpt: item.excerpt, slide: item.slide, elementId: item.elementId, objectId: item.objectId,
+        insert: item.insert, bounds: item.bounds, comment: comment };
     }
     await this.setFileAnnotations(threadId, next);
   }

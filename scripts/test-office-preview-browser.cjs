@@ -16,11 +16,23 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     image:'What image?', chart:'What data?', shape:'What should it connect?', table:'Which columns?'},
   kinds: { slide: 'New slide', text: 'Text', image: 'Image',
     chart: 'Chart', table: 'Table', shape: 'Shape', bar: 'Column', line: 'Line', lineChart: 'Line chart',
-    doughnut: 'Doughnut', rect: 'Rectangle', ellipse: 'Ellipse', rightArrow: 'Right arrow' } };
+    doughnut: 'Doughnut', rect: 'Rectangle', ellipse: 'Ellipse', rightArrow: 'Right arrow' },
+  editor: { comments: 'Comments', format: 'Format and style', areaComment: 'Select comment region', save: 'Save',
+    formatSelection: 'Format selection', expandPanel: 'Expand editor panel', collapsePanel: 'Shrink editor panel',
+    addPageComment: 'Comment on this slide', addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved',
+    scope: 'Scope', status: 'Status', openComments: 'Open', resolved: 'Resolved', thisPage: 'This slide', wholeDeck: 'Entire presentation',
+    undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', applyText: 'Apply text', layers: 'Layers',
+    fill: 'Fill', solid: 'Solid', color: 'Color', gradient: 'Gradient', startColor: 'Start color', endColor: 'End color', angle: 'Angle',
+    apply: 'Apply', position: 'Position and size', x: 'Horizontal position (in)', move: 'Move', generate: 'Generate background',
+    imagePrompt: 'Describe the background', applyImage: 'Apply to slide {0}', saveCopy: 'Save a copy', chooseImage: 'Choose image' } };
 const viewport = { width: 400, height: 800 };
 
 async function openOffice(page, format, input) {
-  const bytes = Buffer.from(office[format](input)).toString('base64');
+  await openOfficeBytes(page, format, Buffer.from(office[format](input)));
+}
+
+async function openOfficeBytes(page, format, file) {
+  const bytes = file.toString('base64');
   await page.route('https://office-preview.test/**', (route) => route.fulfill({
     path: path.join(assets, new URL(route.request().url()).pathname.slice(1)),
   }));
@@ -31,6 +43,25 @@ async function openOffice(page, format, input) {
   }, { bytes, format, labels });
   await page.waitForFunction(() => document.title.startsWith('office:'));
   assert.equal(JSON.parse((await page.title()).slice(7)).type, 'ready');
+}
+
+async function selectCommentRegion(page) {
+  const comments = page.getByRole('button', { name: labels.editor.comments, exact: true });
+  if (await comments.getAttribute('aria-expanded') === 'false') await comments.click();
+  await page.getByRole('button', { name: labels.editor.areaComment, exact: true }).click();
+}
+
+async function savePresentation(page, trigger = labels.editor.save) {
+  await page.getByRole('button', { name: trigger, exact: true }).click();
+  const bytes = await page.evaluate(() => {
+    const { type, length } = JSON.parse(document.title.slice(7));
+    if (type !== 'slideSave') throw new Error(document.title);
+    const chunks = [];
+    for (let offset = 0; offset < length; offset += 96 * 1024) chunks.push(window.getOfficeSlideSaveChunk(offset));
+    window.ackOfficeSlideSave('');
+    return chunks;
+  });
+  return Buffer.concat(bytes.map((chunk) => Buffer.from(chunk, 'base64')));
 }
 
 async function expectCommentInView(page) {
@@ -58,7 +89,6 @@ async function checkMouseHighlight(browser) {
   const back = slide.locator('[data-element=back]');
   const front = slide.locator('[data-element=front]');
   const outline = slide.locator('.slide-hover');
-  const annotate = page.getByRole('button', { name: labels.annotate });
   async function expectOutlineAt(shape) {
     const highlight = await outline.boundingBox({ timeout: 2500 });
     const target = await shape.boundingBox();
@@ -69,7 +99,7 @@ async function checkMouseHighlight(browser) {
 
   await front.hover();
   assert.equal(await outline.isVisible(), false);
-  await annotate.click();
+  await selectCommentRegion(page);
   await back.hover({ position: { x: 10, y: 10 } });
   await expectOutlineAt(back);
   await front.hover();
@@ -87,10 +117,9 @@ async function checkMouseHighlight(browser) {
   const note = page.getByRole('textbox', { name: labels.placeholder });
   await note.fill('This annotation belongs to the top shape');
   await page.getByRole('button', { name: labels.add }).click();
-  const { target } = await page.evaluate(() => JSON.parse(window.getOfficeAnnotation()));
-  assert.equal(target.elementId, 'front');
-  await page.evaluate(() => window.ackOfficeAnnotation(true));
+  assert.equal(await page.getByRole('button', { name: 'Slide 1 · Front shape' }).count(), 1);
 
+  await selectCommentRegion(page);
   await front.hover();
   await page.mouse.down();
   const bounds = await slide.boundingBox();
@@ -179,7 +208,7 @@ async function checkInserts(browser, width) {
   if (railOpen) await page.locator('#slide-thumbnails button').nth(1).click();
   else await page.getByRole('button', {name:'Next', exact:true}).click();
   const dock = await page.locator('.creation-tools').boundingBox();
-  const annotate = await page.locator('#annotate').boundingBox();
+  const annotate = await page.locator('.slide-editor-tools').boundingBox();
   assert.ok(Math.abs(dock.height - annotate.height) <= 1 && Math.abs(dock.y - annotate.y) <= 1);
   assert.equal(await page.locator('.stage .slide-table td').last().innerText(), '12');
   const insert = page.getByRole('button', {name:labels.insert, exact:true});
@@ -361,12 +390,157 @@ async function checkInserts(browser, width) {
   await page.close();
 }
 
+async function checkPresentationEdits(browser) {
+  const page = await browser.newPage({ viewport: { width: 1050, height: 750 } });
+  await openOffice(page, 'pptx', { slides: [{ elements: [
+    { id: 'summary', type: 'text', text: 'Sales outlook', x: 1, y: 1, w: 8, h: 1, fontSize: 24 },
+    { id: 'trend', type: 'chart', chart: 'bar', x: 2, y: 3, w: 5, h: 3,
+      categories: ['Q1', 'Q2'], series: [{ name: 'Sales', values: [5, 12] }] },
+  ] }, { elements: [] }] });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const slide = page.locator('.stage .slide');
+  const title = slide.locator('[data-element="summary"]');
+  const trend = slide.locator('[data-element="trend"]');
+  await title.click();
+  assert.equal(await page.locator('.slide-selection-tools').isVisible(), true);
+  await button(labels.editor.formatSelection).click();
+  assert.equal(await page.locator('.slide-selection-tools').isVisible(), false);
+  const text = page.locator('.slide-editor-panel textarea');
+  await text.evaluate((node) => {
+    node.focus();
+    node.setSelectionRange(0, 5);
+    node.dispatchEvent(new Event('select'));
+  });
+  const size = page.getByRole('spinbutton', { name: labels.editor.fontSize });
+  await size.fill('36');
+  await size.press('Tab');
+  assert.deepEqual(await title.locator('span').allTextContents(), ['Sales', ' outlook'],
+    await page.locator('.slide-editor-status').textContent());
+  const fontSizes = () => title.locator('span').evaluateAll((nodes) => nodes.map((node) => parseFloat(getComputedStyle(node).fontSize)));
+  const [larger, regular] = await fontSizes();
+  assert.ok(larger > regular);
+  await button(labels.editor.undo).click();
+  assert.deepEqual(await title.locator('span').allTextContents(), ['Sales outlook']);
+  await button(labels.editor.redo).click();
+  assert.deepEqual(await fontSizes(), [larger, regular]);
+
+  await trend.click();
+  await button(labels.editor.addComment).click();
+  await page.getByRole('textbox', { name: labels.placeholder }).fill('Label the second bar.');
+  await button(labels.add).click();
+  const comments = page.locator('.slide-editor-comment p');
+  assert.deepEqual(await comments.allTextContents(), ['Label the second bar.']);
+  assert.equal(await page.locator('.slide-editor-panel select').count(), 0);
+  await slide.click({ position: { x: 7, y: 7 } });
+  await button(labels.editor.addPageComment).click();
+  await page.getByRole('textbox', { name: labels.placeholder }).fill('Page overview.');
+  await button(labels.add).click();
+  assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Page overview.']);
+  await trend.click();
+  assert.deepEqual(await comments.allTextContents(), ['Label the second bar.']);
+  await button(labels.next).click();
+  assert.equal(await comments.count(), 0);
+  await button(labels.previous).click();
+  await trend.click();
+  await button(labels.editor.format).click();
+
+  const range = page.getByRole('slider', { name: labels.editor.x, exact: true });
+  const precision = page.getByRole('spinbutton', { name: labels.editor.x, exact: true });
+  assert.equal(await precision.inputValue(), '2');
+  const oldPosition = (await trend.boundingBox()).x;
+  const track = await range.boundingBox();
+  await page.mouse.move(track.x + track.width * .2, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width * .45, track.y + track.height / 2, { steps: 4 });
+  assert.ok((await trend.boundingBox()).x > oldPosition);
+  await page.mouse.up();
+  assert.ok(Number(await precision.inputValue()) > 2);
+  await button(labels.editor.undo).click();
+  assert.equal(await precision.inputValue(), '2');
+  await precision.fill('2.13');
+  await precision.press('Enter');
+  assert.equal(await precision.inputValue(), '2.13');
+  const before = await trend.boundingBox();
+  const move = await slide.locator('.slide-edit-move').boundingBox();
+  await page.mouse.move(move.x + move.width / 2, move.y + move.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(move.x + move.width / 2 + 40, move.y + move.height / 2 - 20, { steps: 4 });
+  await page.mouse.up();
+  const after = await trend.boundingBox();
+  assert.ok(after.x > before.x + 35 && after.y < before.y - 15);
+  const corner = await slide.locator('.slide-resize-corner[data-corner="se"]').boundingBox();
+  const cornerX = corner.x + corner.width / 2, cornerY = corner.y + corner.height / 2;
+  await page.mouse.move(cornerX, cornerY);
+  await page.mouse.down();
+  await page.mouse.move(cornerX + 30, cornerY + 20, { steps: 4 });
+  await page.mouse.up();
+  const resized = await trend.boundingBox();
+  assert.ok(Math.abs(resized.x - after.x) < 1 && Math.abs(resized.y - after.y) < 1);
+  assert.ok(resized.width > after.width + 25 && resized.height > after.height + 15);
+
+  await button(labels.editor.background).click();
+  const fill = page.getByRole('group', { name: labels.editor.fill, exact: true });
+  await fill.getByRole('button', { name: labels.kinds.image, exact: true }).click();
+  await page.getByText(labels.editor.generate, { exact: true }).first().click();
+  await page.getByRole('textbox', { name: labels.editor.imagePrompt }).fill('An understated background');
+  await button(labels.editor.generate).click();
+  const request = JSON.parse((await page.title()).slice(7));
+  assert.equal(request.kind, 'generate');
+  assert.equal(request.prompt, 'An understated background');
+  assert.ok(request.aspect > 1);
+  await button(labels.next).click();
+  await page.evaluate(() => {
+    window.appendOfficeSlideAsset('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMI0AAAAASUVORK5CYII=');
+    window.finishOfficeSlideAsset('image/png', '');
+  });
+  await button('Apply to slide 1').click();
+  assert.equal(await slide.locator(':scope > .slide-picture').count(), 0);
+  await button(labels.editor.color).click();
+  const colorRequest = JSON.parse((await page.title()).slice(7));
+  assert.equal(colorRequest.type, 'slideColor');
+  await page.evaluate(() => window.finishOfficeSlideColor('#749EC4'));
+  assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(116, 158, 196)');
+  await button(labels.editor.color).click();
+  await page.evaluate(() => window.finishOfficeSlideColor(''));
+  assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(116, 158, 196)');
+  await fill.getByRole('button', { name: labels.editor.gradient, exact: true }).click();
+  await button(labels.editor.apply).click();
+  assert.match(await slide.evaluate((node) => node.style.backgroundImage), /linear-gradient/);
+
+  const bytes = await savePresentation(page);
+  await page.close();
+  const reopened = await browser.newPage({ viewport: { width: 1050, height: 750 } });
+  await openOfficeBytes(reopened, 'pptx', bytes);
+  await reopened.getByRole('button', { name: labels.editor.comments, exact: true }).click();
+  await reopened.getByRole('button', { name: 'Slide 1 · trend', exact: true }).click();
+  const reopenedSlide = reopened.locator('.stage .slide');
+  assert.equal(await reopenedSlide.locator(':scope > .slide-picture img').evaluate((image) => image.complete && image.naturalWidth > 0), true);
+  const boxes = await reopenedSlide.evaluate((node) => {
+    const bounds = (selector) => {
+      const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    return [bounds('[data-element="trend"]'), bounds('.slide-edit-outline')];
+  });
+  assert.deepEqual(boxes[0], boxes[1]);
+  await reopened.getByRole('button', { name: labels.next, exact: true }).click();
+  assert.match(await reopenedSlide.evaluate((node) => node.style.backgroundImage), /linear-gradient/);
+  await reopened.close();
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
     await openOffice(page, 'pptx', [{ title: 'Review this slide', body: ['Slide content'] }]);
-    await page.getByRole('button', { name: labels.annotate }).tap();
+    await page.getByRole('button', { name: labels.editor.format, exact: true }).tap();
+    const inspector = page.locator('.slide-editor-panel');
+    const compact = (await inspector.boundingBox()).height;
+    await page.getByRole('button', { name: labels.editor.expandPanel, exact: true }).tap();
+    assert.ok((await inspector.boundingBox()).height > compact + 90);
+    assert.ok((await page.locator('.stage .slide').boundingBox()).height > 120);
+    await page.getByRole('button', { name: labels.editor.collapsePanel, exact: true }).tap();
+    await selectCommentRegion(page);
 
     await page.locator('.stage .shape').filter({ hasText: 'Slide content' }).tap();
     const note = page.getByRole('textbox', { name: labels.placeholder });
@@ -397,13 +571,20 @@ async function main() {
     await expectCommentInView(page);
     assert.equal(await note.inputValue(), 'Check this region');
     await page.getByRole('button', { name: labels.add }).tap();
-    const { target, comment } = await page.evaluate(() => JSON.parse(window.getOfficeAnnotation()));
-    assert.match(target.location, / to x=/);
-    assert.equal(comment, 'Check this region');
+    await session.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+    assert.equal(await page.locator('.slide-editor-comment p').innerText(), 'Check this region');
+    await page.getByRole('checkbox', { name: labels.editor.queueComment }).check();
+    await savePresentation(page, labels.toDraft);
+    const [entry] = await page.evaluate(() => JSON.parse(window.getOfficeSlideCommentBatch()));
+    assert.ok(entry.target.bounds.w > 0 && entry.target.bounds.h > 0);
+    assert.equal(entry.comment, 'Check this region');
+    await page.evaluate(() => window.ackOfficeSlideCommentBatch(''));
     console.log('Office annotation stays visible after layout and visual viewport changes');
     await page.close();
 
     await checkMouseHighlight(browser);
+    await checkPresentationEdits(browser);
+    console.log('PPT formatting, image and gradient backgrounds, undo/redo and object-anchored comments survive saving');
     await checkInserts(browser, 320);
     await checkInserts(browser, 390);
     await checkInserts(browser, 680);

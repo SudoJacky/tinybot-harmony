@@ -2,6 +2,7 @@ import { children, elements, OFFICE_REL, openPackage, related, relPath, root, xm
 import { deckTheme } from './slide-elements.mjs';
 import { slideChart } from './slide-charts.mjs';
 import { readSlideTable } from './slide-tables.mjs';
+import { readSlideComments } from './slide-comments.mjs';
 
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const SHEET = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -105,27 +106,55 @@ function workbook(bytes) {
   });
 }
 
-function presentation(bytes) {
-  const { entries, main } = openPackage(bytes, 'pptx');
+export function readPptxPreview(entries, main, slideIndex) {
   const deck = root(xml(entries, main), SLIDE, 'presentation');
   const size = first(deck, SLIDE, 'sldSz');
   const width = Number(size?.getAttribute('cx'));
   const height = Number(size?.getAttribute('cy'));
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) throw new Error('Invalid slide dimensions.');
   const theme = Object.hasOwn(entries, 'ppt/theme/theme1.xml') ? deckTheme(entries) : undefined;
-  function paint(parent) {
-    const solid = first(parent, DRAW, 'solidFill');
-    const direct = rgb(first(solid, DRAW, 'srgbClr'));
+  function shade(parent) {
+    const direct = rgb(first(parent, DRAW, 'srgbClr'));
     if (direct) return direct;
-    const slot = first(solid, DRAW, 'schemeClr')?.getAttribute('val');
+    const slot = first(parent, DRAW, 'schemeClr')?.getAttribute('val');
     const names = { lt1: 'background', bg1: 'background', dk1: 'text', tx1: 'text', dk2: 'muted', tx2: 'muted', accent1: 'accent', accent2: 'accent2' };
     return slot && theme?.[names[slot]] ? '#' + theme[names[slot]] : undefined;
   }
-  const slides = children(first(deck, SLIDE, 'sldIdLst'), SLIDE, 'sldId').map((item) => {
+  const paint = (parent) => shade(first(parent, DRAW, 'solidFill'));
+  function opacity(parent) {
+    const color = first(parent, DRAW, 'srgbClr') || first(parent, DRAW, 'schemeClr');
+    const alpha = first(color, DRAW, 'alpha');
+    return alpha ? Number(alpha.getAttribute('val')) / 1000 : 100;
+  }
+  const rect = (node) => Object.fromEntries(['l', 't', 'r', 'b'].map((key) => [key, Number(node?.getAttribute(key)) / 1000 || 0]));
+  function picture(path, fill) {
+    const source = image(entries, path, value(first(fill, DRAW, 'blip'), OFFICE_REL, 'embed'));
+    return source ? { source, crop: rect(first(fill, DRAW, 'srcRect')),
+      inset: rect(first(first(fill, DRAW, 'stretch'), DRAW, 'fillRect')) } : undefined;
+  }
+  function background(slidePath, contents) {
+    const props = first(first(contents, SLIDE, 'bg'), SLIDE, 'bgPr');
+    if (!props) return undefined;
+    const gradient = first(props, DRAW, 'gradFill');
+    if (gradient) {
+      const stops = children(first(gradient, DRAW, 'gsLst'), DRAW, 'gs').map((stop) => ({
+        color: shade(stop), offset: Number(stop.getAttribute('pos')) / 1000
+      })).filter((stop) => stop.color);
+      if (stops.length >= 2) return { type: 'gradient', stops, angle: Number(first(gradient, DRAW, 'lin')?.getAttribute('ang') || 0) / 60000 };
+    }
+    const photo = picture(slidePath, first(props, DRAW, 'blipFill'));
+    if (photo) return { type: 'image', ...photo };
+    const color = paint(props);
+    return color ? { type: 'solid', color } : undefined;
+  }
+  const ids = children(first(deck, SLIDE, 'sldIdLst'), SLIDE, 'sldId');
+  function readSlide(item) {
     const path = related(entries, main, 'slide', value(item, OFFICE_REL, 'id'));
     const slide = root(xml(entries, path), SLIDE, 'sld');
     const contents = first(slide, SLIDE, 'cSld');
-    const background = paint(first(first(contents, SLIDE, 'bg'), SLIDE, 'bgPr'));
+    const slideId = item.getAttribute('id');
+    const ownBackground = background(path, contents);
+    const inherited = ownBackground ? undefined : inheritedBackground(entries, path, background);
     const shapes = children(first(contents, SLIDE, 'spTree'), SLIDE).flatMap((shape) => {
       if (!['sp', 'pic', 'graphicFrame'].includes(shape.localName)) return [];
       const chart = shape.localName === 'graphicFrame' ? slideChart(entries, path, shape) : undefined;
@@ -144,32 +173,51 @@ function presentation(bytes) {
       const textBody = first(shape, SLIDE, 'txBody');
       const paragraphs = textBody ? children(textBody, DRAW, 'p').map((paragraph) => {
         const properties = first(paragraph, DRAW, 'pPr');
-        const runs = children(paragraph, DRAW, 'r').map((run) => {
+        const runs = children(paragraph, DRAW).filter((run) => ['r', 'br', 'fld'].includes(run.localName)).map((run) => {
           const format = first(run, DRAW, 'rPr');
           const font = first(format, DRAW, 'latin')?.getAttribute('typeface');
-          return { text: first(run, DRAW, 't')?.textContent || '', size: Number(format?.getAttribute('sz')) / 100 || 18,
+          return { text: run.localName === 'br' ? '\n' : first(run, DRAW, 't')?.textContent || '', size: Number(format?.getAttribute('sz')) / 100 || 18,
             color: paint(format), font: font?.startsWith('+') ? theme?.fontFace : font,
             bold: format?.getAttribute('b') === '1', italic: format?.getAttribute('i') === '1' };
         });
         return { runs, bullet: !!first(properties, DRAW, 'buChar'), align: properties?.getAttribute('algn') };
       }) : [];
-      const blip = first(first(shape, SLIDE, 'blipFill'), DRAW, 'blip');
       const identity = elements(shape, SLIDE, 'cNvPr')[0];
       const stroke = first(properties, DRAW, 'ln');
-      return [{ ...coordinates, paragraphs, chart, table, image: image(entries, path, value(blip, OFFICE_REL, 'embed')),
+      const photo = picture(path, first(shape, SLIDE, 'blipFill'));
+      return [{ ...coordinates, paragraphs, chart, table, photo, image: photo?.source, picture: shape.localName === 'pic',
         label: identity?.getAttribute('name'), id: identity?.getAttribute('id'),
         alt: identity?.getAttribute('descr'), preset: first(properties, DRAW, 'prstGeom')?.getAttribute('prst'),
         verticalAlign: first(textBody, DRAW, 'bodyPr')?.getAttribute('anchor'),
-        background: paint(properties), stroke: paint(stroke), strokeWidth: Number(stroke?.getAttribute('w') || 12700) }];
+        background: paint(properties), fillOpacity: opacity(first(properties, DRAW, 'solidFill')),
+        shadow: !!first(first(properties, DRAW, 'effectLst'), DRAW, 'outerShdw'),
+        stroke: paint(stroke), strokeWidth: Number(stroke?.getAttribute('w') || 12700) }];
     });
-    return { shapes, background };
-  });
-  return { width, height, slides, theme };
+    return { id: slideId, shapes, background: ownBackground || inherited || { type: 'solid', color: theme?.background ? '#' + theme.background : '#fff' } };
+  }
+  if (slideIndex !== undefined) return readSlide(ids[slideIndex]);
+  return { width, height, slides: ids.map(readSlide), theme, comments: readSlideComments(deck) };
+}
+
+function inheritedBackground(entries, slidePath, read) {
+  let path = slidePath;
+  for (const [kind, tag] of [['slideLayout', 'sldLayout'], ['slideMaster', 'sldMaster']]) {
+    if (!Object.hasOwn(entries, relPath(path))) return undefined;
+    const links = xml(entries, relPath(path));
+    if (!Array.from(links.documentElement.childNodes).some((node) => node.nodeType === 1 && node.getAttribute('Type') === OFFICE_REL + '/' + kind)) return undefined;
+    path = related(entries, path, kind);
+    const contents = first(root(xml(entries, path), SLIDE, tag), SLIDE, 'cSld');
+    const fill = read(path, contents);
+    if (fill) return fill;
+  }
 }
 
 export function readOfficePreview(bytes, format) {
   if (format === 'docx') return word(bytes);
   if (format === 'xlsx') return workbook(bytes);
-  if (format === 'pptx') return presentation(bytes);
+  if (format === 'pptx') {
+    const { entries, main } = openPackage(bytes, 'pptx');
+    return readPptxPreview(entries, main);
+  }
   throw new Error('Unsupported Office preview format: ' + format);
 }

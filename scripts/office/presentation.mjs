@@ -3,7 +3,8 @@ import { CONTENT_TYPES, OFFICE_REL, PACKAGE_REL, children, elements, openPackage
 import { replaceUnique } from './replace-text.mjs';
 import { layoutSlide } from './slide-layouts.mjs';
 import { appendSlideElements, deckTheme, DRAWING, inspectSlideElements, PRESENTATION as NS, renderSlideElements, setDeckTheme,
-  slideRelationships, updateSlideElement } from './slide-elements.mjs';
+  slideRelationships, updateSlideBackground, updateSlideElement } from './slide-elements.mjs';
+import { writeSlideComments } from './slide-comments.mjs';
 
 const SLIDE_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
 const EXTENDED = 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties';
@@ -135,8 +136,15 @@ export function inspectPptx(bytes, slide) {
 }
 
 export function editPptx(bytes, edits, options = {}) {
-  if (!Array.isArray(edits) || (!edits.length && options.theme === undefined)) throw new Error('Expected a PowerPoint edit or a theme.');
   const { entries, main } = openPackage(bytes, 'pptx');
+  editPptxEntries(entries, main, edits, options);
+  return zip(entries);
+}
+
+export function editPptxEntries(entries, main, edits, options = {}) {
+  if (!Array.isArray(edits) || (!edits.length && options.theme === undefined && options.comments === undefined)) {
+    throw new Error('Expected a PowerPoint edit.');
+  }
   if (options.theme !== undefined) setDeckTheme(entries, options.theme);
   const presentation = xml(entries, main);
   const list = children(root(presentation, NS, 'presentation'), NS, 'sldIdLst')[0];
@@ -146,10 +154,10 @@ export function editPptx(bytes, edits, options = {}) {
   let added = 0;
   let nextSlideId = Math.max(255, ...ids.map((node) => Number(node.getAttribute('id')))) + 1;
   const slides = new Map();
-  for (const { slide, find, replace, element, changes, insert, insertSlide } of edits) {
+  for (const { slide, find, replace, element, objectId, changes, background, insert, insertSlide } of edits) {
     if (!Number.isInteger(slide) || slide < 1 || slide > ids.length) throw new Error('Invalid PowerPoint slide number: ' + slide);
     const path = related(entries, main, 'slide', ids[slide - 1].getAttributeNS(OFFICE_REL, 'id'));
-    if ([find, element, insert, insertSlide].filter((value) => value !== undefined).length !== 1) {
+    if ([find, element, objectId, background, insert, insertSlide].filter((value) => value !== undefined).length !== 1) {
       throw new Error('Choose one PowerPoint edit per operation.');
     }
     if (insertSlide !== undefined) {
@@ -185,10 +193,14 @@ export function editPptx(bytes, edits, options = {}) {
       if (!Array.isArray(insert) || !insert.length) throw new Error('Expected elements to insert.');
       record.links ??= slideRelationships(entries, path);
       appendSlideElements(record.document, insert, entries, path, record.links);
-    } else if (element !== undefined) {
-      if (typeof element !== 'string' || !element || find !== undefined || replace !== undefined) throw new Error('Expected an element ID and changes.');
+    } else if (background !== undefined) {
       record.links ??= slideRelationships(entries, path);
-      updateSlideElement(record.document, entries, path, record.links, element, changes);
+      updateSlideBackground(record.document, entries, path, record.links, background);
+    } else if (element !== undefined || objectId !== undefined) {
+      const id = objectId ?? element;
+      if (typeof id !== 'string' || !id || find !== undefined || replace !== undefined) throw new Error('Expected an element ID and changes.');
+      record.links ??= slideRelationships(entries, path);
+      updateSlideElement(record.document, entries, path, record.links, id, changes, objectId !== undefined);
     } else {
       const paragraphs = elements(root(record.document, NS, 'sld'), DRAWING, 'p');
       replaceUnique(paragraphs, DRAWING, ['p', 'br', 'fld'], find, replace);
@@ -198,8 +210,9 @@ export function editPptx(bytes, edits, options = {}) {
     saveXml(entries, path, record.document);
     if (record.links) saveXml(entries, relPath(path), record.links);
   }
+  if (options.comments !== undefined) writeSlideComments(presentation, options.comments);
+  if (added || options.comments !== undefined) saveXml(entries, main, presentation);
   if (added) {
-    saveXml(entries, main, presentation);
     saveXml(entries, relPath(main), links);
     if (Object.hasOwn(entries, 'docProps/app.xml')) {
       const props = xml(entries, 'docProps/app.xml');
@@ -209,7 +222,6 @@ export function editPptx(bytes, edits, options = {}) {
   }
   addAssetTypes(entries, types);
   saveXml(entries, '[Content_Types].xml', types);
-  return zip(entries);
 }
 
 function appendXml(document, ns, name, attributes) {

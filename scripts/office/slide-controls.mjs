@@ -1,11 +1,15 @@
-import { ArrowRight, ArrowUp, ChartColumn, ChartLine, ChartPie, ChevronLeft, ChevronRight, Circle, Image,
-  LayoutGrid, MessageSquareText, Minus, Move, PanelLeft, Paperclip, Plus, Scan, Shapes, Square, SquarePlus,
-  Table2, Type, X, createElement } from 'lucide';
+import { AlignCenter, AlignLeft, AlignRight, ArrowRight, ArrowUp, Bold, ChartColumn, ChartLine, ChartPie, Check,
+  ChevronLeft, ChevronRight, Circle, Image, Italic, Layers, LayoutGrid, Maximize2, MessageSquareText, Minimize2,
+  Minus, Monitor, Move, Paintbrush, PanelLeft, Paperclip, Pencil, Plus, Redo2, RotateCcw, Save, Scan, Shapes,
+  Square, SquarePlus, Table2, Trash2, Type, Undo2, X, createElement } from 'lucide';
 
 const icons = { slide: SquarePlus, text: Type, image: Image, chart: ChartColumn, shape: Shapes,
   table: Table2, annotate: MessageSquareText, pages: PanelLeft, previous: ChevronLeft, next: ChevronRight,
   insert: LayoutGrid, plus: Plus, place: Scan, move: Move, asset: Paperclip, submit: ArrowUp, close: X,
-  bar: ChartColumn, lineChart: ChartLine, doughnut: ChartPie, rect: Square, ellipse: Circle, rightArrow: ArrowRight, line: Minus };
+  bar: ChartColumn, lineChart: ChartLine, doughnut: ChartPie, rect: Square, ellipse: Circle, rightArrow: ArrowRight, line: Minus,
+  format: Paintbrush, save: Save, undo: Undo2, redo: Redo2, background: Monitor, layers: Layers,
+  check: Check, edit: Pencil, delete: Trash2, reset: RotateCcw, expand: Maximize2, collapse: Minimize2,
+  bold: Bold, italic: Italic, left: AlignLeft, center: AlignCenter, right: AlignRight };
 
 const presets = { chart: ['bar', 'line', 'doughnut'], shape: ['rect', 'ellipse', 'rightArrow', 'line'] };
 

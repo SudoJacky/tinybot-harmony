@@ -1,7 +1,7 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Font, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
-import { colorHsv, hsvColor } from '../model/Appearance';
+import { ColorPalette } from '../common/ColorPalette';
 import { MAX_BROWSER_ANNOTATION_NOTE } from '../model/BrowserAnnotationContent';
 import { BROWSER_STYLE_PROPERTIES, BrowserElementSelection } from '../model/BrowserScripts';
 import { t } from '../model/I18n';
@@ -25,17 +25,7 @@ export struct BrowserElementEditor {
   @State private value: string = '';
   @State private typed: boolean = false;
   @State private working: boolean = false;
-  @State private hue: number = 0;
-  @State private saturation: number = 0;
-  @State private colorValue: number = 0;
-  @State private paletteWidth: number = 1;
   private pendingValue?: string;
-  private readonly paletteHeight: number = 92;
-  private readonly hueGradient: LinearGradient = new LinearGradient([
-    { color: '#FF0000', offset: 0 }, { color: '#FFFF00', offset: 1 / 6 }, { color: '#00FF00', offset: 2 / 6 },
-    { color: '#00FFFF', offset: 3 / 6 }, { color: '#0000FF', offset: 4 / 6 }, { color: '#FF00FF', offset: 5 / 6 },
-    { color: '#FF0000', offset: 1 }
-  ]);
 
   private title(property: string): string {
     switch (property) {
@@ -79,10 +69,6 @@ export struct BrowserElementEditor {
     if (this.working || this.capturing || !await this.commit()) { return; }
     this.property = this.property === property ? '' : property;
     this.value = this.current(this.property);
-    if (this.color(this.property)) {
-      const hsv = colorHsv(this.hex(this.value), this.hue);
-      this.hue = hsv.hue; this.saturation = hsv.saturation; this.colorValue = hsv.value;
-    }
   }
   private async commit(): Promise<boolean> {
     if (!this.typed) { return true; }
@@ -91,10 +77,6 @@ export struct BrowserElementEditor {
       const value = this.property === 'text' ? this.value : this.value.trim();
       if (!await this.onStyle(this.property, value)) { return false; }
       this.typed = false;
-      if (this.color(this.property)) {
-        const hsv = colorHsv(this.hex(value), this.hue);
-        this.hue = hsv.hue; this.saturation = hsv.saturation; this.colorValue = hsv.value;
-      }
       return true;
     } finally { this.working = false; }
   }
@@ -121,42 +103,6 @@ export struct BrowserElementEditor {
       if (await this.onReset()) { this.property = ''; this.typed = false; }
     } finally { this.working = false; }
   }
-  private selectColor(event: GestureEvent): void {
-    const point = event.fingerList.find((finger: FingerInfo) => !!finger);
-    if (!point) { return; }
-    this.saturation = Math.max(0, Math.min(1, point.localX / this.paletteWidth));
-    this.colorValue = 1 - Math.max(0, Math.min(1, point.localY / this.paletteHeight));
-    this.preview(hsvColor(this.hue, this.saturation, this.colorValue));
-  }
-
-  @Builder
-  private colorPicker() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack() {
-        Column().width('100%').height('100%').backgroundColor(hsvColor(this.hue, 1, 1))
-          .linearGradient({ direction: GradientDirection.Right, colors: [['#FFFFFFFF', 0], ['#00FFFFFF', 1]] })
-        Column().width('100%').height('100%')
-          .linearGradient({ direction: GradientDirection.Bottom, colors: [['#00000000', 0], ['#FF000000', 1]] })
-      }.width('100%').height('100%').borderRadius(Radius.sm).clip(true).hitTestBehavior(HitTestMode.None)
-      Circle().width(16).height(16).fill(hsvColor(this.hue, this.saturation, this.colorValue))
-        .stroke(Color.White).strokeWidth(2).shadow({ radius: 2, color: '#66000000' })
-        .position({ x: this.paletteWidth * this.saturation - 8, y: this.paletteHeight * (1 - this.colorValue) - 8 })
-        .hitTestBehavior(HitTestMode.None)
-    }.width('100%').height(this.paletteHeight).accessibilityLevel('no-hide-descendants')
-      .onAreaChange((_old: Area, area: Area) => { this.paletteWidth = Math.max(1, Number(area.width)); })
-      .priorityGesture(GestureGroup(GestureMode.Exclusive,
-        PanGesture({ fingers: 1, isFingerCountLimited: true, direction: PanDirection.All, distance: 0 })
-          .onActionStart((event: GestureEvent) => this.selectColor(event))
-          .onActionUpdate((event: GestureEvent) => this.selectColor(event)),
-        TapGesture().onAction((event: GestureEvent) => this.selectColor(event))))
-    Slider({ value: this.hue, min: 0, max: 360, step: 1 }).width('100%').height(30)
-      .trackColor(this.hueGradient).trackThickness(10).selectedColor(Color.Transparent).blockSize({ width: 16, height: 16 })
-      .blockColor(hsvColor(this.hue, 1, 1)).blockBorderColor(Color.White).blockBorderWidth(2)
-      .accessibilityText(t('色相')).onChange((hue: number) => {
-        this.hue = hue; this.preview(hsvColor(hue, this.saturation, this.colorValue));
-      })
-  }
-
   @Builder
   private numericSlider(config: NumericStyle) {
     Slider({ value: this.sliderValue(config), min: config.min, max: config.max, step: config.step })
@@ -202,7 +148,9 @@ export struct BrowserElementEditor {
               disabled: !this.typed || this.working, onTap: () => this.commit() })
           }.width('100%')
           if (this.numeric(property)) { this.numericSlider(this.numeric(property)!) }
-          if (this.color(property)) { this.colorPicker() }
+          if (this.color(property)) {
+            ColorPalette({ color: this.hex(this.value), onColor: (color: string) => { this.preview(color); } })
+          }
         }.padding({ left: 4, right: 4, bottom: 4 }).width('100%')
       }
       Divider().strokeWidth(0.5).color($r('app.color.divider'))
