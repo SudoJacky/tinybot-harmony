@@ -177,7 +177,8 @@ function form(app, tab, entryId = '') {
   assert.equal(mcp.value.token, ''); assert.equal(mcp.value.cancellation.cancelled, true);
   console.log('PASS MCP saved-credential retention, warning return and raw-token disposal');
 
-  const Provider = controller('ProviderEditorPanel', ['aboutToAppear', 'aboutToDisappear', 'locked', 'discover'],
+  const Provider = controller('ProviderEditorPanel', ['aboutToAppear', 'aboutToDisappear', 'locked', 'discover', 'matches',
+    'toggleFound', 'matchingUnaddedModels', 'allMatchingModelsSelected', 'toggleAllMatchingModels'],
     { discoverModels: async () => ['discovered-model'] });
   const editor = new ProviderEditorViewModel(); editor.reset();
   editor.baseUrl = 'https://example.com/v1'; editor.apiKey = 'test-only-key'; editor.balanceApiKey = 'test-balance-key';
@@ -196,6 +197,31 @@ function form(app, tab, entryId = '') {
   assert.ok(editor.modelList.includes('manual-model'));
   provider.aboutToDisappear(); assert.equal(editor.apiKey, ''); assert.equal(editor.balanceApiKey, '');
   console.log('PASS model subpages share the draft and clear its raw key only when leaving the service');
+
+  const discovery = Object.assign(new Provider(), { editor, modelQuery: '', selectedModels: [],
+    foundModels: ['manual-model', 'new-small', 'new-large', 'extra-model'] });
+  const allMatchingSelected = () => discovery.allMatchingModelsSelected(discovery.matchingUnaddedModels());
+  const selected = () => Array.from(discovery.selectedModels);
+  discovery.toggleAllMatchingModels();
+  assert.equal(allMatchingSelected(), true);
+  assert.deepEqual(selected(), ['new-small', 'new-large', 'extra-model']);
+  discovery.modelQuery = ' NEW- ';
+  discovery.toggleAllMatchingModels();
+  assert.deepEqual(selected(), ['extra-model'], 'Deselecting matches preserves selections outside the search');
+  discovery.toggleAllMatchingModels();
+  assert.equal(allMatchingSelected(), true);
+  discovery.toggleFound('new-small', false);
+  assert.equal(allMatchingSelected(), false);
+  discovery.toggleAllMatchingModels();
+  assert.deepEqual(selected(), ['extra-model', 'new-large', 'new-small'], 'Selecting matches keeps each model once');
+  discovery.modelQuery = 'manual';
+  assert.equal(discovery.matchingUnaddedModels().length, 0);
+  assert.equal(allMatchingSelected(), false);
+  discovery.modelQuery = '';
+  discovery.toggleAllMatchingModels();
+  assert.deepEqual(selected(), []);
+  assert.deepEqual(Array.from(editor.modelList), ['manual-model'], 'Selection alone does not add models to the service draft');
+  console.log('PASS bulk model selection follows search, excludes existing models and preserves other selections');
 
   const Image = controller('ImageGenerationPanel', ['aboutToAppear', 'providers', 'locked', 'knownModels', 'applySelection',
     'chooseProvider', 'addProvider', 'save'], { ...model('model/ProviderEndpoint'), ...model('model/ProviderProfiles') });
