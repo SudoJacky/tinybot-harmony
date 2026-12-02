@@ -10,6 +10,7 @@ import { Attachment, ProductivityData, validateAttachments, validateProductivity
 import { AgentStep, ModelMessage, interruptTools, migrateWebIcons, stepMessages, stepInputs, validateSteps } from './Agent';
 import { builtinProviderInfos, DEFAULT_PROVIDER_ID, LEGACY_PROVIDER_ID } from './Provider';
 import { contextSettings } from './ContextSettings';
+import { ModelLimits } from './ModelMetadata';
 import { validateCompaction } from './ContextCheckpoint';
 import { ModelReference, ProviderProfile, validateProviderProfiles, validateReference } from './ProviderProfiles';
 import { ExtensionSettings, validateExtensions } from './Skills';
@@ -21,6 +22,7 @@ import { FileAnnotation, validateFileAnnotations } from './FileAnnotation';
 import { DEFAULT_SYSTEM_PROMPT, migrateUserDocument } from './SystemPrompt';
 
 export interface ModelConfig {
+  modelLimits?: ModelLimits;
   reasoning?: string;
   requestUsage?: boolean;
   images?: boolean;

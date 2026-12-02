@@ -45,7 +45,7 @@ import { ToolSet } from './ToolSet';
 import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData } from '../model/Conversation';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
 import { contextSettings } from '../model/ContextSettings';
-import { ImageGenerationConfig, ModelReference, ProviderProfile, migrateProfiles, modelConfig, prepareImageGeneration } from '../model/ProviderProfiles';
+import { ImageGenerationConfig, ModelReference, ProviderProfile, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
 import { defaultSearchConfig, isSupportedSearchProvider } from '../model/WebSearch';
 import { InputMode, MAX_INPUT_TEXT, PendingInput, nextPendingInput, validatePendingInputs } from '../model/PendingInput';
 import { BrowserPolicy, ExtensionSettings, SkillData, SkillFile, defaultExtensions, explicitSkill, expandSkillCommand, parseSkill, validateExtensions } from '../model/Skills';
@@ -243,7 +243,9 @@ export class SessionService {
       config.images = capability.images; config.reasoning = capability.reasoning; config.requestUsage = capability.requestUsage;
       if (capability.contextWindow !== undefined) { config.contextWindow = capability.contextWindow; }
     }
-    const protocol = this.providerProfiles.find((item) => item.id === reference.providerId)?.protocol || '';
+    const profile = this.providerProfiles.find((item) => item.id === reference.providerId);
+    const protocol = profile?.protocol || '';
+    if (profile) { config.modelLimits = providerModelLimits(protocol, profile.baseUrl, reference.modelId, profile.modelSpecs); }
     // A dedicated model or worker retains its own defaults when it uses a different model.
     if (supportsReasoningEffort(protocol, reference.modelId) && thread?.modelRef?.providerId === reference.providerId &&
       thread.modelRef.modelId === reference.modelId && thread.reasoningEffort && thread.reasoningEffort !== 'default') {

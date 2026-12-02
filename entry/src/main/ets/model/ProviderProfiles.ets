@@ -2,6 +2,8 @@ import { t } from './I18n';
 import { ModelConfig } from './Conversation';
 import { builtinProviderInfos } from './Provider';
 import { contextSettings } from './ContextSettings';
+import { ListedModel, ModelLimits, mergeModelLimits, mergeReportedLimits, modelLimits } from './ModelMetadata';
+import { modelCatalog } from './ModelCatalog';
 import { isImageProtocol, isProviderProtocol, isSupportedProtocol, protocolUrl, sameProviderOrigin, sharedImageBaseUrl } from './ProviderEndpoint';
 import { isConfigurationName } from './ConfigurationValue';
 import { BalanceSettings, validateBalanceSettings } from './BalanceSettings';
@@ -31,9 +33,26 @@ export interface ProviderProfile {
   models: string[];
   imageModels?: ImageModelSettings;
   contextWindow?: number;
+  modelSpecs?: ListedModel[];
   balance?: BalanceSettings;
   balanceCredentialAlias?: string;
   pendingSetup?: boolean;
+}
+
+function findListedLimits(protocol: string, modelId: string, models?: ListedModel[]): ModelLimits | undefined {
+  const exact = models?.find((model) => model.id === modelId)?.limits;
+  if (exact || !models || protocol !== 'gemini') { return exact; }
+  const alternate = modelId.startsWith('models/') ? modelId.slice(7) : 'models/' + modelId;
+  return models.find((model) => model.id === alternate)?.limits;
+}
+
+export function reportedModelLimits(protocol: string, modelId: string, latest?: ListedModel[], previous?: ListedModel[]): ModelLimits | undefined {
+  return mergeReportedLimits(findListedLimits(protocol, modelId, latest), findListedLimits(protocol, modelId, previous));
+}
+
+export function providerModelLimits(protocol: string, baseUrl: string, modelId: string,
+  reported?: ListedModel[], previous?: ListedModel[]): ModelLimits | undefined {
+  return mergeModelLimits(reportedModelLimits(protocol, modelId, reported, previous), modelCatalog.limits(protocol, baseUrl, modelId));
 }
 
 export interface ModelChoice extends ModelReference {
@@ -75,6 +94,17 @@ export function validateProfile(profile: ProviderProfile, stored: boolean = fals
     if (isSupportedProtocol(profile.protocol) && isImageProtocol(image.protocol)) {
       sharedImageBaseUrl(profile.protocol, profile.baseUrl, image.protocol, image.baseUrl);
     }
+  }
+  if (profile.modelSpecs !== undefined) {
+    const seen = new Set<string>();
+    if (!Array.isArray(profile.modelSpecs) || profile.modelSpecs.length > profile.models.length || profile.modelSpecs.some((model: ListedModel) => {
+      if (!model || !profile.models.includes(model.id) || seen.has(model.id) || !model.limits) { return true; }
+      seen.add(model.id);
+      const limits = model.limits;
+      const clean = modelLimits(limits.contextWindow, limits.maxInputTokens, limits.maxOutputTokens);
+      return !clean || clean.contextWindow !== limits.contextWindow || clean.maxInputTokens !== limits.maxInputTokens ||
+        clean.maxOutputTokens !== limits.maxOutputTokens;
+    })) { throw new Error(t('模型服务配置无效，名称、协议、凭据或模型列表需要检查。')); }
   }
   validateBalanceSettings(profile.balance);
   contextSettings({ configured: false, providerId: profile.id, baseUrl: '', model: '', systemPrompt: '',
@@ -218,7 +248,7 @@ export function modelConfig(profiles: ProviderProfile[], reference: ModelReferen
   }
   const config = JSON.parse(JSON.stringify(preferences)) as ModelConfig;
   config.configured = true; config.providerId = profile.id; config.baseUrl = profile.baseUrl; config.model = reference.modelId;
-  config.credentialAlias = profile.credentialAlias; config.contextWindow = profile.contextWindow;
+  config.credentialAlias = profile.credentialAlias; config.contextWindow = profile.contextWindow; config.modelLimits = undefined;
   // Model-specific options are resolved by SessionService, rather than copied from another model.
   config.reasoning = undefined; config.images = undefined; config.requestUsage = undefined;
   return config;

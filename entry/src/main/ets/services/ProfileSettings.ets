@@ -2,7 +2,8 @@ import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
 import { contextualError } from '../model/DetailedError';
 import { AppData, copyModelConfig } from '../model/Conversation';
-import { ProviderProfile, modelConfig, modelIds, validateProfile } from '../model/ProviderProfiles';
+import { ListedModel } from '../model/ModelMetadata';
+import { ProviderProfile, modelConfig, modelIds, reportedModelLimits, validateProfile } from '../model/ProviderProfiles';
 import { CredentialReader } from './providers/Provider';
 import { isSupportedProtocol, sameCredentialScope, sameProviderOrigin } from '../model/ProviderEndpoint';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
@@ -25,6 +26,7 @@ export interface ProviderDraft {
   enabled: boolean;
   models: string;
   contextWindow: string;
+  discoveredModels?: ListedModel[];
   balance?: BalanceSettings;
   balanceApiKey?: string;
 }
@@ -55,10 +57,19 @@ export class ProfileSettings {
     const legacyImages = previous?.imageModels;
     const imageModels = isSupportedProtocol(draft.protocol) &&
       (!legacyImages?.baseUrl || sameProviderOrigin(draft.baseUrl, legacyImages.baseUrl)) ? legacyImages : undefined;
+    const models = modelIds(draft.models);
+    const previousSpecs = sameScope && previous?.protocol === draft.protocol &&
+      previous.noApiKey === draft.noApiKey && !key ? previous.modelSpecs : undefined;
+    const known: ListedModel[] = [];
+    for (const id of models) {
+      const limits = reportedModelLimits(draft.protocol, id, draft.discoveredModels, previousSpecs);
+      if (limits) { known.push({ id: id, limits: limits }); }
+    }
     const edited: ProviderProfile = { id: previous?.id || 'provider-' + this.createId(), name: draft.name.trim(),
       presetId: draft.presetId, protocol: draft.protocol, baseUrl: draft.baseUrl.trim().replace(/\/+$/, ''),
       credentialAlias: draft.noApiKey ? '' : key.length > 0 ? 'pending-key' : previous?.credentialAlias || '',
-      noApiKey: draft.noApiKey, enabled: draft.enabled, models: modelIds(draft.models), pendingSetup: undefined,
+      noApiKey: draft.noApiKey, enabled: draft.enabled, models: models, pendingSetup: undefined,
+      modelSpecs: known.length ? known : undefined,
       contextWindow: draft.contextWindow.trim() ? Number(draft.contextWindow) : undefined,
       imageModels: imageModels,
       balance: draft.balance,

@@ -242,6 +242,10 @@ export class ChatViewModel {
     }
   }
 
+  refreshModelMetadata(): void {
+    if (this.ready) { this.selectedConfig = this.requireSession().currentConfig; }
+  }
+
   get currentConfig(): ModelConfig { return this.ready ? this.selectedConfig : copyModelConfig(this.config, false); }
   get configured(): boolean { return this.currentConfig.configured; }
   get modelChoices(): ModelChoice[] { return availableModels(this.providerProfiles); }

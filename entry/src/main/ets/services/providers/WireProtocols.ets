@@ -117,9 +117,11 @@ export interface AnthropicRequest {
 interface AnthropicThinkingOptions { type: string; }
 interface AnthropicCacheControl { type: string; }
 
+export const ANTHROPIC_DEFAULT_MAX_OUTPUT: number = 4096;
+
 export function anthropicRequest(model: string, messages: ModelMessage[], tools: ToolDefinition[],
   // Messages requires max_tokens; retain the compatible fallback for unknown models.
-  maxOutput: number = 4096, promptCaching: boolean = false): AnthropicRequest {
+  maxOutput: number = ANTHROPIC_DEFAULT_MAX_OUTPUT, promptCaching: boolean = false): AnthropicRequest {
   const result: AnthropicMessage[] = [];
   const system: string[] = [];
   for (const message of messages) {

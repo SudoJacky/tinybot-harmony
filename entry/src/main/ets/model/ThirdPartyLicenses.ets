@@ -42,6 +42,10 @@ export const THIRD_PARTY_LICENSES: ThirdPartyLicense[] = [
     copyright: 'lieflat (@larashero3-dotcom)', resource: 'licenses/lieflat-charts.txt'
   },
   {
+    id: 'models-dev', name: 'Models.dev', license: 'MIT',
+    copyright: 'Copyright (c) 2025 models.dev', resource: 'licenses/models-dev.txt'
+  },
+  {
     id: 'chartjs', name: 'Chart.js · 4.5.1', license: 'MIT',
     copyright: 'Chart.js contributors and Jukka Kurkela', resource: 'licenses/chartjs.txt'
   },

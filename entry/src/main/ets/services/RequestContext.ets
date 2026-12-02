@@ -2,7 +2,7 @@ import { ContextDiagnostics, ModelMessage, ModelTurn, ToolDefinition, toolSchema
 import { toolPromptSections } from '../model/ToolPrompt';
 import { CompactionData, ContextState, ModelConfig } from '../model/Conversation';
 import { CompactionPlan, planContextCompaction, estimateContextTokens, estimateTextTokens } from '../model/ConversationContext';
-import { contextInputBudget, contextSettings } from '../model/ContextSettings';
+import { contextSettings } from '../model/ContextSettings';
 import { ContextEntry, PromptSection, projectedHistory, renderPrompt } from '../model/ContextProjection';
 import { Cancellation } from './Cancellation';
 import { compactContext } from './ContextCompactor';
@@ -70,7 +70,7 @@ export class RequestContext {
       if (currentContext !== undefined) { admission.push({ role: 'user', content: currentContext }); }
       const overhead = estimateContextTokens(admission, tools) + estimateContextTokens(pending);
       // The summary prompt targets about 1000 CJK characters; leave room for its wrapper too.
-      let keep = Math.min(settings.keepRecent, Math.max(0, contextInputBudget(settings.window) - overhead - 2200));
+      let keep = Math.min(settings.keepRecent, Math.max(0, settings.inputBudget - overhead - 2200));
       if (recoverOverflow) { keep = Math.min(keep, Math.floor(diagnostics.historyTokens / 2)); }
       const plan = planContextCompaction(entries, this.source.state.compaction, keep, diagnostics.tokens);
       if (!plan) { throw new Error(t('没有可压缩的较早完整轮次。最近一轮和当前输入会保留，请缩小任务或提高上下文窗口。')); }
@@ -144,7 +144,7 @@ export class RequestContext {
     }
     const sizes: Record<string, number> = {};
     for (const section of sections) { sizes[section.name] = estimateTextTokens(section.content); }
-    return { tokens: tokens, heuristicTokens: heuristic, source: source, inputBudget: contextInputBudget(contextSettings(this.config).window),
+    return { tokens: tokens, heuristicTokens: heuristic, source: source, inputBudget: contextSettings(this.config).inputBudget,
       sections: sizes, toolTokens: estimateTextTokens(JSON.stringify(toolSchemas(tools))),
       historyTokens: estimateContextTokens(messages.filter((message) => message.role !== 'system')) };
   }

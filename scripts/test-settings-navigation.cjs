@@ -35,7 +35,7 @@ function controller(name, names, globals = {}) {
   } exports.Page = Page;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
   return sandbox.exports.Page;
 }
-const ui = { getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
+const ui = { getHostContext: () => ({}), getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
 const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast'],
   { validateProductivity, util: { generateRandomUUID: () => 'new-record' } });
 function form(app, tab, entryId = '') {
@@ -177,9 +177,9 @@ function form(app, tab, entryId = '') {
   assert.equal(mcp.value.token, ''); assert.equal(mcp.value.cancellation.cancelled, true);
   console.log('PASS MCP saved-credential retention, warning return and raw-token disposal');
 
-  const Provider = controller('ProviderEditorPanel', ['aboutToAppear', 'aboutToDisappear', 'locked', 'discover', 'matches',
-    'toggleFound', 'matchingUnaddedModels', 'allMatchingModelsSelected', 'toggleAllMatchingModels'],
-    { discoverModels: async () => ['discovered-model'] });
+  const Provider = controller('ProviderEditorPanel', ['aboutToAppear', 'aboutToDisappear', 'locked', 'discover', 'refreshCatalog',
+    'matches', 'toggleFound', 'matchingUnaddedModels', 'allMatchingModelsSelected', 'toggleAllMatchingModels'],
+    { discoverModels: async () => [{ id: 'discovered-model' }], initializeModelCatalog: async () => {}, refreshModelCatalog: async () => false });
   const editor = new ProviderEditorViewModel(); editor.reset();
   editor.baseUrl = 'https://example.com/v1'; editor.apiKey = 'test-only-key'; editor.balanceApiKey = 'test-balance-key';
   let discoveries = 0;
