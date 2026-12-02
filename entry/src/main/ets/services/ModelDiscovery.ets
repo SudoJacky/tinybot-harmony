@@ -1,7 +1,7 @@
 import { t } from '../model/I18n';
 import { ProviderDraft } from './ProfileSettings';
 import { ProviderProfile } from '../model/ProviderProfiles';
-import { ListedModel, modelLimits } from '../model/ModelMetadata';
+import { ListedModel, modelLimits, modelMedia, modalityIncludes } from '../model/ModelMetadata';
 import { contextualError, parseServiceJson } from '../model/DetailedError';
 import { Diagnostics } from '../model/Diagnostics';
 import { providerDraftKey } from './ProviderAccess';
@@ -11,7 +11,15 @@ import { protocolUrl, providerEndpointRoot } from '../model/ProviderEndpoint';
 import { CompatHttp } from './CompatHttp';
 
 const DISCOVERY_LIMIT: number = 200;
-interface ListedServiceModel {
+interface ProviderModalities {
+  input_modalities?: string[];
+  output_modalities?: string[];
+}
+interface ListedImageCapability { supported?: boolean; }
+interface ListedCapabilities { image_input?: ListedImageCapability; }
+interface ListedServiceModel extends ProviderModalities {
+  architecture?: ProviderModalities;
+  capabilities?: ListedCapabilities;
   id: string;
   context_window?: number;
   max_output_tokens?: number;
@@ -96,7 +104,17 @@ async function discoverCompatible(endpoint: string, headers: Record<string, stri
       if (!models.has(id)) {
         const output = modelLimits(undefined, undefined, item.max_output_tokens)?.maxOutputTokens ??
           (anthropic ? item.max_tokens : undefined);
-        models.set(id, { id: id, limits: modelLimits(item.context_window, item.max_input_tokens, output) });
+        const inputText = modalityIncludes(item.input_modalities, 'text') ??
+          modalityIncludes(item.architecture?.input_modalities, 'text');
+        const inputImage = modalityIncludes(item.input_modalities, 'image') ??
+          modalityIncludes(item.architecture?.input_modalities, 'image');
+        const textOutput = modalityIncludes(item.output_modalities, 'text') ??
+          modalityIncludes(item.architecture?.output_modalities, 'text');
+        const imageOutput = modalityIncludes(item.output_modalities, 'image') ??
+          modalityIncludes(item.architecture?.output_modalities, 'image');
+        const reportedImage = anthropic ? item.capabilities?.image_input?.supported : undefined;
+        const media = modelMedia(inputText, typeof reportedImage === 'boolean' ? reportedImage : inputImage, textOutput, imageOutput);
+        models.set(id, { id: id, limits: modelLimits(item.context_window, item.max_input_tokens, output), media: media });
       }
       if (models.size === DISCOVERY_LIMIT) { break; }
     }

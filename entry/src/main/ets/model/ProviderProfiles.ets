@@ -2,7 +2,7 @@ import { t } from './I18n';
 import { ModelConfig } from './Conversation';
 import { builtinProviderInfos } from './Provider';
 import { contextSettings } from './ContextSettings';
-import { ListedModel, ModelLimits, mergeModelLimits, mergeReportedLimits, modelLimits } from './ModelMetadata';
+import { ListedModel, ModelLimits, mergeModelMedia, mergeModelLimits, mergeReportedLimits, modelLimits, modelMedia } from './ModelMetadata';
 import { modelCatalog } from './ModelCatalog';
 import { isImageProtocol, isProviderProtocol, isSupportedProtocol, protocolUrl, sameProviderOrigin, sharedImageBaseUrl } from './ProviderEndpoint';
 import { isConfigurationName } from './ConfigurationValue';
@@ -39,20 +39,33 @@ export interface ProviderProfile {
   pendingSetup?: boolean;
 }
 
-function findListedLimits(protocol: string, modelId: string, models?: ListedModel[]): ModelLimits | undefined {
-  const exact = models?.find((model) => model.id === modelId)?.limits;
+function findListedModel(protocol: string, modelId: string, models?: ListedModel[]): ListedModel | undefined {
+  const exact = models?.find((model) => model.id === modelId);
   if (exact || !models || protocol !== 'gemini') { return exact; }
   const alternate = modelId.startsWith('models/') ? modelId.slice(7) : 'models/' + modelId;
-  return models.find((model) => model.id === alternate)?.limits;
+  return models.find((model) => model.id === alternate);
 }
 
-export function reportedModelLimits(protocol: string, modelId: string, latest?: ListedModel[], previous?: ListedModel[]): ModelLimits | undefined {
-  return mergeReportedLimits(findListedLimits(protocol, modelId, latest), findListedLimits(protocol, modelId, previous));
+export function reportedModelSpec(protocol: string, modelId: string, latest?: ListedModel[], previous?: ListedModel[]): ListedModel | undefined {
+  const fresh = findListedModel(protocol, modelId, latest);
+  const saved = findListedModel(protocol, modelId, previous);
+  const limits = mergeReportedLimits(fresh?.limits, saved?.limits);
+  const media = mergeModelMedia(fresh?.media, saved?.media);
+  return limits || media ? { id: modelId, limits: limits, media: media } : undefined;
+}
+
+export function providerModelSpec(protocol: string, baseUrl: string, modelId: string,
+  reported?: ListedModel[], previous?: ListedModel[]): ListedModel | undefined {
+  const known = reportedModelSpec(protocol, modelId, reported, previous);
+  const catalog = modelCatalog.model(protocol, baseUrl, modelId);
+  const limits = mergeModelLimits(known?.limits, catalog?.limits);
+  const media = mergeModelMedia(known?.media, catalog?.media);
+  return limits || media ? { id: modelId, limits: limits, media: media } : undefined;
 }
 
 export function providerModelLimits(protocol: string, baseUrl: string, modelId: string,
   reported?: ListedModel[], previous?: ListedModel[]): ModelLimits | undefined {
-  return mergeModelLimits(reportedModelLimits(protocol, modelId, reported, previous), modelCatalog.limits(protocol, baseUrl, modelId));
+  return providerModelSpec(protocol, baseUrl, modelId, reported, previous)?.limits;
 }
 
 export interface ModelChoice extends ModelReference {
@@ -98,12 +111,21 @@ export function validateProfile(profile: ProviderProfile, stored: boolean = fals
   if (profile.modelSpecs !== undefined) {
     const seen = new Set<string>();
     if (!Array.isArray(profile.modelSpecs) || profile.modelSpecs.length > profile.models.length || profile.modelSpecs.some((model: ListedModel) => {
-      if (!model || !profile.models.includes(model.id) || seen.has(model.id) || !model.limits) { return true; }
+      if (!model || !profile.models.includes(model.id) || seen.has(model.id) || (!model.limits && !model.media)) { return true; }
       seen.add(model.id);
       const limits = model.limits;
-      const clean = modelLimits(limits.contextWindow, limits.maxInputTokens, limits.maxOutputTokens);
-      return !clean || clean.contextWindow !== limits.contextWindow || clean.maxInputTokens !== limits.maxInputTokens ||
-        clean.maxOutputTokens !== limits.maxOutputTokens;
+      if (limits !== undefined) {
+        if (!limits) { return true; }
+        const clean = modelLimits(limits.contextWindow, limits.maxInputTokens, limits.maxOutputTokens);
+        if (!clean || clean.contextWindow !== limits.contextWindow || clean.maxInputTokens !== limits.maxInputTokens ||
+          clean.maxOutputTokens !== limits.maxOutputTokens) { return true; }
+      }
+      const media = model.media;
+      if (media === undefined) { return false; }
+      if (!media) { return true; }
+      const clean = modelMedia(media.textInput, media.imageInput, media.textOutput, media.imageOutput);
+      return !clean || clean.textInput !== media.textInput || clean.imageInput !== media.imageInput ||
+        clean.textOutput !== media.textOutput || clean.imageOutput !== media.imageOutput;
     })) { throw new Error(t('模型服务配置无效，名称、协议、凭据或模型列表需要检查。')); }
   }
   validateBalanceSettings(profile.balance);

@@ -223,6 +223,41 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(Array.from(editor.modelList), ['manual-model'], 'Selection alone does not add models to the service draft');
   console.log('PASS bulk model selection follows search, excludes existing models and preserves other selections');
 
+  const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia'], model('model/ProviderProfiles'));
+  const providerProfile = { id: 'hinted', protocol: 'chat-completions', baseUrl: 'https://fixture.invalid',
+    modelSpecs: [{ id: 'vision', media: { textInput: true, imageInput: true, textOutput: true } },
+      { id: 'art', media: { textInput: true, imageOutput: true } }] };
+  const picker = Object.assign(new ModelPicker(), { app: { providerProfiles: [providerProfile],
+    config: { configured: true, providerId: 'hinted', model: 'vision' } } });
+  assert.equal(picker.isDefault({ providerId: 'hinted', modelId: 'vision' }), true);
+  assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' }).imageInput, true);
+  assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'unknown' }), undefined);
+
+  const glyphs = [];
+  const picture = 'picture glyph';
+  const glyphNode = create => new Proxy({ create }, { get: (target, key) => target[key] || (() => {}) });
+  const Glyphs = controller('ModelMediaGlyphs', ['side', 'initialRender'], {
+    ...model('model/ModelMetadata'), Row: glyphNode(() => {}), If: glyphNode(() => {}),
+    Text: glyphNode(value => glyphs.push(value)), SymbolGlyph: glyphNode(() => glyphs.push(picture)),
+    $r: name => name, FontWeight: { Medium: 500 },
+  });
+  const badge = Object.assign(new Glyphs(), { appearance: {}, media: undefined,
+    observeComponentCreation2(render) { render(1, true); },
+    ifElseBranchUpdateFunction(_branch, render) { render(); },
+  });
+  const display = media => {
+    glyphs.length = 0;
+    badge.media = media;
+    badge.initialRender();
+    return glyphs.slice();
+  };
+  assert.deepEqual(display({ textInput: true, textOutput: true }), ['T', '→', 'T']);
+  assert.deepEqual(display(picker.modelMedia({ providerId: 'hinted', modelId: 'art' })), ['T', '→', picture]);
+  assert.deepEqual(display(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' })), [picture, 'T', '→', 'T']);
+  assert.deepEqual(display({ imageInput: true }), [picture, '→', '?']);
+  assert.deepEqual(display(undefined), []);
+  console.log('PASS chat picker keeps the default marker and renders input and output glyphs in order');
+
   const Image = controller('ImageGenerationPanel', ['aboutToAppear', 'providers', 'locked', 'knownModels', 'applySelection',
     'chooseProvider', 'addProvider', 'save'], { ...model('model/ProviderEndpoint'), ...model('model/ProviderProfiles') });
   const legacy = { id: 'chat', enabled: true, protocol: 'chat-completions', imageModels: {

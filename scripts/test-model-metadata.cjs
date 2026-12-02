@@ -55,21 +55,27 @@ const draft = (protocol, baseUrl, models = 'fixture') => ({ id: '', name: 'Fixtu
   noApiKey: false, enabled: true, apiKey: 'fixture-secret', contextWindow: '' });
 const openai = 'https://api.openai.com/v1';
 const fixtureCatalog = JSON.stringify([{ id: 'openai', roots: [openai],
-  models: { 'gpt-5': { limit: { context: 400000, input: 272000, output: 128000 } } } }]);
+  models: {
+    'gpt-5': { type: 'chat', modalities: { input: ['text', 'image/jpeg'], output: ['text'] },
+      limit: { context: 400000, input: 272000, output: 128000 } },
+    'image-model': { type: 'image', modalities: { input: ['text', 'image/png'], output: ['text', 'image/png'] } },
+  } }, { id: 'openrouter', roots: ['https://openrouter.ai/api/v1'], models: {
+    'router-image': { type: 'image', modalities: { output: ['image'] } },
+  } }]);
 const context = { cacheDir: '/cache', resourceManager: { getRawFileContent: async () => Buffer.from(fixtureCatalog) } };
 
 async function main() {
   const app = runtime();
   const { discoverModels } = app.load('services/ModelDiscovery');
   app.replyWith(() => ({ data: [
-    { id: 'fixture', context_window: 65536, max_output_tokens: 4096 },
+    { id: 'fixture', context_window: 65536, max_output_tokens: 4096, input_modalities: ['image', 'text'], output_modalities: ['text'] },
     { id: 'invalid-metadata', context_window: '200000', max_input_tokens: 0, max_output_tokens: -1 },
     { id: 'fixture', context_window: 999999 },
   ] }));
   const deepseek = draft('chat-completions', 'https://api.deepseek.com');
   const discovered = plain(await discoverModels(deepseek, []));
   assert.deepEqual(discovered, [
-    { id: 'fixture', limits: { contextWindow: 65536, maxOutputTokens: 4096 } }, { id: 'invalid-metadata' },
+    { id: 'fixture', limits: { contextWindow: 65536, maxOutputTokens: 4096 }, media: { textInput: true, imageInput: true, textOutput: true, imageOutput: false } }, { id: 'invalid-metadata' },
   ]);
   assert.equal(app.requests.at(-1).url, 'https://api.deepseek.com/models');
   assert.equal(app.requests.at(-1).headers.Authorization, 'Bearer fixture-secret');
@@ -86,12 +92,17 @@ async function main() {
   ]);
 
   app.replyWith(spec => spec.url.endsWith('?after_id=next%2Fcursor') ? {
-    data: [{ id: 'claude-b', max_input_tokens: null, max_tokens: 8192 }], has_more: false,
-  } : { data: [{ id: 'claude-a', max_input_tokens: 200000, max_tokens: 4096 }], has_more: true, last_id: 'next/cursor' });
+    data: [{ id: 'claude-b', max_input_tokens: null, max_tokens: 8192, capabilities: { image_input: { supported: false } } }], has_more: false,
+  } : { data: [{ id: 'claude-a', max_input_tokens: 200000, max_tokens: 4096, capabilities: { image_input: { supported: true } } }], has_more: true, last_id: 'next/cursor' });
   assert.deepEqual(plain(await discoverModels(draft('anthropic-messages', 'https://api.anthropic.com'), [])), [
-    { id: 'claude-a', limits: { maxInputTokens: 200000, maxOutputTokens: 4096 } }, { id: 'claude-b', limits: { maxOutputTokens: 8192 } },
+    { id: 'claude-a', limits: { maxInputTokens: 200000, maxOutputTokens: 4096 }, media: { imageInput: true } },
+    { id: 'claude-b', limits: { maxOutputTokens: 8192 }, media: { imageInput: false } },
   ]);
-  console.log('PASS DeepSeek, Gemini and Anthropic limits, pagination and old ID-only lists');
+  app.replyWith(() => ({ data: [{ id: 'compatible-vision', architecture: {
+    input_modalities: ['text', 'image/png'], output_modalities: ['text'] } }] }));
+  assert.deepEqual(plain(await discoverModels(draft('chat-completions', 'https://openrouter.ai/api/v1'), [])),
+    [{ id: 'compatible-vision', media: { textInput: true, imageInput: true, textOutput: true, imageOutput: false } }]);
+  console.log('PASS provider limits, image inputs and outputs, pagination and old ID-only lists');
 
   const { ModelCatalog } = app.load('model/ModelCatalog');
   const shippingCatalog = new ModelCatalog();
@@ -99,13 +110,34 @@ async function main() {
   assert.equal(shippingCatalog.providerId('responses', openai), 'openai');
   assert.equal(shippingCatalog.providerId('chat-completions', 'https://dashscope.aliyuncs.com/compatible-mode/v1'), 'alibaba-cn');
   const { initializeModelCatalog, refreshModelCatalog } = app.load('services/ModelCatalogRefresh');
-  const { providerModelLimits } = app.load('model/ProviderProfiles');
+  const { providerModelSpec, providerModelLimits, availableModels, imageGenerationDraft, imageModelsForProtocol } = app.load('model/ProviderProfiles');
+  const { modelMediaDescription } = app.load('model/ModelMetadata');
   const { contextSettings } = app.load('model/ContextSettings');
   await initializeModelCatalog(context);
   assert.equal(providerModelLimits('responses', openai, 'gpt-5').contextWindow, 400000);
   assert.equal(providerModelLimits('responses', 'https://other.invalid/v1', 'gpt-5'), undefined);
   assert.equal(providerModelLimits('responses', openai + '/other', 'gpt-5'), undefined);
   assert.equal(providerModelLimits('responses', openai, 'GPT-5'), undefined);
+  assert.deepEqual(plain(providerModelSpec('responses', openai, 'gpt-5').media),
+    { textInput: true, imageInput: true, textOutput: true, imageOutput: false });
+  assert.equal(providerModelSpec('responses', openai, 'gpt-5', [{ id: 'gpt-5', media: { imageInput: false } }]).media.imageInput, false);
+  const chatProfile = { id: 'openai', name: 'OpenAI', enabled: true, protocol: 'responses', baseUrl: openai,
+    models: ['image-model', 'gpt-5', 'unknown'] };
+  assert.deepEqual(Array.from(availableModels([chatProfile]), choice => choice.modelId), ['image-model', 'gpt-5', 'unknown']);
+  assert.equal(modelMediaDescription(providerModelSpec('responses', openai, 'gpt-5').media), '模型输入 文本和图片，输出 文本');
+  assert.equal(modelMediaDescription(providerModelSpec('responses', openai, 'image-model').media), '模型输入 文本和图片，输出 文本和图片');
+  assert.equal(modelMediaDescription(providerModelSpec('chat-completions', 'https://openrouter.ai/api/v1', 'router-image').media), '模型输入 未知，输出 图片');
+  assert.equal(modelMediaDescription({ textInput: true, textOutput: true }), '模型输入 文本，输出 文本');
+  assert.equal(modelMediaDescription({ textInput: true, imageOutput: true }), '模型输入 文本，输出 图片');
+  assert.equal(modelMediaDescription(), '');
+  assert.deepEqual(plain(imageGenerationDraft(chatProfile)),
+    { providerId: chatProfile.id, protocol: 'openai-images', modelId: '', baseUrl: '' });
+  assert.deepEqual(Array.from(imageModelsForProtocol(chatProfile, 'openai-images')), []);
+  const explicitlyConfigured = { ...chatProfile, imageModels: { protocol: 'openai-images', models: ['user-model'] } };
+  assert.equal(imageGenerationDraft(explicitlyConfigured).modelId, 'user-model');
+  assert.deepEqual(Array.from(imageModelsForProtocol(explicitlyConfigured, 'openai-images')), ['user-model']);
+  console.log('PASS media capabilities produce hints and leave chat choices and manual image generation settings alone');
+
   const { defaultConfig, emptyData, parseAppData } = app.load('model/Conversation');
   const config = defaultConfig();
   config.model = 'gpt-5';
@@ -134,11 +166,11 @@ async function main() {
   const restarted = runtime(app.disk);
   restarted.privacy.allowed = false;
   assert.equal(await restarted.load('services/ModelCatalogRefresh').refreshModelCatalog(context, 'responses', openai), true);
-  assert.equal(restarted.load('model/ProviderProfiles').providerModelLimits('responses', openai, 'gpt-5').contextWindow, 410000);
+  assert.equal(restarted.load('model/ProviderProfiles').providerModelSpec('responses', openai, 'gpt-5').limits.contextWindow, 410000);
   assert.equal(restarted.requests.length, 0);
   const offline = runtime();
   await offline.load('services/ModelCatalogRefresh').refreshModelCatalog(context, 'responses', openai);
-  assert.equal(offline.load('model/ProviderProfiles').providerModelLimits('responses', openai, 'gpt-5').contextWindow, 400000);
+  assert.equal(offline.load('model/ProviderProfiles').providerModelSpec('responses', openai, 'gpt-5').limits.contextWindow, 400000);
   console.log('PASS exact endpoint and ID matching, token budget, one public fetch per provider and offline cache');
 
   const { ProviderEditorViewModel } = app.load('viewmodel/ProviderEditorViewModel');
@@ -159,7 +191,7 @@ async function main() {
   await settings.save(emptyData(), editor.snapshot(), async data => { saved = parseAppData(JSON.stringify(data)); });
   assert.deepEqual(plain(saved.providerProfiles[0].modelSpecs), discovered.slice(0, 1));
   editor.reset(saved.providerProfiles[0]);
-  assert.equal(editor.limitsForModel('fixture').contextWindow, 65536);
+  assert.equal(editor.modelSpec('fixture').limits.contextWindow, 65536);
   editor.name = 'Renamed';
   await settings.save(saved, editor.snapshot(), async data => { saved = parseAppData(JSON.stringify(data)); });
   assert.equal(saved.providerProfiles[0].modelSpecs[0].limits.contextWindow, 65536);
@@ -170,7 +202,7 @@ async function main() {
     editor.reset(saved.providerProfiles[0]);
     const refresh = editor.snapshot();
     assert.equal(editor.recordDiscoveredModels(refresh, await discoverModels(refresh, saved.providerProfiles)), true);
-    const preview = editor.limitsForModel('fixture');
+    const preview = editor.modelSpec('fixture').limits;
     await settings.save(saved, editor.snapshot(), async data => { saved = parseAppData(JSON.stringify(data)); });
     const expected = { contextWindow: 65536, maxOutputTokens: item.max_output_tokens ?? 4096 };
     assert.deepEqual(plain(saved.providerProfiles[0].modelSpecs?.[0]?.limits), expected, 'A refresh preserves missing fields on save');
@@ -184,6 +216,14 @@ async function main() {
   await settings.save(saved, editor.snapshot(), async data => { saved = parseAppData(JSON.stringify(data)); });
   assert.deepEqual(plain(saved.providerProfiles[0].modelSpecs[0].limits), { contextWindow: 1024 });
 
+  assert.equal(saved.providerProfiles[0].modelSpecs[0].media.textInput, true, 'Missing input modalities keep the previous value');
+  assert.equal(saved.providerProfiles[0].modelSpecs[0].media.imageInput, true, 'Missing capability fields keep the previous value');
+  const imageAndText = { ...draft('chat-completions', 'https://media.invalid/v1', 'art\nchat'), apiKey: '', noApiKey: true,
+    discoveredModels: [{ id: 'art', media: { imageInput: true, textOutput: false, imageOutput: true } }] };
+  let mixed;
+  await settings.save(emptyData(), imageAndText, async data => { mixed = parseAppData(JSON.stringify(data)); });
+  assert.equal(mixed.config.model, 'art', 'Discovery metadata does not change the saved chat model order');
+  assert.equal(mixed.providerProfiles[0].modelSpecs[0].media.imageOutput, true);
   const narrowedProfile = JSON.stringify(saved);
   for (const endpoint of [deepseek.baseUrl, deepseek.baseUrl + '/other']) {
     saved = parseAppData(narrowedProfile);

@@ -94,6 +94,8 @@
   "请在设置中配置图片生成模型。": "Configure an image generation model in Settings.",
   "请输入有效的背景图片描述。": "Enter a valid background image description.",
   "请先保存演示稿。": "Save the presentation first.",
+  "模型输入 {0}，输出 {1}": "Model input {0}, output {1}",
+  "文本和图片": "text and images",
   "上下文 {0} tokens": "Context {0} tokens",
   "输入上限 {0} tokens": "Max input {0} tokens",
   "输出上限 {0} tokens": "Max output {0} tokens",

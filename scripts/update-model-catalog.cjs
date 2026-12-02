@@ -36,14 +36,23 @@ async function fetchProvider([id, roots]) {
     throw Error('Invalid provider: ' + id);
   }
   const models = Object.keys(data.models).sort().flatMap(modelId => {
-    const source = data.models[modelId]?.limit;
+    const model = data.models[modelId];
+    const source = model?.limit;
     const limit = Object.fromEntries(['context', 'input', 'output']
       .filter(field => Number.isSafeInteger(source?.[field]) && source[field] > 0)
       .map(field => [field, source[field]]));
-    return modelId && modelId.length <= 200 && Object.keys(limit).length
-      ? ['      ' + JSON.stringify(modelId) + ': ' + JSON.stringify({ limit })] : [];
+    const values = name => {
+      const raw = model?.modalities?.[name];
+      return Array.isArray(raw) ? [...new Set(raw.filter(value => typeof value === 'string')
+        .map(value => value.split('/', 1)[0]))] : undefined;
+    };
+    const modalities = { input: values('input'), output: values('output') };
+    const payload = { limit: Object.keys(limit).length ? limit : undefined,
+      modalities: modalities.input || modalities.output ? modalities : undefined };
+    return modelId && modelId.length <= 200 && (payload.limit || payload.modalities)
+      ? ['      ' + JSON.stringify(modelId) + ': ' + JSON.stringify(payload)] : [];
   });
-  if (!models.length) throw Error('No model limits for ' + id);
+  if (!models.length) throw Error('No model specifications for ' + id);
   return [
     '  {',
     '    "id": ' + JSON.stringify(id) + ',',
@@ -63,7 +72,7 @@ async function main() {
   }
   const file = path.join(__dirname, '../entry/src/main/resources/rawfile/model-catalog.json');
   await fs.writeFile(file, '[\n' + snapshot.join(',\n') + '\n]\n');
-  console.log('Updated bundled model limits for ' + snapshot.length + ' providers.');
+  console.log('Updated bundled model specifications for ' + snapshot.length + ' providers.');
 }
 
 main().catch(error => {
