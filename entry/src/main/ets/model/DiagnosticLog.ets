@@ -69,7 +69,7 @@ EVENTS.background = ['acquired', 'released', 'cancelled', 'suspended', 'release_
 EVENTS.notification = ['authorization_checked', 'authorization_denied', 'authorization_failed', 'disabled', 'published', 'publish_failed'];
 EVENTS.speech = ['preparing', 'listening', 'vad', 'complete', 'finishing', 'recognition_failed', 'cancel_failed', 'playback_requested', 'playback_failed', 'cleanup_failed', 'late_cleanup_failed'];
 EVENTS.voice = ['focus_requested', 'released', 'draft_failed'];
-EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_action_cancelled'];
+EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_action_cancelled', 'edit_bubble_origin_unavailable'];
 EVENTS.focus = ['search_requested', 'provider_requested', 'onboarding_requested', 'settings_search_focus_failed'];
 EVENTS.onboarding = ['haptic_failed'];
 EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'settings_repeated',
@@ -77,7 +77,9 @@ EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'setti
   'desktop_command_failed', 'desktop_layout_load_failed', 'desktop_layout_save_failed', 'transition_screen_failed',
   'free_window_query_failed', 'free_window_observe_failed', 'free_window_unobserve_failed'];
 EVENTS.web = ['storage_failed', 'engine_start', 'engine_ready', 'release', 'activate', 'failed', 'console_error', 'load_start', 'load_returned', 'host_ready', 'port_connected', 'ready', 'state_saved', 'attached', 'page_end', 'navigation_blocked', 'resource_failed'];
-EVENTS.office_preview = ['load_failed', 'update_annotations_failed', 'render_failed', 'annotation_failed', 'page_failed'];
+EVENTS.office_preview = ['startup_timeout', 'load_failed', 'update_annotations_failed', 'update_images_failed', 'update_theme_failed',
+  'render_failed', 'annotation_failed', 'page_failed', 'invalid_view_event', 'process_exited', 'slide_save_failed',
+  'slide_asset_failed', 'slide_comment_batch_failed', 'slide_color_failed'];
 EVENTS.math = ['invalid_formula', 'formula_too_large', 'rasterize_failed', 'bitmap_release_failed', 'bitmap_display_failed',
   'worker_failed', 'worker_message_failed', 'worker_exited', 'worker_timeout', 'worker_dispatch_failed'];
 EVENTS.mermaid = ['startup_timeout', 'render_timeout', 'script_failed', 'diagram_failed', 'page_failed', 'process_exited',
