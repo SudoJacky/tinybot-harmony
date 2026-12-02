@@ -1980,7 +1980,7 @@ struct Index {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, page: 'discovery', foundModels: param as string[],
           onSaved: () => { this.paths.pop(); } })
-      }.title(t('选择要添加的模型'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.title(t('添加模型'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
     }
   }
 

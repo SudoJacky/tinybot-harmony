@@ -1,4 +1,13 @@
 {
+  "添加模型": "Add models",
+  "匹配 {0} 个模型": "Matches: {0}",
+  "发现 {0} 个模型": "Models found: {0}",
+  "添加 {0} 个模型": "Add selected ({0})",
+  "添加所选模型": "Add selected models",
+  "Token 上限": "Token limits",
+  "最大输入": "Max input",
+  "最大输出": "Max output",
+  "{0}，已添加": "{0}, already added",
   "1.3.8 · 2026-12-02": "1.3.8 · Dec 2, 2026",
   "可在 PPT 预览里编辑文字、调整格式和添加批注。模型列表显示已知的输入输出能力和 token 上限，发现模型时可按搜索结果全选。工作区支持导入任意类型的文件。": "Edit and format text and add comments in PowerPoint previews. Model lists show known input and output capabilities and token limits. Select all matching models during discovery. Import any file type into the workspace.",
   "高度": "Height",

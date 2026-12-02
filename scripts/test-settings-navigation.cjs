@@ -235,11 +235,17 @@ function form(app, tab, entryId = '') {
 
   const glyphs = [];
   const picture = 'picture glyph';
+  let pictureId;
   const glyphNode = create => new Proxy({ create }, { get: (target, key) => target[key] || (() => {}) });
-  const Glyphs = controller('ModelMediaGlyphs', ['side', 'initialRender'], {
+  const Glyphs = controller('ModelMediaGlyphs', ['side', 'framedSide', 'initialRender'], {
     ...model('model/ModelMetadata'), Row: glyphNode(() => {}), If: glyphNode(() => {}),
-    Text: glyphNode(value => glyphs.push(value)), SymbolGlyph: glyphNode(() => glyphs.push(picture)),
-    $r: name => name, FontWeight: { Medium: 500 },
+    Text: glyphNode(value => glyphs.push(value)), Stack: glyphNode(() => {}),
+    SymbolGlyph: glyphNode(resource => {
+      // The compact picker renders the picture first. ArkUI resolves system symbols to SDK resource IDs at build time.
+      pictureId ??= resource.id;
+      glyphs.push(resource.id === pictureId ? picture : '→');
+    }),
+    $r: name => name, FontWeight: { Medium: 500, Lighter: 300 }, TextAlign: { Center: 1 },
   });
   const badge = Object.assign(new Glyphs(), { appearance: {}, media: undefined,
     observeComponentCreation2(render) { render(1, true); },
@@ -255,6 +261,10 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(display(picker.modelMedia({ providerId: 'hinted', modelId: 'art' })), ['T', '→', picture]);
   assert.deepEqual(display(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' })), [picture, 'T', '→', 'T']);
   assert.deepEqual(display({ imageInput: true }), [picture, '→', '?']);
+  assert.deepEqual(display(undefined), []);
+  badge.framed = true;
+  assert.deepEqual(display({ imageInput: true, textInput: true, textOutput: true }), ['T', picture, '→', 'T']);
+  assert.deepEqual(display({ imageOutput: true }), ['?', '→', picture]);
   assert.deepEqual(display(undefined), []);
   console.log('PASS chat picker keeps the default marker and renders input and output glyphs in order');
 

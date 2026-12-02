@@ -1,5 +1,11 @@
 {
   "color": [
+    { "name": "model_text_ink", "value": "#31599B" },
+    { "name": "model_text_fill", "value": "#EDF3FC" },
+    { "name": "model_text_rim", "value": "#D5E1F3" },
+    { "name": "model_image_ink", "value": "#75489A" },
+    { "name": "model_image_fill", "value": "#F4EDF9" },
+    { "name": "model_image_rim", "value": "#E5D7EF" },
     { "name": "selection", "value": "#E9ECEF" },
 
     { "name": "widget_background", "value": "#F5F6F2" },

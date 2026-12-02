@@ -7,8 +7,7 @@ import { FrameCallback } from '@kit.ArkUI';
 import { Diagnostics } from '../model/Diagnostics';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { discoverModels } from '../services/ModelDiscovery';
-import { ListedModel, ModelLimits } from '../model/ModelMetadata';
-import { ModelMediaGlyphs } from './ModelMediaGlyphs';
+import { DiscoveredModelRow } from './DiscoveredModelRow';
 import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCatalogRefresh';
 import { ProviderEditorViewModel } from '../viewmodel/ProviderEditorViewModel';
 import { ProviderBalanceCard } from './ProviderBalanceCard';
@@ -216,13 +215,6 @@ export struct ProviderEditorPanel {
     }
   }
 
-  private modelLimitLabel(limits?: ModelLimits): string {
-    const parts: string[] = [];
-    if (limits?.contextWindow !== undefined) { parts.push(t('上下文 {0} tokens', [limits.contextWindow])); }
-    if (limits?.maxInputTokens !== undefined) { parts.push(t('输入上限 {0} tokens', [limits.maxInputTokens])); }
-    if (limits?.maxOutputTokens !== undefined) { parts.push(t('输出上限 {0} tokens', [limits.maxOutputTokens])); }
-    return parts.join(' · ');
-  }
 
   @Builder
   modelRow(id: string) {
@@ -260,50 +252,39 @@ export struct ProviderEditorPanel {
     }.height('100%').width('100%').padding({ top: 8, bottom: 24 }).attributeModifier(PageStyles.form)
   }
   @Builder
-  discoveredModelName(id: string, spec: ListedModel | undefined) {
-    Column({ space: 3 }) {
-      Row({ space: 6 }) {
-        Text(id).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary')).maxLines(2)
-          .flexShrink(1).constraintSize({ minWidth: 0 }).textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (spec?.media) { ModelMediaGlyphs({ media: spec.media }) }
-      }.width('100%')
-      if (this.modelLimitLabel(spec?.limits)) {
-        Text(this.modelLimitLabel(spec?.limits)).fontFamily(this.appearance.fontFamily).fontSize(12)
-          .fontColor($r('app.color.text_secondary'))
-      }
-    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 6 })
-  }
-
-  @Builder
   discoveryPage() {
-    Column({ space: Space.md }) {
-      Row({ space: Space.sm }) {
+    Column() {
+      Column() {
         Search({ value: this.modelQuery, placeholder: t('搜索模型 ID') }).textFont({ family: this.appearance.fontFamily })
-          .placeholderFont({ family: this.appearance.fontFamily }).id('discovered-model-search').height(44).layoutWeight(1)
+          .placeholderFont({ family: this.appearance.fontFamily }).id('discovered-model-search').height(44)
+          .borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
           .onChange((value: string) => { this.modelQuery = value; })
-        Button(this.allMatchingModelsSelected(this.matchingUnaddedModels()) ? t('取消全选') : t('全选'))
-          .fontFamily(this.appearance.fontFamily).id('select-all-discovered-models').attributeModifier(Btn.text).height(44)
-          .enabled(this.matchingUnaddedModels().length > 0).onClick(() => this.toggleAllMatchingModels())
-      }.width('100%').padding({ left: Space.page, right: Space.page })
-      if (this.matches().length === 0) { Text(t('没有匹配的模型')).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary')).padding(16) }
-      List() {
-        ForEach(this.matches(), (id: string) => {
-          ListItem() {
-            Row({ space: 8 }) {
-              Checkbox({ name: id }).select(this.editor.modelList.includes(id) || this.selectedModels.includes(id))
-                .enabled(!this.editor.modelList.includes(id)).selectedColor(this.appearance.accent)
-                .onChange((value: boolean) => this.toggleFound(id, value)).accessibilityText(id)
-              this.discoveredModelName(id, this.editor.modelSpec(id))
-              if (this.editor.modelList.includes(id)) { Text(t('已添加')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')) }
-            }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 16 })
-            .onClick(() => { if (!this.editor.modelList.includes(id)) { this.toggleFound(id, !this.selectedModels.includes(id)); } })
-          }
-        }, (id: string) => id)
-      }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+        Row() {
+          Text(this.modelQuery.trim() ? t('匹配 {0} 个模型', [this.matches().length]) : t('发现 {0} 个模型', [this.foundModels.length]))
+            .fontSize(13).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary')).layoutWeight(1)
+          Button(this.allMatchingModelsSelected(this.matchingUnaddedModels()) ? t('取消全选') : t('全选'))
+            .fontFamily(this.appearance.fontFamily).id('select-all-discovered-models').attributeModifier(Btn.text)
+            .height(44).padding({ left: 8, right: 4 }).enabled(this.matchingUnaddedModels().length > 0)
+            .onClick(() => this.toggleAllMatchingModels())
+        }.width('100%').padding({ left: 4 }).margin({ top: 6 })
+        if (this.matches().length === 0) { Text(t('没有匹配的模型')).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary')).padding(16) }
+        List() {
+          ListItemGroup() {
+            ForEach(this.matches(), (id: string) => {
+              ListItem() {
+                DiscoveredModelRow({ modelId: id, spec: this.editor.modelSpec(id), added: this.editor.modelList.includes(id),
+                  selected: this.selectedModels.includes(id), onToggle: () => this.toggleFound(id, !this.selectedModels.includes(id)) })
+              }
+            }, (id: string) => id)
+          }.backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).clip(true)
+            .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 16, endMargin: 16 })
+        }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+      }.layoutWeight(1).width('100%').padding({ left: Space.page, right: Space.page })
       BottomBar() {
         Column({ space: 8 }) {
           if (this.modelError) { Banner({ text: this.modelError }) }
-          Button(t('添加所选模型（{0}）', [this.selectedModels.length])).fontFamily(this.appearance.fontFamily).id('add-discovered-models')
+          Button(this.selectedModels.length ? t('添加 {0} 个模型', [this.selectedModels.length]) : t('添加所选模型'))
+            .fontFamily(this.appearance.fontFamily).id('add-discovered-models')
             .attributeModifier(Btn.primary).width('100%').enabled(this.selectedModels.length > 0)
             .onClick(() => {
               try { this.editor.addModels(this.selectedModels.join('\n')); this.onSaved(); }
