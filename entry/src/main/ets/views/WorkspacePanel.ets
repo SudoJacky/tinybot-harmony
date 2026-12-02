@@ -219,7 +219,7 @@ export struct WorkspacePanel {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.busy = true; this.error = '';
     try {
-      const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 5, fileSuffixFilters: [t("资料|.txt,.md,.csv,.tsv,.json,.log,.pdf,.docx,.xlsx,.pptx")] });
+      const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 5 });
       if (!uris.length) { return; }
       let count = 0;
       for (const uri of uris) {
