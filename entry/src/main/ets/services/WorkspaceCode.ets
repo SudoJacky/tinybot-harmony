@@ -38,7 +38,10 @@ const GUIDE = 'Use await workspace.read(path) for private-workspace bytes or awa
   'shape (shape: rect,roundRect,ellipse,triangle,diamond,hexagon,chevron,rightArrow,star5,line). Text and shapes accept fill,stroke,strokeWidth in points. ' +
   'type:"chart" adds an editable chart with an embedded workbook. Use chart:"bar"|"line"|"doughnut", categories:["Q1","Q2"], series:[{name:"Revenue",values:[12,18]}], optional title, legend and colors. Doughnut uses one nonnegative series. ' +
   'Colors accept six-digit hex or the theme keys background,text,muted,accent,accent2; use none for transparent fill or stroke. ' +
-  'To revise a PPT annotation, inspect its slide with office.inspectPptx(bytes,slide), then use office.editPptx(bytes,[{slide,element:elementId,changes:{x,y,fill}}]). ' +
+  'To revise a PPT annotation, read its recorded file version and inspect its slide with office.inspectPptx(bytes,slide). ' +
+  'Use office.editPptx(bytes,[{slide,objectId,changes:{x,y,fill}}]) when objectId is present, or element:elementId for older annotations. ' +
+  'Set a slide background with {slide,background:"#EAF0FC"}, {slide,background:{type:"gradient",start:"#EAF0FC",end:"#8CABDA",angle:45}}, ' +
+  '{slide,background:{type:"image",data:imageBytes}} or {slide,background:null} to restore the inherited background. ' +
   'For slide insertion requests in file_annotations, read the reviewed version with await workspace.read(path, version). On a stale version ask for the target again. ' +
   'Apply one batch to those original bytes. Every slide number refers to the original slide order. ' +
   'Use {slide,insertSlide:{elements:[...]}} to add a page AFTER that original page, or {slide,insert:[...]} to add editable elements to it. ' +

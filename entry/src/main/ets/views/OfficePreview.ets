@@ -1,14 +1,20 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Motion } from '../common/Theme';
+import { ColorPalette } from '../common/ColorPalette';
+import { Btn, Font, Motion, Radius, Space, Styles } from '../common/Theme';
 import { webview } from '@kit.ArkWeb';
+import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
-import { FileAnnotation, fileAnnotationLabel, FileAnnotationTarget, SlideBounds, SlideInsert } from '../model/FileAnnotation';
+import { FileAnnotation, FileAnnotationInput, fileAnnotationLabel, FileAnnotationTarget, SlideBounds, SlideInsert } from '../model/FileAnnotation';
+import { Cancellation } from '../services/Cancellation';
+import { PresentationImage } from '../services/PresentationImage';
 import { Banner } from '../common/Widgets';
 
 const HOST = 'resource://rawfile/office/preview.html';
 const CHUNK_SIZE = 192 * 1024;
+const SLIDE_TRANSPORT_CHUNK = 96 * 1024;
+export const MAX_PRESENTATION_BYTES = 20 * 1024 * 1024;
 
 export interface OfficePreviewSource {
   path: string;
@@ -18,9 +24,25 @@ export interface OfficePreviewSource {
   version: string;
 }
 
-interface OfficePreviewEvent {
+export interface OfficeSlideAssetRequest {
+  kind?: string;
+  path?: string;
+  prompt?: string;
+  aspect?: number;
+}
+
+export interface OfficeFileVersion {
+  path: string;
+  version: string;
+}
+
+interface OfficePreviewEvent extends OfficeSlideAssetRequest {
   type: string;
   message?: string;
+  dirty?: boolean;
+  length?: number;
+  label?: string;
+  value?: string;
 }
 
 interface OfficePreviewAnnotation {
@@ -34,6 +56,7 @@ interface OfficeAnnotationMark {
   location: string;
   comment: string;
   slide?: number;
+  slideId?: string;
   bounds?: SlideBounds;
   insert?: SlideInsert;
 }
@@ -79,6 +102,39 @@ interface OfficePreviewLabels {
   asset: string;
   kinds: SlideInsertLabels;
   prompts: SlideInsertTypes;
+  editor: Record<string, string>;
+}
+
+function editorLabels(): Record<string, string> {
+  return {
+    'format': t('格式与样式'), 'formatSelection': t('设置所选元素格式'), 'comments': t('批注列表'),
+    'expandPanel': t('展开编辑面板'), 'collapsePanel': t('缩小编辑面板'), 'save': t('保存'), 'saveCopy': t('保存可编辑副本'),
+    'undo': t('撤销'), 'redo': t('重做'), 'move': t('移动'), 'shape': t('形状'), 'position': t('位置和尺寸'),
+    'x': t('横向位置（英寸）'), 'y': t('纵向位置（英寸）'), 'w': t('宽度（英寸）'), 'h': t('高度（英寸）'),
+    'angle': t('角度'), 'fill': t('填充'), 'noFill': t('无填充'), 'opacity': t('不透明度（%）'), 'border': t('描边'),
+    'width': t('宽度'), 'height': t('高度'), 'corners': t('圆角'), 'shadow': t('阴影'), 'color': t('颜色'), 'font': t('字体'),
+    'fontSize': t('字号'), 'bold': t('加粗'), 'italic': t('斜体'), 'align': t('对齐'), 'left': t('左'),
+    'right': t('右'), 'top': t('上'), 'bottom': t('下'), 'center': t('居中'), 'middle': t('垂直居中'),
+    'alignToSlide': t('对齐到幻灯片'), 'mixed': t('多个值'),
+    'background': t('幻灯片背景'), 'solid': t('纯色'), 'gradient': t('渐变'), 'startColor': t('起始色'),
+    'endColor': t('结束色'), 'resetBackground': t('恢复主题背景'), 'layers': t('图层'), 'chooseImage': t('选图'),
+    'workspaceImage': t('工作区图片'), 'generate': t('生成背景图片'), 'imagePrompt': t('描述要生成的背景'),
+    'generating': t('正在生成背景图片…'), 'loadingImage': t('正在读取图片…'), 'applyImage': t('应用到第 {0} 页', ['{0}']),
+    'cover': t('填满'), 'contain': t('适应'), 'stretch': t('恢复裁切'), 'crop': t('裁切（%）'), 'restoreRatio': t('恢复图片比例'),
+    'apply': t('应用'), 'applyText': t('应用文字'), 'applyTextFirst': t('请先应用已修改的文字。'),
+    'underline': t('下划线'), 'link': t('链接'), 'linkAddress': t('链接地址'), 'applyLink': t('应用链接'),
+    'moreFormat': t('更多格式设置'), 'editText': t('编辑文字'), 'textStyle': t('文字样式'), 'strike': t('删除线'),
+    'textColor': t('文字颜色'), 'fillColor': t('填充颜色'), 'borderColor': t('边框颜色'), 'borderStyle': t('边框线型'),
+    'noBorder': t('移除边框'), 'dash': t('虚线'), 'dot': t('点线'), 'justify': t('两端对齐'), 'verticalAlign': t('垂直对齐'),
+    'invalidLink': t('请输入有效的网址或邮件链接。'), 'textLimit': t('单个文本框最多可输入 5000 个字符。'),
+    'textEditFailed': t('无法应用文字修改。'),
+    'addComment': t('添加元素批注'), 'addPageComment': t('添加整页批注'), 'areaComment': t('框选批注'),
+    'noComments': t('没有批注'),
+    'missingPage': t('幻灯片已删除'), 'missingElement': t('元素已删除'), 'queueComment': t('选中'),
+    'resolve': t('标记已解决'), 'reopen': t('重新打开'), 'edit': t('编辑'), 'delete': t('删除'), 'queued': t('已加入消息草稿'),
+    'commentLimit': t('一份演示稿最多保存 500 条批注。'), 'fileLimit': t('文件超出读取上限。'),
+    'saving': t('正在保存…'), 'saved': t('已保存')
+  };
 }
 
 @Component
@@ -89,13 +145,26 @@ export struct OfficePreview {
   @Prop @Watch('updateMarks') annotations: FileAnnotation[] = [];
   @Prop @Watch('updateAssets') imagePaths: string[] = [];
   onAnnotation: (target: FileAnnotationTarget, comment: string) => Promise<void> = async () => {};
+  onSlideSave?: (bytes: Uint8Array) => Promise<OfficeFileVersion> = undefined;
+  onSlideDirty: (dirty: boolean) => void = () => {};
+  onSlideAsset?: (request: OfficeSlideAssetRequest, cancellation: Cancellation) => Promise<PresentationImage | undefined> = undefined;
+  onSlideComments?: (items: FileAnnotationInput[]) => Promise<void> = undefined;
+  slideCopy: boolean = false;
   onReview?: (result: string, error?: Error) => void = undefined;
   @State private error: string = '';
   @State private ready: boolean = false;
+  @State private showSlideColor: boolean = false;
+  @State private slideColor: string = '#000000';
+  @State private slideColorLabel: string = '';
+  @State private previewWidth: number = 0;
+  private pendingColor: boolean = false;
+  private colorResult: string = '';
   private controller: webview.WebviewController = new webview.WebviewController();
   private mounted: boolean = false;
   private loading: boolean = false;
   private timer: number = -1;
+  private assetRequest?: Cancellation;
+  private savedSlides?: OfficeFileVersion;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -105,6 +174,7 @@ export struct OfficePreview {
   aboutToDisappear(): void {
     this.mounted = false;
     clearTimeout(this.timer);
+    this.assetRequest?.cancel();
   }
 
   private fail(event: string, error: Error): void {
@@ -139,18 +209,19 @@ export struct OfficePreview {
           shape: t('要标出或连接哪些内容？'), table: t('想比较哪些内容？数据来自哪里？') },
         kinds: { slide: t('新页'), text: t('文字'), image: t('图片'), chart: t('图表'), shape: t('形状'), table: t('表格'),
           bar: t('柱状图'), line: t('线条'), lineChart: t('折线图'), doughnut: t('环形图'),
-          rect: t('矩形'), ellipse: t('椭圆'), rightArrow: t('右箭头') } };
-      await this.controller.runJavaScript('window.renderOffice(' + JSON.stringify(this.source.format) + ',' + JSON.stringify(labels) + ')');
+          rect: t('矩形'), ellipse: t('椭圆'), rightArrow: t('右箭头') }, editor: editorLabels() };
+      await this.controller.runJavaScript('window.renderOffice(' + JSON.stringify(this.source.format) + ',' + JSON.stringify(labels) + ',' + this.slideCopy + ')');
     } catch (error) { this.fail('load_failed', error as Error); }
   }
 
   private async updateMarks(): Promise<void> {
     if (!this.mounted || !this.ready) { return; }
+    const source = this.savedSlides ?? this.source;
     const marks: OfficeAnnotationMark[] = [];
     this.annotations.forEach((item, index) => {
-      if (item.path === this.source.path && item.version === this.source.version) {
+      if (item.path === source.path && item.version === source.version) {
         marks.push({ number: index + 1, label: fileAnnotationLabel(item), location: item.location, comment: item.comment,
-          slide: item.slide, bounds: item.bounds, insert: item.insert });
+          slide: item.slide, slideId: item.slideId, bounds: item.bounds, insert: item.insert });
       }
     });
     try { await this.controller.runJavaScript('window.updateOfficeAnnotations(' + JSON.stringify(marks) + ')'); }
@@ -171,6 +242,121 @@ export struct OfficePreview {
     } catch (error) { this.fail('update_theme_failed', error as Error); }
   }
 
+  private async viewString(script: string): Promise<string> {
+    const result = await this.controller.runJavaScriptExt(script);
+    if (result.getType() !== webview.JsMessageType.STRING) { throw new Error(t('无法渲染 Office 文件。')); }
+    return JSON.parse(result.getString()) as string;
+  }
+
+  private slideFailure(event: string, error: Error): string {
+    Diagnostics.log('warn', 'office_preview', event, { format: this.source.format }, error);
+    return error.message;
+  }
+
+  private async saveSlides(length: number): Promise<void> {
+    let message = '';
+    try {
+      if (!this.onSlideSave || !Number.isSafeInteger(length) || length < 22 || length > MAX_PRESENTATION_BYTES) {
+        throw new Error(t('当前无法保存演示稿。'));
+      }
+      const bytes = new Uint8Array(length);
+      const base64 = new util.Base64Helper();
+      for (let offset = 0; offset < length; offset += SLIDE_TRANSPORT_CHUNK) {
+        if (!this.mounted) { return; }
+        const chunk = base64.decodeSync(await this.viewString('window.getOfficeSlideSaveChunk(' + offset + ')'));
+        if (chunk.length !== Math.min(length - offset, SLIDE_TRANSPORT_CHUNK)) { throw new Error(t('当前无法保存演示稿。')); }
+        bytes.set(chunk, offset);
+      }
+      if (!this.mounted) { return; }
+      this.savedSlides = await this.onSlideSave(bytes);
+      this.onSlideDirty(false);
+      await this.updateMarks();
+    } catch (error) { message = this.slideFailure('slide_save_failed', error as Error); }
+    if (this.mounted) { await this.controller.runJavaScript('window.ackOfficeSlideSave(' + JSON.stringify(message) + ')'); }
+  }
+
+  private async loadSlideAsset(event: OfficeSlideAssetRequest): Promise<void> {
+    if (!this.onSlideAsset || this.assetRequest) { return; }
+    const cancellation = new Cancellation();
+    this.assetRequest = cancellation;
+    let mime = '';
+    let message = '';
+    try {
+      const result = await this.onSlideAsset(event, cancellation);
+      if (result) {
+        mime = result.mime;
+        const base64 = new util.Base64Helper();
+        for (let offset = 0; offset < result.bytes.length; offset += SLIDE_TRANSPORT_CHUNK) {
+          if (!this.mounted) { return; }
+          const chunk = base64.encodeToStringSync(result.bytes.subarray(offset, offset + SLIDE_TRANSPORT_CHUNK));
+          await this.controller.runJavaScript('window.appendOfficeSlideAsset(' + JSON.stringify(chunk) + ')');
+        }
+      }
+    } catch (error) { message = this.slideFailure('slide_asset_failed', error as Error); }
+    finally { this.assetRequest = undefined; }
+    if (this.mounted) {
+      await this.controller.runJavaScript('window.finishOfficeSlideAsset(' + JSON.stringify(mime) + ',' + JSON.stringify(message) + ')');
+    }
+  }
+
+  private async queueSlideComments(): Promise<void> {
+    let message = '';
+    try {
+      if (!this.onSlideComments) { throw new Error(t('当前无法保存批注。')); }
+      const contents = await this.viewString('window.getOfficeSlideCommentBatch()');
+      if (!this.mounted) { return; }
+      await this.onSlideComments(JSON.parse(contents) as FileAnnotationInput[]);
+    } catch (error) { message = this.slideFailure('slide_comment_batch_failed', error as Error); }
+    if (this.mounted) { await this.controller.runJavaScript('window.ackOfficeSlideCommentBatch(' + JSON.stringify(message) + ')'); }
+  }
+
+  private openSlideColor(label: string, value: string): void {
+    if (this.pendingColor) { return; }
+    this.pendingColor = true;
+    this.colorResult = '';
+    this.slideColor = /^#[\da-f]{6}$/i.test(value) ? value.toUpperCase() : '#000000';
+    this.slideColorLabel = label || t('颜色');
+    this.showSlideColor = true;
+  }
+
+  private validSlideColor(): boolean { return /^#[\da-f]{6}$/i.test(this.slideColor); }
+
+  private async colorPickerClosed(): Promise<void> {
+    if (!this.pendingColor) { return; }
+    const color = this.colorResult;
+    this.pendingColor = false;
+    this.colorResult = '';
+    if (!this.mounted) { return; }
+    try {
+      await this.controller.runJavaScript('window.finishOfficeSlideColor(' + JSON.stringify(color) + ')');
+    } catch (error) {
+      this.getUIContext().getPromptAction().showToast({ message: this.slideFailure('slide_color_failed', error as Error) });
+    }
+  }
+
+  @Builder
+  private slideColorPicker() {
+    Column({ space: Space.sm }) {
+      ColorPalette({ color: this.slideColor, paletteHeight: 144, onColor: (color: string) => { this.slideColor = color; } })
+      Row({ space: Space.sm }) {
+        Circle().width(30).height(30).fill(this.validSlideColor() ? this.slideColor : Color.Transparent)
+          .stroke($r('app.color.divider')).strokeWidth(0.5).accessibilityLevel('no')
+        TextInput({ text: this.slideColor, placeholder: '#216451' }).fontFamily(this.appearance.fontFamily)
+          .fontSize(Font.small).attributeModifier(Styles.input).maxLength(7).layoutWeight(1)
+          .accessibilityText(t('颜色代码')).onChange((value: string) => { this.slideColor = value.toUpperCase(); })
+      }.width('100%')
+      if (!this.validSlideColor()) { Banner({ text: t('请输入 #RRGGBB 格式的颜色代码。') }) }
+      Row({ space: Space.sm }) {
+        Blank()
+        Button(t('取消')).attributeModifier(Btn.textSmall).onClick(() => { this.showSlideColor = false; })
+        Button(t('应用颜色')).attributeModifier(Btn.primarySmall).enabled(this.validSlideColor()).onClick(() => {
+          this.colorResult = this.slideColor;
+          this.showSlideColor = false;
+        })
+      }.width('100%')
+    }.padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.page }).width('100%')
+  }
+
   private async receive(title: string): Promise<void> {
     if (!this.mounted || !title.startsWith('office:')) { return; }
     try {
@@ -189,6 +375,16 @@ export struct OfficePreview {
         await this.updateAssets();
       } else if (event.type === 'error') {
         this.fail('render_failed', new Error(event.message || t('无法渲染 Office 文件。')));
+      } else if (this.source.format === 'pptx' && this.ready && event.type === 'slideDirty') {
+        this.onSlideDirty(event.dirty === true);
+      } else if (this.source.format === 'pptx' && this.ready && event.type === 'slideSave') {
+        await this.saveSlides(event.length ?? 0);
+      } else if (this.source.format === 'pptx' && this.ready && event.type === 'slideAsset') {
+        await this.loadSlideAsset(event);
+      } else if (this.source.format === 'pptx' && this.ready && event.type === 'slideColor') {
+        this.openSlideColor(event.label ?? '', event.value ?? '');
+      } else if (this.source.format === 'pptx' && this.ready && event.type === 'slideCommentBatch') {
+        await this.queueSlideComments();
       } else if (event.type === 'annotation' && this.ready) {
         let saved = false;
         try {
@@ -234,6 +430,12 @@ export struct OfficePreview {
               .hitTestBehavior(HitTestMode.Block).transition(Motion.loadingExit)
           }
         }.width('100%').layoutWeight(1)
+          .onAreaChange((_old: Area, area: Area) => { this.previewWidth = Number(area.width); })
+          .bindSheet($$this.showSlideColor, this.slideColorPicker(), { radius: Radius.sheet, height: SheetSize.FIT_CONTENT,
+            title: { title: this.slideColorLabel }, dragBar: false, showClose: false,
+            preferType: this.previewWidth >= 600 ? SheetType.CENTER : SheetType.BOTTOM,
+            width: this.previewWidth >= 600 ? 360 : undefined, systemMaterial: this.appearance.surface,
+            keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE, onDisappear: () => { this.colorPickerClosed(); } })
       }
     }.width('100%').height('100%')
   }

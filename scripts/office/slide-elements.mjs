@@ -1,4 +1,4 @@
-import { children, elements, escapeXml, OFFICE_REL, PACKAGE_REL, part, relPath, saveXml, xml } from './package.mjs';
+import { children, elements, escapeXml, OFFICE_REL, PACKAGE_REL, part, relPath, saveXml, xml, xmlText } from './package.mjs';
 import { addSlideChart, CHART, slideChart, updateSlideChart } from './slide-charts.mjs';
 import { readSlideTable, TABLE_URI, tableXml } from './slide-tables.mjs';
 
@@ -10,7 +10,8 @@ const EMU = 914400;
 const THEME_SLOTS = { background: 'lt1', text: 'dk1', muted: 'dk2', accent: 'accent1', accent2: 'accent2' };
 const THEME_COLORS = { background: 'FFFFFF', text: '173752', muted: '526579', accent: '207F78', accent2: 'DD7950' };
 const SHAPES = new Set(['rect', 'roundRect', 'ellipse', 'triangle', 'diamond', 'hexagon', 'chevron', 'rightArrow', 'star5', 'line']);
-const ALIGN = { left: 'l', center: 'ctr', right: 'r' };
+const ALIGN = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
+const STROKE_DASH = { solid: 'solid', dash: 'dash', dot: 'dot' };
 const VERTICAL = { top: 't', middle: 'ctr', bottom: 'b' };
 
 export function child(node, ns, name) {
@@ -32,10 +33,13 @@ function choice(value, choices, name) {
   return choices[value];
 }
 
-function paint(value) {
+function paint(value, opacity = 100) {
   if (value === 'none') return '<a:noFill/>';
-  const shade = Object.hasOwn(THEME_SLOTS, value) ?
-    '<a:schemeClr val="' + THEME_SLOTS[value] + '"/>' : '<a:srgbClr val="' + color(value) + '"/>';
+  const theme = Object.hasOwn(THEME_SLOTS, value);
+  const tag = theme ? 'a:schemeClr' : 'a:srgbClr';
+  const alpha = Math.round(finite(opacity, 0, 100, 'opacity') * 1000);
+  const shade = '<' + tag + ' val="' + (theme ? THEME_SLOTS[value] : color(value)) + '">' +
+    (alpha === 100000 ? '' : '<a:alpha val="' + alpha + '"/>') + '</' + tag + '>';
   return '<a:solidFill>' + shade + '</a:solidFill>';
 }
 
@@ -127,6 +131,24 @@ function readBox(transform) {
     rotate: Number(transform.getAttribute('rot')) / 60000 } : {};
 }
 
+function updateBox(target, changes, graphic) {
+  const offset = child(target, DRAWING, 'off');
+  const extent = child(target, DRAWING, 'ext');
+  if (!offset || !extent) throw new Error('Slide element has no editable position.');
+  for (const [key, node, attr, min] of [['x', offset, 'x', -56], ['y', offset, 'y', -56],
+    ['w', extent, 'cx', 0.001], ['h', extent, 'cy', 0.001]]) {
+    if (Object.hasOwn(changes, key)) node.setAttribute(attr, String(Math.round(finite(changes[key], min, 112, key) * EMU)));
+  }
+  if (Object.hasOwn(changes, 'rotate')) {
+    if (graphic) {
+      if (changes.rotate === 0) return;
+      throw new Error('Rotation is unsupported for this slide element.');
+    }
+    const angle = (finite(changes.rotate, -360, 360, 'rotate') + 360) % 360;
+    target.setAttribute('rot', String(Math.round(angle * 60000)));
+  }
+}
+
 function line(stroke, width) {
   return '<a:ln w="' + Math.round(finite(width ?? 1, 0, 30, 'strokeWidth') * 12700) + '">' + paint(stroke) + '</a:ln>';
 }
@@ -137,7 +159,7 @@ function geometry(shape) {
 }
 
 function textBody(item) {
-  if (typeof item.text !== 'string' || !item.text.trim() || item.text.length > 5000) throw new Error('Expected slide text (1–5000 characters).');
+  if (typeof item.text !== 'string' || item.text.length > 5000) throw new Error('Expected slide text up to 5000 characters.');
   const align = choice(item.align ?? 'left', ALIGN, 'alignment');
   const vertical = choice(item.verticalAlign ?? 'top', VERTICAL, 'vertical alignment');
   const size = Math.round(finite(item.fontSize ?? 24, 4, 300, 'fontSize') * 100);
@@ -189,8 +211,41 @@ export function renderSlideElements(document, slide, entries, path, links) {
   const contents = elements(document, PRESENTATION, 'cSld')[0];
   const tree = child(contents, PRESENTATION, 'spTree');
   for (const item of children(tree, PRESENTATION, 'sp')) tree.removeChild(item);
-  setChild(contents, PRESENTATION, 'bg', '<p:bg><p:bgPr>' + paint(slide.background ?? 'background') + '<a:effectLst/></p:bgPr></p:bg>', tree);
+  updateSlideBackground(document, entries, path, links, slide.background ?? 'background');
   appendSlideElements(document, slide.elements, entries, path, links);
+}
+
+export function updateSlideBackground(document, entries, path, links, background) {
+  const contents = elements(document, PRESENTATION, 'cSld')[0];
+  if (background === null) {
+    const current = child(contents, PRESENTATION, 'bg');
+    if (current) contents.removeChild(current);
+    return;
+  }
+  let fill;
+  if (typeof background === 'string') fill = paint(background);
+  else if (background?.type === 'gradient') {
+    const { start, end, angle } = background;
+    const direction = Math.round((finite(angle, -360, 360, 'gradient angle') + 360) % 360 * 60000);
+    fill = '<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="' + color(start) + '"/></a:gs>' +
+      '<a:gs pos="100000"><a:srgbClr val="' + color(end) + '"/></a:gs></a:gsLst>' +
+      '<a:lin ang="' + direction + '" scaled="0"/></a:gradFill>';
+  } else if (background?.type === 'image') {
+    const relation = addImage(entries, path, links, background.data, 0);
+    fill = '<a:blipFill><a:blip r:embed="' + relation + '"/>' + cropXml(background.crop) +
+      '<a:stretch><a:fillRect/></a:stretch></a:blipFill>';
+  } else throw new Error('Invalid slide background.');
+  setChild(contents, PRESENTATION, 'bg', '<p:bg><p:bgPr>' + fill + '<a:effectLst/></p:bgPr></p:bg>', child(contents, PRESENTATION, 'spTree'));
+}
+
+function rectangleAttributes(rectangle) {
+  return ['l', 't', 'r', 'b'].map((key) => ' ' + key + '="' + Math.round(finite(rectangle[key] ?? 0, 0, 99, 'image inset') * 1000) + '"').join('');
+}
+
+function cropXml(crop) {
+  if (crop === undefined) return '';
+  if ((crop.l ?? 0) + (crop.r ?? 0) >= 100 || (crop.t ?? 0) + (crop.b ?? 0) >= 100) throw new Error('Image crop hides the entire picture.');
+  return '<a:srcRect' + rectangleAttributes(crop) + '/>';
 }
 
 export function appendSlideElements(document, items, entries, path, links) {
@@ -256,13 +311,15 @@ function readPaint(parent) {
 export function inspectSlideElements(document, entries, path) {
   return slideElements(document).flatMap((element) => {
     const descriptor = identity(element);
+    const id = descriptor?.getAttribute('name');
+    const objectId = descriptor?.getAttribute('id');
     if (element.localName === 'graphicFrame') {
       const rows = readSlideTable(element);
-      if (rows) return [{ id: descriptor?.getAttribute('name'), type: 'table', ...readBox(child(element, PRESENTATION, 'xfrm')), rows }];
+      if (rows) return [{ id, objectId, type: 'table', ...readBox(child(element, PRESENTATION, 'xfrm')), rows }];
       const chart = slideChart(entries, path, element);
       if (!chart) return [];
       const { chartPath: _path, ...data } = chart;
-      return [{ id: descriptor?.getAttribute('name'), type: 'chart', ...readBox(child(element, PRESENTATION, 'xfrm')), ...data }];
+      return [{ id, objectId, type: 'chart', ...readBox(child(element, PRESENTATION, 'xfrm')), ...data }];
     }
     const properties = child(element, PRESENTATION, 'spPr');
     const shape = child(properties, DRAWING, 'prstGeom')?.getAttribute('prst');
@@ -270,28 +327,30 @@ export function inspectSlideElements(document, entries, path) {
     const text = child(element, PRESENTATION, 'txBody');
     const run = text && elements(text, DRAWING, 'rPr')[0];
     const stroke = child(properties, DRAWING, 'ln');
-    return [{ id: descriptor?.getAttribute('name'), alt: descriptor?.getAttribute('descr') || undefined,
+    return [{ id, objectId, alt: descriptor?.getAttribute('descr') || undefined,
       type: element.localName === 'pic' ? 'image' : text ? 'text' : 'shape', ...readBox(transform), shape,
       fill: readPaint(properties), stroke: readPaint(stroke),
       strokeWidth: stroke?.hasAttribute('w') ? Number(stroke.getAttribute('w')) / 12700 : undefined,
+      strokeDash: child(stroke, DRAWING, 'prstDash')?.getAttribute('val'),
       fontSize: run?.hasAttribute('sz') ? Number(run.getAttribute('sz')) / 100 : undefined, color: readPaint(run),
       text: text ? children(text, DRAWING, 'p').map((p) => elements(p, DRAWING, 't').map((node) => node.textContent).join('')).join('\n') : undefined }];
   });
 }
 
-function replacePaint(parent, value) {
+function replacePaint(parent, value, opacity) {
   const previous = children(parent, DRAWING).find((node) => ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'].includes(node.localName));
-  const node = fragment(parent.ownerDocument, paint(value));
+  const node = fragment(parent.ownerDocument, paint(value, opacity));
   if (previous) parent.replaceChild(node, previous);
   else {
     const afterFill = parent.localName === 'rPr' ? children(parent, DRAWING).find((item) => item.localName !== 'ln') :
-      children(parent, DRAWING).find((item) => ['ln', 'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'].includes(item.localName));
+      parent.localName === 'ln' ? children(parent, DRAWING)[0] :
+        children(parent, DRAWING).find((item) => ['ln', 'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'].includes(item.localName));
     parent.insertBefore(node, afterFill || null);
   }
 }
 
-export function updateSlideElement(document, entries, path, links, name, changes) {
-  const matches = slideElements(document).filter((element) => identity(element)?.getAttribute('name') === name);
+export function updateSlideElement(document, entries, path, links, name, changes, useObjectId = false) {
+  const matches = slideElements(document).filter((element) => identity(element)?.getAttribute(useObjectId ? 'id' : 'name') === name);
   if (matches.length !== 1) throw new Error('Expected one slide element with ID: ' + name);
   const item = matches[0];
   const properties = child(item, PRESENTATION, 'spPr');
@@ -305,8 +364,7 @@ export function updateSlideElement(document, entries, path, links, name, changes
     if (Object.keys(changes).some((key) => !geometryKeys.includes(key) && !fields.includes(key))) throw new Error('Invalid graphic change for ' + name);
     if (!table && !slideChart(entries, path, item)) throw new Error('Unsupported chart element: ' + name);
     if (geometryKeys.some((key) => Object.hasOwn(changes, key))) {
-      const previous = readBox(child(item, PRESENTATION, 'xfrm'));
-      setChild(item, PRESENTATION, 'xfrm', transform({ ...previous, ...changes }, 'p'), child(item, DRAWING, 'graphic'));
+      updateBox(child(item, PRESENTATION, 'xfrm'), changes, true);
     }
     if (table && Object.hasOwn(changes, 'rows')) {
       const box = readBox(child(item, PRESENTATION, 'xfrm'));
@@ -314,69 +372,278 @@ export function updateSlideElement(document, entries, path, links, name, changes
     } else if (!table && fields.some((key) => Object.hasOwn(changes, key))) updateSlideChart(entries, path, item, changes);
     return;
   }
-  const textKeys = ['text', 'fontSize', 'fontFace', 'color', 'bold', 'italic', 'align', 'verticalAlign'];
-  const appearance = image ? ['data'] : text ? ['fill', 'stroke', 'strokeWidth', ...textKeys] : ['fill', 'stroke', 'strokeWidth', 'shape'];
+  const runKeys = ['fontSize', 'fontFace', 'color', 'bold', 'italic', 'underline', 'strike', 'link'];
+  const textKeys = ['text', 'textPatches', 'textRange', 'align', 'verticalAlign', ...runKeys];
+  const shapeKeys = ['fill', 'fillOpacity', 'stroke', 'strokeWidth', 'strokeDash', 'shape', 'shadow'];
+  const appearance = image ? ['data', 'crop', 'inset'] : text ? [...shapeKeys, ...textKeys] : shapeKeys;
   if (Object.keys(changes).some((key) => !geometryKeys.includes(key) && !appearance.includes(key))) throw new Error('Invalid change for ' + name);
   if (geometryKeys.some((key) => Object.hasOwn(changes, key))) {
-    const previous = readBox(child(properties, DRAWING, 'xfrm'));
-    setChild(properties, DRAWING, 'xfrm', transform({ ...previous, ...changes }), properties.firstChild);
+    updateBox(child(properties, DRAWING, 'xfrm'), changes, false);
   }
-  if (Object.hasOwn(changes, 'shape')) setChild(properties, DRAWING, 'prstGeom', geometry(changes.shape), child(properties, DRAWING, 'ln'));
-  if (Object.hasOwn(changes, 'fill')) replacePaint(properties, changes.fill);
-  if (Object.hasOwn(changes, 'stroke') || Object.hasOwn(changes, 'strokeWidth')) {
-    const stroke = child(properties, DRAWING, 'ln') || setChild(properties, DRAWING, 'ln', line('none'));
+  if (Object.hasOwn(changes, 'shape')) {
+    const custom = child(properties, DRAWING, 'custGeom');
+    const before = children(properties, DRAWING).find((node) => node.localName !== 'xfrm');
+    setChild(properties, DRAWING, 'prstGeom', geometry(changes.shape), before);
+    if (custom) properties.removeChild(custom);
+  }
+  if (Object.hasOwn(changes, 'fill')) replacePaint(properties, changes.fill, changes.fillOpacity);
+  else if (Object.hasOwn(changes, 'fillOpacity')) {
+    const solid = child(properties, DRAWING, 'solidFill');
+    const shade = solid && children(solid, DRAWING)[0];
+    if (!shade) throw new Error('Opacity requires a solid shape fill.');
+    const alpha = Math.round(finite(changes.fillOpacity, 0, 100, 'opacity') * 1000);
+    setChild(shade, DRAWING, 'alpha', '<a:alpha val="' + alpha + '"/>');
+  }
+  if (Object.hasOwn(changes, 'shadow')) {
+    if (typeof changes.shadow !== 'boolean') throw new Error('Expected a slide shadow toggle.');
+    let effects = child(properties, DRAWING, 'effectLst');
+    if (!effects && changes.shadow) {
+      if (child(properties, DRAWING, 'effectDag')) throw new Error('This shape uses a custom effect stack.');
+      effects = setChild(properties, DRAWING, 'effectLst', '<a:effectLst/>',
+        children(properties, DRAWING).find((node) => ['scene3d', 'sp3d', 'extLst'].includes(node.localName)));
+    }
+    if (changes.shadow) setChild(effects, DRAWING, 'outerShdw', '<a:outerShdw blurRad="50800" dist="38100" dir="5400000" algn="ctr" rotWithShape="0"><a:srgbClr val="000000"><a:alpha val="28000"/></a:srgbClr></a:outerShdw>',
+      children(effects, DRAWING).find((node) => ['prstShdw', 'reflection', 'softEdge'].includes(node.localName)));
+    else {
+      const shadow = child(effects, DRAWING, 'outerShdw');
+      if (shadow) effects.removeChild(shadow);
+    }
+  }
+  if (['stroke', 'strokeWidth', 'strokeDash'].some((key) => Object.hasOwn(changes, key))) {
+    const stroke = child(properties, DRAWING, 'ln') || setChild(properties, DRAWING, 'ln', line('none'),
+      children(properties, DRAWING).find((node) => ['effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'].includes(node.localName)));
     if (Object.hasOwn(changes, 'stroke')) replacePaint(stroke, changes.stroke);
     if (Object.hasOwn(changes, 'strokeWidth')) stroke.setAttribute('w', String(Math.round(finite(changes.strokeWidth, 0, 30, 'strokeWidth') * 12700)));
+    if (Object.hasOwn(changes, 'strokeDash')) {
+      const custom = child(stroke, DRAWING, 'custDash');
+      setChild(stroke, DRAWING, 'prstDash', '<a:prstDash val="' + choice(changes.strokeDash, STROKE_DASH, 'border style') + '"/>',
+        children(stroke, DRAWING).find((node) => ['custDash', 'round', 'bevel', 'miter', 'headEnd', 'tailEnd', 'extLst'].includes(node.localName)));
+      if (custom) stroke.removeChild(custom);
+    }
   }
   if (Object.hasOwn(changes, 'data')) {
     const relation = addImage(entries, path, links, changes.data, identity(item).getAttribute('id'));
     const blip = child(child(item, PRESENTATION, 'blipFill'), DRAWING, 'blip');
     blip.setAttributeNS(OFFICE_REL, 'r:embed', relation);
   }
+  if (Object.hasOwn(changes, 'crop') || Object.hasOwn(changes, 'inset')) {
+    const fill = child(item, PRESENTATION, 'blipFill');
+    const source = child(fill, DRAWING, 'srcRect');
+    const tile = child(fill, DRAWING, 'tile');
+    if (tile) fill.removeChild(tile);
+    if (source) fill.removeChild(source);
+    const stretch = setChild(fill, DRAWING, 'stretch', '<a:stretch><a:fillRect' + rectangleAttributes(changes.inset || {}) + '/></a:stretch>');
+    const cropped = cropXml(changes.crop);
+    if (cropped) setChild(fill, DRAWING, 'srcRect', cropped, stretch);
+  }
   if (!text || !textKeys.some((key) => Object.hasOwn(changes, key))) return;
-  const paragraphs = children(text, DRAWING, 'p');
   if (Object.hasOwn(changes, 'text')) {
-    if (typeof changes.text !== 'string' || !changes.text.trim() || changes.text.length > 5000) throw new Error('Expected slide text (1–5000 characters).');
-    const base = paragraphs[0];
-    const template = child(base, DRAWING, 'r');
-    if (!template) throw new Error('Text element has no editable run.');
-    for (const previous of paragraphs) text.removeChild(previous);
-    for (const lineText of changes.text.split(/\r\n|[\r\n]/)) {
-      const paragraph = base.cloneNode(false);
-      const properties = child(base, DRAWING, 'pPr');
-      if (properties) paragraph.appendChild(properties.cloneNode(true));
-      const run = template.cloneNode(true);
-      child(run, DRAWING, 't').textContent = escapeFreeText(lineText);
-      paragraph.appendChild(run);
-      text.appendChild(paragraph);
-    }
+    if (typeof changes.text !== 'string') throw new Error('Expected slide text.');
+    const before = children(text, DRAWING, 'p').map(paragraphText).join('\n');
+    const patch = slideTextPatch(before, changes.text.replace(/\r\n?/g, '\n'));
+    if (patch) replaceSlideText(text, patch);
+  }
+  if (Object.hasOwn(changes, 'textPatches')) {
+    if (!Array.isArray(changes.textPatches)) throw new Error('Expected slide text replacements.');
+    for (const patch of changes.textPatches) replaceSlideText(text, patch);
   }
   if (Object.hasOwn(changes, 'verticalAlign')) child(text, DRAWING, 'bodyPr').setAttribute('anchor', choice(changes.verticalAlign, VERTICAL, 'vertical alignment'));
-  for (const paragraph of children(text, DRAWING, 'p')) {
-    if (Object.hasOwn(changes, 'align')) {
-      const format = child(paragraph, DRAWING, 'pPr') || setChild(paragraph, DRAWING, 'pPr', '<a:pPr/>', paragraph.firstChild);
-      format.setAttribute('algn', choice(changes.align, ALIGN, 'alignment'));
-    }
+  const allParagraphs = children(text, DRAWING, 'p');
+  const range = changes.textRange;
+  const formatRuns = runKeys.some((key) => Object.hasOwn(changes, key));
+  const selectedRuns = range !== undefined && formatRuns ? splitTextRange(allParagraphs, range) : undefined;
+  const aligned = Object.hasOwn(changes, 'align') ? paragraphsInRange(allParagraphs, range) : [];
+  const linkId = Object.hasOwn(changes, 'link') && changes.link !== null ? addTextLink(links, changes.link) : undefined;
+  for (const paragraph of aligned) {
+    const format = child(paragraph, DRAWING, 'pPr') || setChild(paragraph, DRAWING, 'pPr', '<a:pPr/>', paragraph.firstChild);
+    format.setAttribute('algn', choice(changes.align, ALIGN, 'alignment'));
+  }
+  if (!formatRuns) return;
+  for (const paragraph of allParagraphs) {
     for (const run of children(paragraph, DRAWING, 'r')) {
+      if (selectedRuns && !selectedRuns.has(run)) continue;
       const format = child(run, DRAWING, 'rPr') || setChild(run, DRAWING, 'rPr', '<a:rPr/>', run.firstChild);
       if (Object.hasOwn(changes, 'fontSize')) format.setAttribute('sz', String(Math.round(finite(changes.fontSize, 4, 300, 'fontSize') * 100)));
       if (Object.hasOwn(changes, 'color')) replacePaint(format, changes.color);
       if (Object.hasOwn(changes, 'fontFace')) {
         const face = font(changes.fontFace);
-        for (const slot of ['latin', 'ea', 'cs']) setChild(format, DRAWING, slot, '<a:' + slot + ' typeface="' + face + '"/>');
+        const order = ['latin', 'ea', 'cs', 'sym', 'hlinkClick', 'hlinkMouseOver', 'rtl', 'extLst'];
+        for (const [index, slot] of order.slice(0, 3).entries()) setChild(format, DRAWING, slot, '<a:' + slot + ' typeface="' + face + '"/>',
+          children(format, DRAWING).find((node) => order.indexOf(node.localName) > index));
       }
       for (const [key, attr] of [['bold', 'b'], ['italic', 'i']]) {
         if (!Object.hasOwn(changes, key)) continue;
         if (typeof changes[key] !== 'boolean') throw new Error('Slide text ' + key + ' must be boolean.');
         format.setAttribute(attr, String(Number(changes[key])));
       }
+      for (const [key, attr, enabled, disabled] of [['underline', 'u', 'sng', 'none'], ['strike', 'strike', 'sngStrike', 'noStrike']]) {
+        if (!Object.hasOwn(changes, key)) continue;
+        if (typeof changes[key] !== 'boolean') throw new Error('Slide text ' + key + ' must be boolean.');
+        format.setAttribute(attr, changes[key] ? enabled : disabled);
+      }
+      if (Object.hasOwn(changes, 'link')) {
+        if (linkId) setChild(format, DRAWING, 'hlinkClick', '<a:hlinkClick r:id="' + escapeXml(linkId) + '"/>',
+          children(format, DRAWING).find((node) => ['hlinkMouseOver', 'rtl', 'extLst'].includes(node.localName)));
+        else {
+          const link = child(format, DRAWING, 'hlinkClick');
+          if (link) format.removeChild(link);
+        }
+      }
     }
   }
 }
 
-function escapeFreeText(text) {
-  escapeXml(text);
-  return text;
+function paragraphsInRange(paragraphs, range) {
+  if (range === undefined) return paragraphs;
+  const length = paragraphs.map(paragraphText).join('\n').length;
+  if (!range || !Number.isInteger(range.start) || !Number.isInteger(range.end) || range.start < 0 || range.end < range.start || range.end > length) {
+    throw new Error('Invalid slide paragraph selection.');
+  }
+  let offset = 0;
+  return paragraphs.filter((paragraph) => {
+    const start = offset;
+    const end = start + paragraphText(paragraph).length;
+    offset = end + 1;
+    return range.start === range.end ? start <= range.start && range.start <= end : start < range.end && range.start <= end;
+  });
+}
+
+function addTextLink(links, target) {
+  if (typeof target !== 'string' || target.length > 2048 || /[\s\\<>"\u0000-\u001f\u007f]/u.test(target) ||
+      !/^(?:https?:\/\/[^/?#]+|mailto:[^?]+@[^?]+)/i.test(target)) throw new Error('Enter a valid HTTP, HTTPS, or email link.');
+  const type = OFFICE_REL + '/hyperlink';
+  const root = links.documentElement;
+  const relations = children(root, PACKAGE_REL, 'Relationship');
+  const existing = relations.find((link) => link.getAttribute('Type') === type &&
+    link.getAttribute('TargetMode') === 'External' && link.getAttribute('Target') === target);
+  if (existing) return existing.getAttribute('Id');
+  const used = new Set(relations.map((link) => link.getAttribute('Id')));
+  let suffix = 1;
+  while (used.has('rIdTinybotLink' + suffix)) suffix++;
+  const id = 'rIdTinybotLink' + suffix;
+  const link = links.createElementNS(PACKAGE_REL, 'Relationship');
+  link.setAttribute('Id', id);
+  link.setAttribute('Type', type);
+  link.setAttribute('Target', target);
+  link.setAttribute('TargetMode', 'External');
+  root.appendChild(link);
+  return id;
+}
+
+function splitTextRange(paragraphs, range) {
+  if (!range || !Number.isInteger(range.start) || !Number.isInteger(range.end) || range.start < 0 || range.end <= range.start) {
+    throw new Error('Invalid slide text selection.');
+  }
+  let offset = 0;
+  const selected = new Set();
+  for (const paragraph of paragraphs) {
+    for (const run of children(paragraph, DRAWING)) {
+      if (run.localName === 'br') { offset++; continue; }
+      const text = child(run, DRAWING, 't');
+      if (!text) continue;
+      const original = text.textContent;
+      const start = Math.max(0, range.start - offset), end = Math.min(original.length, range.end - offset);
+      offset += original.length;
+      if (run.localName !== 'r' || end <= start) continue;
+      if (start === 0 && end === original.length) { selected.add(run); continue; }
+      for (const [piece, used] of [[original.slice(0, start), false], [original.slice(start, end), true], [original.slice(end), false]]) {
+        if (!piece) continue;
+        xmlText(piece);
+        const clone = run.cloneNode(true);
+        child(clone, DRAWING, 't').textContent = piece;
+        paragraph.insertBefore(clone, run);
+        if (used) selected.add(clone);
+      }
+      paragraph.removeChild(run);
+    }
+    offset++;
+  }
+  if (!selected.size || range.end >= offset) throw new Error('Text selection no longer matches the slide.');
+  return selected;
+}
+
+export function slideTextPatch(before, after) {
+  if (before === after) return undefined;
+  const oldChars = Array.from(before), chars = Array.from(after);
+  let start = 0, tail = 0;
+  while (start < oldChars.length && start < chars.length && oldChars[start] === chars[start]) start++;
+  while (tail < oldChars.length - start && tail < chars.length - start && oldChars.at(-tail - 1) === chars.at(-tail - 1)) tail++;
+  return { start: oldChars.slice(0, start).join('').length, end: oldChars.slice(0, oldChars.length - tail).join('').length,
+    text: chars.slice(start, chars.length - tail).join('') };
+}
+
+const paragraphRuns = (paragraph) => children(paragraph, DRAWING).filter((node) => ['r', 'br', 'fld'].includes(node.localName));
+const runText = (run) => run.localName === 'br' ? '\n' : child(run, DRAWING, 't')?.textContent || '';
+const paragraphText = (paragraph) => paragraphRuns(paragraph).map(runText).join('');
+
+function sliceRuns(paragraph, start, end) {
+  let offset = 0;
+  return paragraphRuns(paragraph).flatMap((run) => {
+    const value = runText(run);
+    const from = Math.max(0, start - offset), to = Math.min(value.length, end - offset);
+    offset += value.length;
+    if (from >= to) return [];
+    const copy = run.cloneNode(true);
+    if (from > 0 || to < value.length) {
+      if (run.localName !== 'r') throw new Error('Cannot replace part of a slide field.');
+      setRunText(copy, value.slice(from, to));
+    }
+    return [copy];
+  });
+}
+
+function setRunText(run, value) {
+  const content = child(run, DRAWING, 't');
+  content.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+  content.textContent = xmlText(value);
+}
+
+function replaceSlideText(body, { start, end, text }) {
+  const paragraphs = children(body, DRAWING, 'p');
+  const lines = paragraphs.map(paragraphText);
+  const length = lines.join('\n').length;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > length ||
+      /\r/.test(xmlText(text)) || length - (end - start) + text.length > Math.max(5000, length)) {
+    throw new Error('Invalid slide text replacement (up to 5000 characters).');
+  }
+  function position(index) {
+    for (let row = 0; row < lines.length; row++) {
+      if (index <= lines[row].length) return { row, offset: index };
+      index -= lines[row].length + 1;
+    }
+    throw new Error('Slide text has no paragraph at this position.');
+  }
+  const from = position(start), to = position(end);
+  const first = paragraphs[from.row], last = paragraphs[to.row];
+  const prefix = sliceRuns(first, 0, from.offset);
+  const suffix = sliceRuns(last, to.offset, lines[to.row].length);
+  const regular = (run) => run.localName === 'r';
+  const replaced = end > start ? sliceRuns(first, from.offset, from.row === to.row ? to.offset : lines[from.row].length) : [];
+  const reference = replaced.find(regular) || prefix.findLast(regular) || suffix.find(regular) || paragraphRuns(first).find(regular);
+  const replacement = text.split('\n');
+  replacement.forEach((value, index) => {
+    const initial = index === 0, final = index === replacement.length - 1;
+    const original = !initial && final ? last : first;
+    const paragraph = original.cloneNode(false);
+    const properties = child(original, DRAWING, 'pPr');
+    if (properties) paragraph.appendChild(properties.cloneNode(true));
+    const before = initial ? prefix : [];
+    const after = final ? suffix : [];
+    if (value || (!before.length && !after.length)) {
+      const run = reference?.cloneNode(true) || fragment(body.ownerDocument, '<a:r><a:t xml:space="preserve"/></a:r>');
+      const format = child(run, DRAWING, 'rPr')?.toString();
+      const sameStyle = (node) => node?.localName === 'r' && child(node, DRAWING, 'rPr')?.toString() === format;
+      const lead = sameStyle(before.at(-1)) ? runText(before.pop()) : '';
+      const tail = sameStyle(after[0]) ? runText(after.shift()) : '';
+      setRunText(run, lead + value + tail);
+      before.push(run);
+    }
+    for (const run of [...before, ...after]) paragraph.appendChild(run);
+    const ending = child(original, DRAWING, 'endParaRPr');
+    if (ending) paragraph.appendChild(ending.cloneNode(true));
+    body.insertBefore(paragraph, first);
+  });
+  for (const paragraph of paragraphs.slice(from.row, to.row + 1)) body.removeChild(paragraph);
 }
 
 export function slideRelationships(entries, path) {

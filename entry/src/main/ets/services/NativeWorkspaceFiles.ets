@@ -161,6 +161,10 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
     return withFileMutation(await this.fileKey(path), async () => this.fileDigest(await this.checkedPath(path)));
   }
 
+  canReplacePresentation(path: string): boolean {
+    return /\.pptx$/i.test(path) && !this.isShared(path) && !/^(attachments|mini-apps|life-panels|life-boards)(\/|$)/.test(path);
+  }
+
   async createJobOutput(path: string, bytes: Uint8Array, cancellation: Cancellation, expectedVersion?: string): Promise<void> {
     workspaceRelativePath(path, false);
     if (this.isShared(path) || /^(attachments|mini-apps|life-panels|life-boards)(\/|$)/.test(path)) {

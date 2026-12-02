@@ -15,7 +15,9 @@ export interface FileAnnotationTarget {
   location: string;
   excerpt?: string;
   slide?: number;
+  slideId?: string;
   elementId?: string;
+  objectId?: string;
   insert?: SlideInsert;
   bounds?: SlideBounds;
 }
@@ -24,6 +26,11 @@ export interface FileAnnotation extends FileAnnotationTarget {
   id: string;
   path: string;
   version: string;
+  comment: string;
+}
+
+export interface FileAnnotationInput {
+  target: FileAnnotationTarget;
   comment: string;
 }
 
@@ -48,14 +55,16 @@ export function validateFileAnnotations(items: FileAnnotation[]): void {
       typeof item.location !== 'string' || !item.location || item.location.length > 1000 ||
       (item.excerpt !== undefined && (typeof item.excerpt !== 'string' || item.excerpt.length > 1000)) ||
       (item.slide !== undefined && (item.kind !== 'slide' || !Number.isSafeInteger(item.slide) || item.slide < 1)) ||
+      (item.slideId !== undefined && (item.slide === undefined || typeof item.slideId !== 'string' || !/^\d{1,10}$/.test(item.slideId))) ||
       (item.elementId !== undefined && (item.slide === undefined || typeof item.elementId !== 'string' || !item.elementId || item.elementId.length > 256)) ||
+      (item.objectId !== undefined && (item.slide === undefined || typeof item.objectId !== 'string' || !/^\d{1,10}$/.test(item.objectId))) ||
       typeof item.comment !== 'string' || !item.comment.trim() || item.comment.length > MAX_ANNOTATION_COMMENT) {
       throw new Error('Invalid file annotation');
     }
     ids.add(item.id);
     if (item.insert !== undefined) {
       const insert = item.insert;
-      if (!insert || item.kind !== 'slide' || !item.slide || item.elementId !== undefined ||
+      if (!insert || item.kind !== 'slide' || !item.slide || item.elementId !== undefined || item.objectId !== undefined ||
         !['slide', 'text', 'image', 'chart', 'shape', 'table'].includes(insert.type) ||
         (insert.asset !== undefined && (insert.type !== 'image' || typeof insert.asset !== 'string' ||
           !insert.asset.trim() || insert.asset.length > 1024)) ||
@@ -76,7 +85,8 @@ export function fileAnnotationContext(items?: FileAnnotation[]): string {
   if (!items?.length) { return ''; }
   return JSON.stringify({ type: 'file_annotations', annotations: items.map((item): FileAnnotationContext => {
     return { path: item.path, version: item.version, kind: item.kind, location: item.location,
-      excerpt: item.excerpt, slide: item.slide, elementId: item.elementId, insert: item.insert, bounds: item.bounds, comment: item.comment };
+      excerpt: item.excerpt, slide: item.slide, slideId: item.slideId, elementId: item.elementId, objectId: item.objectId,
+      insert: item.insert, bounds: item.bounds, comment: item.comment };
   }) });
 }
 

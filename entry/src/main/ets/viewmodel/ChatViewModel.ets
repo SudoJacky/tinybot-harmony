@@ -11,7 +11,7 @@ import { UiValues } from '../model/InteractiveUi';
 import { RequestUsage } from '../model/Usage';
 import { ContextTokenItem, draftBreakdown } from '../model/ContextBreakdown';
 import { referenceContext } from '../model/ThreadReferences';
-import { FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
+import { FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
 import { TeamRun } from '../model/Team';
 import { Attachment, ProductivityData, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
@@ -296,6 +296,9 @@ export class ChatViewModel {
   }
   addFileAnnotation(threadId: string, path: string, version: string, target: FileAnnotationTarget, comment: string): Promise<void> {
     return this.requireSession().addFileAnnotation(threadId, path, version, target, comment);
+  }
+  addFileAnnotations(threadId: string, path: string, version: string, inputs: FileAnnotationInput[]): Promise<void> {
+    return this.requireSession().addFileAnnotations(threadId, path, version, inputs);
   }
   referenceThread(id: string): Promise<boolean> { return this.requireSession().referenceThread(id); }
   sideChats(): ThreadViewModel[] { return this.threads.filter((thread) => thread.sideChat && thread.parentThreadId === this.active.id); }
