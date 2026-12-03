@@ -13,6 +13,7 @@ import { cloudSharedFolder, SharedFolder } from '../model/SharedFolders';
 import { proposeSessionMemory, reviewSessionMemory, addMemoryDraft } from './SessionMemory';
 import { McpSettings, McpSettingsCommand, McpSettingsResult, McpSettingsHost } from './McpSettings';
 import { t } from '../model/I18n';
+import { InstantVoiceTarget } from './InstantVoiceSession';
 import { AgentMode, toolEnabled, ToolSelection, validateAgentMode, validateToolSelection, normalizeDisabledTools } from '../model/AgentMode';
 import { RuleTools } from './RuleTools';
 import { SelectedTools } from './SelectedTools';
@@ -44,7 +45,7 @@ import { Cancellation } from './Cancellation';
 import { ToolSet } from './ToolSet';
 import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData } from '../model/Conversation';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
-import { contextSettings } from '../model/ContextSettings';
+import { contextInputBudget, contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelReference, ProviderProfile, migrateProfiles, modelConfig, prepareImageGeneration } from '../model/ProviderProfiles';
 import { defaultSearchConfig, isSupportedSearchProvider } from '../model/WebSearch';
 import { InputMode, MAX_INPUT_TEXT, PendingInput, nextPendingInput, validatePendingInputs } from '../model/PendingInput';
@@ -225,6 +226,19 @@ export class SessionService {
   get currentConfig(): ModelConfig {
     return this.threadConfig(this.active);
   }
+  instantVoiceTarget(): InstantVoiceTarget {
+    const config = this.currentConfig;
+    if (!config.configured) { throw new Error(t('当前对话没有可用模型，请选择模型，或添加、启用模型服务。')); }
+    const profile = this.providerProfiles.find((item) => item.id === config.providerId);
+    const protocol = profile?.protocol || config.providerId;
+    const levels = reasoningEfforts(protocol, config.model);
+    if (!levels.includes('low') && levels.length > 1) {
+      throw new Error(t('请选择支持低推理的模型来使用即时语音。'));
+    }
+    config.reasoning = levels.includes('low') ? 'low' : 'default';
+    return { model: this.runtime.bindModel(config), inputBudget: Math.min(6000, contextInputBudget(contextSettings(config).window)) };
+  }
+
   private threadConfig(thread: ThreadData): ModelConfig {
     const reference = thread.modelRef;
     if (!reference) { return copyModelConfig(this.data.config, false); }

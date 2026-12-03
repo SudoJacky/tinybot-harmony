@@ -106,6 +106,11 @@ export class AgentRuntime {
 
   fork(): AgentRuntime { return new AgentRuntime(this.providers, this.credentials, this.usage, this.validateAnswer, this.orchestrator, this.gate); }
 
+  bindModel(config: ModelConfig, origin?: UsageOrigin): ModelSession {
+    const model = this.providers.bind(config, this.credentials, origin);
+    return this.gate ? new ControlledModel(model, this.gate) : model;
+  }
+
   private contextTools(tools: AgentTools, selection: ToolSelection = {}): AgentTools {
     validateToolSelection(selection, true);
     const contextTools = new SelectedTools(tools, selection);
@@ -171,8 +176,7 @@ export class AgentRuntime {
         const selection = JSON.parse(JSON.stringify(request.toolSelection || {})) as ToolSelection;
         validateToolSelection(selection, true);
         try {
-          model = this.providers.bind(config, this.credentials, request.usageOrigin);
-          if (this.gate) { model = new ControlledModel(model, this.gate); }
+          model = this.bindModel(config, request.usageOrigin);
         } catch (error) {
           bindingError = error as Error;
         }

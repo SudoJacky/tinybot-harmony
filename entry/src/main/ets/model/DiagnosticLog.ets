@@ -68,7 +68,12 @@ EVENTS.widget = ['missing_form_id', 'invalid_action', 'invalid_route', 'action_f
 EVENTS.background = ['acquired', 'released', 'cancelled', 'suspended', 'release_failed', 'stop_failed', 'transition_failed', 'window_expired'];
 EVENTS.notification = ['authorization_checked', 'authorization_denied', 'authorization_failed', 'disabled', 'published', 'publish_failed'];
 EVENTS.speech = ['preparing', 'listening', 'vad', 'complete', 'finishing', 'recognition_failed', 'cancel_failed', 'playback_requested', 'playback_failed', 'cleanup_failed', 'late_cleanup_failed'];
-EVENTS.voice = ['focus_requested', 'released', 'draft_failed'];
+EVENTS.voice = ['focus_requested', 'released', 'draft_failed', 'instant_start_failed', 'instant_audio_failed',
+  'instant_model_failed', 'instant_recognition_failed', 'instant_synthesis_failed', 'instant_playback_failed',
+  'instant_discard_failed', 'instant_pause_failed', 'instant_cleanup_failed', 'instant_input_limit', 'instant_transcript_timeout',
+  'instant_preflight_failed', 'instant_preflight_adopted', 'instant_first_text', 'instant_first_audio', 'instant_summary_failed',
+  'instant_interruption_resumed', 'instant_manual_interrupt', 'instant_barge_in', 'instant_transcript_changed',
+  'instant_renderer_paused'];
 EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_action_cancelled'];
 EVENTS.focus = ['search_requested', 'provider_requested', 'onboarding_requested', 'settings_search_focus_failed'];
 EVENTS.onboarding = ['haptic_failed'];

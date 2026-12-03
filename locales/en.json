@@ -3254,5 +3254,22 @@
   "请在聊天输入框中单独发送此命令。": "Send this command separately in the chat composer.",
   "上一个版本": "Previous version",
   "下一个版本": "Next version",
-  "重新发送": "Resend"
+  "重新发送": "Resend",
+  "即时语音": "Instant Voice",
+  "结束即时语音": "End Instant Voice",
+  "正在聆听": "Listening",
+  "正在回答": "Speaking",
+  "已暂停播报": "Playback paused",
+  "正在准备即时语音…": "Starting Instant Voice…",
+  "打断回答": "Interrupt response",
+  "即时语音设备出现错误，请重新打开。": "Instant Voice encountered an audio error. Reopen it to try again.",
+  "无法启动即时语音。": "Couldn't start Instant Voice.",
+  "语音识别未完成，请重新打开后再试。": "Speech recognition didn't finish. Reopen Instant Voice to try again.",
+  "这段语音太长，请缩短后重试。": "That was too long. Try a shorter voice request.",
+  "模型暂时无法完成语音回答，请重新打开后再试。": "The model couldn't finish the voice reply. Reopen Instant Voice to try again.",
+  "系统朗读失败，请重新打开后再试。": "Speech playback failed. Reopen Instant Voice to try again.",
+  "无法停止语音播放。": "Couldn't stop voice playback.",
+  "无法控制语音播放。": "Couldn't control voice playback.",
+  "此设备不支持即时语音。": "This device doesn't support Instant Voice.",
+  "请选择支持低推理的模型来使用即时语音。": "Choose a model that supports low reasoning effort for Instant Voice."
 }

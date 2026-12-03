@@ -61,6 +61,7 @@ import { materialMenuContent, materialMenuHeader } from '../common/MaterialMenu'
 import { ShareInbox } from '../services/NativeActions';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { ChatPanel } from '../views/ChatPanel';
+import { InstantVoicePanel } from '../views/InstantVoicePanel';
 import { SETTINGS_CATEGORIES, SettingsCategory, SettingsCategoryBar, SettingsNavigation, settingsCategoryIndex } from '../views/SettingsNavigation';
 import { SettingsPanel, UserDocumentPanel } from '../views/SettingsPanel';
 import { SettingsSearchPanel } from '../views/SettingsSearchPanel';
@@ -189,6 +190,7 @@ struct Index {
   @State private browser: BrowserSession = new BrowserSession();
   @State @Watch('offerAnnouncement') private browserExpanded: boolean = false;
   @State @Watch('offerAnnouncement') private showToolScope: boolean = false;
+  @State private showInstantVoice: boolean = false;
   @State private keyboardShortcutsOpen: boolean = false;
   private keyboardShortcutsDialog?: CustomDialogController;
   @State private desktopCommandsOpen: boolean = false;
@@ -452,6 +454,7 @@ struct Index {
   private foregroundChanged(): void {
     this.updateLifePanelActivity();
     if (!this.foreground) {
+      this.showInstantVoice = false;
       this.chosenDesktopCommand = undefined;
       this.desktopCommandsDialog?.close();
       this.closeReviewInvitation(); this.startupBackupDialog?.close();
@@ -462,6 +465,7 @@ struct Index {
 
   private pcWindowVisibilityChanged(): void {
     if (this.pcWindowVisible) { return; }
+    this.showInstantVoice = false;
     this.app.flushDraft().catch((error: Error) => Diagnostics.log('error', 'app', 'pc_draft_flush_failed', undefined, error));
   }
 
@@ -487,6 +491,7 @@ struct Index {
       this.desktopCommandsDialog?.close();
       this.closeReviewInvitation(); this.startupBackupDialog?.close();
       this.app.stop(); this.browser.close(); this.browserExpanded = false; this.showToolScope = false;
+      this.showInstantVoice = false;
       this.voiceRequest = ''; this.paths.clear(); this.rootSection = ''; this.setDrawer(false);
       this.workspaceOpen = false; this.previewVisible = false; this.previewId = '';
       this.detailAnim++; this.detailPaneOpen = false; this.detailReveal = 0; this.detailClosing = false;
@@ -1244,6 +1249,7 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.showInstantVoice) { this.showInstantVoice = false; return true; }
     const active = this.currentDetailTab();
     if (this.detailPaneOpen && active === 'browser') {
       if (this.browser.editingAddress) { this.getUIContext().getFocusController().clearFocus(); return true; }
@@ -1982,6 +1988,7 @@ struct Index {
           tint: this.workbench().expanded || this.drawerOpen ? this.appearance.accent : $r('app.color.text_primary'),
           fill: $r('app.color.surface_variant'), disabled: !this.app.ready, onTap: () => this.toggleHistory() })
         Blank().layoutWeight(1)
+        this.instantVoiceButton(false)
         if (this.app.active.messages.length > 0) {
           Button({ type: ButtonType.Circle, stateEffect: true }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_secondary')])
@@ -1999,6 +2006,28 @@ struct Index {
       }.width('100%').height(CHAT_HEADER_HEIGHT).padding({ left: 12, right: 12 })
         .hitTestBehavior(HitTestMode.Transparent)
     } else { this.phoneHeader() }
+  }
+
+  private openInstantVoice(): void {
+    if (!this.app.ready || this.app.busy || !this.session) { return; }
+    if (!this.account.signedIn) { this.paths.pushPath({ name: 'account' }); return; }
+    this.getUIContext().getFocusController().clearFocus();
+    this.showInstantVoice = true;
+  }
+
+  @Builder
+  instantVoiceCover() {
+    if (this.session) {
+      InstantVoicePanel({ createTarget: () => this.session!.instantVoiceTarget(), onClose: () => { this.showInstantVoice = false; } })
+    }
+  }
+
+  @Builder
+  instantVoiceButton(phone: boolean) {
+    IconButton({ icon: $r('sys.symbol.mic'), label: t('即时语音'), compId: 'open-instant-voice',
+      diameter: !phone && this.desktop ? 36 : 44, iconSize: 19,
+      material: phone ? this.appearance.control : undefined, fill: $r('app.color.surface'),
+      disabled: !this.app.ready || this.app.busy, onTap: () => this.openInstantVoice() })
   }
 
   @Builder
@@ -2041,6 +2070,7 @@ struct Index {
           diameter: this.desktop ? 36 : 44, iconSize: 17, fill: $r('app.color.surface'), disabled: !this.desktopCommandsAvailable(),
           onTap: () => this.showDesktopCommands() })
       }
+      this.instantVoiceButton(false)
       Button({ type: ButtonType.Normal }) {
         SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(18).fontColor([$r('app.color.text_secondary')])
       }.id('pc-chat-more').width(this.desktop ? 36 : 44).height(this.desktop ? 36 : 44).padding(0).borderRadius(Radius.sm)
@@ -2066,6 +2096,7 @@ struct Index {
         animatedIcon: 'history', material: this.appearance.control, tint: $r('sys.color.font_primary'),
         disabled: !this.app.ready, onTap: () => this.setDrawer(true) })
       Blank().layoutWeight(1)
+      this.instantVoiceButton(true)
       if (this.app.active.messages.length > 0) {
         Button({ type: ButtonType.Circle, stateEffect: true }) {
           SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(20).fontColor([$r('sys.color.font_primary')])
@@ -2198,7 +2229,7 @@ struct Index {
           if (this.app.ready) {
             ChatPanel({ onGuideLink: (id: string) => this.openGuideLink(id), app: this.app, thread: this.app.active, workbench: this.desktop || this.windowWidth >= 840,
                 desktop: this.desktop, commandSearch: this.largeScreen, focusDraftRequest: this.focusDraftRequest,
-                shortcutsEnabled: this.chatVisible && !this.rootSection && !this.onboardingActive && !this.showToolScope &&
+                shortcutsEnabled: this.chatVisible && !this.rootSection && !this.onboardingActive && !this.showToolScope && !this.showInstantVoice &&
                   !this.keyboardShortcutsOpen && !this.desktopCommandsOpen && !this.historyProjectSheetOpen,
                 shortcutsCovered: this.detailCoversChat(),
                 messageSearchRequest: this.app.messageSearchRequest,
@@ -2209,7 +2240,8 @@ struct Index {
                 onSettings: () => this.openSettings(),
                 topInset: this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
                 voiceRequest: this.voiceRequest, onVoiceShortcutConsumed: () => { this.voiceRequest = ''; },
-                activeThreadId: this.app.active.id, speechEnabled: this.chatVisible && !this.drawerOpen && !this.drawerDragging && (!this.detailOpen() || this.workbench().docked),
+                activeThreadId: this.app.active.id, speechEnabled: this.chatVisible && !this.showInstantVoice && !this.drawerOpen && !this.drawerDragging &&
+                  (!this.detailOpen() || this.workbench().docked),
                 onHistoryDragStart: (event: GestureEvent) => this.startDrawerDrag(event, true),
                 onHistoryDragUpdate: (event: GestureEvent) => this.updateDrawerDrag(event),
                 onHistoryDragEnd: (event: GestureEvent) => this.endDrawerDrag(event),
@@ -2392,6 +2424,7 @@ struct Index {
     .onTouch((event: TouchEvent) => { if (event.type === TouchType.Down) { this.cancelReviewOffer(); } })
     .onKeyEvent((event: KeyEvent) => this.handleWorkbenchEscape(event))
     .onAreaChange((_old: Area, area: Area) => { this.windowHeight = Number(area.height); this.windowChanged(Number(area.width)); })
+    .bindContentCover($$this.showInstantVoice, this.instantVoiceCover())
     .bindSheet($$this.showToolScope, this.toolScopeSheet(), { radius: Radius.sheet, title: { title: t('工具范围') },
       height: this.app.active.agentMode === 'custom' ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
       detents: this.app.active.agentMode === 'custom' ? [SheetSize.LARGE] : undefined,
