@@ -441,6 +441,7 @@ function renderSlides() {
   });
   pages.append(slideIcon('pages'));
   const counter = element('span', undefined, pages);
+  counter.setAttribute('aria-live', 'polite');
   pages.className = 'page-switch';
   pages.setAttribute('aria-controls', rail.id);
   function setRail(open) {
@@ -459,21 +460,42 @@ function renderSlides() {
     }
   });
   const thumbnails = [];
+  function numberThumbnail(item, index) {
+    item.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
+    item.lastElementChild.textContent = index + 1;
+  }
   function buildThumbnails() {
     for (const item of thumbnails) slideResize.unobserve(item.firstElementChild);
     thumbnails.length = 0;
     strip.replaceChildren();
     data.slides.forEach((slide, index) => {
-      const item = button('', strip, () => show(index));
-      item.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
+      const item = button('', strip, () => show(thumbnails.indexOf(item)));
       const miniature = element('span', undefined, item, 'slide-frame thumbnail');
       miniature.setAttribute('aria-hidden', 'true');
       const preview = element('span', undefined, miniature, 'slide');
       drawSlide(preview, slide, index + 1, false);
-      element('span', String(index + 1), item, 'slide-number');
+      element('span', undefined, item, 'slide-number');
+      numberThumbnail(item, index);
       thumbnails.push(item);
       scaleSlide(miniature, preview);
     });
+  }
+
+  function updatePages(index, moved) {
+    if (!moved) {
+      buildThumbnails();
+      show(index);
+      return;
+    }
+    const focused = document.activeElement;
+    const { from, to } = moved;
+    const [item] = thumbnails.splice(from, 1);
+    thumbnails.splice(to, 0, item);
+    strip.insertBefore(item, thumbnails[to + 1] ?? null);
+    numberThumbnail(item, to);
+    numberThumbnail(thumbnails[from], from);
+    show(index, true);
+    if (focused === item) item.focus({ preventScroll: true });
   }
   const canvas = element('div', undefined, frame, 'slide');
   canvas.tabIndex = -1;
@@ -496,7 +518,20 @@ function renderSlides() {
   more.removeAttribute('title');
   more.dataset.tip = labels.insert;
   buildInsertPicker(more, labels, (type, preset) => insert(type, preset, more));
-  const appendPage = button('', rail, () => insert('slide', undefined, appendPage), labels.kinds.slide);
+  const railActions = element('div', undefined, rail, 'rail-actions');
+  const moveEarlier = moveControl(-1, labels.editor.moveSlideEarlier, 'moveEarlier');
+  const moveLater = moveControl(1, labels.editor.moveSlideLater, 'moveLater');
+  function moveControl(direction, label, icon) {
+    const control = button('', railActions, (event) => {
+      if (slideEditor.moveSlide(direction) && control.disabled && event.detail === 0) {
+        thumbnails[active].focus({ preventScroll: true });
+      }
+    }, label);
+    control.className = 'rail-move';
+    control.append(slideIcon(icon));
+    return control;
+  }
+  const appendPage = button('', railActions, () => insert('slide', undefined, appendPage), labels.kinds.slide);
   appendPage.className = 'rail-add';
   appendPage.append(slideIcon('plus'));
   modeButton.replaceChildren(slideIcon('annotate'));
@@ -559,7 +594,7 @@ function renderSlides() {
     }
   }
 
-  function show(index) {
+  function show(index, keepSelection = false) {
     const slide = data.slides[index];
     if (!slide || submitting || pending || (slideEditor && !slideEditor.finishText())) return;
     active = index;
@@ -576,14 +611,18 @@ function renderSlides() {
     canvas.replaceChildren();
     drawSlide(canvas, slide, index + 1, true);
     markers();
-    slideEditor?.changePage();
+    if (!keepSelection) slideEditor?.changePage();
     revealCurrent();
   }
 
   if (!data.slides.length) throw new Error('Presentation has no slides.');
   buildThumbnails();
   slideEditor = buildSlideEditor({ base: slideBase, data, labels, toolbar, workbench, canvas, repaint, report, copy: slideCopy,
-    updatePages: (index) => { buildThumbnails(); show(index); },
+    updatePages,
+    setMoveControls: (busy) => {
+      moveEarlier.disabled = busy || active === 0;
+      moveLater.disabled = busy || active === data.slides.length - 1;
+    },
     active: () => active, navigate: show, imagePaths: () => availableImages,
     areaMode: () => {
       setAnnotationMode(!mode);

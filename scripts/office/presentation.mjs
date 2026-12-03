@@ -8,6 +8,7 @@ import { writeSlideComments } from './slide-comments.mjs';
 
 const SLIDE_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
 const EXTENDED = 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties';
+const SECTION = 'http://schemas.microsoft.com/office/powerpoint/2010/main';
 
 function slideText(value, maximum) {
   if (!xmlText(value).trim() || value.length > maximum || /[\r\n\t]/.test(value)) {
@@ -149,20 +150,38 @@ export function editPptxEntries(entries, main, edits, options = {}) {
   const presentation = xml(entries, main);
   const list = children(root(presentation, NS, 'presentation'), NS, 'sldIdLst')[0];
   const ids = children(list, NS, 'sldId');
+  const sectionLists = elements(presentation, SECTION, 'sldIdLst');
+  const sectionIds = new Map(sectionLists.flatMap((section) =>
+    children(section, SECTION, 'sldId').map((node) => [node.getAttribute('id'), node])));
   const types = xml(entries, '[Content_Types].xml');
   const links = xml(entries, relPath(main));
   let added = 0;
+  let reordered = false;
   let nextSlideId = Math.max(255, ...ids.map((node) => Number(node.getAttribute('id')))) + 1;
   const slides = new Map();
   const insertedPaths = new Map();
-  for (const { slide, slideId, find, replace, element, objectId, changes, background, insert, insertSlide } of edits) {
+  for (const { slide, slideId, find, replace, element, objectId, changes, background, insert, insertSlide, moveSlide } of edits) {
     const anchor = slideId === undefined ? (Number.isInteger(slide) ? ids[slide - 1] : undefined) :
       children(list, NS, 'sldId').find((node) => node.getAttribute('id') === slideId);
     if (!anchor) throw new Error('Invalid PowerPoint slide: ' + (slideId ?? slide));
-    const path = insertedPaths.get(anchor) || related(entries, main, 'slide', anchor.getAttributeNS(OFFICE_REL, 'id'));
-    if ([find, element, objectId, background, insert, insertSlide].filter((value) => value !== undefined).length !== 1) {
+    if ([find, element, objectId, background, insert, insertSlide, moveSlide].filter((value) => value !== undefined).length !== 1) {
       throw new Error('Choose one PowerPoint edit per operation.');
     }
+    if (moveSlide !== undefined) {
+      if (moveSlide !== -1 && moveSlide !== 1) throw new Error('Slide movement must be -1 or 1.');
+      const order = children(list, NS, 'sldId');
+      const neighbor = order[order.indexOf(anchor) + moveSlide];
+      if (!neighbor) throw new Error('Slide movement is outside the presentation.');
+      if (sectionLists.length) {
+        const entry = sectionEntry(sectionIds, anchor);
+        const target = sectionEntry(sectionIds, neighbor);
+        target.parentNode.insertBefore(entry, moveSlide < 0 ? target : target.nextSibling);
+      }
+      list.insertBefore(anchor, moveSlide < 0 ? neighbor : neighbor.nextSibling);
+      reordered = true;
+      continue;
+    }
+    const path = insertedPaths.get(anchor) || related(entries, main, 'slide', anchor.getAttributeNS(OFFICE_REL, 'id'));
     if (insertSlide !== undefined) {
       const dir = path.slice(0, path.lastIndexOf('/') + 1);
       const id = nextSlideId++;
@@ -187,6 +206,15 @@ export function editPptxEntries(entries, main, edits, options = {}) {
       node.setAttribute('id', String(id));
       node.setAttributeNS(OFFICE_REL, 'r:id', relation);
       list.insertBefore(node, (slideId === undefined ? ids[slide] : anchor.nextSibling) || null);
+      if (sectionLists.length) {
+        const order = children(list, NS, 'sldId');
+        const index = order.indexOf(node);
+        const target = sectionEntry(sectionIds, order[index === 0 ? 1 : index - 1]);
+        const entry = presentation.createElementNS(SECTION, target.nodeName);
+        entry.setAttribute('id', String(id));
+        target.parentNode.insertBefore(entry, index === 0 ? target : target.nextSibling);
+        sectionIds.set(String(id), entry);
+      }
       insertedPaths.set(node, dest);
       appendXml(links, PACKAGE_REL, 'Relationship', { Id: relation, Type: OFFICE_REL + '/slide', Target: '/' + dest });
       appendXml(types, CONTENT_TYPES, 'Override', { PartName: '/' + dest, ContentType: SLIDE_MIME });
@@ -217,7 +245,7 @@ export function editPptxEntries(entries, main, edits, options = {}) {
     if (record.links) saveXml(entries, relPath(path), record.links);
   }
   if (options.comments !== undefined) writeSlideComments(presentation, options.comments);
-  if (added || options.comments !== undefined) saveXml(entries, main, presentation);
+  if (added || reordered || options.comments !== undefined) saveXml(entries, main, presentation);
   if (added) {
     saveXml(entries, relPath(main), links);
     if (Object.hasOwn(entries, 'docProps/app.xml')) {
@@ -228,6 +256,13 @@ export function editPptxEntries(entries, main, edits, options = {}) {
   }
   addAssetTypes(entries, types);
   saveXml(entries, '[Content_Types].xml', types);
+}
+
+function sectionEntry(sectionIds, slide) {
+  const id = slide.getAttribute('id');
+  const entry = sectionIds.get(id);
+  if (!entry) throw new Error('Missing PowerPoint section entry for slide ' + id + '.');
+  return entry;
 }
 
 function appendXml(document, ns, name, attributes) {

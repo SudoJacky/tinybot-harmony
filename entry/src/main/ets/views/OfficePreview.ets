@@ -110,6 +110,7 @@ function editorLabels(): Record<string, string> {
     'format': t('格式与样式'), 'formatSelection': t('设置所选元素格式'), 'comments': t('批注列表'),
     'expandPanel': t('展开编辑面板'), 'collapsePanel': t('缩小编辑面板'), 'save': t('保存'), 'saveCopy': t('保存可编辑副本'),
     'undo': t('撤销'), 'redo': t('重做'), 'move': t('移动'), 'shape': t('形状'), 'position': t('位置和尺寸'),
+    'moveSlideEarlier': t('将幻灯片向前移动'), 'moveSlideLater': t('将幻灯片向后移动'),
     'x': t('横向位置（英寸）'), 'y': t('纵向位置（英寸）'), 'w': t('宽度（英寸）'), 'h': t('高度（英寸）'),
     'angle': t('角度'), 'fill': t('填充'), 'noFill': t('无填充'), 'opacity': t('不透明度（%）'), 'border': t('描边'),
     'width': t('宽度'), 'height': t('高度'), 'corners': t('圆角'), 'shadow': t('阴影'), 'color': t('颜色'), 'font': t('字体'),

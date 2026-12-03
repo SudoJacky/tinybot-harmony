@@ -1,5 +1,5 @@
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
-  AlignVerticalJustifyStart, ArrowRight, ArrowUp, Bold, CaseSensitive, ChartColumn, ChartLine, ChartPie, Check,
+  AlignVerticalJustifyStart, ArrowDown, ArrowRight, ArrowUp, Bold, CaseSensitive, ChartColumn, ChartLine, ChartPie, Check,
   ChevronLeft, ChevronRight, Circle, Ellipsis, Image, Italic, Layers, LayoutGrid, Link2, Maximize2, MessageSquareText,
   Minimize2, Minus, Monitor, Move, PaintBucket, Paintbrush, PanelLeft, Paperclip, Pencil, Plus, Redo2, RotateCcw,
   Save, Scan, Shapes, Square, SquareDashed, SquarePlus, Strikethrough, Table2, Trash2, Type, Underline, Undo2, X,
@@ -7,7 +7,8 @@ import { AlignCenter, AlignJustify, AlignLeft, AlignRight, AlignVerticalJustifyC
 
 const icons = { slide: SquarePlus, text: Type, image: Image, chart: ChartColumn, shape: Shapes,
   table: Table2, annotate: MessageSquareText, pages: PanelLeft, previous: ChevronLeft, next: ChevronRight,
-  insert: LayoutGrid, plus: Plus, place: Scan, move: Move, asset: Paperclip, submit: ArrowUp, close: X,
+  insert: LayoutGrid, plus: Plus, place: Scan, move: Move, moveEarlier: ArrowUp, moveLater: ArrowDown,
+  asset: Paperclip, submit: ArrowUp, close: X,
   bar: ChartColumn, lineChart: ChartLine, doughnut: ChartPie, rect: Square, ellipse: Circle, rightArrow: ArrowRight, line: Minus,
   format: Paintbrush, save: Save, undo: Undo2, redo: Redo2, background: Monitor, layers: Layers,
   check: Check, edit: Pencil, delete: Trash2, reset: RotateCcw, expand: Maximize2, collapse: Minimize2,

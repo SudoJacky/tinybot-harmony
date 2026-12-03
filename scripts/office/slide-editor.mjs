@@ -232,6 +232,7 @@ export function buildSlideEditor(view) {
     quickSave.disabled = saveButton.disabled;
     undoButton.disabled = cursor === 0 || !!saving || locked;
     redoButton.disabled = cursor === history.length || !!saving || locked;
+    view.setMoveControls(locked || !!saving);
     annotateButton.hidden = section !== 'format' || !selected;
     annotateButton.disabled = locked || !!saving;
     panel.toggleAttribute('data-dirty', changed);
@@ -253,11 +254,20 @@ export function buildSlideEditor(view) {
     let replacedSlides = [];
     let page;
     let rebuilt = false;
+    let moved;
     if (edit) {
       const edits = compactEdits(sequence);
       nextEntries = { ...base.entries };
       if (edits.length) editPptxEntries(nextEntries, base.main, edits);
-      if (edit.insertSlide) {
+      if (edit.moveSlide !== undefined) {
+        const ids = readPptxSlideIds(nextEntries, base.main);
+        page = ids.indexOf(slide().id);
+        const from = data.slides.findIndex((item) => item.id === edit.slideId);
+        const to = ids.indexOf(edit.slideId);
+        const [item] = data.slides.splice(from, 1);
+        data.slides.splice(to, 0, item);
+        moved = { from, to };
+      } else if (edit.insertSlide) {
         const before = slide().id;
         const ids = readPptxSlideIds(nextEntries, base.main);
         const anchor = ids.indexOf(edit.slideId);
@@ -282,7 +292,7 @@ export function buildSlideEditor(view) {
     }
     history = next;
     cursor = count;
-    if (rebuilt) updatePages(page);
+    if (rebuilt || moved) updatePages(page, moved);
     else if (page !== undefined) repaint(page);
     for (const previous of replacedSlides) {
       if (previous.background.type === 'image') URL.revokeObjectURL(previous.background.source);
@@ -424,6 +434,13 @@ export function buildSlideEditor(view) {
     if (type === 'image') requestAsset('pick', {}, { slideId: slide().id, insert: true });
     else if (!(type === 'text' ? insertElement(type, { text: '', fontSize: 24 }) :
       commit({ edit: { slideId: slide().id, insertSlide: { blank: true } } }))) open('format');
+  }
+
+  function moveSlide(direction) {
+    if (locked || saving || !inline.finish()) return false;
+    if (commit({ edit: { slideId: slide().id, moveSlide: direction } })) return true;
+    if (!section) open('format');
+    return false;
   }
 
   function select(id, reveal = false) {
@@ -1326,7 +1343,7 @@ export function buildSlideEditor(view) {
     }
   };
   open(undefined);
-  return { select, insert, refresh, saveChunk, acknowledgeSave, receiveAsset, addComment, acknowledgeBatch,
+  return { select, insert, moveSlide, refresh, saveChunk, acknowledgeSave, receiveAsset, addComment, acknowledgeBatch,
     finishText: inline.finish,
     editText,
     getBatch: () => pendingBatch,

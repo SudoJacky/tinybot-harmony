@@ -191,6 +191,38 @@ async function main() {
   success(await write('data-edited.xlsx', 'office.editXlsx(await workspace.read(input.source),[{sheet:"数据",cell:"b2",value:19},{sheet:"数据",cell:"AA5",value:"完成"}])', { source: 'data.xlsx' }));
   success(await write('report-edited.docx', 'office.editDocx(await workspace.read(input.source),[{find:"收入 & 支出",replace:"净收入"}])', { source: 'report.docx' }));
   success(await write('deck-edited.pptx', 'office.editPptx(await workspace.read(input.source),[{slide:2,find:"报告 & 原始数据",replace:"修订版"}])', { source: 'deck.pptx' }));
+  const presentationPath = 'ppt/presentation.xml';
+  const sectionDeck = parts(files.get('deck.pptx'), true);
+  const presentation = sectionDeck.get(presentationPath).toString('utf8');
+  const [first, second] = [...presentation.matchAll(/<p:sldId id="(\d+)"/g)].map((match) => match[1]);
+  assert.ok(first && second);
+  const sectionList = '<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}">' +
+    '<p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">' +
+    `<p14:section name="First" id="{00000000-0000-4000-8000-000000000001}"><p14:sldIdLst><p14:sldId id="${first}"/></p14:sldIdLst></p14:section>` +
+    `<p14:section name="Second" id="{00000000-0000-4000-8000-000000000002}"><p14:sldIdLst><p14:sldId id="${second}"/></p14:sldIdLst></p14:section>` +
+    '</p14:sectionLst></p:ext></p:extLst>';
+  sectionDeck.set(presentationPath, Buffer.from(presentation.replace('</p:presentation>', sectionList + '</p:presentation>')));
+  files.set('sections.pptx', storedZip(sectionDeck));
+  success(await write('sections-reordered.pptx',
+    'office.editPptx(await workspace.read("sections.pptx"),[{slideId:input.id,moveSlide:1}])', { id: first }));
+  const reordered = parts(files.get('sections-reordered.pptx'));
+  const newOrder = reordered.get(presentationPath);
+  const slideIds = (content, prefix) => [...content.matchAll(new RegExp(`<${prefix}:sldId id="(\\d+)"`, 'g'))].map((match) => match[1]);
+  assert.deepEqual(slideIds(newOrder, 'p'), [second, first]);
+  assert.deepEqual(slideIds(newOrder, 'p14'), [second, first]);
+  assert.match(newOrder, /name="First"[^>]*><p14:sldIdLst\s*\/>/);
+  for (const name of ['ppt/_rels/presentation.xml.rels', 'ppt/slides/slide1.xml', 'ppt/slides/slide2.xml']) {
+    assert.equal(reordered.get(name), sectionDeck.get(name).toString('utf8'));
+  }
+  success(await write('sections-inserted.pptx',
+    'office.editPptx(await workspace.read("sections-reordered.pptx"),[{slideId:input.id,insertSlide:{blank:true}}])', { id: second }));
+  const inserted = parts(files.get('sections-inserted.pptx')).get(presentationPath);
+  const insertedIds = slideIds(inserted, 'p');
+  assert.equal(insertedIds.length, 3);
+  assert.deepEqual([insertedIds[0], insertedIds[2]], [second, first]);
+  assert.deepEqual(slideIds(inserted, 'p14'), insertedIds);
+  failure(await write('invalid-move.pptx', 'office.editPptx(await workspace.read("sections.pptx"),[{slide:1,moveSlide:-1}])'),
+    /Slide movement is outside the presentation/);
   const templated = success(await run(`
     const slides = [{layout:"cover",title:"财报",metrics:[{value:"62.2 亿",label:"自由现金流"}]},
       {layout:"chart",title:"自由现金流",points:["经营现金流稳定"],charts:[{chart:"bar",categories:["2024","2025"],series:[{name:"自由现金流",values:[3.581,6.220]}]}]}];

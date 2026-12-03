@@ -421,10 +421,13 @@
 .presentation .slides .thumbnail { grid-column: 2; width: 100%; background: white; border-radius: 4px; outline: 1px solid var(--line); }
 .presentation .slides button[aria-current="true"] { color: var(--on-tint); background: var(--tint); }
 .presentation .slides button[aria-current="true"] .thumbnail { outline: 1px solid var(--accent); }
-.presentation .slides .rail-add {
-  display: grid; place-items: center; flex: none; height: 32px; min-height: 32px; margin: 0 6px 2px 22px;
-  border: 1px dashed var(--line); border-radius: 5px; background: transparent; color: var(--muted);
+.presentation .rail-actions { display: flex; flex-wrap: wrap; gap: 3px; }
+.presentation .rail-actions button {
+  display: grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0;
+  border: 1px solid transparent; border-radius: var(--item-radius); background: transparent; color: var(--muted);
 }
+.presentation .rail-actions button:disabled { opacity: .38; }
+.presentation .rail-actions .rail-add { flex: 1; border: 1px dashed var(--line); }
 .presentation .stage { grid-row: 1; grid-column: -2/-1; position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: var(--edge); overflow: hidden; }
 .presentation .stage > .slide-frame { box-shadow: 0 1px 3px #18232d20, 0 7px 22px -8px #18232d2e; outline: 1px solid #18232d16; }
 .presentation .slide-hover, .presentation .slide-selection, .presentation .request-outline {
@@ -635,7 +638,8 @@
   .presentation .slides { flex-direction: row; align-items: center; grid-row: 2; margin: 6px var(--edge); padding: 5px; max-height: none; min-width: 0; }
   .presentation .thumbnail-strip { flex-direction: row; flex: 1; min-width: 0; scroll-snap-type: x proximity; }
   .presentation .thumbnail-strip button { width: 94px; scroll-snap-align: start; }
-  .presentation .slides .rail-add { width: 36px; margin: 0; border-radius: var(--item-radius); }
+  .presentation .rail-actions { flex: none; flex-wrap: nowrap; }
+  .presentation .rail-move .tool-icon { transform: rotate(-90deg); }
   .presentation .writing .deck { grid-template-rows: minmax(0, 1fr); padding-bottom: 0; }
   .presentation .writing .slides { display: none; }
   .presentation #comment { width: min(432px, calc(100% - 20px)); padding: 7px 8px; border-radius: 14px; }
@@ -680,7 +684,7 @@
   .presentation #comment textarea { min-height: 44px; padding: 12px 8px; }
   .presentation #asset-field #image-path { min-height: 40px; }
   .presentation #toolbar button, .presentation #toolbar #annotate, .presentation #insert-picker button,
-  .presentation .slides .rail-add, .presentation #comment :is(#placement-action,#cancel-comment,button[type=submit]) { min-height: 44px; min-width: 44px; }
+  .presentation .rail-actions button, .presentation #comment :is(#placement-action,#cancel-comment,button[type=submit]) { min-height: 44px; min-width: 44px; }
   .presentation .draft-handle { width: calc(28 * var(--slide-pixel)); height: calc(28 * var(--slide-pixel)); }
 }
 @media (max-width: 780px) and (max-height: 420px) {

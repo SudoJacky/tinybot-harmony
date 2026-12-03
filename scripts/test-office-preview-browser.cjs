@@ -22,6 +22,7 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     addPageComment: 'Comment on this slide', addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved',
     scope: 'Scope', status: 'Status', openComments: 'Open', resolved: 'Resolved', thisPage: 'This slide', wholeDeck: 'Entire presentation',
     undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', applyText: 'Apply text', layers: 'Layers',
+    moveSlideEarlier: 'Move slide earlier', moveSlideLater: 'Move slide later',
     underline: 'Underline', link: 'Link', linkAddress: 'Link address', applyLink: 'Apply link', missingPage: 'Slide deleted',
     moreFormat: 'More formatting options', editText: 'Edit text', textStyle: 'Text style', font: 'Font family', bold: 'Bold',
     italic: 'Italic', strike: 'Strikethrough', textColor: 'Text color', fillColor: 'Fill color', border: 'Border',
@@ -201,6 +202,63 @@ async function checkWordAnnotation(browser) {
   await page.getByRole('button', { name: labels.cancel }).click();
   assert.equal(await page.evaluate(() => CSS.highlights.has('office-annotation')), false);
   assert.equal(await page.locator('#comment-excerpt').isVisible(), false);
+  await page.close();
+}
+
+async function checkSlideOrder(browser, width, touch = false) {
+  const viewport = { width, height: 800 };
+  const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch });
+  await openOffice(page, 'pptx', ['North', 'East', 'South'].map((title) => ({ title, body: [] })));
+  const rail = page.getByRole('navigation', { name: labels.thumbnails });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const deck = page.locator('.stage .slide');
+  const order = (view) => view.locator('.thumbnail-strip button').evaluateAll((nodes) =>
+    nodes.map((node) => node.querySelector('.slide .shape').textContent.trim()));
+  const earlier = button(labels.editor.moveSlideEarlier);
+  const later = button(labels.editor.moveSlideLater);
+  if (width <= 760) await button(labels.thumbnails + ' · 1 / 3').tap();
+  assert.equal(await earlier.isDisabled(), true);
+  const railBox = await rail.boundingBox();
+  for (const control of [earlier, later, button(labels.afterPage.replace('{0}', 1))]) {
+    const bounds = await control.boundingBox();
+    assert.ok(bounds.x >= railBox.x && bounds.x + bounds.width <= railBox.x + railBox.width);
+  }
+  await rail.getByRole('button', { name: 'Slide 2', exact: true }).click();
+  await button(labels.editor.comments).click();
+  await button(labels.editor.addPageComment).click();
+  await page.getByRole('textbox', { name: labels.placeholder }).fill('Keep this comment on East.');
+  await button(labels.add).click();
+  if (touch) await later.tap();
+  else await later.press('Enter');
+  assert.deepEqual(await order(page), ['North', 'South', 'East']);
+  assert.equal(await deck.getAttribute('aria-label'), 'Slide 3');
+  assert.equal(await deck.locator('.shape').first().innerText(), 'East');
+  assert.equal(await later.isDisabled(), true);
+  if (!touch) assert.equal(await rail.getByRole('button', { name: 'Slide 3', exact: true })
+    .evaluate((node) => document.activeElement === node), true);
+  assert.deepEqual(await page.locator('.slide-editor-comment p').allTextContents(), ['Keep this comment on East.']);
+
+  await button(labels.editor.undo).click();
+  assert.deepEqual(await order(page), ['North', 'East', 'South']);
+  assert.equal(await deck.getAttribute('aria-label'), 'Slide 2');
+  await button(labels.editor.redo).click();
+  assert.deepEqual(await order(page), ['North', 'South', 'East']);
+  await earlier.click();
+  await earlier.click();
+  assert.deepEqual(await order(page), ['East', 'North', 'South']);
+  assert.equal(await earlier.isDisabled(), true);
+  await rail.getByRole('button', { name: 'Slide 2', exact: true }).click();
+  assert.equal(await deck.locator('.shape').first().innerText(), 'North');
+
+  const file = await savePresentation(page);
+  const reopened = await browser.newPage({ viewport });
+  await openOfficeBytes(reopened, 'pptx', file);
+  assert.deepEqual(await order(reopened), ['East', 'North', 'South']);
+  await reopened.getByRole('button', { name: labels.editor.comments, exact: true }).click();
+  assert.deepEqual(await reopened.locator('.slide-editor-comment p').allTextContents(), ['Keep this comment on East.']);
+  await reopened.getByRole('button', { name: labels.next, exact: true }).click();
+  assert.equal(await reopened.locator('.slide-editor-comment p').count(), 0);
+  await reopened.close();
   await page.close();
 }
 
@@ -753,6 +811,10 @@ async function main() {
     console.log('Inline text, range formatting, hyperlinks and direct insertion survive reopening the PPTX');
     await checkContextFormatting(browser);
     console.log('Contextual type and shape formatting share the inspector and survive reopening the PPTX');
+    await checkSlideOrder(browser, 980);
+    await checkSlideOrder(browser, 680, true);
+    await checkSlideOrder(browser, 320, true);
+    console.log('Slide order, undo/redo and slide comments survive saving on desktop and touch layouts');
     await checkInserts(browser, 320);
     await checkInserts(browser, 390);
     await checkInserts(browser, 680);
