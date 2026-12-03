@@ -1110,6 +1110,7 @@ window.getOfficeSlideSaveChunk = (offset) => slideEditor.saveChunk(offset);
 window.ackOfficeSlideSave = (message) => slideEditor.acknowledgeSave(message);
 window.getOfficeSlideCommentBatch = () => JSON.stringify(slideEditor.getBatch());
 window.ackOfficeSlideCommentBatch = (message) => slideEditor.acknowledgeBatch(message);
+window.previewOfficeSlideColor = (color) => slideEditor.receiveColor(color, false);
 window.finishOfficeSlideColor = (color) => slideEditor.receiveColor(color);
 window.appendOfficeSlideAsset = (chunk) => { assetChunks.push(chunk); };
 window.finishOfficeSlideAsset = (mime, message) => {

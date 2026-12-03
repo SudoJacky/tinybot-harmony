@@ -19,11 +19,11 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     doughnut: 'Doughnut', rect: 'Rectangle', ellipse: 'Ellipse', rightArrow: 'Right arrow' },
   editor: { comments: 'Comments', format: 'Format and style', areaComment: 'Select comment region', save: 'Save',
     formatSelection: 'Format selection', expandPanel: 'Expand editor panel', collapsePanel: 'Shrink editor panel',
-    addPageComment: 'Comment on this slide', addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved',
+    addPageComment: 'Comment on this slide', addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved', edit: 'Edit comment',
     scope: 'Scope', status: 'Status', openComments: 'Open', resolved: 'Resolved', thisPage: 'This slide', wholeDeck: 'Entire presentation',
-    undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', applyText: 'Apply text', layers: 'Layers',
+    undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', layers: 'Layers',
     moveSlideEarlier: 'Move slide earlier', moveSlideLater: 'Move slide later',
-    underline: 'Underline', link: 'Link', linkAddress: 'Link address', applyLink: 'Apply link', missingPage: 'Slide deleted',
+    underline: 'Underline', link: 'Link', linkAddress: 'Link address', missingPage: 'Slide deleted',
     moreFormat: 'More formatting options', editText: 'Edit text', textStyle: 'Text style', font: 'Font family', bold: 'Bold',
     italic: 'Italic', strike: 'Strikethrough', textColor: 'Text color', fillColor: 'Fill color', border: 'Border',
     borderColor: 'Border color', borderStyle: 'Border style', noBorder: 'Remove border', noFill: 'No fill', dash: 'Dashed', dot: 'Dotted',
@@ -31,8 +31,9 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     right: 'Align right', justify: 'Justify', top: 'Top', middle: 'Center vertically', bottom: 'Bottom', width: 'Width',
     invalidLink: 'Enter a valid web or email link.', textEditFailed: 'Could not apply text changes.',
     fill: 'Fill', solid: 'Solid', color: 'Color', gradient: 'Gradient', startColor: 'Start color', endColor: 'End color', angle: 'Angle',
-    apply: 'Apply', position: 'Position and size', x: 'Horizontal position (in)', move: 'Move', generate: 'Generate background',
-    imagePrompt: 'Describe the background', applyImage: 'Apply to slide {0}', saveCopy: 'Save a copy', chooseImage: 'Choose image' } };
+    position: 'Position and size', x: 'Horizontal position (in)', move: 'Move', generate: 'Generate background', crop: 'Crop (%)',
+    imagePrompt: 'Describe the background', backgroundChanged: 'The background changed. Choose the image again.',
+    saveCopy: 'Save a copy', chooseImage: 'Choose image' } };
 const viewport = { width: 400, height: 800 };
 
 async function openOffice(page, format, input) {
@@ -528,7 +529,7 @@ async function checkInserts(browser, width) {
   const bounds = await textTools.boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y >= 0 && bounds.y + bounds.height <= 750);
   await textTools.getByRole('combobox', { name:labels.editor.font }).selectOption('Arial');
-  await page.locator('.slide-text-tools').getByRole('button', {name: labels.editor.applyText}).click();
+  await page.locator('.creation-tools').getByRole('button', { name: labels.kinds.text }).focus();
   assert.equal(await area.locator('.shape').innerText(), 'New text');
   await page.close();
 }
@@ -594,6 +595,21 @@ async function checkContextFormatting(browser) {
   const borderWidth = border.getByRole('spinbutton', { name:labels.editor.width, exact:true });
   await borderWidth.fill('4');
   await borderWidth.press('Tab');
+  await heading.click();
+  const editor = panel.getByRole('textbox', { name: labels.kinds.text, exact: true });
+  await editor.fill('Draft heading\nKeep this paragraph');
+  assert.match(await heading.innerText(), /Draft heading/);
+  await editor.evaluate((input) => {
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    input.value = '中文标题\nKeep this paragraph';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+  });
+  assert.match(await heading.innerText(), /Draft heading/);
+  await editor.dispatchEvent('compositionend');
+  assert.match(await heading.innerText(), /中文标题/);
+  assert.equal(await editor.evaluate((input) => document.activeElement === input), true);
+  await button(panel, 'undo').click();
+  assert.deepEqual(await heading.locator('p').allTextContents(), ['Edit these words', 'Keep this paragraph']);
   const file = await savePresentation(page);
   const reopened = await browser.newPage({ viewport: { width:1080, height:720 } });
   await openOfficeBytes(reopened, 'pptx', file);
@@ -631,24 +647,30 @@ async function checkInlineTextAndDirectInserts(browser) {
   await page.waitForFunction(() => document.querySelector('.slide-text-size').value === '24');
   assert.equal(await size.inputValue(), '24');
   await size.fill('36.5');
-  await size.press('Enter');
   assert.equal(await title.locator('span').first().getAttribute('data-text-size'), '36.5');
+  assert.equal(await size.evaluate((input) => document.activeElement === input), true);
+  await size.press('Enter');
   assert.equal(await page.evaluate(() => getSelection().toString()), 'FY27 ');
   await live.getByRole('button', { name: labels.editor.underline }).click();
   await live.getByRole('button', { name: labels.editor.link, exact: true }).click();
   const address = live.getByRole('textbox', { name: labels.editor.linkAddress });
   await address.fill('javascript:alert(1)');
-  await address.press('Enter');
   assert.equal(await live.locator('[role=status]').innerText(), labels.editor.invalidLink);
   const url = 'https://example.com/reports?q=one&year=27';
   await address.fill(url);
-  await address.press('Enter');
   assert.equal(await title.locator('[data-text-link]').getAttribute('data-text-link'), url);
+  assert.equal(await address.evaluate((input) => document.activeElement === input), true);
+  await address.press('Enter');
+  await live.getByRole('button', { name: labels.editor.textColor, exact: true }).click();
+  await page.evaluate(() => window.previewOfficeSlideColor('#D54C32'));
+  assert.equal(await title.locator('[data-text-link]').getAttribute('data-text-color'), '#D54C32');
+  await page.evaluate(() => window.previewOfficeSlideColor('#247658'));
+  assert.equal(await title.locator('[data-text-link]').getAttribute('data-text-color'), '#247658');
+  await page.evaluate(() => window.finishOfficeSlideColor(''));
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   await page.keyboard.insertText('Inline line');
-  await live.getByRole('button', { name: labels.editor.applyText }).click();
-  assert.deepEqual(await title.locator('p').allTextContents(), ['FY27 Quarterly outlook', 'Inline line', 'Second paragraph']);
+  assert.match(await title.innerText(), /Inline line/);
   const create = page.locator('.creation-tools');
   await create.getByRole('button', { name: labels.kinds.slide }).click();
   assert.equal(await canvas.getAttribute('aria-label'), 'Slide 2');
@@ -674,6 +696,24 @@ async function checkInlineTextAndDirectInserts(browser) {
   });
   await page.locator('.thumbnail-strip button').nth(1).locator('img').waitFor({ state: 'attached' });
   assert.equal(await canvas.locator('img').count(), 0);
+  await button(labels.previous).click();
+  await canvas.locator('.shape:has(img)').click();
+  await button(labels.editor.format).click();
+  await page.getByText(labels.editor.crop, { exact: true }).click();
+  const cropLeft = page.getByRole('spinbutton', { name: labels.editor.left, exact: true });
+  const cropSlider = page.getByRole('slider', { name: labels.editor.left, exact: true });
+  const picture = canvas.locator('img');
+  await cropSlider.evaluate((slider) => { slider.value = '20'; slider.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
+  await cropSlider.dispatchEvent('pointercancel');
+  assert.equal(await picture.evaluate((image) => image.style.left), '0%');
+  await cropLeft.fill('10');
+  await cropLeft.fill('20');
+  assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
+  await button(labels.editor.undo).click();
+  assert.equal(await picture.evaluate((image) => image.style.left), '0%');
+  await button(labels.editor.redo).click();
+  assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
   const file = await savePresentation(page);
   const reopened = await browser.newPage({ viewport: { width: 1040, height: 720 } });
   await openOfficeBytes(reopened, 'pptx', file);
@@ -682,9 +722,11 @@ async function checkInlineTextAndDirectInserts(browser) {
   assert.deepEqual(await result.locator('p').first().locator('span').allTextContents(), ['FY27 ', 'Quarterly outlook']);
   assert.equal(await result.locator('[data-text-underline]').getAttribute('data-text-size'), '36.5');
   assert.equal(await result.locator('[data-text-link]').getAttribute('data-text-link'), url);
+  assert.equal(await result.locator('[data-text-link]').getAttribute('data-text-color'), '#247658');
   await reopened.getByRole('button', {name:labels.next,exact:true}).click();
   assert.equal(await reopened.locator('.stage [data-element^=tinybot-text]').innerText(), '中文 and English');
   assert.equal(await reopened.locator('.stage img').count(), 1);
+  assert.equal(await reopened.locator('.stage img').evaluate((image) => image.style.left), '-25%');
   await reopened.close();
   await page.close();
 }
@@ -734,6 +776,13 @@ async function checkPresentationEdits(browser) {
   await button(labels.editor.addPageComment).click();
   await page.getByRole('textbox', { name: labels.placeholder }).fill('Page overview.');
   await button(labels.add).click();
+  assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Page overview.']);
+  await page.locator('.slide-editor-comment').last().getByRole('button', { name: labels.editor.edit }).click();
+  const commentEdit = page.locator('.slide-editor-comment').getByRole('textbox', { name: labels.editor.edit });
+  await commentEdit.fill('Updated overview.');
+  await commentEdit.press('Tab');
+  assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Updated overview.']);
+  await button(labels.editor.undo).click();
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Page overview.']);
   await trend.click();
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.']);
@@ -792,19 +841,33 @@ async function checkPresentationEdits(browser) {
     window.appendOfficeSlideAsset('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMI0AAAAASUVORK5CYII=');
     window.finishOfficeSlideAsset('image/png', '');
   });
-  await button('Apply to slide 1').click();
+  await page.locator('.thumbnail-strip button').first().locator('.slide-picture img').waitFor({ state: 'attached' });
   assert.equal(await slide.locator(':scope > .slide-picture').count(), 0);
   await button(labels.editor.color).click();
   const colorRequest = JSON.parse((await page.title()).slice(7));
   assert.equal(colorRequest.type, 'slideColor');
-  await page.evaluate(() => window.finishOfficeSlideColor('#749EC4'));
+  const oldColor = await slide.evaluate((node) => node.style.backgroundColor);
+  await page.evaluate(() => window.previewOfficeSlideColor('#204060'));
+  assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(32, 64, 96)');
+  await page.evaluate(() => window.previewOfficeSlideColor('#749EC4'));
   assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(116, 158, 196)');
+  await page.evaluate(() => window.finishOfficeSlideColor(''));
+  await button(labels.editor.undo).click();
+  assert.equal(await slide.evaluate((node) => node.style.backgroundColor), oldColor);
+  await button(labels.editor.redo).click();
   await button(labels.editor.color).click();
   await page.evaluate(() => window.finishOfficeSlideColor(''));
   assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(116, 158, 196)');
   await fill.getByRole('button', { name: labels.editor.gradient, exact: true }).click();
-  await button(labels.editor.apply).click();
   assert.match(await slide.evaluate((node) => node.style.backgroundImage), /linear-gradient/);
+  const angle = page.getByRole('spinbutton', { name: labels.editor.angle, exact: true });
+  await angle.fill('30');
+  await angle.fill('45');
+  assert.match(await slide.evaluate((node) => node.style.backgroundImage), /135deg/);
+  await button(labels.editor.undo).click();
+  assert.match(await slide.evaluate((node) => node.style.backgroundImage), /90deg/);
+  await button(labels.editor.redo).click();
+  assert.match(await slide.evaluate((node) => node.style.backgroundImage), /135deg/);
 
   const bytes = await savePresentation(page);
   await page.close();
@@ -824,6 +887,7 @@ async function checkPresentationEdits(browser) {
   assert.deepEqual(boxes[0], boxes[1]);
   await reopened.getByRole('button', { name: labels.next, exact: true }).click();
   assert.match(await reopenedSlide.evaluate((node) => node.style.backgroundImage), /linear-gradient/);
+  assert.match(await reopenedSlide.evaluate((node) => node.style.backgroundImage), /135deg/);
   await reopened.close();
 }
 

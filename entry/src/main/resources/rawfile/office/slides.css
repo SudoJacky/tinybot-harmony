@@ -318,7 +318,6 @@
   content: ''; width: 23px; height: 23px; border: 1px solid var(--line); border-radius: 6px; background: var(--swatch);
 }
 .presentation .slide-gradient-sample { grid-column: 1 / -1; min-height: 44px; border: 1px solid var(--panel-line); border-radius: 9px; }
-.presentation .slide-asset-preview { position: relative; background: var(--field); overflow: hidden; border-radius: var(--item-radius); }
 .presentation .slide-picture { position: absolute; overflow: hidden; pointer-events: none; }
 .presentation .slide-picture img { position: absolute; max-width: none; display: block; object-fit: fill; }
 .presentation .slide-shape-shadow { filter: drop-shadow(0 .35cqw .42cqw #0005); }
@@ -371,7 +370,6 @@
   content: ''; position: absolute; inset: auto 4px 4px auto; width: 7px; height: 7px;
   border-radius: 50%; border: 1px solid var(--surface); background: var(--format-color); pointer-events: none;
 }
-.presentation .slide-text-tools .slide-text-done { margin-left: 2px; color: var(--surface); background: var(--ink); }
 .presentation .slide-text-notice { max-width: 198px; padding: 2px 5px 4px; color: var(--ink); font-size: 12px; }
 .presentation .slide[data-review-page] { box-shadow: inset 0 0 0 var(--slide-pixel, 1px) var(--accent); }
 .presentation .slide-edit-move {
@@ -599,7 +597,7 @@
   }
   .presentation #toolbar #annotate[data-tip]::after { left: auto; right: 0; }
   .presentation #toolbar .slide-editor-tools button[data-tip]:enabled:is(:hover,:focus-visible)::after { left: auto; right: 0; }
-  .presentation :is(.slide-selection-tools, .slide-text-tools) button:enabled:not(.slide-text-done, [aria-pressed="true"], [aria-expanded="true"]):hover,
+  .presentation :is(.slide-selection-tools, .slide-text-tools) button:enabled:not([aria-pressed="true"], [aria-expanded="true"]):hover,
   .presentation .slide-editor-panel :is(.slide-quiet-action, .slide-inspector-actions button, .slide-history-tools button,
     .slide-layer-list button:not([aria-current="true"]), .slide-comment-jump, .slide-comment-actions button):enabled:hover {
     background: var(--panel-field); box-shadow: none;
