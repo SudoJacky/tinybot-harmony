@@ -198,12 +198,26 @@
 .presentation .slide-checkbox:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .presentation .slide-checkbox:disabled { opacity: .48; cursor: not-allowed; }
 .presentation .slide-editor-panel .slide-color-control {
-  justify-content: flex-start; gap: 7px; padding: 3px 8px; background: var(--panel-field);
-  font-size: 12px; font-variant-numeric: tabular-nums;
+  position: relative; isolation: isolate; justify-self: end; max-width: 100%;
+  justify-content: flex-start; gap: 5px; padding: 0 7px; border: 0; background: transparent;
+  font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.presentation .slide-fields-grid .slide-color-control { justify-self: start; }
 .presentation .slide-color-control::before {
-  content: ''; flex: none; width: 14px; height: 14px; border: 1px solid var(--line); border-radius: 4px;
+  content: ''; flex: none; width: 12px; height: 12px; border: 1px solid var(--line); border-radius: 3px;
   background: var(--picked-color);
+}
+.presentation .slide-color-control::after {
+  content: ''; position: absolute; z-index: -1; pointer-events: none; inset: 50% 0 auto;
+  height: 28px; transform: translateY(-50%); border: 1px solid var(--panel-line); border-radius: 6px;
+  background: var(--panel-field);
+}
+.presentation .slide-color-control > span { overflow: hidden; text-overflow: ellipsis; }
+.presentation .slide-editor-panel :is(.slide-color-control, .slide-color-swatch):enabled:active { box-shadow: none; }
+.presentation .slide-color-control:enabled:active::after { background: var(--tint); }
+.presentation .slide-editor-panel :is(.slide-color-control, .slide-color-swatch):focus-visible { outline: 0; }
+.presentation .slide-color-control:focus-visible::after, .presentation .slide-color-swatch:focus-visible::before {
+  outline: 2px solid var(--accent); outline-offset: 2px;
 }
 .presentation .slide-number-control {
   position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0,1fr) auto;
@@ -316,13 +330,14 @@
 .presentation .slide-comment-target input[type="checkbox"] { justify-self: center; }
 .presentation .slide-comment-actions { justify-content: flex-end; }
 .presentation .slide-comment-actions .tool-icon { width: 15px; height: 15px; }
-.presentation .slide-theme-palette { gap: 3px; }
+.presentation .slide-theme-palette { gap: 0; }
 .presentation .slide-editor-panel .slide-color-swatch {
-  position: relative; min-width: var(--inspector-control); padding: 0; background: transparent;
+  min-width: var(--inspector-control); padding: 0; border: 0; background: transparent;
 }
 .presentation .slide-color-swatch::before {
-  content: ''; width: 23px; height: 23px; border: 1px solid var(--line); border-radius: 6px; background: var(--swatch);
+  content: ''; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 4px; background: var(--swatch);
 }
+.presentation .slide-color-swatch:enabled:active::before { filter: brightness(.85); }
 .presentation .slide-gradient-sample { grid-column: 1 / -1; min-height: 44px; border: 1px solid var(--panel-line); border-radius: 9px; }
 .presentation .slide-picture { position: absolute; overflow: hidden; pointer-events: none; }
 .presentation .slide-picture img { position: absolute; max-width: none; display: block; object-fit: fill; }
@@ -609,6 +624,9 @@
 .presentation #saved-marks button { color: var(--on-tint); background: var(--tint); }
 @container (max-width: 235px) { .presentation #target-page { display: none; } }
 @media (hover: hover) {
+  .presentation .slide-editor-panel :is(.slide-color-control, .slide-color-swatch):enabled:hover { box-shadow: none; }
+  .presentation .slide-color-control:enabled:hover:not(:active)::after { background: var(--field); }
+  .presentation .slide-color-swatch:enabled:hover::before { border-color: var(--ticks); }
   .presentation .slide-editor-field:hover .slide-checkbox:enabled:not(:checked) {
     border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface));
   }
