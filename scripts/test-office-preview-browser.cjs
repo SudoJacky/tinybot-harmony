@@ -19,7 +19,8 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     doughnut: 'Doughnut', rect: 'Rectangle', ellipse: 'Ellipse', rightArrow: 'Right arrow' },
   editor: { comments: 'Comments', format: 'Format and style', areaComment: 'Select comment region', save: 'Save',
     formatSelection: 'Format selection', expandPanel: 'Expand editor panel', collapsePanel: 'Shrink editor panel',
-    addPageComment: 'Comment on this slide', addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved', edit: 'Edit comment',
+    pageCommentPrompt: 'Write a comment on this slide…', keepPageComment: 'Add comment to this slide',
+    addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved', edit: 'Edit comment',
     scope: 'Scope', status: 'Status', openComments: 'Open', resolved: 'Resolved', thisPage: 'This slide', wholeDeck: 'Entire presentation',
     undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', layers: 'Layers',
     moveSlideEarlier: 'Move slide earlier', moveSlideLater: 'Move slide later',
@@ -31,9 +32,10 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     right: 'Align right', justify: 'Justify', top: 'Top', middle: 'Center vertically', bottom: 'Bottom', width: 'Width',
     invalidLink: 'Enter a valid web or email link.', textEditFailed: 'Could not apply text changes.',
     fill: 'Fill', solid: 'Solid', color: 'Color', gradient: 'Gradient', startColor: 'Start color', endColor: 'End color', angle: 'Angle',
-    position: 'Position and size', x: 'Horizontal position (in)', move: 'Move', generate: 'Generate background', crop: 'Crop (%)',
-    imagePrompt: 'Describe the background', backgroundChanged: 'The background changed. Choose the image again.',
-    saveCopy: 'Save a copy', chooseImage: 'Choose image' } };
+    position: 'Position and size', x: 'Horizontal position (in)', move: 'Move', generate: 'Generate background', crop: 'Crop (%)', cropPicture: 'Crop picture',
+    composeBackground: 'Generate image', promptExample: 'Try a soft green gradient with an open center',
+    resetBackground: 'Reset to theme background', imagePrompt: 'Describe the background', backgroundChanged: 'The background changed. Choose the image again.',
+    saveCopy: 'Save a copy', chooseImage: 'Choose image', cover: 'Fill frame', contain: 'Fit frame', stretch: 'Reset crop' } };
 const viewport = { width: 400, height: 800 };
 
 async function openOffice(page, format, input) {
@@ -269,6 +271,14 @@ async function checkMobileInspector(browser) {
     });
   });
   assert.deepEqual(layout, [true, true, true, true, true]);
+  const swatches = palette.locator('.slide-theme-palette');
+  const picked = swatches.getByRole('button', { pressed: true });
+  const original = await picked.getAttribute('aria-label');
+  const alternative = await swatches.getByRole('button', { pressed: false }).first().getAttribute('aria-label');
+  await swatches.getByRole('button', { name: alternative, exact: true }).tap();
+  assert.equal(await picked.getAttribute('aria-label'), alternative);
+  await panel.getByRole('button', { name: labels.editor.undo, exact: true }).tap();
+  assert.equal(await picked.getAttribute('aria-label'), original);
   await gradient.tap();
   const preview = await panel.locator('.slide-gradient-sample').boundingBox();
   const endColor = panel.locator('.slide-gradient-colors .slide-color-control').last();
@@ -281,7 +291,41 @@ async function checkMobileInspector(browser) {
     return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   }), true);
   await image.tap();
-  assert.equal(await panel.getByRole('button', { name: labels.editor.chooseImage, exact: true }).isVisible(), true);
+  const picker = panel.getByRole('button', { name: labels.editor.chooseImage });
+  const compose = panel.getByRole('button', { name: labels.editor.composeBackground });
+  assert.equal((await picker.boundingBox()).y, (await compose.boundingBox()).y);
+  await compose.tap();
+  const prompt = panel.getByRole('textbox', { name: labels.editor.imagePrompt });
+  const send = panel.getByRole('button', { name: labels.editor.generate, exact: true });
+  assert.equal(await send.isDisabled(), true);
+  await prompt.fill('Keep this draft');
+  await compose.tap();
+  assert.equal(await prompt.isVisible(), false);
+  await compose.tap();
+  assert.equal(await prompt.inputValue(), 'Keep this draft');
+  assert.equal(await send.isEnabled(), true);
+  await picker.tap();
+  assert.equal(JSON.parse((await page.title()).slice(7)).kind, 'pick');
+  await page.evaluate(() => window.finishOfficeSlideAsset('', ''));
+  assert.equal(await prompt.inputValue(), 'Keep this draft');
+  await page.setViewportSize({ width: 366, height: 660 });
+  await panel.evaluate(node => Promise.all(node.parentElement.getAnimations().map(animation => animation.finished)));
+  await fields.evaluate(node => { node.scrollTop = 0; });
+  for (const control of [image, picker, compose, send, panel.locator('.slide-save-button')]) {
+    assert.equal(await control.evaluate(node => {
+      const r = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), true, await control.getAttribute('aria-label') || await control.textContent());
+  }
+  await prompt.focus();
+  await page.setViewportSize({ width: 366, height: 375 });
+  await panel.evaluate(node => Promise.all(node.parentElement.getAnimations().map(animation => animation.finished)));
+  assert.equal(await page.locator('.slide-navigation').isVisible(), false);
+  assert.equal(await send.evaluate(node => {
+    const r = node.getBoundingClientRect(), body = node.closest('.slide-editor-fields').getBoundingClientRect();
+    return r.top >= body.top && r.bottom <= body.bottom;
+  }), true);
+  await page.setViewportSize({ width: 366, height: 660 });
   assert.equal(await image.evaluate((button) => getComputedStyle(button).webkitTapHighlightColor), 'rgba(0, 0, 0, 0)');
   const close = panel.getByRole('button', { name: labels.close, exact: true });
   const closeBounds = await close.boundingBox();
@@ -364,9 +408,10 @@ async function checkSlideMotion(browser, touch) {
     assert.ok(selection[0] < selection[2]);
     const image = panel.locator('.slide-background-kinds').getByRole('button', { name: labels.kinds.image, exact: true });
     await sample(image, panel.locator('.slide-background-fields'));
-    const generate = panel.locator('details').filter({ hasText: labels.editor.generate });
-    await sample(generate.locator('summary'), generate, 'block-size', 'height');
-    await sample(generate.locator('summary'), generate, 'block-size', 'height');
+    const generate = panel.getByRole('button', { name: labels.editor.composeBackground });
+    await sample(generate, panel.locator('.slide-background-prompt'));
+    await tap(generate);
+    assert.equal(await generate.getAttribute('aria-expanded'), 'false');
   } else await sample(layers, panel.locator('.slide-editor-fields'));
   await sample(panel.getByRole('button', { name: labels.close, exact: true }), workbench, split, axis);
   assert.equal(await panel.evaluate((node) => node.inert), true);
@@ -416,15 +461,26 @@ async function checkSlideOrder(browser, width, touch = false) {
   if (width <= 760) await button(labels.thumbnails + ' · 1 / 3').tap();
   assert.equal(await earlier.isDisabled(), true);
   const railBox = await rail.boundingBox();
+  assert.ok(railBox.x >= 0 && railBox.x + railBox.width <= viewport.width + 1, 'Thumbnail rail must fit the visible viewport');
   for (const control of [earlier, later, button(labels.afterPage.replace('{0}', 1))]) {
     const bounds = await control.boundingBox();
     assert.ok(bounds.x >= railBox.x && bounds.x + bounds.width <= railBox.x + railBox.width);
   }
   await rail.getByRole('button', { name: 'Slide 2', exact: true }).click();
   await button(labels.editor.comments).click();
-  await button(labels.editor.addPageComment).click();
-  await page.getByRole('textbox', { name: labels.placeholder }).fill('Keep this comment on East.');
-  await button(labels.add).click();
+  const input = page.getByRole('textbox', { name: labels.editor.pageCommentPrompt });
+  const check = button(labels.editor.keepPageComment);
+  await input.fill('  ');
+  assert.equal(await check.isDisabled(), true);
+  await input.fill('Keep this comment on East.');
+  await button(labels.next).click();
+  assert.equal(await input.inputValue(), '');
+  await button(labels.previous).click();
+  assert.equal(await input.inputValue(), 'Keep this comment on East.');
+  assert.equal(await page.locator('#comment').isVisible(), false);
+  await check.click();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await check.isDisabled(), true);
   if (touch) await later.tap();
   else await later.press('Enter');
   assert.deepEqual(await order(page), ['North', 'South', 'East']);
@@ -699,6 +755,10 @@ async function checkContextFormatting(browser) {
   assert.equal(await heading.locator('p span').nth(1).getAttribute('data-text-size'), '24');
   const inspectorText = panel.getByRole('textbox', { name: labels.kinds.text, exact: true });
   assert.deepEqual(await inspectorText.evaluate((node) => [node.selectionStart, node.selectionEnd]), [0, 4]);
+  await inspectorText.evaluate(node => { node.focus(); node.setSelectionRange(6, 9); node.dispatchEvent(new Event('select')); });
+  assert.equal(await exactSize.inputValue(), '24');
+  await inspectorText.evaluate(node => { node.setSelectionRange(7, 7); node.dispatchEvent(new Event('select')); });
+  assert.equal(await exactSize.inputValue(), '');
   await page.getByRole('button', {name:labels.close, exact:true}).click();
 
   await shape.click();
@@ -750,6 +810,68 @@ async function checkContextFormatting(browser) {
   await page.close();
 }
 
+async function checkWholeTextFormatting(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
+  const { unzipSync, zipSync, strToU8, strFromU8 } = require('./office/node_modules/fflate');
+  const pkg = unzipSync(Buffer.from(office.pptx({ slides: [{ elements: [
+    { id:'box', type:'text', text:'First line\nSecond line', x:1, y:1, w:8, h:2, fontSize:20 },
+    { id:'empty', type:'text', text:'EMPTY', x:1, y:4, w:8, h:2, fontSize:24 },
+  ] }] })));
+  const part = 'ppt/slides/slide1.xml';
+  pkg[part] = strToU8(strFromU8(pkg[part]).replace(/<a:r>(?:(?!<\/a:r>)[\s\S])*?<a:t[^>]*>EMPTY<\/a:t><\/a:r>/,
+    '<a:endParaRPr sz="2700" i="1"/>'));
+  await openOfficeBytes(page, 'pptx', Buffer.from(zipSync(pkg)));
+  const tools = page.locator('.slide-text-tools'), quick = page.locator('.slide-selection-tools');
+  const box = page.locator('.stage [data-element=box]'), empty = page.locator('.stage [data-element=empty]');
+  const button = (p, key) => p.getByRole('button', { name: labels.editor[key], exact:true });
+  const size = p => p.getByRole('spinbutton', {name: labels.editor.fontSize, exact:true});
+  const sizes = p => p.locator('span[data-text-size]').evaluateAll(nodes => nodes.map(n => n.dataset.textSize));
+  await box.tap();
+  await button(quick, 'textStyle').tap();
+  await size(quick).fill('32');
+  assert.deepEqual(await sizes(box), ['32','32']);
+  await button(quick,'bold').tap();
+  await quick.getByRole('combobox').selectOption('Georgia');
+  await button(quick,'editText').tap();
+  assert.equal(await page.evaluate(() => getSelection().isCollapsed), true);
+  const text = box.locator('p span').first();
+  await text.evaluate(n => getSelection().setBaseAndExtent(n.firstChild, 0, n.firstChild, 5));
+  await page.waitForFunction(() => getSelection().toString() === 'First');
+  await button(tools,'underline').tap();
+  assert.deepEqual(await box.locator('[data-text-underline]').allTextContents(), ['First']);
+  await page.keyboard.press('ArrowRight');
+  await size(tools).fill('36');
+  await size(tools).press('Enter');
+  assert.equal(await page.evaluate(() => getSelection().isCollapsed), true);
+  assert.deepEqual(await sizes(box), ['36','36','36']);
+  assert.deepEqual(await box.locator('[data-text-underline]').allTextContents(), ['First']);
+  await button(tools, 'align').tap();
+  await button(tools, 'center').tap();
+  assert.deepEqual(await box.locator('p').evaluateAll(ps => ps.map(p => p.style.textAlign)), ['center','center']);
+  await empty.dblclick();
+  assert.equal(await size(tools).inputValue(), '27');
+  await size(tools).fill('42');
+  await size(tools).press('Enter');
+  await button(tools, 'textStyle').tap();
+  await button(tools, 'bold').tap();
+  await page.keyboard.insertText('空框首字');
+  await page.keyboard.press('Control+Enter');
+  assert.deepEqual(await sizes(empty), ['42']);
+  assert.equal(await empty.locator('span[data-text-bold][data-text-italic]').textContent(), '空框首字');
+  await page.getByRole('button', { name:labels.editor.format, exact:true }).click();
+  const panel = page.locator('.slide-editor-panel');
+  await button(panel,'undo').click();
+  assert.equal(await empty.textContent(), '');
+  await button(panel,'redo').click();
+  assert.equal(await empty.locator('span[data-text-bold][data-text-italic]').textContent(), '空框首字');
+  const bytes = await savePresentation(page);
+  const reopened = await browser.newPage();
+  await openOfficeBytes(reopened, 'pptx', bytes);
+  assert.deepEqual(await sizes(reopened.locator('.stage [data-element=box]')), ['36','36','36']);
+  assert.equal(await reopened.locator('.stage [data-element=empty] [data-text-size="42"][data-text-bold][data-text-italic]').textContent(), '空框首字');
+  await reopened.close(); await page.close();
+}
+
 async function checkInlineTextAndDirectInserts(browser) {
   const page = await browser.newPage({ viewport: { width: 1040, height: 720 } });
   await openOffice(page, 'pptx', { slides: [{ elements: [
@@ -765,7 +887,7 @@ async function checkInlineTextAndDirectInserts(browser) {
   await page.keyboard.insertText('FY27 ');
   await page.keyboard.press('Shift+Home');
   const size = live.getByRole('spinbutton', { name: labels.editor.fontSize });
-  await page.waitForFunction(() => document.querySelector('.slide-text-size').value === '24');
+  await page.waitForFunction(() => document.querySelector('.slide-text-tools .slide-text-size').value === '24');
   assert.equal(await size.inputValue(), '24');
   await size.fill('36.5');
   assert.equal(await title.locator('span').first().getAttribute('data-text-size'), '36.5');
@@ -819,22 +941,82 @@ async function checkInlineTextAndDirectInserts(browser) {
   assert.equal(await canvas.locator('img').count(), 0);
   await button(labels.previous).click();
   await canvas.locator('.shape:has(img)').click();
-  await button(labels.editor.format).click();
-  await page.getByText(labels.editor.crop, { exact: true }).click();
+  await button(labels.editor.cropPicture).click();
   const cropLeft = page.getByRole('spinbutton', { name: labels.editor.left, exact: true });
   const cropSlider = page.getByRole('slider', { name: labels.editor.left, exact: true });
-  const picture = canvas.locator('img');
+  const picture = canvas.locator('.shape img');
+  const frame = canvas.locator('.shape:has(.slide-picture)');
+  await canvas.locator('[data-cropping]').waitFor();
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {}))));
+  const originalFrame = await frame.boundingBox();
+  const originalPicture = await picture.boundingBox();
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < .75, `${actual} vs ${expected}`);
+  async function checkLeftTrim(percent) {
+    const box = await frame.boundingBox(), pixels = await picture.boundingBox();
+    near(box.x, originalFrame.x + originalFrame.width * percent / 100);
+    near(box.width, originalFrame.width * (1 - percent / 100));
+    near(box.y, originalFrame.y);
+    near(box.height, originalFrame.height);
+    for (const key of ['x', 'y', 'width', 'height']) near(pixels[key], originalPicture[key]);
+  }
   await cropSlider.evaluate((slider) => { slider.value = '20'; slider.dispatchEvent(new Event('input', { bubbles: true })); });
   assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
+  await checkLeftTrim(20);
   await cropSlider.dispatchEvent('pointercancel');
+  await checkLeftTrim(0);
   assert.equal(await picture.evaluate((image) => image.style.left), '0%');
   await cropLeft.fill('10');
   await cropLeft.fill('20');
+  await checkLeftTrim(20);
   assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
   await button(labels.editor.undo).click();
   assert.equal(await picture.evaluate((image) => image.style.left), '0%');
+  await checkLeftTrim(0);
   await button(labels.editor.redo).click();
   assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
+  await checkLeftTrim(20);
+  async function dragHandle(handle, dx, dy) {
+    const grip = await canvas.locator(`.slide-crop-handle[data-handle="${handle}"]`).boundingBox();
+    const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 }); await page.mouse.up();
+  }
+  await dragHandle('w', originalFrame.width * .2, 0);
+  await checkLeftTrim(40);
+  const beforePan = await frame.boundingBox();
+  await dragHandle('pan', originalFrame.width * .1, 0);
+  const afterPan = await frame.boundingBox(), panned = await picture.boundingBox();
+  for (const key of ['x', 'y', 'width', 'height']) near(afterPan[key], beforePan[key]);
+  near(panned.x, originalPicture.x + originalFrame.width * .1);
+  near(panned.width, originalPicture.width);
+  await button(labels.editor.undo).click();
+  await button(labels.editor.undo).click();
+  await checkLeftTrim(20);
+  await dragHandle('ne', -originalFrame.width * .1, originalFrame.height * .15);
+  const corner = await frame.boundingBox(), afterCorner = await picture.boundingBox();
+  near(corner.x, originalFrame.x + originalFrame.width * .2);
+  near(corner.y, originalFrame.y + originalFrame.height * .15);
+  near(corner.width, originalFrame.width * .7);
+  near(corner.y + corner.height, originalFrame.y + originalFrame.height);
+  for (const key of ['x', 'y', 'width', 'height']) near(afterCorner[key], originalPicture[key]);
+  await button(labels.editor.undo).click();
+  for (const [fit, scale] of [[labels.editor.cover, 1], [labels.editor.contain, .8]]) {
+    await button(fit).click();
+    await page.waitForFunction((expected) => Math.abs(Number(document.querySelector('input[type="number"][aria-label="Align left"]')?.value) - expected) < .02,
+      scale === 1 ? 10 : 0);
+    const fitted = await frame.boundingBox(), pixels = await picture.boundingBox();
+    near(fitted.width, originalFrame.width * .8);
+    near(fitted.height, originalFrame.height);
+    near(pixels.width, originalPicture.width * scale);
+    near(pixels.height, originalPicture.height * scale);
+    await button(labels.editor.undo).click();
+  }
+  await button(labels.editor.stretch).click();
+  await checkLeftTrim(0);
+  await button(labels.editor.undo).click();
+  await checkLeftTrim(20);
+  const savedFrame = await frame.evaluate((node) => [node.style.left, node.style.top, node.style.width, node.style.height]);
   const file = await savePresentation(page);
   const reopened = await browser.newPage({ viewport: { width: 1040, height: 720 } });
   await openOfficeBytes(reopened, 'pptx', file);
@@ -847,6 +1029,12 @@ async function checkInlineTextAndDirectInserts(browser) {
   await reopened.getByRole('button', {name:labels.next,exact:true}).click();
   assert.equal(await reopened.locator('.stage [data-element^=tinybot-text]').innerText(), '中文 and English');
   assert.equal(await reopened.locator('.stage img').count(), 1);
+  assert.deepEqual(await reopened.locator('.stage .shape:has(img)').evaluate((node) =>
+    [node.style.left, node.style.top, node.style.width, node.style.height]), savedFrame);
+  assert.equal(await reopened.locator('.stage img').evaluate(async (image) => {
+    await image.decode();
+    return image.naturalWidth;
+  }), 1);
   assert.equal(await reopened.locator('.stage img').evaluate((image) => image.style.left), '-25%');
   await reopened.close();
   await page.close();
@@ -893,10 +1081,9 @@ async function checkPresentationEdits(browser) {
   const comments = page.locator('.slide-editor-comment p');
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.']);
   assert.equal(await page.locator('.slide-editor-panel select').count(), 0);
-  await slide.click({ position: { x: 7, y: 7 } });
-  await button(labels.editor.addPageComment).click();
-  await page.getByRole('textbox', { name: labels.placeholder }).fill('Page overview.');
-  await button(labels.add).click();
+  // Even with a chart selected the inline field belongs to the current slide.
+  await page.getByRole('textbox', { name: labels.editor.pageCommentPrompt }).fill('Page overview.');
+  await button(labels.editor.keepPageComment).click();
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Page overview.']);
   await page.locator('.slide-editor-comment').last().getByRole('button', { name: labels.editor.edit }).click();
   const commentEdit = page.locator('.slide-editor-comment').getByRole('textbox', { name: labels.editor.edit });
@@ -950,7 +1137,7 @@ async function checkPresentationEdits(browser) {
   await button(labels.editor.background).click();
   const fill = page.getByRole('group', { name: labels.editor.fill, exact: true });
   await fill.getByRole('button', { name: labels.kinds.image, exact: true }).click();
-  await page.getByText(labels.editor.generate, { exact: true }).first().click();
+  await button(labels.editor.composeBackground).click();
   await page.getByRole('textbox', { name: labels.editor.imagePrompt }).fill('An understated background');
   await button(labels.editor.generate).click();
   const request = JSON.parse((await page.title()).slice(7));
@@ -1071,6 +1258,8 @@ async function main() {
     await checkMouseHighlight(browser);
     await checkPresentationEdits(browser);
     console.log('PPT formatting, image and gradient backgrounds, undo/redo and object-anchored comments survive saving');
+    await checkWholeTextFormatting(browser);
+    console.log('Whole-box, caret, range and initially empty text styles survive reopening');
     await checkInlineTextAndDirectInserts(browser);
     console.log('Inline text, range formatting, hyperlinks and direct insertion survive reopening the PPTX');
     await checkContextFormatting(browser);

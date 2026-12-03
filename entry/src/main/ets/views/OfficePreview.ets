@@ -117,19 +117,20 @@ function editorLabels(): Record<string, string> {
     'right': t('右'), 'top': t('上'), 'bottom': t('下'), 'center': t('居中'), 'middle': t('垂直居中'),
     'alignToSlide': t('对齐到幻灯片'), 'mixed': t('多个值'),
     'background': t('幻灯片背景'), 'solid': t('纯色'), 'gradient': t('渐变'), 'startColor': t('起始色'),
-    'endColor': t('结束色'), 'resetBackground': t('恢复主题背景'), 'layers': t('图层'), 'chooseImage': t('选图'),
+    'endColor': t('结束色'), 'resetBackground': t('恢复主题背景'), 'layers': t('图层'), 'chooseImage': t('选择图片'),
     'linkedImage': t('链接图片未嵌入'), 'imageUnavailable': t('图片加载失败'),
     'generate': t('生成背景图片'), 'imagePrompt': t('描述要生成的背景'),
+    'composeBackground': t('生成背景'), 'promptExample': t('例如：柔和的浅绿渐变，中央留白'),
     'generating': t('正在生成背景图片…'), 'loadingImage': t('正在读取图片…'), 'backgroundChanged': t('背景已更改，请重新选择图片。'),
-    'cover': t('填满'), 'contain': t('适应'), 'stretch': t('恢复裁切'), 'crop': t('裁切（%）'), 'restoreRatio': t('恢复图片比例'),
+    'cover': t('填满'), 'contain': t('适应'), 'stretch': t('恢复裁切'), 'crop': t('裁切（%）'), 'cropPicture': t('裁切图片'), 'restoreRatio': t('恢复图片比例'),
     'underline': t('下划线'), 'link': t('链接'), 'linkAddress': t('链接地址'),
     'moreFormat': t('更多格式设置'), 'editText': t('编辑文字'), 'textStyle': t('文字样式'), 'strike': t('删除线'),
     'textColor': t('文字颜色'), 'fillColor': t('填充颜色'), 'borderColor': t('边框颜色'), 'borderStyle': t('边框线型'),
     'noBorder': t('移除边框'), 'dash': t('虚线'), 'dot': t('点线'), 'justify': t('两端对齐'), 'verticalAlign': t('垂直对齐'),
     'invalidLink': t('请输入有效的网址或邮件链接。'), 'textLimit': t('单个文本框最多可输入 5000 个字符。'),
     'textEditFailed': t('无法应用文字修改。'),
-    'addComment': t('添加元素批注'), 'addPageComment': t('添加整页批注'), 'areaComment': t('框选批注'),
-    'noComments': t('没有批注'),
+    'addComment': t('添加元素批注'), 'areaComment': t('框选批注'),
+    'pageCommentPrompt': t('为本页写批注…'), 'keepPageComment': t('保留本页批注'),
     'missingPage': t('幻灯片已删除'), 'missingElement': t('元素已删除'), 'queueComment': t('选中'),
     'resolve': t('标记已解决'), 'reopen': t('重新打开'), 'edit': t('编辑'), 'delete': t('删除'), 'queued': t('已加入消息草稿'),
     'commentLimit': t('一份演示稿最多保存 500 条批注。'), 'fileLimit': t('文件超出读取上限。'),
@@ -430,7 +431,8 @@ export struct OfficePreview {
             .minFontSize(this.source.format === 'pptx' ? 1 : 8)
             .minLogicalFontSize(this.source.format === 'pptx' ? 1 : 8)
             .javaScriptAccess(true).domStorageAccess(false).databaseAccess(false).fileAccess(false)
-            .onlineImageAccess(false).blockNetwork(true).multiWindowAccess(false)
+            // ArkWeb also gates the PPT editor's local blob images here. Network loads remain blocked.
+            .onlineImageAccess(this.source.format === 'pptx').blockNetwork(true).multiWindowAccess(false)
             .onLoadIntercept((event) => event.data.isMainFrame() && (this.loading || event.data.getRequestUrl() !== HOST))
             .onPageEnd(() => { this.load(); })
             .onTitleReceive((event) => { this.receive(event.title); })

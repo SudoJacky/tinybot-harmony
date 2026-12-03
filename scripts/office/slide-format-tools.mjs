@@ -3,6 +3,32 @@ import { allowsSlideMotion, animateSlideChange, cancelSlideMotion, revealSlideSu
 export const textAlign = { l: 'left', ctr: 'center', r: 'right', just: 'justify' };
 export const alignments = Object.values(textAlign);
 export const textStyles = ['bold', 'italic', 'underline', 'strike'];
+export const fontFaces = ['HarmonyOS Sans SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Aptos', 'Arial', 'Calibri', 'Georgia', 'Times New Roman', 'Courier New'];
+export function textScope(range) { return range && range.end > range.start ? range : undefined; }
+
+export function fontSizeInput(parent, label, create) {
+  const size = create('input', parent, undefined, 'slide-text-size');
+  size.type = 'number';
+  size.min = 4;
+  size.max = 300;
+  size.step = .01;
+  size.placeholder = label;
+  size.setAttribute('aria-label', label);
+  return size;
+}
+
+export function fontPicker(parent, label, create, change) {
+  const face = create('select', parent, undefined, 'slide-text-font');
+  face.setAttribute('aria-label', label);
+  face.append(new Option(label, ''));
+  face.firstElementChild.disabled = true;
+  for (const family of fontFaces) face.append(new Option(family, family));
+  face.onchange = () => change(face.value);
+  return (value) => {
+    if (value && ![...face.options].some((option) => option.value === value)) face.append(new Option(value, value));
+    if (document.activeElement !== face) face.value = value || '';
+  };
+}
 export const borderPatterns = ['solid', 'dash', 'dot'];
 
 export function setSwatch(button, color) {

@@ -148,6 +148,7 @@ export struct WorkspacePanel {
   }
 
   private locked(): boolean { return this.busy || this.app.busy; }
+  private localPresentation(): boolean { return this.officeSource?.format === 'pptx' && !this.files?.isCloudPath(this.selected); }
   private join(name: string): string { return (this.directory ? this.directory + '/' : '') + name; }
   private fileName(path: string): string { return path.split('/').pop() || t("文件.txt"); }
   private toast(message: string): void { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
@@ -624,12 +625,24 @@ export struct WorkspacePanel {
   }
 
   @Builder
-  backupMenu() {
+  fileMenu() {
     Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('导出修改前备份') })).id('workspace-export-backup')
-        .enabled(!this.locked()).onClick(() => this.exportBaseline())
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('恢复原版') })).id('workspace-restore')
-        .enabled(!this.locked() && this.previewError.length === 0).onClick(() => this.confirmRestore())
+      if (this.localPresentation()) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('分享'), icon: $r('sys.symbol.share') })).id('workspace-share')
+          .onClick(() => this.fileAction('share', this.selected))
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('导出'), icon: $r('sys.symbol.square_and_arrow_down') })).id('workspace-export')
+          .onClick(() => this.fileAction('export', this.selected))
+      }
+      if (this.baseline?.existed) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('导出修改前备份') })).id('workspace-export-backup')
+          .enabled(!this.locked()).onClick(() => this.exportBaseline())
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('恢复原版') })).id('workspace-restore')
+          .enabled(!this.locked() && this.previewError.length === 0).onClick(() => this.confirmRestore())
+      }
+      if (this.localPresentation()) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('删除'), icon: $r('sys.symbol.trash'), danger: true })).id('workspace-delete')
+          .onClick(() => this.confirmDelete(this.selected))
+      }
     }
   }
 
@@ -645,7 +658,7 @@ export struct WorkspacePanel {
         Column({ space: 1 }) {
           Text(this.fileName(this.selected)).fontFamily(this.appearance.fontFamily).fontSize(16).fontWeight(FontWeight.Medium).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-          Text(this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
+          Text(this.officeDirty ? t('有未保存的修改') : this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
             this.files?.isCloudPath(this.selected) ? t('WebDAV · {0}', [this.directory]) :
             this.embedded ? this.workspaceTitle : this.directory || t("工作区")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
             .fontColor(this.dirty() ? this.appearance.accent : $r('app.color.text_tertiary'))
@@ -658,15 +671,15 @@ export struct WorkspacePanel {
           Button(t("编辑")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.tonalSmall).enabled(!this.locked())
             .onClick(() => { this.editing = true; })
         }
-        if (!this.editing && this.baseline?.existed) {
+        if (!this.editing && (this.baseline?.existed || this.localPresentation())) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(22).fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
-          }.fontFamily(this.appearance.fontFamily).id('workspace-backup-menu').width(40).height(40)
+          }.fontFamily(this.appearance.fontFamily).id('workspace-backup-menu').width(44).height(44)
             .backgroundColor(Color.Transparent).accessibilityText(t('文件操作')).bindTips(t('文件操作'), { appearingTime: 550 })
             .hoverEffect(this.locked() ? HoverEffect.None : HoverEffect.Highlight)
             .clickEffect(!this.locked() && this.appearance.effectStrength > 0 ? Motion.press : null)
             .enabled(!this.locked())
-            .bindMenu(this.backupMenu, { systemMaterial: this.appearance.menu, mask: false })
+            .bindMenu(this.fileMenu, { systemMaterial: this.appearance.menu, mask: false })
         }
         if (this.embedded && !this.tabbed) {
           IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-file-preview',
@@ -738,7 +751,7 @@ export struct WorkspacePanel {
           }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
         }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
       }
-      if (!this.editing) {
+      if (!this.editing && this.officeSource?.format !== 'pptx') {
         Row() {
           if (!this.imagePath && !this.officeSource && !HTML_FILE.test(this.selected) && !this.previewError) {
             this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference())

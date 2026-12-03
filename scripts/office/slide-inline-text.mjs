@@ -1,9 +1,7 @@
 import { slideTextPatch } from './slide-elements.mjs';
 import { slideIcon } from './slide-controls.mjs';
-import { alignments, formatPanels, formatToolbar, positionFormatTools, setSwatch, textStyles } from './slide-format-tools.mjs';
+import { alignments, fontPicker, fontSizeInput, formatPanels, formatToolbar, positionFormatTools, setSwatch, textScope, textStyles } from './slide-format-tools.mjs';
 import { revealSlideSurface } from './slide-motion.mjs';
-
-const fontFaces = ['HarmonyOS Sans SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Aptos', 'Arial', 'Calibri', 'Georgia', 'Times New Roman', 'Courier New'];
 
 // The browser may add block wrappers and caret-only breaks when editing. Use the same
 // text offsets for the live selection, pending replacements, and the DrawingML runs.
@@ -48,7 +46,10 @@ function readText(editor) {
     if (node !== editor && /^(DIV|P)$/.test(node.tagName) && !node.querySelector('p, div')) {
       paragraphs.push({ start, end: text.length, align: node.dataset.textAlign || 'left' });
     }
-    if (!seen) points.push({ node, start: text.length, end: text.length });
+    if (!seen) {
+      points.push({ node, start: text.length, end: text.length });
+      if (node.matches('span[data-text-size]')) runs.push({ start, end: start, style: node });
+    }
   }
   visit(editor);
   return {
@@ -80,13 +81,7 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
   const tools = create('div', canvas.closest('.stage'), undefined, 'slide-text-tools');
   const row = create('div', tools, undefined, 'slide-text-tool-row');
   tools.hidden = true;
-  const size = create('input', row, undefined, 'slide-text-size');
-  size.type = 'number';
-  size.min = 4;
-  size.max = 300;
-  size.step = .01;
-  size.placeholder = strings.fontSize;
-  size.setAttribute('aria-label', strings.fontSize);
+  const size = fontSizeInput(row, strings.fontSize, create);
   const commands = create('div', row, undefined, 'slide-format-commands');
   const styles = control(commands, strings.textStyle, undefined, 'textStyle');
   function toggleStyle(parent, key) {
@@ -114,12 +109,7 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
   const panels = formatPanels(tools, position);
   const styleRow = create('div', tools, undefined, 'slide-format-pane slide-text-style');
   styles.onclick = panels.add(styles, styleRow, 'inline-text-style');
-  const face = create('select', styleRow, undefined, 'slide-text-font');
-  face.setAttribute('aria-label', strings.font);
-  face.append(new Option(strings.font, ''));
-  face.firstElementChild.disabled = true;
-  for (const family of fontFaces) face.append(new Option(family, family));
-  face.onchange = () => apply({ fontFace: face.value });
+  const setFace = fontPicker(styleRow, strings.font, create, (fontFace) => apply({ fontFace }));
   const toggles = create('div', styleRow, undefined, 'slide-format-options');
   const emphasis = [underline, ...textStyles.filter((key) => key !== 'underline').map((key) => toggleStyle(toggles, key))];
   const alignRow = create('div', tools, undefined, 'slide-format-pane slide-format-options');
@@ -169,27 +159,23 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
     if (!session) return;
     const model = readText(session.node);
     if (!tools.contains(document.activeElement)) session.range = selection(model) ?? session.range;
-    const { start, end } = session.range;
-    const selected = model.runs.filter((run) => run.start < end && start < run.end && start < end);
+    const range = textScope(session.range);
+    const selected = range ? model.runs.filter((run) => run.start < range.end && range.start < run.end) : model.runs;
     const values = (name) => new Set(selected.map(({ style }) => style.dataset[name]));
     const sizes = values('textSize');
     if (document.activeElement !== size) size.value = sizes.size === 1 ? [...sizes][0] : '';
-    size.disabled = styles.disabled = color.disabled = link.disabled = !selected.length;
+    link.disabled = !model.text.length;
     for (const [key, button] of emphasis) {
       const states = new Set(selected.map(({ style }) => style.hasAttribute('data-text-' + key)));
-      button.disabled = !selected.length;
       button.setAttribute('aria-pressed', states.size > 1 ? 'mixed' : String(states.has(true)));
     }
     const families = values('textFont');
     const currentFont = families.size === 1 ? [...families][0] : '';
-    if (currentFont && ![...face.options].some((option) => option.value === currentFont)) face.append(new Option(currentFont, currentFont));
-    if (document.activeElement !== face) face.value = currentFont || '';
-    face.disabled = !selected.length;
+    setFace(currentFont);
     const colors = values('textColor');
     session.color = colors.size === 1 ? [...colors][0] : undefined;
     setSwatch(color, session.color);
-    const paragraphStyles = new Set(model.paragraphs.filter((paragraph) => start <= paragraph.end &&
-      (start === end ? paragraph.start <= start : paragraph.start < end)).map((paragraph) => paragraph.align));
+    const paragraphStyles = new Set(model.paragraphs.filter((p) => !range || (range.start <= p.end && p.start < range.end)).map((p) => p.align));
     const currentAlign = paragraphStyles.size === 1 ? [...paragraphStyles][0] : undefined;
     if (align.dataset.align !== (currentAlign || 'left')) {
       align.dataset.align = currentAlign || 'left';
@@ -199,7 +185,7 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
     const urls = values('textLink');
     session.address = urls.size === 1 ? [...urls][0] : undefined;
     link.toggleAttribute('data-linked', [...urls].some(Boolean));
-    if (!selected.length && panels.current() !== 'inline-text-alignment') panels.close();
+    if (link.disabled && panels.current() === 'inline-text-link') panels.close();
     updateNavigation();
     position();
   }
@@ -236,6 +222,10 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
     node.oninput = () => {
       if (!session.composing) { sync(); updateTools(); }
     };
+    // selectionchange is deferred. Capture a just-collapsed caret before a toolbar input takes focus.
+    for (const event of ['keyup', 'pointerup', 'focusout']) {
+      node.addEventListener(event, updateTools, { signal: composition.signal });
+    }
     node.addEventListener('compositionstart', () => { session.composing = true; }, { signal: composition.signal });
     node.addEventListener('compositionend', () => { session.composing = false; sync(); updateTools(); }, { signal: composition.signal });
     if (tools.hidden) {
@@ -290,7 +280,9 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
   }
 
   function apply(format, range = session?.range, group) {
-    return !!range && (range.start !== range.end || format.align) && finish({ ...format, textRange: range }, false, group);
+    if (!range) return false;
+    const scope = textScope(range);
+    return finish(scope ? { ...format, textRange: scope } : format, false, group);
   }
 
   function editLink() {
@@ -328,6 +320,7 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
     if (size.value && size.validity.valid) apply({ fontSize: Number(size.value) }, session?.range, sizeGroup ??= {});
   };
   tools.addEventListener('pointerdown', (event) => {
+    if (session?.node.contains(document.activeElement)) updateTools();
     if (event.target.closest('button')) event.preventDefault();
   });
   document.addEventListener('selectionchange', updateTools);

@@ -368,6 +368,17 @@ function styleRun(node, run) {
   if (run.font) node.style.fontFamily = run.font + ', sans-serif';
 }
 
+function styleSlideText(node, run, annotate) {
+  styleRun(node, run);
+  node.style.textDecorationLine = [run.underline && 'underline', run.strike && 'line-through'].filter(Boolean).join(' ');
+  if (!annotate) return;
+  node.dataset.textSize = String(run.size);
+  if (run.font) node.dataset.textFont = run.font;
+  if (run.color) node.dataset.textColor = run.color;
+  for (const key of ['bold', 'italic', 'underline', 'strike']) node.toggleAttribute('data-text-' + key, run[key]);
+  if (run.link) node.dataset.textLink = run.link;
+}
+
 function renderWord() {
   const page = element('article', undefined, viewport, 'word');
   function blocks(list, parent) {
@@ -937,6 +948,10 @@ function drawSlide(canvas, slide, number, annotate) {
         p.dataset.textSize = String(fontSize || 18);
         p.dataset.textAlign = p.style.textAlign;
       }
+      // A browser can insert the first character beside the empty span, directly in <p>.
+      if (paragraph.runs.length && paragraph.runs.every((run) => !run.text)) {
+        styleSlideText(p, paragraph.runs[0], annotate);
+      }
       if (paragraph.bullet) {
         const bullet = element('span', '• ', p);
         bullet.setAttribute('data-slide-bullet', '');
@@ -946,15 +961,7 @@ function drawSlide(canvas, slide, number, annotate) {
         if (run.text === '\n') { element('br', undefined, p).setAttribute('data-slide-break', ''); continue; }
         const span = element('span', run.text, p);
         span.style.fontSize = (run.size * 12700 / data.width * 100) + 'cqw';
-        if (annotate) {
-          span.dataset.textSize = String(run.size);
-          if (run.font) span.dataset.textFont = run.font;
-          if (run.color) span.dataset.textColor = run.color;
-          for (const key of ['bold', 'italic', 'underline', 'strike']) span.toggleAttribute('data-text-' + key, run[key]);
-          if (run.link) span.dataset.textLink = run.link;
-        }
-        styleRun(span, run);
-        span.style.textDecorationLine = [run.underline ? 'underline' : '', run.strike ? 'line-through' : ''].filter(Boolean).join(' ');
+        styleSlideText(span, run, annotate);
         if (run.link) {
           span.title = run.link;
           if (!run.color) span.style.color = 'var(--slide-link, #2855a6)';

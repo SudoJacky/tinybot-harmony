@@ -209,17 +209,18 @@ export function readPptxPreview(entries, main, slideIndex) {
       const paragraphs = textBody ? children(textBody, DRAW, 'p').map((paragraph) => {
         const properties = first(paragraph, DRAW, 'pPr');
         const defaults = first(properties, DRAW, 'defRPr');
-        const runs = children(paragraph, DRAW).filter((run) => ['r', 'br', 'fld'].includes(run.localName)).map((run) => {
-          const format = first(run, DRAW, 'rPr');
+        const nodes = children(paragraph, DRAW).filter((run) => ['r', 'br', 'fld'].includes(run.localName));
+        const runs = (nodes.length ? nodes : [undefined]).map((run) => {
+          const format = run ? first(run, DRAW, 'rPr') : first(paragraph, DRAW, 'endParaRPr');
           const attr = (name) => format?.getAttribute(name) || defaults?.getAttribute(name);
           const font = (first(format, DRAW, 'latin') || first(defaults, DRAW, 'latin'))?.getAttribute('typeface');
           const underline = attr('u'), strike = attr('strike');
           const link = textLink(format);
           const directColor = rgb(first(first(format, DRAW, 'solidFill'), DRAW, 'srgbClr'));
-          return { text: run.localName === 'br' ? '\n' : first(run, DRAW, 't')?.textContent || '', size: Number(attr('sz')) / 100 || 18,
+          return { text: run?.localName === 'br' ? '\n' : first(run, DRAW, 't')?.textContent || '', size: Number(attr('sz')) / 100 || 18,
             color: link ? directColor : paint(format) || paint(defaults), font: font?.startsWith('+') ? theme?.fontFace : font,
             bold: ['1', 'true'].includes(attr('b')), italic: ['1', 'true'].includes(attr('i')),
-            underline: underline ? underline !== 'none' : !!link, strike: !!strike && strike !== 'noStrike', link, field: run.localName === 'fld' };
+            underline: underline ? underline !== 'none' : !!link, strike: !!strike && strike !== 'noStrike', link, field: run?.localName === 'fld' };
         });
         return { runs, bullet: !!first(properties, DRAW, 'buChar'), align: properties?.getAttribute('algn') };
       }) : [];
