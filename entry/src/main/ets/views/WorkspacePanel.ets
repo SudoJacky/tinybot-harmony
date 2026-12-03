@@ -38,6 +38,8 @@ const MARKDOWN_FILE: RegExp = /\.(md|markdown)$/i;
 const OFFICE_FILE: RegExp = /\.(docx|xlsx|pptx)$/i;
 const HTML_FILE: RegExp = /\.html?$/i;
 
+interface PresentationImageChoice { path?: string; gallery?: boolean; }
+
 function pad(value: number): string { return value < 10 ? '0' + value : value.toString(); }
 async function binaryDigest(bytes: Uint8Array): Promise<string> {
   const hash = cryptoFramework.createMd('SHA256');
@@ -93,6 +95,16 @@ export struct WorkspacePanel {
   @State private truncated: boolean = false;
   @State private insetTop: number = 0;
   @State private insetBottom: number = 0;
+  @State private showImagePicker: boolean = false;
+  @State private imagePickerPath: string = '';
+  @State private imageEntries: WorkspaceEntry[] = [];
+  @State private imageListingPending: boolean = false;
+  @State private imagePickerError: string = '';
+  @State private imageNextOffset: number = -1;
+  private imageListing?: Cancellation;
+  private imageChoice?: PresentationImageChoice;
+  private completeImageChoice?: (choice: PresentationImageChoice | undefined) => void;
+  private cancelImageChoice?: () => void;
   private files?: NativeWorkspaceFiles;
   private listingRequest?: Cancellation;
   aboutToAppear(): void {
@@ -238,16 +250,128 @@ export struct WorkspacePanel {
   }
 
   private async presentationAsset(request: OfficeSlideAssetRequest, cancellation: Cancellation): Promise<PresentationImage | undefined> {
-    if (request.kind === 'pick') { return await pickPresentationImage(cancellation); }
+    if (request.kind === 'pick' && this.files) {
+      const files = this.files;
+      const choice = await this.choosePresentationImage(cancellation);
+      cancellation.check();
+      if (!choice) { return undefined; }
+      if (choice.gallery) { return await pickPresentationImage(cancellation); }
+      if (choice.path) {
+        return await presentationImage(await files.readJobInput(choice.path, MAX_IMAGE_BYTES, cancellation), cancellation);
+      }
+    }
     if (request.kind === 'generate') {
       return await generatePresentationImage(this.app.providerProfiles, this.app.productivity.options?.imageGeneration,
         request.prompt ?? '', request.aspect ?? 0, cancellation);
     }
-    if (request.kind === 'workspace' && request.path && this.files &&
-      this.entries.some((entry) => entry.kind === 'file' && this.join(entry.name) === request.path && IMAGE_FILE.test(entry.name))) {
-      return await presentationImage(await this.files.readJobInput(request.path, MAX_IMAGE_BYTES, cancellation), cancellation);
-    }
     throw new Error(t('图片加载失败'));
+  }
+
+  private choosePresentationImage(cancellation: Cancellation): Promise<PresentationImageChoice | undefined> {
+    cancellation.check();
+    return new Promise<PresentationImageChoice | undefined>((resolve) => {
+      this.imageChoice = undefined;
+      this.completeImageChoice = resolve;
+      this.cancelImageChoice = cancellation.onCancel(() => {
+        this.imageChoice = undefined;
+        this.showImagePicker = false;
+        this.imagePickerClosed();
+      });
+      this.showImagePicker = true;
+      this.listPresentationImages('');
+    });
+  }
+
+  private imagePickerClosed(): void {
+    const complete = this.completeImageChoice;
+    this.completeImageChoice = undefined;
+    this.cancelImageChoice?.();
+    this.cancelImageChoice = undefined;
+    this.imageListing?.cancel();
+    this.imageListing = undefined;
+    complete?.(this.imageChoice);
+    this.imageChoice = undefined;
+  }
+
+  private async listPresentationImages(directory: string, offset: number = 0): Promise<void> {
+    const files = this.files;
+    if (!files) { return; }
+    this.imageListing?.cancel();
+    const request = new Cancellation();
+    this.imageListing = request;
+    this.imagePickerPath = directory;
+    if (!offset) { this.imageEntries = []; }
+    this.imageListingPending = true;
+    this.imagePickerError = '';
+    this.imageNextOffset = -1;
+    try {
+      const listed = await files.list(directory || '.', request, offset);
+      if (this.imageListing !== request) { return; }
+      const entries = listed.entries.filter((entry: WorkspaceEntry) => {
+        const path = directory ? directory + '/' + entry.name : entry.name;
+        return !files.isShared(path) && (entry.kind === 'directory' || entry.kind === 'file' && IMAGE_FILE.test(entry.name));
+      });
+      this.imageEntries = this.imageEntries.concat(entries).sort((a, b) =>
+        (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1) || a.name.localeCompare(b.name));
+      this.imageNextOffset = listed.nextOffset ?? -1;
+    } catch (error) {
+      if (this.imageListing === request) {
+        Diagnostics.log('warn', 'workspace', 'mutation_failed', undefined, error as Error);
+        this.imagePickerError = (error as Error).message;
+      }
+    } finally {
+      if (this.imageListing === request) { this.imageListingPending = false; }
+    }
+  }
+
+  private usePresentationImage(choice: PresentationImageChoice): void {
+    this.imageChoice = choice;
+    this.showImagePicker = false;
+  }
+
+  @Builder
+  private presentationImagePicker() {
+    Column({ space: Space.sm }) {
+      Row({ space: Space.sm }) {
+        if (this.imagePickerPath) {
+          Button(t('上一级')).attributeModifier(Btn.textSmall).onClick(() =>
+            this.listPresentationImages(this.imagePickerPath.split('/').slice(0, -1).join('/')))
+        }
+        Text(this.imagePickerPath || t('工作区')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        Button(t('从系统相册选择')).attributeModifier(Btn.textSmall).onClick(() => this.usePresentationImage({ gallery: true }))
+      }.width('100%')
+      if (this.imagePickerError) { Banner({ text: this.imagePickerError }) }
+      List() {
+        ForEach(this.imageEntries, (entry: WorkspaceEntry) => {
+          ListItem() {
+            Button() {
+              Row({ space: Space.sm }) {
+                SymbolGlyph(entry.kind === 'directory' ? $r('sys.symbol.folder') : $r('sys.symbol.picture'))
+                  .fontSize(19).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
+                Text(entry.name).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              }.width('100%').padding({ left: Space.sm, right: Space.sm })
+            }.width('100%').height(48).backgroundColor(Color.Transparent)
+              .onClick(() => {
+                const path = this.imagePickerPath ? this.imagePickerPath + '/' + entry.name : entry.name;
+                if (entry.kind === 'directory') { this.listPresentationImages(path); }
+                else { this.usePresentationImage({ path: path }); }
+              })
+          }
+        }, (entry: WorkspaceEntry) => this.imagePickerPath + '/' + entry.name)
+        if (this.imageListingPending) {
+          ListItem() { ShuffleLoader({ diameter: 28, label: t('等待中') }).width('100%').padding(Space.sm) }
+        } else if (this.imageNextOffset >= 0) {
+          ListItem() {
+            Button(t('加载更多')).attributeModifier(Btn.textSmall)
+              .onClick(() => this.listPresentationImages(this.imagePickerPath, this.imageNextOffset))
+          }
+        } else if (!this.imageEntries.length && !this.imagePickerError) {
+          ListItem() { Text(t('此文件夹没有可选图片')).fontSize(Font.small).padding(Space.sm) }
+        }
+      }.width('100%').layoutWeight(1)
+    }.width('100%').height('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.page })
   }
 
   private async annotateOffice(source: OfficePreviewSource, target: FileAnnotationTarget, comment: string): Promise<void> {
@@ -585,6 +709,9 @@ export struct WorkspacePanel {
               onSlideAsset: (request, cancellation) => this.presentationAsset(request, cancellation),
               onSlideComments: (items) => this.queuePresentationComments(source.threadId, items) })
           }.width('100%').layoutWeight(1)
+            .bindSheet($$this.showImagePicker, this.presentationImagePicker(), { radius: Radius.sheet, title: { title: t('选图') },
+              height: SheetSize.LARGE, showClose: true, systemMaterial: this.appearance.surface,
+              onDisappear: () => this.imagePickerClosed() })
         }, (source: OfficePreviewSource) => source.path + ':' + source.version)
       } else if (HTML_FILE.test(this.selected) && !this.previewError) {
         ForEach([this.selected], (path: string) => {

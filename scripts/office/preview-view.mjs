@@ -48,7 +48,6 @@ let slideBase;
 let slideEditor;
 let slideCopy;
 let assetChunks = [];
-let availableImages = [];
 
 function element(tag, text, parent, className) {
   const node = document.createElement(tag);
@@ -279,7 +278,6 @@ function setAnnotationMode(value) {
 }
 
 window.updateOfficeImages = (paths) => {
-  availableImages = paths;
   const list = document.getElementById('image-files');
   list.replaceChildren(...paths.map((path) => new Option(path, path)));
 };
@@ -623,7 +621,7 @@ function renderSlides() {
       moveEarlier.disabled = busy || active === 0;
       moveLater.disabled = busy || active === data.slides.length - 1;
     },
-    active: () => active, navigate: show, imagePaths: () => availableImages,
+    active: () => active, navigate: show,
     areaMode: () => {
       setAnnotationMode(!mode);
       if (mode) canvas.focus({ preventScroll: true });
@@ -833,11 +831,28 @@ function drawVector(box, shape) {
   box.append(svg);
 }
 
+function drawSlidePicture(box, picture, annotate) {
+  const unavailable = (reason) => {
+    box.dataset.imageIssue = reason;
+    const label = reason === 'linked' ? labels?.editor.linkedImage || 'Linked image' : labels?.editor.imageUnavailable || 'Image unavailable';
+    const placeholder = element('div', undefined, box, 'slide-picture-placeholder');
+    if (annotate) {
+      placeholder.setAttribute('role', 'img');
+      placeholder.setAttribute('aria-label', label);
+      placeholder.title = label;
+    }
+    placeholder.append(slideIcon('image'));
+  };
+  if (picture.issue) unavailable(picture.issue);
+  else drawPicture(box, picture, () => unavailable('decode'));
+}
+
 function drawSlide(canvas, slide, number, annotate) {
   const background = slide.background;
+  canvas.removeAttribute('data-image-issue');
   canvas.style.background = background.type === 'solid' ? background.color : background.type === 'gradient' ?
     'linear-gradient(' + (background.angle + 90) + 'deg,' + background.stops.map((stop) => stop.color + ' ' + stop.offset + '%').join(',') + ')' : '#fff';
-  if (background.type === 'image') drawPicture(canvas, background);
+  if (background.type === 'image') drawSlidePicture(canvas, background, annotate);
   if (annotate) canvas.dataset.location = 'Slide ' + number;
   for (const shape of slide.shapes) {
     const box = element('div', undefined, canvas, 'shape');
@@ -865,7 +880,7 @@ function drawSlide(canvas, slide, number, annotate) {
         for (const cell of row) element(index === 0 ? 'th' : 'td', cell, tr);
       });
     } else if (shape.photo) {
-      drawPicture(box, shape.photo);
+      drawSlidePicture(box, shape.photo, annotate);
     } else if (!shape.paragraphs.length) {
       drawVector(box, shape);
     } else {
@@ -923,11 +938,13 @@ function slideIssues(canvas) {
   const page = canvas.getBoundingClientRect();
   const objects = [];
   const issues = [];
+  if (canvas.dataset.imageIssue) issues.push({ kind: 'image-unavailable', element: 'background', reason: canvas.dataset.imageIssue });
   const overflow = (box, boundary) => box.left < boundary.left - 2 || box.top < boundary.top - 2 ||
     box.right > boundary.right + 2 || box.bottom > boundary.bottom + 2;
   for (const node of canvas.children) {
     const box = node.getBoundingClientRect();
     const id = node.dataset.element || node.dataset.location;
+    if (node.dataset.imageIssue) issues.push({ kind: 'image-unavailable', element: id, reason: node.dataset.imageIssue });
     const paragraph = node.querySelector('p');
     const lines = [];
     if (paragraph) {
@@ -1144,11 +1161,13 @@ window.reviewOfficeSlides = async () => {
     canvas.style.height = data.height / 9525 + 'px';
     drawSlide(canvas, data.slides[0], 1, true);
     await document.fonts.ready;
-    const pages = data.slides.map((slide, index) => {
+    const pages = [];
+    for (const [index, slide] of data.slides.entries()) {
       canvas.replaceChildren();
       drawSlide(canvas, slide, index + 1, true);
-      return { page: index + 1, charts: slide.shapes.filter((shape) => shape.chart).length, ...slideIssues(canvas) };
-    });
+      await Promise.all([...canvas.querySelectorAll('img')].map((image) => image.decode().catch(() => image.dispatchEvent(new Event('error')))));
+      pages.push({ page: index + 1, charts: slide.shapes.filter((shape) => shape.chart).length, ...slideIssues(canvas) });
+    }
     officeReview = { engine: 'Tinybot PPT preview', slideCount: pages.length,
       issueCount: pages.reduce((count, page) => count + page.issueCount, 0), pages };
     frame.remove();

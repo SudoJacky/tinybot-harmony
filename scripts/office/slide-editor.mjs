@@ -65,11 +65,16 @@ function compactEdits(sequence) {
   return edits.reverse();
 }
 
-export function drawPicture(parent, picture) {
+export function drawPicture(parent, picture, onError) {
   const { source, crop, inset } = picture;
   const frame = create('div', parent, undefined, 'slide-picture');
   Object.assign(frame.style, { left: inset.l + '%', top: inset.t + '%', right: inset.r + '%', bottom: inset.b + '%' });
   const image = create('img', frame);
+  image.addEventListener('error', () => {
+    if (!frame.isConnected) return;
+    frame.remove();
+    onError();
+  }, { once: true });
   image.src = source;
   image.alt = '';
   positionPicture(image, crop);
@@ -910,12 +915,6 @@ export function buildSlideEditor(view) {
     };
     const row = buttonRow(parent);
     labeledControl(row, strings.chooseImage, () => requestAsset('pick', {}, target()), 'image').disabled = !!assetRequest;
-    const paths = view.imagePaths();
-    if (paths.length) {
-      field(parent, strings.workspaceImage, 'select', '', (path) => {
-        if (path) requestAsset('workspace', { path }, target());
-      }, { items: [['', strings.chooseImage], ...paths.map((path) => [path, path])] }).disabled = !!assetRequest;
-    }
     if (!item) {
       const group = details(parent, strings.generate);
       const input = create('textarea', group);
@@ -1165,7 +1164,12 @@ export function buildSlideEditor(view) {
 
   function pictureFields(item) {
     assetControls(sectionFields(body), item);
-    if (!item.photo) return;
+    const issue = item.photo?.issue || selectionNode()?.dataset.imageIssue;
+    if (issue) {
+      create('p', body, issue === 'linked' ? strings.linkedImage : strings.imageUnavailable, 'slide-editor-empty');
+      return;
+    }
+    if (!item.photo?.source) return;
     const row = buttonRow(body);
     for (const fit of ['cover', 'contain', 'stretch']) {
       control(row, strings[fit], async () => {

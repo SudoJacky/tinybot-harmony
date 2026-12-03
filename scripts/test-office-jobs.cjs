@@ -149,6 +149,10 @@ async function main() {
   const workspaceCode = new WorkspaceCode(workspace, new WorkspaceTools(workspace), executor, async () => library, async (encoded) => {
     const slideCount = [...parts(Buffer.from(encoded, 'base64')).keys()].filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length;
     return JSON.stringify({ slideCount });
+  }, async (bytes, cancellation) => {
+    cancellation.check();
+    assert.deepEqual(Buffer.from(bytes), files.get('generated-images/cover.webp'));
+    return files.get('dot.png');
   });
   const codeTool = new CodeExecutionTools({ execute() { throw Error('Missing invocation context'); } }, workspaceCode);
   const readOnly = new RuleTools(codeTool, true);
@@ -270,14 +274,31 @@ async function main() {
   assert.equal(get('deck.pptx', 'ppt/slides/slide1.xml'), get('deck-edited.pptx', 'ppt/slides/slide1.xml'));
 
   files.set('dot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZioAAAAASUVORK5CYII=', 'base64'));
+  files.set('generated-images/cover.webp', Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64'));
   success(await write('styled.pptx', `office.pptx({
     theme:{name:"Coastal",fontFace:"Arial",background:"112233",text:"F8F2E4",accent:"50C8AD"},
     slides:[{elements:[
       {id:"badge",type:"shape",shape:"star5",x:1,y:1,w:2,h:2,fill:"accent",rotate:15},
       {id:"heading",type:"text",text:"Quarterly review",x:3,y:1,w:5,h:1,fontSize:36,bold:true},
-      {id:"illustration",type:"image",x:8,y:1,w:3,h:3,alt:"Company illustration",data:await workspace.read("dot.png")}
+      {id:"illustration",type:"image",x:8,y:1,w:3,h:3,alt:"Company illustration",data:await workspace.readSlideImage("generated-images/cover.webp")}
     ]},{elements:[]}]})`));
   const originalSlide = get('styled.pptx', 'ppt/slides/slide1.xml');
+  const linked = parts(files.get('styled.pptx'), true);
+  const linkedSlidePath = 'ppt/slides/slide1.xml';
+  const linkedRelsPath = 'ppt/slides/_rels/slide1.xml.rels';
+  linked.set(linkedSlidePath, Buffer.from(originalSlide.replace(/(<a:blip )r:embed=/, '$1r:link=')));
+  const linkedRels = linked.get(linkedRelsPath).toString('utf8').replace(/Target="\.\.\/media\/[^"\r\n]+"/,
+    'Target="https://example.invalid/cover.png" TargetMode="External"');
+  assert.match(linkedRels, /TargetMode="External"/);
+  linked.set(linkedRelsPath, Buffer.from(linkedRels));
+  for (const name of linked.keys()) if (name.startsWith('ppt/media/')) linked.delete(name);
+  files.set('linked.pptx', storedZip(linked));
+  success(await write('linked-repaired.pptx', `office.editPptx(await workspace.read("linked.pptx"),[
+    {slide:1,element:"illustration",changes:{data:await workspace.read("dot.png")}}])`));
+  const repairedSlide = get('linked-repaired.pptx', linkedSlidePath);
+  assert.match(repairedSlide, /<a:blip r:embed=/);
+  assert.doesNotMatch(repairedSlide, /<a:blip[^>]*r:link=/);
+  assert.ok([...parts(files.get('linked-repaired.pptx')).keys()].some((name) => /^ppt\/media\/.*\.png$/.test(name)));
   const sourceVersion = createHash('sha256').update(files.get('styled.pptx')).digest('base64');
   failure(await run('return await workspace.read("styled.pptx","stale");', {}), /FS_STALE_VERSION/);
   const batch = success(await run(`

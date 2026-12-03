@@ -425,6 +425,7 @@ export function updateSlideElement(document, entries, path, links, name, changes
     const relation = addImage(entries, path, links, changes.data, identity(item).getAttribute('id'));
     const blip = child(child(item, PRESENTATION, 'blipFill'), DRAWING, 'blip');
     blip.setAttributeNS(OFFICE_REL, 'r:embed', relation);
+    blip.removeAttributeNS(OFFICE_REL, 'link');
   }
   if (Object.hasOwn(changes, 'crop') || Object.hasOwn(changes, 'inset')) {
     const fill = child(item, PRESENTATION, 'blipFill');

@@ -320,6 +320,11 @@
 .presentation .slide-gradient-sample { grid-column: 1 / -1; min-height: 44px; border: 1px solid var(--panel-line); border-radius: 9px; }
 .presentation .slide-picture { position: absolute; overflow: hidden; pointer-events: none; }
 .presentation .slide-picture img { position: absolute; max-width: none; display: block; object-fit: fill; }
+.presentation .slide-picture-placeholder {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  border: 1px dashed #8c9aa6; background: #edf1f3; color: #58646d;
+}
+.presentation .slide-picture-placeholder .tool-icon { width: 5cqw; height: 5cqw; max-width: 50%; max-height: 65%; }
 .presentation .slide-shape-shadow { filter: drop-shadow(0 .35cqw .42cqw #0005); }
 .presentation .slide-edit-outline {
   z-index: 1; position: absolute; pointer-events: none;

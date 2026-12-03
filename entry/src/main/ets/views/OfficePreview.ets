@@ -26,7 +26,6 @@ export interface OfficePreviewSource {
 
 export interface OfficeSlideAssetRequest {
   kind?: string;
-  path?: string;
   prompt?: string;
   aspect?: number;
 }
@@ -119,7 +118,8 @@ function editorLabels(): Record<string, string> {
     'alignToSlide': t('对齐到幻灯片'), 'mixed': t('多个值'),
     'background': t('幻灯片背景'), 'solid': t('纯色'), 'gradient': t('渐变'), 'startColor': t('起始色'),
     'endColor': t('结束色'), 'resetBackground': t('恢复主题背景'), 'layers': t('图层'), 'chooseImage': t('选图'),
-    'workspaceImage': t('工作区图片'), 'generate': t('生成背景图片'), 'imagePrompt': t('描述要生成的背景'),
+    'linkedImage': t('链接图片未嵌入'), 'imageUnavailable': t('图片加载失败'),
+    'generate': t('生成背景图片'), 'imagePrompt': t('描述要生成的背景'),
     'generating': t('正在生成背景图片…'), 'loadingImage': t('正在读取图片…'), 'backgroundChanged': t('背景已更改，请重新选择图片。'),
     'cover': t('填满'), 'contain': t('适应'), 'stretch': t('恢复裁切'), 'crop': t('裁切（%）'), 'restoreRatio': t('恢复图片比例'),
     'underline': t('下划线'), 'link': t('链接'), 'linkAddress': t('链接地址'),
