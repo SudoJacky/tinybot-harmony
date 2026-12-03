@@ -4,6 +4,7 @@ import { drawSlideChart } from './slide-chart-view.mjs';
 import { buildInsertPicker, presetKey, slideIcon } from './slide-controls.mjs';
 import { bindDraftDrag, decorateDraft, initialDraftBounds, positionDraft } from './slide-draft.mjs';
 import { buildSlideEditor, drawPicture } from './slide-editor.mjs';
+import { allowsSlideMotion, animateSlideChange, cancelSlideMotion, revealSlideSurface } from './slide-motion.mjs';
 
 const toolbar = document.getElementById('toolbar');
 const viewport = document.getElementById('viewport');
@@ -175,7 +176,7 @@ function lockSlideControls(locked) {
   for (const tool of toolbar.querySelectorAll('.creation-tools button')) tool.disabled = locked;
   modeButton.disabled = locked;
   const thumbnails = viewport.querySelector('.slides');
-  if (thumbnails) thumbnails.inert = locked;
+  if (thumbnails) thumbnails.inert = locked || !thumbnails.closest('.deck').classList.contains('with-rail');
   const pager = toolbar.querySelector('.slide-navigation');
   if (pager) pager.inert = locked;
   viewport.classList.toggle('writing', locked);
@@ -208,7 +209,10 @@ function openComment(target, x, y, range) {
   imagePath.hidden = assetField.hidden = target.insert?.type !== 'image';
   placementButton.hidden = !target.insert || target.insert.type === 'slide';
   note.placeholder = target.insert ? labels.prompts[target.insert.type] : labels.placeholder;
-  if (format === 'pptx') { note.style.height = ''; note.rows = 1; }
+  if (format === 'pptx') {
+    note.rows = 1;
+    fitNote();
+  }
   drawRequestOutline();
   if (range) {
     CSS.highlights?.set('office-annotation', new Highlight(range));
@@ -216,6 +220,7 @@ function openComment(target, x, y, range) {
     commentExcerpt.hidden = false;
   }
   positionComment();
+  if (format === 'pptx') animateSlideChange(form, { opacity: .25 }, { opacity: 1 });
   note.focus({ preventScroll: true });
 }
 
@@ -344,6 +349,7 @@ function markers() {
         element('p', mark.comment, entry);
       }
       markDialog.showModal();
+      if (format === 'pptx') revealSlideSurface(markDialog);
     }, label);
     pin.className = 'stage-mark';
     pin.classList.toggle('grouped', group.length > 1);
@@ -423,7 +429,9 @@ selectionAction.onpointerdown = (event) => event.preventDefault();
 function renderSlides() {
   const workbench = element('div', undefined, viewport, 'slide-workbench');
   const deck = element('div', undefined, workbench, 'deck');
-  const rail = element('nav', undefined, deck, 'slides');
+  const railTrack = element('div', undefined, deck, 'slide-rail');
+  const railClip = element('div', undefined, railTrack, 'slide-rail-clip');
+  const rail = element('nav', undefined, railClip, 'slides');
   rail.id = 'slide-thumbnails';
   rail.setAttribute('aria-label', labels.thumbnails);
   const strip = element('div', undefined, rail, 'thumbnail-strip');
@@ -444,8 +452,15 @@ function renderSlides() {
   pages.setAttribute('aria-controls', rail.id);
   function setRail(open) {
     deck.classList.toggle('with-rail', open);
+    rail.inert = !open || viewport.classList.contains('writing');
     pages.setAttribute('aria-expanded', String(open));
   }
+  railTrack.addEventListener('transitionend', (event) => {
+    if (event.target === railTrack && event.propertyName === 'grid-template-rows') revealCurrent();
+  });
+  deck.addEventListener('transitionend', (event) => {
+    if (event.target === deck && event.propertyName === 'grid-template-columns') revealCurrent();
+  });
   setRail(!narrow.matches);
   narrow.onchange = () => setRail(!narrow.matches);
   const previous = button('', navigation, () => show(active - 1), labels.previous);
@@ -487,6 +502,8 @@ function renderSlides() {
     }
     const focused = document.activeElement;
     const { from, to } = moved;
+    const before = allowsSlideMotion() && [thumbnails[from], thumbnails[to]].map((node) => [node, node.getBoundingClientRect()]);
+    for (const [node] of before || []) cancelSlideMotion(node);
     const [item] = thumbnails.splice(from, 1);
     thumbnails.splice(to, 0, item);
     strip.insertBefore(item, thumbnails[to + 1] ?? null);
@@ -494,6 +511,11 @@ function renderSlides() {
     numberThumbnail(thumbnails[from], from);
     show(index, true);
     if (focused === item) item.focus({ preventScroll: true });
+    for (const [node, origin] of before || []) {
+      const end = node.getBoundingClientRect();
+      animateSlideChange(node, { translate: (origin.left - end.left) + 'px ' + (origin.top - end.top) + 'px' },
+        { translate: '0px 0px' }, 190);
+    }
   }
   const canvas = element('div', undefined, frame, 'slide');
   canvas.tabIndex = -1;
@@ -552,6 +574,11 @@ function renderSlides() {
     viewport.style.removeProperty('--review-height');
     placementHint.hidden = false;
     viewport.classList.add('annotating');
+    // Coordinate selection starts on the final canvas geometry.
+    for (const animation of workbench.getAnimations({ subtree: true })) {
+      if (animation.transitionProperty?.startsWith('grid-template-')) animation.finish();
+    }
+    revealSlideSurface(placementHint);
     canvas.focus({ preventScroll: true });
   };
   imagePath.placeholder = labels.asset;
@@ -577,7 +604,7 @@ function renderSlides() {
   }
 
   function revealCurrent() {
-    if (rail.clientWidth) thumbnails[active].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (!rail.inert && rail.clientWidth) thumbnails[active]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   function repaint(index) {
@@ -595,6 +622,7 @@ function renderSlides() {
   function show(index, keepSelection = false) {
     const slide = data.slides[index];
     if (!slide || submitting || pending || (slideEditor && !slideEditor.finishText())) return;
+    const direction = index - active;
     active = index;
     clearTarget();
     canvas.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
@@ -610,6 +638,7 @@ function renderSlides() {
     drawSlide(canvas, slide, index + 1, true);
     markers();
     if (!keepSelection) slideEditor?.changePage();
+    if (!keepSelection && direction) revealSlideSurface(frame, Math.sign(direction) * 10, 0);
     revealCurrent();
   }
 
@@ -648,7 +677,9 @@ function finishPlacement(bounds, x, y) {
   drawRequestOutline();
   commentAnchor = { x, y };
   form.hidden = false;
+  fitNote();
   positionComment();
+  animateSlideChange(form, { opacity: .25 }, { opacity: 1 });
   note.focus({ preventScroll: true });
 }
 
@@ -1180,6 +1211,7 @@ window.renderOffice = (type, strings, copy = false) => {
   try {
     format = type;
     document.documentElement.classList.toggle('presentation', type === 'pptx');
+    document.documentElement.removeAttribute('data-slide-pointer');
     labels = strings;
     slideCopy = copy;
     data = readLoadedOffice(format);

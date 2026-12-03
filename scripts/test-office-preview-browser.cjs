@@ -217,6 +217,7 @@ async function checkMobileInspector(browser) {
   const layerButton = panel.getByRole('button', { name: labels.editor.layers, exact: true });
   await page.locator('.stage [data-element="layer-1"]').tap();
   await page.getByRole('button', { name: labels.editor.format, exact: true }).tap();
+  await panel.evaluate((node) => Promise.all(node.parentElement.getAnimations().map((animation) => animation.finished)));
   const originalScroll = await fields.evaluate((node) => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
   assert.ok(originalScroll > 0);
   await layerButton.tap();
@@ -280,6 +281,108 @@ async function checkMobileInspector(browser) {
   assert.notEqual(pressed.shadow, 'none');
   assert.doesNotMatch(pressed.shadow, /rgb(a)?\(23, 73, 180/);
   await page.mouse.up();
+  await page.close();
+}
+
+async function checkSlideMotion(browser, touch) {
+  const page = await browser.newPage({
+    viewport: { width: touch ? 390 : 980, height: 680 }, hasTouch: touch, isMobile: touch,
+    reducedMotion: 'no-preference',
+  });
+  await openOffice(page, 'pptx', [{ title: 'First page', body: ['Content'] }, { title: 'Second page' }]);
+
+  const inspect = page.getByRole('button', { name: labels.editor.format, exact: true });
+  const pages = page.getByRole('button', { name: new RegExp('^' + labels.thumbnails) });
+  const panel = page.locator('.slide-editor-panel');
+  const workbench = page.locator('.slide-workbench');
+  const split = touch ? 'grid-template-rows' : 'grid-template-columns';
+  const railTrack = page.locator(touch ? '.slide-rail' : '.deck');
+  const tap = (button) => touch ? button.tap() : button.click();
+
+  async function sample(button, target, property, dimension) {
+    // Sample the actual transition at fixed times, independent of host frame rate.
+    await target.evaluate((node, { property, dimension }) => {
+      window.slideMotionSample = new Promise((resolve) => {
+        document.addEventListener('click', () => requestAnimationFrame(() => {
+          if (node.matches('details')) {
+            const heights = [];
+            const measure = () => {
+              heights.push(node.getBoundingClientRect().height);
+              if (heights.length < 14) requestAnimationFrame(measure);
+              else resolve([heights[0], heights[3], heights.at(-1)]);
+            };
+            measure();
+            return;
+          }
+          const animation = node.getAnimations().find((candidate) => property ?
+            candidate.transitionProperty === property : !candidate.transitionProperty);
+          if (!animation) { resolve(undefined); return; }
+          const { duration } = animation.effect.getComputedTiming();
+          animation.pause();
+          const values = [0, duration / 3, duration].map((time) => {
+            animation.currentTime = time;
+            if (dimension) return (node.querySelector('.stage') || node).getBoundingClientRect()[dimension];
+            return Number(getComputedStyle(node).opacity);
+          });
+          animation.finish();
+          resolve(values);
+        }), { once: true });
+      });
+    }, { property, dimension });
+    await tap(button);
+    const values = await page.evaluate(() => window.slideMotionSample);
+    assert.ok(values, 'Missing transition on ' + target);
+    assert.ok(values[1] > Math.min(values[0], values[2]) && values[1] < Math.max(values[0], values[2]),
+      'No intermediate layout or opacity on ' + target + ': ' + values);
+    return values;
+  }
+
+  const axis = touch ? 'height' : 'width';
+  const open = await sample(inspect, workbench, split, axis);
+  assert.ok(open[0] > open[2]);
+  const layers = panel.getByRole('button', { name: labels.editor.layers, exact: true });
+  if (touch) {
+    const bigger = await sample(panel.getByRole('button', { name: labels.editor.expandPanel }), workbench, split, 'height');
+    assert.ok(bigger[0] > bigger[2]);
+    await sample(panel.getByRole('button', { name: labels.editor.collapsePanel }), workbench, split, 'height');
+    await sample(layers, workbench, split, 'height');
+    await sample(layers, workbench, split, 'height');
+    const image = panel.locator('.slide-background-kinds').getByRole('button', { name: labels.kinds.image, exact: true });
+    await sample(image, panel.locator('.slide-background-fields'));
+    const generate = panel.locator('details').filter({ hasText: labels.editor.generate });
+    await sample(generate.locator('summary'), generate, 'block-size', 'height');
+    await sample(generate.locator('summary'), generate, 'block-size', 'height');
+  } else await sample(layers, panel.locator('.slide-editor-fields'));
+  await sample(panel.getByRole('button', { name: labels.close, exact: true }), workbench, split, axis);
+  assert.equal(await panel.evaluate((node) => node.inert), true);
+
+  const rail = page.locator('.slides');
+  await sample(pages, railTrack, split, axis);
+  assert.equal(await rail.evaluate((node) => node.inert), !touch);
+  await sample(pages, railTrack, split, axis);
+  assert.equal(await rail.evaluate((node) => node.inert), touch);
+
+  const frame = page.locator('.stage .slide-frame');
+  const next = page.getByRole('button', { name: labels.next, exact: true });
+  await sample(next, frame);
+  const previous = page.getByRole('button', { name: labels.previous, exact: true });
+  await previous.press('Enter');
+  assert.equal(await frame.evaluate((node) => node.getAnimations().length), 0);
+
+  const bounds = await inspect.boundingBox();
+  const clickAt = touch ? page.touchscreen.tap.bind(page.touchscreen) : page.mouse.click.bind(page.mouse);
+  await clickAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await clickAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  assert.equal(await inspect.getAttribute('aria-expanded'), 'false');
+  assert.equal(await panel.evaluate((node) => node.inert), true);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => !document.querySelector('.slide-workbench').getAnimations({ subtree: true })
+    .some((animation) => animation.id === 'ppt-layout'));
+  await tap(inspect);
+  assert.equal(await workbench.evaluate((node) => node.getAnimations({ subtree: true })
+    .filter((animation) => !['background-color', 'visibility'].includes(animation.transitionProperty)).length), 0);
+  assert.equal(await panel.evaluate((node) => node.inert), false);
   await page.close();
 }
 
@@ -440,7 +543,7 @@ async function checkInserts(browser, width) {
     assert.equal(target.slide, 2);
     assert.equal(target.insert.type, type);
     assert.equal(target.insert.preset, preset);
-    if (type === 'table') assert.ok(target.bounds.x >= .4 - .01 && target.bounds.y > .3);
+    if (type === 'table') assert.ok(target.bounds.x >= .4 - .01 && target.bounds.y > (narrow ? .62 : .3));
     marks.push({...target, label:target.location, comment, number:marks.length + 1});
     await page.evaluate((items) => { window.ackOfficeAnnotation(true); window.updateOfficeAnnotations(items); }, marks);
   }
@@ -501,9 +604,11 @@ async function checkInserts(browser, width) {
     await dragBy(centre.x, centre.y, dx, dy);
   }
   const resized = await outline.boundingBox();
-  await dragGrip(0, slideRect.y + slideRect.height - resized.y - resized.height + 3);
+  const beforeDrag = await area.boundingBox();
+  await dragGrip(0, beforeDrag.y + beforeDrag.height - resized.y - resized.height + 3);
   const atBottom = await outline.boundingBox();
-  assert.ok(Math.abs(atBottom.y + atBottom.height - slideRect.y - slideRect.height) < 2);
+  const afterDrag = await area.boundingBox();
+  assert.ok(Math.abs(atBottom.y + atBottom.height - afterDrag.y - afterDrag.height) < 2);
   const flipped = await grip.boundingBox();
   assert.ok(flipped.y + flipped.height <= atBottom.y + 2);
   await dragGrip(slideRect.width * .04, -slideRect.height * .15);
@@ -569,7 +674,7 @@ async function checkContextFormatting(browser) {
   assert.equal(await heading.locator('p').last().evaluate((node) => node.style.textAlign), 'left');
   assert.equal(await page.evaluate(() => getSelection().toString()), 'Edit');
   await button(inline, 'moreFormat').click();
-  assert.equal(await panel.isVisible(), true);
+  await panel.waitFor({ state: 'visible' });
   const exactSize = panel.getByRole('spinbutton', { name: labels.editor.fontSize, exact: true });
   await exactSize.fill('36');
   await exactSize.press('Tab');
@@ -898,8 +1003,10 @@ async function main() {
     await openOffice(page, 'pptx', [{ title: 'Review this slide', body: ['Slide content'] }]);
     await page.getByRole('button', { name: labels.editor.format, exact: true }).tap();
     const inspector = page.locator('.slide-editor-panel');
+    await inspector.evaluate((node) => Promise.all(node.parentElement.getAnimations().map((animation) => animation.finished)));
     const compact = (await inspector.boundingBox()).height;
     await page.getByRole('button', { name: labels.editor.expandPanel, exact: true }).tap();
+    await inspector.evaluate((node) => Promise.all(node.parentElement.getAnimations().map((animation) => animation.finished)));
     assert.ok((await inspector.boundingBox()).height > compact + 90);
     assert.ok((await page.locator('.stage .slide').boundingBox()).height > 120);
     await page.getByRole('button', { name: labels.editor.collapsePanel, exact: true }).tap();
@@ -954,6 +1061,9 @@ async function main() {
     console.log('Contextual type and shape formatting share the inspector and survive reopening the PPTX');
     await checkMobileInspector(browser);
     console.log('The phone inspector keeps layers visible and background controls compact with themed tap feedback');
+    await checkSlideMotion(browser, true);
+    await checkSlideMotion(browser, false);
+    console.log('PPT panels, thumbnails and slide navigation have intermediate motion on touch and desktop');
     await checkSlideOrder(browser, 980);
     await checkSlideOrder(browser, 680, true);
     await checkSlideOrder(browser, 320, true);

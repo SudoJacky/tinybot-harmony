@@ -6,6 +6,7 @@ import { initialDraftBounds } from './slide-draft.mjs';
 import { slideTextPatch } from './slide-elements.mjs';
 import { buildInlineText, showFormatSelection } from './slide-inline-text.mjs';
 import { alignments, borderPatterns, formatPanels, formatToolbar, positionFormatTools, setSwatch, textAlign, textStyles } from './slide-format-tools.mjs';
+import { animateSlideChange, revealSlideSurface } from './slide-motion.mjs';
 
 const EMU = 914400;
 const FILE_LIMIT = 20 * 1024 * 1024;
@@ -186,7 +187,7 @@ export function buildSlideEditor(view) {
   queueButton.className = 'slide-queue-button';
   const queueLabel = create('span', queueButton, labels.toDraft);
   const quickCommands = create('div', quick, undefined, 'slide-format-commands');
-  const quickPanels = formatPanels(positionQuickTools);
+  const quickPanels = formatPanels(quick, positionQuickTools);
   const quickEdit = control(quickCommands, strings.editText, () => editText(selected), 'edit');
   const quickTextColor = quickColor(quickCommands, strings.textColor, (item) => {
     const colors = new Set(item.paragraphs.flatMap((paragraph) => paragraph.runs.map((run) => run.color)));
@@ -405,7 +406,7 @@ export function buildSlideEditor(view) {
     }
     if (next !== 'format') detailRange = undefined;
     section = next;
-    panel.hidden = !section;
+    panel.inert = !section || locked;
     panel.setAttribute('aria-label', section === 'format' ? strings.format : strings.comments);
     workbench.classList.toggle('with-editor-panel', !!section);
     formatButton.setAttribute('aria-expanded', String(section === 'format'));
@@ -537,7 +538,8 @@ export function buildSlideEditor(view) {
     showFormatSelection(node, detailRange);
     quick.hidden = !node || !!section || locked || saving || selectingArea || inline.active();
     const context = quick.hidden ? undefined : slide().id + ':' + selected;
-    if (context !== quickContext) {
+    const switched = context !== quickContext;
+    if (switched) {
       quickContext = context;
       quickPanels.close();
     }
@@ -565,6 +567,7 @@ export function buildSlideEditor(view) {
       updateQuickNavigation();
     }
     positionQuickTools();
+    if (switched && context) revealSlideSurface(quick, 0, 0);
     if (!node && !highlightBounds) {
       if (highlighted) canvas.setAttribute('data-review-page', '');
       return;
@@ -934,7 +937,7 @@ export function buildSlideEditor(view) {
     }
   }
 
-  function backgroundFields() {
+  function backgroundFields(previousFill) {
     const current = slide().background;
     const color = current.type === 'solid' ? current.color : '#ffffff';
     const gradient = { type: 'gradient', start: current.stops?.[0]?.color || color,
@@ -943,15 +946,19 @@ export function buildSlideEditor(view) {
     type.setAttribute('role', 'group');
     type.setAttribute('aria-label', strings.fill);
     const fields = sectionFields(body);
+    fields.classList.add('slide-background-fields');
     for (const [key, label] of [['solid', strings.solid], ['gradient', strings.gradient], ['image', labels.kinds.image]]) {
       const button = control(type, label, () => {
         imageOptionsFor = key === 'image' ? slide().id : undefined;
-        if (key === 'image' || key === current.type) show(key);
+        if (key === 'image' || key === current.type) {
+          if (key !== fields.dataset.fill) show(key);
+        }
         else background(key === 'solid' ? color : gradient);
       });
       button.dataset.fill = key;
     }
-    function show(kind) {
+    function show(kind, previous = fields.dataset.fill) {
+      fields.dataset.fill = kind;
       for (const button of type.children) button.setAttribute('aria-pressed', String(button.dataset.fill === kind));
       fields.replaceChildren();
       if (kind === 'solid') {
@@ -990,8 +997,9 @@ export function buildSlideEditor(view) {
             canvas.style.background = preview.style.backgroundImage = gradientCss(angle);
           } });
       } else assetControls(fields);
+      if (previous && kind !== previous) animateSlideChange(fields, { opacity: .35 }, { opacity: 1 });
     }
-    show(imageOptionsFor === slide().id ? 'image' : current.type);
+    show(imageOptionsFor === slide().id ? 'image' : current.type, previousFill);
     labeledControl(body, strings.resetBackground, () => { imageOptionsFor = undefined; background(null); }, 'reset').className = 'slide-quiet-action';
   }
 
@@ -1206,7 +1214,7 @@ export function buildSlideEditor(view) {
     }
   }
 
-  function renderFormat() {
+  function renderFormat(previousFill) {
     const item = shape();
     heading.textContent = showLayers ? strings.layers : item ? inspectorTitle(item) : strings.background;
     heading.title = heading.textContent;
@@ -1227,7 +1235,7 @@ export function buildSlideEditor(view) {
       return;
     }
     layerButton.removeAttribute('aria-controls');
-    if (!item) { backgroundFields(); return; }
+    if (!item) { backgroundFields(previousFill); return; }
     if (item.picture) pictureFields(item);
     else if (!item.chart && !item.table) {
       if (item.paragraphs.length) textFields(item);
@@ -1328,6 +1336,9 @@ export function buildSlideEditor(view) {
     area.setAttribute('aria-pressed', String(selectingArea));
     const visible = comments.filter((comment) => comment.slideId === slide().id && (!selected || comment.objectId === selected))
       .sort((a, b) => Number(a.resolved) - Number(b.resolved));
+    const layout = visible.map((entry) => entry.id + ':' + entry.resolved).join(',');
+    const changed = body.dataset.commentLayout !== undefined && body.dataset.commentLayout !== layout;
+    body.dataset.commentLayout = layout;
     if (!visible.length) create('p', body, strings.noComments, 'slide-editor-empty');
     for (const entry of visible) {
       const article = create('article', body, undefined, 'slide-editor-comment');
@@ -1372,6 +1383,7 @@ export function buildSlideEditor(view) {
         });
         actions.hidden = true;
         message.hidden = true;
+        animateSlideChange(input, { opacity: .35 }, { opacity: 1 });
         input.focus();
       }, 'edit');
       control(actions, strings.delete, () => {
@@ -1379,6 +1391,7 @@ export function buildSlideEditor(view) {
         commit({ comments: comments.filter((item) => item !== entry) });
       }, 'delete').className = 'slide-delete-comment';
     }
+    return changed;
   }
 
   function refresh(fields = true) {
@@ -1397,16 +1410,21 @@ export function buildSlideEditor(view) {
     const sameContext = previousContext === contextKey;
     previousContext = contextKey;
     const scroll = sameContext ? body.scrollTop : 0;
+    const previousFill = sameContext ? body.querySelector('.slide-background-fields')?.dataset.fill : undefined;
     const expanded = new Map(Array.from(body.querySelectorAll('details'), (node) => [node.firstElementChild.textContent, node.open]));
     body.replaceChildren();
-    if (section === 'format') renderFormat();
-    else renderComments();
+    const commentLayoutChanged = section === 'comments' && renderComments();
+    if (section === 'format') {
+      delete body.dataset.commentLayout;
+      renderFormat(previousFill);
+    }
     for (const group of body.querySelectorAll('details')) {
       const previous = sameContext ? expanded.get(group.firstElementChild.textContent) : undefined;
       group.open = previous ?? group.dataset.defaultOpen === 'true';
     }
     body.inert = locked || !!saving;
     body.scrollTop = scroll;
+    if (!sameContext || commentLayoutChanged) animateSlideChange(body, { opacity: .35 }, { opacity: 1 });
     closeButton.disabled = locked;
     actions.inert = locked || !!saving;
   }
@@ -1476,6 +1494,7 @@ export function buildSlideEditor(view) {
     },
     setLock: (value) => {
       locked = value;
+      panel.inert = !section || value;
       tools.inert = value;
       refresh();
       if (!value && assetRequest?.ready) queueMicrotask(applyReadyAsset);

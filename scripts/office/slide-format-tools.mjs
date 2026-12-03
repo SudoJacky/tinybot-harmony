@@ -1,3 +1,5 @@
+import { allowsSlideMotion, animateSlideChange, cancelSlideMotion, revealSlideSurface } from './slide-motion.mjs';
+
 export const textAlign = { l: 'left', ctr: 'center', r: 'right', just: 'justify' };
 export const alignments = Object.values(textAlign);
 export const textStyles = ['bold', 'italic', 'underline', 'strike'];
@@ -25,16 +27,27 @@ export function positionFormatTools(tools, node) {
 }
 
 // Disclosure rows stay in the same floating surface, so inputs can use normal focus and keyboard behavior.
-export function formatPanels(reposition) {
+export function formatPanels(surface, reposition) {
   const entries = new Map();
   let current;
-  function show(key) {
+  function show(key, clicked = false) {
+    if (key === current) return;
+    const before = clicked && allowsSlideMotion() && surface.getBoundingClientRect();
+    if (before) cancelSlideMotion(surface);
     current = key;
     for (const [name, { trigger, row }] of entries) {
       row.hidden = name !== current;
       trigger.setAttribute('aria-expanded', String(!row.hidden));
     }
     reposition();
+    if (before) {
+      const after = surface.getBoundingClientRect();
+      // Keep the resized toolbar inside the space covered by its two visible positions.
+      const x = Math.min(before.left, Math.max(before.right, after.right) - after.width) - after.left;
+      const y = Math.min(before.top, Math.max(before.bottom, after.bottom) - after.height) - after.top;
+      if (x || y) animateSlideChange(surface, { translate: x + 'px ' + y + 'px' }, { translate: '0px 0px' });
+      if (key) revealSlideSurface(entries.get(key).row, 0, 0);
+    }
   }
   return {
     add(trigger, row, id) {
@@ -46,7 +59,7 @@ export function formatPanels(reposition) {
       trigger.setAttribute('aria-expanded', 'false');
       entries.set(id, { trigger, row });
       return (event) => {
-        show(current === id ? undefined : id);
+        show(current === id ? undefined : id, true);
         if (current && event?.detail === 0) row.querySelector('button:enabled, select:enabled, input:enabled')?.focus();
       };
     },

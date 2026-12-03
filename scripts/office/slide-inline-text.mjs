@@ -1,6 +1,7 @@
 import { slideTextPatch } from './slide-elements.mjs';
 import { slideIcon } from './slide-controls.mjs';
 import { alignments, formatPanels, formatToolbar, positionFormatTools, setSwatch, textStyles } from './slide-format-tools.mjs';
+import { revealSlideSurface } from './slide-motion.mjs';
 
 const fontFaces = ['HarmonyOS Sans SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Aptos', 'Arial', 'Calibri', 'Georgia', 'Times New Roman', 'Courier New'];
 
@@ -110,7 +111,7 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
   const moreButton = control(commands, strings.moreFormat, more, 'more');
   moreButton.setAttribute('aria-controls', inspectorId);
   const updateNavigation = formatToolbar(commands, strings.formatSelection);
-  const panels = formatPanels(position);
+  const panels = formatPanels(tools, position);
   const styleRow = create('div', tools, undefined, 'slide-format-pane slide-text-style');
   styles.onclick = panels.add(styles, styleRow, 'inline-text-style');
   const face = create('select', styleRow, undefined, 'slide-text-font');
@@ -237,7 +238,10 @@ export function buildInlineText({ canvas, strings, create, control, change, sign
     };
     node.addEventListener('compositionstart', () => { session.composing = true; }, { signal: composition.signal });
     node.addEventListener('compositionend', () => { session.composing = false; sync(); updateTools(); }, { signal: composition.signal });
-    tools.hidden = false;
+    if (tools.hidden) {
+      tools.hidden = false;
+      revealSlideSurface(tools, 0, 0);
+    }
     const offset = index ?? model.text.length;
     refresh();
     session.range = range ?? { start: offset, end: offset };
