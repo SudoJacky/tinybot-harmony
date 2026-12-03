@@ -139,11 +139,15 @@ export function buildSlideEditor(view) {
   const formatButton = control(tools, strings.format, (event) => toggle('format', event.detail === 0), 'format');
   const commentsButton = control(tools, strings.comments, (event) => toggle('comments', event.detail === 0), 'annotate');
   const quickSave = control(tools, strings.save, () => save(), 'save');
-  const layerButton = control(actions, strings.layers, () => {
+  const layerButton = control(actions, strings.layers, (event) => {
+    if (!inline.finish()) return;
     showLayers = !showLayers;
     refresh();
+    if (showLayers && event.detail === 0) {
+      (body.querySelector('[aria-current="true"]') || body.querySelector('button'))?.focus();
+    }
   }, 'layers');
-  const backgroundButton = control(actions, strings.background, () => { showLayers = false; select(undefined); }, 'background');
+  const backgroundButton = control(actions, strings.background, () => select(undefined), 'background');
   const sizeButton = control(actions, strings.expandPanel, () => {
     const expanded = workbench.classList.toggle('with-large-editor-panel');
     const label = expanded ? strings.collapsePanel : strings.expandPanel;
@@ -445,6 +449,7 @@ export function buildSlideEditor(view) {
 
   function select(id, reveal = false) {
     if (!inline.finish()) return false;
+    showLayers = false;
     detailRange = undefined;
     selected = id;
     highlighted = undefined;
@@ -538,7 +543,7 @@ export function buildSlideEditor(view) {
     }
     const { left, top, width, height, transform } = node.style;
     Object.assign(outline.style, { left, top, width, height, transform });
-    if (section !== 'format' || locked || saving || selectingArea || inline.active()) return;
+    if (section !== 'format' || showLayers || locked || saving || selectingArea || inline.active()) return;
     const move = create('span', outline, undefined, 'slide-edit-move');
     move.append(slideIcon('move'));
     move.title = strings.move;
@@ -866,7 +871,7 @@ export function buildSlideEditor(view) {
   function backgroundFields() {
     const current = slide().background;
     const color = current.type === 'solid' ? current.color : '#ffffff';
-    const type = create('div', body, undefined, 'slide-segmented');
+    const type = create('div', body, undefined, 'slide-segmented slide-background-kinds');
     type.setAttribute('role', 'group');
     type.setAttribute('aria-label', strings.fill);
     const fields = sectionFields(body);
@@ -895,11 +900,12 @@ export function buildSlideEditor(view) {
       } else if (kind === 'gradient') {
         const gradient = { type: 'gradient', start: current.stops?.[0]?.color || color,
           end: current.stops?.at(-1)?.color || '#8cabc8', angle: current.angle || 0 };
-        const preview = create('div', fields, undefined, 'slide-gradient-sample');
+        const colors = fieldsGrid(fields);
+        colors.classList.add('slide-gradient-colors');
+        const preview = create('div', colors, undefined, 'slide-gradient-sample');
         const draw = () => { preview.style.backgroundImage = 'linear-gradient(' + (gradient.angle + 90) + 'deg, ' + gradient.start + ', ' + gradient.end + ')'; };
         const changeGradient = (key, value) => { gradient[key] = value; draw(); };
         draw();
-        const colors = fieldsGrid(fields);
         field(colors, strings.startColor, 'color', hex(gradient.start), (value) => changeGradient('start', value));
         field(colors, strings.endColor, 'color', hex(gradient.end), (value) => changeGradient('end', value));
         const angle = (value) => changeGradient('angle', value);
@@ -1116,9 +1122,9 @@ export function buildSlideEditor(view) {
 
   function renderFormat() {
     const item = shape();
-    heading.textContent = item ? inspectorTitle(item) : strings.background;
+    heading.textContent = showLayers ? strings.layers : item ? inspectorTitle(item) : strings.background;
     heading.title = heading.textContent;
-    typeIcon.replaceChildren(slideIcon(objectIcon(item)));
+    typeIcon.replaceChildren(slideIcon(showLayers ? 'layers' : objectIcon(item)));
     layerButton.hidden = !slide().shapes.length;
     layerButton.setAttribute('aria-expanded', String(showLayers));
     backgroundButton.hidden = !item;
@@ -1127,12 +1133,14 @@ export function buildSlideEditor(view) {
       layers.id = 'slide-layer-list';
       layerButton.setAttribute('aria-controls', layers.id);
       for (const object of [...slide().shapes].reverse()) {
-        const button = labeledControl(layers, title(object), () => { showLayers = false; select(object.id); layerButton.focus(); }, objectIcon(object));
-        button.setAttribute('aria-pressed', String(object.id === item?.id));
+        const button = labeledControl(layers, inspectorTitle(object), (event) => {
+          if (select(object.id) && event.detail === 0) layerButton.focus({ preventScroll: true });
+        }, objectIcon(object));
+        if (object.id === selected) button.setAttribute('aria-current', 'true');
       }
-    } else {
-      layerButton.removeAttribute('aria-controls');
+      return;
     }
+    layerButton.removeAttribute('aria-controls');
     candidateControls(body);
     if (!item) { backgroundFields(); return; }
     if (item.picture) pictureFields(item);
@@ -1284,6 +1292,7 @@ export function buildSlideEditor(view) {
   }
 
   function refresh() {
+    workbench.classList.toggle('with-layer-list', showLayers);
     signal();
     drawSelection();
     drawPins();
@@ -1294,7 +1303,7 @@ export function buildSlideEditor(view) {
     quickSave.setAttribute('aria-label', caption);
     saveLabel.textContent = caption;
     if (!section) return;
-    const contextKey = section + ':' + slide().id + ':' + (selected || '');
+    const contextKey = (showLayers ? 'layers' : section) + ':' + slide().id + ':' + (selected || '');
     const sameContext = previousContext === contextKey;
     previousContext = contextKey;
     const scroll = sameContext ? body.scrollTop : 0;
@@ -1324,7 +1333,12 @@ export function buildSlideEditor(view) {
     if (event.target.closest('textarea,input,select,[contenteditable]')) return;
     if (event.key === 'Escape') {
       if (quickPanels.close(quick.contains(event.target))) { event.preventDefault(); return; }
-      if (selected) select(undefined);
+      if (showLayers) {
+        event.preventDefault();
+        showLayers = false;
+        refresh();
+        layerButton.focus({ preventScroll: true });
+      } else if (selected) select(undefined);
       else if (section) closeButton.click();
       return;
     }
@@ -1364,6 +1378,10 @@ export function buildSlideEditor(view) {
       if (value) select(undefined);
       else refresh();
     },
-    changePage: () => { selected = highlighted = highlightBounds = detailRange = undefined; refresh(); },
+    changePage: () => {
+      showLayers = false;
+      selected = highlighted = highlightBounds = detailRange = undefined;
+      refresh();
+    },
     setLock: (value) => { locked = value; tools.inert = value; refresh(); } };
 }

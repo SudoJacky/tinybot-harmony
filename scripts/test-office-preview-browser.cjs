@@ -205,6 +205,83 @@ async function checkWordAnnotation(browser) {
   await page.close();
 }
 
+async function checkMobileInspector(browser) {
+  const page = await browser.newPage({ viewport: { width: 360, height: 520 }, hasTouch: true, isMobile: true });
+  await openOffice(page, 'pptx', { slides: [{ elements: Array.from({ length: 12 }, (_, index) => ({
+    type: 'text', id: 'layer-' + (index + 1), text: 'Layer ' + (index + 1),
+    x: 1, y: .4 + index * .55, w: 5, h: .42, fontSize: 22,
+  })) }, { elements: [] }] });
+  const panel = page.locator('.slide-editor-panel');
+  const fields = panel.locator('.slide-editor-fields');
+  const layerButton = panel.getByRole('button', { name: labels.editor.layers, exact: true });
+  await page.locator('.stage [data-element="layer-1"]').tap();
+  await page.getByRole('button', { name: labels.editor.format, exact: true }).tap();
+  const originalScroll = await fields.evaluate((node) => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
+  assert.ok(originalScroll > 0);
+  await layerButton.tap();
+  const layers = panel.locator('.slide-layer-list');
+  const firstLayer = layers.getByRole('button').first();
+  const placement = await firstLayer.evaluate((row) => {
+    const { x, y, width, height } = row.getBoundingClientRect();
+    const scroller = row.closest('.slide-editor-fields');
+    return { hittable: row.contains(document.elementFromPoint(x + width / 2, y + height / 2)), scroll: scroller.scrollTop };
+  });
+  assert.equal(placement.hittable, true, 'Layer list opened outside the visible fields: ' + JSON.stringify({ originalScroll, ...placement }));
+  assert.equal(await panel.locator('h2').textContent(), labels.editor.layers);
+  assert.equal(await fields.locator('details').count(), 0);
+  assert.equal(await layers.getByRole('button').count(), 12);
+  await fields.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  assert.equal(await layers.getByRole('button').last().evaluate((row) => {
+    const { x, y, width, height } = row.getBoundingClientRect();
+    return row.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), true);
+  await fields.evaluate((node) => { node.scrollTop = 0; });
+  await firstLayer.tap();
+  assert.equal(await layers.count(), 0);
+  assert.equal(await panel.locator('h2').textContent(), 'Layer 12');
+  await layerButton.press('Enter');
+  assert.equal(await layers.getByRole('button', { name: 'Layer 12' }).evaluate((row) => document.activeElement === row), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await layerButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(await layerButton.evaluate((button) => document.activeElement === button), true);
+  await layerButton.tap();
+  await page.getByRole('button', { name: labels.next, exact: true }).tap();
+  assert.equal(await layers.count(), 0);
+  assert.equal(await layerButton.isVisible(), false);
+
+  await page.setViewportSize({ width: 320, height: 520 });
+  const fills = panel.getByRole('group', { name: labels.editor.fill, exact: true });
+  const solid = fills.getByRole('button', { name: labels.editor.solid, exact: true });
+  const gradient = fills.getByRole('button', { name: labels.editor.gradient, exact: true });
+  const image = fills.getByRole('button', { name: labels.kinds.image, exact: true });
+  assert.ok((await fills.boundingBox()).height <= 44);
+  assert.equal(await solid.getAttribute('aria-pressed'), 'true');
+  await gradient.tap();
+  const preview = await panel.locator('.slide-gradient-sample').boundingBox();
+  const endColor = panel.locator('.slide-gradient-colors .slide-color-control').last();
+  const colors = await endColor.boundingBox();
+  assert.ok(preview.x > colors.x && preview.y < colors.y + colors.height);
+  const fieldBox = await fields.boundingBox();
+  assert.ok(colors.y + colors.height <= fieldBox.y + fieldBox.height);
+  assert.equal(await endColor.evaluate((button) => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), true);
+  await image.tap();
+  assert.equal(await panel.getByRole('button', { name: labels.editor.chooseImage, exact: true }).isVisible(), true);
+  assert.equal(await image.evaluate((button) => getComputedStyle(button).webkitTapHighlightColor), 'rgba(0, 0, 0, 0)');
+  const close = panel.getByRole('button', { name: labels.close, exact: true });
+  const closeBounds = await close.boundingBox();
+  await page.mouse.move(closeBounds.x + closeBounds.width / 2, closeBounds.y + closeBounds.height / 2);
+  await page.mouse.down();
+  const pressed = await close.evaluate((button) => ({ active: button.matches(':active'), shadow: getComputedStyle(button).boxShadow }));
+  assert.equal(pressed.active, true);
+  assert.notEqual(pressed.shadow, 'none');
+  assert.doesNotMatch(pressed.shadow, /rgb(a)?\(23, 73, 180/);
+  await page.mouse.up();
+  await page.close();
+}
+
 async function checkSlideOrder(browser, width, touch = false) {
   const viewport = { width, height: 800 };
   const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch });
@@ -811,6 +888,8 @@ async function main() {
     console.log('Inline text, range formatting, hyperlinks and direct insertion survive reopening the PPTX');
     await checkContextFormatting(browser);
     console.log('Contextual type and shape formatting share the inspector and survive reopening the PPTX');
+    await checkMobileInspector(browser);
+    console.log('The phone inspector keeps layers visible and background controls compact with themed tap feedback');
     await checkSlideOrder(browser, 980);
     await checkSlideOrder(browser, 680, true);
     await checkSlideOrder(browser, 320, true);
