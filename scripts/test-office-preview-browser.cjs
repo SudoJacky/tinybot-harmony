@@ -258,6 +258,17 @@ async function checkMobileInspector(browser) {
   const image = fills.getByRole('button', { name: labels.kinds.image, exact: true });
   assert.ok((await fills.boundingBox()).height <= 44);
   assert.equal(await solid.getAttribute('aria-pressed'), 'true');
+  const palette = panel.locator('.slide-background-color');
+  const layout = await palette.evaluate((node) => {
+    const chip = node.querySelector('.slide-color-control').getBoundingClientRect();
+    const swatches = [...node.querySelectorAll('.slide-color-swatch')];
+    return swatches.map((swatch) => {
+      const bounds = swatch.getBoundingClientRect();
+      return bounds.left >= chip.right && bounds.top === chip.top && bounds.right <= node.getBoundingClientRect().right &&
+        bounds.width >= 30 && getComputedStyle(swatch, '::before').borderRadius === '50%';
+    });
+  });
+  assert.deepEqual(layout, [true, true, true, true, true]);
   await gradient.tap();
   const preview = await panel.locator('.slide-gradient-sample').boundingBox();
   const endColor = panel.locator('.slide-gradient-colors .slide-color-control').last();
@@ -347,6 +358,10 @@ async function checkSlideMotion(browser, touch) {
     await sample(panel.getByRole('button', { name: labels.editor.collapsePanel }), workbench, split, 'height');
     await sample(layers, workbench, split, 'height');
     await sample(layers, workbench, split, 'height');
+    const indicator = panel.locator('.slide-background-indicator');
+    const gradient = panel.locator('.slide-background-kinds').getByRole('button', { name: labels.editor.gradient, exact: true });
+    const selection = await sample(gradient, indicator, undefined, 'x');
+    assert.ok(selection[0] < selection[2]);
     const image = panel.locator('.slide-background-kinds').getByRole('button', { name: labels.kinds.image, exact: true });
     await sample(image, panel.locator('.slide-background-fields'));
     const generate = panel.locator('details').filter({ hasText: labels.editor.generate });
@@ -369,10 +384,11 @@ async function checkSlideMotion(browser, touch) {
   await previous.press('Enter');
   assert.equal(await frame.evaluate((node) => node.getAnimations().length), 0);
 
-  const bounds = await inspect.boundingBox();
   const clickAt = touch ? page.touchscreen.tap.bind(page.touchscreen) : page.mouse.click.bind(page.mouse);
-  await clickAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-  await clickAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const bounds = await inspect.boundingBox();
+    await clickAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  }
   assert.equal(await inspect.getAttribute('aria-expanded'), 'false');
   assert.equal(await panel.evaluate((node) => node.inert), true);
 

@@ -6,7 +6,7 @@ import { initialDraftBounds } from './slide-draft.mjs';
 import { slideTextPatch } from './slide-elements.mjs';
 import { buildInlineText, showFormatSelection } from './slide-inline-text.mjs';
 import { alignments, borderPatterns, formatPanels, formatToolbar, positionFormatTools, setSwatch, textAlign, textStyles } from './slide-format-tools.mjs';
-import { animateSlideChange, revealSlideSurface } from './slide-motion.mjs';
+import { animateSlideChange, moveLiquidIndicator, revealSlideSurface } from './slide-motion.mjs';
 
 const EMU = 914400;
 const FILE_LIMIT = 20 * 1024 * 1024;
@@ -910,14 +910,17 @@ export function buildSlideEditor(view) {
     }
   }
 
-  function assetControls(parent, item) {
+  function assetControls(parent, item, issue) {
     const target = () => {
       const picture = item && shape();
       return { slideId: slide().id, id: picture?.id,
         aspect: picture ? picture.w * data.width / (picture.h * data.height) : data.width / data.height };
     };
-    const row = buttonRow(parent);
-    labeledControl(row, strings.chooseImage, () => requestAsset('pick', {}, target()), 'image').disabled = !!assetRequest;
+    const row = create('div', parent, undefined, 'slide-image-actions');
+    if (issue) create('span', row, issue === 'linked' ? strings.linkedImage : strings.imageUnavailable, 'slide-image-issue');
+    const picker = labeledControl(row, strings.chooseImage, () => requestAsset('pick', {}, target()), 'image');
+    picker.className = 'slide-image-picker';
+    picker.disabled = !!assetRequest;
     if (!item) {
       const group = details(parent, strings.generate);
       const input = create('textarea', group);
@@ -937,35 +940,47 @@ export function buildSlideEditor(view) {
     }
   }
 
-  function backgroundFields(previousFill) {
+  function backgroundFields(previousFill, existingKinds) {
     const current = slide().background;
     const color = current.type === 'solid' ? current.color : '#ffffff';
     const gradient = { type: 'gradient', start: current.stops?.[0]?.color || color,
       end: current.stops?.at(-1)?.color || '#8cabc8', angle: current.angle || 0 };
-    const type = create('div', body, undefined, 'slide-segmented slide-background-kinds');
-    type.setAttribute('role', 'group');
-    type.setAttribute('aria-label', strings.fill);
+    const type = existingKinds ?? create('div', body, undefined, 'slide-background-kinds');
+    const kinds = [['solid', strings.solid], ['gradient', strings.gradient], ['image', labels.kinds.image]];
+    if (!existingKinds) {
+      type.setAttribute('role', 'group');
+      type.setAttribute('aria-label', strings.fill);
+      create('span', type, undefined, 'slide-background-indicator').setAttribute('aria-hidden', 'true');
+      for (const [, label] of kinds) control(type, label);
+    }
+    const indicator = type.firstElementChild;
+    const choices = [...type.querySelectorAll('button')];
     const fields = sectionFields(body);
     fields.classList.add('slide-background-fields');
-    for (const [key, label] of [['solid', strings.solid], ['gradient', strings.gradient], ['image', labels.kinds.image]]) {
-      const button = control(type, label, () => {
+    kinds.forEach(([key], index) => {
+      const button = choices[index];
+      button.onclick = () => {
         imageOptionsFor = key === 'image' ? slide().id : undefined;
         if (key === 'image' || key === current.type) {
           if (key !== fields.dataset.fill) show(key);
         }
         else background(key === 'solid' ? color : gradient);
-      });
-      button.dataset.fill = key;
-    }
+      };
+    });
     function show(kind, previous = fields.dataset.fill) {
       fields.dataset.fill = kind;
-      for (const button of type.children) button.setAttribute('aria-pressed', String(button.dataset.fill === kind));
+      const slot = kinds.findIndex(([key]) => key === kind);
+      const move = () => type.style.setProperty('--background-slot', slot);
+      if (previous && previous !== kind) moveLiquidIndicator(indicator, move);
+      else move();
+      choices.forEach((button, index) => button.setAttribute('aria-pressed', String(index === slot)));
       fields.replaceChildren();
       if (kind === 'solid') {
-        field(fields, strings.color, 'color', hex(color), (value, group) => background(value, active(), group));
+        const row = create('div', fields, undefined, 'slide-background-color');
+        field(row, strings.color, 'color', hex(color), (value, group) => background(value, active(), group));
         const themes = Object.entries(data.theme || {}).filter(([key, value]) => ['background', 'text', 'muted', 'accent', 'accent2'].includes(key) && /^[\da-f]{6}$/i.test(value));
         if (themes.length) {
-          const palette = buttonRow(fields);
+          const palette = buttonRow(row);
           palette.classList.add('slide-theme-palette');
           for (const [key, value] of themes) {
             const swatch = control(palette, strings.color + ' #' + value, () => background(key));
@@ -1171,13 +1186,9 @@ export function buildSlideEditor(view) {
   }
 
   function pictureFields(item) {
-    assetControls(sectionFields(body), item);
     const issue = item.photo?.issue || selectionNode()?.dataset.imageIssue;
-    if (issue) {
-      create('p', body, issue === 'linked' ? strings.linkedImage : strings.imageUnavailable, 'slide-editor-empty');
-      return;
-    }
-    if (!item.photo?.source) return;
+    assetControls(sectionFields(body), item, issue);
+    if (issue || !item.photo?.source) return;
     const row = buttonRow(body);
     for (const fit of ['cover', 'contain', 'stretch']) {
       control(row, strings[fit], async () => {
@@ -1214,7 +1225,7 @@ export function buildSlideEditor(view) {
     }
   }
 
-  function renderFormat(previousFill) {
+  function renderFormat(previousFill, backgroundKinds) {
     const item = shape();
     heading.textContent = showLayers ? strings.layers : item ? inspectorTitle(item) : strings.background;
     heading.title = heading.textContent;
@@ -1235,7 +1246,7 @@ export function buildSlideEditor(view) {
       return;
     }
     layerButton.removeAttribute('aria-controls');
-    if (!item) { backgroundFields(previousFill); return; }
+    if (!item) { backgroundFields(previousFill, backgroundKinds); return; }
     if (item.picture) pictureFields(item);
     else if (!item.chart && !item.table) {
       if (item.paragraphs.length) textFields(item);
@@ -1411,12 +1422,15 @@ export function buildSlideEditor(view) {
     previousContext = contextKey;
     const scroll = sameContext ? body.scrollTop : 0;
     const previousFill = sameContext ? body.querySelector('.slide-background-fields')?.dataset.fill : undefined;
+    const backgroundKinds = sameContext ? body.querySelector('.slide-background-kinds') : null;
     const expanded = new Map(Array.from(body.querySelectorAll('details'), (node) => [node.firstElementChild.textContent, node.open]));
-    body.replaceChildren();
+    if (backgroundKinds) {
+      while (backgroundKinds.nextSibling) backgroundKinds.nextSibling.remove();
+    } else body.replaceChildren();
     const commentLayoutChanged = section === 'comments' && renderComments();
     if (section === 'format') {
       delete body.dataset.commentLayout;
-      renderFormat(previousFill);
+      renderFormat(previousFill, backgroundKinds);
     }
     for (const group of body.querySelectorAll('details')) {
       const previous = sameContext ? expanded.get(group.firstElementChild.textContent) : undefined;

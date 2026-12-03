@@ -20,6 +20,7 @@
   --on-accent: #fff;
   --tint: #e1eee6;
   --on-tint: #214e3d;
+  --selection-gray: color-mix(in srgb, var(--ink) 12%, var(--surface));
   --office-button-hover: color-mix(in srgb, var(--ink) 5%, transparent);
   --office-button-press: color-mix(in srgb, var(--ink) 11%, transparent);
   --lift: 0 2px 4px #17242d0e, 0 8px 24px -8px #17242d38;
@@ -77,6 +78,9 @@
 .presentation #toolbar #annotate[hidden] { display: none; }
 .presentation #toolbar button:is([aria-pressed="true"],[aria-expanded="true"]) {
   color: var(--on-tint); background: var(--tint);
+}
+.presentation #toolbar .slide-editor-tools button[aria-expanded="true"] {
+  color: var(--ink); background: var(--selection-gray);
 }
 .presentation #toolbar button[data-editing], .presentation .slides .rail-add[data-editing] {
   opacity: 1; background: var(--tint); color: var(--on-tint);
@@ -274,6 +278,27 @@
   background: var(--surface); color: var(--accent); box-shadow: 0 1px 2px #151e2815;
   border-color: var(--panel-line);
 }
+.presentation .slide-background-kinds {
+  position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(3,minmax(0,1fr));
+  padding-inline: 3px; overflow: clip; border-radius: var(--pill); --background-step: 100%;
+}
+.presentation .slide-background-kinds:dir(rtl) { --background-step: -100%; }
+.presentation .slide-background-kinds::before, .presentation .slide-background-indicator {
+  position: absolute; pointer-events: none; border-radius: var(--pill);
+}
+.presentation .slide-background-kinds::before {
+  content: ''; z-index: -2; inset: var(--field-inset) 0; border: 1px solid var(--panel-line); background: var(--panel-field);
+}
+.presentation .slide-background-indicator {
+  z-index: -1; inset: calc(var(--field-inset) + 3px) auto calc(var(--field-inset) + 3px);
+  inset-inline-start: 3px; width: calc((100% - 6px) / 3); background: var(--selection-gray);
+  translate: calc(var(--background-slot, 0) * var(--background-step)) 0;
+}
+.presentation .slide-editor-panel .slide-background-kinds button {
+  padding-inline: 4px; border: 0; border-radius: var(--pill); color: var(--ink); background: transparent;
+  box-shadow: none; touch-action: manipulation;
+}
+.presentation .slide-background-kinds button[aria-pressed="true"] { font-weight: 620; }
 .presentation .slide-editor-panel details { border-top: 1px solid var(--panel-line); min-width: 0; }
 .presentation .slide-editor-fields > details:first-child { border-top: 0; }
 .presentation .slide-editor-panel summary {
@@ -330,14 +355,29 @@
 .presentation .slide-comment-target input[type="checkbox"] { justify-self: center; }
 .presentation .slide-comment-actions { justify-content: flex-end; }
 .presentation .slide-comment-actions .tool-icon { width: 15px; height: 15px; }
-.presentation .slide-theme-palette { gap: 0; }
+.presentation .slide-background-color { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.presentation .slide-background-color .slide-editor-field { display: block; flex: none; }
+.presentation .slide-background-color .slide-editor-field > span { display: none; }
+.presentation .slide-theme-palette { flex-wrap: nowrap; gap: 0; min-width: 0; }
 .presentation .slide-editor-panel .slide-color-swatch {
-  min-width: var(--inspector-control); padding: 0; border: 0; background: transparent;
+  width: var(--inspector-control); min-width: 30px; padding: 0; border: 0; background: transparent;
 }
 .presentation .slide-color-swatch::before {
-  content: ''; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 4px; background: var(--swatch);
+  content: ''; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; background: var(--swatch);
 }
 .presentation .slide-color-swatch:enabled:active::before { filter: brightness(.85); }
+.presentation .slide-image-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.presentation .slide-image-issue { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.presentation .slide-editor-panel .slide-image-picker {
+  position: relative; isolation: isolate; flex: none; padding-inline: 9px;
+  border: 0; background: transparent; white-space: nowrap; box-shadow: none;
+}
+.presentation .slide-image-picker::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none; inset: var(--field-inset) 0;
+  border: 1px solid var(--panel-line); border-radius: 6px; background: var(--panel-field);
+}
+.presentation .slide-image-picker:enabled:active::before { background: var(--selection-gray); }
+.presentation .slide-image-picker .tool-icon { width: 15px; height: 15px; }
 .presentation .slide-gradient-sample { grid-column: 1 / -1; min-height: 44px; border: 1px solid var(--panel-line); border-radius: 9px; }
 .presentation .slide-picture { position: absolute; overflow: hidden; pointer-events: none; }
 .presentation .slide-picture img { position: absolute; max-width: none; display: block; object-fit: fill; }
@@ -627,6 +667,7 @@
   .presentation .slide-editor-panel :is(.slide-color-control, .slide-color-swatch):enabled:hover { box-shadow: none; }
   .presentation .slide-color-control:enabled:hover:not(:active)::after { background: var(--field); }
   .presentation .slide-color-swatch:enabled:hover::before { border-color: var(--ticks); }
+  .presentation .slide-image-picker:enabled:hover:not(:active)::before { background: var(--field); }
   .presentation .slide-editor-field:hover .slide-checkbox:enabled:not(:checked) {
     border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface));
   }
@@ -692,6 +733,7 @@
   }
 }
 @media (forced-colors: active) {
+  .presentation .slide-background-indicator { outline: 1px solid Highlight; outline-offset: -1px; }
   .presentation .slide-checkbox:checked {
     forced-color-adjust: none; color: HighlightText; border-color: Highlight; background: Highlight;
   }
@@ -742,25 +784,6 @@
   .presentation .slide-editor-fields { gap: 8px; padding-block: 6px 10px; }
   .presentation .slide-editor-section, .presentation .slide-fields-grid { gap: 6px 8px; }
   .presentation .slide-editor-panel details > :not(summary) { margin-block-start: 4px; }
-  .presentation .slide-background-kinds {
-    position: relative; isolation: isolate; padding: 0; border: 0; background: none;
-  }
-  .presentation .slide-background-kinds::before, .presentation .slide-background-kinds button::before {
-    position: absolute; z-index: -1; pointer-events: none; border: 1px solid var(--panel-line);
-  }
-  .presentation .slide-background-kinds::before {
-    content: ''; inset: var(--field-inset) 0; border-radius: var(--item-radius); background: var(--panel-field);
-  }
-  .presentation .slide-background-kinds button {
-    position: relative; isolation: isolate; padding-inline: 4px; border-color: transparent; background: none;
-  }
-  .presentation .slide-background-kinds button:is([aria-pressed="true"], :enabled:active) {
-    border-color: transparent; background: none; box-shadow: none;
-  }
-  .presentation .slide-background-kinds button:is([aria-pressed="true"], :enabled:active)::before {
-    content: ''; inset: calc(var(--field-inset) + 2px) 2px; border-radius: 5px; background: var(--surface);
-  }
-  .presentation .slide-background-kinds button:enabled:active::before { background: var(--tint); }
   .presentation .slide-gradient-colors { grid-template-columns: repeat(2, minmax(0, 1fr)) 42px; }
   .presentation .slide-gradient-sample {
     grid-column: auto; order: 1; align-self: end; min-height: 28px; margin-block-end: var(--field-inset);

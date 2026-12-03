@@ -1,3 +1,5 @@
+import { LiquidToggleMotion } from '../../entry/src/main/ets/common/LiquidToggleMotion.ets';
+
 const root = document.documentElement;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const animations = new WeakMap();
@@ -29,9 +31,33 @@ export function cancelSlideMotion(node) {
 export function animateSlideChange(node, from, to, duration = 150) {
   cancelSlideMotion(node);
   if (!allowsSlideMotion()) return;
-  const animation = node.animate([from, to], { duration, easing: 'cubic-bezier(.23,1,.32,1)' });
+  playSlideMotion(node, [from, to], { duration, easing: 'cubic-bezier(.23,1,.32,1)' });
+}
+
+function playSlideMotion(node, keyframes, options) {
+  const animation = node.animate(keyframes, options);
   animation.id = animationId;
   animations.set(node, animation);
+}
+
+export function moveLiquidIndicator(node, update) {
+  const from = allowsSlideMotion() && node.getBoundingClientRect();
+  cancelSlideMotion(node);
+  update();
+  if (!from?.width) return;
+  const to = node.getBoundingClientRect();
+  if (!to.width) return;
+  const distance = (from.left + from.width / 2 - to.left - to.width / 2) / to.width;
+  const initialScale = from.width / to.width;
+  const { travel } = LiquidToggleMotion;
+  const keyframes = Array.from({ length: 19 }, (_, index) => {
+    const progress = index / 18;
+    if (progress === 1) return { transform: 'none' };
+    const { position, velocity } = LiquidToggleMotion.sample(distance * travel, 0, 0, progress * .56, 50);
+    const stretch = LiquidToggleMotion.stretch(velocity, 36) + (initialScale - 1) * (1 - progress) ** 8;
+    return { transform: `translateX(${position / travel * 100}%) scale(${stretch}, ${1 / stretch})` };
+  });
+  playSlideMotion(node, keyframes, { duration: 260 });
 }
 
 export function revealSlideSurface(node, x = 0, y = 4) {
