@@ -3433,5 +3433,8 @@
   "二维码已过期": "QR code expired",
   "刷新二维码": "Refresh QR code",
   "允许加入": "Allow to join",
-  "等待邀请设备确认…": "Waiting for the inviting device to approve…"
+  "等待邀请设备确认…": "Waiting for the inviting device to approve…",
+  "「{0}」请求加入设备组": "“{0}” is requesting to join the device group",
+  "用另一台设备扫描邀请二维码。": "Scan the invitation QR code with the other device.",
+  "配对同一局域网中的设备，即可跨设备查看会话并发起任务。": "Pair devices on the same local network to view conversations and start tasks across devices."
 }

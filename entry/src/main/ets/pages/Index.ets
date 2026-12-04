@@ -177,6 +177,7 @@ struct Index {
   private resizeStartPreference: number = 0;
   @State private resizeCollapsePane: string = '';
   @State private chatVisible: boolean = true;
+  @State private deviceGroupVisible: boolean = false;
   @State private drawerReveal: number = 0;
   @State private drawerDragging: boolean = false;
   @State private drawerWidth: number = DRAWER_MAX_WIDTH;
@@ -731,7 +732,7 @@ struct Index {
   // empty launcher visible while it slides away, and the presence flags are
   // raised until AnimatedPage reports that an outgoing body is gone.
   private detailOpen(): boolean {
-    if (this.rootSection) { return false; }
+    if (this.rootSection || this.deviceGroupVisible) { return false; }
     return !!(this.detailPaneOpen || this.detailClosing || this.workspacePresent ||
       this.previewPresent || this.browserPresent);
   }
@@ -1264,6 +1265,7 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.deviceGroupVisible) { return false; }
     const active = this.currentDetailTab();
     if (this.detailPaneOpen && active === 'browser') {
       if (this.browser.editingAddress) { this.getUIContext().getFocusController().clearFocus(); return true; }
@@ -1717,7 +1719,7 @@ struct Index {
       }
       MenuItem(() => this.moreMenuContent($r('sys.symbol.square_grid_2x2'), t('生活看板')))
         .id('open-life-panels-menu').enabled(this.app.ready).onClick(() => this.openLifePanels())
-      MenuItem(() => this.moreMenuContent($r('sys.symbol.connection'), t('设备组')))
+      MenuItem(() => this.moreMenuContent($r('sys.symbol.connection'), t('设备组'))).id('open-device-group')
         .enabled(this.app.ready).onClick(() => this.paths.pushPath({ name: 'device-group' }))
       MenuItem(() => this.moreMenuContent($r('sys.symbol.gearshape'), t('设置')))
         .onClick(() => this.openSettings())
@@ -1809,6 +1811,8 @@ struct Index {
           onBack: () => { if (!this.backFromDeviceConversation()) { this.paths.pop(); } } })
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
         .onBackPressed(() => this.backFromDeviceConversation())
+        .onShown(() => { this.deviceGroupVisible = true; })
+        .onHidden(() => { this.deviceGroupVisible = false; })
     } else if (name === 'onboarding') {
       NavDestination() {
         OnboardingPanel({ app: this.app, active: this.onboardingActive, account: this.account,
@@ -2103,16 +2107,16 @@ struct Index {
         animatedIcon: 'history', material: this.appearance.control, tint: $r('sys.color.font_primary'),
         disabled: !this.app.ready, onTap: () => this.setDrawer(true) })
       Blank().layoutWeight(1)
+      Button({ type: ButtonType.Circle, stateEffect: true }) {
+        SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(20).fontColor([$r('sys.color.font_primary')])
+      }.id('chat-more').width(44).height(44).borderRadius(22).backgroundColor(this.appearance.controlBackground)
+        .border({ width: this.appearance.materialEnabled ? 0 : 0.5, color: $r('app.color.divider') })
+        .hoverEffect(HoverEffect.Highlight)
+        .clickEffect(!this.appearance.control && this.appearance.effectStrength > 0 ? Motion.press : null)
+        .attributeModifier(systemMaterialAttribute<ButtonAttribute>(this.appearance.control)).accessibilityText(t('会话操作'))
+        .bindTips(t('会话操作'), { appearingTime: 550 })
+        .enabled(this.app.ready).bindMenu(this.moreMenu, { systemMaterial: this.appearance.menu, mask: false })
       if (this.app.active.messages.length > 0) {
-        Button({ type: ButtonType.Circle, stateEffect: true }) {
-          SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(20).fontColor([$r('sys.color.font_primary')])
-        }.id('chat-more').width(44).height(44).borderRadius(22).backgroundColor(this.appearance.controlBackground)
-          .border({ width: this.appearance.materialEnabled ? 0 : 0.5, color: $r('app.color.divider') })
-          .hoverEffect(HoverEffect.Highlight)
-          .clickEffect(!this.appearance.control && this.appearance.effectStrength > 0 ? Motion.press : null)
-          .attributeModifier(systemMaterialAttribute<ButtonAttribute>(this.appearance.control)).accessibilityText(t('会话操作'))
-          .bindTips(t('会话操作'), { appearingTime: 550 })
-          .enabled(this.app.ready).bindMenu(this.moreMenu, { systemMaterial: this.appearance.menu, mask: false })
         IconButton({ label: t('新建对话'), compId: 'new-chat', animatedIcon: 'newChat',
           material: this.appearance.control, tint: $r('sys.color.font_primary'),
           disabled: !this.app.canNavigate, onTap: () => { this.createChat(); } })

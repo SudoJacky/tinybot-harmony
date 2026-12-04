@@ -1,5 +1,6 @@
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
 import { Banner, EmptyState, GroupCard, IconButton, NavRow, RowDivider } from '../common/Widgets';
@@ -13,6 +14,7 @@ import { MarkdownView } from './MarkdownView';
 import { PairingCode } from './PairingCode';
 
 const PANEL_MAX_WIDTH: number = 720;
+const SCAN_CANCELLED: number = 1000500002;
 
 export function collaborationStatus(thread: CollaborationThread): string {
   if (thread.phase === 'idle' && thread.status === 'stopped') { return t('已停止'); }
@@ -139,8 +141,11 @@ export struct DeviceGroupPanel {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const result = await scanBarcode.startScanForResult(context, { scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false });
       if (this.mounted && this.group.enabled) { this.group.join(result.originalValue); }
-    } catch (error) { if (this.mounted) { this.group.fail('scan_failed', error as Error); } }
-    finally { this.scanning = false; }
+    } catch (error) {
+      if (this.mounted && (error as BusinessError).code !== SCAN_CANCELLED) {
+        this.group.fail('scan_failed', error as Error);
+      }
+    } finally { this.scanning = false; }
   }
 
   private confirmLeave(): void {
@@ -200,6 +205,24 @@ export struct DeviceGroupPanel {
     Scroll() {
       Column({ space: Space.md }) {
         if (this.group.error) { Banner({ text: this.group.error }) }
+        if (this.group.joinRequests.length > 0) {
+          GroupCard() {
+            ForEach(this.group.joinRequests, (request: PairingRequest, index: number) => {
+              if (index > 0) { RowDivider() }
+              Column({ space: Space.sm }) {
+                Text(t('「{0}」请求加入设备组', [request.name])).fontFamily(this.appearance.fontFamily)
+                  .fontSize(Font.body).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontColor($r('app.color.text_primary')).width('100%')
+                Row({ space: Space.sm }) {
+                  Button(t('拒绝')).attributeModifier(Btn.tonal).layoutWeight(1)
+                    .onClick(() => this.group.confirmJoin(request.key, false))
+                  Button(t('允许加入')).attributeModifier(Btn.tonal).layoutWeight(1)
+                    .onClick(() => this.group.confirmJoin(request.key, true))
+                }.width('100%')
+              }.width('100%').padding(Space.md)
+            }, (request: PairingRequest) => request.key)
+          }
+        }
         if (this.group.invitation) {
           PairingCode({ value: this.group.invitation })
           Text(t('同一个二维码五分钟内可供多台设备扫码。确认入组后，对方可查看组内会话并发起任务。'))
@@ -209,21 +232,9 @@ export struct DeviceGroupPanel {
           Text(this.group.address ? t('二维码已过期') : t('请连接同一局域网后重试。'))
             .fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_secondary'))
         }
-        Button(t('刷新二维码')).attributeModifier(Btn.text).enabled(!!this.group.address && !this.inviting)
+        Button(t('刷新二维码')).id('device-group-refresh').attributeModifier(Btn.text)
+          .enabled(!!this.group.address && !this.inviting)
           .onClick(() => this.invite())
-        if (this.group.joinRequests.length > 0) {
-          GroupCard() {
-            ForEach(this.group.joinRequests, (request: PairingRequest, index: number) => {
-              if (index > 0) { RowDivider() }
-              Row({ space: Space.sm }) {
-                Text(request.name).fontFamily(this.appearance.fontFamily).fontSize(Font.body).maxLines(2)
-                  .fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-                Button(t('拒绝')).attributeModifier(Btn.text).onClick(() => this.group.confirmJoin(request.key, false))
-                Button(t('允许加入')).attributeModifier(Btn.tonal).onClick(() => this.group.confirmJoin(request.key, true))
-              }.width('100%').padding(Space.md)
-            }, (request: PairingRequest) => request.key)
-          }
-        }
       }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
     }.width('100%').scrollBar(BarState.Auto)
   }
@@ -297,31 +308,59 @@ export struct DeviceGroupPanel {
   }
 
   @Builder
+  pairingActions() {
+    Row({ space: Space.sm }) {
+      Button(t('邀请设备')).id('device-group-invite').attributeModifier(Btn.tonal).layoutWeight(1)
+        .enabled(!!this.group.address && !this.inviting).onClick(() => this.invite())
+      Button(t('扫码加入')).id('device-group-scan').attributeModifier(Btn.tonal).layoutWeight(1)
+        .enabled(!this.scanning && !this.group.joiningInvitation).onClick(() => this.scan())
+    }.width('100%').constraintSize({ maxWidth: 320 })
+  }
+
+  @Builder
+  pairingCard() {
+    GroupCard() {
+      Column({ space: Space.md }) {
+        Stack() {
+          SymbolGlyph($r('sys.symbol.connection')).fontSize(24).fontColor([this.appearance.accent])
+            .accessibilityLevel('no')
+        }.width(52).height(52).borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
+        if (this.group.enabled) {
+          Text(t('暂无已配对设备')).fontFamily(this.appearance.fontFamily).fontSize(Font.title)
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).textAlign(TextAlign.Center)
+        }
+        Text(this.group.enabled ? t('用另一台设备扫描邀请二维码。') :
+          t('配对同一局域网中的设备，即可跨设备查看会话并发起任务。'))
+          .fontFamily(this.appearance.fontFamily).fontSize(Font.small).lineHeight(20)
+          .fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center).constraintSize({ maxWidth: 320 })
+        if (this.group.enabled) {
+          this.pairingActions()
+        } else {
+          Button(t('开启设备协同')).id('device-group-enable').attributeModifier(Btn.primary).enabled(!this.group.busy)
+            .onClick(() => this.group.enable())
+        }
+      }.width('100%').padding(Space.xl)
+    }
+  }
+
+  @Builder
   hub() {
     Scroll() {
       Column({ space: Space.lg }) {
-        if (!this.group.enabled) {
-          Button(t('开启设备协同')).attributeModifier(Btn.primary).enabled(!this.group.busy)
-            .onClick(() => this.group.enable())
-        } else {
-          Row({ space: Space.sm }) {
-            Button(t('邀请设备')).attributeModifier(Btn.tonal).enabled(!!this.group.address && !this.inviting)
-              .onClick(() => this.invite())
-            Button(t('扫码加入')).attributeModifier(Btn.tonal).enabled(!this.scanning && !this.group.joiningInvitation)
-              .onClick(() => this.scan())
-          }.width('100%')
+        if (this.group.enabled) {
           if (this.group.joiningInvitation) {
             Banner({ text: t('等待邀请设备确认…'), danger: false, icon: $r('sys.symbol.connection') })
           }
           if (!this.group.address) {
             Banner({ text: t('请连接同一局域网后重试。'), danger: false, icon: $r('sys.symbol.connection') })
           }
-          if (this.group.peers.length) {
-            this.devices()
-            if (this.sessions.selected) { this.deviceSessions() }
-          } else {
-            EmptyState({ icon: $r('sys.symbol.connection'), title: t('暂无已配对设备') })
-          }
+        }
+        if (this.group.enabled && this.group.peers.length > 0) {
+          this.pairingActions()
+          this.devices()
+          if (this.sessions.selected) { this.deviceSessions() }
+        } else {
+          this.pairingCard()
         }
       }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: Space.sm, bottom: Space.xl })
     }.layoutWeight(1).width('100%').align(Alignment.Top)
