@@ -9,6 +9,7 @@ import { UiCompiler, UiNode, UiPart, UiSavedState, UiValue, UiValues,
   copyUiValues, uiNodeText, uiNodeVisible, uiStepValue, uiText, uiParts, validateUiState } from '../model/InteractiveUi';
 import { Motion, Btn, Radius, Space, Styles } from '../common/Theme';
 import { Segmented } from '../common/Widgets';
+import { NumericSlider } from '../common/NumericSlider';
 import { MarkdownView } from './MarkdownView';
 import { DataViewCard } from './DataViewCard';
 import { UiSceneView } from './UiSceneView';
@@ -135,10 +136,11 @@ struct UiNodeView {
           }.width('100%')
         } else if (this.node.kind === 'slider') {
           Text(this.label() + ': ' + String(this.value())).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
-          Slider({ value: Number(this.value()), min: this.node.min, max: this.node.max, step: this.node.step || 1 })
-            .enabled(this.interactive).accessibilityText(this.label())
-            .attributeModifier(systemMaterialAttribute<SliderAttribute>(this.appearance.control))
-            .onChange((value: number, mode: SliderChangeMode) => this.onEdit(this.node, value, mode === SliderChangeMode.End || mode === SliderChangeMode.Click))
+          NumericSlider({ value: Number(this.value()), min: this.node.min ?? 0, max: this.node.max ?? 100,
+            step: this.node.step || 1, interactive: this.interactive, accent: this.appearance.accent, label: this.label(),
+            onChange: (value: number, mode: SliderChangeMode) => {
+              this.onEdit(this.node, value, mode === SliderChangeMode.End || mode === SliderChangeMode.Click);
+            } })
         } else if (this.node.kind === 'progress') {
           Text(this.label()).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
           Progress({ value: Number(this.value()) - (this.node.min || 0), total: (this.node.max || 100) - (this.node.min || 0) })

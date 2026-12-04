@@ -16,6 +16,8 @@
   --muted: #58646d;
   --line: #d9dee3;
   --ticks: #7a8891;
+  --wake-surface: #fafbfa;
+  --wake-tick: #bac4c8;
   --accent: #216451;
   --on-accent: #fff;
   --tint: #e1eee6;
@@ -40,6 +42,8 @@
   --muted: #b6c1c9;
   --line: #444e57;
   --ticks: #81919c;
+  --wake-surface: #38424b;
+  --wake-tick: #a3afb7;
   --accent: #a5d6bb;
   --on-accent: #143d2b;
   --tint: #30483b;
@@ -283,10 +287,10 @@
 }
 .presentation .slide-wake-track {
   position: relative; display: flex; align-items: center; gap: 3px; height: 52px;
-  margin-block: 4px 6px; padding-inline: 7px; border-radius: 9px; background: var(--panel-field);
+  margin-block: 4px 6px; padding-inline: 7px; border-radius: 9px; background: var(--wake-surface);
 }
 .presentation .slide-wake-track span {
-  flex: 1; min-width: 0; height: 42px; border-radius: 999px; background: var(--ticks);
+  flex: 1; min-width: 0; height: 42px; border-radius: 999px; background: var(--wake-tick);
   transform: scaleY(.22); pointer-events: none;
 }
 .presentation .slide-wake-track span[data-filled] { background: var(--accent); }
