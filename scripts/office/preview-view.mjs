@@ -618,11 +618,13 @@ function renderSlides() {
     if (!rail.inert && rail.clientWidth) thumbnails[active]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  function repaint(index) {
-    const slide = data.slides[index];
-    const thumbnail = thumbnails[index].querySelector('.slide');
-    thumbnail.replaceChildren();
-    drawSlide(thumbnail, slide, index + 1, false);
+  function repaint(index, draft) {
+    const slide = draft ?? data.slides[index];
+    if (!draft) {
+      const thumbnail = thumbnails[index].querySelector('.slide');
+      thumbnail.replaceChildren();
+      drawSlide(thumbnail, slide, index + 1, false);
+    }
     if (index === active) {
       canvas.replaceChildren();
       drawSlide(canvas, slide, index + 1, true);

@@ -245,38 +245,124 @@
 }
 .presentation .slide-number-value > span { color: var(--muted); font-size: 10px; line-height: 1; }
 .presentation .slide-number-control input[type="number"]::-webkit-inner-spin-button { appearance: none; }
-.presentation .slide-number-track { position: relative; min-width: 0; --tick-direction: to right; }
+.presentation .slide-editor-panel .slide-number-track {
+  position: relative; display: block; min-width: 0; width: 100%; padding: 0;
+  border: 0; background: transparent; --tick-direction: to right;
+}
 .presentation .slide-number-track:dir(rtl) { --tick-direction: to left; }
 .presentation .slide-number-track::before {
   content: ''; position: absolute; pointer-events: none; inset: 50% 5px auto; height: 7px; transform: translateY(-50%);
   background: linear-gradient(var(--tick-direction), var(--accent) var(--drag-progress), var(--ticks) var(--drag-progress));
-  mask-image: repeating-linear-gradient(to right, #000 0 1px, transparent 1px 5px);
+  mask-image: repeating-linear-gradient(to right, #000 0 2px, transparent 2px 5px);
 }
-.presentation .slide-editor-panel .slide-number-track input[type="range"] {
-  appearance: none; position: relative; display: block; width: 100%; margin: 0; padding: 0;
-  border: 0; background: transparent; cursor: ew-resize; accent-color: var(--accent); touch-action: pan-y;
+.presentation .slide-number-track:active::before { height: 11px; }
+.presentation .slide-number-adjustment {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; background: transparent; color: var(--ink);
+  overflow: hidden; overscroll-behavior: contain;
 }
-.presentation .slide-number-track input[type="range"]::-webkit-slider-runnable-track { height: 15px; background: transparent; }
-.presentation .slide-number-track input[type="range"]::-webkit-slider-thumb {
-  appearance: none; width: 6px; height: 15px; border: 1px solid var(--surface); border-radius: 3px; background: var(--accent);
+.presentation .slide-number-adjustment::backdrop { background: transparent; overflow: hidden; overscroll-behavior: contain; }
+.presentation .slide-number-veil {
+  position: absolute; inset: 0; pointer-events: none;
+  background: color-mix(in srgb, var(--desk) 46%, transparent);
+  backdrop-filter: blur(4px);
+  clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+    var(--slide-left) var(--slide-top), var(--slide-right) var(--slide-top),
+    var(--slide-right) var(--slide-bottom), var(--slide-left) var(--slide-bottom), var(--slide-left) var(--slide-top));
 }
-.presentation .slide-number-track input[type="range"]::-moz-range-track { height: 15px; background: transparent; }
-.presentation .slide-number-track input[type="range"]::-moz-range-thumb {
-  width: 4px; height: 13px; border: 1px solid var(--surface); border-radius: 3px; background: var(--accent);
+.presentation .slide-number-card {
+  position: absolute; margin: 0; padding: 13px 14px 10px; overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--line); border-radius: 15px; background: var(--surface); box-shadow: var(--lift);
 }
-.presentation .slide-editor-row, .presentation .slide-text-commands { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.presentation .slide-number-card header {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+}
+.presentation .slide-number-card h1 { margin: 0; font-size: 14px; font-weight: 650; }
+.presentation .slide-number-readout {
+  flex: none; color: var(--ink); font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.presentation .slide-wake-track {
+  position: relative; display: flex; align-items: center; gap: 3px; height: 52px;
+  margin-block: 4px 6px; padding-inline: 7px; border-radius: 9px; background: var(--panel-field);
+}
+.presentation .slide-wake-track span {
+  flex: 1; min-width: 0; height: 42px; border-radius: 999px; background: var(--ticks);
+  transform: scaleY(.22); pointer-events: none;
+}
+.presentation .slide-wake-track span[data-filled] { background: var(--accent); }
+.presentation .slide-wake-track span[data-head] { box-shadow: 0 0 0 1px var(--ink); }
+.presentation .slide-wake-track input {
+  appearance: none; position: absolute; inset: 0 7px; width: calc(100% - 14px); height: 100%;
+  margin: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; cursor: ew-resize; touch-action: none;
+}
+.presentation .slide-wake-track input::-webkit-slider-runnable-track { height: 44px; background: transparent; }
+.presentation .slide-wake-track input::-webkit-slider-thumb { appearance: none; width: 8px; height: 44px; background: transparent; }
+.presentation .slide-wake-track input::-moz-range-track { height: 44px; background: transparent; }
+.presentation .slide-wake-track input::-moz-range-thumb { width: 8px; height: 44px; border: 0; background: transparent; }
+.presentation .slide-number-card footer { display: flex; justify-content: flex-end; gap: 4px; }
+.presentation .slide-number-card button {
+  position: relative; isolation: isolate; min-height: var(--tool-size); min-width: var(--tool-size);
+  padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink);
+  font: inherit; font-size: 12px;
+}
+.presentation .slide-number-card button::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none; border-radius: inherit;
+  inset: max(0px, calc((var(--tool-size) - 28px) / 2)) 0;
+}
+.presentation .slide-number-card button[type="submit"] { color: var(--on-accent); }
+.presentation .slide-number-card button[type="submit"]::before { background: var(--accent); }
+.presentation .slide-number-card button:enabled:is(:hover, :active) { box-shadow: none; }
+.presentation .slide-number-card button:enabled:active::before { box-shadow: inset 0 0 0 100vmax var(--office-button-press); }
+.presentation .slide-number-card button:focus-visible { outline: 0; }
+.presentation .slide-number-card button:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .presentation .slide-number-card button:enabled:hover:not(:active)::before {
+    box-shadow: inset 0 0 0 100vmax var(--office-button-hover);
+  }
+}
+.presentation .slide-number-error { padding-block-end: 6px; color: var(--ink); font-size: 12px; }
+@media (prefers-reduced-transparency: reduce) {
+  .presentation .slide-number-veil { backdrop-filter: none; background: color-mix(in srgb, var(--desk) 67%, transparent); }
+}
+.presentation .slide-editor-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .presentation .slide-editor-row:empty { display: none; }
+.presentation .slide-text-inspector {
+  min-width: 0; border: 1px solid var(--panel-line); border-radius: 12px; background: var(--panel-field);
+}
+.presentation .slide-editor-panel .slide-text-inspector > textarea {
+  display: block; min-height: 62px; padding: 10px 12px;
+  border: 0; border-radius: 11px 11px 0 0; background: var(--surface); font-size: 14px;
+}
+.presentation .slide-text-formatting {
+  display: grid; gap: 8px; padding: 8px; border-block-start: 1px solid var(--panel-line);
+}
+.presentation .slide-text-formatting .slide-text-metrics {
+  grid-template-columns: minmax(0, 1fr) minmax(110px, .8fr); gap: 6px;
+}
+.presentation .slide-editor-panel .slide-text-metrics select,
+.presentation .slide-text-metrics .slide-number-control::before { background: var(--surface); }
+.presentation .slide-text-metrics select { width: 100%; text-overflow: ellipsis; }
+.presentation .slide-custom-font {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px;
+}
+.presentation .slide-editor-panel .slide-custom-font input { background: var(--surface); }
+.presentation .slide-custom-font button, .presentation .slide-text-appearance button { min-width: var(--inspector-control); }
+.presentation .slide-text-appearance { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.presentation .slide-text-alignment {
+  display: flex; flex-wrap: wrap; gap: 6px; padding-block-start: 8px; border-block-start: 1px solid var(--panel-line);
+}
+.presentation .slide-text-alignment > :first-child { flex: 4 0 auto; }
+.presentation .slide-text-alignment > :last-child { flex: 3 0 auto; }
 .presentation .slide-segmented {
-  display: flex; align-items: center; gap: 2px; min-width: 0; padding: 2px;
-  background: var(--panel-field); border: 1px solid var(--panel-line); border-radius: var(--item-radius);
+  display: flex; align-items: center; gap: 1px; min-width: 0; padding: 1px;
+  background: var(--surface); border: 1px solid var(--panel-line); border-radius: var(--item-radius);
 }
 .presentation .slide-segmented button {
   flex: 1; min-width: var(--inspector-control); padding-inline: 5px;
   background: transparent; border-color: transparent; border-radius: 5px;
 }
-.presentation .slide-segmented button[aria-pressed="true"] {
-  background: var(--surface); color: var(--accent); box-shadow: 0 1px 2px #151e2815;
-  border-color: var(--panel-line);
+.presentation .slide-segmented button[aria-pressed="mixed"] {
+  background: var(--selection-gray); color: var(--ink);
 }
 .presentation .slide-background-bar {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
@@ -889,6 +975,9 @@
   .presentation .slide-workbench.with-editor-panel:not(.with-large-editor-panel) { --inspector-size: 52%; }
 }
 @media (max-width: 780px) {
+  .presentation .slide-workbench.with-editor-panel:not(.with-large-editor-panel):has(.slide-text-inspector) {
+    --inspector-size: min(322px, 64%);
+  }
   .presentation .slide-workbench.with-editor-panel:not(.with-large-editor-panel):has(.slide-background-fields:is([data-fill="image"], [data-fill="solid"])) {
     --inspector-size: min(224px, 56%);
   }

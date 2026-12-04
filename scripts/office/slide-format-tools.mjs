@@ -17,16 +17,25 @@ export function fontSizeInput(parent, label, create) {
   return size;
 }
 
-export function fontPicker(parent, label, create, change) {
+export function fontPicker(parent, label, create, change, { placeholder = label, custom } = {}) {
   const face = create('select', parent, undefined, 'slide-text-font');
-  face.setAttribute('aria-label', label);
-  face.append(new Option(label, ''));
+  if (parent.tagName !== 'LABEL') face.setAttribute('aria-label', label);
+  face.append(new Option(placeholder, ''));
   face.firstElementChild.disabled = true;
   for (const family of fontFaces) face.append(new Option(family, family));
-  face.onchange = () => change(face.value);
+  const customOption = custom ? new Option(custom.label + '…', '') : null;
+  if (customOption) face.add(customOption);
+  let current = '';
+  face.onchange = () => {
+    if (customOption && face.selectedOptions[0] === customOption) {
+      face.value = current;
+      custom.open(face);
+    } else if (change(face.value) === false) face.value = current;
+  };
   return (value) => {
-    if (value && ![...face.options].some((option) => option.value === value)) face.append(new Option(value, value));
-    if (document.activeElement !== face) face.value = value || '';
+    if (value && ![...face.options].some((option) => option.value === value)) face.add(new Option(value, value), customOption);
+    current = value || '';
+    if (custom || document.activeElement !== face) face.value = current;
   };
 }
 export const borderPatterns = ['solid', 'dash', 'dot'];

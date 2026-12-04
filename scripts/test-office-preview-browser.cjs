@@ -26,6 +26,7 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     moveSlideEarlier: 'Move slide earlier', moveSlideLater: 'Move slide later',
     underline: 'Underline', link: 'Link', linkAddress: 'Link address', missingPage: 'Slide deleted',
     moreFormat: 'More formatting options', editText: 'Edit text', textStyle: 'Text style', font: 'Font family', bold: 'Bold',
+    customFont: 'Custom font', apply: 'Apply', mixed: 'Mixed',
     italic: 'Italic', strike: 'Strikethrough', textColor: 'Text color', fillColor: 'Fill color', border: 'Border',
     borderColor: 'Border color', borderStyle: 'Border style', noBorder: 'Remove border', noFill: 'No fill', dash: 'Dashed', dot: 'Dotted',
     align: 'Alignment', alignToSlide: 'Align to slide', verticalAlign: 'Vertical alignment', left: 'Align left', center: 'Center',
@@ -735,7 +736,9 @@ async function checkContextFormatting(browser) {
   await heading.locator('p').first().dblclick();
   await heading.locator('p span').first().evaluate((node) => getSelection().setBaseAndExtent(node.firstChild, 0, node.firstChild, 4));
   await button(inline, 'textStyle').click();
-  await inline.getByRole('combobox', { name: labels.editor.font }).selectOption('Georgia');
+  const inlineFont = inline.getByRole('combobox', { name: labels.editor.font });
+  const presetFonts = await inlineFont.locator('option:enabled').allTextContents();
+  await inlineFont.selectOption('Georgia');
   await button(inline, 'bold').click();
   await button(inline, 'italic').click();
   await button(inline, 'strike').click();
@@ -747,10 +750,42 @@ async function checkContextFormatting(browser) {
   assert.equal(await page.evaluate(() => getSelection().toString()), 'Edit');
   await button(inline, 'moreFormat').click();
   await panel.waitFor({ state: 'visible' });
+  const inspectorFont = panel.getByRole('combobox', { name: labels.editor.font, exact: true });
+  const run = heading.locator('p span').first();
+  assert.deepEqual((await inspectorFont.locator('option:enabled').allTextContents()).slice(0, presetFonts.length), presetFonts);
+  assert.equal(await inspectorFont.inputValue(), 'Georgia');
+  await inspectorFont.focus();
+  await inspectorFont.selectOption('Arial');
+  assert.equal(await inspectorFont.evaluate((input) => document.activeElement === input), true);
+  assert.equal(await run.getAttribute('data-text-font'), 'Arial');
+  assert.notEqual(await heading.locator('p span').nth(1).getAttribute('data-text-font'), 'Arial');
+  const other = { label: labels.editor.customFont + '…' };
+  await inspectorFont.selectOption(other);
+  const customFont = panel.getByRole('textbox', { name: labels.editor.customFont, exact: true });
+  assert.equal(await customFont.evaluate((input) => document.activeElement === input), true);
+  await customFont.press('Escape');
+  assert.equal(await customFont.isVisible(), false);
+  assert.equal(await inspectorFont.inputValue(), 'Arial');
+  await inspectorFont.selectOption(other);
+  await customFont.fill('Trebuchet MS');
+  await customFont.press('Enter');
+  assert.equal(await inspectorFont.inputValue(), 'Trebuchet MS');
+  assert.equal(await run.getAttribute('data-text-font'), 'Trebuchet MS');
+  const sizeTrigger = panel.getByRole('button', { name: labels.editor.fontSize, exact: true });
+  await sizeTrigger.press('Enter');
+  const sizeAdjustment = page.getByRole('dialog', { name: labels.editor.fontSize });
+  const sizeSlider = sizeAdjustment.getByRole('slider');
+  assert.equal(await sizeSlider.evaluate((node) => document.activeElement === node), true);
+  await sizeSlider.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('.stage [data-element=heading] span').dataset.textSize === '26');
+  assert.equal(await heading.locator('p span').nth(1).getAttribute('data-text-size'), '24');
+  await sizeSlider.press('Escape');
+  await sizeAdjustment.waitFor({ state: 'hidden' });
+  assert.equal(await run.getAttribute('data-text-size'), '24');
+  assert.equal(await sizeTrigger.evaluate((node) => document.activeElement === node), true);
   const exactSize = panel.getByRole('spinbutton', { name: labels.editor.fontSize, exact: true });
   await exactSize.fill('36');
   await exactSize.press('Tab');
-  const run = heading.locator('p span').first();
   assert.equal(await run.getAttribute('data-text-size'), '36');
   assert.equal(await heading.locator('p span').nth(1).getAttribute('data-text-size'), '24');
   const inspectorText = panel.getByRole('textbox', { name: labels.kinds.text, exact: true });
@@ -759,6 +794,7 @@ async function checkContextFormatting(browser) {
   assert.equal(await exactSize.inputValue(), '24');
   await inspectorText.evaluate(node => { node.setSelectionRange(7, 7); node.dispatchEvent(new Event('select')); });
   assert.equal(await exactSize.inputValue(), '');
+  assert.equal(await inspectorFont.inputValue(), '');
   await page.getByRole('button', {name:labels.close, exact:true}).click();
 
   await shape.click();
@@ -796,7 +832,7 @@ async function checkContextFormatting(browser) {
   await openOfficeBytes(reopened, 'pptx', file);
   const styled = reopened.locator('.stage [data-element=heading] p span').first();
   assert.equal(await styled.textContent(), 'Edit');
-  assert.equal(await styled.getAttribute('data-text-font'), 'Georgia');
+  assert.equal(await styled.getAttribute('data-text-font'), 'Trebuchet MS');
   assert.equal(await styled.getAttribute('data-text-color'), '#AD362D');
   for (const attr of ['bold','italic','strike']) assert.equal(await styled.getAttribute('data-text-' + attr), '');
   assert.equal(await styled.getAttribute('data-text-size'), '36');
@@ -864,10 +900,25 @@ async function checkWholeTextFormatting(browser) {
   assert.equal(await empty.textContent(), '');
   await button(panel,'redo').click();
   assert.equal(await empty.locator('span[data-text-bold][data-text-italic]').textContent(), '空框首字');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await box.tap();
+  const inspectorFont = panel.getByRole('combobox', { name: labels.editor.font, exact: true });
+  assert.equal(await inspectorFont.inputValue(), 'Georgia');
+  await inspectorFont.selectOption('Arial');
+  assert.equal(await box.locator('span[data-text-font="Arial"]').count(), 3);
+  const controlsFit = await panel.locator('.slide-text-inspector').evaluate((card) => {
+    const { left, right } = card.getBoundingClientRect();
+    return [...card.querySelectorAll('.slide-text-appearance button, .slide-text-alignment button')].every((button) => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.left >= left && bounds.right <= right && bounds.width >= 44 && bounds.height >= 44;
+    });
+  });
+  assert.equal(controlsFit, true, 'Text formatting buttons should fit a narrow touch inspector');
   const bytes = await savePresentation(page);
   const reopened = await browser.newPage();
   await openOfficeBytes(reopened, 'pptx', bytes);
   assert.deepEqual(await sizes(reopened.locator('.stage [data-element=box]')), ['36','36','36']);
+  assert.equal(await reopened.locator('.stage [data-element=box] span[data-text-font="Arial"]').count(), 3);
   assert.equal(await reopened.locator('.stage [data-element=empty] [data-text-size="42"][data-text-bold][data-text-italic]').textContent(), '空框首字');
   await reopened.close(); await page.close();
 }
@@ -943,7 +994,8 @@ async function checkInlineTextAndDirectInserts(browser) {
   await canvas.locator('.shape:has(img)').click();
   await button(labels.editor.cropPicture).click();
   const cropLeft = page.getByRole('spinbutton', { name: labels.editor.left, exact: true });
-  const cropSlider = page.getByRole('slider', { name: labels.editor.left, exact: true });
+  const cropAdjustment = page.getByRole('dialog', { name: labels.editor.left, exact: true });
+  const cropSlider = cropAdjustment.getByRole('slider');
   const picture = canvas.locator('.shape img');
   const frame = canvas.locator('.shape:has(.slide-picture)');
   await canvas.locator('[data-cropping]').waitFor();
@@ -960,12 +1012,15 @@ async function checkInlineTextAndDirectInserts(browser) {
     near(box.height, originalFrame.height);
     for (const key of ['x', 'y', 'width', 'height']) near(pixels[key], originalPicture[key]);
   }
-  await cropSlider.evaluate((slider) => { slider.value = '20'; slider.dispatchEvent(new Event('input', { bubbles: true })); });
-  assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
+  await page.getByRole('button', { name: labels.editor.left, exact: true }).click();
+  await cropSlider.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true, button: 0 });
+  await cropSlider.fill('20');
+  await page.waitForFunction(() => document.querySelector('.stage .slide-picture img').style.left === '-25%');
   await checkLeftTrim(20);
-  await cropSlider.dispatchEvent('pointercancel');
+  await cropSlider.dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true });
+  await page.waitForFunction(() => document.querySelector('.stage .slide-picture img').style.left === '0%');
   await checkLeftTrim(0);
-  assert.equal(await picture.evaluate((image) => image.style.left), '0%');
+  await cropAdjustment.getByRole('button', { name: labels.cancel }).click();
   await cropLeft.fill('10');
   await cropLeft.fill('20');
   await checkLeftTrim(20);
@@ -1100,16 +1155,25 @@ async function checkPresentationEdits(browser) {
   await trend.click();
   await button(labels.editor.format).click();
 
-  const range = page.getByRole('slider', { name: labels.editor.x, exact: true });
+  const adjustX = page.getByRole('dialog', { name: labels.editor.x, exact: true });
+  const range = adjustX.getByRole('slider');
   const precision = page.getByRole('spinbutton', { name: labels.editor.x, exact: true });
   assert.equal(await precision.inputValue(), '2');
   const oldPosition = (await trend.boundingBox()).x;
+  await page.getByRole('button', { name: labels.editor.x, exact: true }).click();
+  const card = page.locator('.slide-number-card');
+  assert.ok((await card.boundingBox()).x > (await slide.boundingBox()).x + (await slide.boundingBox()).width);
+  assert.equal(await adjustX.locator('.slide-number-veil').evaluate((el) =>
+    getComputedStyle(el).backdropFilter === (matchMedia('(prefers-reduced-transparency: reduce)').matches ? 'none' : 'blur(4px)') &&
+    getComputedStyle(el).clipPath.startsWith('polygon(evenodd,')), true);
   const track = await range.boundingBox();
   await page.mouse.move(track.x + track.width * .2, track.y + track.height / 2);
   await page.mouse.down();
   await page.mouse.move(track.x + track.width * .45, track.y + track.height / 2, { steps: 4 });
+  await page.waitForFunction((left) => document.querySelector('.stage [data-element="trend"]').getBoundingClientRect().x > left, oldPosition);
   assert.ok((await trend.boundingBox()).x > oldPosition);
   await page.mouse.up();
+  await adjustX.getByRole('button', { name: labels.editor.apply, exact: true }).click();
   assert.ok(Number(await precision.inputValue()) > 2);
   await button(labels.editor.undo).click();
   assert.equal(await precision.inputValue(), '2');
