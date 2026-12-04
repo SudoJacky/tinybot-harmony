@@ -1,3 +1,4 @@
+import { storedContinuations } from '../model/TurnVersions';
 import { BackupKeyPayload, attachBackupKeys } from './BackupKeyRestore';
 import { CredentialStore } from './CredentialStore';
 import { huaweiAccount } from './HuaweiAccount';
@@ -420,7 +421,7 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
       if (thread.projectId) { thread.projectId = copiedProjects.get(thread.projectId) || thread.projectId; }
       if (thread.parentThreadId) { thread.parentThreadId = copiedThreads.get(thread.parentThreadId) || thread.parentThreadId; }
       const references = (thread.references || []).concat(
-        ...(thread.messages || []).map((message) => message.references || []),
+        ...storedContinuations(thread).flatMap((path) => path.messages.map((message) => message.references || [])),
         ...(thread.pendingInputs || []).map((input) => input.references || []));
       for (const reference of references) { reference.threadId = copiedThreads.get(reference.threadId) || reference.threadId; }
     }

@@ -2602,8 +2602,8 @@ async function test(name, run) {
     const {discoverModels}=load(path.join(source,'services/ModelDiscovery'));let requests=0;
     jsonScript=(url,options)=>{requests++;assert.equal(url,'https://models.invalid/v1/models');assert.equal(options.header.Authorization,'Bearer fixture-secret');return{responseCode:200,result:JSON.stringify({data:[{id:'one'},{id:'one'},{id:'two'}]})};};
     const profile={id:'p',protocol:'responses',baseUrl:'https://models.invalid/v1',credentialAlias:'fixture-key'};
-    const draft={...profile,apiKey:'',noApiKey:false};assert.equal((await discoverModels(draft,[profile])).join(','),'one,two');
-    assert.equal((await discoverModels({...draft,protocol:'chat-completions',baseUrl:'https://models.invalid/v1/chat/completions/'},[profile])).join(','),'one,two');
+    const draft={...profile,apiKey:'',noApiKey:false};assert.equal((await discoverModels(draft,[profile])).map(model=>model.id).join(','),'one,two');
+    assert.equal((await discoverModels({...draft,protocol:'chat-completions',baseUrl:'https://models.invalid/v1/chat/completions/'},[profile])).map(model=>model.id).join(','),'one,two');
     for (const baseUrl of ['https://other.invalid/v1','https://models.invalid/other/v1','https://models.invalid:8443/v1','http://models.invalid/v1']) {
       await assert.rejects(discoverModels({...draft,baseUrl},[profile]),/API Key/);
     }
@@ -3021,6 +3021,37 @@ async function test(name, run) {
     await discardBackupImport(imported);
     assert.equal((await new LifeBoards(target).list()).length, 0);
     assert.equal((await new LifePanels(target).list()).length, 0);
+
+    // Exercise a pre-manifest database and count the actual records submitted for a message checkpoint.
+    const { ArkDataRecords } = loadSource('services/ArkDataRecords');
+    const checkpointDb = await ArkDataRecords.open(context, 'message-checkpoints.db');
+    const prior = { ...old.threads[0], messages: Array.from({ length: 200 }, (_, i) => ({
+      id: 'm-' + i, role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(8192), status: 'complete', error: ''
+    })) };
+    const index = { metadata: JSON.stringify({ ...old, threads: [] }), threadIds: [prior.id] };
+    await checkpointDb.commit([{ scope: 'app', id: 'index', text: JSON.stringify(index) },
+      { scope: 'thread', id: prior.id, text: JSON.stringify(prior) }]);
+    let writes = [];
+    const checkpointStore = () => new ArkDataConversationStore(async () => ({
+      read: (scope, id) => checkpointDb.read(scope, id), readScope: scope => checkpointDb.readScope(scope),
+      commit: async records => { writes = records; await checkpointDb.commit(records); }
+    }));
+    const store = checkpointStore(), data = await store.load(), chat = data.threads[0];
+    chat.title = 'Converted'; await store.save(data, [chat.id]);
+    const answer = chat.messages.at(-1); answer.content += '!';
+    await store.save(data, [chat.id], { threadId: chat.id, messageId: answer.id });
+    assert.deepEqual(Array.from(writes, row => row.id), [answer.id]);
+    assert.equal(writes[0].text, JSON.stringify(answer));
+    const checkpointBytes = Buffer.byteLength(writes[0].text);
+    assert.ok(checkpointBytes < 9000);
+    console.log('  200 x 8 KiB messages, one-byte edit: 1 message record, ' + checkpointBytes + ' payload bytes');
+    const reloaded = (await checkpointStore().load()).threads[0];
+    assert.deepEqual(JSON.parse(JSON.stringify(reloaded.messages)), JSON.parse(JSON.stringify(chat.messages)));
+    const bytes = await checkpointDb.sizes('thread', 'thread-messages:');
+    assert.ok(bytes[0].bytes > 200 * 8192);
+    data.threads = []; data.activeThreadId = '';
+    await store.save(data);
+    assert.equal((await checkpointDb.readScope('thread-messages:' + chat.id)).size, 0);
 
     const originalSql = databases.get(ability);
     const originalRows = originalSql.prepare('SELECT * FROM records ORDER BY scope, record_id, part').all();

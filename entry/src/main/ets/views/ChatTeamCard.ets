@@ -49,6 +49,7 @@ function baseName(path: string): string {
 
 @Component
 struct ChatTeamRun {
+  onGuideLink?: (id: string) => void;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink app: ChatViewModel;
   @Prop runId: string = '';
@@ -152,7 +153,7 @@ struct ChatTeamRun {
       if (input.attempt.handoff) {
         this.label(t("交接"))
         Column() {
-          MarkdownView({ content: input.attempt.handoff.summary, fontSize: 14 })
+          MarkdownView({ onGuideLink: this.onGuideLink, content: input.attempt.handoff.summary, fontSize: 14 })
         }.width('100%').padding({ left: Space.md, right: 4 })
         .border({ width: { left: 2 }, color: this.appearance.accentOutline })
         if (input.attempt.handoff.unresolved.length) {
@@ -182,7 +183,7 @@ struct ChatTeamRun {
           }.width('100%')
         }
       } else if (input.attempt.turn.content) {
-        MarkdownView({ content: input.attempt.turn.content, fontSize: 14 })
+        MarkdownView({ onGuideLink: this.onGuideLink, content: input.attempt.turn.content, fontSize: 14 })
       } else if (input.attempt.status === 'running') {
         Text(t("正在工作，完成后会提交交接…")).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_tertiary'))
       }
@@ -330,13 +331,14 @@ struct ChatTeamRun {
 
 @Component
 export struct ChatTeamCard {
+  onGuideLink?: (id: string) => void;
   @ObjectLink app: ChatViewModel;
   @Prop messageId: string = '';
   onFiles: () => void = () => {};
   build() {
     Column({ space: Space.sm }) {
       ForEach(this.app.teams.filter((run) => (run.ownerMessageId || '') === this.messageId), (run: TeamRun) => {
-        ChatTeamRun({ app: this.app, runId: run.id, onFiles: this.onFiles })
+        ChatTeamRun({ onGuideLink: this.onGuideLink, app: this.app, runId: run.id, onFiles: this.onFiles })
       }, (run: TeamRun) => run.id)
     }.width('100%')
   }

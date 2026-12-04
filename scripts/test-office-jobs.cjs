@@ -246,6 +246,36 @@ async function main() {
       {id:"illustration",type:"image",x:8,y:1,w:3,h:3,alt:"Company illustration",data:await workspace.read("dot.png")}
     ]},{elements:[]}]})`));
   const originalSlide = get('styled.pptx', 'ppt/slides/slide1.xml');
+  const sourceVersion = createHash('sha256').update(files.get('styled.pptx')).digest('base64');
+  failure(await run('return await workspace.read("styled.pptx","stale");', {}), /FS_STALE_VERSION/);
+  const batch = success(await run(`
+    const original = await workspace.read("styled.pptx", input.version);
+    const box = {x:1,y:1,w:3,h:2};
+    const page = text => ({elements:[{...box,id:"title",type:"text",text}]});
+    const revised = office.editPptx(original, [
+      {slide:1, insertSlide:page("First addition")}, {slide:1, insertSlide:page("Second addition")},
+      {slide:2, insert:[
+        {...box,id:"caption",type:"text",text:"Summary"}, {...box,id:"arrow",type:"shape",shape:"rightArrow"},
+        {...box,id:"photo",type:"image",data:await workspace.read("dot.png")},
+        {...box,id:"mix",type:"chart",chart:"bar",categories:["Q1"],series:[{name:"Sales",values:[2]}]},
+        {...box,id:"prices",type:"table",rows:[["Plan","Price"],["A & B",20]]}
+      ]}
+    ]);
+    await workspace.write("batch.pptx", revised);
+    return [2,3,4].map(n=>office.inspectPptx(revised,n));
+  `, {version: sourceVersion})).result;
+  assert.equal(batch[0].elements[0].text, 'First addition');
+  assert.equal(batch[1].elements[0].text, 'Second addition');
+  assert.equal(batch[2].slideCount, 4);
+  assert.deepEqual(batch[2].elements.map(item => item.type), ['text','shape','image','chart','table']);
+  assert.deepEqual(batch[2].elements[4].rows, [['Plan','Price'],['A & B','20']]);
+  assert.equal(get('batch.pptx', 'ppt/slides/slide1.xml'), originalSlide);
+  const tableEdit = success(await run(`
+    const bytes = office.editPptx(await workspace.read("batch.pptx"),[{slide:4,element:"prices",changes:{rows:[["Revised"],[24]]}}]);
+    return office.inspectPptx(bytes,4).elements[4].rows;
+  `, {})).result;
+  assert.deepEqual(tableEdit, [['Revised'],['24']]);
+  console.log('PASS all six PPT insertions, original slide anchors, editable tables and stale review protection');
   const theme = get('styled.pptx', 'ppt/theme/theme1.xml');
   assert.match(theme, /<a:accent1><a:srgbClr val="50C8AD"/);
   assert.match(originalSlide, /name="badge".*prst="star5".*val="accent1"/);

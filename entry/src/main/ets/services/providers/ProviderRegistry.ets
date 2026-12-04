@@ -8,6 +8,7 @@ import { ContentGuardStream } from '../ContentGuardStream';
 import { OutputWordGuard, OutputWordMatcher } from '../OutputWordGuard';
 import { UsageOrigin } from '../../model/Usage';
 import { attachmentContext } from '../../model/AttachmentContext';
+import { ANTHROPIC_DEFAULT_MAX_OUTPUT } from './WireProtocols';
 import { CredentialReader, ModelProvider, ModelRequestOptions, ModelSession } from './Provider';
 
 class BoundModel implements ModelSession {
@@ -19,6 +20,7 @@ class BoundModel implements ModelSession {
   private reasoning?: string;
   private requestUsage?: boolean;
   private images?: boolean;
+  private maxOutputTokens?: number;
   private origin?: UsageOrigin;
   private authorize?: () => Promise<void>;
   private outputWords?: () => Promise<OutputWordMatcher>;
@@ -33,6 +35,7 @@ class BoundModel implements ModelSession {
     this.baseUrl = config.baseUrl;
     this.model = config.model;
     this.alias = config.credentialAlias;
+    this.maxOutputTokens = config.modelLimits?.maxOutputTokens;
     this.reasoning = config.reasoning; this.requestUsage = config.requestUsage; this.images = config.images;
   }
 
@@ -74,9 +77,16 @@ class BoundModel implements ModelSession {
     if (options?.usageStep !== undefined) { origin.step = options.usageStep; }
     const answer = matcher ? new OutputWordGuard(matcher, onText) : undefined;
     const guard = new ContentGuardStream(answer ? (text) => answer.push(text) : onText);
+    let maxOutput = options?.maxOutputTokens;
+    if (this.maxOutputTokens !== undefined) {
+      if (maxOutput !== undefined) { maxOutput = Math.min(maxOutput, this.maxOutputTokens); }
+      else if (this.provider.info.protocol === 'anthropic-messages' && this.maxOutputTokens < ANTHROPIC_DEFAULT_MAX_OUTPUT) {
+        maxOutput = this.maxOutputTokens;
+      }
+    }
     const response = await this.provider.stream({ baseUrl: this.baseUrl, model: this.model, apiKey: key,
       usageOrigin: origin,
-      messages: messages, tools: tools, maxOutputTokens: options?.maxOutputTokens,
+      messages: messages, tools: tools, maxOutputTokens: maxOutput,
       reasoning: this.reasoning, requestUsage: this.requestUsage }, cancellation,
       (text) => guard.pushText(text), options?.onReasoning);
     cancellation.check();

@@ -245,6 +245,7 @@ struct ProcessGroup {
 
 @Component
 export struct MessageBubble {
+  onGuideLink?: (id: string) => void;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop latestPreviewIds: string[] = [];
   @Prop @Watch('syncWorkflow') turnStatus: string = '';
@@ -272,6 +273,10 @@ export struct MessageBubble {
   @Prop uiAvailable: boolean = false;
   onUi: (key: string, values: UiValues, action: string) => Promise<UiValues> = async () => { throw new Error('Interactive UI handler is not connected'); };
   @ObjectLink message: MessageViewModel;
+  @Prop canEdit: boolean = true;
+  @Prop editBubbleHidden: boolean = false;
+  onEdit: (id: string) => void = () => {};
+  onVersion: (id: string, version: number) => void = () => {};
   onFork: (id: string) => void = () => {};
   onRemember: (messageId: string) => void = () => {};
   onReference: (text: string) => void = () => {};
@@ -405,9 +410,13 @@ export struct MessageBubble {
           .onClick(() => this.copy())
         MenuItem(() => materialMenuContent.bind(this)({ label: t('选择文本'), icon: $r('sys.symbol.rectangle_line_2_right_viewfinder') })).onClick(() => this.selectText())
       }
-      MenuItem(() => materialMenuContent.bind(this)({ label: this.message.role === 'user' ? t("从这里改写（新分支）") : t("从这里创建分支"),
-        icon: $r('app.media.message_branch'), image: true }))
-        .enabled(this.actionsEnabled).onClick(() => this.onFork(this.message.id))
+      if (this.message.role === 'user') {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('改写'), icon: $r('sys.symbol.square_and_pencil') }))
+          .enabled(this.actionsEnabled && this.canEdit).onClick(() => this.onEdit(this.message.id))
+      } else {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t("从这里创建分支"), icon: $r('app.media.message_branch'), image: true }))
+          .enabled(this.actionsEnabled).onClick(() => this.onFork(this.message.id))
+      }
       if (this.message.role === 'assistant' && this.message.status !== 'generating') {
         if (this.message.content.trim().length > 0) {
           MenuItem(() => materialMenuContent.bind(this)({ label: this.readingMessageId === this.message.id ? t('停止朗读') : t('朗读回答'),
@@ -415,7 +424,7 @@ export struct MessageBubble {
             .id('read-answer-' + this.message.id).onClick(() => this.onRead(this.message.id))
         }
         MenuItem(() => materialMenuContent.bind(this)({ label: t('重新生成（保留原回答）'), icon: $r('sys.symbol.arrow_clockwise') }))
-          .enabled(this.actionsEnabled).onClick(() => this.onRegenerate(this.message.id))
+          .enabled(this.actionsEnabled && this.canEdit).onClick(() => this.onRegenerate(this.message.id))
       }
       if (this.message.content.length > 0) {
         MenuItem(() => materialMenuContent.bind(this)({ label: t("提炼为记忆…"), icon: $r('sys.symbol.lightbulb') }))
@@ -478,16 +487,24 @@ export struct MessageBubble {
         }
         if (this.message.role === 'user') {
           this.actionButton($r('sys.symbol.square_and_pencil'), t('改写'), 'edit-' + this.message.id,
-            () => this.onFork(this.message.id), () => this.actionsEnabled)
+            () => this.onEdit(this.message.id), () => this.actionsEnabled && this.canEdit)
         } else {
           this.actionButton($r('sys.symbol.arrow_clockwise'), t('重新生成（保留原回答）'), 'regenerate-' + this.message.id,
-            () => this.onRegenerate(this.message.id), () => this.actionsEnabled)
+            () => this.onRegenerate(this.message.id), () => this.actionsEnabled && this.canEdit)
           this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
             () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch')
         }
         if (this.message.role === 'assistant' && this.message.content.length > 0) {
           this.actionButton($r('sys.symbol.lightbulb'), t('提炼为记忆…'), 'remember-' + this.message.id,
             () => this.onRemember(this.message.id), () => this.actionsEnabled)
+        }
+        if (this.message.versionCount > 1) {
+          Row() {
+            this.versionArrow(-1)
+            Text((this.message.versionIndex + 1) + ' / ' + this.message.versionCount)
+              .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
+            this.versionArrow(1)
+          }
         }
         if (this.desktop) {
           Button({ type: ButtonType.Normal }) {
@@ -501,6 +518,17 @@ export struct MessageBubble {
         this.aiMark()
       }
     }.width('100%').alignItems(VerticalAlign.Center).margin({ top: this.message.role === 'user' ? 0 : -6 })
+  }
+
+  @Builder
+  versionArrow(delta: number) {
+    Button({ type: ButtonType.Normal }) {
+      Chevron({ pointing: delta < 0 ? 'left' : 'right', subtle: true })
+    }.id((delta < 0 ? 'previous-version-' : 'next-version-') + this.message.id)
+      .width(36).height(this.desktop ? 34 : 44).padding(0).borderRadius(8).backgroundColor(Color.Transparent)
+      .accessibilityText(delta < 0 ? t('上一个版本') : t('下一个版本'))
+      .enabled(this.actionsEnabled && this.message.versionIndex + delta >= 0 && this.message.versionIndex + delta < this.message.versionCount)
+      .onClick(() => this.onVersion(this.message.id, this.message.versionIndex + delta))
   }
 
   @Builder
@@ -547,11 +575,13 @@ export struct MessageBubble {
         FileAnnotationList({ items: this.message.annotations })
       }
       if (this.message.content.length > 0) {
-        Text(this.message.content).fontFamily(this.appearance.fontFamily).fontSize(Font.body).lineHeight(24)
+        Text(this.message.content).id('turn-message-bubble-' + this.message.id)
+          .fontFamily(this.appearance.fontFamily).fontSize(Font.body).lineHeight(24)
           .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.None)
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
           .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
           .backgroundColor(this.appearance.userBubble)
+          .opacity(this.editBubbleHidden ? 0 : 1)
       }
       if (this.message.error.length > 0) {
         Text(this.message.error).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.danger'))
@@ -670,7 +700,7 @@ export struct MessageBubble {
               } else if (entry.kind === 'text') {
                 ForEach(this.answerParts(entry.step), (part: PublishedAnswerPart, partIndex: number) => {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
-                InteractiveAnswer({ content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
+                InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
                   allowSurface: false, chatSpacing: true,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
@@ -710,7 +740,7 @@ export struct MessageBubble {
           Text(this.retryStatus()).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).id('request-retry-' + this.message.id)
         }
       } else if (this.message.content.length > 0) {
-        InteractiveAnswer({ content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
+        InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
           selectable: false, allowSurface: false, chatSpacing: true })
       }

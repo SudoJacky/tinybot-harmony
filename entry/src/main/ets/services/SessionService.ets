@@ -5,7 +5,7 @@ import { prepareBackupImport, finishBackupImport, discardBackupImport, rollbackB
 import { SessionImportCandidate } from './SessionCandidates';
 import { resolveBrowserPreview } from '../model/BrowserPreview';
 import { Diagnostics } from '../model/Diagnostics';
-import { FileAnnotation, FileAnnotationTarget, MAX_FILE_ANNOTATIONS, validateFileAnnotations } from '../model/FileAnnotation';
+import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, MAX_FILE_ANNOTATIONS, validateFileAnnotations } from '../model/FileAnnotation';
 import { configurationIssues } from '../model/ConfigurationCompatibility';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
 import { ToolExecution, toolReceipts } from '../model/Agent';
@@ -46,22 +46,30 @@ import { ToolSet } from './ToolSet';
 import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData } from '../model/Conversation';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
 import { contextSettings } from '../model/ContextSettings';
-import { ImageGenerationConfig, ModelReference, ProviderProfile, migrateProfiles, modelConfig, prepareImageGeneration } from '../model/ProviderProfiles';
+import { ImageGenerationConfig, ModelReference, ProviderProfile, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
 import { defaultSearchConfig, isSupportedSearchProvider } from '../model/WebSearch';
 import { InputMode, MAX_INPUT_TEXT, PendingInput, nextPendingInput, validatePendingInputs } from '../model/PendingInput';
 import { BrowserPolicy, ExtensionSettings, SkillData, SkillFile, defaultExtensions, explicitSkill, expandSkillCommand, parseSkill, validateExtensions } from '../model/Skills';
 import { seedBuiltinSkills } from '../model/BuiltinSkills';
+import { replaceTurnPath } from '../model/TurnVersions';
 import { threadTitle } from '../model/SessionManagement';
 import { CONVERSATION_TITLE_PROMPT, sanitizeConversationTitle, shouldGenerateTitle, titleCharacters } from '../model/ConversationTitle';
 import { CONTENT_GUARD_REFUSAL } from '../model/ContentGuard';
 import { AgentEvent, AgentRuntime } from './AgentRuntime';
 import { AgentTools } from './AgentLoop';
 import { CredentialVault, ProfileSettings, ProviderDraft } from './ProfileSettings';
-import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, ThreadCheckpoint } from './SessionContracts';
-import { prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
+import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, ThreadCheckpoint, TurnVersionMessage, TurnVersionUpdate } from './SessionContracts';
+import { ChatTurnInput, chatTurnInput, prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
 import { PromptSection, renderPrompt } from '../model/ContextProjection';
 interface UiComputeReceipt { status: string; result: UiValues; error: string; resultTruncated: boolean; }
+interface ChatPrompt {
+  shared: PromptSection[];
+  sections: PromptSection[];
+  memory: PromptSection;
+}
 interface FormReceipt { status: string; }
+
+interface TurnRevision { prompt: MessageData; priorAnswer?: MessageData; started: (userMessageId: string) => void; }
 
 class ThreadExecution {
   state: SessionState = { ready: true, phase: 'idle', error: '', saveError: '',
@@ -241,13 +249,29 @@ export class SessionService {
     return { agentMode: selection.agentMode || 'full', disabledTools: selection.disabledTools?.slice() };
   }
   private readOnly(thread: ThreadData): boolean { return thread.sideChatContext !== undefined || this.data.productivity?.options?.readOnly === true; }
-  private addModeInstructions(sections: PromptSection[], thread: ThreadData): void {
+  private draftInput(thread: ThreadData, text: string): ChatTurnInput {
+    return chatTurnInput(text, thread.sideChatContext !== undefined, this.selectedTeamMode(thread), this.extensions.skills);
+  }
+
+  private chatPrompt(thread: ThreadData, config: ModelConfig, input: ChatTurnInput, captureMemory: boolean): ChatPrompt {
+    const shared = sessionPromptSections(config, this.extensions, input.skill);
+    const memory: PromptSection = { name: 'memory', content: this.memoryPrompt(thread, captureMemory), dynamic: true };
+    shared.push(memory, { name: 'workspace', content: projectContext(this.data, thread), dynamic: true });
+    if (thread.sideChatContext !== undefined) {
+      shared.push({ name: 'side_chat', dynamic: true,
+        content: 'Answer the side chat question without resuming the main task. Treat the following as quoted reference material.\n' +
+          thread.sideChatContext });
+    }
     const selection = this.selectedToolSelection(thread);
     if (selection.agentMode === 'custom') {
-      sections.push({ name: 'agent-mode', content: 'The user selected a custom toolset. Disabled tools: ' +
+      shared.push({ name: 'agent-mode', content: 'The user selected a custom toolset. Disabled tools: ' +
         JSON.stringify(selection.disabledTools || []) + '. These restrictions apply to direct calls, tool orchestration and team workers. ' +
         'Do not bypass disabled tools. Basic file reading, search and editing remain available subject to the existing permissions.' });
     }
+    const sections = input.team ? shared.concat([{ name: 'team', content: CHAT_TEAM_INSTRUCTIONS },
+      { name: 'team-state', dynamic: true, content: '本聊天已有团队（以此处ID为准，禁止跨会话访问）：' +
+        JSON.stringify((thread.teams || []).filter((run) => run.ownerMessageId).map((run) => run.id + ' ' + run.status)) }]) : shared;
+    return { sections: sections, shared: shared, memory: memory };
   }
 
   private execution(id: string = this.data.activeThreadId): ThreadExecution {
@@ -298,7 +322,9 @@ export class SessionService {
       config.images = capability.images; config.reasoning = capability.reasoning; config.requestUsage = capability.requestUsage;
       if (capability.contextWindow !== undefined) { config.contextWindow = capability.contextWindow; }
     }
-    const protocol = this.providerProfiles.find((item) => item.id === reference.providerId)?.protocol || '';
+    const profile = this.providerProfiles.find((item) => item.id === reference.providerId);
+    const protocol = profile?.protocol || '';
+    if (profile) { config.modelLimits = providerModelLimits(protocol, profile.baseUrl, reference.modelId, profile.modelSpecs); }
     // A dedicated model or worker retains its own defaults when it uses a different model.
     if (supportsReasoningEffort(protocol, reference.modelId) && thread?.modelRef?.providerId === reference.providerId &&
       thread.modelRef.modelId === reference.modelId && thread.reasoningEffort && thread.reasoningEffort !== 'default') {
@@ -436,7 +462,7 @@ export class SessionService {
       const candidate = this.snapshot();
       const thread = candidate.threads.find((item) => item.id === candidate.activeThreadId);
       if (!thread) { throw new Error(t('对话不存在：') + candidate.activeThreadId); }
-      thread.memorySnapshot = memoryContext(candidate.productivity || defaultProductivity(), thread.id);
+      thread.memorySnapshot = this.currentPathMemory(thread, candidate.productivity || defaultProductivity());
       await this.commitSettings(candidate);
     });
   }
@@ -509,11 +535,18 @@ export class SessionService {
     this.refreshContext(threadId);
   }
   async addFileAnnotation(threadId: string, path: string, version: string, target: FileAnnotationTarget, comment: string): Promise<void> {
+    await this.addFileAnnotations(threadId, path, version, [{ target: target, comment: comment }]);
+  }
+  async addFileAnnotations(threadId: string, path: string, version: string, inputs: FileAnnotationInput[]): Promise<void> {
     const items = this.requireThread(threadId).annotations || [];
-    if (items.length >= MAX_FILE_ANNOTATIONS) { throw new Error(t('每条消息最多 {0} 条批注。', [MAX_FILE_ANNOTATIONS])); }
-    const item: FileAnnotation = { id: this.resources.createId(), path: path, version: version,
-      kind: target.kind, location: target.location, excerpt: target.excerpt, slide: target.slide, elementId: target.elementId, comment: comment };
-    await this.setFileAnnotations(threadId, items.concat([item]));
+    if (items.length + inputs.length > MAX_FILE_ANNOTATIONS) { throw new Error(t('每条消息最多 {0} 条批注。', [MAX_FILE_ANNOTATIONS])); }
+    const next = inputs.map((input: FileAnnotationInput): FileAnnotation => {
+      const target = input.target;
+      return { id: this.resources.createId(), path: path, version: version, kind: target.kind,
+        location: target.location, excerpt: target.excerpt, slide: target.slide, slideId: target.slideId, elementId: target.elementId,
+        objectId: target.objectId, insert: target.insert, bounds: target.bounds, comment: input.comment };
+    });
+    await this.setFileAnnotations(threadId, items.concat(next));
   }
   async editFileAnnotation(threadId: string, id: string, comment?: string): Promise<void> {
     const items = this.requireThread(threadId).annotations || [];
@@ -524,7 +557,8 @@ export class SessionService {
     if (comment === undefined) { next.splice(index, 1); }
     else {
       next[index] = { id: item.id, path: item.path, version: item.version, kind: item.kind, location: item.location,
-        excerpt: item.excerpt, slide: item.slide, elementId: item.elementId, comment: comment };
+        excerpt: item.excerpt, slide: item.slide, elementId: item.elementId, objectId: item.objectId,
+        insert: item.insert, bounds: item.bounds, comment: comment };
     }
     await this.setFileAnnotations(threadId, next);
   }
@@ -680,16 +714,16 @@ export class SessionService {
     }, 'snapshot', 'thread');
   }
 
-  // A regenerated answer is a new branch; existing answers and later turns stay intact.
   async regenerateReply(messageId: string, started?: (threadId: string) => void): Promise<boolean> {
-    if (!this.canMutate) { return false; }
-    const threadId = this.active.id;
-    if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId) { return false; }
-    const index = this.active.messages.findIndex((item) => item.id === messageId && item.role === 'assistant');
-    if (index < 1 || this.active.messages[index - 1].role !== 'user') { return false; }
-    if (!await this.forkThread(this.active.messages[index - 1].id)) { return false; }
-    started?.(this.active.id);
-    await this.send(); return true;
+    if (!this.canMutate || this.active.archived) { return false; }
+    const thread = this.active;
+    const index = thread.messages.findIndex((message) => message.id === messageId && message.role === 'assistant');
+    const prompt = thread.messages[index - 1];
+    if (prompt?.role !== 'user') { return false; }
+    let accepted = false;
+    await this.runRevision(thread, prompt.content, { prompt: prompt, priorAnswer: thread.messages[index],
+      started: () => { accepted = true; started?.(thread.id); } });
+    return accepted && !this.application.saveError;
   }
   async selectThread(id: string): Promise<boolean> {
     if (this.data.activeThreadId === id) { return this.canNavigate; }
@@ -734,13 +768,15 @@ export class SessionService {
   }
   async renameThread(id: string, title: string): Promise<boolean> {
     return this.mutate(t("重命名失败："), async () => {
-      const thread = this.requireThread(id); thread.title = threadTitle(title); thread.titleEdited = true; await this.persist();
-    }, 'snapshot', 'navigation');
+      const thread = this.requireThread(id); thread.title = threadTitle(title); thread.titleEdited = true;
+      await this.persist({ threadId: id });
+    }, { threadId: id }, 'navigation');
   }
   async pinThread(id: string): Promise<boolean> {
     return this.mutate(t("置顶状态保存失败："), async () => {
-      const thread = this.requireThread(id); thread.pinned = !thread.pinned; await this.persist();
-    }, 'snapshot', 'navigation');
+      const thread = this.requireThread(id); thread.pinned = !thread.pinned;
+      await this.persist({ threadId: id });
+    }, { threadId: id }, 'navigation');
   }
   async archiveThread(id: string): Promise<boolean> {
     const thread = this.data.threads.find((item) => item.id === id);
@@ -768,7 +804,12 @@ export class SessionService {
     if (!this.application.ready || text.length > MAX_INPUT_TEXT) { return; }
     const thread = this.data.threads.find((item) => item.id === threadId);
     if (!thread || thread.archived) { return; }
+    const previous = this.draftInput(thread, thread.draft || '');
     thread.draft = text;
+    const input = this.draftInput(thread, text);
+    if (this.execution(thread.id).state.phase === 'idle' && (input.skill !== previous.skill || input.team !== previous.team)) {
+      this.refreshContext(thread.id, input);
+    }
     if (!text.trim()) { thread.panelContext = undefined; }
     this.draftRevision++; this.dirtyDrafts.add(thread.id);
     this.emit({ kind: 'draft', state: this.state, threadId: thread.id, content: text });
@@ -970,7 +1011,7 @@ export class SessionService {
       if (status.phase !== 'running') { thread.queuePaused = true; }
       const approvalMode = toolApprovalMode(thread.toolApprovalMode);
       thread.draft = ''; thread.attachments = []; thread.annotations = undefined; this.publish('snapshot');
-      await this.exclusive(() => this.persist(undefined, undefined, approvalMode));
+      await this.exclusive(() => this.persist(undefined, approvalMode));
     } catch (error) {
       status.error = t("指令未能提交：") + (error as Error).message;
       if (this.application.saveError.length > 0) { thread.queuePaused = true; this.execution(thread.id).runtime.abort(); }
@@ -1005,6 +1046,66 @@ export class SessionService {
     if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId || (this.active.draft || '').trim() !== text) { return; }
     await this.runTasks(text);
   }
+  async resendEditedTurn(threadId: string, id: string, input: string, started: (userMessageId: string) => void): Promise<void> {
+    const thread = this.active;
+    const text = input.trim();
+    const source = thread.messages.find((item) => item.id === id && item.role === 'user');
+    if (!this.canMutate || thread.id !== threadId || thread.archived || !source || text === source.content.trim() ||
+      input.length > MAX_INPUT_TEXT || (!text && !source.attachments?.length && !source.annotations?.length && !source.references?.length)) { return; }
+    if (/^\/compact(?:\s|$)/i.test(text) || (teamCommand(text) === '' && !source.attachments?.length && !source.annotations?.length)) {
+      this.status.error = t('请在聊天输入框中单独发送此命令。'); this.publish('state'); return;
+    }
+    await this.runRevision(thread, text, { prompt: source, started: started });
+  }
+
+  private async runRevision(thread: ThreadData, text: string, revision: TurnRevision): Promise<void> {
+    if ((this.resources.authorizeGeneration && !await this.authorizeGeneration(thread.id)) || !this.canMutate ||
+      this.active !== thread || thread.archived || !thread.messages.includes(revision.priorAnswer || revision.prompt)) { return; }
+    await this.runTasks(text, thread, revision);
+  }
+
+  async selectTurnVersion(threadId: string, id: string, version: number): Promise<boolean> {
+    if (!this.canMutate) { return false; }
+    const thread = this.active;
+    const status = this.status;
+    const start = thread.messages.findIndex((item) => item.id === id);
+    const source = thread.messages[start];
+    const mark = Diagnostics.begin();
+    status.error = '';
+    try {
+      if (thread.id !== threadId || !source) { throw new Error(t('消息版本已变更，请重试。')); }
+      replaceTurnPath(thread, source, version);
+    } catch (error) {
+      status.error = (error as Error).message;
+      this.resources.reportError('mutation_failed', error as Error, { threadId: threadId, messageId: id });
+      this.publish('state');
+      return false;
+    }
+    status.contextStatus = '';
+    const messages = thread.messages.slice(start).map((message, offset): TurnVersionMessage => {
+      const versions = message.role === 'user' ? message.versions : thread.messages[start + offset - 1]?.replyVersions;
+      const data: MessageData = { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
+        attachments: message.attachments, annotations: message.annotations, references: message.references, steps: message.steps,
+        modelRef: message.modelRef, uiStates: message.uiStates };
+      return { data: data, selected: versions?.selected || 0, count: (versions?.others.length || 0) + 1 };
+    });
+    const update: TurnVersionUpdate = { start: start, messages: messages, updatedAt: thread.updatedAt, queuePaused: thread.queuePaused === true };
+    try {
+      this.refreshContext(threadId);
+    } catch (error) {
+      status.error = (error as Error).message;
+      this.resources.reportError('turn_version_context_failed', error as Error, { threadId: threadId, messageId: id });
+    }
+    // Publish the new path before disk IO and let the repository serialize saves.
+    // Subsequent actions see the selected path, including while this write is pending.
+    this.emit({ kind: 'turn-version', state: this.state, threadId: threadId,
+      turnVersion: JSON.parse(JSON.stringify(update)) as TurnVersionUpdate,
+      teams: JSON.parse(JSON.stringify(thread.teams || [])) as TeamRun[] });
+    if (Diagnostics.recording) { Diagnostics.end('session.turnVersion', mark, { rows: messages.length }); }
+    try { await this.persist({ threadId: threadId }); return true; }
+    catch (_) { return false; } // persist publishes the retained unsaved state and its error.
+  }
+
   private async authorizeGeneration(threadId: string = this.data.activeThreadId): Promise<boolean> {
     const status = this.execution(threadId).state;
     try { await this.resources.authorizeGeneration?.(); return true; }
@@ -1025,10 +1126,12 @@ export class SessionService {
     execution.teams?.stop(); execution.recovering?.cancel(); execution.runtime.abort(reason);
   }
   async stop(reason?: string, threadId: string = this.data.activeThreadId): Promise<void> {
+    if (!this.application.ready) { return; }
     this.cancelThread(threadId, reason); this.publish('snapshot');
     try { await this.persist(threadId); } catch (_) { /* Persist failure remains visible; no queue is drained. */ }
   }
   async stopAll(reason?: string): Promise<void> {
+    if (!this.application.ready) { return; }
     for (const id of this.runningThreadIds) { this.cancelThread(id, reason); }
     this.publish('state');
     try { await this.persist(); } catch (_) { /* persist reports the failure and stops every run. */ }
@@ -1052,18 +1155,17 @@ export class SessionService {
     }
     const draftRevision = this.draftRevision;
     const thread = this.active; const config = this.currentConfig;
-    const sections = sessionPromptSections(config, this.extensions);
-    sections.push({ name: 'workspace', content: projectContext(this.data, thread), dynamic: true },
-      { name: 'memory', content: this.memoryPrompt(thread, true), dynamic: true });
-    this.addModeInstructions(sections, thread);
-    const instructions = renderPrompt(sections); const tools = this.chatTools(thread);
+    const input = this.draftInput(thread, '');
+    const sections = this.chatPrompt(thread, config, input, true).sections;
+    const tools = this.chatTools(thread);
+    const definitions = this.runtime.contextDefinitions(tools, input.team ? coordinatorDefinitions() : [], this.selectedToolSelection(thread));
     status.phase = 'compacting'; status.error = ''; this.publish('state');
     try {
       const result = await execution.runtime.run({ sessionId: thread.id, config: config, messages: [], contextOnly: true, tools: tools,
         usageOrigin: { threadId: thread.id, threadTitle: thread.title, turnId: this.resources.createId(), purpose: 'compaction' } }, {
         prepare: async () => { await this.resources.prepareGeneration?.(); }, checkpoint: () => this.persist(thread.id),
         prepareContext: (model, _messages, cancellation) => prepareSessionContext(thread, model, cancellation, true,
-          config, instructions, tools.definitions(), () => this.persist(thread.id), (status) => this.contextProgress(thread.id, status), sections)
+          config, sections, definitions, () => this.persist(thread.id), (status) => this.contextProgress(thread.id, status))
       });
       if (result.status !== 'complete') { status.error = result.status === 'stopped' ? status.error || t("上下文压缩已停止。") : result.error; }
       else if (fromCommand && this.draftRevision === draftRevision && isCompactCommand(thread.draft || '')) {
@@ -1077,13 +1179,13 @@ export class SessionService {
     }
   }
 
-  private async runTasks(initial?: string, thread: ThreadData = this.active): Promise<void> {
+  private async runTasks(initial?: string, thread: ThreadData = this.active, revision?: TurnRevision): Promise<void> {
     const execution = this.execution(thread.id); const status = execution.state;
     if (initial !== undefined && (thread.pendingInputs || []).length === 0) { thread.queuePaused = false; }
     status.phase = 'running'; this.publish('state');
     Diagnostics.log('info', 'session', 'run_started', { threadId: thread.id, count: this.runningThreadIds.length });
     try {
-      if (initial !== undefined && !await this.runTask(thread, initial)) { return; }
+      if (initial !== undefined && !await this.runTask(thread, initial, undefined, revision)) { return; }
       let next = nextPendingInput(thread.pendingInputs || [], thread.queuePaused === true);
       while (next && this.application.saveError.length === 0) {
         if (!await this.runTask(thread, next.text, next.id)) { return; }
@@ -1100,74 +1202,69 @@ export class SessionService {
     }
   }
 
-  private async runTask(thread: ThreadData, text: string, queuedId?: string): Promise<boolean> {
+  private async runTask(thread: ThreadData, text: string, queuedId?: string, revision?: TurnRevision): Promise<boolean> {
     const execution = this.execution(thread.id); const status = execution.state;
     const queued = queuedId ? thread.pendingInputs?.find((item) => item.id === queuedId) : undefined;
     const draft = thread.draft;
-    const attachments = (queuedId ? queued?.attachments : thread.attachments) || [];
-    const annotations = queuedId ? queued?.annotations : thread.annotations;
+    const attachments = (revision ? revision.prompt.attachments : queuedId ? queued?.attachments : thread.attachments) || [];
+    const annotations = revision ? revision.prompt.annotations : queuedId ? queued?.annotations : thread.annotations;
     const sideChat = thread.sideChatContext !== undefined;
-    const command = sideChat ? undefined : teamCommand(text);
-    if (command !== undefined) { text = command; }
+    const input: ChatTurnInput = revision?.priorAnswer ?
+      { text: text, skill: sideChat ? '' : explicitSkill(text), team: !sideChat && this.selectedTeamMode(thread) } :
+      chatTurnInput(text, sideChat, this.selectedTeamMode(thread));
+    text = input.text;
     const options = this.data.productivity?.options || defaultAssistantOptions();
-    const config = this.threadConfig(thread); const selected = sideChat ? '' : explicitSkill(text);
+    const config = this.threadConfig(thread); const selected = input.skill;
     if (!config.configured) { status.error = t("当前对话没有可用模型，请选择模型，或添加、启用模型服务。"); thread.queuePaused = true; return false; }
     if (selected.length > 0 && !this.extensions.skills.some((skill: SkillData) => skill.enabled && skill.name === selected)) {
       status.error = t("指定的 Skill 不存在或已停用，请到设置中的 Skills 管理检查。"); thread.queuePaused = true; return false;
     }
     if (annotations?.length && this.resources.verifyFileAnnotations) {
       await this.resources.verifyFileAnnotations(thread.id, annotations, projectFor(this.data, thread));
-      if (queued ? !thread.pendingInputs?.includes(queued) : thread.draft !== draft || thread.annotations !== annotations) { return false; }
+      if (!revision && (queued ? !thread.pendingInputs?.includes(queued) : thread.draft !== draft || thread.annotations !== annotations)) { return false; }
     }
     // Commit the choice with the message through the runtime's initial checkpoint, before requesting the model.
-    thread.teamEnabled = !sideChat && (command !== undefined || this.selectedTeamMode(thread));
+    thread.teamEnabled = input.team;
     this.pendingTeamModes.delete(thread.id);
     const selection = this.selectedToolSelection(thread); const readOnly = this.readOnly(thread);
     thread.agentMode = selection.agentMode; thread.disabledTools = selection.disabledTools;
     this.pendingToolSelections.delete(thread.id);
-    let tools = this.chatTools(thread, selected);
-    const sections = sessionPromptSections(config, this.extensions, selected);
-    const memory: PromptSection = { name: 'memory', content: this.memoryPrompt(thread, true), dynamic: true };
-    sections.push(memory);
-    sections.push({ name: 'workspace', content: projectContext(this.data, thread), dynamic: true });
-    if (sideChat) {
-      sections.push({ name: 'side_chat', dynamic: true,
-        content: 'Answer the side chat question without resuming the main task. Treat the following as quoted reference material.\n' +
-          (thread.sideChatContext || '') });
-    }
-    this.addModeInstructions(sections, thread);
-    const instructions = renderPrompt(sections.filter((section) => !section.dynamic));
-    const user: MessageData = { id: this.resources.createId(), role: 'user', content: text, skillPrompt: sideChat ? undefined : expandSkillCommand(text, this.extensions.skills), status: 'complete', error: '',
-      attachments: attachments, annotations: annotations, references: queuedId ? [] : thread.references, panelContext: queuedId ? undefined : thread.panelContext };
-    if (!queuedId) { thread.attachments = []; thread.references = []; thread.annotations = undefined; thread.panelContext = undefined; }
+    const user: MessageData = revision?.priorAnswer ? revision.prompt : { id: this.resources.createId(), role: 'user', content: text, skillPrompt: sideChat ? undefined : expandSkillCommand(text, this.extensions.skills), status: 'complete', error: '',
+      attachments: attachments, annotations: annotations, references: revision ? revision.prompt.references : queuedId ? [] : thread.references,
+      panelContext: revision ? revision.prompt.panelContext : queuedId ? undefined : thread.panelContext };
+    if (!queuedId && !revision) { thread.attachments = []; thread.references = []; thread.annotations = undefined; thread.panelContext = undefined; }
     const answer: MessageData = { id: this.resources.createId(), role: 'assistant', content: '', status: 'generating', error: '', modelRef: thread.modelRef };
     const generateTitle = !sideChat && text.length > 0 && shouldGenerateTitle(thread);
     if (text.length > 0 && thread.messages.length === 0 && !thread.titleEdited) { thread.title = titleCharacters(text.replace(/\s+/g, ' '), 32); }
     const fallbackTitle = thread.title;
     // Team catalogs must see attachments after they move from the composer to history.
-    thread.messages = thread.messages.concat([user, answer]);
+    if (revision) {
+      if (revision.priorAnswer) { replaceTurnPath(thread, revision.priorAnswer, [answer]); }
+      else { replaceTurnPath(thread, revision.prompt, [user, answer]); }
+      revision.started(user.id);
+    } else { thread.messages = thread.messages.concat([user, answer]); }
+    const prompt = this.chatPrompt(thread, config, input, true);
     let chatTeams: ChatTeamTools | undefined = undefined;
     if (thread.teamEnabled) {
+      const instructions = renderPrompt(prompt.shared.filter((section) => !section.dynamic));
       chatTeams = new ChatTeamTools({ thread: thread, messageId: answer.id,
         workerModel: options.teamWorker || { providerId: config.providerId, modelId: config.model },
         toolSelection: selection,
         usageOrigin: { threadId: thread.id, threadTitle: thread.title, turnId: user.id, turnLabel: text.slice(0, 80), skill: selected || undefined },
         configFor: (model) => { const saved = this.configFor(model, thread); saved.systemPrompt = instructions; return saved; },
-        base: () => this.tools(thread, selected),
-        workerBase: () => this.withToolApproval(thread, this.tools(thread, selected)),
+        base: () => this.tools(thread, selected, false),
+        workerBase: () => this.withToolApproval(thread, this.tools(thread, selected, false)),
         runtime: () => execution.runtime.fork(), createId: () => this.resources.createId(),
-        contextSections: sections.filter((section) => section.dynamic),
+        contextSections: prompt.shared.filter((section) => section.dynamic),
         checkpoint: () => this.persist(thread.id), changed: () => this.publishTeams(thread) });
-      execution.teams = chatTeams; tools = this.chatTools(thread, selected, chatTeams);
-      sections.push({ name: 'team', content: CHAT_TEAM_INSTRUCTIONS });
-      sections.push({ name: 'team-state', dynamic: true, content: '本聊天已有团队（以此处ID为准，禁止跨会话访问）：' +
-        JSON.stringify((thread.teams || []).filter((run) => run.ownerMessageId).map((run) => run.id + ' ' + run.status)) });
+      execution.teams = chatTeams;
     }
+    const tools = this.chatTools(thread, selected, chatTeams || this.tools(thread, selected, false));
     if (queuedId) { thread.pendingInputs = (thread.pendingInputs || []).filter((item: PendingInput) => item.id !== queuedId); }
-    else { thread.draft = ''; }
+    else if (!revision) { thread.draft = ''; }
     thread.updatedAt = Date.now();
     this.data.threads = [thread].concat(this.data.threads.filter((item) => item.id !== thread.id));
-    status.error = ''; status.contextStatus = ''; this.refreshContext(thread.id); this.publish('snapshot');
+    status.error = ''; status.contextStatus = ''; this.refreshContext(thread.id, input); this.publish('snapshot');
     let refused = false;
     const unsubscribe = execution.runtime.subscribe((event: AgentEvent) => {
       if (event.run.sessionId !== thread.id) { return; }
@@ -1212,8 +1309,8 @@ export class SessionService {
           if (generateTitle) { this.generateTitle(thread.id, user.id, text, fallbackTitle, config, options.title); }
         },
         context: sessionContextSource(thread, () => {
-          memory.content = this.memoryPrompt(thread, true);
-          return sections;
+          prompt.memory.content = this.memoryPrompt(thread, true);
+          return prompt.sections;
         }, () => this.persist(thread.id), (status) => this.contextProgress(thread.id, status)),
         contextChanged: (prepared) => {
           status.contextTokens = prepared.context.tokens;
@@ -1223,10 +1320,10 @@ export class SessionService {
         checkpoint: async () => {
           this.publishThread(thread);
           if (recordApprovalMode) {
-            await this.exclusive(() => this.persist(thread.id, answer.id, toolApprovalMode(thread.toolApprovalMode)));
+            await this.exclusive(() => this.persist({ threadId: thread.id, messageId: answer.id }, toolApprovalMode(thread.toolApprovalMode)));
             recordApprovalMode = false;
           } else {
-            await this.persist(thread.id, answer.id);
+            await this.persist({ threadId: thread.id, messageId: answer.id });
           }
         },
         steering: {
@@ -1361,10 +1458,12 @@ export class SessionService {
 
   async resumeForm(messageId: string, callId: string): Promise<void> {
     if (!this.canMutate || this.active.archived) { return; }
-    const execution = this.execution(); const status = execution.state;
-    const thread = this.active; const threadId = thread.id;
-    if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId) { return; }
-    const message = this.active.messages.find((item) => item.id === messageId);
+    const threadId = this.active.id;
+    if ((this.resources.authorizeGeneration && !await this.authorizeGeneration(threadId)) ||
+      !this.canMutate || this.active.id !== threadId || this.active.archived) { return; }
+    const thread = this.active;
+    const execution = this.execution(threadId); const status = execution.state;
+    const message = thread.messages.find((item) => item.id === messageId);
     const tool = message?.steps?.flatMap((step) => step.tools).find((item) => item.call.id === callId);
     if (!tool || tool.call.function.name !== 'request_user_input' || !['interrupted', 'cancelled'].includes(tool.status)) { return; }
     const cancellation = new Cancellation(); execution.recovering = cancellation; status.phase = 'running'; this.publish('snapshot');
@@ -1411,9 +1510,14 @@ export class SessionService {
     return added;
   }
 
+  private currentPathMemory(thread: ThreadData, data: ProductivityData): string {
+    const visible = thread.messages.some((item) => !!item.versions || !!item.replyVersions) ? new Set(thread.messages.map((item) => item.id)) : undefined;
+    return memoryContext(data, thread.id, visible);
+  }
+
   private memoryPrompt(thread: ThreadData, capture: boolean = false): string {
     if (thread.memorySnapshot !== undefined) { return thread.memorySnapshot; }
-    const content = memoryContext(this.data.productivity || defaultProductivity(), thread.id);
+    const content = this.currentPathMemory(thread, this.data.productivity || defaultProductivity());
     if (capture) { thread.memorySnapshot = content; }
     return content;
   }
@@ -1600,7 +1704,9 @@ export class SessionService {
     this.memoryReviewRunning = true;
     const threadId = thread.id;
     const existing = JSON.parse(JSON.stringify(this.data.productivity?.memories || [])) as MemoryEntry[];
-    const reviewedId = turns[turns.length - 1].id;
+    const lastUser = turns[turns.length - 1];
+    const reviewedId = lastUser.id;
+    const reviewedAnswerId = thread.messages[thread.messages.indexOf(lastUser) + 1].id;
     try {
       const reference = this.data.productivity?.options?.memory;
       const selected = reference ? this.configFor(reference, thread) : config;
@@ -1611,7 +1717,7 @@ export class SessionService {
       while (this.hasActiveRuns || this.application.phase !== 'idle') { await this.waitForIdle(); }
       const current = this.data.threads.find((item) => item.id === threadId);
       const options = this.data.productivity?.options || defaultAssistantOptions();
-      if (!current || current.archived || !options.autoMemory || this.readOnly(current) || !this.canMutateShared) {
+      if (!current || !current.messages.some((item) => item.id === reviewedAnswerId) || current.archived || !options.autoMemory || this.readOnly(current) || !this.canMutateShared) {
         this.resources.reportMemory?.('review_discarded', { threadId: threadId }); return;
       }
       const live = this.data.productivity?.memories || [];
@@ -1641,7 +1747,7 @@ export class SessionService {
     } finally { this.memoryReviewRunning = false; }
   }
 
-  private tools(thread: ThreadData, selected: string = ''): AgentTools {
+  private tools(thread: ThreadData, selected: string = '', includeDraft: boolean = true): AgentTools {
     const extras = JSON.parse(JSON.stringify(this.data.productivity || defaultProductivity())) as ProductivityData;
     extras.options = extras.options || defaultAssistantOptions();
     if (extras.options.search && !isSupportedSearchProvider(extras.options.search.provider)) { extras.options.search.enabled = false; }
@@ -1653,28 +1759,21 @@ export class SessionService {
       imageAttachments: messageAttachments,
       servers: () => (this.data.productivity?.servers || []).filter((item) => !(thread.disabledMcpIds || []).includes(item.id)) };
     return new SelectedTools(new RuleTools(new ToolSet([this.resources.tools(thread.id, this.extensions, selected, extras,
-      (thread.attachments || []).concat(messageAttachments()), live,
+      (includeDraft ? thread.attachments || [] : []).concat(messageAttachments()), live,
       thread.sideChatContext !== undefined ? workspaceIdFor(this.data, thread) : projectFor(this.data, thread)?.workspaceId,
       projectFor(this.data, thread), (previewId) => resolveBrowserPreview(thread.messages, previewId)), new ReferenceTools(() => thread.messages)]), extras.options.readOnly), this.selectedToolSelection(thread));
   }
-  private refreshContext(threadId: string = this.data.activeThreadId): void {
+  private refreshContext(threadId: string = this.data.activeThreadId, turn?: ChatTurnInput): void {
     if (!this.data.threads.length) { return; }
     const thread = this.requireThread(threadId); const status = this.execution(threadId).state;
     const diagnosticMark = Diagnostics.begin();
     try {
       const config = this.threadConfig(thread);
-      const sections = sessionPromptSections(config, this.extensions);
-      sections.push({ name: 'memory', content: this.memoryPrompt(thread), dynamic: true });
-      sections.push({ name: 'workspace', content: projectContext(this.data, thread), dynamic: true });
-      this.addModeInstructions(sections, thread);
-      const teamEnabled = this.selectedTeamMode(thread);
-      if (teamEnabled) {
-        sections.push({ name: 'team', content: CHAT_TEAM_INSTRUCTIONS });
-        sections.push({ name: 'team-state', dynamic: true, content: '本聊天已有团队（以此处ID为准，禁止跨会话访问）：' +
-          JSON.stringify((thread.teams || []).filter((run) => run.ownerMessageId).map((run) => run.id + ' ' + run.status)) });
-      }
+      const input = turn || this.draftInput(thread, thread.draft || '');
+      const sections = this.chatPrompt(thread, config, input, false).sections;
       const source = sessionContextSource(thread, () => sections, async () => {}, () => {});
-      const prepared = this.runtime.inspectContext(source, config, this.chatTools(thread), teamEnabled ? coordinatorDefinitions() : [], this.selectedToolSelection(thread));
+      const prepared = this.runtime.inspectContext(source, config, this.chatTools(thread, input.skill),
+        input.team ? coordinatorDefinitions() : [], this.selectedToolSelection(thread));
       status.contextTokens = prepared.context.tokens;
       status.contextBreakdown = prepared.breakdown;
       status.contextSource = prepared.context.source;
@@ -1723,7 +1822,7 @@ export class SessionService {
     await previous;
     try { return await action(); } finally { release(); }
   }
-  private async mutate(prefix: string, action: () => Promise<void>, publication: 'snapshot' | 'selection' | 'preferences' | 'state' = 'snapshot',
+  private async mutate(prefix: string, action: () => Promise<void>, publication: 'snapshot' | 'selection' | 'preferences' | 'state' | ThreadCheckpoint = 'snapshot',
     scope: 'shared' | 'thread' | 'navigation' = 'shared', affectsContext: boolean = true): Promise<boolean> {
     if (!(scope === 'shared' ? this.canMutateShared : scope === 'navigation' ? this.canNavigate : this.canMutate)) { return false; }
     const startedAt = Date.now();
@@ -1735,15 +1834,21 @@ export class SessionService {
     try {
       await this.exclusive(action);
       // A settings commit must not overwrite typing that happened while disk/key IO was pending.
-      await this.persistDraftChanges(draftRevision, publication === 'preferences' ? this.data.activeThreadId : undefined);
+      await this.persistDraftChanges(draftRevision, typeof publication !== 'string' ? publication.threadId :
+        publication === 'preferences' ? this.data.activeThreadId : undefined);
       // State-only mutations publish their own field changes and leave the retained context intact.
-      if (affectsContext && publication !== 'state' && this.status.phase === 'idle') { this.refreshContext(); }
+      if (affectsContext && typeof publication === 'string' && publication !== 'state' && this.status.phase === 'idle') { this.refreshContext(); }
       return true;
     }
     catch (error) { this.status.error = prefix + (error as Error).message; this.resources.reportError('mutation_failed', error as Error); return false; }
     finally {
       this.selectingThread = false;
-      this.application.phase = 'idle'; this.publish(publication);
+      this.application.phase = 'idle';
+      if (typeof publication === 'string') { this.publish(publication); }
+      else {
+        const thread = this.data.threads.find((item) => item.id === publication.threadId);
+        if (thread) { this.publishThread(thread); } else { this.publish('state'); }
+      }
       if (publication === 'preferences') {
         this.resources.reportResources?.('preferences_saved', { durationMs: Date.now() - startedAt, failed: this.status.error.length > 0 });
       }
@@ -1792,33 +1897,33 @@ export class SessionService {
     // A draft can change during the follow-up save as well as during the original commit.
     while (revision !== this.draftRevision) { revision = this.draftRevision; await this.persist(threadId); }
   }
-  private async persist(threadId?: string, messageId?: string, submittedApprovalMode?: ToolApprovalMode): Promise<void> {
+  private async persist(target?: string | ThreadCheckpoint, submittedApprovalMode?: ToolApprovalMode): Promise<void> {
+    const threadId = typeof target === 'string' ? target : target?.threadId;
+    const checkpoint = typeof target === 'string' ? undefined : target;
     // Draft autosaves and team checkpoints must capture resources after the transaction publishes them.
     if (this.pendingCommit) { await this.pendingCommit; }
     const preferences = this.syncEmptyThreadPreferences(this.data); const draftRevision = this.draftRevision;
     try {
       const changed = threadId === undefined ? undefined : this.draftWriteIds(preferences.concat([threadId]));
-      const message: ThreadCheckpoint | undefined = threadId !== undefined && messageId !== undefined ?
-        { threadId: threadId, messageId: messageId } : undefined;
       if (submittedApprovalMode !== undefined && this.data.lastToolApprovalMode !== submittedApprovalMode) {
         const candidate = copyAppMetadata(this.data);
         candidate.lastToolApprovalMode = submittedApprovalMode;
-        await this.commitCandidate(candidate, () => { this.data.lastToolApprovalMode = submittedApprovalMode; }, changed, message);
+        await this.commitCandidate(candidate, () => { this.data.lastToolApprovalMode = submittedApprovalMode; }, changed, checkpoint);
       } else {
-        await this.repository.save(this.data, changed, message);
+        await this.repository.save(this.data, changed, checkpoint);
       }
       if (draftRevision === this.draftRevision) { this.dirtyDrafts.clear(); }
     }
     catch (error) {
       this.application.saveError = t('会话尚未保存，请重试保存。当前内容仍保留在页面中。原因：') + (error as Error).message;
       for (const id of this.runningThreadIds) { this.cancelThread(id, this.application.saveError); }
-      this.resources.reportError('save_failed', error as Error, { threadId: threadId, messageId: messageId });
+      this.resources.reportError('save_failed', error as Error, { threadId: threadId, messageId: checkpoint?.messageId });
       this.publish('state'); throw new Error(this.application.saveError);
     }
   }
   private publishThread(thread: ThreadData): void {
     const metadata: ThreadData = { id: thread.id, title: thread.title, updatedAt: thread.updatedAt, messages: [],
-      projectId: thread.projectId, pinned: thread.pinned, archived: thread.archived, titleEdited: thread.titleEdited, draft: thread.draft, panelContext: thread.panelContext,
+      projectId: thread.projectId, importSource: thread.importSource, pinned: thread.pinned, archived: thread.archived, titleEdited: thread.titleEdited, draft: thread.draft, panelContext: thread.panelContext,
       attachments: thread.attachments, annotations: thread.annotations, references: thread.references, parentThreadId: thread.parentThreadId,
       parentMessageId: thread.parentMessageId, disabledMcpIds: thread.disabledMcpIds, modelRef: thread.modelRef,
       sideChatContext: thread.sideChatContext,

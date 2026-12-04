@@ -63,9 +63,10 @@ async function fixture(configure = () => {}, approval, requestStreamFrame) {
   const resources = { createId: () => 'id-' + ++sequence, ensureWorkspace: async () => {},
     configureProviders: () => {}, reportError: (event, error) => errors.push({ event, error }),
     tools: () => ({ definitions: () => [], execute: async () => 'ok' }) };
-  const session = new SessionService(repository, new AgentRuntime(providers, credentials), credentials, resources, approval, requestStreamFrame);
+  const createSession = () => new SessionService(repository, new AgentRuntime(providers, credentials), credentials, resources, approval, requestStreamFrame);
+  const session = createSession();
   const app = new ChatViewModel(); await app.initialize(session);
-  return { session, app, repository, requests, resources, errors, writeScopes };
+  return { session, app, repository, requests, resources, errors, writeScopes, createSession };
 }
 function thread(f, id, saved = false) { return (saved ? JSON.parse(f.repository.saved) : f.session.snapshot()).threads.find(t => t.id === id); }
 async function start(f, id, prompt = id) {
@@ -74,6 +75,21 @@ async function start(f, id, prompt = id) {
   return { done: f.session.send() };
 }
 async function main() {
+  for (const action of ['stop', 'stopAll']) {
+    const f = await fixture();
+    const before = f.repository.saved;
+    const loading = gate();
+    f.repository.load = async () => { await loading.promise; return parseAppData(f.repository.saved); };
+    const session = f.createSession();
+    const started = session.initialize();
+    await session[action]();
+    assert.deepEqual(JSON.parse(f.repository.saved).threads.map(t => t.id), ['a', 'b'], action + ' during startup erased history');
+    assert.equal(f.repository.saved, before);
+    loading.open();
+    await started;
+    assert.equal(session.snapshot().activeThreadId, 'a');
+  }
+  console.log('PASS stopping during cold startup preserves the existing index and provider settings');
   {
     const f = await fixture(() => {}, undefined, () => {});
     const networkText = []; f.session.subscribeDeviceStream(update => networkText.push(update.content));
@@ -174,9 +190,20 @@ async function main() {
     assert.equal(f.app.filteredThreads('', false).some(item => item.id === id), false);
     assert.equal(await f.app.selectThread(id), false);
     f.app.setDraft('Why compact?', id);
+    const inspect = f.session.runtime.inspectContext.bind(f.session.runtime);
+    let preview;
+    f.session.runtime.inspectContext = (source, ...args) => {
+      const result = inspect(source, ...args);
+      if (source.state.id === id && !preview) preview = result.messages;
+      return result;
+    };
     const sideRun = f.app.sendSideChat(id);
     await until(() => f.requests.length === 2);
     assert.equal(sideWorkspace, 'a');
+    const inspectedContext = preview.find(item => item.runtimeContext)?.content;
+    assert.ok(inspectedContext?.includes('Keep the sidebar compact'), 'The initial side-chat estimate includes its parent');
+    assert.ok(f.requests[1].request.messages.some(item => item.content === inspectedContext),
+      'The provider receives the same dynamic sections as the inspector');
     assert.ok(f.requests[1].request.messages.some(item => item.content.includes('Keep the sidebar compact')));
     assert.ok(f.requests[1].request.messages.some(item => item.content.includes('Why compact?')));
     assert.deepEqual(Array.from(f.requests[1].request.tools, tool => tool.function.name), ['read_file']);
@@ -196,6 +223,28 @@ async function main() {
     assert.equal(await f.app.deleteThread('a'), true);
     assert.equal(thread(f, id, true), undefined);
     console.log('PASS side chat shares read access, runs independently, stays hidden, and returns context only on request');
+  }
+  {
+    const { parseSkill, expandSkillCommand, defaultExtensions } = from('model/Skills');
+    const { estimateTextTokens } = from('model/ConversationContext');
+    const skill = parseSkill('---\nname: report\ndescription: Reports\n---\nUse the full report procedure.');
+    const f = await fixture(data => { data.extensions = defaultExtensions(); data.extensions.skills = [skill]; });
+    let preview;
+    const inspect = f.session.runtime.inspectContext.bind(f.session.runtime);
+    f.session.runtime.inspectContext = (...args) => { preview = inspect(...args); return preview; };
+    f.app.setDraft('/skill:rep');
+    assert.equal(preview, undefined, 'Typing a partial Skill name does not rebuild retained history');
+    f.app.setDraft('/team /skill:report summarize');
+    const draft = f.app.contextDraft.find(row => row.id === 'draft-text');
+    assert.equal(draft.tokens, estimateTextTokens(expandSkillCommand('/skill:report summarize', [skill])));
+    const before = preview.messages.map(m => m.content);
+    assert.ok(before.some(text => text.includes('<team>')));
+    assert.ok(before.some(text => text.includes('<team-state>') && text.includes('report')));
+    const run = f.session.send(); await until(() => f.requests.length === 1);
+    for (const content of before) assert.ok(f.requests[0].request.messages.some(m => m.content === content));
+    assert.ok(f.requests[0].request.messages.some(m => m.content.includes('Use the full report procedure.')));
+    f.requests[0].finish('done'); await run;
+    console.log('PASS team and explicit Skill drafts use the same prompt sections and Skill text as the request');
   }
   {
     const approval = new ToolApproval();

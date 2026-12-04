@@ -38,6 +38,7 @@ const suites = {
     'test-feedback.cjs',
     'test-file-attachments.cjs',
     'test-gemini.cjs',
+    'test-model-metadata.cjs',
     'test-harness-features.cjs',
     'test-hosted-privacy.cjs',
     'test-huawei-account.cjs',

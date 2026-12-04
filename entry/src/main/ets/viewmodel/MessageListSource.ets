@@ -7,30 +7,35 @@ export class MessageListSource implements IDataSource {
   private threadId: string = '';
   private listeners: DataChangeListener[] = [];
   // ThreadViewModel replaces the array when its message membership changes.
-  update(threadId: string, messages: MessageViewModel[], limit: number = messages.length): void {
+  update(threadId: string, messages: MessageViewModel[], limit: number = messages.length, replaceSuffix: boolean = false): void {
     const start = Math.max(0, messages.length - limit);
     const sameThread = threadId === this.threadId;
     if (sameThread && this.messages === messages && this.start === start) { return; }
     const previousCount = this.totalCount();
-    const added = messages.length - start - previousCount;
-    let operation: DataOperation = { type: DataOperationType.RELOAD };
-    if (sameThread && added >= 0) {
-      const samePrefix = this.matches(messages, start);
-      if (added === 0 && samePrefix) {
-        this.messages = messages; this.start = start;
-        return;
+    const count = messages.length - start;
+    const added = count - previousCount;
+    const operations: DataOperation[] = [];
+    if (replaceSuffix && sameThread && start === this.start) {
+      let prefix = 0;
+      while (prefix < Math.min(previousCount, count) && this.messages[this.start + prefix] === messages[start + prefix]) {
+        prefix++;
       }
-      if (added > 0) {
-        if (samePrefix) {
-          operation = { type: DataOperationType.ADD, index: previousCount, count: added };
-        } else if (this.matches(messages, start + added)) {
-          // Older history extends the front of the same list. Retain the visible rows and their position.
-          operation = { type: DataOperationType.ADD, index: 0, count: added };
-        }
-      }
+      // Batched operations address the original list. Insert at its end so the
+      // addition and the removed suffix have disjoint indexes.
+      if (prefix < previousCount) { operations.push({ type: DataOperationType.DELETE, index: prefix, count: previousCount - prefix }); }
+      if (prefix < count) { operations.push({ type: DataOperationType.ADD, index: previousCount, count: count - prefix }); }
+    } else if (sameThread && added >= 0 && this.matches(messages, start)) {
+      if (added > 0) { operations.push({ type: DataOperationType.ADD, index: previousCount, count: added }); }
+    } else if (sameThread && added > 0 && this.matches(messages, start + added)) {
+      // Older history extends the front of the same list. Retain the visible rows and their position.
+      operations.push({ type: DataOperationType.ADD, index: 0, count: added });
+    } else {
+      operations.push({ type: DataOperationType.RELOAD });
     }
     this.threadId = threadId; this.messages = messages; this.start = start;
-    for (const listener of this.listeners) { listener.onDatasetChange([operation]); }
+    if (operations.length > 0) {
+      for (const listener of this.listeners) { listener.onDatasetChange(operations); }
+    }
   }
   private matches(messages: MessageViewModel[], start: number): boolean {
     if (this.messages === messages && this.start === start) { return true; }

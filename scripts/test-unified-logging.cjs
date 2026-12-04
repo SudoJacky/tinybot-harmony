@@ -104,6 +104,11 @@ for (const file of fs.readdirSync(root, { recursive: true }).filter(file => file
   }
 }
 assert.ok(migratedCalls >= 55, 'Expected the existing logging paths to migrate');
+const officePreview = fs.readFileSync(path.join(root, 'views/OfficePreview.ets'), 'utf8');
+for (const [, event] of officePreview.matchAll(/this\.(?:fail|slideFailure)\('([^']+)'/g)) {
+  const fresh = new DiagnosticsCollector(); fresh.start(); fresh.log('warn', 'office_preview', event);
+  assert.equal(fresh.snapshot().logging.rejected, 0, 'Unregistered Office preview log: ' + event);
+}
 console.log('PASS application-wide logging architecture guard and fixed event catalog: ' + migratedCalls + ' literal call sites');
 const { LogSanitizer } = load(path.join(root, 'model/DiagnosticLog'));
 const transportFields = new LogSanitizer().sanitize({ code: 2300056, bytes: 1234, http: 0, phase: 'streaming', retryable: true,
@@ -148,7 +153,7 @@ vm.runInNewContext(ts.transpileModule(`class Probe { ${persistMethods} } exports
     syncEmptyThreadPreferences: () => [], publish() {}, repository: { async save() { throw failure; } },
     resources: { reportError: (event, error, fields) => Diagnostics.log('error', 'session', event, fields, error) }
   });
-  await assert.rejects(view.persist('private-thread', 'private-message'), /disk full/);
+  await assert.rejects(view.persist({ threadId: 'private-thread', messageId: 'private-message' }), /disk full/);
   const record = recentDiagnosticLogs().records.at(-1).data;
   assert.equal(record.fields.errorCode, 28, 'Preserve the native error object before formatting a user-facing message');
   assert.equal(record.fields.errorKind, 'storage');

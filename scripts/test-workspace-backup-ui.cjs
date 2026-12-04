@@ -7,7 +7,7 @@ const emitted = path.resolve('entry/build/default/cache/default/default@CompileA
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build WorkspacePanel before testing');
 class Property { constructor(value) { this.value = value; } get() { return this.value; } set(v) { this.value = v; } reset(v) { this.value = v; } }
 const context = { cacheDir: '/cache' }, cached = new Map(), exportsSeen = [], removed = [], dialogs = [];
-const logs = []; let picked = [];
+const logs = []; let picked = [], pickerOptions;
 class ToolFailure extends Error { constructor(code, message) { super(message); this.code = code; } }
 class ViewPU {
   finalizeConstruction() {}
@@ -25,7 +25,9 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
     if (id.includes('ToolFailure&')) return { ToolFailure };
     if (id.includes('Diagnostics&')) return { Diagnostics: { log: (...args) => logs.push(args) } };
     if (id.includes('TextFiles&')) return { importTextFile: async () => 'imported text' };
-    if (id === '@ohos:file.picker') return { default: { DocumentViewPicker: class { async select() { return picked; } } } };
+    if (id === '@ohos:file.picker') return { default: { DocumentViewPicker: class {
+      async select(options) { pickerOptions = options; return picked; }
+    } } };
     if (id.includes('Attachments&')) return { writeBytes: async (p, bytes) => cached.set(p, Buffer.from(bytes)) };
     if (id.includes('NativeActions&')) return { exportFile: async (ctx, p, name) => exportsSeen.push({ name, content: cached.get(p).toString('utf8') }) };
     if (id === '@ohos:file.fs') return { default: { unlink: async p => { removed.push(p); cached.delete(p); } } };
@@ -107,6 +109,22 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   assert.equal(creates.length,2,'Collisions are reported without silently choosing a different name or overwriting');
   assert.equal(panel.busy,false);
   console.log('PASS new-note and import collisions remain visible after directory refresh');
+
+  panel.directory = 'materials';
+  panel.entries = [{ name: 'photo.png', kind: 'file' }];
+  const imported = [];
+  files.importFile = async (uri, destination) => imported.push({ uri, destination });
+  picked = ['file://fixtures/photo.png', 'file://fixtures/data.zip', 'file://fixtures/README'];
+  await panel.importFiles();
+  assert.equal(pickerOptions.maxSelectNumber, 5);
+  assert.equal(Object.hasOwn(pickerOptions, 'fileSuffixFilters'), false);
+  assert.deepEqual(imported, [
+    { uri: picked[0], destination: 'materials/photo (2).png' },
+    { uri: picked[1], destination: 'materials/data.zip' },
+    { uri: picked[2], destination: 'materials/README' }
+  ]);
+  assert.equal(panel.error, '');
+  console.log('PASS workspace imports images, archives and extensionless files without a picker filter');
 
   dialogs.length=0;let current='before-confirmation',deletions=0;
   files.removalVersion=async()=>current;

@@ -85,11 +85,15 @@ class EmptyTools implements AgentTools {
   async execute(_call: ToolCall, cancellation: Cancellation): Promise<string> { cancellation.check(); return 'ok'; }
 }
 class Resources implements SessionResources {
+  // Each simulated process needs a distinct ID namespace, including after a restart.
+  private static nextInstance: number = 0;
+  private readonly idPrefix: string = 'id-' + ++Resources.nextInstance + '-';
+  authorizeGeneration?: () => Promise<void>;
   agentTools: AgentTools = new EmptyTools();
   ids: number = 100;
   workspaces: string[] = [];
   errors: string[] = [];
-  createId(): string { return 'id-' + ++this.ids; }
+  createId(): string { return this.idPrefix + ++this.ids; }
   async ensureWorkspace(id: string): Promise<void> { this.workspaces.push(id); }
   tools(_id: string, _extensions: ExtensionSettings, _selected: string, _productivity?: ProductivityData, attachments: Attachment[] = []): AgentTools {
     return new ToolSet([this.agentTools, new AttachmentTools(attachments)]);
@@ -330,17 +334,17 @@ export default function sessionServiceTests(): void {
       const ordinary = f.provider.requests.filter((request) => !isTitleRequest(request));
       expect(runtimeContext(ordinary[ordinary.length - 1]).includes('Use decimal strings.')).assertFalse();
     });
-    it('regeneratesWithinTheProjectAndPreservesTheOriginalConversation', 0, async () => {
+    it('regeneratesInTheSameProjectConversationAndPreservesTheOriginalReply', 0, async () => {
       const f = new Fixture(); await f.session.initialize();
       expect(await f.session.saveProject('Project', 'Project rule')).assertTrue();
       f.session.setDraft('Original question'); await f.session.send(); await settleTitles();
       const original = active(f.session.snapshot());
-      const saved = JSON.stringify(original.messages);
+      const count = f.session.snapshot().threads.length;
       expect(await f.session.regenerateReply(original.messages[1].id)).assertTrue(); await settleTitles();
-      const data = f.session.snapshot(); const branch = active(data);
-      expect(branch.projectId).assertEqual(original.projectId);
-      expect(branch.parentThreadId).assertEqual(original.id);
-      expect(JSON.stringify(data.threads.find((thread) => thread.id === original.id)!.messages)).assertEqual(saved);
+      const data = f.session.snapshot(); const current = active(data);
+      expect(current.id).assertEqual(original.id); expect(current.projectId).assertEqual(original.projectId);
+      expect(data.threads.length).assertEqual(count); expect(current.messages[0].id).assertEqual(original.messages[0].id);
+      expect(JSON.stringify(current.messages[0].replyVersions?.others[0].messages[0])).assertEqual(JSON.stringify(original.messages[1]));
       const requests = f.provider.requests.filter((request) => !isTitleRequest(request));
       const prompt = runtimeContext(requests[requests.length - 1]);
       expect(prompt.includes('共享工作区')).assertTrue();
@@ -935,6 +939,7 @@ export default function sessionServiceTests(): void {
     });
     it('resumesInterruptedFormWithoutReplayingWritesOrConsumingDraftAndWaitsThroughContinuation', 0, async () => {
       const data = seed(); const thread = data.threads[0]; thread.draft = 'unsent draft';
+      data.providerProfiles![0].models.push('new-model');
       const definition: InputForm = { title: 'Choose', fields: [{ name: 'choice', label: 'Choice', type: 'text', required: true }] };
       const form: ToolCall = { id: 'ask', type: 'function', function: { name: 'request_user_input', arguments: JSON.stringify(definition) } };
       const write: ToolCall = { id: 'write', type: 'function', function: { name: 'write_file', arguments: '{"path":"a.txt","content":"saved"}' } };
@@ -943,10 +948,17 @@ export default function sessionServiceTests(): void {
           { call: write, status: 'complete', output: 'saved' }, { call: form, status: 'interrupted', output: '' }] }] }];
       const f = new Fixture(data); const approval = new ToolApproval(); f.resources.agentTools = new InteractionTools(approval); await f.session.initialize();
       const entered = new Gate(); const release = new Gate(); f.provider.respond = async () => { entered.open(); await release.promise; return reply('continued'); };
-      const resume = f.session.resumeForm('a', 'ask'); let idle = false; const waiting = f.session.waitForIdle().then(() => { idle = true; });
+      const authorization = new Gate(); f.resources.authorizeGeneration = () => authorization.promise;
+      const resume = f.session.resumeForm('a', 'ask');
+      expect(await f.session.selectModel('test', 'new-model')).assertTrue();
+      const started = new Gate();
+      const unsubscribe = f.session.subscribe((event) => { if (event.state.phase === 'running') { started.open(); } });
+      authorization.open(); await started.promise; unsubscribe();
+      let idle = false; const waiting = f.session.waitForIdle().then(() => { idle = true; });
       approval.submit(['yes']); await entered.promise; expect(idle).assertFalse();
       expect(f.provider.requests[0].messages.some((item) => item.toolCallId === 'ask' && item.content.includes('yes'))).assertTrue();
       release.open(); await resume; await waiting; const saved = await f.repository.load();
+      expect(active(saved).modelRef?.modelId).assertEqual('new-model'); expect(f.provider.requests[0].model).assertEqual('new-model');
       expect(active(saved).draft).assertEqual('unsent draft'); expect(active(saved).messages[1].steps?.[0].tools[0].output).assertEqual('saved');
       expect(active(saved).messages[1].steps?.[0].tools[1].status).assertEqual('complete'); expect(active(saved).messages[3].content).assertEqual('continued');
     });
@@ -1025,6 +1037,60 @@ export default function sessionServiceTests(): void {
         expect(active(await f.repository.load()).messages[0].attachments?.[0].text).assertEqual(text);
       }
     });
+    it('resendsInPlaceAndReplaysOnlyTheSelectedContinuationAcrossRestarts', 0, async () => {
+      const data = historySeed();
+      const thread = data.threads[0];
+      thread.messages[0].content = 'common-prefix';
+      thread.messages[2].content = 'question-original'; thread.messages[3].content = 'answer-original';
+      thread.messages[4].content = 'followup-original';
+      thread.messages[2].references = [{ threadId: 'ref', title: 'Shared', content: 'attached-reference', capturedAt: 1, truncated: false }];
+      thread.messages[2].attachments = [{ id: 'note', name: 'note.txt', path: 'note.txt', mime: 'text/plain', size: 4, text: 'note' }];
+      thread.compaction = { summary: 'old-summary', firstKeptMessageId: 'user-3', tokensBefore: 900, createdAt: 1 };
+      thread.draft = 'draft-to-keep';
+      data.productivity!.memories = [{ id: 'private', threadId: thread.id, automatic: true, sourceThreadId: thread.id,
+        sourceMessageId: 'user-1', content: 'memory-original', updatedAt: 1 }];
+      const f = new Fixture(data); await f.session.initialize();
+      f.provider.respond = async () => reply('answer-revised');
+      const started: string[] = [];
+      await f.session.resendEditedTurn(thread.id, 'user-1', 'question-revised', (id) => { started.push(id); });
+      expect(started.length).assertEqual(1);
+      const revised = active(await f.repository.load());
+      expect(started[0]).assertEqual(revised.messages[2].id);
+      expect(revised.id).assertEqual(thread.id); expect(revised.messages.length).assertEqual(4);
+      expect(revised.messages[2].attachments?.[0].id).assertEqual('note');
+      expect(revised.messages[2].versions?.selected).assertEqual(1);
+      expect(revised.draft).assertEqual('draft-to-keep'); expect(f.session.snapshot().threads.length).assertEqual(1);
+      const wire = JSON.stringify(f.provider.requests[0].messages);
+      for (const visible of ['common-prefix', 'question-revised', 'attached-reference']) { expect(wire.includes(visible)).assertTrue(); }
+      for (const hidden of ['question-original', 'answer-original', 'followup-original', 'old-summary', 'memory-original', 'draft-to-keep']) {
+        expect(wire.includes(hidden)).assertFalse();
+      }
+      f.session.setDraft('followup-revised'); await f.session.send();
+      const leaf = active(f.session.snapshot()).messages[4].id;
+      await f.session.resendEditedTurn(thread.id, leaf, 'followup-nested', () => {});
+      expect(await f.session.selectTurnVersion(thread.id, revised.messages[2].id, 0)).assertTrue();
+      expect(active(f.session.snapshot()).messages[4].content).assertEqual('followup-original');
+      f.session.setDraft('continue-original'); await f.session.send();
+      const originalWire = JSON.stringify(f.provider.requests[f.provider.requests.length - 1].messages);
+      expect(originalWire.includes('answer-original')).assertTrue(); expect(originalWire.includes('memory-original')).assertTrue();
+      expect(originalWire.includes('question-revised')).assertFalse(); expect(originalWire.includes('followup-nested')).assertFalse();
+      const reopened = new Fixture(await f.repository.load()); await reopened.session.initialize();
+      expect(await reopened.session.selectTurnVersion(thread.id, 'user-1', 1)).assertTrue();
+      expect(active(reopened.session.snapshot()).messages[4].content).assertEqual('followup-nested');
+      expect(await reopened.session.selectTurnVersion(thread.id, active(reopened.session.snapshot()).messages[4].id, 0)).assertTrue();
+      expect(active(reopened.session.snapshot()).messages[4].content).assertEqual('followup-revised');
+    });
+    it('rejectsUnchangedOrUnsendableEditsWithoutCreatingVersions', 0, async () => {
+      const f = new Fixture(historySeed()); await f.session.initialize();
+      let started = false;
+      const source = active(f.session.snapshot()).messages[0];
+      for (const value of [source.content, ' ', '/skill:missing']) {
+        await f.session.resendEditedTurn(active(f.session.snapshot()).id, source.id, value, () => { started = true; });
+      }
+      expect(started).assertFalse(); expect(f.provider.requests.length).assertEqual(0);
+      expect(active(f.session.snapshot()).messages[0].versions === undefined).assertTrue();
+      expect(active(f.session.snapshot()).messages.length).assertEqual(8);
+    });
     it('forksBeforeSelectedUserAndPreservesOriginalAndDraftAttachment', 0, async () => {
       const data = historySeed();
       data.threads[0].messages[2].attachments = [{ id: 'photo', name: 'photo', path: 'photo.jpg', mime: 'image/jpeg', size: 12 }];
@@ -1037,44 +1103,115 @@ export default function sessionServiceTests(): void {
       expect(snapshot.threads.find((item) => item.id === 'thread-1')?.messages.length).assertEqual(8);
       parseAppData(f.repository.saved);
     });
-    it('regeneratesSelectedAnswerOnANewBranchWithAttachmentsAndReferences', 0, async () => {
+    it('continuesOnlyTheSelectedAnswerAfterRegenerationAndRestart', 0, async () => {
       const data = historySeed(); const original = data.threads[0];
-      data.productivity = defaultProductivity(); data.productivity.options = defaultAssistantOptions();
-      data.productivity.options.autoMemory = false; data.productivity.options.readOnly = true;
-      original.draft = 'unfinished next question'; original.reasoningEffort = 'high'; original.disabledMcpIds = ['offline'];
+      original.messages[0].content = 'shared prefix';
+      original.messages[2].content = 'shared question'; original.messages[3].content = 'first answer';
+      original.messages[4].content = 'first followup'; original.messages[5].content = 'first continuation';
+      original.draft = 'unfinished next question';
+      original.compaction = { summary: 'old path summary', firstKeptMessageId: 'user-3', tokensBefore: 900, createdAt: 1 };
       original.messages[2].attachments = [{ id: 'note', name: 'note.txt', path: 'note.txt', mime: 'text/plain', size: 4, text: 'note' }];
       original.messages[2].references = [{ threadId: 'reference', title: 'Reference', content: 'saved reference context', capturedAt: 1, truncated: false }];
       const f = new Fixture(data); await f.session.initialize();
+      f.provider.respond = async () => reply('second answer');
       expect(await f.session.regenerateReply('answer-1')).assertTrue();
-      const snapshot = f.session.snapshot(); const branch = active(snapshot);
-      expect(JSON.stringify(snapshot.productivity?.options)).assertEqual(JSON.stringify(data.productivity.options));
-      expect(branch.id === original.id).assertFalse(); expect(branch.parentMessageId).assertEqual('user-1');
-      expect(branch.messages.length).assertEqual(4); expect(branch.reasoningEffort).assertEqual('high');
-      expect(branch.disabledMcpIds?.[0]).assertEqual('offline');
-      expect(branch.messages[2].attachments?.[0].text).assertEqual('note');
-      expect(branch.messages[2].references?.[0].content).assertEqual('saved reference context');
-      expect(f.provider.requests.length).assertEqual(1);
-      expect(JSON.stringify(f.provider.requests[0].messages).includes('saved reference context')).assertTrue();
-      const preserved = snapshot.threads.find((item) => item.id === original.id) as ThreadData;
-      expect(JSON.stringify(preserved.messages)).assertEqual(JSON.stringify(original.messages));
-      expect(preserved.draft).assertEqual('unfinished next question'); parseAppData(f.repository.saved);
+      const current = active(await f.repository.load());
+      expect(current.id).assertEqual(original.id); expect(current.messages.length).assertEqual(4);
+      expect(current.messages[2].id).assertEqual('user-1');
+      expect(current.messages[2].versions === undefined).assertTrue();
+      expect(current.messages[2].replyVersions?.selected).assertEqual(1);
+      expect(current.messages[2].attachments?.[0].text).assertEqual('note');
+      expect(current.draft).assertEqual(original.draft); expect(f.session.snapshot().threads.length).assertEqual(1);
+      const wire = JSON.stringify(f.provider.requests[0].messages);
+      for (const included of ['shared prefix', 'shared question', 'saved reference context']) { expect(wire.includes(included)).assertTrue(); }
+      for (const excluded of ['first answer', 'first followup', 'first continuation', 'old path summary', 'unfinished next question']) {
+        expect(wire.includes(excluded)).assertFalse();
+      }
+      f.session.setDraft('second followup'); await f.session.send();
+      const secondWire = JSON.stringify(f.provider.requests[1].messages);
+      expect(secondWire.includes('second answer')).assertTrue(); expect(secondWire.includes('first followup')).assertFalse();
+      const reopened = new Fixture(await f.repository.load()); await reopened.session.initialize();
+      expect(await reopened.session.selectTurnVersion(original.id, current.messages[3].id, 0)).assertTrue();
+      expect(active(await reopened.repository.load()).messages[4].content).assertEqual('first followup');
+      reopened.session.setDraft('continue first'); await reopened.session.send();
+      const firstWire = JSON.stringify(reopened.provider.requests[0].messages);
+      expect(firstWire.includes('first answer')).assertTrue(); expect(firstWire.includes('first continuation')).assertTrue();
+      expect(firstWire.includes('second answer')).assertFalse(); expect(firstWire.includes('second followup')).assertFalse();
+      expect(await reopened.session.selectTurnVersion(original.id, 'answer-1', 1)).assertTrue();
+      expect(active(await reopened.repository.load()).messages[4].content).assertEqual('second followup');
     });
-    it('doesNotRegenerateWhenBranchCannotBeSavedOrTheTargetIsInvalid', 0, async () => {
+    it('keepsAnswerVersionsWithTheirOwnEditedQuestion', 0, async () => {
+      const f = new Fixture(historySeed()); await f.session.initialize();
+      await f.session.resendEditedTurn('thread-1', 'user-1', 'edited question', () => {});
+      const question = active(f.session.snapshot()).messages[2];
+      const firstAnswer = active(f.session.snapshot()).messages[3];
+      expect(await f.session.regenerateReply(firstAnswer.id)).assertTrue();
+      const secondAnswer = active(f.session.snapshot()).messages[3];
+      expect(await f.session.selectTurnVersion('thread-1', question.id, 0)).assertTrue();
+      expect(active(await f.repository.load()).messages[3].id).assertEqual('answer-1');
+      const reboot = new Fixture(await f.repository.load()); await reboot.session.initialize();
+      expect(await reboot.session.selectTurnVersion('thread-1', 'user-1', 1)).assertTrue();
+      expect(active(await reboot.repository.load()).messages[3].id).assertEqual(secondAnswer.id);
+      expect(await reboot.session.selectTurnVersion('thread-1', secondAnswer.id, 0)).assertTrue();
+      expect(active(await reboot.repository.load()).messages[3].id).assertEqual(firstAnswer.id);
+      expect(await reboot.session.regenerateReply(firstAnswer.id)).assertTrue();
+      expect(active(await reboot.repository.load()).messages[2].replyVersions?.selected).assertEqual(2);
+    });
+    it('publishesVersionChangesBeforeSavingAndKeepsRepeatedSwitchesInOrder', 0, async () => {
+      const f = new Fixture(historySeed()); await f.session.initialize();
+      expect(await f.session.regenerateReply('answer-1')).assertTrue();
+      const current = active(f.session.snapshot()).messages[3];
+      const gate = new Gate();
+      f.repository.beforeSave = async () => { await gate.promise; };
+      const events: SessionEvent[] = [];
+      f.session.subscribe((event) => { events.push(event); });
+      const first = f.session.selectTurnVersion('thread-1', current.id, 0);
+      expect(f.session.state.phase).assertEqual('idle');
+      expect(f.session.state.canNavigate).assertTrue();
+      expect(events.length).assertEqual(1);
+      expect(events[0].turnVersion?.start).assertEqual(3);
+      expect(events[0].turnVersion?.messages[0].data.id).assertEqual('answer-1');
+      expect(events[0].turnVersion?.messages[0].count).assertEqual(2);
+      expect(events[0].turnVersion?.messages[0].selected).assertEqual(0);
+      const second = f.session.selectTurnVersion('thread-1', 'answer-1', 1);
+      expect(events.length).assertEqual(2);
+      expect(events[1].turnVersion?.messages[0].data.id).assertEqual(current.id);
+      expect(active(await f.repository.load()).messages[3].id).assertEqual(current.id);
+      gate.open();
+      expect(await first).assertTrue();
+      expect(await second).assertTrue();
+      expect(f.repository.writes[f.repository.writes.length - 2].threads[0].messages[3].id).assertEqual('answer-1');
+      expect(active(await f.repository.load()).messages[3].id).assertEqual(current.id);
+      f.repository.beforeSave = async () => { throw new Error('disk full'); };
+      expect(await f.session.selectTurnVersion('thread-1', current.id, 0)).assertFalse();
+      expect(active(f.session.snapshot()).messages[3].id).assertEqual('answer-1');
+      expect(f.session.state.saveError.length > 0).assertTrue();
+      f.repository.beforeSave = async () => {};
+      await f.session.retrySave();
+      expect(active(await f.repository.load()).messages[3].id).assertEqual('answer-1');
+      expect(f.session.state.saveError).assertEqual('');
+    });
+    it('preservesTheOriginalWhenTheInitialRegenerationSaveFails', 0, async () => {
       const f = new Fixture(historySeed()); await f.session.initialize();
       expect(await f.session.regenerateReply('user-1')).assertFalse();
       expect(await f.session.regenerateReply('missing')).assertFalse();
-      expect(f.session.snapshot().threads.length).assertEqual(1);
       f.repository.beforeSave = async () => { throw new Error('disk full'); };
       expect(await f.session.regenerateReply('answer-1')).assertFalse();
       expect(f.provider.requests.length).assertEqual(0);
-      expect(f.session.snapshot().threads.find((item) => item.id === 'thread-1')?.messages.length).assertEqual(8);
+      expect(active(await f.repository.load()).messages[3].id).assertEqual('answer-1');
+      expect(f.session.state.saveError.length > 0).assertTrue();
+      f.repository.beforeSave = async () => {};
+      await f.session.retrySave();
+      const retained = active(await f.repository.load());
+      expect(await f.session.selectTurnVersion(retained.id, retained.messages[3].id, 0)).assertTrue();
+      expect(active(await f.repository.load()).messages.length).assertEqual(8);
     });
-    it('rejectsRepeatedRegenerationWhileOneBranchIsSaving', 0, async () => {
+    it('rejectsRepeatedRegenerationWhileTheFirstRequestIsBeingSaved', 0, async () => {
       const f = new Fixture(historySeed()); await f.session.initialize();
       const gate = new Gate(); f.repository.beforeSave = async () => { await gate.promise; };
       const first = f.session.regenerateReply('answer-1');
       expect(await f.session.regenerateReply('answer-1')).assertFalse(); gate.open(); await first;
-      expect(f.provider.requests.length).assertEqual(1); expect(f.session.snapshot().threads.length).assertEqual(2);
+      expect(f.provider.requests.length).assertEqual(1); expect(f.session.snapshot().threads.length).assertEqual(1);
     });
     it('injectsOnlyApplicableMemoryIntoTheNextModelRequest', 0, async () => {
       const f = new Fixture(); await f.session.initialize(); const data = defaultProductivity();

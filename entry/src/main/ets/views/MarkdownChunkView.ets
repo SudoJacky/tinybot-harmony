@@ -5,6 +5,7 @@ import { t } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { isMermaidBlock, MarkdownBlock, MarkdownSpan, markdownSpans } from '../model/Markdown';
+import { guideLinkId } from '../model/UserGuideLinks';
 import { highlightCode } from '../model/CodeHighlight';
 import { codeTokenColor, Radius, Space } from '../common/Theme';
 import { MarkdownChunkModel } from '../viewmodel/MarkdownChunkModel';
@@ -21,6 +22,7 @@ const IMAGE_HEIGHT: number = 220;
 
 @Component
 export struct MarkdownChunkView {
+  onGuideLink?: (id: string) => void;
   @StorageProp('tinybot.appearance.style') @Watch('invalidateMeasure') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink @Watch('refresh') model: MarkdownChunkModel;
   @Prop @Watch('invalidateMeasure') fontSize: number = 16;
@@ -98,6 +100,9 @@ export struct MarkdownChunkView {
     if (cached) { if (Diagnostics.recording) { Diagnostics.measure('markdown.inlineCacheHit', 1, 'count'); } return cached; }
     const mark = Diagnostics.begin(this.perfId);
     const spans = markdownSpans(text).map((span: MarkdownSpan): MarkdownSpan => {
+      if (span.url.startsWith('tinybot://') && (!this.onGuideLink || !guideLinkId(span.url))) {
+        return { text: span.text, kind: 'text', url: '' };
+      }
       return span.kind === 'code' ? { text: NBSP + span.text + NBSP, kind: span.kind, url: span.url } : span;
     });
     this.inlineCache.set(text, spans);
@@ -108,6 +113,11 @@ export struct MarkdownChunkView {
     return this.inlineSpans(this.proseText(key)).some((span: MarkdownSpan) => span.kind === 'math');
   }
   private async open(url: string): Promise<void> {
+    if (url.startsWith('tinybot://')) {
+      const id = guideLinkId(url);
+      if (id && this.onGuideLink) { this.onGuideLink(id); }
+      return;
+    }
     if (!/^https?:\/\//.test(url)) { return; }
     try { await (this.getUIContext().getHostContext() as common.UIAbilityContext).startAbility({ action: 'ohos.want.action.viewData', uri: url }); }
     catch (_) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("无法打开链接，可复制后在浏览器中打开。") }); }
@@ -164,7 +174,7 @@ export struct MarkdownChunkView {
   @Builder
   prose(text: string, size: number, bold: boolean, color: ResourceColor, key: string) {
     if (this.proseHasMath(key)) {
-      MathView({ content: this.proseText(key), inlineSpans: (source: string) => this.inlineSpans(source),
+      MathView({ onOpenLink: (url: string) => this.open(url), content: this.proseText(key), inlineSpans: (source: string) => this.inlineSpans(source),
         fontSize: size, bold: bold, color: color, selectable: this.selectable })
     } else {
     Text() {

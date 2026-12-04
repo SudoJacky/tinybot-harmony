@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' resource:; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' resource:; style-src 'self' resource: 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
   <style>
     :root { color-scheme: light; font: 14px system-ui, sans-serif; color: #243346; background: #f1f3f6; }
     * { box-sizing: border-box; }
@@ -33,28 +33,9 @@
     table { border-collapse: separate; border-spacing: 0; }
     .word table { width: 100%; }
     .word td { border: 1px solid #ccd4df; padding: 0 8px; }
-    .deck { display: grid; grid-template-columns: clamp(96px, 18%, 150px) minmax(0, 1fr); height: 100%; gap: 12px; padding: 8px; }
-    .slides { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; }
-    .slides button { flex: none; padding: 4px; font-size: 12px; }
     .slide-frame { display: block; position: relative; overflow: hidden; }
-    .thumbnail { width: 100%; border-radius: 3px; background: #fff; }
-    .slide-number { display: block; padding: 2px 0 0; }
-    .stage { display: grid; place-items: center; min-height: 0; }
-    .stage .slide-frame { box-shadow: 0 2px 16px #14233c24; }
     .review-frame { overflow: visible; }
     .slide { position: absolute; inset: 0 auto auto 0; overflow: hidden; container-type: inline-size; transform-origin: top left; color: #263c51; font: 16px system-ui, sans-serif; text-align: left; text-size-adjust: none; }
-    .slide-navigation { display: none; }
-    @media (max-width: 600px) {
-      .deck { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 8px; }
-      .deck.show-thumbnails { grid-template-rows: minmax(0, 1fr) auto auto; }
-      .stage { grid-row: 1; }
-      .slides { display: none; grid-row: 2; flex-direction: row; }
-      .show-thumbnails .slides { display: flex; }
-      .slides button { width: 106px; }
-      .slide-navigation { display: flex; justify-content: center; align-items: center; gap: 8px; }
-      .slide-navigation button { min-width: 44px; min-height: 44px; font-variant-numeric: tabular-nums; }
-      .slide-navigation button[aria-expanded] { min-width: 72px; }
-    }
     .shape { position: absolute; line-height: 1.16; }
     .shape img { width: 100%; height: 100%; object-fit: fill; }
     .shape svg { width: 100%; height: 100%; overflow: visible; display: block; }
@@ -90,17 +71,39 @@
     #comment textarea { width: 100%; height: 68px; min-height: 36px; resize: vertical; padding: 4px; border: 0; border-radius: 4px; }
     #comment textarea:focus-visible { outline: 2px solid #b9ceff; }
     #comment footer { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+    #comment input { min-width: 0; width: 100%; padding: 6px; border: 1px solid #d9dfe8; border-radius: 4px; font: inherit; }
+    #target-title { font-weight: 600; }
+    #placement-action { align-self: flex-start; }
+    .request-outline { position: absolute; border: 2px dashed #2463c8; background: #3770e414; pointer-events: none; z-index: 2; }
+    .slide-table { width: 100%; height: 100%; border-collapse: collapse; table-layout: fixed; font-size: 1.46cqw; }
+    .slide-table th, .slide-table td { border: 1px solid #c9d2da; text-align: left; overflow-wrap: anywhere; padding: .25cqw; white-space: pre-line; }
+    .slide-table th { background: var(--header); color: white; }
+    #placement-hint { align-self: center; }
+    .stage-mark { position: absolute; z-index: 2; top: 0; right: 0; min-width: 36px; min-height: 36px; padding: 2px; border: 0; background: transparent; color: white; isolation: isolate; font-size: 12px; font-weight: 600; }
+    .stage-mark::before { content: ''; position: absolute; z-index: -1; inset: 6px 1px; border: 1px solid white; background: #245bc1; border-radius: 12px; }
+    .writing .stage-mark { visibility: hidden; }
+    #saved-marks { width: min(320px, calc(100% - 24px)); max-height: 75dvh; overflow: auto; border: 1px solid #d9dfe8; border-radius: 12px; color: inherit; }
+    #saved-marks p { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #saved-marks::backdrop { background: #12203644; }
+    @media (pointer: coarse) { #toolbar button, #comment button { min-height: 44px; } }
+    @media (max-height: 290px) { #comment { padding: 6px; gap: 4px; } }
   </style>
+  <link rel="stylesheet" href="slides.css">
 </head>
 <body>
   <nav id="toolbar"><button type="button" id="annotate" aria-pressed="false" hidden></button></nav>
   <main id="viewport"></main>
   <button type="button" id="text-action" hidden></button>
+  <dialog id="insert-picker"><div class="insert-types"></div><div class="insert-presets" hidden></div></dialog>
   <form id="comment" hidden>
+    <header id="comment-heading" hidden><div id="target-title"></div><span id="target-page"></span></header>
     <blockquote id="comment-excerpt" hidden></blockquote>
     <textarea maxlength="2000" aria-describedby="comment-excerpt" required></textarea>
-    <footer><button type="button"></button><button type="submit"></button></footer>
+    <label id="asset-field" hidden><input id="image-path" list="image-files" maxlength="1024" hidden></label>
+    <datalist id="image-files"></datalist>
+    <footer><button type="button" id="cancel-comment"></button><button id="placement-action" type="button" hidden></button><button type="submit"></button></footer>
   </form>
+  <dialog id="saved-marks"><section></section><form method="dialog"><button></button></form></dialog>
   <script src="preview.bundle.js"></script>
 </body>
 </html>

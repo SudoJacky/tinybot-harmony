@@ -73,7 +73,7 @@ function load(name) {
   const exports = {}; cache.set(file, exports);
   vm.runInNewContext(compile(fs.readFileSync(file, 'utf8')), { exports, Error, ArrayBuffer, Uint8Array, DataView, Promise,
     console, setTimeout, clearTimeout, Set, Map, JSON, Math, Date, RegExp, Object, String, Number, Boolean, Array,
-    Observed: value => value, $r: name => name,
+    Observed: value => value, $r: name => name, canIUse: () => false,
     require: id => {
       if (kits[id]) return kits[id];
       if (!id.startsWith('.')) { throw Error('Unexpected import: ' + id); }
@@ -299,8 +299,8 @@ async function main() {
   }
   const pages = [];
   kits['@kit.PDFKit'] = { pdfService: {
-    PdfDocument: class {
-      loadDocument() {}
+    ParseResult: { PARSE_SUCCESS: 0 }, PdfDocument: class {
+      loadDocument() { return 0; }
       getPageCount() { return pages.length; }
       getPage(index) { return new FakePage(pages[index]); }
       releaseDocument() {}
@@ -314,21 +314,26 @@ async function main() {
   pages.length = 0;
   pages.push({ content: 'High version text', objects: [{ type: 1, text: 'object text' }], released: 0 });
   atApi(26);
-  assert.match(load('services/DocumentText').pdfText('/tmp/a.pdf'), /High version text/, 'API 23+ uses getTextContent');
+  assert.match(await load('services/DocumentText').pdfText('/tmp/a.pdf'), /High version text/, 'API 23+ uses getTextContent');
   assert.equal(pages[0].released, 1, 'Pages are always released');
+  await assert.rejects(load('services/DocumentText').pdfText('/tmp/a.pdf', undefined, true), /此设备不支持强制 OCR/,
+    'Explicit OCR fails clearly on devices without OCR even when a text layer exists');
 
   pages.length = 0;
   pages.push({ objects: [{ type: 1, text: '第一行' }, { type: 3, text: 'ignored' }, { type: 1, text: 'second line' }], released: 0 });
   atApi(20);
   const documentText = load('services/DocumentText');
-  const pdfOut = documentText.pdfText('/tmp/a.pdf');
+  const pdfOut = await documentText.pdfText('/tmp/a.pdf');
   assert.match(pdfOut, /第一行\nsecond line/, 'API 20 extracts text from the graphics objects');
   assert.ok(!pdfOut.includes('ignored'), 'Non-text objects contribute no text');
   assert.equal(pages[0].released, 1);
 
   pages.length = 0;
   pages.push({ objects: [{ type: 3, text: '' }], released: 0 });
-  assert.throws(() => documentText.pdfText('/tmp/scan.pdf'), /没有可提取的文字/, 'A scan fails instead of returning empty text');
+  await assert.rejects(documentText.pdfText('/tmp/scan.pdf'), /不支持文字识别/, 'A device without OCR explains the limitation');
+  pages.push({ objects: [{ type: 1, text: 'native text' }] });
+  assert.match(await documentText.pdfText('/tmp/mixed.pdf'), /不支持文字识别。\n\[第 2 页\]\nnative text/,
+    'Native text in mixed PDFs stays readable without OCR');
 
   // HarmonyOS 6.0.0(20) has no PDFKit module at all: the namespace is undefined, so no page API
   // exists. The import path must say so instead of attaching an empty text copy.
@@ -338,7 +343,7 @@ async function main() {
   assert.equal(withoutPdfKit.pdfTextAvailable(), false, 'A missing PDFKit module is reported');
   assert.throws(() => withoutPdfKit.assertPdfTextAvailable(), /PDF 组件未提供文字提取/,
     'The limitation is explained before a file is read');
-  assert.throws(() => withoutPdfKit.pdfText('/tmp/a.pdf'), /PDF 组件未提供文字提取/, 'No empty text is produced');
+  await assert.rejects(withoutPdfKit.pdfText('/tmp/a.pdf'), /PDF 组件未提供文字提取/, 'No empty text is produced');
   kits['@kit.PDFKit'] = { pdfService: {
     PdfDocument: class { loadDocument() {} getPageCount() { return 0; } getPage() { throw Error('unused'); } releaseDocument() {} },
     GraphicsObjectType: { OBJECT_TEXT: 1 }, TextObject: class {}

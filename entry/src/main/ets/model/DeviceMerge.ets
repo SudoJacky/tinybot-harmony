@@ -1,3 +1,4 @@
+import { storedContinuations } from './TurnVersions';
 import { AppData, MessageData, ThreadData, emptyData, parseAppData } from './Conversation';
 import { ProjectData, workspaceIdFor, validateProjects } from './Project';
 import { defaultProductivity } from './Productivity';
@@ -101,7 +102,7 @@ export async function mergeDeviceData(local: AppData, remote: AppData): Promise<
     for (const attachment of threadAttachments(thread)) {
       if (attachment.workspaceId) { attachment.workspaceId = roots.get(attachment.workspaceId) || attachment.workspaceId; }
     }
-    for (const reference of (thread.references || []).concat(...thread.messages.map(item => item.references || []),
+    for (const reference of (thread.references || []).concat(...storedContinuations(thread).flatMap((path) => path.messages.map((message) => message.references || [])),
       ...(thread.pendingInputs || []).map(item => item.references || []))) {
       reference.threadId = ids.get(reference.threadId) || reference.threadId;
     }

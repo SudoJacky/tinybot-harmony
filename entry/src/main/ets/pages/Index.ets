@@ -66,7 +66,7 @@ import { ChatPanel } from '../views/ChatPanel';
 import { SETTINGS_CATEGORIES, SettingsCategory, SettingsCategoryBar, SettingsNavigation, settingsCategoryIndex } from '../views/SettingsNavigation';
 import { SettingsPanel, UserDocumentPanel } from '../views/SettingsPanel';
 import { SettingsSearchPanel } from '../views/SettingsSearchPanel';
-import { SettingsSearchItem, settingsSectionTitle } from '../model/SettingsSearch';
+import { GUIDE_SETTINGS, SettingsSearchItem, settingsSectionTitle } from '../model/SettingsSearch';
 import { AppearancePanel, appearanceChoiceTitle } from '../views/AppearancePanel';
 import { LanguagePanel } from '../views/LanguagePanel';
 import { SupportPanel, supportTitle } from '../views/SupportPanel';
@@ -91,6 +91,7 @@ import { HuaweiAccountPanel } from '../views/HuaweiAccountPanel';
 import { HostedPrivacy, hostedPrivacy } from '../services/HostedPrivacy';
 import { autoCloudBackup } from '../services/AutoCloudBackup';
 import { announcements } from '../services/Announcements';
+import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCatalogRefresh';
 import { AnnouncementDialog } from '../views/AnnouncementDialog';
 import { Diagnostics } from '../model/Diagnostics';
 import { WorkbenchLayout } from '../model/WorkbenchLayout';
@@ -167,6 +168,7 @@ struct Index {
   @State private historyPreferredWidth: number = 0;
   @State private detailPreferredWidth: number = 0;
   private desktopLayoutPreferences?: DesktopLayoutPreferences;
+  @State private guideHistorySheet: string = '';
   @State private historySearchRequest: number = 0;
   @StorageProp('tinybot.life-panel.target') @Watch('panelLinkChanged') private panelLink: string = '';
   @State private lifePanelTarget: string = '';
@@ -243,6 +245,16 @@ struct Index {
     if (wasAllowed && this.privacy.allowed) { this.startBusiness(); }
   }
 
+  private async refreshModelCatalogs(context: common.Context): Promise<void> {
+    await initializeModelCatalog(context);
+    this.app.refreshModelMetadata();
+    for (const profile of this.app.providerProfiles.filter((item: ProviderProfile) => item.enabled)) {
+      refreshModelCatalog(context, profile.protocol, profile.baseUrl).then((changed) => {
+        if (changed) { this.app.refreshModelMetadata(); }
+      });
+    }
+  }
+
   onPageHide(): void {
     this.privacy.onPageHide();
   }
@@ -271,6 +283,7 @@ struct Index {
     this.app.initialize(this.session, LaunchActions.peek() === 'continue-chat').then(() => {
       if (!this.privacy.allowed) { return; }
       this.deviceGroup.initialize(context); this.deviceGroup.sessions.attach(this.session!);
+      if (this.app.ready) { this.refreshModelCatalogs(context); }
       const data = NativeData.forFilesDir(context.filesDir);
       this.recoveryNeeded = !this.app.ready && data?.needsRecovery === true;
       if (this.recoveryNeeded && data) { this.findRecoverySources(context, data); }
@@ -590,7 +603,10 @@ struct Index {
 
   private closeOnboarding(completed: boolean): void {
     if (!this.onboardingActive) { return; }
-    if (completed) { this.onboardingPreferences().complete(); }
+    if (completed) {
+      this.onboardingPreferences().complete();
+      this.refreshModelCatalogs(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    }
     this.onboardingActive = false;
     this.revealChat();
     this.syncNavigationLocale();
@@ -1472,6 +1488,56 @@ struct Index {
     return true;
   }
 
+  private openGuideLink(id: string, sideChat: boolean = false): void {
+    const setting = GUIDE_SETTINGS.find((item: SettingsSearchItem) => item.id === id);
+    const busy = this.app.busy;
+    if (!this.app.ready || this.paths.size() > 0) { return; }
+    if (sideChat && ['share-chat', 'branches', 'tool-scope'].includes(id)) {
+      this.getUIContext().getPromptAction().showToast({ message: t('请在主对话中打开此入口。') });
+      return;
+    }
+    if (setting) {
+      if (setting.requiresEditable && ((this.app.sharedBusy && !this.app.saving) || this.app.saveError)) {
+        this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || t('有任务正在进行，完成后可修改设置。') });
+        return;
+      }
+      // Direct subpages need the same fresh drafts as opening them from Settings.
+      if (setting.route) { this.app.openSettings(); } else { this.openSettings(); }
+      this.selectSettingsResult(setting);
+      return;
+    }
+    switch (id) {
+      case 'providers': this.selectSettingsSection('models'); return;
+      case 'projects':
+        if (this.app.canNavigate) {
+          if (!this.workbench().expanded) { this.setDrawer(true); }
+          return;
+        }
+        break;
+      case 'settings-search': this.openSettings(); this.openSettingsSearch(); return;
+      case 'boards': this.openLifePanels(); return;
+      case 'shortcuts': this.showKeyboardShortcuts(); return;
+      case 'history-search': if (this.app.canNavigate) { this.openHistorySearch(); return; } break;
+      case 'workspace': if (!busy) { this.openFiles(); return; } break;
+      case 'browser': if (!this.browser.permissionSaving && !this.app.saveError) { this.openBrowser(); return; } break;
+      case 'branches': if (!busy) { this.paths.pushPath({ name: 'branches' }); return; } break;
+      case 'share-chat': if (!busy) { this.openConversationShare(); return; } break;
+      case 'tool-scope':
+        if (!busy && !this.app.active.archived && !this.app.saveError) { this.showToolScope = true; return; }
+        break;
+      case 'import-deepseek':
+      case 'new-project':
+        if (!this.app.sharedBusy && !this.app.saveError) {
+          if (!this.workbench().expanded) { this.setDrawer(true); }
+          this.guideHistorySheet = id;
+          return;
+        }
+        break;
+      default: return;
+    }
+    this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || t('当前对话状态下无法打开此入口。') });
+  }
+
   private selectSettingsResult(item: SettingsSearchItem): void {
     if (item.route) { this.openSettingPage(item.route, item.param); return; }
     this.closeSettingsSearch();
@@ -1926,7 +1992,7 @@ struct Index {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, page: 'discovery', foundModels: param as string[],
           onSaved: () => { this.paths.pop(); } })
-      }.title(t('选择要添加的模型'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.title(t('添加模型'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
     }
   }
 
@@ -2069,7 +2135,11 @@ struct Index {
         } else {
         ThreadList({ app: this.app, selectedSection: this.rootSection, workbench: this.largeScreen, desktop: this.desktop,
           onLifePanels: () => { this.setDrawer(false); this.openLifePanels(); },
-          searchRequest: this.historySearchRequest,
+          searchRequest: this.historySearchRequest, guideSheet: this.guideHistorySheet,
+          onGuideSheetHandled: (returnToChat: boolean) => {
+            this.guideHistorySheet = '';
+            if (returnToChat && this.drawerOpen) { this.setDrawer(false); }
+          },
           onProjectSheetVisibility: (visible) => { this.historyProjectSheetOpen = visible; },
           onConfigureWebDav: (onReturn: () => void) => {
             this.setDrawer(false);
@@ -2154,7 +2224,8 @@ struct Index {
         Column() {
           if (this.app.ready) {
             ChatPanel({ app: this.app, thread: this.app.active, devicesOnline: this.deviceGroup.online.length > 0,
-                onDeviceGroup: (text: string) => this.paths.pushPath({ name: 'device-group', param: text }), workbench: this.desktop || this.windowWidth >= 840,
+                onDeviceGroup: (text: string) => this.paths.pushPath({ name: 'device-group', param: text }),
+                onGuideLink: (id: string) => this.openGuideLink(id), workbench: this.desktop || this.windowWidth >= 840,
                 desktop: this.desktop, commandSearch: this.largeScreen, focusDraftRequest: this.focusDraftRequest,
                 shortcutsEnabled: this.chatVisible && !this.rootSection && !this.onboardingActive && !this.showToolScope &&
                   !this.keyboardShortcutsOpen && !this.desktopCommandsOpen && !this.historyProjectSheetOpen,
@@ -2314,7 +2385,7 @@ struct Index {
             }
             ForEach(this.app.sideChats(), (thread: ThreadViewModel) => {
               AnimatedPage({ visible: this.detailTabVisible('side:' + thread.id) }) {
-                SideChatPanel({ app: this.app, thread: thread, onDelete: () => this.confirmDeleteSideChat(thread.id) })
+                SideChatPanel({ onGuideLink: (id: string) => this.openGuideLink(id, true), app: this.app, thread: thread, onDelete: () => this.confirmDeleteSideChat(thread.id) })
               }
             }, (thread: ThreadViewModel) => thread.id)
             AnimatedPage({ visible: (this.largeScreen || this.workbench().docked) && this.detailOpen() &&

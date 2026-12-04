@@ -114,8 +114,12 @@ export class AgentRuntime {
   }
 
   inspectContext(source: ContextSource, config: ModelConfig, tools: AgentTools, extra: ToolDefinition[] = [], selection: ToolSelection = {}): PreparedRequest {
-    return new RequestContext(source, config).inspect(orderedToolDefinitions(this.contextTools(tools, selection).definitions()
-      .concat(extra.filter((tool) => toolEnabled(tool.function.name, selection)))));
+    return new RequestContext(source, config).inspect(this.contextDefinitions(tools, extra, selection));
+  }
+
+  contextDefinitions(tools: AgentTools, extra: ToolDefinition[], selection: ToolSelection): ToolDefinition[] {
+    return orderedToolDefinitions(this.contextTools(tools, selection).definitions()
+      .concat(extra.filter((tool) => toolEnabled(tool.function.name, selection))));
   }
 
   get isRunning(): boolean {
@@ -173,7 +177,7 @@ export class AgentRuntime {
           bindingError = error as Error;
         }
         let messages = JSON.parse(JSON.stringify(request.messages)) as ModelMessage[];
-        const window = contextSettings(config).window;
+        const settings = contextSettings(config);
         const limit = request.maxSteps === undefined ? MAX_AGENT_STEPS : request.maxSteps;
         const tools = request.tools;
         const toolExecution = request.toolExecution;
@@ -211,7 +215,7 @@ export class AgentRuntime {
               return prepared;
             },
             recordResponse: (response) => preparedContext.recordResponse(response),
-            turn: active.state.turn, maxSteps: limit, contextWindow: window, validateAnswer: this.validateAnswer,
+            turn: active.state.turn, maxSteps: limit, inputBudget: settings.inputBudget, validateAnswer: this.validateAnswer,
             recoverUi: hooks.recoverUi }, active.cancellation, {
             event: (event: LoopEvent) => {
               if (this.active === active) {

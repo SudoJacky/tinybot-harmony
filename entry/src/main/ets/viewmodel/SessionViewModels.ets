@@ -17,6 +17,7 @@ import { latestPreviewIds } from '../model/PublishedPreview';
 import { DisclosureStore } from './DisclosureState';
 import { PlanProgressViewModel } from './PlanProgressViewModel';
 import { buildTimeline, TimelineEntry } from '../model/ProcessPresentation';
+import { TurnVersionUpdate } from '../services/SessionContracts';
 
 @Observed
 export class ToolExecutionViewModel implements ToolExecution {
@@ -69,6 +70,8 @@ export class AgentStepViewModel implements AgentStep {
 
 @Observed
 export class MessageViewModel {
+  versionIndex: number = 0;
+  versionCount: number = 1;
   uiPresentation: UiPresentation = new UiPresentation();
   plan: PlanProgressViewModel = new PlanProgressViewModel();
   uiStates: UiSavedState[] = [];
@@ -212,6 +215,19 @@ export class ThreadViewModel {
   pendingInputs: PendingInput[] = [];
   queuePaused: boolean = false;
   constructor(data: ThreadData) { this.update(data); }
+  applyTurnVersion(update: TurnVersionUpdate): void {
+    const suffix = update.messages.map((message): MessageViewModel => {
+      const view = new MessageViewModel(message.data);
+      view.versionIndex = message.selected;
+      view.versionCount = message.count;
+      return view;
+    });
+    this.compaction = undefined;
+    this.updatedAt = update.updatedAt;
+    this.queuePaused = update.queuePaused;
+    this.messages = this.messages.slice(0, update.start).concat(suffix);
+    this.refreshPreviews();
+  }
   updateMetadata(data: ThreadData): void {
     this.panelContext = data.panelContext;
     this.agentMode = data.agentMode || 'full'; this.disabledTools = data.disabledTools || [];
@@ -235,10 +251,13 @@ export class ThreadViewModel {
     this.updateMetadata(data);
     const existing = new Map<string, MessageViewModel>();
     for (const message of this.messages) { existing.set(message.id, message); }
-    this.messages = data.messages.map((message: MessageData) => {
-      const view = existing.get(message.id);
-      if (view) { view.update(message); return view; }
-      return new MessageViewModel(message);
+    this.messages = data.messages.map((message: MessageData, index: number) => {
+      const retained = existing.get(message.id);
+      const view = retained || new MessageViewModel(message);
+      if (retained) { retained.update(message); }
+      const versions = message.role === 'user' ? message.versions : data.messages[index - 1]?.replyVersions;
+      view.versionIndex = versions?.selected || 0; view.versionCount = (versions?.others.length || 0) + 1;
+      return view;
     });
     this.refreshPreviews();
   }

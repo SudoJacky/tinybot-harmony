@@ -278,6 +278,8 @@ export struct ThreadList {
   @StorageProp('tinybot.foreground') @Watch('searchAvailabilityChanged') private foreground: boolean = true;
   @Prop workbench: boolean = false;
   @Prop desktop: boolean = false;
+  @Prop @Watch('openGuideSheet') guideSheet: string = '';
+  onGuideSheetHandled: (returnToChat: boolean) => void = () => {};
   @Prop @Watch('searchRequested') searchRequest: number = 0;
   @State @Watch('searchVisibilityChanged') private searchOpen: boolean = false;
   @State private toolbarWidth: number = 44;
@@ -328,12 +330,31 @@ export struct ThreadList {
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.openGuideSheet();
     if (this.searchRequest > 0) { this.searchRequested(); }
   }
   aboutToDisappear(): void {
     this.mounted = false; this.focusRequest++; this.searchInputRevision++; this.closeCloudPicker();
     this.deepSeekLink = ''; this.pendingDeepSeekImport = undefined;
   }
+  private openGuideSheet(): void {
+    if (!this.guideSheet) { return; }
+    const sheet = this.guideSheet;
+    Promise.resolve().then(() => {
+      if (!this.mounted || this.guideSheet !== sheet) { return; }
+      if (this.app.sharedBusy || this.app.saveError || this.importingDeepSeek) {
+        this.onGuideSheetHandled(true);
+        this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || t('有任务正在进行，请稍后重试。') });
+        return;
+      }
+      if (this.projectEditing || this.deepSeekImportOpen) { return; }
+      if (sheet === 'new-project') { this.editProject(); }
+      else if (sheet === 'import-deepseek') { this.openDeepSeekImport(); }
+    });
+  }
+
+  private openDeepSeekImport(): void { this.importError = ''; this.deepSeekImportOpen = true; }
+
   private searchAvailabilityChanged(): void { if (!this.active || !this.foreground) { this.focusRequest++; } }
   private searchVisibilityChanged(): void { if (!this.searchOpen) { this.focusRequest++; this.searchInputRevision++; } }
 
@@ -406,6 +427,7 @@ export struct ThreadList {
     this.onProjectSheetVisibility(false);
     this.deepSeekLink = '';
     const link = this.pendingDeepSeekImport; this.pendingDeepSeekImport = undefined;
+    if (this.guideSheet === 'import-deepseek') { this.onGuideSheetHandled(link === undefined); }
     if (this.mounted && link !== undefined) { this.importDeepSeek(link); }
   }
   private async importDeepSeek(link: string): Promise<void> {
@@ -572,6 +594,7 @@ export struct ThreadList {
 
   private projectSheetDisappeared(): void {
     this.onProjectSheetVisibility(false);
+    if (this.guideSheet === 'new-project' && !this.configureWebDavOnDismiss) { this.onGuideSheetHandled(true); }
     if (!this.configureWebDavOnDismiss) { return; }
     this.configureWebDavOnDismiss = false;
     const load = this.projectConnectionLoad;
@@ -933,7 +956,7 @@ export struct ThreadList {
         MenuItem({ content: this.importingDeepSeek ? t('正在导入 DeepSeek 会话…') : t('导入 DeepSeek 会话'),
           symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
           .id('import-deepseek-sessions').enabled(!this.importingDeepSeek && !this.app.sharedBusy && !this.app.saveError)
-          .onClick(() => { this.importError = ''; this.deepSeekImportOpen = true; })
+          .onClick(() => this.openDeepSeekImport())
       }
     }
   }

@@ -10,7 +10,7 @@ function load(name) {
   const exports = {}; cache.set(file, exports);
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
     target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: c => c, DataOperationType: { ADD: 'add', RELOAD: 'reload' },
+  } }).outputText, { exports, Observed: c => c, DataOperationType: { ADD: 'add', DELETE: 'delete', RELOAD: 'reload' },
     require: id => load(path.resolve(path.dirname(file), id)) });
   return exports;
 }
@@ -88,6 +88,38 @@ assert.deepEqual(additions, [[0, 1], [previous.length, 1]]);
 source.update('other-thread', thread.messages); assert.equal(reloads, 3);
 source.unregisterDataChangeListener(listener); source.update('third-thread', []); assert.equal(reloads, 3);
 console.log('PASS lazy row identity, retained disclosure/height state, thread switch and listener cleanup');
+
+{
+  const source = new MessageListSource();
+  const batches = [];
+  source.registerDataChangeListener({ onDatasetChange(operations) {
+    batches.push(Array.from(operations, ({ type, index, count }) => [type, index, count]));
+  } });
+  const message = id => ({ id, role: 'assistant', content: id, status: 'complete', error: '' });
+  const thread = new ThreadViewModel({ ...data, messages: ['hidden', 'shared', 'original'].map(message) });
+  const shared = thread.messages[1];
+  shared.processOpen = true;
+  source.update(thread.id, thread.messages, 2);
+  thread.applyTurnVersion({ start: 2, updatedAt: 2, queuePaused: true, messages: [
+    { data: message('revision'), selected: 1, count: 2 }, { data: message('followup'), selected: 0, count: 1 }
+  ] });
+  source.update(thread.id, thread.messages, 3, true);
+  assert.deepEqual(batches.at(-1), [['delete', 1, 1], ['add', 2, 2]]);
+  assert.equal(source.getData(0), shared);
+  assert.equal(shared.processOpen, true);
+  assert.equal(source.getData(1).id, 'revision');
+  assert.equal(source.getData(1).versionIndex, 1);
+  assert.equal(source.getData(1).versionCount, 2);
+  assert.equal(thread.queuePaused, true);
+  thread.applyTurnVersion({ start: 2, updatedAt: 3, queuePaused: true, messages: [
+    { data: message('original'), selected: 0, count: 2 }
+  ] });
+  source.update(thread.id, thread.messages, 2, true);
+  assert.deepEqual(batches.at(-1), [['delete', 1, 2], ['add', 3, 1]]);
+  assert.equal(source.getData(0), shared);
+  assert.equal(source.getData(1).id, 'original');
+  console.log('PASS version changes replace only the displayed suffix, including longer and shorter continuations');
+}
 
 {
   let rowReads = 0;

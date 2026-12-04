@@ -22,7 +22,7 @@ export interface FileJobWorkspace {
 // Native storage and in-memory adapters share typed results. Tool dispatch owns JSON encoding.
 export interface WorkspaceFiles {
   list(path: string, cancellation: Cancellation, offset?: number): Promise<WorkspaceListing>;
-  read(path: string, cancellation: Cancellation, maximumTextBytes?: number): Promise<WorkspaceText>;
+  read(path: string, cancellation: Cancellation, maximumTextBytes?: number, forceOcr?: boolean): Promise<WorkspaceText>;
   write(path: string, content: string, cancellation: Cancellation, guard?: WorkspaceWriteGuard): Promise<WorkspaceWrite>;
   edit(path: string, edits: TextEdit[], version: string, cancellation: Cancellation): Promise<WorkspaceWrite>;
 }
