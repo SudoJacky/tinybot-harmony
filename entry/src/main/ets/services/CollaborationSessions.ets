@@ -49,6 +49,7 @@ export class CollaborationSessions {
   private createId: () => string;
 
   constructor(createId: () => string) { this.createId = createId; }
+  get hasCatalog(): boolean { return this.catalogs.has(this.selected); }
   attach(session: SessionService): void {
     if (session === this.session) { return; }
     this.unsubscribe?.(); this.stopStream?.(); this.stopStream = undefined; this.session = session;

@@ -63,7 +63,7 @@ EVENTS.backup = ['started', 'restored', 'restore_prepared', 'key_decrypt_failed'
   'deepseek_download_failed', 'deepseek_download_cleanup_failed'];
 EVENTS.collaboration = ['peer_ready', 'link_failed', 'socket_close_failed', 'listener_failed', 'close_failed', 'enable_failed',
   'network_failed', 'resolve_failed', 'discovery_stop_failed', 'unregister_failed', 'listener_close_failed', 'invitation_failed', 'join_failed',
-  'forget_failed', 'leave_failed', 'endpoint_failed', 'pair_failed', 'scan_failed', 'admitted', 'command_failed', 'snapshot_sent'];
+  'forget_failed', 'leave_failed', 'endpoint_failed', 'pair_failed', 'scan_failed', 'admitted', 'command_failed', 'snapshot_sent', 'pairing_motion_failed', 'pairing_snapshot_release_failed'];
 EVENTS.sync = ['device_discovery_failed', 'device_store_close_failed', 'device_published', 'device_transfer_failed', 'dfs_status'];
 EVENTS['life-panel'] = ['published', 'refresh_skipped', 'refresh_started', 'refresh_complete', 'refresh_cancelled', 'refresh_failed', 'manifest_failed', 'action_failed', 'expiry_failed', 'connection_failed', 'api_response', 'api_failed', 'transform_started', 'transform_complete', 'transform_failed'];
 EVENTS.widget = ['missing_form_id', 'invalid_action', 'invalid_route', 'action_failed', 'choice_failed', 'image_failed',

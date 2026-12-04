@@ -106,6 +106,52 @@ function load(name) {
 }
 const from = name => load(path.join(root, name));
 const { DeviceGroup } = from('services/DeviceGroup');
+const { readPairingSwarm } = from('model/PairingSwarm');
+
+function testPairingRaster(modules, width, inset, drawnSize) {
+  const expected = [];
+  const cells = new Uint8Array(modules * modules);
+  for (let row = 0; row < modules; row++) {
+    for (let column = 0; column < modules; column++) {
+      const finder = (row < 7 && (column < 7 || column >= modules - 7)) || (row >= modules - 7 && column < 7);
+      const x = column >= modules - 7 ? column - (modules - 7) : column;
+      const y = row >= modules - 7 ? row - (modules - 7) : row;
+      const timing = row === 6 || column === 6;
+      const index = row === 6 ? column : row;
+      const timingDark = index >= 8 && index < modules - 8 && index % 2 === 0;
+      if (finder) {
+        cells[row * modules + column] = Number(x === 0 || x === 6 || y === 0 || y === 6 ||
+          (x >= 2 && x <= 4 && y >= 2 && y <= 4));
+      } else if (timing ? timingDark : row > 0 && column > 0 && column !== 7 && (row * 7 + column * 11) % 13 === 0) {
+        cells[row * modules + column] = 1;
+        expected.push({ x: inset + (column + 0.5) * drawnSize / modules, y: inset + (row + 0.5) * drawnSize / modules });
+      }
+    }
+  }
+  const raster = new Uint8ClampedArray(width * width * 4).fill(255);
+  for (let y = 0; y < width; y++) {
+    for (let x = 0; x < width; x++) {
+      const row = Math.floor((y + 0.5 - inset) * modules / drawnSize);
+      const column = Math.floor((x + 0.5 - inset) * modules / drawnSize);
+      if (row >= 0 && row < modules && column >= 0 && column < modules && cells[row * modules + column]) {
+        const offset = (y * width + x) * 4;
+        raster.fill(0, offset, offset + 3);
+      }
+    }
+  }
+  const grid = readPairingSwarm(raster, width, width);
+  assert.equal(grid.finders.length, 3);
+  assert.equal(grid.dots.length, expected.length);
+  grid.dots.forEach((dot, index) => {
+    assert.ok(Math.abs(dot.x * width - expected[index].x) < 1);
+    assert.ok(Math.abs(dot.y * width - expected[index].y) < 1);
+  });
+}
+
+testPairingRaster(21, 92, 4, 84);
+testPairingRaster(69, 216, 3.2, 211.4);
+assert.throws(() => readPairingSwarm(new Uint8ClampedArray(84 * 84 * 4).fill(255), 84, 84), /blank/);
+
 async function until(check) {
   for (let i = 0; i < 300; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 5)); }
   assert.ok(check(), JSON.stringify(diagnostics.slice(-12)));
@@ -128,15 +174,26 @@ async function device(name, address) {
   currentDevice = context; await group.enable(); assert.equal(group.error, ''); assert.ok(group.enabled);
   return f;
 }
-async function pair(host, guest) {
-  await host.group.invite(); const code = host.group.invitation; assert.ok(code);
+async function requestJoin(host, guest, code) {
   guest.group.join(code);
-  await until(() => !host.group.invitation && !guest.group.joining && !!guest.group.online.length);
-  return code;
+  const key = guest.group.local.key;
+  await until(() => host.group.joinRequests.some(request => request.key === key));
+  assert.equal(guest.group.online.length, 0, 'A scan alone cannot grant access');
+  assert.ok(!host.group.peers.some(peer => peer.key === key));
+  return key;
 }
 async function main() {
   const phone = await device('phone', '192.168.1.2'), pad = await device('pad', '192.168.1.3'), pc = await device('pc', '192.168.1.4');
-  const used = await pair(phone, pad);
+  const dismissed = phone.group.invite();
+  phone.group.clearInvitation();
+  await dismissed;
+  assert.equal(phone.group.invitation, '', 'Dismissing during creation must not leave a live QR code');
+  await phone.group.invite();
+  const sharedCode = phone.group.invitation;
+  assert.ok(sharedCode);
+  phone.group.confirmJoin(await requestJoin(phone, pad, sharedCode), true);
+  await until(() => pad.group.online.includes(phone.group.local.key));
+  assert.equal(phone.group.invitation, sharedCode);
   for (const [controller, executor] of [[phone, pad], [pad, phone]]) {
     controller.group.sessions.select(executor.group.local.key, executor.thread.id);
     await until(() => !!controller.group.sessions.current);
@@ -145,8 +202,11 @@ async function main() {
     await until(() => controller.group.sessions.messages.length === 1);
     assert.equal(executor.messages.length, 1);
   }
-  pc.group.join(used); await until(() => !!pc.group.error); assert.equal(pc.group.peers.length, 0);
-  await pair(phone, pc);
+  const pendingPc = await requestJoin(phone, pc, sharedCode);
+  await phone.group.invite();
+  assert.notEqual(phone.group.invitation, sharedCode);
+  assert.ok(phone.group.joinRequests.some(request => request.key === pendingPc));
+  phone.group.confirmJoin(pendingPc, true);
   await until(() => fixtures.every(f => f.group.online.length === 2));
   const pcKey = pc.group.local.key;
   for (const watcher of [phone, pad]) {
@@ -200,6 +260,30 @@ async function main() {
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.ok(!pc.group.online.includes(phoneKey)); assert.ok(!pc.group.peers.some(peer => peer.key === phoneKey));
   assert.ok(wire.every(line => !line.includes('user command') && !line.includes('third') && !line.includes('read_file')));
-  console.log('PASS one-use QR, authenticated three-device mesh, independent streams, tools and reconnect');
+  const newcomer = await device('newcomer', '192.168.1.5');
+  await phone.group.invite();
+  const oldCode = phone.group.invitation;
+  await phone.group.invite();
+  const freshCode = phone.group.invitation;
+  assert.ok(freshCode && freshCode !== oldCode);
+  newcomer.group.join(oldCode);
+  await until(() => newcomer.group.error.includes('二维码已失效'));
+  assert.equal(newcomer.group.peers.length, 0);
+  assert.equal(phone.group.joinRequests.length, 0);
+  phone.group.confirmJoin(await requestJoin(phone, newcomer, freshCode), false);
+  await until(() => newcomer.group.error.includes('未获确认'));
+  assert.equal(newcomer.group.peers.length, 0);
+  assert.equal(phone.group.invitation, freshCode);
+  await requestJoin(phone, newcomer, freshCode);
+  phone.group.clearInvitation();
+  await until(() => newcomer.group.error.includes('未获确认'));
+  assert.equal(phone.group.invitation, '');
+  assert.equal(phone.group.joinRequests.length, 0);
+  assert.equal(newcomer.group.peers.length, 0);
+  await phone.group.invite();
+  const approved = await requestJoin(phone, newcomer, phone.group.invitation);
+  phone.group.confirmJoin(approved, true);
+  await until(() => phone.group.online.includes(approved) && newcomer.group.online.includes(phoneKey));
+  console.log('PASS reusable and rotated QR with individual approval, authenticated mesh, independent streams, tools and reconnect');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fixtures.forEach(f => f.group.disable()));

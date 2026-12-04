@@ -1,13 +1,18 @@
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Btn } from '../common/Theme';
-import { Banner, NavRow } from '../common/Widgets';
-import { t } from '../model/I18n';
+import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
+import { Banner, EmptyState, GroupCard, IconButton, NavRow, RowDivider } from '../common/Widgets';
 import { CollaborationThread, CollaborationMessageState, CollaborationTool, GroupDevice } from '../model/DeviceCollaboration';
+import { t } from '../model/I18n';
+import { MAX_INPUT_TEXT } from '../model/PendingInput';
+import { toolStatusLabel, toolTitle } from '../model/ToolPresentation';
 import { CollaborationSessions } from '../services/CollaborationSessions';
-import { DeviceGroup } from '../services/DeviceGroup';
+import { DeviceGroup, PairingRequest } from '../services/DeviceGroup';
 import { MarkdownView } from './MarkdownView';
+import { PairingCode } from './PairingCode';
+
+const PANEL_MAX_WIDTH: number = 720;
 
 export function collaborationStatus(thread: CollaborationThread): string {
   if (thread.phase === 'idle' && thread.status === 'stopped') { return t('已停止'); }
@@ -18,49 +23,114 @@ export function collaborationStatus(thread: CollaborationThread): string {
   if (thread.phase === 'memory') { return t('整理记忆中'); }
   if (thread.status === 'stopped') { return t('已停止'); }
   if (thread.status === 'complete') { return t('已完成'); }
-  return t('空闲');
+  return '';
 }
 
 @Component
 struct CollaborationMessageCard {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink message: CollaborationMessageState;
+
   build() {
-    Column({ space: 8 }) {
-      Text(this.message.role === 'user' ? t('用户') : t('助手')).fontSize(12).fontColor($r('app.color.text_secondary'))
-      if (this.message.thinking && !this.message.content && this.message.status === 'generating') {
-        Text(t('正在思考…')).fontSize(13).fontColor($r('app.color.text_secondary'))
-      }
-      ForEach(this.message.tools, (tool: CollaborationTool) => {
-        Text(tool.name + ' · ' + tool.status).fontSize(12).fontColor($r('app.color.text_secondary'))
-      }, (tool: CollaborationTool) => tool.id + ':' + tool.status)
-      if (this.message.content) { MarkdownView({ content: this.message.content, streaming: this.message.status === 'generating' }) }
-      if (this.message.error) {
-        Text(this.message.error).fontSize(13)
-          .fontColor(this.message.status === 'stopped' ? $r('app.color.text_secondary') : $r('app.color.danger'))
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(12)
-      .backgroundColor(this.message.role === 'user' ? this.appearance.accentContainer : $r('app.color.surface'))
+    Row() {
+      if (this.message.role === 'user') { Blank().layoutWeight(1) }
+      Column({ space: Space.sm }) {
+        if (this.message.thinking && !this.message.content && this.message.status === 'generating') {
+          Text(t('正在思考…')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+            .fontColor($r('app.color.text_secondary'))
+        }
+        ForEach(this.message.tools, (tool: CollaborationTool) => {
+          Text(toolTitle(tool.name) + ' · ' + toolStatusLabel(tool.status)).fontFamily(this.appearance.fontFamily)
+            .fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
+        }, (tool: CollaborationTool) => tool.id + ':' + tool.status)
+        if (this.message.content) {
+          MarkdownView({ content: this.message.content, streaming: this.message.status === 'generating' })
+        }
+        if (this.message.error) {
+          Text(this.message.error).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+            .fontColor(this.message.status === 'stopped' ? $r('app.color.text_secondary') : $r('app.color.danger'))
+        }
+      }.width(this.message.role === 'user' ? '86%' : '100%').alignItems(HorizontalAlign.Start)
+        .padding(this.message.role === 'user' ? Space.md : 0).borderRadius(Radius.lg)
+        .backgroundColor(this.message.role === 'user' ? this.appearance.userBubble : Color.Transparent)
+    }.width('100%')
   }
 }
 
-
 @Component
 export struct DeviceGroupPanel {
-  @ObjectLink group: DeviceGroup;
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+  @ObjectLink @Watch('groupChanged') group: DeviceGroup;
   @ObjectLink sessions: CollaborationSessions;
-  @State private settings: boolean = false;
+  @State private showInvitation: boolean = false;
+  @State private showConnection: boolean = false;
   @State private endpoint: string = '';
+  @State private inviting: boolean = false;
   @State private scanning: boolean = false;
-  @State private reading: boolean = false;
   initialText: string = '';
+  onBack: () => void = () => {};
+  private mounted: boolean = false;
+  private scroller: Scroller = new Scroller();
+  private following: boolean = true;
+
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.group.clearInvitation();
+    this.sessions.select('');
+  }
+
+  private groupChanged(): void {
+    if (!this.group.enabled) { this.showInvitation = false; this.showConnection = false; }
+  }
+
+  private selectedDevice(): GroupDevice | undefined {
+    return this.group.peers.find(peer => peer.key === this.sessions.selected);
+  }
+
+  private conversationTitle(): string {
+    return this.sessions.current?.title ||
+      this.sessions.threads.find(thread => thread.id === this.sessions.threadId)?.title || t('会话');
+  }
+
+  private conversationSubtitle(): string {
+    const device = this.selectedDevice()?.name || '';
+    let status = '';
+    if (!this.sessions.online) { status = t('正在重连…'); }
+    else if (this.sessions.busy) { status = t('等待执行端确认…'); }
+    else if (!this.sessions.current) { status = t('正在同步…'); }
+    else if (!this.error() || this.sessions.current.status === 'stopped') { status = collaborationStatus(this.sessions.current); }
+    return device && status ? device + ' · ' + status : device || status;
+  }
+
+  private error(): string {
+    if (this.sessions.threadId) {
+      const error = this.sessions.current?.error || '';
+      const latest = this.sessions.messages[this.sessions.messages.length - 1];
+      return this.sessions.error || (latest?.status === 'stopped' && latest.error === error ? '' : error);
+    }
+    return this.sessions.error || this.group.error;
+  }
+
   private openThread(): void {
     if (!this.sessions.threadId) { return; }
     if (this.initialText && !this.sessions.draft) { this.sessions.draft = this.initialText; this.initialText = ''; }
-    this.following = true; this.reading = true;
+    this.following = true;
   }
-  private scroller: Scroller = new Scroller();
-  private following: boolean = true;
+
+  private async invite(): Promise<void> {
+    if (this.inviting) { return; }
+    this.inviting = true;
+    try {
+      await this.group.invite();
+      if (this.mounted && this.group.invitation) { this.showInvitation = true; }
+    } finally { this.inviting = false; }
+  }
+
+  private dismissInvitation(): void {
+    this.showInvitation = false;
+    this.group.clearInvitation();
+  }
 
   private async scan(): Promise<void> {
     if (this.scanning) { return; }
@@ -68,117 +138,235 @@ export struct DeviceGroupPanel {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const result = await scanBarcode.startScanForResult(context, { scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false });
-      if (this.group.enabled) { this.group.join(result.originalValue); }
-    } catch (error) { this.group.fail('scan_failed', error as Error); }
+      if (this.mounted && this.group.enabled) { this.group.join(result.originalValue); }
+    } catch (error) { if (this.mounted) { this.group.fail('scan_failed', error as Error); } }
     finally { this.scanning = false; }
   }
-  private select(peer: GroupDevice): void {
-    this.sessions.select(peer.key); this.endpoint = peer.endpoint || ''; this.settings = false;
-  }
+
   private confirmLeave(): void {
     this.getUIContext().showAlertDialog({ message: t('离开此设备组并清除本机的配对记录？'),
       primaryButton: { value: t('取消'), action: () => {} },
       secondaryButton: { value: t('离开设备组'), action: () => this.group.leave() } });
   }
-  aboutToDisappear(): void { this.group.clearInvitation(); this.sessions.select(''); }
+
+  private confirmRemove(): void {
+    const peer = this.selectedDevice();
+    if (!peer) { return; }
+    this.getUIContext().showAlertDialog({ message: t('断开连接并移除设备「{0}」？', [peer.name]),
+      primaryButton: { value: t('取消'), action: () => {} },
+      secondaryButton: { value: t('移除此设备'), action: () => {
+        this.group.forget(peer.key);
+        if (!this.sessions.selected) { this.showConnection = false; }
+      } } });
+  }
 
   @Builder
-  controls() {
-    Row({ space: 8 }) {
-      if (this.group.enabled) {
-        Button(t('邀请设备')).attributeModifier(Btn.tonalSmall).enabled(!!this.group.address)
-          .onClick(() => this.group.invite())
-        Button(t('扫码加入')).attributeModifier(Btn.tonalSmall).enabled(!this.scanning).onClick(() => this.scan())
-        Blank()
-        Button(t('关闭')).attributeModifier(Btn.textSmall).onClick(() => this.group.disable())
-      } else {
-        Button(t('开启设备协同')).attributeModifier(Btn.primary).enabled(!this.group.busy).onClick(() => this.group.enable())
+  groupMenu() {
+    Menu() {
+      MenuItem({ content: t('关闭设备协同') }).onClick(() => this.group.disable())
+      if (this.group.peers.length > 0) {
+        MenuItem({ content: t('离开设备组') }).onClick(() => this.confirmLeave())
       }
-    }.width('100%')
-    if (this.group.invitation) {
-      QRCode(this.group.invitation).width(216).height(216).padding(10).backgroundColor(Color.White)
-      Text(t('扫码的设备可查看本组会话并发起任务。二维码五分钟内有效，仅限一台设备。'))
-        .fontSize(13).fontColor($r('app.color.text_secondary'))
-      Button(t('收起二维码')).attributeModifier(Btn.textSmall).onClick(() => this.group.clearInvitation())
     }
   }
+
   @Builder
-  devices() {
-    ForEach(this.group.peers, (peer: GroupDevice) => {
-      NavRow({ title: peer.name, subtitle: this.group.online.includes(peer.key) ? (this.sessions.runningDevices.includes(peer.key) ? t('执行中') : t('在线')) : t('离线'),
-        active: this.sessions.selected === peer.key, trailing: 'select', onTap: () => this.select(peer) })
-    }, (peer: GroupDevice) => peer.key)
-    if (this.group.peers.length > 0) {
-      Button(t('离开设备组')).attributeModifier(Btn.textSmall).onClick(() => this.confirmLeave())
-    }
-    if (this.sessions.selected) {
-      Row() {
-        Button(t('新建会话')).attributeModifier(Btn.tonalSmall).enabled(this.sessions.online && !this.sessions.busy)
-          .onClick(async () => { await this.sessions.command('create'); this.openThread(); })
+  header() {
+    Row({ space: Space.sm }) {
+      IconButton({ chevron: 'left', label: t('返回'), compId: 'device-group-back', onTap: this.onBack })
+      Column({ space: 2 }) {
+        Text(this.sessions.threadId ? this.conversationTitle() : t('设备组')).fontFamily(this.appearance.fontFamily)
+          .fontSize(18).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.sessions.threadId && this.conversationSubtitle()) {
+          Text(this.conversationSubtitle()).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+            .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      if (this.sessions.threadId) {
+        if (this.sessions.current?.phase === 'running') {
+          IconButton({ icon: $r('sys.symbol.square_fill'), iconSize: 14, label: t('停止生成'),
+            disabled: !this.sessions.online || this.sessions.busy, onTap: () => this.sessions.command('stop') })
+        }
+      } else if (this.group.enabled) {
+        IconButton({ icon: $r('sys.symbol.ellipsis_circle'), label: t('更多操作') })
+          .bindMenu(this.groupMenu, { systemMaterial: this.appearance.menu, mask: false })
+      }
+    }.width('100%').padding({ top: Space.sm, bottom: Space.sm })
+  }
+
+  @Builder
+  invitationSheet() {
+    Scroll() {
+      Column({ space: Space.md }) {
+        if (this.group.error) { Banner({ text: this.group.error }) }
+        if (this.group.invitation) {
+          PairingCode({ value: this.group.invitation })
+          Text(t('同一个二维码五分钟内可供多台设备扫码。确认入组后，对方可查看组内会话并发起任务。'))
+            .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(19).textAlign(TextAlign.Center)
+            .fontColor($r('app.color.text_secondary')).width('100%').constraintSize({ maxWidth: 300 })
+        } else {
+          Text(this.group.address ? t('二维码已过期') : t('请连接同一局域网后重试。'))
+            .fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_secondary'))
+        }
+        Button(t('刷新二维码')).attributeModifier(Btn.text).enabled(!!this.group.address && !this.inviting)
+          .onClick(() => this.invite())
+        if (this.group.joinRequests.length > 0) {
+          GroupCard() {
+            ForEach(this.group.joinRequests, (request: PairingRequest, index: number) => {
+              if (index > 0) { RowDivider() }
+              Row({ space: Space.sm }) {
+                Text(request.name).fontFamily(this.appearance.fontFamily).fontSize(Font.body).maxLines(2)
+                  .fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                Button(t('拒绝')).attributeModifier(Btn.text).onClick(() => this.group.confirmJoin(request.key, false))
+                Button(t('允许加入')).attributeModifier(Btn.tonal).onClick(() => this.group.confirmJoin(request.key, true))
+              }.width('100%').padding(Space.md)
+            }, (request: PairingRequest) => request.key)
+          }
+        }
+      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
+    }.width('100%').scrollBar(BarState.Auto)
+  }
+
+  @Builder
+  connectionSheet() {
+    Column({ space: Space.md }) {
+      if (this.group.error) { Banner({ text: this.group.error }) }
+      if (this.group.address) {
+        Text(this.group.address + ':' + this.group.listenPort).fontFamily(this.appearance.fontFamily)
+          .fontSize(Font.caption).fontColor($r('app.color.text_secondary')).copyOption(CopyOptions.LocalDevice)
+      }
+      TextInput({ text: this.endpoint, placeholder: t('自有转发地址（主机名:端口）') })
+        .width('100%').fontFamily(this.appearance.fontFamily).attributeModifier(Styles.input)
+        .onChange((value: string) => { this.endpoint = value; })
+      Row({ space: Space.sm }) {
+        Button(t('移除此设备')).attributeModifier(Btn.danger).onClick(() => this.confirmRemove())
         Blank()
-        Button(t('连接设置')).attributeModifier(Btn.textSmall).onClick(() => {
-          this.settings = !this.settings;
-          this.endpoint = this.group.peers.find(peer => peer.key === this.sessions.selected)?.endpoint || '';
+        Button(t('保存')).attributeModifier(Btn.primary).onClick(() => {
+          if (this.group.endpoint(this.sessions.selected, this.endpoint)) { this.showConnection = false; }
         })
       }.width('100%')
-      if (this.settings) {
-        if (this.group.address) { Text(this.group.address + ':' + this.group.listenPort).fontSize(13).copyOption(CopyOptions.LocalDevice) }
-        TextInput({ text: this.endpoint, placeholder: t('自有转发地址（主机名:端口）') })
-          .onChange((value: string) => { this.endpoint = value; })
-        Row({ space: 8 }) {
-          Button(t('保存')).attributeModifier(Btn.textSmall).onClick(() => this.group.endpoint(this.sessions.selected, this.endpoint))
-          Button(t('移除此设备')).attributeModifier(Btn.textSmall).onClick(() => this.group.forget(this.sessions.selected))
-        }
-      }
-      ForEach(this.sessions.threads, (thread: CollaborationThread) => {
-        NavRow({ title: thread.title, subtitle: collaborationStatus(thread), onTap: () => {
-          this.sessions.select(this.sessions.selected, thread.id); this.openThread();
-        } })
-      }, (thread: CollaborationThread) => thread.id + ':' + thread.title + ':' + collaborationStatus(thread))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: Space.page, right: Space.page, bottom: Space.xl })
+  }
+
+  @Builder
+  devices() {
+    GroupCard() {
+      ForEach(this.group.peers, (peer: GroupDevice, index: number) => {
+        if (index > 0) { RowDivider() }
+        NavRow({ title: peer.name, icon: $r('sys.symbol.connection'),
+          subtitle: this.group.online.includes(peer.key) ?
+            (this.sessions.runningDevices.includes(peer.key) ? t('执行中') : t('在线')) : t('离线'),
+          active: this.sessions.selected === peer.key, trailing: 'select', onTap: () => this.sessions.select(peer.key) })
+      }, (peer: GroupDevice) => peer.key)
     }
   }
+
+  @Builder
+  deviceSessions() {
+    Row({ space: Space.sm }) {
+      Text(this.selectedDevice()?.name || '').fontFamily(this.appearance.fontFamily).fontSize(Font.body)
+        .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+      Button(this.sessions.busy ? t('正在新建…') : t('新建会话')).attributeModifier(Btn.tonal)
+        .enabled(this.sessions.online && !this.sessions.busy)
+        .onClick(async () => { await this.sessions.command('create'); this.openThread(); })
+      IconButton({ icon: $r('sys.symbol.gearshape'), label: t('连接设置'), onTap: () => {
+        this.endpoint = this.selectedDevice()?.endpoint || '';
+        this.showConnection = true;
+      } })
+      .bindSheet($$this.showConnection, this.connectionSheet(), { radius: Radius.sheet, height: SheetSize.FIT_CONTENT,
+        title: { title: t('连接设置'), subtitle: this.selectedDevice()?.name },
+        keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE, dragBar: true,
+        backgroundColor: $r('app.color.page_background') })
+    }.width('100%')
+    if (this.sessions.threads.length) {
+      GroupCard() {
+        ForEach(this.sessions.threads, (thread: CollaborationThread, index: number) => {
+          if (index > 0) { RowDivider() }
+          NavRow({ title: thread.title, subtitle: collaborationStatus(thread), onTap: () => {
+            this.sessions.select(this.sessions.selected, thread.id);
+            this.openThread();
+          } })
+        }, (thread: CollaborationThread) => thread.id + ':' + thread.title + ':' + collaborationStatus(thread))
+      }
+    } else {
+      EmptyState({ title: !this.sessions.online ? t('设备离线') :
+        this.sessions.hasCatalog ? t('此设备暂无会话') : t('正在同步…') })
+    }
+  }
+
+  @Builder
+  hub() {
+    Scroll() {
+      Column({ space: Space.lg }) {
+        if (!this.group.enabled) {
+          Button(t('开启设备协同')).attributeModifier(Btn.primary).enabled(!this.group.busy)
+            .onClick(() => this.group.enable())
+        } else {
+          Row({ space: Space.sm }) {
+            Button(t('邀请设备')).attributeModifier(Btn.tonal).enabled(!!this.group.address && !this.inviting)
+              .onClick(() => this.invite())
+            Button(t('扫码加入')).attributeModifier(Btn.tonal).enabled(!this.scanning && !this.group.joiningInvitation)
+              .onClick(() => this.scan())
+          }.width('100%')
+          if (this.group.joiningInvitation) {
+            Banner({ text: t('等待邀请设备确认…'), danger: false, icon: $r('sys.symbol.connection') })
+          }
+          if (!this.group.address) {
+            Banner({ text: t('请连接同一局域网后重试。'), danger: false, icon: $r('sys.symbol.connection') })
+          }
+          if (this.group.peers.length) {
+            this.devices()
+            if (this.sessions.selected) { this.deviceSessions() }
+          } else {
+            EmptyState({ icon: $r('sys.symbol.connection'), title: t('暂无已配对设备') })
+          }
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: Space.sm, bottom: Space.xl })
+    }.layoutWeight(1).width('100%').align(Alignment.Top)
+  }
+
   @Builder
   conversation() {
-    Row({ space: 8 }) {
-      Button(t('返回')).attributeModifier(Btn.textSmall).onClick(() => {
-        this.reading = false; this.sessions.select(this.sessions.selected);
-      })
-      Text(this.sessions.current?.title || t('正在同步…')).fontSize(18).maxLines(1).layoutWeight(1)
-      if (this.sessions.current?.phase === 'running') {
-        Button(t('停止')).attributeModifier(Btn.textSmall).enabled(this.sessions.online && !this.sessions.busy)
-          .onClick(() => this.sessions.command('stop'))
-      }
-    }.width('100%')
-    if (this.sessions.current?.error) { Banner({ text: this.sessions.current.error, danger: true }) }
-    if (this.sessions.current?.waiting) { Banner({ text: t('等待执行设备确认') }) }
-    if (!this.sessions.online) { Banner({ text: t('设备连接已断开，远端状态尚未更新。') }) }
     Scroll(this.scroller) {
-      Column({ space: 8 }) {
+      Column({ space: Space.xl }) {
         ForEach(this.sessions.messages, (message: CollaborationMessageState) => { CollaborationMessageCard({ message: message }) },
           (message: CollaborationMessageState) => this.sessions.threadId + ':' + message.id)
-      }.width('100%').onAreaChange(() => { if (this.following) { this.scroller.scrollEdge(Edge.Bottom); } })
-    }.layoutWeight(1).width('100%').onScrollFrameBegin((offset: number, state: ScrollState) => {
-      if (state === ScrollState.Scroll) { this.following = false; } return { offsetRemain: offset };
+      }.width('100%').padding({ top: Space.md, bottom: Space.lg })
+        .onAreaChange(() => { if (this.following) { this.scroller.scrollEdge(Edge.Bottom); } })
+    }.layoutWeight(1).width('100%').align(Alignment.Top).onScrollFrameBegin((offset: number, state: ScrollState) => {
+      if (state === ScrollState.Scroll) { this.following = false; }
+      return { offsetRemain: offset };
     }).onScrollEdge((edge: Edge) => { if (edge === Edge.Bottom) { this.following = true; } })
-    TextArea({ text: this.sessions.draft, placeholder: t('发送消息') }).maxLength(24000).height(72)
-      .onChange((value: string) => { this.sessions.draft = value; })
-    Button(t('发送')).attributeModifier(Btn.primary).width('100%')
-      .enabled(this.sessions.online && !!this.sessions.draft.trim() && !this.sessions.busy)
-      .onClick(() => { this.following = true; this.sessions.command('send'); })
+    Row({ space: Space.xs }) {
+      TextArea({ text: this.sessions.draft, placeholder: t('输入消息…') }).id('device-conversation-draft')
+        .fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
+        .placeholderColor($r('app.color.text_tertiary')).backgroundColor(Color.Transparent)
+        .constraintSize({ minHeight: 44, maxHeight: 116 }).layoutWeight(1).maxLength(MAX_INPUT_TEXT)
+        .padding({ left: Space.sm, right: Space.xs, top: Space.sm, bottom: Space.sm })
+        .onChange((value: string) => { this.sessions.draft = value; })
+      IconButton({ animatedIcon: 'send', label: t('发送'), iconSize: 18, compId: 'device-conversation-send',
+        fill: this.appearance.accent, tint: this.appearance.onAccent,
+        disabled: !this.sessions.online || !this.sessions.draft.trim() || this.sessions.busy,
+        onTap: () => { this.following = true; this.sessions.command('send'); } })
+    }.width('100%').alignItems(VerticalAlign.Bottom).padding(Space.xs)
+      .backgroundColor($r('app.color.surface')).borderRadius(Radius.xl)
+      .border({ width: 0.5, color: $r('app.color.divider') })
+      .margin({ bottom: Space.sm })
   }
+
   build() {
-    Column({ space: 8 }) {
-      if (this.group.error || this.sessions.error) { Banner({ text: this.sessions.error || this.group.error, danger: true }) }
-      if (this.reading && this.sessions.threadId && this.group.enabled) {
-        this.conversation()
-      } else {
-        Scroll() {
-          Column({ space: 12 }) {
-            this.controls()
-            if (this.group.enabled) { this.devices() }
-          }.width('100%')
-        }.layoutWeight(1).width('100%')
-      }
-    }.width('100%').height('100%').padding(16)
+    Column() {
+      Column({ space: Space.xs }) {
+        this.header()
+        if (this.error()) { Banner({ text: this.error() }) }
+        if (this.sessions.threadId && this.group.enabled) { this.conversation() }
+        else { this.hub() }
+      }.width('100%').height('100%').constraintSize({ maxWidth: PANEL_MAX_WIDTH }).padding({ left: Space.page, right: Space.page })
+    }.width('100%').height('100%')
+      .bindSheet($$this.showInvitation, this.invitationSheet(), { radius: Radius.sheet, height: SheetSize.FIT_CONTENT,
+        title: { title: t('邀请设备') }, dragBar: true, backgroundColor: $r('app.color.page_background'),
+        onWillDismiss: () => this.dismissInvitation() })
   }
 }

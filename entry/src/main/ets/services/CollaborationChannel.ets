@@ -3,17 +3,19 @@ import { util } from '@kit.ArkTS';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { CollaborationPacket, GroupDevice } from '../model/DeviceCollaboration';
 import { Diagnostics } from '../model/Diagnostics';
+import { t } from '../model/I18n';
 import { LanCollaborationCrypto } from './LanCollaborationCrypto';
 import { CollaborationLink } from './CollaborationSessions';
 
 interface Greeting { version: number; key: string; nonce: string; }
 export interface ChannelDelegate {
-  authorize(channel: CollaborationChannel, packet: CollaborationPacket): void;
+  authorize(channel: CollaborationChannel, packet: CollaborationPacket): Promise<string | undefined>;
   opened(channel: CollaborationChannel): void;
   received(channel: CollaborationChannel, packet: CollaborationPacket): void;
   closed(channel: CollaborationChannel, error?: Error): void;
 }
 export const COLLABORATION_PORT = 42831;
+const PAIRING_CONFIRMATION_MS: number = 90000;
 export function validDeviceKey(key: string): boolean { return typeof key === 'string' && /^[a-zA-Z0-9+/]{100,180}={0,2}$/.test(key); }
 
 export class CollaborationChannel implements CollaborationLink {
@@ -38,6 +40,7 @@ export class CollaborationChannel implements CollaborationLink {
   private reading: Promise<void> = Promise.resolve();
   private writing: Promise<void> = Promise.resolve();
   private timeout: number;
+  private authRejected: boolean = false;
   private heartbeat: number = -1;
   private lastReceived: number = Date.now();
   private probePending: boolean = false;
@@ -55,6 +58,10 @@ export class CollaborationChannel implements CollaborationLink {
     });
     channel.on('close', () => this.close());
     channel.on('error', error => this.close(new Error('Device socket error ' + error.code)));
+  }
+  waitForPairingConfirmation(): void {
+    clearTimeout(this.timeout);
+    this.timeout = setTimeout(() => this.close(new Error(t('等待配对确认超时，请重新扫码。'))), PAIRING_CONFIRMATION_MS);
   }
   async start(): Promise<void> {
     const greeting: Greeting = { version: 2, key: this.local.key, nonce: this.nonce };
@@ -89,6 +96,7 @@ export class CollaborationChannel implements CollaborationLink {
       await this.cipher.initialize(this.identity, this.key, this.transcript);
       await this.greetingSent;
       if (this.outgoing && !this.closed) {
+        if (this.ticket) { this.waitForPairingConfirmation(); }
         await this.send({ version: 2, kind: 'auth', group: this.group, member: this.local, ticket: this.ticket });
       }
       return;
@@ -97,8 +105,20 @@ export class CollaborationChannel implements CollaborationLink {
     if (this.closed) { return; }
     this.lastReceived = Date.now();
     if (!this.active) {
+      if (this.authRejected) { throw new Error('Device authentication already rejected'); }
+      if (this.outgoing && this.ticket && packet.kind === 'auth' && typeof packet.error === 'string') {
+        throw new Error(packet.error);
+      }
       if (packet.kind !== 'auth' || packet.member?.key !== this.key) { throw new Error('Device authentication required'); }
-      this.delegate.authorize(this, packet);
+      const rejection = await this.delegate.authorize(this, packet);
+      if (this.closed) { return; }
+      if (rejection) {
+        this.authRejected = true;
+        clearTimeout(this.timeout);
+        this.timeout = setTimeout(() => this.close(), 3000);
+        await this.send({ version: 2, kind: 'auth', error: rejection });
+        return;
+      }
       if (!this.outgoing) { await this.send({ version: 2, kind: 'auth', group: packet.group, member: this.local }); }
       if (!this.closed) {
         this.active = true; clearTimeout(this.timeout);

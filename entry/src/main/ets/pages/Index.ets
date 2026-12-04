@@ -1793,12 +1793,22 @@ struct Index {
       .onChange((index: number) => this.settingsPageChanged(index))
   }
 
+  private backFromDeviceConversation(): boolean {
+    const sessions = this.deviceGroup.sessions;
+    if (!sessions.threadId) { return false; }
+    sessions.select(sessions.selected);
+    return true;
+  }
+
   @Builder
   destination(name: string, param: Object) {
     if (name === 'device-group') {
-      NavDestination() { DeviceGroupPanel({ group: this.deviceGroup, sessions: this.deviceGroup.sessions,
-        initialText: typeof param === 'string' ? param as string : '' }) }
-        .title(t('设备组')).backgroundColor($r('app.color.page_background'))
+      NavDestination() {
+        DeviceGroupPanel({ group: this.deviceGroup, sessions: this.deviceGroup.sessions,
+          initialText: typeof param === 'string' ? param as string : '',
+          onBack: () => { if (!this.backFromDeviceConversation()) { this.paths.pop(); } } })
+      }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
+        .onBackPressed(() => this.backFromDeviceConversation())
     } else if (name === 'onboarding') {
       NavDestination() {
         OnboardingPanel({ app: this.app, active: this.onboardingActive, account: this.account,

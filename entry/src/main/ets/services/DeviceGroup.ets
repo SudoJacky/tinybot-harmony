@@ -15,6 +15,9 @@ import { LanCollaborationCrypto, privateLanAddress } from './LanCollaborationCry
 interface StoredIdentity { pub: string; priv: string; }
 interface Membership { group: string; peers: GroupDevice[]; blocked: string[]; }
 interface Invitation { group: string; device: GroupDevice; ticket: string; }
+export interface PairingRequest { key: string; name: string; }
+interface PendingJoin { link: CollaborationChannel; resolve: (approved: boolean) => void; }
+const INVITATION_MS: number = 300000;
 const SERVICE = '_tinybot._tcp';
 const ALIAS = 'tinybot-device-identity-v2';
 const PREFIX = 'tinybot-device:2:';
@@ -32,6 +35,7 @@ export class DeviceGroup implements ChannelDelegate {
   enabled: boolean = false;
   busy: boolean = false;
   invitation: string = '';
+  joinRequests: PairingRequest[] = [];
   peers: GroupDevice[] = [];
   online: string[] = [];
   error: string = '';
@@ -45,6 +49,7 @@ export class DeviceGroup implements ChannelDelegate {
   private ticket: string = '';
   private expiresAt: number = 0;
   private expiry: number = -1;
+  private invitationGeneration: number = 0;
   private generation: number = 0;
   private server?: socket.TCPSocketServer;
   private discovery?: mdns.DiscoveryService;
@@ -55,9 +60,11 @@ export class DeviceGroup implements ChannelDelegate {
   private links: Map<string, CollaborationChannel> = new Map();
   private dialing: Set<string> = new Set();
   private joining?: Invitation;
+  private pendingJoins: Map<string, PendingJoin> = new Map();
   private found: Map<string, string> = new Map();
 
   get listenPort(): number { return COLLABORATION_PORT; }
+  get joiningInvitation(): boolean { return this.joining !== undefined; }
   initialize(context: common.UIAbilityContext): void { this.context = context; }
   private remember(group: string, peers: GroupDevice[], blocked: string[] = this.blocked): void {
     const record: Membership = { group, peers, blocked };
@@ -174,16 +181,43 @@ export class DeviceGroup implements ChannelDelegate {
     const generation = this.generation;
     try {
       if (!this.enabled || !this.address) { throw new Error(t('请连接同一局域网后重试。')); }
+      this.error = '';
+      const invitationGeneration = ++this.invitationGeneration;
       const ticket = await LanCollaborationCrypto.secret();
-      if (this.generation !== generation) { return; }
+      if (this.generation !== generation || this.invitationGeneration !== invitationGeneration) { return; }
       if (!this.group) { this.remember(util.generateRandomUUID(), []); }
-      this.clearInvitation(); this.ticket = ticket; this.expiresAt = Date.now() + 300000;
+      clearTimeout(this.expiry);
+      this.ticket = ticket; this.expiresAt = Date.now() + INVITATION_MS;
       const invitation: Invitation = { group: this.group, device: this.local!, ticket };
       this.invitation = PREFIX + JSON.stringify(invitation);
-      this.expiry = setTimeout(() => this.clearInvitation(), 300000);
+      this.expiry = setTimeout(() => this.expireInvitation(), INVITATION_MS);
     } catch (error) { this.fail('invitation_failed', error as Error); }
   }
-  clearInvitation(): void { clearTimeout(this.expiry); this.ticket = ''; this.expiresAt = 0; this.invitation = ''; }
+  private expireInvitation(): void {
+    clearTimeout(this.expiry); this.expiry = -1;
+    this.ticket = ''; this.expiresAt = 0; this.invitation = '';
+  }
+  clearInvitation(): void {
+    this.invitationGeneration++; this.expireInvitation();
+    const pending = Array.from(this.pendingJoins.values());
+    this.pendingJoins.clear(); this.joinRequests = [];
+    for (const request of pending) { request.resolve(false); }
+  }
+  confirmJoin(key: string, approved: boolean): void {
+    const pending = this.pendingJoins.get(key);
+    if (!pending) { return; }
+    this.pendingJoins.delete(key);
+    this.joinRequests = this.joinRequests.filter(request => request.key !== key);
+    pending.resolve(approved);
+  }
+  private requestJoin(link: CollaborationChannel, member: GroupDevice): Promise<boolean> {
+    if (this.pendingJoins.has(link.key)) { throw new Error('Device already has a pending join request'); }
+    link.waitForPairingConfirmation();
+    return new Promise<boolean>((resolve) => {
+      this.pendingJoins.set(link.key, { link, resolve });
+      this.joinRequests = this.joinRequests.concat([{ key: link.key, name: member.name }]);
+    });
+  }
   join(text: string): void {
     try {
       if (!this.enabled || this.joining || !text.startsWith(PREFIX) || text.length > 1024) { throw new Error(t('无效的设备组二维码。')); }
@@ -207,14 +241,14 @@ export class DeviceGroup implements ChannelDelegate {
     try { this.remember('', [], []); this.disable(); }
     catch (error) { this.fail('leave_failed', error as Error); }
   }
-  endpoint(key: string, value: string): void {
+  endpoint(key: string, value: string): boolean {
     try {
       value = value.trim();
       if (value && !/^[a-zA-Z0-9.-]{1,253}:[0-9]{1,5}$/.test(value)) { throw new Error(t('请输入主机名和端口。')); }
       const port = Number(value.split(':')[1]); if (value && (port < 1 || port > 65535)) { throw new Error(t('请输入主机名和端口。')); }
       this.remember(this.group, this.peers.map((peer): GroupDevice => peer.key === key ? { key: peer.key, name: peer.name, address: peer.address, endpoint: value } : peer));
-      this.connectMembers();
-    } catch (error) { this.fail('endpoint_failed', error as Error); }
+      this.error = ''; this.connectMembers(); return true;
+    } catch (error) { this.fail('endpoint_failed', error as Error); return false; }
   }
   private wrap(channel: socket.TCPSocket | socket.TCPSocketConnection, expected: string = '', invitation?: Invitation): CollaborationChannel {
     const link = new CollaborationChannel(channel, this.identity!, this.local!, invitation?.group || this.group,
@@ -248,21 +282,32 @@ export class DeviceGroup implements ChannelDelegate {
       if (!link.closed) { await link.start(); }
     } catch (error) { link.close(error as Error); }
   }
-  authorize(link: CollaborationChannel, packet: CollaborationPacket): void {
+  async authorize(link: CollaborationChannel, packet: CollaborationPacket): Promise<string | undefined> {
     if (!this.enabled || !packet.member || !packet.group) { throw new Error('Group disabled'); }
     checkMember(packet.member);
     const joining = link.outgoing && this.joining?.device.key === link.key && this.joining.group === packet.group;
     const invited = !link.outgoing && !!this.ticket && packet.ticket === this.ticket && Date.now() < this.expiresAt;
-    if (!joining && (packet.group !== this.group || (!invited && !this.peers.some(peer => peer.key === link.key)))) {
-      throw new Error('Device is not a member');
+    const known = this.peers.some(peer => peer.key === link.key) && !this.blocked.includes(link.key);
+    if (!joining && packet.group !== this.group) { throw new Error('Device group does not match'); }
+    if (!joining && !known) {
+      if (!invited) {
+        if (!link.outgoing && packet.ticket) { return t('二维码已失效，请扫描最新的二维码。'); }
+        throw new Error('Device is not a member');
+      }
+      if (this.peers.length >= 64) { throw new Error('Device group is full'); }
+      if (!await this.requestJoin(link, packet.member)) {
+        return t('加入设备组的请求未获确认。');
+      }
+      if (link.closed || !this.enabled || this.group !== packet.group) {
+        throw new Error('Device join was cancelled');
+      }
     }
-    if (this.blocked.includes(link.key) && !invited && !joining) { throw new Error('Device revoked'); }
     if (!this.peers.some(peer => peer.key === link.key) && this.peers.length >= 64) { throw new Error('Device group is full'); }
-    if (invited) { this.clearInvitation(); }
     const before = this.peers.find(peer => peer.key === link.key);
     const member = publicMember(packet.member); member.endpoint = before?.endpoint;
     this.remember(packet.group, this.peers.filter(peer => peer.key !== link.key).concat(member),
       this.blocked.filter(key => key !== link.key));
+    return undefined;
   }
   opened(link: CollaborationChannel): void {
     const old = this.links.get(link.key);
@@ -297,6 +342,7 @@ export class DeviceGroup implements ChannelDelegate {
     }
   }
   closed(link: CollaborationChannel, error?: Error): void {
+    if (this.pendingJoins.get(link.key)?.link === link) { this.confirmJoin(link.key, false); }
     this.channels.delete(link); if (link.outgoing) { this.dialing.delete(link.expected); }
     if (this.links.get(link.key) === link) {
       this.links.delete(link.key); this.online = Array.from(this.links.keys()); this.sessions.disconnect(link.key);
