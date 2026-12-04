@@ -238,14 +238,14 @@ export function updateSlideBackground(document, entries, path, links, background
   setChild(contents, PRESENTATION, 'bg', '<p:bg><p:bgPr>' + fill + '<a:effectLst/></p:bgPr></p:bg>', child(contents, PRESENTATION, 'spTree'));
 }
 
-function rectangleAttributes(rectangle) {
-  return ['l', 't', 'r', 'b'].map((key) => ' ' + key + '="' + Math.round(finite(rectangle[key] ?? 0, 0, 99, 'image inset') * 1000) + '"').join('');
+function rectangleAttributes(rectangle, source = false) {
+  return ['l', 't', 'r', 'b'].map((key) => ' ' + key + '="' + Math.round(finite(rectangle[key] ?? 0, source ? -2147483 : 0, 99, 'image inset') * 1000) + '"').join('');
 }
 
 function cropXml(crop) {
   if (crop === undefined) return '';
   if ((crop.l ?? 0) + (crop.r ?? 0) >= 100 || (crop.t ?? 0) + (crop.b ?? 0) >= 100) throw new Error('Image crop hides the entire picture.');
-  return '<a:srcRect' + rectangleAttributes(crop) + '/>';
+  return '<a:srcRect' + rectangleAttributes(crop, true) + '/>';
 }
 
 export function appendSlideElements(document, items, entries, path, links) {
@@ -425,6 +425,7 @@ export function updateSlideElement(document, entries, path, links, name, changes
     const relation = addImage(entries, path, links, changes.data, identity(item).getAttribute('id'));
     const blip = child(child(item, PRESENTATION, 'blipFill'), DRAWING, 'blip');
     blip.setAttributeNS(OFFICE_REL, 'r:embed', relation);
+    blip.removeAttributeNS(OFFICE_REL, 'link');
   }
   if (Object.hasOwn(changes, 'crop') || Object.hasOwn(changes, 'inset')) {
     const fill = child(item, PRESENTATION, 'blipFill');
@@ -459,36 +460,43 @@ export function updateSlideElement(document, entries, path, links, name, changes
     format.setAttribute('algn', choice(changes.align, ALIGN, 'alignment'));
   }
   if (!formatRuns) return;
+  function applyFormat(format, isDefault = false) {
+    if (Object.hasOwn(changes, 'fontSize')) format.setAttribute('sz', String(Math.round(finite(changes.fontSize, 4, 300, 'fontSize') * 100)));
+    if (Object.hasOwn(changes, 'color')) replacePaint(format, changes.color);
+    if (Object.hasOwn(changes, 'fontFace')) {
+      const face = font(changes.fontFace);
+      const order = ['latin', 'ea', 'cs', 'sym', 'hlinkClick', 'hlinkMouseOver', 'rtl', 'extLst'];
+      for (const [index, slot] of order.slice(0, 3).entries()) setChild(format, DRAWING, slot, '<a:' + slot + ' typeface="' + face + '"/>',
+        children(format, DRAWING).find((node) => order.indexOf(node.localName) > index));
+    }
+    for (const [key, attr] of [['bold', 'b'], ['italic', 'i']]) {
+      if (!Object.hasOwn(changes, key)) continue;
+      if (typeof changes[key] !== 'boolean') throw new Error('Slide text ' + key + ' must be boolean.');
+      format.setAttribute(attr, String(Number(changes[key])));
+    }
+    for (const [key, attr, enabled, disabled] of [['underline', 'u', 'sng', 'none'], ['strike', 'strike', 'sngStrike', 'noStrike']]) {
+      if (!Object.hasOwn(changes, key)) continue;
+      if (typeof changes[key] !== 'boolean') throw new Error('Slide text ' + key + ' must be boolean.');
+      format.setAttribute(attr, changes[key] ? enabled : disabled);
+    }
+    if (!isDefault && Object.hasOwn(changes, 'link')) {
+      if (linkId) setChild(format, DRAWING, 'hlinkClick', '<a:hlinkClick r:id="' + escapeXml(linkId) + '"/>',
+        children(format, DRAWING).find((node) => ['hlinkMouseOver', 'rtl', 'extLst'].includes(node.localName)));
+      else {
+        const link = child(format, DRAWING, 'hlinkClick');
+        if (link) format.removeChild(link);
+      }
+    }
+  }
   for (const paragraph of allParagraphs) {
-    for (const run of children(paragraph, DRAWING, 'r')) {
+    if (!selectedRuns && runKeys.some((key) => key !== 'link' && Object.hasOwn(changes, key))) {
+      const props = child(paragraph, DRAWING, 'pPr') || setChild(paragraph, DRAWING, 'pPr', '<a:pPr/>', paragraph.firstChild);
+      applyFormat(child(props, DRAWING, 'defRPr') || setChild(props, DRAWING, 'defRPr', '<a:defRPr/>', child(props, DRAWING, 'extLst')), true);
+      applyFormat(child(paragraph, DRAWING, 'endParaRPr') || setChild(paragraph, DRAWING, 'endParaRPr', '<a:endParaRPr/>'), true);
+    }
+    for (const run of paragraphRuns(paragraph)) {
       if (selectedRuns && !selectedRuns.has(run)) continue;
-      const format = child(run, DRAWING, 'rPr') || setChild(run, DRAWING, 'rPr', '<a:rPr/>', run.firstChild);
-      if (Object.hasOwn(changes, 'fontSize')) format.setAttribute('sz', String(Math.round(finite(changes.fontSize, 4, 300, 'fontSize') * 100)));
-      if (Object.hasOwn(changes, 'color')) replacePaint(format, changes.color);
-      if (Object.hasOwn(changes, 'fontFace')) {
-        const face = font(changes.fontFace);
-        const order = ['latin', 'ea', 'cs', 'sym', 'hlinkClick', 'hlinkMouseOver', 'rtl', 'extLst'];
-        for (const [index, slot] of order.slice(0, 3).entries()) setChild(format, DRAWING, slot, '<a:' + slot + ' typeface="' + face + '"/>',
-          children(format, DRAWING).find((node) => order.indexOf(node.localName) > index));
-      }
-      for (const [key, attr] of [['bold', 'b'], ['italic', 'i']]) {
-        if (!Object.hasOwn(changes, key)) continue;
-        if (typeof changes[key] !== 'boolean') throw new Error('Slide text ' + key + ' must be boolean.');
-        format.setAttribute(attr, String(Number(changes[key])));
-      }
-      for (const [key, attr, enabled, disabled] of [['underline', 'u', 'sng', 'none'], ['strike', 'strike', 'sngStrike', 'noStrike']]) {
-        if (!Object.hasOwn(changes, key)) continue;
-        if (typeof changes[key] !== 'boolean') throw new Error('Slide text ' + key + ' must be boolean.');
-        format.setAttribute(attr, changes[key] ? enabled : disabled);
-      }
-      if (Object.hasOwn(changes, 'link')) {
-        if (linkId) setChild(format, DRAWING, 'hlinkClick', '<a:hlinkClick r:id="' + escapeXml(linkId) + '"/>',
-          children(format, DRAWING).find((node) => ['hlinkMouseOver', 'rtl', 'extLst'].includes(node.localName)));
-        else {
-          const link = child(format, DRAWING, 'hlinkClick');
-          if (link) format.removeChild(link);
-        }
-      }
+      applyFormat(child(run, DRAWING, 'rPr') || setChild(run, DRAWING, 'rPr', '<a:rPr/>', run.firstChild));
     }
   }
 }
@@ -631,6 +639,12 @@ function replaceSlideText(body, { start, end, text }) {
     const after = final ? suffix : [];
     if (value || (!before.length && !after.length)) {
       const run = reference?.cloneNode(true) || fragment(body.ownerDocument, '<a:r><a:t xml:space="preserve"/></a:r>');
+      const endingStyle = !reference && child(first, DRAWING, 'endParaRPr');
+      if (endingStyle) {
+        const props = setChild(run, DRAWING, 'rPr', '<a:rPr/>', run.firstChild);
+        for (const attr of Array.from(endingStyle.attributes)) props.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
+        for (const node of Array.from(endingStyle.childNodes)) props.appendChild(node.cloneNode(true));
+      }
       const format = child(run, DRAWING, 'rPr')?.toString();
       const sameStyle = (node) => node?.localName === 'r' && child(node, DRAWING, 'rPr')?.toString() === format;
       const lead = sameStyle(before.at(-1)) ? runText(before.pop()) : '';

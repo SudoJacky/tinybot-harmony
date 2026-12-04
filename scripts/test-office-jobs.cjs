@@ -149,6 +149,10 @@ async function main() {
   const workspaceCode = new WorkspaceCode(workspace, new WorkspaceTools(workspace), executor, async () => library, async (encoded) => {
     const slideCount = [...parts(Buffer.from(encoded, 'base64')).keys()].filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).length;
     return JSON.stringify({ slideCount });
+  }, async (bytes, cancellation) => {
+    cancellation.check();
+    assert.deepEqual(Buffer.from(bytes), files.get('generated-images/cover.webp'));
+    return files.get('dot.png');
   });
   const codeTool = new CodeExecutionTools({ execute() { throw Error('Missing invocation context'); } }, workspaceCode);
   const readOnly = new RuleTools(codeTool, true);
@@ -191,6 +195,38 @@ async function main() {
   success(await write('data-edited.xlsx', 'office.editXlsx(await workspace.read(input.source),[{sheet:"数据",cell:"b2",value:19},{sheet:"数据",cell:"AA5",value:"完成"}])', { source: 'data.xlsx' }));
   success(await write('report-edited.docx', 'office.editDocx(await workspace.read(input.source),[{find:"收入 & 支出",replace:"净收入"}])', { source: 'report.docx' }));
   success(await write('deck-edited.pptx', 'office.editPptx(await workspace.read(input.source),[{slide:2,find:"报告 & 原始数据",replace:"修订版"}])', { source: 'deck.pptx' }));
+  const presentationPath = 'ppt/presentation.xml';
+  const sectionDeck = parts(files.get('deck.pptx'), true);
+  const presentation = sectionDeck.get(presentationPath).toString('utf8');
+  const [first, second] = [...presentation.matchAll(/<p:sldId id="(\d+)"/g)].map((match) => match[1]);
+  assert.ok(first && second);
+  const sectionList = '<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}">' +
+    '<p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">' +
+    `<p14:section name="First" id="{00000000-0000-4000-8000-000000000001}"><p14:sldIdLst><p14:sldId id="${first}"/></p14:sldIdLst></p14:section>` +
+    `<p14:section name="Second" id="{00000000-0000-4000-8000-000000000002}"><p14:sldIdLst><p14:sldId id="${second}"/></p14:sldIdLst></p14:section>` +
+    '</p14:sectionLst></p:ext></p:extLst>';
+  sectionDeck.set(presentationPath, Buffer.from(presentation.replace('</p:presentation>', sectionList + '</p:presentation>')));
+  files.set('sections.pptx', storedZip(sectionDeck));
+  success(await write('sections-reordered.pptx',
+    'office.editPptx(await workspace.read("sections.pptx"),[{slideId:input.id,moveSlide:1}])', { id: first }));
+  const reordered = parts(files.get('sections-reordered.pptx'));
+  const newOrder = reordered.get(presentationPath);
+  const slideIds = (content, prefix) => [...content.matchAll(new RegExp(`<${prefix}:sldId id="(\\d+)"`, 'g'))].map((match) => match[1]);
+  assert.deepEqual(slideIds(newOrder, 'p'), [second, first]);
+  assert.deepEqual(slideIds(newOrder, 'p14'), [second, first]);
+  assert.match(newOrder, /name="First"[^>]*><p14:sldIdLst\s*\/>/);
+  for (const name of ['ppt/_rels/presentation.xml.rels', 'ppt/slides/slide1.xml', 'ppt/slides/slide2.xml']) {
+    assert.equal(reordered.get(name), sectionDeck.get(name).toString('utf8'));
+  }
+  success(await write('sections-inserted.pptx',
+    'office.editPptx(await workspace.read("sections-reordered.pptx"),[{slideId:input.id,insertSlide:{blank:true}}])', { id: second }));
+  const inserted = parts(files.get('sections-inserted.pptx')).get(presentationPath);
+  const insertedIds = slideIds(inserted, 'p');
+  assert.equal(insertedIds.length, 3);
+  assert.deepEqual([insertedIds[0], insertedIds[2]], [second, first]);
+  assert.deepEqual(slideIds(inserted, 'p14'), insertedIds);
+  failure(await write('invalid-move.pptx', 'office.editPptx(await workspace.read("sections.pptx"),[{slide:1,moveSlide:-1}])'),
+    /Slide movement is outside the presentation/);
   const templated = success(await run(`
     const slides = [{layout:"cover",title:"财报",metrics:[{value:"62.2 亿",label:"自由现金流"}]},
       {layout:"chart",title:"自由现金流",points:["经营现金流稳定"],charts:[{chart:"bar",categories:["2024","2025"],series:[{name:"自由现金流",values:[3.581,6.220]}]}]}];
@@ -238,14 +274,31 @@ async function main() {
   assert.equal(get('deck.pptx', 'ppt/slides/slide1.xml'), get('deck-edited.pptx', 'ppt/slides/slide1.xml'));
 
   files.set('dot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZioAAAAASUVORK5CYII=', 'base64'));
+  files.set('generated-images/cover.webp', Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64'));
   success(await write('styled.pptx', `office.pptx({
     theme:{name:"Coastal",fontFace:"Arial",background:"112233",text:"F8F2E4",accent:"50C8AD"},
     slides:[{elements:[
       {id:"badge",type:"shape",shape:"star5",x:1,y:1,w:2,h:2,fill:"accent",rotate:15},
       {id:"heading",type:"text",text:"Quarterly review",x:3,y:1,w:5,h:1,fontSize:36,bold:true},
-      {id:"illustration",type:"image",x:8,y:1,w:3,h:3,alt:"Company illustration",data:await workspace.read("dot.png")}
+      {id:"illustration",type:"image",x:8,y:1,w:3,h:3,alt:"Company illustration",data:await workspace.readSlideImage("generated-images/cover.webp")}
     ]},{elements:[]}]})`));
   const originalSlide = get('styled.pptx', 'ppt/slides/slide1.xml');
+  const linked = parts(files.get('styled.pptx'), true);
+  const linkedSlidePath = 'ppt/slides/slide1.xml';
+  const linkedRelsPath = 'ppt/slides/_rels/slide1.xml.rels';
+  linked.set(linkedSlidePath, Buffer.from(originalSlide.replace(/(<a:blip )r:embed=/, '$1r:link=')));
+  const linkedRels = linked.get(linkedRelsPath).toString('utf8').replace(/Target="\.\.\/media\/[^"\r\n]+"/,
+    'Target="https://example.invalid/cover.png" TargetMode="External"');
+  assert.match(linkedRels, /TargetMode="External"/);
+  linked.set(linkedRelsPath, Buffer.from(linkedRels));
+  for (const name of linked.keys()) if (name.startsWith('ppt/media/')) linked.delete(name);
+  files.set('linked.pptx', storedZip(linked));
+  success(await write('linked-repaired.pptx', `office.editPptx(await workspace.read("linked.pptx"),[
+    {slide:1,element:"illustration",changes:{data:await workspace.read("dot.png")}}])`));
+  const repairedSlide = get('linked-repaired.pptx', linkedSlidePath);
+  assert.match(repairedSlide, /<a:blip r:embed=/);
+  assert.doesNotMatch(repairedSlide, /<a:blip[^>]*r:link=/);
+  assert.ok([...parts(files.get('linked-repaired.pptx')).keys()].some((name) => /^ppt\/media\/.*\.png$/.test(name)));
   const sourceVersion = createHash('sha256').update(files.get('styled.pptx')).digest('base64');
   failure(await run('return await workspace.read("styled.pptx","stale");', {}), /FS_STALE_VERSION/);
   const batch = success(await run(`

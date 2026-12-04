@@ -1,5 +1,6 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { HsvPalette } from '../common/HsvPalette';
+import { NumericSlider } from '../common/NumericSlider';
 import { Btn, Font, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
 import { rgbColor } from '../model/Appearance';
@@ -116,10 +117,10 @@ export struct BrowserElementEditor {
   }
   @Builder
   private numericSlider(config: NumericStyle) {
-    Slider({ value: this.sliderValue(config), min: config.min, max: config.max, step: config.step })
-      .id('browser-annotation-number-' + this.property).width('100%').height(36).showTips(true, this.value)
-      .selectedColor(this.appearance.accent).accessibilityText(this.title(this.property))
-      .onChange((value: number) => this.preview(String(Number(value.toFixed(2))) + config.unit))
+    NumericSlider({ value: this.sliderValue(config), min: config.min, max: config.max, step: config.step,
+      compId: 'browser-annotation-number-' + this.property, interactive: !this.capturing,
+      tip: this.value, accent: this.appearance.accent, label: this.title(this.property),
+      onChange: (value: number) => { this.preview(String(Number(value.toFixed(2))) + config.unit); } })
   }
 
   private sliderValue(config: NumericStyle): number {

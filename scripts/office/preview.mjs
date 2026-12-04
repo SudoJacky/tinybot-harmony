@@ -1,4 +1,4 @@
-import { children, elements, OFFICE_REL, PACKAGE_REL, openPackage, related, relPath, root, xml } from './package.mjs';
+import { children, elements, OFFICE_REL, PACKAGE_REL, openPackage, related, relPath, root, targetPath, xml } from './package.mjs';
 import { deckTheme } from './slide-elements.mjs';
 import { slideChart } from './slide-charts.mjs';
 import { readSlideTable } from './slide-tables.mjs';
@@ -25,10 +25,14 @@ function rgb(node, attr = 'val') {
 function image(entries, source, id) {
   if (!id) return undefined;
   const path = related(entries, source, 'image', id);
-  const extension = path.split('.').pop().toLowerCase();
-  const format = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', bmp: 'bmp' }[extension];
+  const format = imageFormat(path);
   if (!format || !entries[path]) throw new Error('Unsupported embedded image: ' + path);
   return URL.createObjectURL(new Blob([entries[path]], { type: 'image/' + format }));
+}
+
+function imageFormat(path) {
+  const extension = path.split('.').pop().toLowerCase();
+  return { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', bmp: 'bmp' }[extension];
 }
 
 function word(bytes) {
@@ -134,9 +138,22 @@ export function readPptxPreview(entries, main, slideIndex) {
   }
   const rect = (node) => Object.fromEntries(['l', 't', 'r', 'b'].map((key) => [key, Number(node?.getAttribute(key)) / 1000 || 0]));
   function picture(path, fill) {
-    const source = image(entries, path, value(first(fill, DRAW, 'blip'), OFFICE_REL, 'embed'));
-    return source ? { source, crop: rect(first(fill, DRAW, 'srcRect')),
-      inset: rect(first(first(fill, DRAW, 'stretch'), DRAW, 'fillRect')) } : undefined;
+    if (!fill) return undefined;
+    const blip = first(fill, DRAW, 'blip');
+    const id = value(blip, OFFICE_REL, 'embed');
+    if (!id) return { issue: value(blip, OFFICE_REL, 'link') ? 'linked' : 'missing' };
+    const relationships = Object.hasOwn(entries, relPath(path)) ? xml(entries, relPath(path)) : undefined;
+    const matches = relationships ? elements(relationships, PACKAGE_REL, 'Relationship').filter((relation) =>
+      relation.getAttribute('Type') === OFFICE_REL + '/image' && relation.getAttribute('Id') === id) : [];
+    if (matches.length > 1) throw new Error('Ambiguous Office image relationship: ' + id);
+    if (!matches.length) return { issue: 'missing' };
+    if (matches[0].getAttribute('TargetMode') === 'External') return { issue: 'linked' };
+    const asset = targetPath(path, matches[0]);
+    if (!entries[asset]?.length) return { issue: 'missing' };
+    const format = imageFormat(asset);
+    if (!format) return { issue: 'unsupported' };
+    return { source: URL.createObjectURL(new Blob([entries[asset]], { type: 'image/' + format })),
+      crop: rect(first(fill, DRAW, 'srcRect')), inset: rect(first(first(fill, DRAW, 'stretch'), DRAW, 'fillRect')) };
   }
   function background(slidePath, contents) {
     const props = first(first(contents, SLIDE, 'bg'), SLIDE, 'bgPr');
@@ -192,23 +209,24 @@ export function readPptxPreview(entries, main, slideIndex) {
       const paragraphs = textBody ? children(textBody, DRAW, 'p').map((paragraph) => {
         const properties = first(paragraph, DRAW, 'pPr');
         const defaults = first(properties, DRAW, 'defRPr');
-        const runs = children(paragraph, DRAW).filter((run) => ['r', 'br', 'fld'].includes(run.localName)).map((run) => {
-          const format = first(run, DRAW, 'rPr');
+        const nodes = children(paragraph, DRAW).filter((run) => ['r', 'br', 'fld'].includes(run.localName));
+        const runs = (nodes.length ? nodes : [undefined]).map((run) => {
+          const format = run ? first(run, DRAW, 'rPr') : first(paragraph, DRAW, 'endParaRPr');
           const attr = (name) => format?.getAttribute(name) || defaults?.getAttribute(name);
           const font = (first(format, DRAW, 'latin') || first(defaults, DRAW, 'latin'))?.getAttribute('typeface');
           const underline = attr('u'), strike = attr('strike');
           const link = textLink(format);
           const directColor = rgb(first(first(format, DRAW, 'solidFill'), DRAW, 'srgbClr'));
-          return { text: run.localName === 'br' ? '\n' : first(run, DRAW, 't')?.textContent || '', size: Number(attr('sz')) / 100 || 18,
+          return { text: run?.localName === 'br' ? '\n' : first(run, DRAW, 't')?.textContent || '', size: Number(attr('sz')) / 100 || 18,
             color: link ? directColor : paint(format) || paint(defaults), font: font?.startsWith('+') ? theme?.fontFace : font,
             bold: ['1', 'true'].includes(attr('b')), italic: ['1', 'true'].includes(attr('i')),
-            underline: underline ? underline !== 'none' : !!link, strike: !!strike && strike !== 'noStrike', link, field: run.localName === 'fld' };
+            underline: underline ? underline !== 'none' : !!link, strike: !!strike && strike !== 'noStrike', link, field: run?.localName === 'fld' };
         });
         return { runs, bullet: !!first(properties, DRAW, 'buChar'), align: properties?.getAttribute('algn') };
       }) : [];
       const identity = elements(shape, SLIDE, 'cNvPr')[0];
       const stroke = first(properties, DRAW, 'ln');
-      const photo = picture(path, first(shape, SLIDE, 'blipFill'));
+      const photo = shape.localName === 'pic' ? (picture(path, first(shape, SLIDE, 'blipFill')) ?? { issue: 'missing' }) : undefined;
       return [{ ...coordinates, paragraphs, chart, table, photo, image: photo?.source, picture: shape.localName === 'pic',
         label: identity?.getAttribute('name'), id: identity?.getAttribute('id'),
         alt: identity?.getAttribute('descr'), preset: first(properties, DRAW, 'prstGeom')?.getAttribute('prst'),

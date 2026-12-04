@@ -19,19 +19,24 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     doughnut: 'Doughnut', rect: 'Rectangle', ellipse: 'Ellipse', rightArrow: 'Right arrow' },
   editor: { comments: 'Comments', format: 'Format and style', areaComment: 'Select comment region', save: 'Save',
     formatSelection: 'Format selection', expandPanel: 'Expand editor panel', collapsePanel: 'Shrink editor panel',
-    addPageComment: 'Comment on this slide', addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved',
+    pageCommentPrompt: 'Write a comment on this slide…', keepPageComment: 'Add comment to this slide',
+    addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved', edit: 'Edit comment',
     scope: 'Scope', status: 'Status', openComments: 'Open', resolved: 'Resolved', thisPage: 'This slide', wholeDeck: 'Entire presentation',
-    undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', applyText: 'Apply text', layers: 'Layers',
-    underline: 'Underline', link: 'Link', linkAddress: 'Link address', applyLink: 'Apply link', missingPage: 'Slide deleted',
+    undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', layers: 'Layers',
+    moveSlideEarlier: 'Move slide earlier', moveSlideLater: 'Move slide later',
+    underline: 'Underline', link: 'Link', linkAddress: 'Link address', missingPage: 'Slide deleted',
     moreFormat: 'More formatting options', editText: 'Edit text', textStyle: 'Text style', font: 'Font family', bold: 'Bold',
+    customFont: 'Custom font', apply: 'Apply', mixed: 'Mixed',
     italic: 'Italic', strike: 'Strikethrough', textColor: 'Text color', fillColor: 'Fill color', border: 'Border',
     borderColor: 'Border color', borderStyle: 'Border style', noBorder: 'Remove border', noFill: 'No fill', dash: 'Dashed', dot: 'Dotted',
     align: 'Alignment', alignToSlide: 'Align to slide', verticalAlign: 'Vertical alignment', left: 'Align left', center: 'Center',
     right: 'Align right', justify: 'Justify', top: 'Top', middle: 'Center vertically', bottom: 'Bottom', width: 'Width',
     invalidLink: 'Enter a valid web or email link.', textEditFailed: 'Could not apply text changes.',
     fill: 'Fill', solid: 'Solid', color: 'Color', gradient: 'Gradient', startColor: 'Start color', endColor: 'End color', angle: 'Angle',
-    apply: 'Apply', position: 'Position and size', x: 'Horizontal position (in)', move: 'Move', generate: 'Generate background',
-    imagePrompt: 'Describe the background', applyImage: 'Apply to slide {0}', saveCopy: 'Save a copy', chooseImage: 'Choose image' } };
+    position: 'Position and size', x: 'Horizontal position (in)', move: 'Move', generate: 'Generate background', crop: 'Crop (%)', cropPicture: 'Crop picture',
+    composeBackground: 'Generate image', promptExample: 'Try a soft green gradient with an open center',
+    resetBackground: 'Reset to theme background', imagePrompt: 'Describe the background', backgroundChanged: 'The background changed. Choose the image again.',
+    saveCopy: 'Save a copy', chooseImage: 'Choose image', cover: 'Fill frame', contain: 'Fit frame', stretch: 'Reset crop' } };
 const viewport = { width: 400, height: 800 };
 
 async function openOffice(page, format, input) {
@@ -204,6 +209,313 @@ async function checkWordAnnotation(browser) {
   await page.close();
 }
 
+async function checkMobileInspector(browser) {
+  const page = await browser.newPage({ viewport: { width: 360, height: 520 }, hasTouch: true, isMobile: true });
+  await openOffice(page, 'pptx', { slides: [{ elements: Array.from({ length: 12 }, (_, index) => ({
+    type: 'text', id: 'layer-' + (index + 1), text: 'Layer ' + (index + 1),
+    x: 1, y: .4 + index * .55, w: 5, h: .42, fontSize: 22,
+  })) }, { elements: [] }] });
+  const panel = page.locator('.slide-editor-panel');
+  const fields = panel.locator('.slide-editor-fields');
+  const layerButton = panel.getByRole('button', { name: labels.editor.layers, exact: true });
+  await page.locator('.stage [data-element="layer-1"]').tap();
+  await page.getByRole('button', { name: labels.editor.format, exact: true }).tap();
+  await panel.evaluate((node) => Promise.all(node.parentElement.getAnimations().map((animation) => animation.finished)));
+  const originalScroll = await fields.evaluate((node) => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
+  assert.ok(originalScroll > 0);
+  await layerButton.tap();
+  const layers = panel.locator('.slide-layer-list');
+  const firstLayer = layers.getByRole('button').first();
+  const placement = await firstLayer.evaluate((row) => {
+    const { x, y, width, height } = row.getBoundingClientRect();
+    const scroller = row.closest('.slide-editor-fields');
+    return { hittable: row.contains(document.elementFromPoint(x + width / 2, y + height / 2)), scroll: scroller.scrollTop };
+  });
+  assert.equal(placement.hittable, true, 'Layer list opened outside the visible fields: ' + JSON.stringify({ originalScroll, ...placement }));
+  assert.equal(await panel.locator('h2').textContent(), labels.editor.layers);
+  assert.equal(await fields.locator('details').count(), 0);
+  assert.equal(await layers.getByRole('button').count(), 12);
+  await fields.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  assert.equal(await layers.getByRole('button').last().evaluate((row) => {
+    const { x, y, width, height } = row.getBoundingClientRect();
+    return row.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), true);
+  await fields.evaluate((node) => { node.scrollTop = 0; });
+  await firstLayer.tap();
+  assert.equal(await layers.count(), 0);
+  assert.equal(await panel.locator('h2').textContent(), 'Layer 12');
+  await layerButton.press('Enter');
+  assert.equal(await layers.getByRole('button', { name: 'Layer 12' }).evaluate((row) => document.activeElement === row), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await layerButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(await layerButton.evaluate((button) => document.activeElement === button), true);
+  await layerButton.tap();
+  await page.getByRole('button', { name: labels.next, exact: true }).tap();
+  assert.equal(await layers.count(), 0);
+  assert.equal(await layerButton.isVisible(), false);
+
+  await page.setViewportSize({ width: 320, height: 520 });
+  const fills = panel.getByRole('group', { name: labels.editor.fill, exact: true });
+  const solid = fills.getByRole('button', { name: labels.editor.solid, exact: true });
+  const gradient = fills.getByRole('button', { name: labels.editor.gradient, exact: true });
+  const image = fills.getByRole('button', { name: labels.kinds.image, exact: true });
+  assert.ok((await fills.boundingBox()).height <= 44);
+  assert.equal(await solid.getAttribute('aria-pressed'), 'true');
+  const palette = panel.locator('.slide-background-color');
+  const layout = await palette.evaluate((node) => {
+    const chip = node.querySelector('.slide-color-control').getBoundingClientRect();
+    const swatches = [...node.querySelectorAll('.slide-color-swatch')];
+    return swatches.map((swatch) => {
+      const bounds = swatch.getBoundingClientRect();
+      return bounds.left >= chip.right && bounds.top === chip.top && bounds.right <= node.getBoundingClientRect().right &&
+        bounds.width >= 30 && getComputedStyle(swatch, '::before').borderRadius === '50%';
+    });
+  });
+  assert.deepEqual(layout, [true, true, true, true, true]);
+  const swatches = palette.locator('.slide-theme-palette');
+  const picked = swatches.getByRole('button', { pressed: true });
+  const original = await picked.getAttribute('aria-label');
+  const alternative = await swatches.getByRole('button', { pressed: false }).first().getAttribute('aria-label');
+  await swatches.getByRole('button', { name: alternative, exact: true }).tap();
+  assert.equal(await picked.getAttribute('aria-label'), alternative);
+  await panel.getByRole('button', { name: labels.editor.undo, exact: true }).tap();
+  assert.equal(await picked.getAttribute('aria-label'), original);
+  await gradient.tap();
+  const preview = await panel.locator('.slide-gradient-sample').boundingBox();
+  const endColor = panel.locator('.slide-gradient-colors .slide-color-control').last();
+  const colors = await endColor.boundingBox();
+  assert.ok(preview.x > colors.x && preview.y < colors.y + colors.height);
+  const fieldBox = await fields.boundingBox();
+  assert.ok(colors.y + colors.height <= fieldBox.y + fieldBox.height);
+  assert.equal(await endColor.evaluate((button) => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), true);
+  await image.tap();
+  const picker = panel.getByRole('button', { name: labels.editor.chooseImage });
+  const compose = panel.getByRole('button', { name: labels.editor.composeBackground });
+  assert.equal((await picker.boundingBox()).y, (await compose.boundingBox()).y);
+  await compose.tap();
+  const prompt = panel.getByRole('textbox', { name: labels.editor.imagePrompt });
+  const send = panel.getByRole('button', { name: labels.editor.generate, exact: true });
+  assert.equal(await send.isDisabled(), true);
+  await prompt.fill('Keep this draft');
+  await compose.tap();
+  assert.equal(await prompt.isVisible(), false);
+  await compose.tap();
+  assert.equal(await prompt.inputValue(), 'Keep this draft');
+  assert.equal(await send.isEnabled(), true);
+  await picker.tap();
+  assert.equal(JSON.parse((await page.title()).slice(7)).kind, 'pick');
+  await page.evaluate(() => window.finishOfficeSlideAsset('', ''));
+  assert.equal(await prompt.inputValue(), 'Keep this draft');
+  await page.setViewportSize({ width: 366, height: 660 });
+  await panel.evaluate(node => Promise.all(node.parentElement.getAnimations().map(animation => animation.finished)));
+  await fields.evaluate(node => { node.scrollTop = 0; });
+  for (const control of [image, picker, compose, send, panel.locator('.slide-save-button')]) {
+    assert.equal(await control.evaluate(node => {
+      const r = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), true, await control.getAttribute('aria-label') || await control.textContent());
+  }
+  await prompt.focus();
+  await page.setViewportSize({ width: 366, height: 375 });
+  await panel.evaluate(node => Promise.all(node.parentElement.getAnimations().map(animation => animation.finished)));
+  assert.equal(await page.locator('.slide-navigation').isVisible(), false);
+  assert.equal(await send.evaluate(node => {
+    const r = node.getBoundingClientRect(), body = node.closest('.slide-editor-fields').getBoundingClientRect();
+    return r.top >= body.top && r.bottom <= body.bottom;
+  }), true);
+  await page.setViewportSize({ width: 366, height: 660 });
+  assert.equal(await image.evaluate((button) => getComputedStyle(button).webkitTapHighlightColor), 'rgba(0, 0, 0, 0)');
+  const close = panel.getByRole('button', { name: labels.close, exact: true });
+  const closeBounds = await close.boundingBox();
+  await page.mouse.move(closeBounds.x + closeBounds.width / 2, closeBounds.y + closeBounds.height / 2);
+  await page.mouse.down();
+  const pressed = await close.evaluate((button) => ({ active: button.matches(':active'), shadow: getComputedStyle(button).boxShadow }));
+  assert.equal(pressed.active, true);
+  assert.notEqual(pressed.shadow, 'none');
+  assert.doesNotMatch(pressed.shadow, /rgb(a)?\(23, 73, 180/);
+  await page.mouse.up();
+  await page.close();
+}
+
+async function checkSlideMotion(browser, touch) {
+  const page = await browser.newPage({
+    viewport: { width: touch ? 390 : 980, height: 680 }, hasTouch: touch, isMobile: touch,
+    reducedMotion: 'no-preference',
+  });
+  await openOffice(page, 'pptx', [{ title: 'First page', body: ['Content'] }, { title: 'Second page' }]);
+
+  const inspect = page.getByRole('button', { name: labels.editor.format, exact: true });
+  const pages = page.getByRole('button', { name: new RegExp('^' + labels.thumbnails) });
+  const panel = page.locator('.slide-editor-panel');
+  const workbench = page.locator('.slide-workbench');
+  const split = touch ? 'grid-template-rows' : 'grid-template-columns';
+  const railTrack = page.locator(touch ? '.slide-rail' : '.deck');
+  const tap = (button) => touch ? button.tap() : button.click();
+
+  async function sample(button, target, property, dimension) {
+    // Sample the actual transition at fixed times, independent of host frame rate.
+    await target.evaluate((node, { property, dimension }) => {
+      window.slideMotionSample = new Promise((resolve) => {
+        document.addEventListener('click', () => requestAnimationFrame(() => {
+          if (node.matches('details')) {
+            const heights = [];
+            const measure = () => {
+              heights.push(node.getBoundingClientRect().height);
+              if (heights.length < 14) requestAnimationFrame(measure);
+              else resolve([heights[0], heights[3], heights.at(-1)]);
+            };
+            measure();
+            return;
+          }
+          const animation = node.getAnimations().find((candidate) => property ?
+            candidate.transitionProperty === property : !candidate.transitionProperty);
+          if (!animation) { resolve(undefined); return; }
+          const { duration } = animation.effect.getComputedTiming();
+          animation.pause();
+          const values = [0, duration / 3, duration].map((time) => {
+            animation.currentTime = time;
+            if (dimension) return (node.querySelector('.stage') || node).getBoundingClientRect()[dimension];
+            return Number(getComputedStyle(node).opacity);
+          });
+          animation.finish();
+          resolve(values);
+        }), { once: true });
+      });
+    }, { property, dimension });
+    await tap(button);
+    const values = await page.evaluate(() => window.slideMotionSample);
+    assert.ok(values, 'Missing transition on ' + target);
+    assert.ok(values[1] > Math.min(values[0], values[2]) && values[1] < Math.max(values[0], values[2]),
+      'No intermediate layout or opacity on ' + target + ': ' + values);
+    return values;
+  }
+
+  const axis = touch ? 'height' : 'width';
+  const open = await sample(inspect, workbench, split, axis);
+  assert.ok(open[0] > open[2]);
+  const layers = panel.getByRole('button', { name: labels.editor.layers, exact: true });
+  if (touch) {
+    const bigger = await sample(panel.getByRole('button', { name: labels.editor.expandPanel }), workbench, split, 'height');
+    assert.ok(bigger[0] > bigger[2]);
+    await sample(panel.getByRole('button', { name: labels.editor.collapsePanel }), workbench, split, 'height');
+    await sample(layers, workbench, split, 'height');
+    await sample(layers, workbench, split, 'height');
+    const indicator = panel.locator('.slide-background-indicator');
+    const gradient = panel.locator('.slide-background-kinds').getByRole('button', { name: labels.editor.gradient, exact: true });
+    const selection = await sample(gradient, indicator, undefined, 'x');
+    assert.ok(selection[0] < selection[2]);
+    const image = panel.locator('.slide-background-kinds').getByRole('button', { name: labels.kinds.image, exact: true });
+    await sample(image, panel.locator('.slide-background-fields'));
+    const generate = panel.getByRole('button', { name: labels.editor.composeBackground });
+    await sample(generate, panel.locator('.slide-background-prompt'));
+    await tap(generate);
+    assert.equal(await generate.getAttribute('aria-expanded'), 'false');
+  } else await sample(layers, panel.locator('.slide-editor-fields'));
+  await sample(panel.getByRole('button', { name: labels.close, exact: true }), workbench, split, axis);
+  assert.equal(await panel.evaluate((node) => node.inert), true);
+
+  const rail = page.locator('.slides');
+  await sample(pages, railTrack, split, axis);
+  assert.equal(await rail.evaluate((node) => node.inert), !touch);
+  await sample(pages, railTrack, split, axis);
+  assert.equal(await rail.evaluate((node) => node.inert), touch);
+
+  const frame = page.locator('.stage .slide-frame');
+  const next = page.getByRole('button', { name: labels.next, exact: true });
+  await sample(next, frame);
+  const previous = page.getByRole('button', { name: labels.previous, exact: true });
+  await previous.press('Enter');
+  assert.equal(await frame.evaluate((node) => node.getAnimations().length), 0);
+
+  const clickAt = touch ? page.touchscreen.tap.bind(page.touchscreen) : page.mouse.click.bind(page.mouse);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const bounds = await inspect.boundingBox();
+    await clickAt(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  }
+  assert.equal(await inspect.getAttribute('aria-expanded'), 'false');
+  assert.equal(await panel.evaluate((node) => node.inert), true);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => !document.querySelector('.slide-workbench').getAnimations({ subtree: true })
+    .some((animation) => animation.id === 'ppt-layout'));
+  await tap(inspect);
+  assert.equal(await workbench.evaluate((node) => node.getAnimations({ subtree: true })
+    .filter((animation) => !['background-color', 'visibility'].includes(animation.transitionProperty)).length), 0);
+  assert.equal(await panel.evaluate((node) => node.inert), false);
+  await page.close();
+}
+
+async function checkSlideOrder(browser, width, touch = false) {
+  const viewport = { width, height: 800 };
+  const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch });
+  await openOffice(page, 'pptx', ['North', 'East', 'South'].map((title) => ({ title, body: [] })));
+  const rail = page.getByRole('navigation', { name: labels.thumbnails });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const deck = page.locator('.stage .slide');
+  const order = (view) => view.locator('.thumbnail-strip button').evaluateAll((nodes) =>
+    nodes.map((node) => node.querySelector('.slide .shape').textContent.trim()));
+  const earlier = button(labels.editor.moveSlideEarlier);
+  const later = button(labels.editor.moveSlideLater);
+  if (width <= 760) await button(labels.thumbnails + ' · 1 / 3').tap();
+  assert.equal(await earlier.isDisabled(), true);
+  const railBox = await rail.boundingBox();
+  assert.ok(railBox.x >= 0 && railBox.x + railBox.width <= viewport.width + 1, 'Thumbnail rail must fit the visible viewport');
+  for (const control of [earlier, later, button(labels.afterPage.replace('{0}', 1))]) {
+    const bounds = await control.boundingBox();
+    assert.ok(bounds.x >= railBox.x && bounds.x + bounds.width <= railBox.x + railBox.width);
+  }
+  await rail.getByRole('button', { name: 'Slide 2', exact: true }).click();
+  await button(labels.editor.comments).click();
+  const input = page.getByRole('textbox', { name: labels.editor.pageCommentPrompt });
+  const check = button(labels.editor.keepPageComment);
+  await input.fill('  ');
+  assert.equal(await check.isDisabled(), true);
+  await input.fill('Keep this comment on East.');
+  await button(labels.next).click();
+  assert.equal(await input.inputValue(), '');
+  await button(labels.previous).click();
+  assert.equal(await input.inputValue(), 'Keep this comment on East.');
+  assert.equal(await page.locator('#comment').isVisible(), false);
+  await check.click();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await check.isDisabled(), true);
+  if (touch) await later.tap();
+  else await later.press('Enter');
+  assert.deepEqual(await order(page), ['North', 'South', 'East']);
+  assert.equal(await deck.getAttribute('aria-label'), 'Slide 3');
+  assert.equal(await deck.locator('.shape').first().innerText(), 'East');
+  assert.equal(await later.isDisabled(), true);
+  if (!touch) assert.equal(await rail.getByRole('button', { name: 'Slide 3', exact: true })
+    .evaluate((node) => document.activeElement === node), true);
+  assert.deepEqual(await page.locator('.slide-editor-comment p').allTextContents(), ['Keep this comment on East.']);
+
+  await button(labels.editor.undo).click();
+  assert.deepEqual(await order(page), ['North', 'East', 'South']);
+  assert.equal(await deck.getAttribute('aria-label'), 'Slide 2');
+  await button(labels.editor.redo).click();
+  assert.deepEqual(await order(page), ['North', 'South', 'East']);
+  await earlier.click();
+  await earlier.click();
+  assert.deepEqual(await order(page), ['East', 'North', 'South']);
+  assert.equal(await earlier.isDisabled(), true);
+  await rail.getByRole('button', { name: 'Slide 2', exact: true }).click();
+  assert.equal(await deck.locator('.shape').first().innerText(), 'North');
+
+  const file = await savePresentation(page);
+  const reopened = await browser.newPage({ viewport });
+  await openOfficeBytes(reopened, 'pptx', file);
+  assert.deepEqual(await order(reopened), ['East', 'North', 'South']);
+  await reopened.getByRole('button', { name: labels.editor.comments, exact: true }).click();
+  assert.deepEqual(await reopened.locator('.slide-editor-comment p').allTextContents(), ['Keep this comment on East.']);
+  await reopened.getByRole('button', { name: labels.next, exact: true }).click();
+  assert.equal(await reopened.locator('.slide-editor-comment p').count(), 0);
+  await reopened.close();
+  await page.close();
+}
+
 async function checkInserts(browser, width) {
   const narrow = width <= 600;
   const page = await browser.newPage({ viewport: {width, height: 750}, hasTouch: narrow, isMobile: narrow });
@@ -304,7 +616,7 @@ async function checkInserts(browser, width) {
     assert.equal(target.slide, 2);
     assert.equal(target.insert.type, type);
     assert.equal(target.insert.preset, preset);
-    if (type === 'table') assert.ok(target.bounds.x >= .4 - .01 && target.bounds.y > .3);
+    if (type === 'table') assert.ok(target.bounds.x >= .4 - .01 && target.bounds.y > (narrow ? .62 : .3));
     marks.push({...target, label:target.location, comment, number:marks.length + 1});
     await page.evaluate((items) => { window.ackOfficeAnnotation(true); window.updateOfficeAnnotations(items); }, marks);
   }
@@ -365,9 +677,11 @@ async function checkInserts(browser, width) {
     await dragBy(centre.x, centre.y, dx, dy);
   }
   const resized = await outline.boundingBox();
-  await dragGrip(0, slideRect.y + slideRect.height - resized.y - resized.height + 3);
+  const beforeDrag = await area.boundingBox();
+  await dragGrip(0, beforeDrag.y + beforeDrag.height - resized.y - resized.height + 3);
   const atBottom = await outline.boundingBox();
-  assert.ok(Math.abs(atBottom.y + atBottom.height - slideRect.y - slideRect.height) < 2);
+  const afterDrag = await area.boundingBox();
+  assert.ok(Math.abs(atBottom.y + atBottom.height - afterDrag.y - afterDrag.height) < 2);
   const flipped = await grip.boundingBox();
   assert.ok(flipped.y + flipped.height <= atBottom.y + 2);
   await dragGrip(slideRect.width * .04, -slideRect.height * .15);
@@ -393,7 +707,7 @@ async function checkInserts(browser, width) {
   const bounds = await textTools.boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y >= 0 && bounds.y + bounds.height <= 750);
   await textTools.getByRole('combobox', { name:labels.editor.font }).selectOption('Arial');
-  await page.locator('.slide-text-tools').getByRole('button', {name: labels.editor.applyText}).click();
+  await page.locator('.creation-tools').getByRole('button', { name: labels.kinds.text }).focus();
   assert.equal(await area.locator('.shape').innerText(), 'New text');
   await page.close();
 }
@@ -422,7 +736,9 @@ async function checkContextFormatting(browser) {
   await heading.locator('p').first().dblclick();
   await heading.locator('p span').first().evaluate((node) => getSelection().setBaseAndExtent(node.firstChild, 0, node.firstChild, 4));
   await button(inline, 'textStyle').click();
-  await inline.getByRole('combobox', { name: labels.editor.font }).selectOption('Georgia');
+  const inlineFont = inline.getByRole('combobox', { name: labels.editor.font });
+  const presetFonts = await inlineFont.locator('option:enabled').allTextContents();
+  await inlineFont.selectOption('Georgia');
   await button(inline, 'bold').click();
   await button(inline, 'italic').click();
   await button(inline, 'strike').click();
@@ -433,15 +749,52 @@ async function checkContextFormatting(browser) {
   assert.equal(await heading.locator('p').last().evaluate((node) => node.style.textAlign), 'left');
   assert.equal(await page.evaluate(() => getSelection().toString()), 'Edit');
   await button(inline, 'moreFormat').click();
-  assert.equal(await panel.isVisible(), true);
+  await panel.waitFor({ state: 'visible' });
+  const inspectorFont = panel.getByRole('combobox', { name: labels.editor.font, exact: true });
+  const run = heading.locator('p span').first();
+  assert.deepEqual((await inspectorFont.locator('option:enabled').allTextContents()).slice(0, presetFonts.length), presetFonts);
+  assert.equal(await inspectorFont.inputValue(), 'Georgia');
+  await inspectorFont.focus();
+  await inspectorFont.selectOption('Arial');
+  assert.equal(await inspectorFont.evaluate((input) => document.activeElement === input), true);
+  assert.equal(await run.getAttribute('data-text-font'), 'Arial');
+  assert.notEqual(await heading.locator('p span').nth(1).getAttribute('data-text-font'), 'Arial');
+  const other = { label: labels.editor.customFont + '…' };
+  await inspectorFont.selectOption(other);
+  const customFont = panel.getByRole('textbox', { name: labels.editor.customFont, exact: true });
+  assert.equal(await customFont.evaluate((input) => document.activeElement === input), true);
+  await customFont.press('Escape');
+  assert.equal(await customFont.isVisible(), false);
+  assert.equal(await inspectorFont.inputValue(), 'Arial');
+  await inspectorFont.selectOption(other);
+  await customFont.fill('Trebuchet MS');
+  await customFont.press('Enter');
+  assert.equal(await inspectorFont.inputValue(), 'Trebuchet MS');
+  assert.equal(await run.getAttribute('data-text-font'), 'Trebuchet MS');
+  const sizeTrigger = panel.getByRole('button', { name: labels.editor.fontSize, exact: true });
+  await sizeTrigger.press('Enter');
+  const sizeAdjustment = page.getByRole('dialog', { name: labels.editor.fontSize });
+  const sizeSlider = sizeAdjustment.getByRole('slider');
+  assert.equal(await sizeSlider.evaluate((node) => document.activeElement === node), true);
+  await sizeSlider.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('.stage [data-element=heading] span').dataset.textSize === '26');
+  assert.equal(await heading.locator('p span').nth(1).getAttribute('data-text-size'), '24');
+  await sizeSlider.press('Escape');
+  await sizeAdjustment.waitFor({ state: 'hidden' });
+  assert.equal(await run.getAttribute('data-text-size'), '24');
+  assert.equal(await sizeTrigger.evaluate((node) => document.activeElement === node), true);
   const exactSize = panel.getByRole('spinbutton', { name: labels.editor.fontSize, exact: true });
   await exactSize.fill('36');
   await exactSize.press('Tab');
-  const run = heading.locator('p span').first();
   assert.equal(await run.getAttribute('data-text-size'), '36');
   assert.equal(await heading.locator('p span').nth(1).getAttribute('data-text-size'), '24');
   const inspectorText = panel.getByRole('textbox', { name: labels.kinds.text, exact: true });
   assert.deepEqual(await inspectorText.evaluate((node) => [node.selectionStart, node.selectionEnd]), [0, 4]);
+  await inspectorText.evaluate(node => { node.focus(); node.setSelectionRange(6, 9); node.dispatchEvent(new Event('select')); });
+  assert.equal(await exactSize.inputValue(), '24');
+  await inspectorText.evaluate(node => { node.setSelectionRange(7, 7); node.dispatchEvent(new Event('select')); });
+  assert.equal(await exactSize.inputValue(), '');
+  assert.equal(await inspectorFont.inputValue(), '');
   await page.getByRole('button', {name:labels.close, exact:true}).click();
 
   await shape.click();
@@ -459,12 +812,27 @@ async function checkContextFormatting(browser) {
   const borderWidth = border.getByRole('spinbutton', { name:labels.editor.width, exact:true });
   await borderWidth.fill('4');
   await borderWidth.press('Tab');
+  await heading.click();
+  const editor = panel.getByRole('textbox', { name: labels.kinds.text, exact: true });
+  await editor.fill('Draft heading\nKeep this paragraph');
+  assert.match(await heading.innerText(), /Draft heading/);
+  await editor.evaluate((input) => {
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    input.value = '中文标题\nKeep this paragraph';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+  });
+  assert.match(await heading.innerText(), /Draft heading/);
+  await editor.dispatchEvent('compositionend');
+  assert.match(await heading.innerText(), /中文标题/);
+  assert.equal(await editor.evaluate((input) => document.activeElement === input), true);
+  await button(panel, 'undo').click();
+  assert.deepEqual(await heading.locator('p').allTextContents(), ['Edit these words', 'Keep this paragraph']);
   const file = await savePresentation(page);
   const reopened = await browser.newPage({ viewport: { width:1080, height:720 } });
   await openOfficeBytes(reopened, 'pptx', file);
   const styled = reopened.locator('.stage [data-element=heading] p span').first();
   assert.equal(await styled.textContent(), 'Edit');
-  assert.equal(await styled.getAttribute('data-text-font'), 'Georgia');
+  assert.equal(await styled.getAttribute('data-text-font'), 'Trebuchet MS');
   assert.equal(await styled.getAttribute('data-text-color'), '#AD362D');
   for (const attr of ['bold','italic','strike']) assert.equal(await styled.getAttribute('data-text-' + attr), '');
   assert.equal(await styled.getAttribute('data-text-size'), '36');
@@ -476,6 +844,83 @@ async function checkContextFormatting(browser) {
   assert.ok(await ellipse.evaluate((node) => node.style.strokeDasharray.length > 0));
   await reopened.close();
   await page.close();
+}
+
+async function checkWholeTextFormatting(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 720 }, hasTouch: true });
+  const { unzipSync, zipSync, strToU8, strFromU8 } = require('./office/node_modules/fflate');
+  const pkg = unzipSync(Buffer.from(office.pptx({ slides: [{ elements: [
+    { id:'box', type:'text', text:'First line\nSecond line', x:1, y:1, w:8, h:2, fontSize:20 },
+    { id:'empty', type:'text', text:'EMPTY', x:1, y:4, w:8, h:2, fontSize:24 },
+  ] }] })));
+  const part = 'ppt/slides/slide1.xml';
+  pkg[part] = strToU8(strFromU8(pkg[part]).replace(/<a:r>(?:(?!<\/a:r>)[\s\S])*?<a:t[^>]*>EMPTY<\/a:t><\/a:r>/,
+    '<a:endParaRPr sz="2700" i="1"/>'));
+  await openOfficeBytes(page, 'pptx', Buffer.from(zipSync(pkg)));
+  const tools = page.locator('.slide-text-tools'), quick = page.locator('.slide-selection-tools');
+  const box = page.locator('.stage [data-element=box]'), empty = page.locator('.stage [data-element=empty]');
+  const button = (p, key) => p.getByRole('button', { name: labels.editor[key], exact:true });
+  const size = p => p.getByRole('spinbutton', {name: labels.editor.fontSize, exact:true});
+  const sizes = p => p.locator('span[data-text-size]').evaluateAll(nodes => nodes.map(n => n.dataset.textSize));
+  await box.tap();
+  await button(quick, 'textStyle').tap();
+  await size(quick).fill('32');
+  assert.deepEqual(await sizes(box), ['32','32']);
+  await button(quick,'bold').tap();
+  await quick.getByRole('combobox').selectOption('Georgia');
+  await button(quick,'editText').tap();
+  assert.equal(await page.evaluate(() => getSelection().isCollapsed), true);
+  const text = box.locator('p span').first();
+  await text.evaluate(n => getSelection().setBaseAndExtent(n.firstChild, 0, n.firstChild, 5));
+  await page.waitForFunction(() => getSelection().toString() === 'First');
+  await button(tools,'underline').tap();
+  assert.deepEqual(await box.locator('[data-text-underline]').allTextContents(), ['First']);
+  await page.keyboard.press('ArrowRight');
+  await size(tools).fill('36');
+  await size(tools).press('Enter');
+  assert.equal(await page.evaluate(() => getSelection().isCollapsed), true);
+  assert.deepEqual(await sizes(box), ['36','36','36']);
+  assert.deepEqual(await box.locator('[data-text-underline]').allTextContents(), ['First']);
+  await button(tools, 'align').tap();
+  await button(tools, 'center').tap();
+  assert.deepEqual(await box.locator('p').evaluateAll(ps => ps.map(p => p.style.textAlign)), ['center','center']);
+  await empty.dblclick();
+  assert.equal(await size(tools).inputValue(), '27');
+  await size(tools).fill('42');
+  await size(tools).press('Enter');
+  await button(tools, 'textStyle').tap();
+  await button(tools, 'bold').tap();
+  await page.keyboard.insertText('空框首字');
+  await page.keyboard.press('Control+Enter');
+  assert.deepEqual(await sizes(empty), ['42']);
+  assert.equal(await empty.locator('span[data-text-bold][data-text-italic]').textContent(), '空框首字');
+  await page.getByRole('button', { name:labels.editor.format, exact:true }).click();
+  const panel = page.locator('.slide-editor-panel');
+  await button(panel,'undo').click();
+  assert.equal(await empty.textContent(), '');
+  await button(panel,'redo').click();
+  assert.equal(await empty.locator('span[data-text-bold][data-text-italic]').textContent(), '空框首字');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await box.tap();
+  const inspectorFont = panel.getByRole('combobox', { name: labels.editor.font, exact: true });
+  assert.equal(await inspectorFont.inputValue(), 'Georgia');
+  await inspectorFont.selectOption('Arial');
+  assert.equal(await box.locator('span[data-text-font="Arial"]').count(), 3);
+  const controlsFit = await panel.locator('.slide-text-inspector').evaluate((card) => {
+    const { left, right } = card.getBoundingClientRect();
+    return [...card.querySelectorAll('.slide-text-appearance button, .slide-text-alignment button')].every((button) => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.left >= left && bounds.right <= right && bounds.width >= 44 && bounds.height >= 44;
+    });
+  });
+  assert.equal(controlsFit, true, 'Text formatting buttons should fit a narrow touch inspector');
+  const bytes = await savePresentation(page);
+  const reopened = await browser.newPage();
+  await openOfficeBytes(reopened, 'pptx', bytes);
+  assert.deepEqual(await sizes(reopened.locator('.stage [data-element=box]')), ['36','36','36']);
+  assert.equal(await reopened.locator('.stage [data-element=box] span[data-text-font="Arial"]').count(), 3);
+  assert.equal(await reopened.locator('.stage [data-element=empty] [data-text-size="42"][data-text-bold][data-text-italic]').textContent(), '空框首字');
+  await reopened.close(); await page.close();
 }
 
 async function checkInlineTextAndDirectInserts(browser) {
@@ -493,27 +938,33 @@ async function checkInlineTextAndDirectInserts(browser) {
   await page.keyboard.insertText('FY27 ');
   await page.keyboard.press('Shift+Home');
   const size = live.getByRole('spinbutton', { name: labels.editor.fontSize });
-  await page.waitForFunction(() => document.querySelector('.slide-text-size').value === '24');
+  await page.waitForFunction(() => document.querySelector('.slide-text-tools .slide-text-size').value === '24');
   assert.equal(await size.inputValue(), '24');
   await size.fill('36.5');
-  await size.press('Enter');
   assert.equal(await title.locator('span').first().getAttribute('data-text-size'), '36.5');
+  assert.equal(await size.evaluate((input) => document.activeElement === input), true);
+  await size.press('Enter');
   assert.equal(await page.evaluate(() => getSelection().toString()), 'FY27 ');
   await live.getByRole('button', { name: labels.editor.underline }).click();
   await live.getByRole('button', { name: labels.editor.link, exact: true }).click();
   const address = live.getByRole('textbox', { name: labels.editor.linkAddress });
   await address.fill('javascript:alert(1)');
-  await address.press('Enter');
   assert.equal(await live.locator('[role=status]').innerText(), labels.editor.invalidLink);
   const url = 'https://example.com/reports?q=one&year=27';
   await address.fill(url);
-  await address.press('Enter');
   assert.equal(await title.locator('[data-text-link]').getAttribute('data-text-link'), url);
+  assert.equal(await address.evaluate((input) => document.activeElement === input), true);
+  await address.press('Enter');
+  await live.getByRole('button', { name: labels.editor.textColor, exact: true }).click();
+  await page.evaluate(() => window.previewOfficeSlideColor('#D54C32'));
+  assert.equal(await title.locator('[data-text-link]').getAttribute('data-text-color'), '#D54C32');
+  await page.evaluate(() => window.previewOfficeSlideColor('#247658'));
+  assert.equal(await title.locator('[data-text-link]').getAttribute('data-text-color'), '#247658');
+  await page.evaluate(() => window.finishOfficeSlideColor(''));
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   await page.keyboard.insertText('Inline line');
-  await live.getByRole('button', { name: labels.editor.applyText }).click();
-  assert.deepEqual(await title.locator('p').allTextContents(), ['FY27 Quarterly outlook', 'Inline line', 'Second paragraph']);
+  assert.match(await title.innerText(), /Inline line/);
   const create = page.locator('.creation-tools');
   await create.getByRole('button', { name: labels.kinds.slide }).click();
   assert.equal(await canvas.getAttribute('aria-label'), 'Slide 2');
@@ -539,6 +990,88 @@ async function checkInlineTextAndDirectInserts(browser) {
   });
   await page.locator('.thumbnail-strip button').nth(1).locator('img').waitFor({ state: 'attached' });
   assert.equal(await canvas.locator('img').count(), 0);
+  await button(labels.previous).click();
+  await canvas.locator('.shape:has(img)').click();
+  await button(labels.editor.cropPicture).click();
+  const cropLeft = page.getByRole('spinbutton', { name: labels.editor.left, exact: true });
+  const cropAdjustment = page.getByRole('dialog', { name: labels.editor.left, exact: true });
+  const cropSlider = cropAdjustment.getByRole('slider');
+  const picture = canvas.locator('.shape img');
+  const frame = canvas.locator('.shape:has(.slide-picture)');
+  await canvas.locator('[data-cropping]').waitFor();
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {}))));
+  const originalFrame = await frame.boundingBox();
+  const originalPicture = await picture.boundingBox();
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < .75, `${actual} vs ${expected}`);
+  async function checkLeftTrim(percent) {
+    const box = await frame.boundingBox(), pixels = await picture.boundingBox();
+    near(box.x, originalFrame.x + originalFrame.width * percent / 100);
+    near(box.width, originalFrame.width * (1 - percent / 100));
+    near(box.y, originalFrame.y);
+    near(box.height, originalFrame.height);
+    for (const key of ['x', 'y', 'width', 'height']) near(pixels[key], originalPicture[key]);
+  }
+  await page.getByRole('button', { name: labels.editor.left, exact: true }).click();
+  await cropSlider.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true, button: 0 });
+  await cropSlider.fill('20');
+  await page.waitForFunction(() => document.querySelector('.stage .slide-picture img').style.left === '-25%');
+  await checkLeftTrim(20);
+  await cropSlider.dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true });
+  await page.waitForFunction(() => document.querySelector('.stage .slide-picture img').style.left === '0%');
+  await checkLeftTrim(0);
+  await cropAdjustment.getByRole('button', { name: labels.cancel }).click();
+  await cropLeft.fill('10');
+  await cropLeft.fill('20');
+  await checkLeftTrim(20);
+  assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
+  await button(labels.editor.undo).click();
+  assert.equal(await picture.evaluate((image) => image.style.left), '0%');
+  await checkLeftTrim(0);
+  await button(labels.editor.redo).click();
+  assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
+  await checkLeftTrim(20);
+  async function dragHandle(handle, dx, dy) {
+    const grip = await canvas.locator(`.slide-crop-handle[data-handle="${handle}"]`).boundingBox();
+    const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 }); await page.mouse.up();
+  }
+  await dragHandle('w', originalFrame.width * .2, 0);
+  await checkLeftTrim(40);
+  const beforePan = await frame.boundingBox();
+  await dragHandle('pan', originalFrame.width * .1, 0);
+  const afterPan = await frame.boundingBox(), panned = await picture.boundingBox();
+  for (const key of ['x', 'y', 'width', 'height']) near(afterPan[key], beforePan[key]);
+  near(panned.x, originalPicture.x + originalFrame.width * .1);
+  near(panned.width, originalPicture.width);
+  await button(labels.editor.undo).click();
+  await button(labels.editor.undo).click();
+  await checkLeftTrim(20);
+  await dragHandle('ne', -originalFrame.width * .1, originalFrame.height * .15);
+  const corner = await frame.boundingBox(), afterCorner = await picture.boundingBox();
+  near(corner.x, originalFrame.x + originalFrame.width * .2);
+  near(corner.y, originalFrame.y + originalFrame.height * .15);
+  near(corner.width, originalFrame.width * .7);
+  near(corner.y + corner.height, originalFrame.y + originalFrame.height);
+  for (const key of ['x', 'y', 'width', 'height']) near(afterCorner[key], originalPicture[key]);
+  await button(labels.editor.undo).click();
+  for (const [fit, scale] of [[labels.editor.cover, 1], [labels.editor.contain, .8]]) {
+    await button(fit).click();
+    await page.waitForFunction((expected) => Math.abs(Number(document.querySelector('input[type="number"][aria-label="Align left"]')?.value) - expected) < .02,
+      scale === 1 ? 10 : 0);
+    const fitted = await frame.boundingBox(), pixels = await picture.boundingBox();
+    near(fitted.width, originalFrame.width * .8);
+    near(fitted.height, originalFrame.height);
+    near(pixels.width, originalPicture.width * scale);
+    near(pixels.height, originalPicture.height * scale);
+    await button(labels.editor.undo).click();
+  }
+  await button(labels.editor.stretch).click();
+  await checkLeftTrim(0);
+  await button(labels.editor.undo).click();
+  await checkLeftTrim(20);
+  const savedFrame = await frame.evaluate((node) => [node.style.left, node.style.top, node.style.width, node.style.height]);
   const file = await savePresentation(page);
   const reopened = await browser.newPage({ viewport: { width: 1040, height: 720 } });
   await openOfficeBytes(reopened, 'pptx', file);
@@ -547,9 +1080,17 @@ async function checkInlineTextAndDirectInserts(browser) {
   assert.deepEqual(await result.locator('p').first().locator('span').allTextContents(), ['FY27 ', 'Quarterly outlook']);
   assert.equal(await result.locator('[data-text-underline]').getAttribute('data-text-size'), '36.5');
   assert.equal(await result.locator('[data-text-link]').getAttribute('data-text-link'), url);
+  assert.equal(await result.locator('[data-text-link]').getAttribute('data-text-color'), '#247658');
   await reopened.getByRole('button', {name:labels.next,exact:true}).click();
   assert.equal(await reopened.locator('.stage [data-element^=tinybot-text]').innerText(), '中文 and English');
   assert.equal(await reopened.locator('.stage img').count(), 1);
+  assert.deepEqual(await reopened.locator('.stage .shape:has(img)').evaluate((node) =>
+    [node.style.left, node.style.top, node.style.width, node.style.height]), savedFrame);
+  assert.equal(await reopened.locator('.stage img').evaluate(async (image) => {
+    await image.decode();
+    return image.naturalWidth;
+  }), 1);
+  assert.equal(await reopened.locator('.stage img').evaluate((image) => image.style.left), '-25%');
   await reopened.close();
   await page.close();
 }
@@ -595,10 +1136,16 @@ async function checkPresentationEdits(browser) {
   const comments = page.locator('.slide-editor-comment p');
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.']);
   assert.equal(await page.locator('.slide-editor-panel select').count(), 0);
-  await slide.click({ position: { x: 7, y: 7 } });
-  await button(labels.editor.addPageComment).click();
-  await page.getByRole('textbox', { name: labels.placeholder }).fill('Page overview.');
-  await button(labels.add).click();
+  // Even with a chart selected the inline field belongs to the current slide.
+  await page.getByRole('textbox', { name: labels.editor.pageCommentPrompt }).fill('Page overview.');
+  await button(labels.editor.keepPageComment).click();
+  assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Page overview.']);
+  await page.locator('.slide-editor-comment').last().getByRole('button', { name: labels.editor.edit }).click();
+  const commentEdit = page.locator('.slide-editor-comment').getByRole('textbox', { name: labels.editor.edit });
+  await commentEdit.fill('Updated overview.');
+  await commentEdit.press('Tab');
+  assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Updated overview.']);
+  await button(labels.editor.undo).click();
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Page overview.']);
   await trend.click();
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.']);
@@ -608,16 +1155,25 @@ async function checkPresentationEdits(browser) {
   await trend.click();
   await button(labels.editor.format).click();
 
-  const range = page.getByRole('slider', { name: labels.editor.x, exact: true });
+  const adjustX = page.getByRole('dialog', { name: labels.editor.x, exact: true });
+  const range = adjustX.getByRole('slider');
   const precision = page.getByRole('spinbutton', { name: labels.editor.x, exact: true });
   assert.equal(await precision.inputValue(), '2');
   const oldPosition = (await trend.boundingBox()).x;
+  await page.getByRole('button', { name: labels.editor.x, exact: true }).click();
+  const card = page.locator('.slide-number-card');
+  assert.ok((await card.boundingBox()).x > (await slide.boundingBox()).x + (await slide.boundingBox()).width);
+  assert.equal(await adjustX.locator('.slide-number-veil').evaluate((el) =>
+    getComputedStyle(el).backdropFilter === (matchMedia('(prefers-reduced-transparency: reduce)').matches ? 'none' : 'blur(4px)') &&
+    getComputedStyle(el).clipPath.startsWith('polygon(evenodd,')), true);
   const track = await range.boundingBox();
   await page.mouse.move(track.x + track.width * .2, track.y + track.height / 2);
   await page.mouse.down();
   await page.mouse.move(track.x + track.width * .45, track.y + track.height / 2, { steps: 4 });
+  await page.waitForFunction((left) => document.querySelector('.stage [data-element="trend"]').getBoundingClientRect().x > left, oldPosition);
   assert.ok((await trend.boundingBox()).x > oldPosition);
   await page.mouse.up();
+  await adjustX.getByRole('button', { name: labels.editor.apply, exact: true }).click();
   assert.ok(Number(await precision.inputValue()) > 2);
   await button(labels.editor.undo).click();
   assert.equal(await precision.inputValue(), '2');
@@ -645,7 +1201,7 @@ async function checkPresentationEdits(browser) {
   await button(labels.editor.background).click();
   const fill = page.getByRole('group', { name: labels.editor.fill, exact: true });
   await fill.getByRole('button', { name: labels.kinds.image, exact: true }).click();
-  await page.getByText(labels.editor.generate, { exact: true }).first().click();
+  await button(labels.editor.composeBackground).click();
   await page.getByRole('textbox', { name: labels.editor.imagePrompt }).fill('An understated background');
   await button(labels.editor.generate).click();
   const request = JSON.parse((await page.title()).slice(7));
@@ -657,19 +1213,33 @@ async function checkPresentationEdits(browser) {
     window.appendOfficeSlideAsset('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMI0AAAAASUVORK5CYII=');
     window.finishOfficeSlideAsset('image/png', '');
   });
-  await button('Apply to slide 1').click();
+  await page.locator('.thumbnail-strip button').first().locator('.slide-picture img').waitFor({ state: 'attached' });
   assert.equal(await slide.locator(':scope > .slide-picture').count(), 0);
   await button(labels.editor.color).click();
   const colorRequest = JSON.parse((await page.title()).slice(7));
   assert.equal(colorRequest.type, 'slideColor');
-  await page.evaluate(() => window.finishOfficeSlideColor('#749EC4'));
+  const oldColor = await slide.evaluate((node) => node.style.backgroundColor);
+  await page.evaluate(() => window.previewOfficeSlideColor('#204060'));
+  assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(32, 64, 96)');
+  await page.evaluate(() => window.previewOfficeSlideColor('#749EC4'));
   assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(116, 158, 196)');
+  await page.evaluate(() => window.finishOfficeSlideColor(''));
+  await button(labels.editor.undo).click();
+  assert.equal(await slide.evaluate((node) => node.style.backgroundColor), oldColor);
+  await button(labels.editor.redo).click();
   await button(labels.editor.color).click();
   await page.evaluate(() => window.finishOfficeSlideColor(''));
   assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(116, 158, 196)');
   await fill.getByRole('button', { name: labels.editor.gradient, exact: true }).click();
-  await button(labels.editor.apply).click();
   assert.match(await slide.evaluate((node) => node.style.backgroundImage), /linear-gradient/);
+  const angle = page.getByRole('spinbutton', { name: labels.editor.angle, exact: true });
+  await angle.fill('30');
+  await angle.fill('45');
+  assert.match(await slide.evaluate((node) => node.style.backgroundImage), /135deg/);
+  await button(labels.editor.undo).click();
+  assert.match(await slide.evaluate((node) => node.style.backgroundImage), /90deg/);
+  await button(labels.editor.redo).click();
+  assert.match(await slide.evaluate((node) => node.style.backgroundImage), /135deg/);
 
   const bytes = await savePresentation(page);
   await page.close();
@@ -689,6 +1259,7 @@ async function checkPresentationEdits(browser) {
   assert.deepEqual(boxes[0], boxes[1]);
   await reopened.getByRole('button', { name: labels.next, exact: true }).click();
   assert.match(await reopenedSlide.evaluate((node) => node.style.backgroundImage), /linear-gradient/);
+  assert.match(await reopenedSlide.evaluate((node) => node.style.backgroundImage), /135deg/);
   await reopened.close();
 }
 
@@ -699,8 +1270,10 @@ async function main() {
     await openOffice(page, 'pptx', [{ title: 'Review this slide', body: ['Slide content'] }]);
     await page.getByRole('button', { name: labels.editor.format, exact: true }).tap();
     const inspector = page.locator('.slide-editor-panel');
+    await inspector.evaluate((node) => Promise.all(node.parentElement.getAnimations().map((animation) => animation.finished)));
     const compact = (await inspector.boundingBox()).height;
     await page.getByRole('button', { name: labels.editor.expandPanel, exact: true }).tap();
+    await inspector.evaluate((node) => Promise.all(node.parentElement.getAnimations().map((animation) => animation.finished)));
     assert.ok((await inspector.boundingBox()).height > compact + 90);
     assert.ok((await page.locator('.stage .slide').boundingBox()).height > 120);
     await page.getByRole('button', { name: labels.editor.collapsePanel, exact: true }).tap();
@@ -749,10 +1322,21 @@ async function main() {
     await checkMouseHighlight(browser);
     await checkPresentationEdits(browser);
     console.log('PPT formatting, image and gradient backgrounds, undo/redo and object-anchored comments survive saving');
+    await checkWholeTextFormatting(browser);
+    console.log('Whole-box, caret, range and initially empty text styles survive reopening');
     await checkInlineTextAndDirectInserts(browser);
     console.log('Inline text, range formatting, hyperlinks and direct insertion survive reopening the PPTX');
     await checkContextFormatting(browser);
     console.log('Contextual type and shape formatting share the inspector and survive reopening the PPTX');
+    await checkMobileInspector(browser);
+    console.log('The phone inspector keeps layers visible and background controls compact with themed tap feedback');
+    await checkSlideMotion(browser, true);
+    await checkSlideMotion(browser, false);
+    console.log('PPT panels, thumbnails and slide navigation have intermediate motion on touch and desktop');
+    await checkSlideOrder(browser, 980);
+    await checkSlideOrder(browser, 680, true);
+    await checkSlideOrder(browser, 320, true);
+    console.log('Slide order, undo/redo and slide comments survive saving on desktop and touch layouts');
     await checkInserts(browser, 320);
     await checkInserts(browser, 390);
     await checkInserts(browser, 680);

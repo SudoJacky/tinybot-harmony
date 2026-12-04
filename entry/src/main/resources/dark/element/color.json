@@ -25,6 +25,8 @@
     { "name": "page_background", "value": "#151719" },
     { "name": "surface", "value": "#1D1F22" },
     { "name": "surface_variant", "value": "#292D32" },
+    { "name": "numeric_slider_surface", "value": "#38424B" },
+    { "name": "numeric_slider_tick", "value": "#A3AFB7" },
     { "name": "onboarding_surface", "value": "#242923" },
     { "name": "onboarding_tint", "value": "#30362F" },
     { "name": "onboarding_outline", "value": "#50594E" },
