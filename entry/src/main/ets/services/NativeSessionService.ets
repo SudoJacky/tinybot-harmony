@@ -32,6 +32,7 @@ import { CodeExecutionTools } from './CodeExecutionTools';
 import { NativeCodeExecutor } from './NativeCodeExecutor';
 import { WorkspaceCode } from './WorkspaceCode';
 import { OfficeLayoutReview } from './OfficeLayoutReview';
+import { presentationImage } from './PresentationImage';
 import { NativeOrchestrationExecutor } from './NativeOrchestrationExecutor';
 import { WebUiPreflight } from './WebUiPreflight';
 import { InteractionTools } from './InteractionTools';
@@ -158,7 +159,8 @@ export class NativeSessionResources implements SessionResources {
         this.officeLibrary = new util.TextDecoder('utf-8', { fatal: true }).decodeToString(bytes);
       }
       return this.officeLibrary;
-    }, (encoded, cancellation) => OfficeLayoutReview.check(encoded, cancellation)) : undefined;
+    }, (encoded, cancellation) => OfficeLayoutReview.check(encoded, cancellation),
+    async (bytes, cancellation) => (await presentationImage(bytes, cancellation)).bytes) : undefined;
     groups.push(new CodeExecutionTools(new NativeCodeExecutor(), workspaceCode));
     groups.push(new LifePanelTools(this.lifePanels, workspaceId || id, id, files, this.lifeBoards,
       (page, storage, context, cancellation, options) => WebUiPreflight.validatePanel(page, storage, context, cancellation, options)));

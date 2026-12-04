@@ -16,6 +16,9 @@ export interface PresentationImage {
   mime: string;
 }
 
+// Keep the native picker and generator within the Office writer's embedding limit.
+const MAX_EMBED_IMAGE_BYTES: number = 12 * 1024 * 1024;
+
 export async function presentationImage(bytes: Uint8Array, cancellation: Cancellation): Promise<PresentationImage> {
   cancellation.check();
   const mime = rasterMime(bytes);
@@ -23,15 +26,19 @@ export async function presentationImage(bytes: Uint8Array, cancellation: Cancell
   try {
     const info = await source.getImageInfo();
     if (info.size.width * info.size.height > 80000000) { throw new Error(t('图片像素过大，请先缩小。')); }
-    if (mime === 'image/png' || mime === 'image/jpeg') { return { bytes: bytes, mime: mime }; }
-    const scale = Math.min(1, 2400 / Math.max(info.size.width, info.size.height));
+    if ((mime === 'image/png' || mime === 'image/jpeg') && bytes.length <= MAX_EMBED_IMAGE_BYTES) {
+      return { bytes: bytes, mime: mime };
+    }
+    const format = mime === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    const scale = Math.min(1, 1600 / Math.max(info.size.width, info.size.height));
     const pixel = await source.createPixelMap({ desiredSize: { width: Math.max(1, Math.round(info.size.width * scale)),
       height: Math.max(1, Math.round(info.size.height * scale)) } });
     const packer = image.createImagePacker();
     try {
-      const converted = await packer.packToData(pixel, { format: 'image/jpeg', quality: 92 });
+      const converted = await packer.packToData(pixel, { format: format, quality: 92 });
       cancellation.check();
-      return { bytes: new Uint8Array(converted), mime: 'image/jpeg' };
+      if (converted.byteLength > MAX_EMBED_IMAGE_BYTES) { throw new Error(t('文件超出读取上限。')); }
+      return { bytes: new Uint8Array(converted), mime: format };
     } finally { await packer.release(); await pixel.release(); }
   } finally { await source.release(); }
 }
@@ -59,6 +66,6 @@ export async function generatePresentationImage(profiles: ProviderProfile[], con
   const bytes = await provider.generate({ prompt: prompt, aspect_ratio: ratio }, [], cancellation);
   const prepared = await presentationImage(bytes, cancellation);
   const labeled = await labelGeneratedImage(prepared.bytes, prepared.mime, util.generateRandomUUID(), cancellation);
-  if (labeled.length > MAX_IMAGE_BYTES) { throw new Error(t('文件超出读取上限。')); }
+  if (labeled.length > MAX_EMBED_IMAGE_BYTES) { throw new Error(t('文件超出读取上限。')); }
   return { bytes: labeled, mime: prepared.mime };
 }

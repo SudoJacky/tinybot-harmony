@@ -15,9 +15,9 @@
     button[aria-current=true], button[aria-pressed=true] { border-color: #3767da; color: #1749b4; background: #eaf0ff; }
     button:focus-visible { outline: 2px solid #1749b4; outline-offset: -3px; }
     @media (hover: hover) and (pointer: fine) {
-      button:enabled:hover { box-shadow: inset 0 0 0 100vmax #1749b40d; }
+      button:enabled:hover { box-shadow: inset 0 0 0 100vmax var(--office-button-hover, #1749b40d); }
     }
-    button:enabled:active { box-shadow: inset 0 0 0 100vmax #1749b420; }
+    button:enabled:active { box-shadow: inset 0 0 0 100vmax var(--office-button-press, #1749b420); }
     @media (prefers-reduced-motion: no-preference) {
       button { transition: transform 130ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms ease-out; }
       button:enabled:active { transform: scale(.97); }

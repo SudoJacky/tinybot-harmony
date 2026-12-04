@@ -1,7 +1,7 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { ColorPalette } from '../common/ColorPalette';
-import { Btn, Font, Motion, Radius, Space, Styles } from '../common/Theme';
+import { Font, Motion, Radius, Space, Styles } from '../common/Theme';
 import { webview } from '@kit.ArkWeb';
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
@@ -26,7 +26,6 @@ export interface OfficePreviewSource {
 
 export interface OfficeSlideAssetRequest {
   kind?: string;
-  path?: string;
   prompt?: string;
   aspect?: number;
 }
@@ -110,26 +109,29 @@ function editorLabels(): Record<string, string> {
     'format': t('格式与样式'), 'formatSelection': t('设置所选元素格式'), 'comments': t('批注列表'),
     'expandPanel': t('展开编辑面板'), 'collapsePanel': t('缩小编辑面板'), 'save': t('保存'), 'saveCopy': t('保存可编辑副本'),
     'undo': t('撤销'), 'redo': t('重做'), 'move': t('移动'), 'shape': t('形状'), 'position': t('位置和尺寸'),
+    'moveSlideEarlier': t('将幻灯片向前移动'), 'moveSlideLater': t('将幻灯片向后移动'),
     'x': t('横向位置（英寸）'), 'y': t('纵向位置（英寸）'), 'w': t('宽度（英寸）'), 'h': t('高度（英寸）'),
     'angle': t('角度'), 'fill': t('填充'), 'noFill': t('无填充'), 'opacity': t('不透明度（%）'), 'border': t('描边'),
     'width': t('宽度'), 'height': t('高度'), 'corners': t('圆角'), 'shadow': t('阴影'), 'color': t('颜色'), 'font': t('字体'),
-    'fontSize': t('字号'), 'bold': t('加粗'), 'italic': t('斜体'), 'align': t('对齐'), 'left': t('左'),
+    'fontSize': t('字号'), 'customFont': t('自定义字体'), 'apply': t('应用'),
+    'bold': t('加粗'), 'italic': t('斜体'), 'align': t('对齐'), 'left': t('左'),
     'right': t('右'), 'top': t('上'), 'bottom': t('下'), 'center': t('居中'), 'middle': t('垂直居中'),
     'alignToSlide': t('对齐到幻灯片'), 'mixed': t('多个值'),
     'background': t('幻灯片背景'), 'solid': t('纯色'), 'gradient': t('渐变'), 'startColor': t('起始色'),
-    'endColor': t('结束色'), 'resetBackground': t('恢复主题背景'), 'layers': t('图层'), 'chooseImage': t('选图'),
-    'workspaceImage': t('工作区图片'), 'generate': t('生成背景图片'), 'imagePrompt': t('描述要生成的背景'),
-    'generating': t('正在生成背景图片…'), 'loadingImage': t('正在读取图片…'), 'applyImage': t('应用到第 {0} 页', ['{0}']),
-    'cover': t('填满'), 'contain': t('适应'), 'stretch': t('恢复裁切'), 'crop': t('裁切（%）'), 'restoreRatio': t('恢复图片比例'),
-    'apply': t('应用'), 'applyText': t('应用文字'), 'applyTextFirst': t('请先应用已修改的文字。'),
-    'underline': t('下划线'), 'link': t('链接'), 'linkAddress': t('链接地址'), 'applyLink': t('应用链接'),
+    'endColor': t('结束色'), 'resetBackground': t('恢复主题背景'), 'layers': t('图层'), 'chooseImage': t('选择图片'),
+    'linkedImage': t('链接图片未嵌入'), 'imageUnavailable': t('图片加载失败'),
+    'generate': t('生成背景图片'), 'imagePrompt': t('描述要生成的背景'),
+    'composeBackground': t('生成背景'), 'promptExample': t('例如：柔和的浅绿渐变，中央留白'),
+    'generating': t('正在生成背景图片…'), 'loadingImage': t('正在读取图片…'), 'backgroundChanged': t('背景已更改，请重新选择图片。'),
+    'cover': t('填满'), 'contain': t('适应'), 'stretch': t('恢复裁切'), 'crop': t('裁切（%）'), 'cropPicture': t('裁切图片'), 'restoreRatio': t('恢复图片比例'),
+    'underline': t('下划线'), 'link': t('链接'), 'linkAddress': t('链接地址'),
     'moreFormat': t('更多格式设置'), 'editText': t('编辑文字'), 'textStyle': t('文字样式'), 'strike': t('删除线'),
     'textColor': t('文字颜色'), 'fillColor': t('填充颜色'), 'borderColor': t('边框颜色'), 'borderStyle': t('边框线型'),
     'noBorder': t('移除边框'), 'dash': t('虚线'), 'dot': t('点线'), 'justify': t('两端对齐'), 'verticalAlign': t('垂直对齐'),
     'invalidLink': t('请输入有效的网址或邮件链接。'), 'textLimit': t('单个文本框最多可输入 5000 个字符。'),
     'textEditFailed': t('无法应用文字修改。'),
-    'addComment': t('添加元素批注'), 'addPageComment': t('添加整页批注'), 'areaComment': t('框选批注'),
-    'noComments': t('没有批注'),
+    'addComment': t('添加元素批注'), 'areaComment': t('框选批注'),
+    'pageCommentPrompt': t('为本页写批注…'), 'keepPageComment': t('保留本页批注'),
     'missingPage': t('幻灯片已删除'), 'missingElement': t('元素已删除'), 'queueComment': t('选中'),
     'resolve': t('标记已解决'), 'reopen': t('重新打开'), 'edit': t('编辑'), 'delete': t('删除'), 'queued': t('已加入消息草稿'),
     'commentLimit': t('一份演示稿最多保存 500 条批注。'), 'fileLimit': t('文件超出读取上限。'),
@@ -158,7 +160,9 @@ export struct OfficePreview {
   @State private slideColorLabel: string = '';
   @State private previewWidth: number = 0;
   private pendingColor: boolean = false;
-  private colorResult: string = '';
+  private queuedSlideColor: string = '';
+  private deliveringSlideColor: boolean = false;
+  private colorDelivery: Promise<void> = Promise.resolve();
   private controller: webview.WebviewController = new webview.WebviewController();
   private mounted: boolean = false;
   private loading: boolean = false;
@@ -313,7 +317,7 @@ export struct OfficePreview {
   private openSlideColor(label: string, value: string): void {
     if (this.pendingColor) { return; }
     this.pendingColor = true;
-    this.colorResult = '';
+    this.queuedSlideColor = '';
     this.slideColor = /^#[\da-f]{6}$/i.test(value) ? value.toUpperCase() : '#000000';
     this.slideColorLabel = label || t('颜色');
     this.showSlideColor = true;
@@ -321,39 +325,52 @@ export struct OfficePreview {
 
   private validSlideColor(): boolean { return /^#[\da-f]{6}$/i.test(this.slideColor); }
 
+  private updateSlideColor(value: string): void {
+    this.slideColor = value.toUpperCase();
+    if (!this.pendingColor || !this.showSlideColor || !this.validSlideColor()) { return; }
+    this.queuedSlideColor = this.slideColor;
+    if (this.deliveringSlideColor) { return; }
+    this.deliveringSlideColor = true;
+    this.colorDelivery = this.colorDelivery.then(async () => {
+      try {
+        while (this.mounted && this.queuedSlideColor) {
+          const color = this.queuedSlideColor;
+          this.queuedSlideColor = '';
+          await this.controller.runJavaScript('window.previewOfficeSlideColor(' + JSON.stringify(color) + ')');
+        }
+      } catch (error) {
+        this.queuedSlideColor = '';
+        this.getUIContext().getPromptAction().showToast({ message: this.slideFailure('slide_color_failed', error as Error) });
+      } finally {
+        this.deliveringSlideColor = false;
+      }
+    });
+  }
+
   private async colorPickerClosed(): Promise<void> {
     if (!this.pendingColor) { return; }
-    const color = this.colorResult;
-    this.pendingColor = false;
-    this.colorResult = '';
-    if (!this.mounted) { return; }
     try {
-      await this.controller.runJavaScript('window.finishOfficeSlideColor(' + JSON.stringify(color) + ')');
+      await this.colorDelivery;
+      if (this.mounted) { await this.controller.runJavaScript('window.finishOfficeSlideColor("")'); }
     } catch (error) {
       this.getUIContext().getPromptAction().showToast({ message: this.slideFailure('slide_color_failed', error as Error) });
+    } finally {
+      this.pendingColor = false;
     }
   }
 
   @Builder
   private slideColorPicker() {
     Column({ space: Space.sm }) {
-      ColorPalette({ color: this.slideColor, paletteHeight: 144, onColor: (color: string) => { this.slideColor = color; } })
+      ColorPalette({ color: this.slideColor, paletteHeight: 144, onColor: (color: string) => this.updateSlideColor(color) })
       Row({ space: Space.sm }) {
         Circle().width(30).height(30).fill(this.validSlideColor() ? this.slideColor : Color.Transparent)
           .stroke($r('app.color.divider')).strokeWidth(0.5).accessibilityLevel('no')
         TextInput({ text: this.slideColor, placeholder: '#216451' }).fontFamily(this.appearance.fontFamily)
           .fontSize(Font.small).attributeModifier(Styles.input).maxLength(7).layoutWeight(1)
-          .accessibilityText(t('颜色代码')).onChange((value: string) => { this.slideColor = value.toUpperCase(); })
+          .accessibilityText(t('颜色代码')).onChange((value: string) => this.updateSlideColor(value))
       }.width('100%')
       if (!this.validSlideColor()) { Banner({ text: t('请输入 #RRGGBB 格式的颜色代码。') }) }
-      Row({ space: Space.sm }) {
-        Blank()
-        Button(t('取消')).attributeModifier(Btn.textSmall).onClick(() => { this.showSlideColor = false; })
-        Button(t('应用颜色')).attributeModifier(Btn.primarySmall).enabled(this.validSlideColor()).onClick(() => {
-          this.colorResult = this.slideColor;
-          this.showSlideColor = false;
-        })
-      }.width('100%')
     }.padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.page }).width('100%')
   }
 
@@ -415,7 +432,8 @@ export struct OfficePreview {
             .minFontSize(this.source.format === 'pptx' ? 1 : 8)
             .minLogicalFontSize(this.source.format === 'pptx' ? 1 : 8)
             .javaScriptAccess(true).domStorageAccess(false).databaseAccess(false).fileAccess(false)
-            .onlineImageAccess(false).blockNetwork(true).multiWindowAccess(false)
+            // ArkWeb also gates the PPT editor's local blob images here. Network loads remain blocked.
+            .onlineImageAccess(this.source.format === 'pptx').blockNetwork(true).multiWindowAccess(false)
             .onLoadIntercept((event) => event.data.isMainFrame() && (this.loading || event.data.getRequestUrl() !== HOST))
             .onPageEnd(() => { this.load(); })
             .onTitleReceive((event) => { this.receive(event.title); })
@@ -432,7 +450,7 @@ export struct OfficePreview {
         }.width('100%').layoutWeight(1)
           .onAreaChange((_old: Area, area: Area) => { this.previewWidth = Number(area.width); })
           .bindSheet($$this.showSlideColor, this.slideColorPicker(), { radius: Radius.sheet, height: SheetSize.FIT_CONTENT,
-            title: { title: this.slideColorLabel }, dragBar: false, showClose: false,
+            title: { title: this.slideColorLabel }, dragBar: false, showClose: true,
             preferType: this.previewWidth >= 600 ? SheetType.CENTER : SheetType.BOTTOM,
             width: this.previewWidth >= 600 ? 360 : undefined, systemMaterial: this.appearance.surface,
             keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE, onDisappear: () => { this.colorPickerClosed(); } })
