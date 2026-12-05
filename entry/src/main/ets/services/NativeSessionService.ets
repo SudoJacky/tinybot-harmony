@@ -31,7 +31,7 @@ import { SkillInstaller } from './SkillInstaller';
 import { CodeExecutionTools } from './CodeExecutionTools';
 import { NativeCodeExecutor } from './NativeCodeExecutor';
 import { WorkspaceCode } from './WorkspaceCode';
-import { OfficeLayoutReview } from './OfficeLayoutReview';
+import { MAX_PRESENTATION_BYTES, OfficeLayoutReview } from './OfficeLayoutReview';
 import { presentationImage } from './PresentationImage';
 import { NativeOrchestrationExecutor } from './NativeOrchestrationExecutor';
 import { WebUiPreflight } from './WebUiPreflight';
@@ -172,7 +172,9 @@ export class NativeSessionResources implements SessionResources {
     groups.push(new PresentTools((path: string) => files.checkedPath(path)));
     const imageFiles = new NativeImageWorkspace(files, live?.imageAttachments || (() => attachments));
     groups.push(new ImageInspectionTools((path, maximum, cancellation) => imageFiles.readJobInput(path, maximum, cancellation),
-      (bytes, name) => Attachments.saveInspection(bytes, name)));
+      (bytes, name) => Attachments.saveInspection(bytes, name),
+      context ? async (path, slide, cancellation) =>
+        OfficeLayoutReview.capture(await files.readJobInput(path, MAX_PRESENTATION_BYTES, cancellation), slide, cancellation) : undefined));
     const imageModel = productivity?.options?.imageGeneration;
     const generator = imageService(this.profiles, imageModel);
     if (generator && imageModel) {
