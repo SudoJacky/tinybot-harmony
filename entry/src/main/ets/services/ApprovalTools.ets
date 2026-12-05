@@ -17,11 +17,14 @@ export class ApprovalTools implements AgentTools {
   private threadTitle: string;
   private handlesFileApproval?: (path: string) => boolean;
 
-  constructor(inner: AgentTools, approval: ToolApproval, threadTitle: string, handlesFileApproval?: (path: string) => boolean) {
+  private waiting?: (callId: string, pending: boolean) => void;
+
+  constructor(inner: AgentTools, approval: ToolApproval, threadTitle: string, handlesFileApproval?: (path: string) => boolean,
+    waiting?: (callId: string, pending: boolean) => void) {
     this.inner = inner;
     this.approval = approval;
     this.threadTitle = threadTitle;
-    this.handlesFileApproval = handlesFileApproval;
+    this.handlesFileApproval = handlesFileApproval; this.waiting = waiting;
   }
 
   definitions(): ToolDefinition[] { return this.inner.definitions(); }
@@ -40,7 +43,9 @@ export class ApprovalTools implements AgentTools {
       const readOnly = (name === 'mcp_manage' && (args?.action === 'list' || args?.action === 'test')) ||
         (name === 'memory' && Array.isArray(args?.operations) && args.operations.length === 0);
       if (!folderApproval && !readOnly) {
-        await this.approval.request(this.threadTitle + ' · ' + name, call.function.arguments, cancellation);
+        this.waiting?.(call.id, true);
+        try { await this.approval.request(this.threadTitle + ' · ' + name, call.function.arguments, cancellation); }
+        finally { this.waiting?.(call.id, false); }
       }
     }
     return this.inner.execute(call, cancellation, context);
