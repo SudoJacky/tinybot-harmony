@@ -1192,25 +1192,66 @@ function readLoadedOffice(type) {
 
 let officeReview;
 window.getOfficeReview = () => JSON.stringify(officeReview);
+function reviewCanvas(className) {
+  const frame = element('div', undefined, viewport, 'slide-frame ' + className);
+  const canvas = element('div', undefined, frame, 'slide');
+  canvas.style.width = data.width / 9525 + 'px';
+  canvas.style.height = data.height / 9525 + 'px';
+  return canvas;
+}
+
+function decodeSlideImages(canvas) {
+  return Promise.all([...canvas.querySelectorAll('img')].map((image) => image.decode().catch(() => image.dispatchEvent(new Event('error')))));
+}
+
+window.captureOfficeSlide = async (page, paintStrip) => {
+  try {
+    data = readLoadedOffice('pptx');
+    if (!Number.isSafeInteger(page) || page < 1 || page > data.slides.length) {
+      throw new Error('PowerPoint slide number must be between 1 and ' + data.slides.length + '.');
+    }
+    toolbar.hidden = true;
+    viewport.style.overflow = 'hidden';
+    const canvas = reviewCanvas('capture-frame');
+    const frame = canvas.parentElement;
+    const width = data.width / 9525;
+    const height = data.height / 9525;
+    const viewportWidth = viewport.clientWidth;
+    const viewportHeight = viewport.clientHeight;
+    const scale = Math.min(viewportWidth / width, (viewportHeight - paintStrip) / height);
+    if (!(scale > 0)) throw new Error('PowerPoint screenshot viewport is empty.');
+    frame.style.width = width * scale + 'px';
+    frame.style.height = height * scale + 'px';
+    canvas.style.transform = 'scale(' + scale + ')';
+    drawSlide(canvas, data.slides[page - 1], page, false);
+    await Promise.all([document.fonts.ready, decodeSlideImages(canvas)]);
+    // The native capture waits for this strip in the actual surface buffer and crops it out.
+    const strip = element('div', undefined, viewport);
+    strip.style.cssText = 'position:fixed;bottom:0;left:0;width:100%;background:#00ff00;height:' + paintStrip + 'px';
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    report('capture', { widthRatio: Math.min(1, width * scale / viewportWidth),
+      heightRatio: Math.min(1, height * scale / viewportHeight) });
+  } catch (error) {
+    report('error', { message: String(error.message || error).slice(0, 300) });
+  }
+};
+
 window.reviewOfficeSlides = async () => {
   try {
     data = readLoadedOffice('pptx');
-    const frame = element('div', undefined, viewport, 'slide-frame review-frame');
-    const canvas = element('div', undefined, frame, 'slide');
-    canvas.style.width = data.width / 9525 + 'px';
-    canvas.style.height = data.height / 9525 + 'px';
+    const canvas = reviewCanvas('review-frame');
     drawSlide(canvas, data.slides[0], 1, true);
     await document.fonts.ready;
     const pages = [];
     for (const [index, slide] of data.slides.entries()) {
       canvas.replaceChildren();
       drawSlide(canvas, slide, index + 1, true);
-      await Promise.all([...canvas.querySelectorAll('img')].map((image) => image.decode().catch(() => image.dispatchEvent(new Event('error')))));
+      await decodeSlideImages(canvas);
       pages.push({ page: index + 1, charts: slide.shapes.filter((shape) => shape.chart).length, ...slideIssues(canvas) });
     }
     officeReview = { engine: 'Tinybot PPT preview', slideCount: pages.length,
       issueCount: pages.reduce((count, page) => count + page.issueCount, 0), pages };
-    frame.remove();
+    canvas.parentElement.remove();
     report('review', {});
   } catch (error) {
     report('error', { message: String(error.message || error).slice(0, 300) });

@@ -6,15 +6,18 @@ import { webview } from '@kit.ArkWeb';
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
+import { Attachment } from '../model/Productivity';
 import { FileAnnotation, FileAnnotationInput, fileAnnotationLabel, FileAnnotationTarget, SlideBounds, SlideInsert } from '../model/FileAnnotation';
 import { Cancellation } from '../services/Cancellation';
 import { PresentationImage } from '../services/PresentationImage';
+import { Attachments } from '../services/Attachments';
+import { MAX_PRESENTATION_BYTES } from '../services/OfficeLayoutReview';
+import { capturePaintedWebSurface, WIDGET_PAINT_STRIP } from '../services/WidgetSurface';
 import { Banner } from '../common/Widgets';
 
 const HOST = 'resource://rawfile/office/preview.html';
 const CHUNK_SIZE = 192 * 1024;
 const SLIDE_TRANSPORT_CHUNK = 96 * 1024;
-export const MAX_PRESENTATION_BYTES = 20 * 1024 * 1024;
 
 export interface OfficePreviewSource {
   path: string;
@@ -42,6 +45,8 @@ interface OfficePreviewEvent extends OfficeSlideAssetRequest {
   length?: number;
   label?: string;
   value?: string;
+  widthRatio?: number;
+  heightRatio?: number;
 }
 
 interface OfficePreviewAnnotation {
@@ -153,6 +158,8 @@ export struct OfficePreview {
   onSlideComments?: (items: FileAnnotationInput[]) => Promise<void> = undefined;
   slideCopy: boolean = false;
   onReview?: (result: string, error?: Error) => void = undefined;
+  captureSlide?: number = undefined;
+  onSlideCapture?: (result: Attachment) => void = undefined;
   @State private error: string = '';
   @State private ready: boolean = false;
   @State private showSlideColor: boolean = false;
@@ -198,6 +205,11 @@ export struct OfficePreview {
         await this.controller.runJavaScript('window.appendOfficeBytes(' + JSON.stringify(chunk) + ')');
       }
       if (!this.mounted) { return; }
+      if (this.captureSlide !== undefined) {
+        this.controller.onActive();
+        await this.controller.runJavaScript('window.captureOfficeSlide(' + this.captureSlide + ',' + WIDGET_PAINT_STRIP + '); void 0');
+        return;
+      }
       if (this.onReview) {
         await this.controller.runJavaScript('window.reviewOfficeSlides(); void 0');
         return;
@@ -374,11 +386,30 @@ export struct OfficePreview {
     }.padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.page }).width('100%')
   }
 
+  private async capturePage(event: OfficePreviewEvent): Promise<void> {
+    const widthRatio = event.widthRatio ?? 0;
+    const heightRatio = event.heightRatio ?? 0;
+    if (!(widthRatio > 0 && widthRatio <= 1 && heightRatio > 0 && heightRatio <= 1)) {
+      throw new Error('Invalid PowerPoint screenshot dimensions.');
+    }
+    const pixel = await capturePaintedWebSurface(this.controller.getSurfaceId(), widthRatio, heightRatio, () => this.mounted);
+    try {
+      if (!this.mounted) { return; }
+      const attachment = await Attachments.savePreview(pixel, 'PowerPoint slide ' + this.captureSlide + '.jpg');
+      if (this.mounted) {
+        clearTimeout(this.timer);
+        this.onSlideCapture?.(attachment);
+      }
+    } finally { await pixel.release(); }
+  }
+
   private async receive(title: string): Promise<void> {
     if (!this.mounted || !title.startsWith('office:')) { return; }
     try {
       const event = JSON.parse(title.slice(7)) as OfficePreviewEvent;
-      if (event.type === 'review' && this.onReview) {
+      if (event.type === 'capture' && this.onSlideCapture && this.captureSlide !== undefined) {
+        await this.capturePage(event);
+      } else if (event.type === 'review' && this.onReview) {
         clearTimeout(this.timer);
         const result = await this.controller.runJavaScriptExt('window.getOfficeReview()');
         if (!this.mounted) { return; }
@@ -428,7 +459,8 @@ export struct OfficePreview {
       if (this.error) { Banner({ text: this.error }).width('100%') }
       else {
         Stack() {
-          Web({ src: HOST, controller: this.controller }).width('100%').height('100%')
+          Web({ src: HOST, controller: this.controller,
+            renderMode: this.captureSlide === undefined ? undefined : RenderMode.ASYNC_RENDER }).width('100%').height('100%')
             .minFontSize(this.source.format === 'pptx' ? 1 : 8)
             .minLogicalFontSize(this.source.format === 'pptx' ? 1 : 8)
             .javaScriptAccess(true).domStorageAccess(false).databaseAccess(false).fileAccess(false)
