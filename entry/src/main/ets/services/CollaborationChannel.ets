@@ -4,8 +4,9 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { CollaborationPacket, GroupDevice } from '../model/DeviceCollaboration';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
-import { LanCollaborationCrypto } from './LanCollaborationCrypto';
+import { LanCollaborationCrypto, validDeviceKey } from './LanCollaborationCrypto';
 import { CollaborationLink } from './CollaborationSessions';
+import { pairingPin } from './PairingInvitation';
 
 interface Greeting { version: number; key: string; nonce: string; }
 export interface ChannelDelegate {
@@ -16,10 +17,10 @@ export interface ChannelDelegate {
 }
 export const COLLABORATION_PORT = 42831;
 const PAIRING_CONFIRMATION_MS: number = 90000;
-export function validDeviceKey(key: string): boolean { return typeof key === 'string' && /^[a-zA-Z0-9+/]{100,180}={0,2}$/.test(key); }
 
 export class CollaborationChannel implements CollaborationLink {
   key: string = '';
+  pin: string = '';
   active: boolean = false;
   closed: boolean = false;
   readonly outgoing: boolean;
@@ -88,8 +89,12 @@ export class CollaborationChannel implements CollaborationLink {
       if (line.length > 512) { throw new Error('Oversized device greeting'); }
       const hello = JSON.parse(line) as Greeting;
       if (hello.version !== 2 || !validDeviceKey(hello.key) || !/^[a-f0-9-]{36}$/.test(hello.nonce) ||
-        hello.key === this.local.key || (this.expected && hello.key !== this.expected)) { throw new Error('Device identity mismatch'); }
+        hello.key === this.local.key) { throw new Error('Device identity mismatch'); }
+      const pin = await pairingPin(hello.key);
+      if (this.closed) { return; }
+      if (this.expected && this.expected !== hello.key && this.expected !== pin) { throw new Error('Device identity mismatch'); }
       this.key = hello.key;
+      this.pin = pin;
       const local = this.local.key + ':' + this.nonce;
       const remote = hello.key + ':' + hello.nonce;
       this.transcript = this.outgoing ? local + ':' + remote : remote + ':' + local;

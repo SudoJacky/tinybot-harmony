@@ -47,7 +47,9 @@ const kits = {
     connection: { getAddressesByName: async name => {
       assert.equal(name, 'relay.example.test'); return [{ family: 1, address: '203.0.113.2' }];
     }, NetBearType: { BEARER_WIFI: 1, BEARER_ETHERNET: 3 }, getNetCapabilities: async () => ({ bearerTypes: [1] }), getDefaultNet: async () => ({ ...currentDevice, netId: 1 }), getConnectionProperties: async device => ({ linkAddresses: [{ address: { address: device.address } }] }) } },
-  '@kit.BasicServicesKit': { deviceInfo: { get marketName() { return currentDevice.name; } } },
+  '@kit.BasicServicesKit': { deviceInfo: {
+    get marketName() { return currentDevice.name; }, get deviceType() { return currentDevice.form; },
+  } },
   '@kit.ArkData': { preferences: { getPreferencesSync(context) {
     if (!storage.has(context.name)) storage.set(context.name, new Map());
     const values = storage.get(context.name);
@@ -59,6 +61,10 @@ const kits = {
       decodeToString(bytes) { return this.decoder.decode(bytes); } },
     Base64Helper: class { encodeToStringSync(bytes) { return Buffer.from(bytes).toString('base64'); } decodeSync(text) { return Uint8Array.from(Buffer.from(text, 'base64')); } } } },
   '@kit.CryptoArchitectureKit': { cryptoFramework: { CryptoMode: { ENCRYPT_MODE: 1, DECRYPT_MODE: 2 },
+    createMd() {
+      const hash = crypto.createHash('sha256');
+      return { async update({ data }) { hash.update(data); }, async digest() { return { data: Uint8Array.from(hash.digest()) }; } };
+    },
     createAsyKeyGenerator: () => ({
       async generateKeyPair() {
         const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -97,6 +103,10 @@ function load(name) {
     async write(alias, value) { secrets.set(currentDevice.name + alias, value); }
   } };
   if (file.endsWith('Diagnostics.ets')) return { Diagnostics: { log(level, module, event, fields, error) { diagnostics.push({ event, error: error?.message }); } } };
+  if (file.endsWith('/ChatViewModel.ets') || file.endsWith('\\ChatViewModel.ets')) {
+    return { ChatViewModel: class { active = { id: '', messages: [] }; },
+      MessageViewModel: class { constructor(data) { this.update(data); } update(data) { Object.assign(this, data); } } };
+  }
   const exports = {}; cache.set(file, exports);
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true,
@@ -106,7 +116,10 @@ function load(name) {
 }
 const from = name => load(path.join(root, name));
 const { DeviceGroup } = from('services/DeviceGroup');
+const { CollaborationChatViewModel } = from('viewmodel/CollaborationChatViewModel');
+const { CollaborationHistory } = from('services/CollaborationHistory');
 const { readPairingSwarm } = from('model/PairingSwarm');
+const { decodePairingInvitation, encodePairingInvitation } = from('services/PairingInvitation');
 
 function testPairingRaster(modules, width, inset, drawnSize) {
   const expected = [];
@@ -149,6 +162,7 @@ function testPairingRaster(modules, width, inset, drawnSize) {
 }
 
 testPairingRaster(21, 92, 4, 84);
+testPairingRaster(33, 152, 8, 136);
 testPairingRaster(69, 216, 3.2, 211.4);
 assert.throws(() => readPairingSwarm(new Uint8ClampedArray(84 * 84 * 4).fill(255), 84, 84), /blank/);
 
@@ -157,20 +171,48 @@ async function until(check) {
   assert.ok(check(), JSON.stringify(diagnostics.slice(-12)));
 }
 const fixtures = [];
-async function device(name, address) {
-  const group = new DeviceGroup(), context = { name, address };
+async function device(name, address, form) {
+  const group = new DeviceGroup(), context = { name, address, form };
   const messages = [];
   const thread = { id: name, title: name, updatedAt: 1, phase: 'idle', queued: 0, error: '', model: 'test' };
   let notify, streamUpdate;
-  const session = { subscribeDeviceStream(callback) { streamUpdate = callback; return () => {}; }, subscribe(callback) { notify = callback; return () => {}; }, collaborationThreads: () => [{ ...thread }],
-    collaborationOutput: () => ({ thread: { ...thread }, messages: structuredClone(messages) }),
+  const threads = new Map([[name, { thread, messages }]]);
+  const models = [{ providerId: name, providerName: 'Host models', modelId: 'host-a' },
+    { providerId: name, providerName: 'Host models', modelId: 'host-b' }];
+  const defaults = { model: { providerId: name, modelId: 'host-a' }, approval: 'ask' };
+  const session = { subscribeDeviceStream(callback) { streamUpdate = callback; return () => {}; }, subscribe(callback) { notify = callback; return () => {}; },
+    collaborationThreads: () => Array.from(threads.values(), entry => ({ ...entry.thread })),
+    collaborationControls: () => ({ models, defaults }),
+    collaborationOutput: id => structuredClone(threads.get(id)),
+    async createCollaborationThread(id, options) {
+      if (!threads.has(id)) {
+        const modelRef = options?.model || defaults.model;
+        threads.set(id, { thread: { ...thread, id, title: 'New session', phase: 'idle',
+          modelRef, model: modelRef.modelId, approval: options?.approval || defaults.approval }, messages: [] });
+      }
+      notify({ kind: 'snapshot' });
+      return id;
+    },
+    async configureCollaborationThread(id, options) {
+      const target = threads.get(id).thread;
+      if (options.model) { target.modelRef = options.model; target.model = options.model.modelId; }
+      if (options.approval) { target.approval = options.approval; }
+      notify({ kind: 'thread', threadId: id });
+    },
     async submitCollaborationInput(id, text) {
-      assert.equal(id, name);
-      messages.push({ id: 'answer', role: 'assistant', content: '', status: 'generating', thinking: false, tools: [], error: '' });
-      thread.phase = 'running'; notify({ kind: 'snapshot' });
+      const target = threads.get(id);
+      assert.ok(target);
+      if (id !== name) {
+        target.thread.title = text;
+        target.messages.push({ id: 'input-' + target.messages.length, role: 'user', content: text,
+          status: 'complete', thinking: false, tools: [], error: '' });
+      }
+      target.messages.push({ id: id === name ? 'answer' : 'answer-' + target.messages.length, role: 'assistant',
+        content: '', status: 'generating', thinking: false, tools: [], steps: [], error: '' });
+      target.thread.phase = 'running'; notify({ kind: 'snapshot' });
     } };
   group.initialize(context); group.sessions.attach(session);
-  const f = { group, context, session, thread, messages, notify: event => notify(event), stream: update => streamUpdate(update) }; fixtures.push(f);
+  const f = { group, context, session, thread, threads, messages, notify: event => notify(event), stream: update => streamUpdate(update) }; fixtures.push(f);
   currentDevice = context; await group.enable(); assert.equal(group.error, ''); assert.ok(group.enabled);
   return f;
 }
@@ -183,14 +225,30 @@ async function requestJoin(host, guest, code) {
   return key;
 }
 async function main() {
-  const phone = await device('phone', '192.168.1.2'), pad = await device('pad', '192.168.1.3'), pc = await device('pc', '192.168.1.4');
+  const phone = await device('phone', '192.168.1.2', 'phone'), pad = await device('pad', '192.168.1.3', 'tablet'), pc = await device('pc', '192.168.1.4', '2in1');
   const dismissed = phone.group.invite();
   phone.group.clearInvitation();
   await dismissed;
   assert.equal(phone.group.invitation, '', 'Dismissing during creation must not leave a live QR code');
   await phone.group.invite();
   const sharedCode = phone.group.invitation;
-  assert.ok(sharedCode);
+  assert.match(sharedCode, /^TB3:[0-9A-Z $%*+./:-]{102}$/);
+  const decoded = decodePairingInvitation(sharedCode);
+  assert.equal(decoded.address, phone.context.address);
+  assert.equal(decoded.identity, crypto.createHash('sha256').update(phone.group.local.key).digest('hex').slice(0, 32));
+  assert.equal(decoded.ticket.length, 64);
+  assert.throws(() => decodePairingInvitation(sharedCode.slice(0, -1)), /无效/);
+  assert.throws(() => decodePairingInvitation(sharedCode.slice(0, -3) + ':::'), /无效/);
+  phone.group.join(sharedCode);
+  assert.equal(phone.group.joiningInvitation, false);
+  assert.match(phone.group.error, /无效/);
+  const wrongPin = (decoded.identity[0] === '0' ? '1' : '0') + decoded.identity.slice(1);
+  const beforeMismatch = wire.length;
+  pad.group.join(encodePairingInvitation({ ...decoded, identity: wrongPin }));
+  await until(() => pad.group.error.includes('identity mismatch'));
+  assert.ok(wire.slice(beforeMismatch).every(line => JSON.parse(line).nonce), 'An unverified host receives only public greetings');
+  assert.equal(phone.group.joinRequests.length, 0);
+  assert.equal(pad.group.peers.length, 0);
   phone.group.confirmJoin(await requestJoin(phone, pad, sharedCode), true);
   await until(() => pad.group.online.includes(phone.group.local.key));
   assert.equal(phone.group.invitation, sharedCode);
@@ -202,13 +260,17 @@ async function main() {
     await until(() => controller.group.sessions.messages.length === 1);
     assert.equal(executor.messages.length, 1);
   }
-  const pendingPc = await requestJoin(phone, pc, sharedCode);
+  const legacyCode = 'tinybot-device:2:' + JSON.stringify({ group: decoded.group, ticket: decoded.ticket, device: phone.group.local });
+  const pendingPc = await requestJoin(phone, pc, legacyCode);
   await phone.group.invite();
   assert.notEqual(phone.group.invitation, sharedCode);
   assert.ok(phone.group.joinRequests.some(request => request.key === pendingPc));
   phone.group.confirmJoin(pendingPc, true);
   await until(() => fixtures.every(f => f.group.online.length === 2));
   const pcKey = pc.group.local.key;
+  assert.equal(phone.group.peers.find(peer => peer.key === pcKey).form, '2in1');
+  assert.equal(phone.group.peers.find(peer => peer.key === pad.group.local.key).form, 'tablet');
+  assert.equal(pad.group.peers.find(peer => peer.key === phone.group.local.key).form, 'phone');
   for (const watcher of [phone, pad]) {
     watcher.group.sessions.select(pcKey, 'pc'); await until(() => !!watcher.group.sessions.current);
   }
@@ -260,6 +322,7 @@ async function main() {
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.ok(!pc.group.online.includes(phoneKey)); assert.ok(!pc.group.peers.some(peer => peer.key === phoneKey));
   assert.ok(wire.every(line => !line.includes('user command') && !line.includes('third') && !line.includes('read_file')));
+  await testChatHistory(pad, phone);
   const newcomer = await device('newcomer', '192.168.1.5');
   await phone.group.invite();
   const oldCode = phone.group.invitation;
@@ -285,5 +348,86 @@ async function main() {
   phone.group.confirmJoin(approved, true);
   await until(() => phone.group.online.includes(approved) && newcomer.group.online.includes(phoneKey));
   console.log('PASS reusable and rotated QR with individual approval, authenticated mesh, independent streams, tools and reconnect');
+}
+
+async function testChatHistory(controller, executor) {
+  const records = new Map();
+  const data = { async open() { return {
+    async readScope(scope) { assert.equal(scope, 'collaboration-history'); return new Map(records); },
+    async commit(changes) { for (const { scope, id, text } of changes) {
+      assert.equal(scope, 'collaboration-history');
+      if (text === undefined) { records.delete(id); } else { records.set(id, text); }
+    } },
+  }; } };
+  const peer = controller.group.peers.find(member => member.key === executor.group.local.key);
+  let chat = new CollaborationChatViewModel(controller.group.sessions);
+  await chat.loadHistory(new CollaborationHistory(data));
+  chat.open(peer);
+  await until(() => chat.chatControlsAvailable);
+  assert.ok(chat.modelChoices.every(model => model.providerId === executor.context.name));
+  assert.equal(chat.defaultChatModel.modelId, 'host-a');
+  assert.equal(await chat.selectModel(executor.context.name, 'host-b'), true);
+  assert.equal(await chat.setToolApprovalMode('full'), true);
+  assert.equal(chat.active.modelRef.modelId, 'host-b');
+  assert.equal(chat.active.toolApprovalMode, 'full');
+  assert.equal(executor.threads.size, 1, 'Choosing options in a draft cannot create a conversation');
+  chat.setDraft('Remote history test');
+  await chat.send(() => {});
+  await until(() => chat.active.messages.length === 2 && chat.history[0]?.title === 'Remote history test');
+  const thread = chat.threadId;
+  const host = executor.threads.get(thread);
+  assert.equal(host.thread.model, 'host-b');
+  assert.equal(host.thread.approval, 'full');
+  assert.equal(chat.defaultChatModel.modelId, 'host-a');
+  assert.equal(host.messages[0].content, 'Remote history test');
+  assert.equal(chat.draft, '');
+  assert.equal(chat.history.length, 1);
+  const row = JSON.parse(Array.from(records.values())[0]);
+  assert.deepEqual(Object.keys(row).sort(), ['device', 'deviceName', 'form', 'id', 'thread', 'title', 'updatedAt']);
+  assert.equal(row.form, 'phone');
+  assert.equal(row.thread, thread);
+
+  const bubble = chat.active.messages[1];
+  const answer = host.messages[1];
+  const update = { threadId: thread, messageId: answer.id, step: 0 };
+  answer.steps.push({ content: '', reasoningContent: '思考', tools: [] });
+  executor.stream({ ...update, reasoningContent: '思考' });
+  await until(() => bubble.steps[0]?.reasoningContent === '思考');
+  assert.equal(chat.active.messages[1], bubble);
+  answer.content = '正文'; answer.steps[0].content = '正文'; answer.steps[0].reasoningContent += '完成';
+  executor.stream({ ...update, content: answer.content, stepContent: answer.steps[0].content });
+  executor.stream({ ...update, reasoningContent: answer.steps[0].reasoningContent });
+  await until(() => bubble.content === '正文' && bubble.steps[0]?.reasoningContent === '思考完成');
+  assert.equal(bubble.steps[0].content, '正文');
+  answer.steps[0].tools.push({ call: { id: 'tool', type: 'function', function: { name: 'respond', arguments: '{}' } }, status: 'complete', output: '' });
+  answer.status = 'complete'; host.thread.phase = 'idle'; executor.notify({ kind: 'snapshot' });
+  await until(() => bubble.status === 'complete' && bubble.steps[0].tools.length === 1);
+  assert.equal(await chat.setToolApprovalMode('ask'), true);
+  assert.equal(await chat.selectModel(executor.context.name, 'host-a'), true);
+  await until(() => chat.active.toolApprovalMode === 'ask' && chat.active.modelRef?.modelId === 'host-a');
+
+  controller.group.disable();
+  chat.close();
+  chat = new CollaborationChatViewModel(controller.group.sessions);
+  await chat.loadHistory(new CollaborationHistory(data));
+  chat.open(peer, chat.history[0].thread);
+  assert.equal(chat.online, false);
+  assert.equal(chat.active.messages.length, 0, 'The history store contains only an entry, independent of the host transcript');
+  currentDevice = controller.context;
+  controller.group.restore();
+  await until(() => controller.group.enabled);
+  executor.group.connectMembers();
+  await until(() => chat.online && chat.active.messages[1]?.content === '正文');
+  assert.equal(chat.active.messages[1].steps[0].reasoningContent, '思考完成');
+  assert.equal(chat.active.toolApprovalMode, 'ask');
+  assert.equal(chat.active.modelRef.modelId, 'host-a');
+  chat.setDraft('Continue the same remote thread');
+  await chat.send(() => {});
+  await until(() => chat.active.messages.length === 4);
+  assert.equal(host.messages[2].content, 'Continue the same remote thread');
+  await chat.removeHistory(row.id);
+  assert.equal(records.size, 0);
+  assert.equal(host.messages.length, 4);
+  console.log('PASS shared chat projection, structured live steps, history-only persistence and continuation after reconnect');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fixtures.forEach(f => f.group.disable()));

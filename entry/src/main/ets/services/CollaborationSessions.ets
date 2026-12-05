@@ -1,5 +1,7 @@
-import { applyCollaborationUpdate, collaborationUpdate, CollaborationPacket, CollaborationOutput,
-  CollaborationMessage, CollaborationThread, CollaborationMessageState, MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
+import { applyCollaborationUpdate, collaborationUpdate, CollaborationAction, CollaborationControls, CollaborationOptions, CollaborationPacket, CollaborationOutput,
+  CollaborationMessage, CollaborationStepUpdate, CollaborationThread, CollaborationMessageState,
+  MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
+import { AgentStep } from '../model/Agent';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { Cancellation } from './Cancellation';
@@ -24,6 +26,7 @@ export class CollaborationSessions {
   selected: string = '';
   threadId: string = '';
   threads: CollaborationThread[] = [];
+  controls?: CollaborationControls;
   messages: CollaborationMessageState[] = [];
   current?: CollaborationThread;
   draft: string = '';
@@ -31,12 +34,15 @@ export class CollaborationSessions {
   online: boolean = false;
   runningDevices: string[] = [];
   error: string = '';
+  onViewChanged: (from?: number) => void = () => {};
   private session?: SessionService;
   private unsubscribe?: () => void;
   private viewers: Map<string, Viewer> = new Map();
   private feeds: Map<string, OutputFeed> = new Map();
   private catalogs: Map<string, CollaborationThread[]> = new Map();
+  private controlCatalogs: Map<string, CollaborationControls> = new Map();
   private catalog: CollaborationThread[] = [];
+  private localControls?: CollaborationControls;
   private revision: number = 0;
   private unconfirmed: Map<string, UnconfirmedCommand> = new Map();
   private readonly streamBatch: Map<string, SessionStreamUpdate> = new Map();
@@ -61,13 +67,14 @@ export class CollaborationSessions {
       catalog: -1, sending: false };
     this.viewers.set(key, viewer);
     if (!this.stopStream) { this.stopStream = this.session!.subscribeDeviceStream(update => this.queue(update)); }
-    this.catalog = this.session!.collaborationThreads(); this.revision++;
+    this.refreshCatalog();
     this.publish();
-    if (this.selected === key) { this.online = true; this.subscribe(); }
+    if (this.selected === key) { this.online = true; this.subscribe(); this.onViewChanged(); }
   }
   disconnect(key: string): void {
     this.viewers.get(key)?.admission.cancel(); this.viewers.delete(key);
-    if (this.selected === key) { this.online = false; }
+    this.controlCatalogs.delete(key);
+    if (this.selected === key) { this.online = false; this.controls = undefined; this.onViewChanged(); }
     for (const id of this.pending.keys()) {
       const item = this.pending.get(id)!;
       if (item.key === key) {
@@ -82,7 +89,7 @@ export class CollaborationSessions {
   }
   clear(): void {
     for (const key of Array.from(this.viewers.keys())) { this.disconnect(key); }
-    this.select('', ''); this.drafts.clear(); this.unconfirmed.clear(); this.catalogs.clear(); this.runningDevices = []; this.error = '';
+    this.select('', ''); this.drafts.clear(); this.unconfirmed.clear(); this.catalogs.clear(); this.controlCatalogs.clear(); this.runningDevices = []; this.error = '';
   }
   select(key: string, thread: string = ''): void {
     if (key === this.selected && thread === this.threadId) { return; }
@@ -91,8 +98,9 @@ export class CollaborationSessions {
       this.transmit(this.selected, { version: 2, kind: 'watch', threadId: '', watchId: this.createId() });
     }
     this.selected = key; this.threadId = thread; this.threads = this.catalogs.get(key) || [];
+    this.controls = this.controlCatalogs.get(key);
     this.online = this.viewers.has(key); this.remote = undefined; this.messages = []; this.current = undefined;
-    this.error = ''; this.draft = this.drafts.get(key + '/' + thread) || ''; this.subscribe();
+    this.error = ''; this.draft = this.drafts.get(key + '/' + thread) || ''; this.subscribe(); this.onViewChanged();
   }
   private subscribe(): void {
     this.watchId = this.createId();
@@ -103,14 +111,14 @@ export class CollaborationSessions {
     const link = this.viewers.get(key)?.link;
     if (link) { link.send(packet).catch((error: Error) => link.close(error)); }
   }
-  async command(action: 'create' | 'send' | 'stop'): Promise<void> {
-    const key = this.selected; const thread = this.threadId; const input = this.draft;
+  async command(action: CollaborationAction, submitted?: string, options?: CollaborationOptions): Promise<string | undefined> {
+    const key = this.selected; const thread = this.threadId; const input = submitted ?? this.draft;
     if (this.busy || !this.online || (action === 'send' && !input.trim())) { return; }
-    this.busy = true; this.error = '';
+    this.busy = true; this.error = ''; this.onViewChanged();
     try {
       const retryKey = key + '/' + (action === 'create' ? '' : thread) + '/' + action;
       const previous = this.unconfirmed.get(retryKey);
-      const text = action === 'send' ? input : '';
+      const text = action === 'send' ? input : options ? JSON.stringify(options) : '';
       const id = previous?.text === text ? previous.id : this.createId();
       if (action !== 'stop') { this.unconfirmed.set(retryKey, { id, text }); }
       const result = await new Promise<string>((resolve, reject) => {
@@ -119,14 +127,22 @@ export class CollaborationSessions {
         }, 20000);
         this.pending.set(id, { key, retryKey, resolve, reject, timer });
         this.transmit(key, { version: 2, kind: 'command', requestId: id, action, threadId: thread,
-          text: action === 'send' ? input : undefined });
+          text: action === 'send' ? input : undefined, options });
       });
       if (this.selected === key && this.threadId === thread) {
-        if (action === 'create') { this.select(key, result); }
+        if (action === 'create') {
+          const draft = this.draft;
+          if (!thread) { this.draft = ''; }
+          this.select(key, result);
+          if (!thread && this.draft === '') { this.draft = draft; }
+        }
         if (action === 'send' && this.draft === input) { this.draft = ''; }
       } else if (action === 'send' && this.drafts.get(key + '/' + thread) === input) { this.drafts.delete(key + '/' + thread); }
-    } catch (error) { this.error = (error as Error).message; }
-    finally { this.busy = false; }
+      return result;
+    } catch (error) {
+      if (this.selected === key) { this.error = (error as Error).message; }
+      return undefined;
+    } finally { this.busy = false; this.onViewChanged(); }
   }
   receive(key: string, packet: CollaborationPacket): void {
     const viewer = this.viewers.get(key);
@@ -148,15 +164,17 @@ export class CollaborationSessions {
       case 'catalog':
         if (!Array.isArray(packet.threads)) { throw new Error('Invalid catalog'); }
         this.catalogs.set(key, packet.threads);
+        if (packet.controls && Array.isArray(packet.controls.models) && packet.controls.defaults) { this.controlCatalogs.set(key, packet.controls); }
+        else { this.controlCatalogs.delete(key); }
         const running = packet.threads.some(thread => thread.phase === 'running');
         if (this.runningDevices.includes(key) !== running) {
           this.runningDevices = running ? this.runningDevices.concat(key) : this.runningDevices.filter(device => device !== key);
         }
-        if (this.selected === key) { this.threads = packet.threads; }
+        if (this.selected === key) { this.threads = packet.threads; this.controls = this.controlCatalogs.get(key); this.onViewChanged(); }
         break;
       case 'output':
         if (key !== this.selected || packet.watchId !== this.watchId) { return; }
-        if (packet.error) { this.error = packet.error; return; }
+        if (packet.error) { this.error = packet.error; this.onViewChanged(); return; }
         if (packet.output?.thread.id !== this.threadId || !packet.epoch || !Number.isSafeInteger(packet.seq)) { throw new Error('Invalid output'); }
         if (!packet.snapshot && (this.remote?.epoch !== packet.epoch || this.remote.seq + 1 !== packet.seq)) {
           this.remote = undefined; this.subscribe(); return;
@@ -171,7 +189,7 @@ export class CollaborationSessions {
           if (previous?.id === message.id) { previous.update(message); rows.push(previous); }
           else { rows.push(new CollaborationMessageState(message)); }
         });
-        this.messages = rows; break;
+        this.messages = rows; this.onViewChanged(start); break;
       default: throw new Error('Unexpected collaboration packet');
     }
   }
@@ -182,8 +200,11 @@ export class CollaborationSessions {
     try {
       if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) { throw new Error('Invalid command ID'); }
       const session = this.session!;
-      if (packet.action === 'create') { reply.threadId = await session.createCollaborationThread('remote-' + id); }
+      if (packet.action === 'create') { reply.threadId = await session.createCollaborationThread('remote-' + id, packet.options); }
       else if (!session.collaborationThreads().some(item => item.id === packet.threadId)) { throw new Error(t('协同会话已不存在。')); }
+      else if (packet.action === 'configure' && packet.options && (packet.options.model || packet.options.approval !== undefined)) {
+        await session.configureCollaborationThread(packet.threadId!, packet.options, viewer.admission);
+      }
       else if (packet.action === 'stop') { await session.stop(undefined, packet.threadId); }
       else if (packet.action === 'send' && typeof packet.text === 'string') {
         await session.submitCollaborationInput(packet.threadId!, packet.text, id, viewer.admission);
@@ -194,17 +215,23 @@ export class CollaborationSessions {
     }
     if (!viewer.admission.cancelled) { viewer.link.send(reply).catch((error: Error) => viewer.link.close(error)); }
   }
+  private refreshCatalog(): void {
+    const threads = this.session!.collaborationThreads();
+    const controls = this.session!.collaborationControls();
+    if (JSON.stringify(threads) !== JSON.stringify(this.catalog) || JSON.stringify(controls) !== JSON.stringify(this.localControls)) {
+      this.catalog = threads; this.localControls = controls; this.revision++;
+    }
+  }
   private changed(event: SessionEvent): void {
     if (!this.viewers.size) { return; }
     if (event.kind === 'stream') { return; }
     this.flushStreams();
     if (!['stream', 'preferences', 'draft', 'selection', 'reasoning-effort'].includes(event.kind)) {
-      const next = this.session!.collaborationThreads();
-      if (JSON.stringify(next) !== JSON.stringify(this.catalog)) { this.catalog = next; this.revision++; }
+      this.refreshCatalog();
       for (const id of this.feeds.keys()) {
         const feed = this.feeds.get(id)!;
         if (event.threadId && event.threadId !== id) { continue; }
-        if (!next.some(item => item.id === id)) { this.feeds.delete(id); continue; }
+        if (!this.catalog.some(item => item.id === id)) { this.feeds.delete(id); continue; }
         const value = this.session!.collaborationOutput(id);
         const change = collaborationUpdate(feed.value, value);
         if (change) { feed.value = value; this.record(feed, change); }
@@ -217,11 +244,12 @@ export class CollaborationSessions {
     const before = this.streamBatch.get(update.threadId);
     if (before && before.messageId === update.messageId && before.step === update.step) {
       if (update.content !== undefined) { before.content = update.content; }
-      if (update.reasoningContent) { before.reasoningContent = '1'; }
+      if (update.stepContent !== undefined) { before.stepContent = update.stepContent; }
+      if (update.reasoningContent !== undefined) { before.reasoningContent = update.reasoningContent; }
     } else {
       if (before) { this.flushStreams(); }
       this.streamBatch.set(update.threadId, { threadId: update.threadId, messageId: update.messageId, step: update.step,
-        content: update.content, reasoningContent: update.reasoningContent ? '1' : undefined });
+        content: update.content, stepContent: update.stepContent, reasoningContent: update.reasoningContent });
     }
     if (this.timer < 0) { this.timer = setTimeout(() => { this.flushStreams(); this.publish(); }, 32); }
   }
@@ -237,11 +265,29 @@ export class CollaborationSessions {
     if (!last || last.id !== update.messageId) { return; }
     const text = update.content ?? last.content;
     const thinking = last.thinking || !!update.reasoningContent;
-    if (text === last.content && thinking === last.thinking) { return; }
+    const steps = last.steps?.slice();
+    let stepUpdate: CollaborationStepUpdate | undefined;
+    if (steps && update.step <= steps.length && (update.stepContent !== undefined || update.reasoningContent !== undefined)) {
+      const before: AgentStep = steps[update.step] || { content: '', tools: [] };
+      const content = update.stepContent ?? before.content;
+      const oldReasoning = before.reasoningContent || '';
+      const reasoning = update.reasoningContent ?? oldReasoning;
+      if (content !== before.content || reasoning !== oldReasoning) {
+        const contentOffset = content.startsWith(before.content) ? before.content.length : undefined;
+        const reasoningOffset = reasoning.startsWith(oldReasoning) ? oldReasoning.length : undefined;
+        stepUpdate = { index: update.step, content: contentOffset === undefined ? content : content.slice(contentOffset),
+          contentOffset, reasoning: reasoningOffset === undefined ? reasoning : reasoning.slice(reasoningOffset), reasoningOffset };
+        steps[update.step] = { content, reasoningContent: reasoning, tools: before.tools,
+          requestError: before.requestError, retries: before.retries, usage: before.usage };
+      }
+    }
+    if (text === last.content && thinking === last.thinking && !stepUpdate) { return; }
     const offset = text.startsWith(last.content) ? last.content.length : undefined;
-    const message: CollaborationMessage = { id: last.id, role: last.role, status: last.status, error: last.error, tools: last.tools, thinking, content: offset === undefined ? text : text.slice(offset), contentOffset: offset };
+    const message: CollaborationMessage = { id: last.id, role: last.role, status: last.status, error: last.error,
+      tools: last.tools, thinking, content: offset === undefined ? text : text.slice(offset), contentOffset: offset,
+      steps: stepUpdate ? undefined : last.steps, stepUpdate, modelRef: last.modelRef };
     feed.value.messages[index] = { id: last.id, role: last.role, status: last.status, error: last.error,
-      tools: last.tools, content: text, thinking };
+      tools: last.tools, content: text, thinking, steps, modelRef: last.modelRef };
     this.record(feed, { version: 2, kind: 'output', from: index, output: { thread: feed.value.thread, messages: [message] } });
   }
   private record(feed: OutputFeed, packet: CollaborationPacket): void {
@@ -258,7 +304,7 @@ export class CollaborationSessions {
   private next(viewer: Viewer): CollaborationPacket | undefined {
     if (viewer.catalog !== this.revision) {
       viewer.catalog = this.revision;
-      return { version: 2, kind: 'catalog', threads: this.catalog };
+      return { version: 2, kind: 'catalog', threads: this.catalog, controls: this.localControls };
     }
     if (!viewer.thread) { return undefined; }
     let feed = this.feeds.get(viewer.thread);

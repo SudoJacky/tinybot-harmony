@@ -3,6 +3,7 @@ import { util } from '@kit.ArkTS';
 import { CollaborationPacket, MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
 
 export interface LanEnvelope { sequence: number; iv: string; data: string; }
+export function validDeviceKey(key: string): boolean { return typeof key === 'string' && /^[a-zA-Z0-9+/]{100,180}={0,2}$/.test(key); }
 export function privateLanAddress(address: string): boolean {
   if (typeof address !== 'string' || !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(address)) { return false; }
   const parts = address.split('.').map((part) => Number(part));

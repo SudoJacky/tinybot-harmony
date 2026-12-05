@@ -1,4 +1,4 @@
-import { CollaborationThread, CollaborationOutput, CollaborationMessage, CollaborationTool } from '../model/DeviceCollaboration';
+import { CollaborationControls, CollaborationOptions, CollaborationThread, CollaborationOutput, CollaborationMessage, CollaborationTool } from '../model/DeviceCollaboration';
 import { commitBackupKeys } from './BackupKeyRestore';
 import { cloudConfiguration } from '../model/CloudConfiguration';
 import { prepareBackupImport, finishBackupImport, discardBackupImport, rollbackBackupFailure } from '../model/BackupImport';
@@ -8,7 +8,7 @@ import { Diagnostics } from '../model/Diagnostics';
 import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, MAX_FILE_ANNOTATIONS, validateFileAnnotations } from '../model/FileAnnotation';
 import { configurationIssues } from '../model/ConfigurationCompatibility';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
-import { ToolExecution, toolReceipts } from '../model/Agent';
+import { AgentStep, ToolExecution, toolReceipts } from '../model/Agent';
 import { projectFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
 import { cloudSharedFolder, SharedFolder } from '../model/SharedFolders';
 import { proposeSessionMemory, reviewSessionMemory, addMemoryDraft } from './SessionMemory';
@@ -46,7 +46,7 @@ import { ToolSet } from './ToolSet';
 import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData } from '../model/Conversation';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
 import { contextSettings } from '../model/ContextSettings';
-import { ImageGenerationConfig, ModelReference, ProviderProfile, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
+import { ImageGenerationConfig, ModelReference, ProviderProfile, availableModels, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
 import { defaultSearchConfig, isSupportedSearchProvider } from '../model/WebSearch';
 import { InputMode, MAX_INPUT_TEXT, PendingInput, nextPendingInput, validatePendingInputs } from '../model/PendingInput';
 import { BrowserPolicy, ExtensionSettings, SkillData, SkillFile, defaultExtensions, explicitSkill, expandSkillCommand, parseSkill, validateExtensions } from '../model/Skills';
@@ -127,6 +127,13 @@ export class SessionService {
     });
   }
   configurationSnapshot(): AppData { return JSON.parse(JSON.stringify(cloudConfiguration(this.data))) as AppData; }
+  collaborationControls(): CollaborationControls {
+    const models = availableModels(this.providerProfiles);
+    const config = this.data.config;
+    const model = config.configured && models.some((item) => item.providerId === config.providerId && item.modelId === config.model) ?
+      { providerId: config.providerId, modelId: config.model } as ModelReference : undefined;
+    return { models, defaults: { model, approval: toolApprovalMode(this.data.lastToolApprovalMode) } };
+  }
   // A separate projection: never share provider credentials, preferences or unsent local drafts.
   collaborationThreads(): CollaborationThread[] {
     return this.data.threads.filter((thread) => !thread.archived && thread.sideChatContext === undefined).map((thread): CollaborationThread => ({
@@ -134,7 +141,8 @@ export class SessionService {
       phase: this.executions.get(thread.id)?.state.phase || 'idle', waiting: !!this.waitingTools.get(thread.id)?.size,
       status: thread.messages[thread.messages.length - 1]?.status,
       error: this.application.saveError || this.executions.get(thread.id)?.state.error || thread.messages[thread.messages.length - 1]?.error || '',
-      queued: (thread.pendingInputs || []).length, model: thread.modelRef?.modelId || ''
+      queued: (thread.pendingInputs || []).length, model: thread.modelRef?.modelId || '',
+      modelRef: thread.modelRef, approval: toolApprovalMode(thread.toolApprovalMode)
     }));
   }
   collaborationOutput(id: string): CollaborationOutput {
@@ -148,16 +156,33 @@ export class SessionService {
           tools.push({ id: tool.call.id, name: tool.call.function.name, status: tool.status });
         }
       }
+      const steps = message.role === 'assistant' || message.steps ? (message.steps || []).map((step): AgentStep => ({
+        content: step.content, reasoningContent: step.reasoningContent, requestError: step.requestError,
+        retries: step.retries, usage: step.usage ? this.collaborationUsage(step.usage) : undefined,
+        tools: step.tools.map((tool) => this.collaborationTool(tool))
+      })) : undefined;
       return { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
-        thinking: (message.steps || []).some((step) => !!step.reasoningContent), tools: tools };
+        thinking: (message.steps || []).some((step) => !!step.reasoningContent), tools, steps, modelRef: message.modelRef };
     });
     return { thread: summary, messages: messages };
   }
-  async createCollaborationThread(requestId: string): Promise<string> {
+  private collaborationUsage(usage: RequestUsage): RequestUsage {
+    return { id: usage.id, provider: usage.provider, model: usage.model, startedAt: usage.startedAt,
+      durationMs: usage.durationMs, firstTokenMs: usage.firstTokenMs, status: usage.status, tokens: usage.tokens };
+  }
+  // Preserve the visible timeline without publishing workspace-backed artifacts or tool arguments.
+  private collaborationTool(tool: ToolExecution): ToolExecution {
+    const showPlan = tool.call.function.name === 'update_plan';
+    return { call: { id: tool.call.id, type: 'function',
+      function: { name: tool.call.function.name, arguments: showPlan ? tool.call.function.arguments : '{}' } },
+      status: tool.status, output: showPlan ? tool.output : '', children: tool.children?.map((child) => this.collaborationTool(child)) };
+  }
+  async createCollaborationThread(requestId: string, options?: CollaborationOptions): Promise<string> {
     const existing = this.data.threads.find((item) => item.id === requestId);
     if (existing) { return existing.id; }
     const thread = this.freshThread(); thread.id = requestId;
     const created = await this.mutate(t('新建对话失败：'), async () => {
+      if (options) { await this.applyCollaborationOptions(thread, options); }
       await this.ensureThreadWorkspace(thread);
       const candidate = copyAppMetadata(this.data);
       candidate.threads = [thread].concat(this.data.threads);
@@ -165,6 +190,48 @@ export class SessionService {
     }, 'snapshot', 'navigation');
     if (!created) { throw new Error(this.state.error || this.state.saveError || t('当前无法创建协同会话。')); }
     return thread.id;
+  }
+
+  async configureCollaborationThread(id: string, options: CollaborationOptions, admission: Cancellation): Promise<void> {
+    await this.exclusive(async () => {
+      admission.check();
+      const thread = this.requireThread(id);
+      if (!this.canNavigate || thread.archived || thread.sideChatContext !== undefined || this.execution(id).state.phase !== 'idle') {
+        throw new Error(this.application.saveError || t('当前会话无法接收指令，请稍后重试。'));
+      }
+      const edited: ThreadData = { id, title: thread.title, updatedAt: thread.updatedAt, messages: [],
+        modelRef: thread.modelRef, modelPinned: thread.modelPinned, reasoningEffort: thread.reasoningEffort,
+        toolApprovalMode: thread.toolApprovalMode };
+      await this.applyCollaborationOptions(edited, options);
+      admission.check();
+      if (this.execution(id).state.phase !== 'idle') { throw new Error(t('当前会话无法接收指令，请稍后重试。')); }
+      const updated = mergeSavedConfiguration(thread, edited);
+      updated.messages = thread.messages;
+      const candidate = copyAppMetadata(this.data);
+      candidate.threads = this.data.threads.map((item) => item === thread ? updated : item);
+      await this.commitCandidate(candidate, () => {
+        thread.modelRef = updated.modelRef; thread.modelPinned = updated.modelPinned;
+        thread.reasoningEffort = updated.reasoningEffort; thread.toolApprovalMode = updated.toolApprovalMode;
+        this.refreshContext(id); this.publishThread(thread);
+      }, [id]);
+    });
+  }
+
+  private async applyCollaborationOptions(thread: ThreadData, options: CollaborationOptions): Promise<void> {
+    if (options.approval !== undefined && options.approval !== 'ask' && options.approval !== 'full') {
+      throw new Error(t('保存工具审批设置失败：') + t('当前会话无法接收指令，请稍后重试。'));
+    }
+    if (options.model !== undefined) {
+      const reference = options.model;
+      const config = modelConfig(this.providerProfiles, reference, this.data.config);
+      await this.credentials.read(config.credentialAlias);
+      if (thread.modelRef?.providerId !== reference.providerId || thread.modelRef?.modelId !== reference.modelId) {
+        thread.reasoningEffort = undefined;
+      }
+      thread.modelRef = { providerId: reference.providerId, modelId: reference.modelId };
+      thread.modelPinned = true;
+    }
+    if (options.approval !== undefined) { thread.toolApprovalMode = options.approval; }
   }
   async submitCollaborationInput(id: string, text: string, requestId: string, admission?: Cancellation): Promise<void> {
     text = text.trim();
@@ -844,7 +911,7 @@ export class SessionService {
       if (!thread) { throw new Error(t("当前对话不存在。")); }
       if (thread.modelRef?.providerId !== providerId || thread.modelRef?.modelId !== modelId) { thread.reasoningEffort = undefined; }
       thread.modelRef = reference;
-      if (thread.messages.length === 0) {
+      if (thread.messages.length === 0 && !thread.modelPinned) {
         config.reasoning = thread.reasoningEffort;
         candidate.config = config;
       }
@@ -860,8 +927,8 @@ export class SessionService {
         throw new Error(t('当前模型或协议不支持此推理强度设置。'));
       }
       const effort = value === 'default' ? undefined : value;
-      const sharedDefault = active.messages.length === 0;
-      const affected = sharedDefault ? this.data.threads.filter((thread) => thread.sideChatContext === undefined && thread.messages.length === 0 &&
+      const sharedDefault = active.messages.length === 0 && !active.modelPinned;
+      const affected = sharedDefault ? this.data.threads.filter((thread) => !thread.modelPinned && thread.sideChatContext === undefined && thread.messages.length === 0 &&
         this.executions.get(thread.id)?.state.phase !== 'running') : [active];
       const changed = affected.filter((thread) => thread.reasoningEffort !== effort);
       const updateDefault = sharedDefault && this.data.config.reasoning !== effort;
@@ -1797,7 +1864,7 @@ export class SessionService {
     const reference: ModelReference | undefined = data.config.configured ?
       { providerId: data.config.providerId, modelId: data.config.model } : undefined;
     for (const thread of data.threads) {
-      if (thread.sideChatContext !== undefined || thread.messages.length > 0 || this.executions.get(thread.id)?.state.phase === 'running') { continue; }
+      if (thread.modelPinned || thread.sideChatContext !== undefined || thread.messages.length > 0 || this.executions.get(thread.id)?.state.phase === 'running') { continue; }
       if (thread.modelRef?.providerId === reference?.providerId && thread.modelRef?.modelId === reference?.modelId &&
         thread.reasoningEffort === data.config.reasoning) { continue; }
       thread.modelRef = reference ? { providerId: reference.providerId, modelId: reference.modelId } : undefined;
@@ -1974,10 +2041,12 @@ export class SessionService {
     } finally { if (Diagnostics.recording) { Diagnostics.end('session.publish', diagnosticMark); } }
   }
   private queueStream(threadId: string, answer: MessageData, step: number, reasoning: boolean): void {
+    const current = answer.steps![step];
     // A remote viewer can keep rendering while this device's UI frame callbacks are suspended.
     if (this.deviceStreams.size) {
       const frame: SessionStreamUpdate = { threadId, messageId: answer.id, step,
-        content: reasoning ? undefined : answer.content, reasoningContent: reasoning ? answer.steps![step].reasoningContent : undefined };
+        content: reasoning ? undefined : answer.content, stepContent: reasoning ? undefined : current.content,
+        reasoningContent: reasoning ? current.reasoningContent : undefined };
       for (const listener of this.deviceStreams) { listener(frame); }
     }
     let update = this.pendingStream.get(threadId);
@@ -1989,7 +2058,6 @@ export class SessionService {
       update = { threadId: threadId, messageId: answer.id, step: step };
       this.pendingStream.set(threadId, update);
     }
-    const current = answer.steps![step];
     if (reasoning) {
       update.reasoningContent = current.reasoningContent || '';
     } else {

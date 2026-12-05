@@ -93,6 +93,8 @@ export interface ThreadData extends ContextState, ToolSelection {
   importSource?: string;
   annotations?: FileAnnotation[];
   toolApprovalMode?: string;
+  // A model explicitly chosen for this conversation remains selected while it is empty.
+  modelPinned?: boolean;
   panelContext?: string;
   projectId?: string;
   memorySnapshot?: string;

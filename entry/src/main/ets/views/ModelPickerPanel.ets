@@ -23,6 +23,7 @@ export struct ModelPickerPanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink app: ChatViewModel;
   @ObjectLink thread: ThreadViewModel;
+  @Prop remote: boolean = false;
   onSelected: () => void = () => {};
   onSettings: () => void = () => {};
   @State private query: string = '';
@@ -47,7 +48,8 @@ export struct ModelPickerPanel {
   }
 
   private isDefault(choice: ModelChoice): boolean {
-    return this.app.config.configured && this.app.config.providerId === choice.providerId && this.app.config.model === choice.modelId;
+    const model = this.app.defaultChatModel;
+    return model?.providerId === choice.providerId && model?.modelId === choice.modelId;
   }
 
   private modelMedia(choice: ModelChoice): ModelMedia | undefined {
@@ -98,8 +100,11 @@ export struct ModelPickerPanel {
       if (this.app.modelChoices.length === 0) {
         Column({ space: Space.md }) {
           SymbolGlyph($r('sys.symbol.cloud')).fontSize(36).fontColor([$r('app.color.text_tertiary')])
-          Text(t("尚无已启用的模型服务")).fontFamily(this.appearance.fontFamily).fontSize(15).fontColor($r('app.color.text_secondary'))
-          Button(t("添加模型服务")).fontFamily(this.appearance.fontFamily).id('picker-add-provider').attributeModifier(Btn.primary).onClick(() => this.onSettings())
+          Text(this.remote ? t('请先在执行设备配置可用模型。') : t("尚无已启用的模型服务"))
+            .fontFamily(this.appearance.fontFamily).fontSize(15).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
+          if (!this.remote) {
+            Button(t("添加模型服务")).fontFamily(this.appearance.fontFamily).id('picker-add-provider').attributeModifier(Btn.primary).onClick(() => this.onSettings())
+          }
         }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
       } else {
         List() {

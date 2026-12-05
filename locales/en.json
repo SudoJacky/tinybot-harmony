@@ -3429,12 +3429,20 @@
   "等待配对确认超时，请重新扫码。": "Pairing confirmation timed out. Scan the code again.",
   "二维码已失效，请扫描最新的二维码。": "This QR code is no longer valid. Scan the latest code.",
   "加入设备组的请求未获确认。": "Your request to join the device group was not approved.",
-  "同一个二维码五分钟内可供多台设备扫码。确认入组后，对方可查看组内会话并发起任务。": "Multiple devices can scan this code within five minutes. Once approved, they can view group conversations and start tasks.",
+  "5 分钟内可邀请多台设备。批准后，对方可查看组内会话并发起任务。": "Invite multiple devices within five minutes. Once approved, they can view group chats and start tasks.",
   "二维码已过期": "QR code expired",
   "刷新二维码": "Refresh QR code",
   "允许加入": "Allow to join",
   "等待邀请设备确认…": "Waiting for the inviting device to approve…",
   "「{0}」请求加入设备组": "“{0}” is requesting to join the device group",
   "用另一台设备扫描邀请二维码。": "Scan the invitation QR code with the other device.",
-  "配对同一局域网中的设备，即可跨设备查看会话并发起任务。": "Pair devices on the same local network to view conversations and start tasks across devices."
+  "配对同一局域网中的设备，即可跨设备查看会话并发起任务。": "Pair devices on the same local network to view conversations and start tasks across devices.",
+  "选择执行设备": "Choose execution device",
+  "本机": "This device",
+  "远端会话": "Remote chats",
+  "从本机历史移除": "Remove from this device’s history",
+  "执行端模型": "Host device model",
+  "执行设备尚不支持远端会话设置": "The host device does not support remote chat settings yet",
+  "远端历史暂时不可用": "Remote chat history is unavailable",
+  "无法保存或读取远端会话历史": "Could not save or load remote chat history"
 }

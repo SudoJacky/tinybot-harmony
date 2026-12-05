@@ -4,6 +4,8 @@ import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { SearchPill } from '../common/SearchPill';
 import { t } from '../model/I18n';
+import { CollaborationHistoryEntry } from '../model/DeviceCollaboration';
+import { deviceFormIcon } from '../common/DeviceForm';
 import { ColorMetrics, FrameCallback, LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { Diagnostics } from '../model/Diagnostics';
@@ -273,6 +275,11 @@ class ThreadSearchFrame extends FrameCallback {
 
 @Component
 export struct ThreadList {
+  @Prop remoteHistory: CollaborationHistoryEntry[] = [];
+  @Prop remoteHistoryError: string = '';
+  @Prop remoteSelected: string = '';
+  onRemoteSelected: (entry: CollaborationHistoryEntry) => void = () => {};
+  onRemoveRemote: (id: string) => void = () => {};
   @Prop selectedSection: string = '';
   @Prop @Watch('searchAvailabilityChanged') active: boolean = true;
   @StorageProp('tinybot.foreground') @Watch('searchAvailabilityChanged') private foreground: boolean = true;
@@ -1070,6 +1077,50 @@ export struct ThreadList {
   }
 
   @Builder
+  remoteHistoryTitle() {
+    Text(t('远端会话')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+      .fontColor($r('app.color.text_secondary')).padding({ left: Space.sm, bottom: Space.xs, top: Space.sm })
+  }
+
+  private remoteRows(): CollaborationHistoryEntry[] {
+    if (this.selecting || this.archived || this.projectFilter !== null) { return []; }
+    const query = this.query.trim().toLowerCase();
+    return this.remoteHistory.filter((entry) => !query ||
+      (entry.title + ' ' + entry.deviceName).toLowerCase().includes(query));
+  }
+
+  @Builder
+  remoteHistoryMenu(id: string) {
+    Menu() {
+      MenuItem({ content: t('从本机历史移除') }).onClick(() => this.onRemoveRemote(id))
+    }
+  }
+
+  @Builder
+  remoteHistoryRow(entry: CollaborationHistoryEntry) {
+    Row({ space: Space.xs }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: Space.sm }) {
+          SymbolGlyph(deviceFormIcon(entry.form)).fontSize(17)
+            .fontColor([this.remoteSelected === entry.id ? this.appearance.accent : $r('app.color.text_secondary')])
+            .accessibilityLevel('no')
+          Column({ space: 2 }) {
+            Text(entry.title).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+              .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(entry.deviceName).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+              .fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ left: Space.sm, right: Space.xs })
+      }.id('remote-thread-' + entry.id).height(this.desktop ? 44 : 50).layoutWeight(1)
+        .backgroundColor(Color.Transparent).padding(0).hoverEffect(HoverEffect.Highlight)
+        .onClick(() => { this.closeSearch(); this.onRemoteSelected(entry); })
+      IconButton({ icon: $r('sys.symbol.ellipsis_circle'), label: t('更多操作'), diameter: ROW_MENU_SIZE })
+        .bindMenu(this.remoteHistoryMenu(entry.id), { systemMaterial: this.appearance.menu, mask: false })
+    }.width('100%').borderRadius(Radius.md)
+      .backgroundColor(this.remoteSelected === entry.id ? this.appearance.accentContainer : Color.Transparent)
+  }
+
+  @Builder
   listContent() {
     Column({ space: Space.sm }) {
       this.historyToolbar()
@@ -1084,7 +1135,7 @@ export struct ThreadList {
           }
         }.width('100%').padding({ left: Space.sm, right: Space.sm })
       }
-      if (this.sections().length === 0) {
+      if (this.sections().length === 0 && this.remoteRows().length === 0) {
         Column({ space: Space.sm }) {
           SymbolGlyph(this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.ellipsis_message'))
             .fontSize(32).fontColor([$r('app.color.text_tertiary')])
@@ -1093,13 +1144,20 @@ export struct ThreadList {
         }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
       } else {
         List({ space: 6 }) {
+          if (this.remoteRows().length > 0) {
+            ListItemGroup({ header: this.remoteHistoryTitle, space: 2 }) {
+              ForEach(this.remoteRows(), (entry: CollaborationHistoryEntry) => {
+                ListItem() { this.remoteHistoryRow(entry) }
+              }, (entry: CollaborationHistoryEntry) => entry.id + ':' + entry.title + ':' + entry.deviceName + ':' + (entry.form || ''))
+            }
+          }
           // Retained ForEach nodes may capture IDs, never a derived section/array snapshot.
           ForEach(this.sections().map((section) => section.id),
             (id: string) => {
               ListItemGroup({ header: this.sectionHeader(id), space: 0 }) {
                 if (this.groupOpen(id)) {
                   ForEach(this.sectionThreads(id).slice(0, this.visibleCount(id)), (thread: ThreadViewModel) => {
-                    ListItem() { ThreadRow({ thread: thread, app: this.app, current: this.selectedSection === '' && this.app.active.id === thread.id,
+                    ListItem() { ThreadRow({ thread: thread, app: this.app, current: !this.remoteSelected && this.selectedSection === '' && this.app.active.id === thread.id,
                       navigationLocked: !this.app.canNavigate, running: this.app.runningThreadIds.includes(thread.id),
                       workbench: this.workbench, desktop: this.desktop, query: this.query, onSelected: () => { this.closeSearch(); this.onSelected(); },
                       selecting: this.selecting, selected: this.selectedIds.includes(thread.id),
@@ -1125,6 +1183,9 @@ export struct ThreadList {
             }, (id: string) => id || 'ordinary')
         }.id('project-thread-tree').layoutWeight(1).width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
         .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+      }
+      if (this.remoteHistoryError) {
+        Banner({ text: this.remoteHistoryError, compId: 'remote-history-error' })
       }
       if (this.app.saveError.length > 0) {
         Banner({ text: this.app.saveError, actionLabel: t("重试"), actionEnabled: !this.app.sharedBusy,
