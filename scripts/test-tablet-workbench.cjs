@@ -325,6 +325,14 @@ desktopPage.toggleDetailMaximized();
 assert.equal(desktopPage.workbench().docked, true);
 assert.equal(desktopPage.workbench().detailWidth, 400);
 assert.equal(desktopPage.workspaceRequest, 1, 'Maximizing and restoring keep the editor mounted');
+desktopPage.deviceGroupVisible = true;
+desktopPage.windowChanged(730);
+assert.equal(desktopPage.detailOpen(), false, 'The device group stays above the workspace overlay');
+assert.equal(desktopPage.onBackPress(), false, 'The device group receives system Back before the retained workspace');
+assert.equal(desktopPage.workspaceRequest, 1);
+desktopPage.deviceGroupVisible = false;
+assert.equal(desktopPage.detailOpen(), true);
+assert.equal(desktopPage.detailTabVisible('files'), true);
 const restoredPage = Object.assign(new Page(), page, { desktop: true, windowWidth: 1080, detailPaneOpen: false,
   detailTabs: [], activeDetailTab: '', workspaceOpen: false, workspaceRequest: 0, appearance: { effectStrength: 0 },
   desktopLayoutPreferences: desktopPrefs, paths: { size: () => 0 } });
@@ -506,10 +514,10 @@ const header = Object.assign(new Header(), { appearance: {}, moreMenu() {}, draw
   app: { ready: true, active: { messages: [] } }, browser: { permissionSaving: false },
   observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); }
 });
-header.phoneHeader(); assert.deepEqual(headerControls.splice(0), ['open-history', 'empty-open-browser']);
+header.phoneHeader(); assert.deepEqual(headerControls.splice(0), ['open-history', 'chat-more', 'empty-open-browser']);
 header.app.active.messages.push({ role: 'user' });
 header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-more', 'new-chat']);
-console.log('PASS empty phone header shows history and browser, then switches to conversation actions');
+console.log('PASS phone header keeps the actions menu available before the first message');
 
 // The tablet plus opens the add menu in place, while the phone opens a sheet.
 const addAt = chatSource.indexOf("'add-attachment'");

@@ -272,6 +272,12 @@ export struct ChatPanel {
     if (!this.keyboardVisibleInLayout() && !this.composerFocused) { this.keyboardRestingHeight = height; }
   }
 
+  @Prop devicesOnline: boolean = false;
+  @Prop remoteSession: boolean = false;
+  onDeviceGroup: (text: string) => void = () => {};
+  private canRouteText(): boolean {
+    return this.thread.attachments.length === 0 && this.thread.references.length === 0 && this.thread.annotations.length === 0;
+  }
   onToolScope: () => void = () => {};
   @Prop @Watch('speechAvailabilityChanged') speechEnabled: boolean = true;
   @StorageProp('tinybot.foreground') @Watch('focusForegroundChanged') private foreground: boolean = true;
@@ -695,7 +701,7 @@ export struct ChatPanel {
   }
   private send(): void {
     if (this.speechActive() || !this.app.canNavigateNow) { return; }
-    if (!this.account.signedIn) { this.onAccount(); return; }
+    if (!this.remoteSession && !this.account.signedIn) { this.onAccount(); return; }
     this.inspectingOutput = false; this.followOutput = true;
     const context = this.getUIContext();
     const composer = context.getComponentUtils().getRectangleById('composer');
@@ -708,16 +714,19 @@ export struct ChatPanel {
     const previous = new Set(this.thread.messages.map((message: MessageViewModel) => message.id));
     let accepted = false;
     this.app.send(() => {
-      if (this.thread.id !== threadId) { return; }
+      if (!this.composerMounted || (!this.remoteSession && this.thread.id !== threadId)) { return; }
+      const sendThreadId = this.thread.id;
       if (!accepted) {
         const message = this.thread.messages.find((item: MessageViewModel) => item.role === 'user' && !previous.has(item.id));
-        if (message) {
-          accepted = true; this.sendOrigin = origin; this.sendingMessageId = message.id;
+        if (this.remoteSession || message) {
           this.keyboardFocusRequest++;
           context.getFocusController().clearFocus(); this.composerFocused = false;
+        }
+        if (message) {
+          accepted = true; this.sendOrigin = origin; this.sendingMessageId = message.id;
           clearTimeout(this.scrollTimer); this.scrollTimer = -1;
           context.postFrameCallback(new SendFrame(() => {
-            if (this.thread.id === threadId && this.sendingMessageId === message.id) { this.scroller.scrollEdge(Edge.Bottom); }
+            if (this.thread.id === sendThreadId && this.sendingMessageId === message.id) { this.scroller.scrollEdge(Edge.Bottom); }
           }));
         }
       }
@@ -742,7 +751,8 @@ export struct ChatPanel {
   }
 
   private canSend(): boolean {
-    return !this.speechActive() && this.app.ready && !this.app.busy && !this.importing && !this.thread.archived && this.hasDraft() && this.app.saveError.length === 0;
+    return !this.speechActive() && this.app.ready && (!this.remoteSession || this.app.canNavigate) &&
+      !this.app.busy && !this.importing && !this.thread.archived && this.hasDraft() && this.app.saveError.length === 0;
   }
 
   private chatShortcutsAvailable(): boolean {
@@ -796,12 +806,14 @@ export struct ChatPanel {
   }
 
   private dragAttachment(event: DragEvent): void {
+    if (this.remoteSession) { return; }
     this.dropHover = this.dropEditable() && !this.importing && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS;
     event.setResult(this.dropHover ? DragResult.DROP_ENABLED : DragResult.DROP_DISABLED);
     event.dragBehavior = DragBehavior.COPY;
   }
 
   private composerDrop(event: DragEvent): void {
+    if (this.remoteSession) { return; }
     // Keep the TextArea's native text insertion; file drops use the same handler as the surrounding chat.
     const types = Object.keys(event.getSummary().summary);
     if (types.length > 0 && types.every((type: string) =>
@@ -810,6 +822,7 @@ export struct ChatPanel {
   }
 
   private async receiveAttachmentDrop(event: DragEvent): Promise<void> {
+    if (this.remoteSession) { return; }
     this.dropHover = false;
     event.dragBehavior = DragBehavior.COPY;
     if (!this.dropEditable() || this.importing || this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
@@ -1219,6 +1232,7 @@ export struct ChatPanel {
   }
 
   private messageWorkspaceRoot(): string {
+    if (this.remoteSession) { return ''; }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     return new WorkspaceStore(context.getApplicationContext().filesDir).pathFor(this.app.activeWorkspaceId);
   }
@@ -1258,16 +1272,17 @@ export struct ChatPanel {
           ListItem() {
             MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.onOpenFile,
               workspaceRoot: this.messageWorkspaceRoot(),
-              readImageReference: (path: string, signal: Cancellation) => this.readImageReference(this.messageWorkspaceRoot(), path, signal),
+              readImageReference: this.remoteSession ? undefined : (path: string, signal: Cancellation) => this.readImageReference(this.messageWorkspaceRoot(), path, signal),
               onOpenImage: this.onOpenImage, onOpenImageReference: (path: string) => this.openImageReference(path),
-              previewInspectable: this.previewInspectable, inspectedPreviewId: this.inspectedPreviewId, onInspectPreview: this.onInspectPreview, uiAvailable: !this.app.busy && !this.thread.archived,
+              previewInspectable: this.previewInspectable, inspectedPreviewId: this.inspectedPreviewId,
+              onInspectPreview: this.onInspectPreview, uiAvailable: !this.remoteSession && !this.app.busy && !this.thread.archived,
               sendOrigin: this.sendingMessageId === message.id ? this.sendOrigin : undefined,
               onSendReady: (): void => { this.scroller.scrollEdge(Edge.Bottom); }, onSendFinish: (): void => { this.finishSendFlight(message.id); },
               readingMessageId: this.reading.messageId, onRead: (id: string) => this.readAnswer(id),
-              canEdit: !this.thread.archived, onEdit: (id: string) => this.openTurnEditor(id),
+              canEdit: !this.remoteSession && !this.thread.archived, onEdit: (id: string) => this.openTurnEditor(id),
               editBubbleHidden: this.editBubbleLifted && this.editTargetId === message.id,
               onVersion: (id: string, version: number) => this.changeTurnVersion(id, version),
-              actionsEnabled: !this.app.busy && !this.app.saveError, onRegenerate: (id: string) => this.regenerate(id),
+              actionsEnabled: !this.remoteSession && !this.app.busy && !this.app.saveError, onRegenerate: (id: string) => this.regenerate(id),
               onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); }, onRemember: (id: string) => { this.remember(id); },
               onInspect: () => { this.inspectingOutput = true; this.followOutput = false; clearTimeout(this.scrollTimer); this.scrollTimer = -1; },
               onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id),
@@ -1405,6 +1420,10 @@ export struct ChatPanel {
   @Builder
   plusRootPane() {
     Column({ space: 2 }) {
+      if (this.devicesOnline) {
+        this.plusMenuRow($r('sys.symbol.connection'), t('在其他设备执行'), 'plus-menu-device', this.canRouteText(), true,
+          () => this.dismissPlusMenu(() => this.onDeviceGroup(this.app.draft)))
+      }
       if (AdaptiveUi.compactComposer(this.panelWidth)) {
         this.plusMenuRow($r('sys.symbol.wrench_and_screwdriver'), t('工具范围'), 'plus-menu-tools', !this.app.busy, true,
           () => this.dismissPlusMenu(this.onToolScope))
@@ -1459,6 +1478,10 @@ export struct ChatPanel {
         }.width('100%').alignItems(VerticalAlign.Top)
         Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
           .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%').textAlign(TextAlign.Center)
+        if (this.devicesOnline) {
+          Button(t('在其他设备执行')).attributeModifier(Btn.tonal).width('100%').enabled(this.canRouteText())
+            .onClick(() => this.fromSheet(() => this.onDeviceGroup(this.app.draft)))
+        }
         Button(t('引用其他会话')).fontFamily(this.appearance.fontFamily).id('add-thread-reference').attributeModifier(Btn.tonal).width('100%')
           .enabled(this.canAttach() && this.thread.references.length < 4)
           .onClick(() => this.fromSheet(() => this.addThreadReference()))
@@ -1879,7 +1902,7 @@ export struct ChatPanel {
   }
 
   private toggleModelMenu(): void {
-    if (!this.showModelMenu) { this.showModelList = !this.app.configured; }
+    if (!this.showModelMenu) { this.showModelList = this.remoteSession || !this.app.configured; }
     this.showModelMenu = !this.showModelMenu;
   }
 
@@ -1917,7 +1940,8 @@ export struct ChatPanel {
     Column() {
       if (this.showModelList) {
         Column() {
-          ModelPickerPanel({ app: this.app, thread: this.thread, onSelected: () => this.setModelMenuPage(false),
+          ModelPickerPanel({ app: this.app, thread: this.thread, remote: this.remoteSession,
+            onSelected: () => { if (this.remoteSession) { this.showModelMenu = false; } else { this.setModelMenuPage(false); } },
             onSettings: () => { this.showModelMenu = false; this.onSettings(); } })
         }.width('100%').height(this.modelMenuHeight()).transition(this.modelMenuPageMotion())
       } else {
@@ -1972,7 +1996,8 @@ export struct ChatPanel {
       .padding({ left: 12, right: 12 }).backgroundColor(Color.Transparent)
       .border({ width: 0.5, color: $r('app.color.divider') }).focusOnTouch(false)
       .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-      .enabled(this.app.ready && !this.app.busy && !this.thread.archived && !this.app.saveError)
+      .enabled(this.app.ready && !this.app.busy && !this.thread.archived && !this.app.saveError &&
+        (!this.remoteSession || (this.app.canNavigate && !this.app.generating)))
       .accessibilityText(this.thread.modelRef ? t('选择模型') + '：' + this.app.currentModelLabel : t('选择模型'))
       .onAreaChange((_previous: Area, current: Area) => {
         this.modelButtonTop = Number(current.globalPosition.y);
@@ -2052,7 +2077,8 @@ export struct ChatPanel {
       .padding({ left: 8, right: 8 }).focusOnTouch(false)
       .backgroundColor(Color.Transparent)
       .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-      .enabled(this.app.ready && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0)
+      .enabled(this.app.ready && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0 &&
+        (!this.remoteSession || (this.app.canNavigate && !this.app.generating)))
       .accessibilityText(t('工具审批') + '：' + toolApprovalModeName(this.thread.toolApprovalMode))
       .bindTips(t('工具审批') + '：' + toolApprovalModeName(this.thread.toolApprovalMode), { appearingTime: 550 })
       .onClick(() => { this.showToolApprovalMode = !this.showToolApprovalMode; })
@@ -2165,7 +2191,7 @@ export struct ChatPanel {
   composerEditor(threadId: string) {
       TextArea({ text: this.app.draft, controller: this.composerController,
         placeholder: this.speechActive() ? t('请说出要输入的内容') : this.thread.archived ? t("已归档的对话无法继续") : this.app.generating ? t("补充要求，或排队下一项任务…")
-          : !this.composerExpanded() ? t('输入消息…') : this.thread.teamEnabled ? t("描述目标，主 Agent 会按需组建团队…") : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
+          : this.remoteSession || !this.composerExpanded() ? t('输入消息…') : this.thread.teamEnabled ? t("描述目标，主 Agent 会按需组建团队…") : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
         .id('composer').fontSize(this.desktop ? 15 : Font.body).fontColor($r('app.color.text_primary'))
         .allowDrop(ATTACHMENT_DROP_TYPES.concat(['general.plain-text', 'general.hyperlink', 'general.html']))
         .onDrop((event: DragEvent) => this.composerDrop(event))
@@ -2174,7 +2200,7 @@ export struct ChatPanel {
         .constraintSize({ minHeight: this.workbench && !this.voiceMode ? (this.desktop ? 64 : 88) :
           this.workbench ? 44 : PHONE_COMPOSER_EDITOR_MIN_HEIGHT,
           maxHeight: this.composerExpanded() ? 160 : this.workbench ? 44 : PHONE_COMPOSER_EDITOR_MIN_HEIGHT }).maxLength(24000)
-        .padding({ left: this.composerExpanded() ? 6 : this.workbench ? 46 : 54, right: this.composerExpanded() ? 6 : this.workbench ? 42 : 50,
+        .padding({ left: this.remoteSession || this.composerExpanded() ? 6 : this.workbench ? 46 : 54, right: this.composerExpanded() ? 6 : this.workbench ? 42 : 50,
           top: 10, bottom: this.composerExpanded() ? 4 : 10 }).borderRadius(0)
         .align(this.composerExpanded() ? Alignment.TopStart : Alignment.Start)
         .animation({ duration: Motion.medium, curve: Motion.standard })
@@ -2182,6 +2208,11 @@ export struct ChatPanel {
         .enabled(!this.thread.archived).focusable(!this.voiceMode && !this.speechActive()).enableKeyboardOnFocus(!this.voiceMode && !this.speechActive())
         .onWillChange((value: EditableTextChangeValue) => !this.speechActive() || value.content === this.app.draft)
         .onKeyPreIme((event: KeyEvent) => {
+          if (this.remoteSession) {
+            return handleDraftEnter(event, this.composerController, this.composerHasPreview, () => {
+              if (this.canSend()) { this.send(); }
+            });
+          }
           if (!this.chatShortcutsAvailable() || this.shortcutsCovered || !this.speechEnabled || this.voiceMode || this.app.active.id !== threadId) { return false; }
           if (this.completionKey(event)) { return true; }
           return handleDraftEnter(event, this.composerController, this.composerHasPreview, () => {
@@ -2268,8 +2299,8 @@ export struct ChatPanel {
       .animation({ duration: Motion.medium, curve: Motion.standard })
       if (!this.voiceMode) {
       Row() {
-        if (this.speechActive()) {
-          Blank()
+        if (this.remoteSession || this.speechActive()) {
+          Blank().layoutWeight(1)
         } else {
         this.composerAddButton()
         Scroll() {
@@ -2301,22 +2332,26 @@ export struct ChatPanel {
           .accessibilityLevel(this.composerExpanded() ? 'auto' : 'no-hide-descendants')
           .hitTestBehavior(this.composerExpanded() ? HitTestMode.Default : HitTestMode.None)
         }
+        if (!this.remoteSession) {
         IconButton({ icon: $r('sys.symbol.mic'), label: t('切换到语音输入'), compId: 'start-speech',
           diameter: this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE, iconSize: 19, fill: $r('app.color.surface_variant'), disabled: !this.canRecordSpeech(),
           onTap: () => this.enterVoiceMode() })
           .margin({ left: 4 })
+        }
         if (this.app.generating) {
           if (!this.speechActive() && this.hasDraft() && this.app.canQueueInput) {
-            if (this.desktop && AdaptiveUi.compactComposer(this.panelWidth)) {
+            if (!this.remoteSession && this.desktop && AdaptiveUi.compactComposer(this.panelWidth)) {
               Button({ type: ButtonType.Normal }) {
                 SymbolGlyph($r('sys.symbol.clock')).fontSize(16).fontColor([$r('app.color.text_primary')])
               }.id('pc-pending-input-actions').width(36).height(36).padding(0).margin({ left: 4 }).borderRadius(Radius.sm)
                 .backgroundColor($r('app.color.surface_variant')).accessibilityText(t('追加') + ' / ' + t('排队'))
                 .bindMenu(this.pendingInputActions, { systemMaterial: this.appearance.menu, mask: false })
             } else {
+              if (!this.remoteSession) {
               Button(t("追加")).fontFamily(this.appearance.fontFamily).id('steer-message').attributeModifier(Btn.tonalSmall)
                 .margin({ left: 4 })
                 .enabled(this.app.acceptingSteering).onClick(() => this.app.enqueueInput('steer'))
+              }
               Button(t("排队")).fontFamily(this.appearance.fontFamily).id('queue-message').attributeModifier(Btn.plainSmall)
                 .margin({ left: 4 })
                 .onClick(() => this.app.enqueueInput('followUp'))
@@ -2458,12 +2493,12 @@ export struct ChatPanel {
         .onActionCancel(() => this.onHistoryDragCancel()))
       Column({ space: Space.sm }) {
         if (this.app.searchMessageId) { Banner({ text: this.app.searchQuery ? t("匹配：") + this.app.searchQuery : t("历史节点"), danger: false, actionLabel: t("定位"), onAction: () => this.locate() }) }
-        if (this.browser.permissionPending || (this.browser.open && (this.browser.owner === 'agent' || this.browser.hasTask ||
-          (this.browser.url !== '' && this.browser.url !== 'about:blank'))) || this.browser.error) {
+        if (!this.remoteSession && (this.browser.permissionPending || (this.browser.open && (this.browser.owner === 'agent' || this.browser.hasTask ||
+          (this.browser.url !== '' && this.browser.url !== 'about:blank'))) || this.browser.error)) {
           BrowserStatusCard({ browser: this.browser, onOpen: this.onBrowser })
         }
-        if (this.approval.form) { InputFormCard({ approval: this.approval }) }
-        if (this.approval.title) {
+        if (!this.remoteSession && this.approval.form) { InputFormCard({ approval: this.approval }) }
+        if (!this.remoteSession && this.approval.title) {
           this.approvalCard()
         }
         if (this.thread.archived) {
@@ -2499,7 +2534,7 @@ export struct ChatPanel {
           Banner({ text: this.app.saveError, actionLabel: t("重试保存"), actionId: 'retry-save',
             actionEnabled: !this.app.busy, onAction: () => { this.app.retrySave(); } })
         }
-        if (!this.app.busy && this.thread.messages.length > 0
+        if (!this.remoteSession && !this.app.busy && this.thread.messages.length > 0
           && this.thread.messages[this.thread.messages.length - 1].status !== 'complete') {
           Button() {
             Row({ space: 6 }) {
@@ -2509,7 +2544,7 @@ export struct ChatPanel {
           }.fontFamily(this.appearance.fontFamily).id('retry-message').attributeModifier(Btn.tonalSmall).clickEffect(Motion.press)
           .transition(Motion.rise()).onClick(() => this.app.retryPrompt())
         }
-        if (!this.commandSearch || this.completionDismissed !== this.app.draft) {
+        if (!this.remoteSession && (!this.commandSearch || this.completionDismissed !== this.app.draft)) {
           if (this.teamSuggested()) { this.commandSuggestion() }
           if (this.commandSuggested('/compact')) { this.compactSuggestion() }
           if (this.skillSuggested()) { this.skillSuggestions() }
@@ -2519,21 +2554,27 @@ export struct ChatPanel {
         ForEach(this.thread.messages.slice(-1).filter((message) => message.role === 'assistant'), (message: MessageViewModel) => {
           ChatPlanPanel({ plan: message.plan })
         }, (message: MessageViewModel) => this.thread.id + ':' + message.id)
-        if (this.account.ready && !this.account.signedIn && !this.workbench) {
+        if (!this.remoteSession && this.account.ready && !this.account.signedIn && !this.workbench) {
           Banner({ text: t('登录华为账号后即可使用 AI 生成功能。'), danger: false, compId: 'chat-login-required',
             actionLabel: t('去登录'), actionId: 'chat-open-account', onAction: this.onAccount })
         }
-        if (this.workbench && this.thread.messages.length === 0) { this.workbenchContext() }
+        if (!this.remoteSession && this.workbench && this.thread.messages.length === 0) { this.workbenchContext() }
         this.composer()
         Row() {
-          this.toolApprovalButton()
-          this.modelButton()
+          if (this.remoteSession && !this.app.chatControlsAvailable) {
+            Blank()
+            Text(this.app.currentModelLabel).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+              .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          } else {
+            this.toolApprovalButton()
+            this.modelButton()
+          }
         }.id('composer-footer').width('100%').justifyContent(FlexAlign.SpaceBetween)
           .responseRegion(this.composerFooterTouchRegion())
           .enabled(!this.voiceOverlayVisible())
           .hitTestBehavior(this.voiceOverlayVisible() ? HitTestMode.None : HitTestMode.Default)
           .accessibilityLevel(this.voiceOverlayVisible() ? 'no-hide-descendants' : 'auto')
-        if (this.workbench && this.account.ready && !this.account.signedIn) {
+        if (!this.remoteSession && this.workbench && this.account.ready && !this.account.signedIn) {
           Row({ space: 8 }) {
             Text(t('登录华为账号后即可使用 AI 生成功能。')).fontSize(12).fontColor($r('app.color.text_secondary')).layoutWeight(1)
             Button(t('去登录')).id('workbench-open-account').attributeModifier(Btn.textSmall).onClick(this.onAccount)

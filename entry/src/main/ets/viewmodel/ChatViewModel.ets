@@ -16,7 +16,7 @@ import { TeamRun } from '../model/Team';
 import { Attachment, ProductivityData, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
 import { contextSettings } from '../model/ContextSettings';
-import { ImageGenerationConfig, ModelChoice, ProviderProfile, availableModels } from '../model/ProviderProfiles';
+import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
 import { ExtensionSettings, SkillData, defaultExtensions, expandSkillCommand } from '../model/Skills';
 import { SkillQuery, skillDraft } from '../model/SkillCompletion';
@@ -249,6 +249,10 @@ export class ChatViewModel {
   get currentConfig(): ModelConfig { return this.ready ? this.selectedConfig : copyModelConfig(this.config, false); }
   get configured(): boolean { return this.currentConfig.configured; }
   get modelChoices(): ModelChoice[] { return availableModels(this.providerProfiles); }
+  get defaultChatModel(): ModelReference | undefined {
+    return this.config.configured ? { providerId: this.config.providerId, modelId: this.config.model } : undefined;
+  }
+  get chatControlsAvailable(): boolean { return true; }
   get currentModelLabel(): string {
     const ref = this.active.modelRef;
     if (!ref) { return t('选择模型'); }
