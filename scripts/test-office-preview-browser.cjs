@@ -57,6 +57,36 @@ async function openOfficeBytes(page, format, file) {
   assert.equal(JSON.parse((await page.title()).slice(7)).type, 'ready');
 }
 
+async function checkSlideCapture(browser) {
+  const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
+  try {
+    const bytes = Buffer.from(office.pptx({ slides: [
+      { background: '1557CE', elements: [{ id: 'first', type: 'text', text: 'First slide', x: 1, y: 1, w: 5, h: 1 }] },
+      { background: 'C41756', elements: [{ id: 'second', type: 'text', text: 'Second slide', x: 1, y: 1, w: 5, h: 1 }] },
+    ] })).toString('base64');
+    await page.route('https://office-preview.test/**', (route) =>
+      route.fulfill({ path: path.join(assets, new URL(route.request().url()).pathname.slice(1)) }));
+    async function capture(slide) {
+      await page.goto('https://office-preview.test/preview.html');
+      await page.evaluate(({ bytes, slide }) => {
+        window.appendOfficeBytes(bytes);
+        void window.captureOfficeSlide(slide, 2);
+      }, { bytes, slide });
+      await page.waitForFunction(() => document.title.startsWith('office:'));
+      return JSON.parse((await page.title()).slice(7));
+    }
+    const result = await capture(2);
+    assert.equal(result.type, 'capture');
+    assert.equal(result.widthRatio, 1);
+    assert.ok(result.heightRatio > 0 && result.heightRatio < 1);
+    assert.equal(await page.locator('.capture-frame .slide').textContent(), 'Second slide');
+    assert.equal(await page.locator('.capture-frame .slide').evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(196, 23, 86)');
+    const invalid = await capture(3);
+    assert.equal(invalid.type, 'error');
+    assert.match(invalid.message, /between 1 and 2/);
+  } finally { await page.close(); }
+}
+
 async function selectCommentRegion(page) {
   const comments = page.getByRole('button', { name: labels.editor.comments, exact: true });
   if (await comments.getAttribute('aria-expanded') === 'false') await comments.click();
@@ -1266,6 +1296,7 @@ async function checkPresentationEdits(browser) {
 async function main() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
+    await checkSlideCapture(browser);
     const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
     await openOffice(page, 'pptx', [{ title: 'Review this slide', body: ['Slide content'] }]);
     await page.getByRole('button', { name: labels.editor.format, exact: true }).tap();

@@ -45,8 +45,8 @@ export class Attachments {
     }
     return result;
   }
-  static async savePreview(pixel: image.PixelMap): Promise<Attachment> {
-    return Attachments.saveImage(pixel, 'Preview screenshot.jpg');
+  static async savePreview(pixel: image.PixelMap, name: string = 'Preview screenshot.jpg'): Promise<Attachment> {
+    return Attachments.saveImage(pixel, name);
   }
   static async saveInspection(bytes: Uint8Array, name: string): Promise<Attachment> {
     const source = image.createImageSource(bytes.buffer as ArrayBuffer);
