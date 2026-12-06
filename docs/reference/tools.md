@@ -101,7 +101,7 @@
 | 工具 | 用途 | 参数 | 约束与回执 |
 | --- | --- | --- | --- |
 | `image_gen` | 生成或编辑图片 | `prompt` 必填（1–32000 字符）；`reference_images` 最多 4 个工作区相对路径或本对话照片引用；`aspect_ratio` 为 `1:1`/`3:2`/`2:3`；`transparent_background` 仅在 OpenAI Images 协议下可用 | 参考图须为 PNG/JPEG/WebP，合计不超过 16 MiB，重复路径直接拒绝；每次调用生成一张，写入 `generated-images/<uuid>.<ext>`；保存前在右下角绘制“AI生成”标记并写入 XMP AIGC 元数据，回执 `{path, mime, bytes, files:[{path}]}` 中的 `bytes` 是标记后的文件大小；标记失败报 `EXECUTION_FAILED`，不保存半成品；调用前单独确认服务、地址、提示词与参考图 |
-| `view_image` | 把本地图片交给视觉模型检查 | `path` 必填，工作区相对路径或本对话照片引用 | 只接受 PNG/JPEG/WebP；另存最长边 1600 px 的 JPEG 副本并作为额外用户消息发送；文字回执 `{path, mime}`；不修改源文件，也不能确认透明通道 |
+| `view_image` | 把本地图片或指定的 PowerPoint 页面交给视觉模型检查 | `path` 必填，工作区相对路径或本对话照片引用。检查工作区 `.pptx` 时传入 `slide`（从 1 开始的页码） | 图片路径接受 PNG/JPEG/WebP，生成最长边 1600 px 的 JPEG 检查副本。传入 `slide` 时使用 Tinybot 的 PowerPoint 预览渲染指定页面。图像单独传给当前支持图片输入的聊天模型。文字回执包含 `path` 和 `mime`，检查幻灯片时还包含 `slide` |
 
 图片请求与响应格式由图片协议决定，失败码与恢复建议见[回执与错误](/reference/receipts)。配置与图片模型选择见[图片生成服务](/guide/models#图片生成服务)。
 
