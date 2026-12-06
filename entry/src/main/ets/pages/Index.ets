@@ -83,7 +83,7 @@ import { SessionService } from '../services/SessionService';
 import { createNativeSessionService } from '../services/NativeSessionService';
 import { LegacyRecoverySource, NativeData } from '../services/NativeData';
 import { UsageLedger } from '../services/UsageLedger';
-import { Btn, Motion, Radius, Space } from '../common/Theme';
+import { Btn, Motion, Radius, Space, WORKBENCH_HEADER_HEIGHT } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
 import { LaunchActions } from '../services/LaunchActions';
 import { OnboardingPanel } from '../views/OnboardingPanel';
@@ -111,7 +111,6 @@ import { DetailTabItem, DetailTabs } from '../views/DetailTabs';
 
 const DRAWER_MAX_WIDTH: number = 340;
 const CHAT_HEADER_HEIGHT: number = 56;
-const PC_CHAT_HEADER_HEIGHT: number = 48;
 const SETTINGS_PAGE_SPRING: ICurve = curves.interpolatingSpring(-1, 1, 360, 34);
 
 class SessionStreamFrame extends FrameCallback {
@@ -1761,6 +1760,9 @@ struct Index {
           .id('share-conversation').enabled(this.app.ready && !this.app.busy && this.app.active.messages.length > 0)
           .onClick(() => this.openConversationShare())
       }
+      } else if (this.deviceGroup.online.length === 0) {
+        MenuItem(() => this.moreMenuContent(localDeviceIcon(), t('返回本机对话')))
+          .id('return-local-chat').onClick(() => this.leaveRemoteChat())
       }
       MenuItem(() => this.moreMenuContent($r('sys.symbol.square_grid_2x2'), t('生活看板')))
         .id('open-life-panels-menu').enabled(this.app.ready).onClick(() => this.openLifePanels())
@@ -2069,19 +2071,25 @@ struct Index {
 
   @Builder
   executionButton() {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 5 }) {
-        SymbolGlyph(this.remoteChat.device ? deviceFormIcon(this.remoteChat.device.form) : localDeviceIcon())
-          .fontSize(16).fontColor([$r('sys.color.font_primary')]).accessibilityLevel('no')
-        Text(this.executionName()).fontFamily(this.appearance.fontFamily).fontSize(13)
-          .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: this.windowWidth < 340 ? 88 : 128 })
-        Chevron({ pointing: 'down', tint: $r('sys.color.font_secondary') })
-      }.padding({ left: 8, right: 8 })
-    }.id('chat-execution-device').height(this.desktop ? 34 : 40).padding(0).borderRadius(Radius.md)
-      .backgroundColor($r('app.color.surface_variant')).hoverEffect(HoverEffect.Highlight)
-      .accessibilityText(t('选择执行设备') + ' · ' + (this.remoteChat.device?.name || t('本机')))
-      .bindMenu(this.executionMenu, { systemMaterial: this.appearance.menu, mask: false })
+    if (this.app.ready && this.deviceGroup.online.length > 0) {
+      Button({ type: ButtonType.Capsule, stateEffect: true }) {
+        Row({ space: 5 }) {
+          SymbolGlyph(this.remoteChat.device ? deviceFormIcon(this.remoteChat.device.form) : localDeviceIcon())
+            .fontSize(16).fontColor([$r('sys.color.font_primary')]).accessibilityLevel('no')
+          Text(this.executionName()).fontFamily(this.appearance.fontFamily).fontSize(13)
+            .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: this.windowWidth < 340 ? 88 : 128 })
+          Chevron({ pointing: 'down', tint: $r('sys.color.font_secondary') })
+        }.padding({ left: 10, right: 10 })
+      }.id('chat-execution-device').height(this.desktop ? 34 : 40).padding(0).borderRadius(this.desktop ? 17 : 20)
+        .backgroundColor(this.appearance.controlBackground)
+        .border({ width: this.appearance.materialEnabled ? 0 : 0.5, color: $r('app.color.divider') })
+        .hoverEffect(HoverEffect.Highlight)
+        .clickEffect(!this.appearance.materialEnabled && this.appearance.effectStrength > 0 ? Motion.press : null)
+        .attributeModifier(systemMaterialAttribute<ButtonAttribute>(this.appearance.control))
+        .accessibilityText(t('选择执行设备') + ' · ' + (this.remoteChat.device?.name || t('本机')))
+        .bindMenu(this.executionMenu, { systemMaterial: this.appearance.menu, mask: false })
+    }
   }
 
   @Builder
@@ -2096,9 +2104,9 @@ struct Index {
           label: this.workbench().expanded || this.drawerOpen ? t('收起会话栏') : t('展开会话列表'), compId: 'open-history',
           tint: this.workbench().expanded || this.drawerOpen ? this.appearance.accent : $r('app.color.text_primary'),
           fill: $r('app.color.surface_variant'), disabled: !this.app.ready, onTap: () => this.toggleHistory() })
-        if (this.app.ready && (this.remoteChat?.device || this.deviceGroup?.peers?.length > 0)) { this.executionButton() }
+        this.executionButton()
         Blank().layoutWeight(1)
-        if (this.app.active.messages.length > 0) {
+        if (this.remoteChat.device || this.app.active.messages.length > 0) {
           Button({ type: ButtonType.Circle, stateEffect: true }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_secondary')])
           }.id('workbench-chat-more').width(44).height(44).borderRadius(22)
@@ -2125,7 +2133,7 @@ struct Index {
         tint: this.workbench().expanded || this.drawerOpen ? this.appearance.accent : $r('app.color.text_primary'),
         diameter: this.desktop ? 36 : 44, iconSize: 18, fill: $r('app.color.surface'),
         disabled: !this.app.ready, onTap: () => this.toggleHistory() })
-      if (this.app.ready && (this.remoteChat?.device || this.deviceGroup?.peers?.length > 0)) { this.executionButton() }
+      this.executionButton()
       Row({ space: 6 }) {
         if (!this.remoteChat?.device && this.app.ready && this.windowWidth >= 540) {
           Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
@@ -2172,7 +2180,7 @@ struct Index {
           diameter: this.desktop ? 36 : 44, iconSize: 18, fill: this.detailPaneOpen ? $r('app.color.surface_variant') : $r('app.color.surface'),
           disabled: !this.app.ready, onTap: () => this.toggleDetailPane() })
       }
-    }.width('100%').height(PC_CHAT_HEADER_HEIGHT).padding({ left: Space.md, right: Space.sm })
+    }.width('100%').height(WORKBENCH_HEADER_HEIGHT).padding({ left: Space.md, right: Space.sm })
       .border({ width: { bottom: 0.5 }, color: $r('app.color.divider') })
   }
 
@@ -2182,7 +2190,7 @@ struct Index {
       IconButton({ icon: $r('sys.symbol.line_3_horizontal'), label: t("对话列表"), compId: 'open-history',
         animatedIcon: 'history', material: this.appearance.control, tint: $r('sys.color.font_primary'),
         disabled: !this.app.ready, onTap: () => this.setDrawer(true) })
-      if (this.app.ready && (this.remoteChat?.device || this.deviceGroup?.peers?.length > 0)) { this.executionButton() }
+      this.executionButton()
       Blank().layoutWeight(1)
       Button({ type: ButtonType.Circle, stateEffect: true }) {
         SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(20).fontColor([$r('sys.color.font_primary')])
@@ -2393,7 +2401,7 @@ struct Index {
     }
     .backgroundColor(this.desktop || this.windowWidth >= 840 ? $r('app.color.surface') : $r('app.color.page_background'))
     // Native button materials only work inside the actual navigation title bar.
-    .title({ builder: this.header, height: this.largeScreen ? PC_CHAT_HEADER_HEIGHT : CHAT_HEADER_HEIGHT }, {
+    .title({ builder: this.header, height: this.largeScreen ? WORKBENCH_HEADER_HEIGHT : CHAT_HEADER_HEIGHT }, {
       barStyle: this.largeScreen || this.windowWidth >= 840 ? BarStyle.STANDARD : BarStyle.STACK,
       backgroundColor: this.largeScreen || this.windowWidth >= 840 ? $r('app.color.surface') : Color.Transparent,
       systemMaterial: this.appearance.noMaterial,

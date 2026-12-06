@@ -3438,6 +3438,7 @@
   "用另一台设备扫描邀请二维码。": "Scan the invitation QR code with the other device.",
   "配对同一局域网中的设备，即可跨设备查看会话并发起任务。": "Pair devices on the same local network to view conversations and start tasks across devices.",
   "选择执行设备": "Choose execution device",
+  "返回本机对话": "Return to this device",
   "本机": "This device",
   "远端会话": "Remote chats",
   "从本机历史移除": "Remove from this device’s history",

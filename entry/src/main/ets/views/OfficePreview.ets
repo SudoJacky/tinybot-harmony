@@ -1,6 +1,7 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { ColorPalette } from '../common/ColorPalette';
+import { IS_PC } from '../common/DeviceForm';
 import { Font, Motion, Radius, Space, Styles } from '../common/Theme';
 import { webview } from '@kit.ArkWeb';
 import { util } from '@kit.ArkTS';
@@ -226,7 +227,8 @@ export struct OfficePreview {
         kinds: { slide: t('新页'), text: t('文字'), image: t('图片'), chart: t('图表'), shape: t('形状'), table: t('表格'),
           bar: t('柱状图'), line: t('线条'), lineChart: t('折线图'), doughnut: t('环形图'),
           rect: t('矩形'), ellipse: t('椭圆'), rightArrow: t('右箭头') }, editor: editorLabels() };
-      await this.controller.runJavaScript('window.renderOffice(' + JSON.stringify(this.source.format) + ',' + JSON.stringify(labels) + ',' + this.slideCopy + ')');
+      await this.controller.runJavaScript('window.renderOffice(' + JSON.stringify(this.source.format) + ',' + JSON.stringify(labels) + ',' +
+        this.slideCopy + ',' + IS_PC + ')');
     } catch (error) { this.fail('load_failed', error as Error); }
   }
 

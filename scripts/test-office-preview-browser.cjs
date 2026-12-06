@@ -39,22 +39,69 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     saveCopy: 'Save a copy', chooseImage: 'Choose image', cover: 'Fill frame', contain: 'Fit frame', stretch: 'Reset crop' } };
 const viewport = { width: 400, height: 800 };
 
-async function openOffice(page, format, input) {
-  await openOfficeBytes(page, format, Buffer.from(office[format](input)));
+async function openOffice(page, format, input, desktop = false) {
+  await openOfficeBytes(page, format, Buffer.from(office[format](input)), desktop);
 }
 
-async function openOfficeBytes(page, format, file) {
+async function openOfficeBytes(page, format, file, desktop = false) {
   const bytes = file.toString('base64');
   await page.route('https://office-preview.test/**', (route) => route.fulfill({
     path: path.join(assets, new URL(route.request().url()).pathname.slice(1)),
   }));
   await page.goto('https://office-preview.test/preview.html');
-  await page.evaluate(({ bytes, format, labels }) => {
+  await page.evaluate(({ bytes, format, labels, desktop }) => {
     window.appendOfficeBytes(bytes);
-    window.renderOffice(format, labels);
-  }, { bytes, format, labels });
+    window.renderOffice(format, labels, false, desktop);
+  }, { bytes, format, labels, desktop });
   await page.waitForFunction(() => document.title.startsWith('office:'));
   assert.equal(JSON.parse((await page.title()).slice(7)).type, 'ready');
+}
+
+async function checkDesktopSlideRail(browser) {
+  const viewport = { width: 1120, height: 740 };
+  const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+  try {
+    await openOffice(page, 'pptx', { slides: ['North', 'East', 'South'].map((text) => ({
+      elements: [{ id: 'title', type: 'text', text, x: 1, y: 1, w: 4, h: 1, fontSize: 24 }]
+    })) }, true);
+    const rail = page.getByRole('navigation', { name: labels.thumbnails });
+    const toggle = page.locator('.page-switch');
+    const slideButtons = rail.locator('.slide-thumbnail');
+    const add = rail.locator('.rail-add');
+    const order = () => slideButtons.locator('.slide').allTextContents();
+    assert.equal(await rail.locator('.rail-move').count(), 0);
+    assert.equal(await page.getByRole('button', { name: labels.previous, exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: labels.next, exact: true }).count(), 0);
+    assert.equal(await rail.locator('.slide-rail-header .page-switch').count(), 1);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('#toolbar .page-switch').count(), 1);
+    await toggle.press('Enter');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await rail.locator('.slide-rail-header .page-switch').count(), 1);
+    const thumbnail = await slideButtons.first().locator('.thumbnail').boundingBox();
+    const tile = await add.locator('.thumbnail').boundingBox();
+    assert.ok(Math.abs(thumbnail.width - tile.width) < 1 && Math.abs(thumbnail.height - tile.height) < 1);
+    await slideButtons.first().dragTo(slideButtons.nth(2), { targetPosition: { x: 30, y: thumbnail.height } });
+    assert.deepEqual(await order(), ['East', 'South', 'North']);
+    await page.getByRole('button', { name: labels.editor.format, exact: true }).click();
+    await page.getByRole('button', { name: labels.editor.undo, exact: true }).click();
+    assert.deepEqual(await order(), ['North', 'East', 'South']);
+    await slideButtons.first().focus();
+    await page.keyboard.press('Alt+ArrowDown');
+    assert.deepEqual(await order(), ['East', 'North', 'South']);
+    await slideButtons.first().click();
+    await add.click();
+    assert.deepEqual(await order(), ['East', 'North', 'South', '']);
+    assert.equal(await page.locator('.stage .slide').getAttribute('aria-label'), 'Slide 4');
+    const file = await savePresentation(page);
+    const reopened = await browser.newPage({ viewport });
+    try {
+      await openOfficeBytes(reopened, 'pptx', file, true);
+      assert.deepEqual(await reopened.locator('.slide-thumbnail .slide').allTextContents(), ['East', 'North', 'South', '']);
+    } finally { await reopened.close(); }
+    console.log('Desktop thumbnail controls, drag reordering, undo and full-size add tile survive saving');
+  } finally { await page.close(); }
 }
 
 async function checkSlideCapture(browser) {
@@ -84,6 +131,58 @@ async function checkSlideCapture(browser) {
     const invalid = await capture(3);
     assert.equal(invalid.type, 'error');
     assert.match(invalid.message, /between 1 and 2/);
+  } finally { await page.close(); }
+}
+
+async function checkBackgroundDrafts(browser) {
+  const page = await browser.newPage({ viewport: { width: 1050, height: 750 } });
+  try {
+    const background = { type: 'gradient', start: '112233', end: '8899AA', angle: 15, stops: [
+      { color: '112233', offset: 0 }, { color: '405060', offset: 42 }, { color: '8899AA', offset: 100 }
+    ] };
+    await openOffice(page, 'pptx', { slides: [{ background, elements: [] }] });
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const canvas = page.locator('.stage .slide');
+    const gradient = () => canvas.evaluate((node) => node.style.backgroundImage);
+    const original = await gradient();
+    await button(labels.editor.format).click();
+    await button(labels.editor.solid).click();
+    await button(labels.editor.color).click();
+    await page.evaluate(() => window.finishOfficeSlideColor('#CC3300'));
+    assert.equal(await canvas.evaluate((node) => node.style.backgroundColor), 'rgb(204, 51, 0)');
+    await button(labels.editor.gradient).click();
+    assert.equal(await gradient(), original, 'Switching types restores the original gradient');
+    assert.equal(await button(labels.editor.undo).isDisabled(), true);
+    assert.match(original, /rgb\(64, 80, 96\) 42%/);
+    await page.getByRole('spinbutton', { name: labels.editor.angle, exact: true }).fill('40');
+    await button(labels.cancel).click();
+    assert.equal(await gradient(), original);
+    await page.getByRole('spinbutton', { name: labels.editor.angle, exact: true }).fill('45');
+    await button(labels.editor.apply).click();
+    const applied = await gradient();
+    assert.match(applied, /135deg/);
+    assert.match(applied, /rgb\(64, 80, 96\) 42%/);
+    await button(labels.editor.undo).click();
+    assert.equal(await gradient(), original, 'Applying a background creates one undo step');
+    await button(labels.editor.redo).click();
+    const imageTab = page.getByRole('group', { name: labels.editor.fill, exact: true })
+      .getByRole('button', { name: labels.kinds.image, exact: true });
+    await imageTab.click();
+    await button(labels.editor.chooseImage).click();
+    await page.evaluate(() => {
+      window.appendOfficeSlideAsset('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMI0AAAAASUVORK5CYII=');
+      window.finishOfficeSlideAsset('image/png', '');
+    });
+    await canvas.locator(':scope > .slide-picture img').waitFor();
+    assert.equal(await canvas.evaluate((node) => getComputedStyle(node).backgroundImage), 'none');
+    await button(labels.editor.gradient).click();
+    assert.equal(await gradient(), applied);
+    assert.equal(await canvas.locator(':scope > .slide-picture').count(), 0);
+    const saved = await savePresentation(page);
+    await openOfficeBytes(page, 'pptx', saved);
+    assert.equal(await gradient(), applied);
+    assert.equal(await canvas.locator(':scope > .slide-picture').count(), 0);
+    console.log('Background mode changes drop drafts, preserve gradient stops and apply one undoable edit');
   } finally { await page.close(); }
 }
 
@@ -308,6 +407,7 @@ async function checkMobileInspector(browser) {
   const alternative = await swatches.getByRole('button', { pressed: false }).first().getAttribute('aria-label');
   await swatches.getByRole('button', { name: alternative, exact: true }).tap();
   assert.equal(await picked.getAttribute('aria-label'), alternative);
+  await panel.getByRole('button', { name: labels.editor.apply, exact: true }).tap();
   await panel.getByRole('button', { name: labels.editor.undo, exact: true }).tap();
   assert.equal(await picked.getAttribute('aria-label'), original);
   await gradient.tap();
@@ -324,7 +424,8 @@ async function checkMobileInspector(browser) {
   await image.tap();
   const picker = panel.getByRole('button', { name: labels.editor.chooseImage });
   const compose = panel.getByRole('button', { name: labels.editor.composeBackground });
-  assert.equal((await picker.boundingBox()).y, (await compose.boundingBox()).y);
+  assert.equal(await panel.locator('.slide-background-sources button').evaluateAll(([pick, generate]) =>
+    pick.getBoundingClientRect().y === generate.getBoundingClientRect().y), true);
   await compose.tap();
   const prompt = panel.getByRole('textbox', { name: labels.editor.imagePrompt });
   const send = panel.getByRole('button', { name: labels.editor.generate, exact: true });
@@ -1097,6 +1198,24 @@ async function checkInlineTextAndDirectInserts(browser) {
     near(pixels.height, originalPicture.height * scale);
     await button(labels.editor.undo).click();
   }
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    const queued = [];
+    HTMLImageElement.prototype.decode = function () {
+      return new Promise((resolve, reject) => queued.push(() => decode.call(this).then(resolve, reject)));
+    };
+    window.completeFitRequests = async () => {
+      HTMLImageElement.prototype.decode = decode;
+      for (const resume of queued) await resume();
+    };
+  });
+  await button(labels.editor.cover).click();
+  await button(labels.editor.contain).click();
+  await page.evaluate(() => window.completeFitRequests());
+  const latestPicture = await picture.boundingBox();
+  near(latestPicture.width, originalPicture.width * .8);
+  await button(labels.editor.undo).click();
+  await checkLeftTrim(20);
   await button(labels.editor.stretch).click();
   await checkLeftTrim(0);
   await button(labels.editor.undo).click();
@@ -1238,11 +1357,12 @@ async function checkPresentationEdits(browser) {
   assert.equal(request.kind, 'generate');
   assert.equal(request.prompt, 'An understated background');
   assert.ok(request.aspect > 1);
-  await button(labels.next).click();
   await page.evaluate(() => {
     window.appendOfficeSlideAsset('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMI0AAAAASUVORK5CYII=');
     window.finishOfficeSlideAsset('image/png', '');
   });
+  await button(labels.editor.apply).click();
+  await button(labels.next).click();
   await page.locator('.thumbnail-strip button').first().locator('.slide-picture img').waitFor({ state: 'attached' });
   assert.equal(await slide.locator(':scope > .slide-picture').count(), 0);
   await button(labels.editor.color).click();
@@ -1254,6 +1374,7 @@ async function checkPresentationEdits(browser) {
   await page.evaluate(() => window.previewOfficeSlideColor('#749EC4'));
   assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(116, 158, 196)');
   await page.evaluate(() => window.finishOfficeSlideColor(''));
+  await button(labels.editor.apply).click();
   await button(labels.editor.undo).click();
   assert.equal(await slide.evaluate((node) => node.style.backgroundColor), oldColor);
   await button(labels.editor.redo).click();
@@ -1262,10 +1383,12 @@ async function checkPresentationEdits(browser) {
   assert.equal(await slide.evaluate((node) => node.style.backgroundColor), 'rgb(116, 158, 196)');
   await fill.getByRole('button', { name: labels.editor.gradient, exact: true }).click();
   assert.match(await slide.evaluate((node) => node.style.backgroundImage), /linear-gradient/);
+  await button(labels.editor.apply).click();
   const angle = page.getByRole('spinbutton', { name: labels.editor.angle, exact: true });
   await angle.fill('30');
   await angle.fill('45');
   assert.match(await slide.evaluate((node) => node.style.backgroundImage), /135deg/);
+  await button(labels.editor.apply).click();
   await button(labels.editor.undo).click();
   assert.match(await slide.evaluate((node) => node.style.backgroundImage), /90deg/);
   await button(labels.editor.redo).click();
@@ -1296,6 +1419,8 @@ async function checkPresentationEdits(browser) {
 async function main() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
+    await checkBackgroundDrafts(browser);
+    await checkDesktopSlideRail(browser);
     await checkSlideCapture(browser);
     const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
     await openOffice(page, 'pptx', [{ title: 'Review this slide', body: ['Slide content'] }]);

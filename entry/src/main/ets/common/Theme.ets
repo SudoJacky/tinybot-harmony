@@ -60,6 +60,7 @@ export class Space {
 }
 
 export const PROCESS_ROW_HEIGHT: number = 38;
+export const WORKBENCH_HEADER_HEIGHT: number = 48;
 
 export class Radius {
   // Give bindSheet a typed radius; API 26 logs an error for an omitted value.

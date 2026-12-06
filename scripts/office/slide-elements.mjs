@@ -225,10 +225,12 @@ export function updateSlideBackground(document, entries, path, links, background
   let fill;
   if (typeof background === 'string') fill = paint(background);
   else if (background?.type === 'gradient') {
-    const { start, end, angle } = background;
+    const { start, end, angle, stops = [{ color: start, offset: 0 }, { color: end, offset: 100 }] } = background;
+    if (!Array.isArray(stops) || stops.length < 2) throw new Error('Expected at least two gradient stops.');
     const direction = Math.round((finite(angle, -360, 360, 'gradient angle') + 360) % 360 * 60000);
-    fill = '<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="' + color(start) + '"/></a:gs>' +
-      '<a:gs pos="100000"><a:srgbClr val="' + color(end) + '"/></a:gs></a:gsLst>' +
+    fill = '<a:gradFill><a:gsLst>' + stops.map((stop) =>
+      '<a:gs pos="' + Math.round(finite(stop.offset, 0, 100, 'gradient stop') * 1000) + '"><a:srgbClr val="' +
+        color(stop.color) + '"/></a:gs>').join('') + '</a:gsLst>' +
       '<a:lin ang="' + direction + '" scaled="0"/></a:gradFill>';
   } else if (background?.type === 'image') {
     const relation = addImage(entries, path, links, background.data, 0);

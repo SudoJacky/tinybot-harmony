@@ -121,6 +121,7 @@ export function buildNumberAdjustment({ parent, panel, frame, strings, cancelLab
   };
   dialog.onpointerdown = (event) => { outside = event.target === dialog; };
   dialog.onclick = (event) => { if (outside && event.target === dialog) dismiss(); };
+  dialog.oncancel = (event) => { event.preventDefault(); dismiss(); };
 
   card.onsubmit = (event) => {
     event.preventDefault();
@@ -154,7 +155,14 @@ export function buildNumberAdjustment({ parent, panel, frame, strings, cancelLab
     onClose();
   };
 
-  function dismiss() { if (dialog.open) dialog.close(); }
+  function dismiss() {
+    if (!dialog.open) return;
+    if (previewed !== session.value) {
+      session.restore();
+      previewed = session.value;
+    }
+    dialog.close();
+  }
 
   return {
     active: () => !!session,

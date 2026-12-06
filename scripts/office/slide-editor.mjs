@@ -140,7 +140,8 @@ export function buildSlideEditor(view) {
   let saved = [];
   let saving;
   let assetRequest;
-  let imageOptionsFor;
+  const pictureFitRequests = new WeakMap();
+  let backgroundDraft;
   let promptOpenFor;
   const backgroundDrafts = new Map();
   let nextElement = 1;
@@ -171,6 +172,7 @@ export function buildSlideEditor(view) {
   const quickSave = control(tools, strings.save, () => save(), 'save');
   const layerButton = control(actions, strings.layers, (event) => {
     if (!inline.finish()) return;
+    discardBackground();
     showLayers = !showLayers;
     refresh();
     if (showLayers && event.detail === 0) {
@@ -284,7 +286,7 @@ export function buildSlideEditor(view) {
   function status(message = '') { notice.textContent = message; notice.hidden = !message; }
   function error(reason) { status(reason instanceof Error ? reason.message : String(reason)); }
   function signal() {
-    const changed = dirty() || inline.dirty();
+    const changed = dirty() || inline.dirty() || !!backgroundDraft?.value;
     if (showDirty !== changed) {
       showDirty = changed;
       report('slideDirty', { dirty: changed });
@@ -292,8 +294,8 @@ export function buildSlideEditor(view) {
     saveButton.disabled = !changed || !!saving || locked;
     quickSave.hidden = !!section || !changed;
     quickSave.disabled = saveButton.disabled;
-    undoButton.disabled = cursor === 0 || !!saving || locked;
-    redoButton.disabled = cursor === history.length || !!saving || locked;
+    undoButton.disabled = (cursor === 0 && !backgroundDraft?.value) || !!saving || locked;
+    redoButton.disabled = cursor === history.length || !!backgroundDraft?.value || !!saving || locked;
     view.setMoveControls(locked || !!saving);
     annotateButton.hidden = section !== 'format' || !selected;
     annotateButton.disabled = locked || !!saving;
@@ -356,6 +358,7 @@ export function buildSlideEditor(view) {
     cursor = count;
     if (rebuilt || moved) updatePages(page, moved);
     else if (page !== undefined) repaint(page);
+    if (backgroundDraft?.value && page === active()) paintBackgroundDraft();
     for (const previous of replacedSlides) releaseSlideMedia(previous);
     status();
     refresh(!live);
@@ -386,8 +389,13 @@ export function buildSlideEditor(view) {
 
   function step(direction) {
     if (!inline.finish()) return;
+    if (locked || saving) return;
+    if (backgroundDraft?.value && direction > 0) return;
+    const trial = !!backgroundDraft?.value;
+    if (backgroundDraft) { discardBackground(); refresh(); }
+    if (trial) return;
     const count = cursor + direction;
-    if (locked || saving || count < 0 || count > history.length) return;
+    if (count < 0 || count > history.length) return;
     detailRange = undefined;
     const edit = history[Math.min(cursor, count)].edit;
     try { applyTimeline(history, count, edit, direction > 0); }
@@ -397,7 +405,7 @@ export function buildSlideEditor(view) {
   function save(after) {
     if (saving || locked) return;
     if (body.contains(document.activeElement) && document.activeElement.matches('input[type="number"]')) document.activeElement.blur();
-    if (!inline.finish()) return;
+    if (!inline.finish() || !applyBackground()) return;
     if (!dirty()) { after?.(); return; }
     try {
       const output = { ...entries };
@@ -439,6 +447,7 @@ export function buildSlideEditor(view) {
   }
 
   function open(next) {
+    if (next !== 'format') discardBackground();
     if (section !== next) {
       body.scrollTop = 0;
       showLayers = false;
@@ -485,7 +494,38 @@ export function buildSlideEditor(view) {
   function change(changes, item = shape(), index = active(), group) {
     return !!item && commit({ edit: { slideId: data.slides[index].id, objectId: item.id, changes } }, group);
   }
-  function background(value, index = active(), group) { return commit({ edit: { slideId: data.slides[index].id, background: value } }, group); }
+  function background(value) { return commit({ edit: { slideId: slide().id, background: value } }); }
+
+  function discardBackground(restore = true) {
+    if (!backgroundDraft) return;
+    if (backgroundDraft.source) URL.revokeObjectURL(backgroundDraft.source);
+    backgroundDraft = undefined;
+    if (restore) view.paintBackground(slide().background);
+  }
+
+  function paintBackgroundDraft() {
+    const value = backgroundDraft?.value;
+    if (typeof value === 'string') view.paintBackground({ type: 'solid', color: value.startsWith('#') ? value : '#' + data.theme[value] });
+    else if (value?.type === 'gradient') view.paintBackground(value);
+    else if (value?.type === 'image') {
+      view.paintBackground({ ...value, source: backgroundDraft.source, inset: { t: 0, r: 0, b: 0, l: 0 } });
+    } else view.paintBackground(slide().background);
+  }
+
+  function stageBackground(value) {
+    backgroundDraft.value = value;
+    paintBackgroundDraft();
+    signal();
+  }
+
+  function applyBackground() {
+    const draft = backgroundDraft;
+    if (!draft?.value) return true;
+    backgroundDraft = undefined;
+    if (!background(draft.value)) { backgroundDraft = draft; return false; }
+    if (draft.source) URL.revokeObjectURL(draft.source);
+    return true;
+  }
 
   function insertElement(type, payload, page = active(), aspect) {
     const target = data.slides[page];
@@ -506,22 +546,23 @@ export function buildSlideEditor(view) {
     return true;
   }
 
-  function insert(type) {
+  function insert(type, page = active()) {
     if (locked || saving || !inline.finish()) return;
     if (type === 'image') requestAsset('pick', {}, { slideId: slide().id, insert: true });
     else if (!(type === 'text' ? insertElement(type, { text: '', fontSize: 24 }) :
-      commit({ edit: { slideId: slide().id, insertSlide: { blank: true } } }))) open('format');
+      commit({ edit: { slideId: data.slides[page].id, insertSlide: { blank: true } } }))) open('format');
   }
 
-  function moveSlide(direction) {
+  function moveSlide(direction, index = active()) {
     if (locked || saving || !inline.finish()) return false;
-    if (commit({ edit: { slideId: slide().id, moveSlide: direction } })) return true;
+    if (commit({ edit: { slideId: data.slides[index].id, moveSlide: direction } })) return true;
     if (!section) open('format');
     return false;
   }
 
   function select(id, reveal = false) {
     if (!inline.finish()) return false;
+    if (id) discardBackground();
     showLayers = false;
     detailRange = undefined;
     selected = id;
@@ -766,6 +807,7 @@ export function buildSlideEditor(view) {
         preview: options.preview,
         restore: () => {
           repaint(active());
+          if (backgroundDraft) paintBackgroundDraft();
           drawSelection();
           drawPins();
         },
@@ -964,7 +1006,8 @@ export function buildSlideEditor(view) {
 
   function requestAsset(kind, payload, target) {
     if (assetRequest || saving || locked) return;
-    assetRequest = { ...target, revision: backgroundRevision(target.slideId) };
+    if (!target.insert && !target.id && !backgroundDraft) backgroundDraft = { kind: 'image' };
+    assetRequest = { ...target, draft: backgroundDraft };
     report('slideAsset', { kind, ...payload });
     refresh();
     status(kind === 'generate' ? strings.generating : strings.loadingImage);
@@ -983,7 +1026,7 @@ export function buildSlideEditor(view) {
     const source = URL.createObjectURL(new Blob([bytes], { type: mime }));
     try {
       target.ready = target.insert ? { bytes, aspect: await imageAspect(source) } :
-        { bytes, fitting: await imageFit(source, target.aspect, 'cover') };
+        { bytes, mime, fitting: await imageFit(source, target.aspect, 'cover') };
       applyReadyAsset();
     } catch (reason) {
       assetRequest = undefined;
@@ -995,10 +1038,6 @@ export function buildSlideEditor(view) {
     }
   }
 
-  function backgroundRevision(id) {
-    return history.slice(0, cursor).findLast(({ edit }) => edit?.slideId === id && Object.hasOwn(edit, 'background'));
-  }
-
   function applyReadyAsset() {
     const target = assetRequest;
     const focused = document.activeElement;
@@ -1006,8 +1045,7 @@ export function buildSlideEditor(view) {
         (body.contains(focused) && focused.matches('textarea, input[type="text"], input[type="number"]'))) return;
     assetRequest = undefined;
     const page = data.slides.findIndex((item) => item.id === target.slideId);
-    const { bytes, aspect, fitting } = target.ready;
-    if (imageOptionsFor === target.slideId) imageOptionsFor = undefined;
+    const { bytes, mime, aspect, fitting } = target.ready;
     if (page < 0) { if (!section) open('format'); error(strings.missingPage); return; }
     if (target.insert) {
       if (!insertElement('image', { data: bytes }, page, aspect)) open('format');
@@ -1015,12 +1053,15 @@ export function buildSlideEditor(view) {
       const item = data.slides[page].shapes.find((object) => object.id === target.id);
       if (!item) { if (!section) open('format'); error(strings.missingElement); return; }
       if (!change({ data: bytes, ...fitting }, item, page) && !section) open('format');
-    } else if (target.revision === backgroundRevision(target.slideId)) {
+    } else if (backgroundDraft === target.draft) {
       if (target.prompt && backgroundDrafts.get(target.slideId)?.trim() === target.prompt) {
         backgroundDrafts.delete(target.slideId);
         if (promptOpenFor === target.slideId) promptOpenFor = undefined;
       }
-      if (!background({ type: 'image', data: bytes, crop: fitting.crop }, page) && !section) open('format');
+      if (backgroundDraft.source) URL.revokeObjectURL(backgroundDraft.source);
+      backgroundDraft.source = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      stageBackground({ type: 'image', data: bytes, crop: { l: 0, r: 0, t: 0, b: 0, ...fitting.crop } });
+      refresh();
     } else {
       refresh();
       status(strings.backgroundChanged);
@@ -1045,9 +1086,10 @@ export function buildSlideEditor(view) {
     const row = create('div', parent, undefined, 'slide-background-sources');
     const picker = labeledControl(row, strings.chooseImage, () => requestAsset('pick', {}, target()), 'image');
     picker.disabled = !!assetRequest;
-    if (slide().background.type === 'image' && slide().background.source) {
+    const previewSource = backgroundDraft?.source ?? (slide().background.type === 'image' ? slide().background.source : undefined);
+    if (previewSource) {
       const thumb = document.createElement('img');
-      thumb.src = slide().background.source;
+      thumb.src = previewSource;
       thumb.alt = '';
       picker.firstElementChild.replaceWith(thumb);
     }
@@ -1084,9 +1126,9 @@ export function buildSlideEditor(view) {
 
   function backgroundFields(previousFill, existingKinds) {
     const current = slide().background;
-    const color = current.type === 'solid' ? current.color : '#ffffff';
-    const gradient = { type: 'gradient', start: current.stops?.[0]?.color || color,
-      end: current.stops?.at(-1)?.color || '#8cabc8', angle: current.angle || 0 };
+    const solid = current.color || current.stops?.[0]?.color || '#' + (data.theme?.background ?? 'FFFFFF');
+    const gradient = { type: 'gradient', stops: current.stops ?? [
+      { color: solid, offset: 0 }, { color: '#8cabc8', offset: 100 }], angle: current.angle ?? 0 };
     const bar = existingKinds?.parentElement ?? create('div', body, undefined, 'slide-background-bar');
     const type = existingKinds ?? create('div', bar, undefined, 'slide-background-kinds');
     const kinds = [['solid', strings.solid], ['gradient', strings.gradient], ['image', labels.kinds.image]];
@@ -1099,20 +1141,23 @@ export function buildSlideEditor(view) {
         button.dataset.kind = key;
         if (key === 'image') button.prepend(slideIcon('image'));
       }
-      control(bar, strings.resetBackground, () => { imageOptionsFor = undefined; background(null); }, 'reset').className = 'slide-background-reset';
+      control(bar, strings.resetBackground, () => { discardBackground(); background(null); }, 'reset').className = 'slide-background-reset';
     }
     const indicator = type.firstElementChild;
     const choices = [...type.querySelectorAll('button')];
     const fields = sectionFields(body);
     fields.classList.add('slide-background-fields');
-    kinds.forEach(([key], index) => {
-      const button = choices[index];
+    choices.forEach((button, index) => {
       button.onclick = () => {
-        imageOptionsFor = key === 'image' ? slide().id : undefined;
-        if (key === 'image' || key === current.type) {
-          if (key !== fields.dataset.fill) show(key);
-        }
-        else background(key === 'solid' ? color : gradient);
+        const choice = kinds[index][0];
+        if (choice === fields.dataset.fill) return;
+        discardBackground(false);
+        if (choice !== current.type) backgroundDraft = {
+          kind: choice, value: choice === 'solid' ? solid : choice === 'gradient' ? gradient : undefined
+        };
+        paintBackgroundDraft();
+        signal();
+        show(choice);
       };
     });
     function show(kind, previous = fields.dataset.fill) {
@@ -1123,47 +1168,63 @@ export function buildSlideEditor(view) {
       else move();
       choices.forEach((button, index) => button.setAttribute('aria-pressed', String(index === slot)));
       fields.replaceChildren();
+      function update(value) {
+        backgroundDraft ??= { kind };
+        stageBackground(value);
+        actions.hidden = false;
+        return true;
+      }
       if (kind === 'solid') {
+        const value = backgroundDraft?.value;
+        const color = typeof value !== 'string' ? solid : value.startsWith('#') ? value : '#' + data.theme[value];
         const row = create('div', fields, undefined, 'slide-background-color');
-        field(row, strings.color, 'color', hex(color), (value, group) => background(value, active(), group));
+        field(row, strings.color, 'color', hex(color), update);
         const themes = Object.entries(data.theme || {}).filter(([key, value]) => ['background', 'text', 'muted', 'accent', 'accent2'].includes(key) && /^[\da-f]{6}$/i.test(value));
         if (themes.length) {
           const palette = buttonRow(row);
           palette.classList.add('slide-theme-palette');
           for (const [key, value] of themes) {
-            const swatch = control(palette, strings.color + ' #' + value, () => background(key));
+            const swatch = control(palette, strings.color + ' #' + value, () => { update(key); refresh(); });
             swatch.className = 'slide-color-swatch';
             swatch.textContent = '';
             swatch.setAttribute('aria-label', strings.color + ' #' + value);
-            swatch.setAttribute('aria-pressed', String(current.type === 'solid' && color.toLowerCase() === '#' + value.toLowerCase()));
+            swatch.setAttribute('aria-pressed', String(color.toLowerCase() === '#' + value.toLowerCase()));
             swatch.title = '#' + value;
             swatch.style.setProperty('--swatch', '#' + value);
           }
         }
       } else if (kind === 'gradient') {
+        let value = backgroundDraft?.value ?? gradient;
         const colors = fieldsGrid(fields);
         colors.classList.add('slide-gradient-colors');
         const preview = create('div', colors, undefined, 'slide-gradient-sample');
-        const gradientCss = (angle) => 'linear-gradient(' + (angle + 90) + 'deg, ' + gradient.start + ', ' + gradient.end + ')';
-        const draw = () => { preview.style.backgroundImage = gradientCss(gradient.angle); };
-        const changeGradient = (key, value, group) => {
-          const next = { ...gradient, [key]: value };
-          if (!background(next, active(), group)) return false;
-          Object.assign(gradient, next);
+        const draw = () => {
+          preview.style.backgroundImage = 'linear-gradient(' + (value.angle + 90) + 'deg, ' +
+            value.stops.map((stop) => stop.color + ' ' + stop.offset + '%').join(', ') + ')';
+        };
+        const changeGradient = (changes) => {
+          value = { ...value, ...changes };
+          update(value);
           draw();
           return true;
         };
         draw();
-        field(colors, strings.startColor, 'color', hex(gradient.start), (value, group) => changeGradient('start', value, group));
-        field(colors, strings.endColor, 'color', hex(gradient.end), (value, group) => changeGradient('end', value, group));
-        field(fields, strings.angle, 'number', round(gradient.angle), (value, group) => changeGradient('angle', value, group),
-          { min: 0, max: 360, step: 0.01, unit: '°', coarse: { step: 15 }, preview: (angle) => {
-            canvas.style.background = gradientCss(angle);
-          } });
+        const changeStop = (index, color) => changeGradient({
+          stops: value.stops.map((stop, i) => i === index ? { ...stop, color } : stop)
+        });
+        field(colors, strings.startColor, 'color', hex(value.stops[0].color), (color) => changeStop(0, color));
+        field(colors, strings.endColor, 'color', hex(value.stops.at(-1).color), (color) => changeStop(value.stops.length - 1, color));
+        field(fields, strings.angle, 'number', round(value.angle), (angle) => changeGradient({ angle }),
+          { min: 0, max: 360, step: 0.01, unit: '°', coarse: { step: 15 }, preview: (angle) =>
+            view.paintBackground({ ...value, angle }) });
       } else assetControls(fields);
+      const actions = buttonRow(fields);
+      actions.hidden = !backgroundDraft?.value;
+      control(actions, labels.cancel, () => { discardBackground(); refresh(); });
+      control(actions, strings.apply, applyBackground);
       if (previous && kind !== previous) animateSlideChange(fields, { opacity: .35 }, { opacity: 1 });
     }
-    show(imageOptionsFor === slide().id ? 'image' : current.type, previousFill);
+    show(backgroundDraft?.kind ?? current.type, previousFill);
   }
 
   function geometryFields(item) {
@@ -1192,7 +1253,7 @@ export function buildSlideEditor(view) {
         preview: (value) => preview(key, value)
       });
     }
-    if (!item.chart && !item.table) field(parent, strings.angle, 'number', round(item.rotation),
+    if (!item.chart && !item.table) field(view.desktop ? geometry : parent, strings.angle, 'number', round(item.rotation),
       (rotate, group) => change({ rotate }, shape(), active(), group),
       { min: -360, max: 360, step: 0.01, unit: '°', coarse: { min: Math.min(0, item.rotation), max: 360, step: 15 },
         preview: (angle) => preview('rotate', angle) });
@@ -1399,27 +1460,27 @@ export function buildSlideEditor(view) {
     assetControls(sectionFields(body), item, issue);
     if (issue || !item.photo?.source) return;
     const row = buttonRow(body);
-    for (const fit of ['cover', 'contain', 'stretch']) {
-      control(row, strings[fit], async () => {
-        const current = shape(), page = active();
-        try {
-          const geometry = fit === 'stretch' ? trimPicture(pictureModel(current), { l: 0, r: 0, t: 0, b: 0 }) :
-            await imageFit(current.photo.source, current.w * data.width / (current.h * data.height), fit);
-          if (data.slides[page]?.shapes.includes(current)) change(geometry, current, page);
-        } catch (reason) { error(reason); }
-      });
-    }
-    control(row, strings.restoreRatio, async () => {
+    async function applyFit(calculate) {
       const current = shape(), page = active();
+      const request = {};
+      pictureFitRequests.set(current, request);
       try {
-        const ratio = await imageAspect(current.photo.source);
-        if (!data.slides[page]?.shapes.includes(current)) return;
-        const oldWidth = current.w * data.width / EMU, oldHeight = current.h * data.height / EMU;
-        const w = Math.min(oldWidth, oldHeight * ratio), h = w / ratio;
-        change({ x: current.x * data.width / EMU + (oldWidth - w) / 2,
-          y: current.y * data.height / EMU + (oldHeight - h) / 2, w, h, crop: {}, inset: {} }, current, page);
-      } catch (reason) { error(reason); }
-    });
+        const geometry = await calculate(current);
+        if (pictureFitRequests.get(current) === request && data.slides[page]?.shapes.includes(current)) change(geometry, current, page);
+      } catch (reason) { if (pictureFitRequests.get(current) === request) error(reason); }
+    }
+    for (const fit of ['cover', 'contain', 'stretch']) {
+      control(row, strings[fit], () => applyFit((current) => fit === 'stretch' ?
+        trimPicture(pictureModel(current), { l: 0, r: 0, t: 0, b: 0 }) :
+        imageFit(current.photo.source, current.w * data.width / (current.h * data.height), fit)));
+    }
+    control(row, strings.restoreRatio, () => applyFit(async (current) => {
+      const ratio = await imageAspect(current.photo.source);
+      const oldWidth = current.w * data.width / EMU, oldHeight = current.h * data.height / EMU;
+      const w = Math.min(oldWidth, oldHeight * ratio), h = w / ratio;
+      return { x: current.x * data.width / EMU + (oldWidth - w) / 2,
+        y: current.y * data.height / EMU + (oldHeight - h) / 2, w, h, crop: {}, inset: {} };
+    }));
     const parent = details(body, strings.crop);
     parent.dataset.pictureCrop = '';
     parent.ontoggle = () => { if (parent.isConnected) drawSelection(); };
@@ -1752,7 +1813,7 @@ export function buildSlideEditor(view) {
     changePage: () => {
       adjustment.dismiss();
       showLayers = false;
-      imageOptionsFor = undefined;
+      discardBackground(false);
       selected = highlighted = highlightBounds = detailRange = undefined;
       refresh();
     },

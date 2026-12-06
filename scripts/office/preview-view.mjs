@@ -438,6 +438,7 @@ document.addEventListener('selectionchange', () => {
 selectionAction.onpointerdown = (event) => event.preventDefault();
 
 function renderSlides() {
+  const desktop = document.documentElement.hasAttribute('data-slide-desktop');
   const workbench = element('div', undefined, viewport, 'slide-workbench');
   const deck = element('div', undefined, workbench, 'deck');
   const railTrack = element('div', undefined, deck, 'slide-rail');
@@ -445,6 +446,7 @@ function renderSlides() {
   const rail = element('nav', undefined, railClip, 'slides');
   rail.id = 'slide-thumbnails';
   rail.setAttribute('aria-label', labels.thumbnails);
+  const railHeader = desktop ? element('div', undefined, rail, 'slide-rail-header') : null;
   const strip = element('div', undefined, rail, 'thumbnail-strip');
   const stage = element('section', undefined, deck, 'stage');
   const frame = element('div', undefined, stage, 'slide-frame');
@@ -457,7 +459,7 @@ function renderSlides() {
     if (open) revealCurrent();
   });
   pages.append(slideIcon('pages'));
-  const counter = element('span', undefined, pages);
+  const counter = element('span', undefined, railHeader ?? pages);
   counter.setAttribute('aria-live', 'polite');
   pages.className = 'page-switch';
   pages.setAttribute('aria-controls', rail.id);
@@ -465,6 +467,11 @@ function renderSlides() {
     deck.classList.toggle('with-rail', open);
     rail.inert = !open || viewport.classList.contains('writing');
     pages.setAttribute('aria-expanded', String(open));
+    if (railHeader) {
+      const focused = document.activeElement === pages;
+      (open ? railHeader : navigation).append(pages);
+      if (focused) pages.focus({ preventScroll: true });
+    }
   }
   railTrack.addEventListener('transitionend', (event) => {
     if (event.target === railTrack && event.propertyName === 'grid-template-rows') revealCurrent();
@@ -472,18 +479,58 @@ function renderSlides() {
   deck.addEventListener('transitionend', (event) => {
     if (event.target === deck && event.propertyName === 'grid-template-columns') revealCurrent();
   });
-  setRail(!narrow.matches);
-  narrow.onchange = () => setRail(!narrow.matches);
-  const previous = button('', navigation, () => show(active - 1), labels.previous);
-  previous.append(slideIcon('previous'));
-  const next = button('', navigation, () => show(active + 1), labels.next);
-  next.append(slideIcon('next'));
+  setRail(desktop || !narrow.matches);
+  if (!desktop) narrow.onchange = () => setRail(!narrow.matches);
+  const previous = desktop ? null : button('', navigation, () => show(active - 1), labels.previous);
+  previous?.append(slideIcon('previous'));
+  const next = desktop ? null : button('', navigation, () => show(active + 1), labels.next);
+  next?.append(slideIcon('next'));
   slideResize = new ResizeObserver((entries) => {
     for (const { target, contentRect } of entries) {
       target.resizeSlide(contentRect);
     }
   });
   const thumbnails = [];
+  let dragged;
+  let dropTarget;
+  function clearDrop() {
+    dropTarget?.removeAttribute('data-drop-position');
+    dropTarget = undefined;
+  }
+
+  function dropPosition(event) {
+    const target = event.target.closest('.slide-thumbnail');
+    if (!dragged || !target || target === dragged || rail.inert || appendPage.disabled) return;
+    const from = thumbnails.indexOf(dragged);
+    const index = thumbnails.indexOf(target);
+    const bounds = target.getBoundingClientRect();
+    const before = event.clientY < bounds.top + bounds.height / 2;
+    const to = index + Number(!before) - Number(from < index);
+    if (from !== to) return { target, from, to, before };
+  }
+
+  if (desktop) {
+    strip.ondragover = (event) => {
+      clearDrop();
+      const position = dropPosition(event);
+      if (!position) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      dropTarget = position.target;
+      dropTarget.dataset.dropPosition = position.before ? 'before' : 'after';
+    };
+    strip.ondragleave = (event) => {
+      if (!strip.contains(event.relatedTarget)) clearDrop();
+    };
+    strip.ondrop = (event) => {
+      const position = dropPosition(event);
+      clearDrop();
+      if (!position) return;
+      event.preventDefault();
+      slideEditor.moveSlide(position.to - position.from, position.from);
+    };
+  }
+
   function numberThumbnail(item, index) {
     item.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
     item.lastElementChild.textContent = index + 1;
@@ -494,6 +541,34 @@ function renderSlides() {
     strip.replaceChildren();
     data.slides.forEach((slide, index) => {
       const item = button('', strip, () => show(thumbnails.indexOf(item)));
+      item.className = 'slide-thumbnail';
+      if (desktop) {
+        item.draggable = true;
+        item.ondragstart = (event) => {
+          if (appendPage.disabled || !slideEditor.finishText()) { event.preventDefault(); return; }
+          dragged = item;
+          item.classList.add('dragging');
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', '');
+        };
+        item.ondragend = () => {
+          item.classList.remove('dragging');
+          dragged = undefined;
+          clearDrop();
+        };
+        item.onkeydown = (event) => {
+          if (event.ctrlKey || event.metaKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+          const direction = event.key === 'ArrowUp' ? -1 : 1;
+          const index = thumbnails.indexOf(item);
+          event.preventDefault();
+          if (!thumbnails[index + direction]) return;
+          if (event.altKey) slideEditor.moveSlide(direction, index);
+          else {
+            show(index + direction);
+            if (active === index + direction) thumbnails[active].focus({ preventScroll: true });
+          }
+        };
+      }
       const miniature = element('span', undefined, item, 'slide-frame thumbnail');
       miniature.setAttribute('aria-hidden', 'true');
       const preview = element('span', undefined, miniature, 'slide');
@@ -503,6 +578,7 @@ function renderSlides() {
       thumbnails.push(item);
       scaleSlide(miniature, preview);
     });
+    if (desktop) strip.append(appendPage);
   }
 
   function updatePages(index, moved) {
@@ -513,13 +589,13 @@ function renderSlides() {
     }
     const focused = document.activeElement;
     const { from, to } = moved;
-    const before = allowsSlideMotion() && [thumbnails[from], thumbnails[to]].map((node) => [node, node.getBoundingClientRect()]);
+    const first = Math.min(from, to), last = Math.max(from, to);
+    const before = allowsSlideMotion() && thumbnails.slice(first, last + 1).map((node) => [node, node.getBoundingClientRect()]);
     for (const [node] of before || []) cancelSlideMotion(node);
     const [item] = thumbnails.splice(from, 1);
     thumbnails.splice(to, 0, item);
-    strip.insertBefore(item, thumbnails[to + 1] ?? null);
-    numberThumbnail(item, to);
-    numberThumbnail(thumbnails[from], from);
+    strip.insertBefore(item, thumbnails[to + 1] ?? (desktop ? appendPage : null));
+    for (let i = first; i <= last; i++) numberThumbnail(thumbnails[i], i);
     show(index, true);
     if (focused === item) item.focus({ preventScroll: true });
     for (const [node, origin] of before || []) {
@@ -549,9 +625,9 @@ function renderSlides() {
   more.removeAttribute('title');
   more.dataset.tip = labels.insert;
   buildInsertPicker(more, labels, (type, preset) => insert(type, preset, more));
-  const railActions = element('div', undefined, rail, 'rail-actions');
-  const moveEarlier = moveControl(-1, labels.editor.moveSlideEarlier, 'moveEarlier');
-  const moveLater = moveControl(1, labels.editor.moveSlideLater, 'moveLater');
+  const railActions = desktop ? null : element('div', undefined, rail, 'rail-actions');
+  const moveEarlier = desktop ? null : moveControl(-1, labels.editor.moveSlideEarlier, 'moveEarlier');
+  const moveLater = desktop ? null : moveControl(1, labels.editor.moveSlideLater, 'moveLater');
   function moveControl(direction, label, icon) {
     const control = button('', railActions, (event) => {
       if (slideEditor.moveSlide(direction) && control.disabled && event.detail === 0) {
@@ -562,9 +638,16 @@ function renderSlides() {
     control.append(slideIcon(icon));
     return control;
   }
-  const appendPage = button('', railActions, () => insert('slide', undefined, appendPage), labels.kinds.slide);
+  const appendPage = button('', railActions ?? strip, () => {
+    if (desktop) slideEditor.insert('slide', data.slides.length - 1);
+    else insert('slide', undefined, appendPage);
+  }, labels.kinds.slide);
   appendPage.className = 'rail-add';
-  appendPage.append(slideIcon('plus'));
+  if (desktop) {
+    const tile = element('span', undefined, appendPage, 'thumbnail');
+    tile.style.aspectRatio = data.width + ' / ' + data.height;
+    tile.append(slideIcon('plus'));
+  } else appendPage.append(slideIcon('plus'));
   modeButton.replaceChildren(slideIcon('annotate'));
   modeButton.setAttribute('aria-label', labels.annotate);
   modeButton.dataset.tip = labels.annotate;
@@ -643,10 +726,10 @@ function renderSlides() {
     counter.textContent = (index + 1) + ' / ' + data.slides.length;
     pages.setAttribute('aria-label', labels.thumbnails + ' · ' + counter.textContent);
     pages.title = labels.thumbnails;
-    appendPage.setAttribute('aria-label', labels.afterPage.replace('{0}', index + 1));
+    appendPage.setAttribute('aria-label', labels.afterPage.replace('{0}', desktop ? data.slides.length : index + 1));
     appendPage.title = appendPage.getAttribute('aria-label');
-    previous.disabled = index === 0;
-    next.disabled = index + 1 === data.slides.length;
+    if (previous) previous.disabled = index === 0;
+    if (next) next.disabled = index + 1 === data.slides.length;
     canvas.replaceChildren();
     drawSlide(canvas, slide, index + 1, true);
     markers();
@@ -658,10 +741,12 @@ function renderSlides() {
   if (!data.slides.length) throw new Error('Presentation has no slides.');
   buildThumbnails();
   slideEditor = buildSlideEditor({ base: slideBase, data, labels, toolbar, workbench, canvas, repaint, report, copy: slideCopy,
-    updatePages,
+    paintBackground: (background) => drawSlideBackground(canvas, background, true),
+    updatePages, desktop,
     setMoveControls: (busy) => {
-      moveEarlier.disabled = busy || active === 0;
-      moveLater.disabled = busy || active === data.slides.length - 1;
+      if (moveEarlier) moveEarlier.disabled = busy || active === 0;
+      if (moveLater) moveLater.disabled = busy || active === data.slides.length - 1;
+      if (desktop) appendPage.disabled = busy;
     },
     active: () => active, navigate: show,
     areaMode: () => {
@@ -891,12 +976,16 @@ function drawSlidePicture(box, picture, annotate) {
   else drawPicture(box, picture, () => unavailable('decode'));
 }
 
-function drawSlide(canvas, slide, number, annotate) {
-  const background = slide.background;
+function drawSlideBackground(canvas, background, annotate) {
+  canvas.querySelector(':scope > :is(.slide-picture, .slide-picture-placeholder)')?.remove();
   canvas.removeAttribute('data-image-issue');
   canvas.style.background = background.type === 'solid' ? background.color : background.type === 'gradient' ?
     'linear-gradient(' + (background.angle + 90) + 'deg,' + background.stops.map((stop) => stop.color + ' ' + stop.offset + '%').join(',') + ')' : '#fff';
   if (background.type === 'image') drawSlidePicture(canvas, background, annotate);
+}
+
+function drawSlide(canvas, slide, number, annotate) {
+  drawSlideBackground(canvas, slide.background, annotate);
   if (annotate) canvas.dataset.location = 'Slide ' + number;
   for (const shape of slide.shapes) {
     const box = element('div', undefined, canvas, 'shape');
@@ -1257,10 +1346,11 @@ window.reviewOfficeSlides = async () => {
     report('error', { message: String(error.message || error).slice(0, 300) });
   }
 };
-window.renderOffice = (type, strings, copy = false) => {
+window.renderOffice = (type, strings, copy = false, desktop = false) => {
   try {
     format = type;
     document.documentElement.classList.toggle('presentation', type === 'pptx');
+    document.documentElement.toggleAttribute('data-slide-desktop', type === 'pptx' && desktop);
     document.documentElement.removeAttribute('data-slide-pointer');
     labels = strings;
     slideCopy = copy;

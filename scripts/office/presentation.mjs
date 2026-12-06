@@ -168,7 +168,7 @@ export function editPptxEntries(entries, main, edits, options = {}) {
       throw new Error('Choose one PowerPoint edit per operation.');
     }
     if (moveSlide !== undefined) {
-      if (moveSlide !== -1 && moveSlide !== 1) throw new Error('Slide movement must be -1 or 1.');
+      if (!Number.isSafeInteger(moveSlide) || moveSlide === 0) throw new Error('Slide movement must be a nonzero integer.');
       const order = children(list, NS, 'sldId');
       const neighbor = order[order.indexOf(anchor) + moveSlide];
       if (!neighbor) throw new Error('Slide movement is outside the presentation.');
