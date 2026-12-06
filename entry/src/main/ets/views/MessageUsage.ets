@@ -34,9 +34,9 @@ export struct MessageUsage {
   private speed(): string { return this.usage().latestOutputTokensPerSecond!.toFixed(1) + ' tok/s'; }
 
   @Builder
-  metric(icon: Resource | undefined, value: () => string) {
+  metric(icon: Resource, value: () => string) {
     Row({ space: 3 }) {
-      if (icon) { SymbolGlyph(icon).fontSize(12).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no') }
+      SymbolGlyph(icon).fontSize(12).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
       Text(value()).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary'))
         .maxLines(1)
     }
@@ -62,10 +62,10 @@ export struct MessageUsage {
                 this.metric($r('sys.symbol.gauge_with_dots_needle_33percent'), () => this.speed())
               }
               if (this.usage().reported > 0) {
-                this.metric(undefined, () => t('输入 {0}', [compactNumber(this.usage().input)]))
-                this.metric(undefined, () => t('输出 {0}', [compactNumber(this.usage().output)]))
+                this.metric($r('sys.symbol.arrow_down'), () => t('输入 {0}', [compactNumber(this.usage().input)]))
+                this.metric($r('sys.symbol.arrow_up'), () => t('输出 {0}', [compactNumber(this.usage().output)]))
               }
-              this.metric(undefined, () => t('缓存命中 {0}', [this.rate()]))
+              this.metric($r('sys.symbol.rectangle_stack'), () => t('缓存命中 {0}', [this.rate()]))
               if (this.usage().reported < this.usage().requests) {
                 Text(t(' · {0} 次用量未报告', [this.usage().requests - this.usage().reported]))
                   .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary'))

@@ -1,11 +1,22 @@
-import { ArrowRight, ArrowUp, ChartColumn, ChartLine, ChartPie, ChevronLeft, ChevronRight, Circle, Image,
-  LayoutGrid, MessageSquareText, Minus, Move, PanelLeft, Paperclip, Plus, Scan, Shapes, Square, SquarePlus,
-  Table2, Type, X, createElement } from 'lucide';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart, ArrowDown, ArrowRight, ArrowUp, Bold, CaseSensitive, ChartColumn, ChartLine, ChartPie, Check,
+  ChevronLeft, ChevronRight, ChevronsDown, ChevronsUp, Circle, Crop, Ellipsis, Image, Italic, Layers, LayoutGrid, Link2, Maximize2, MessageSquareText,
+  Minimize2, Minus, Monitor, Move, PaintBucket, Paintbrush, PanelLeft, Paperclip, Pencil, Plus, Redo2, RotateCcw,
+  Save, Scan, Shapes, Sparkles, Square, SquareDashed, SquarePlus, Strikethrough, Table2, Trash2, Type, Underline, Undo2, X,
+  createElement } from 'lucide';
+import { revealSlideSurface } from './slide-motion.mjs';
 
-const icons = { slide: SquarePlus, text: Type, image: Image, chart: ChartColumn, shape: Shapes,
+const icons = { slide: SquarePlus, text: Type, image: Image, crop: Crop, chart: ChartColumn, shape: Shapes,
   table: Table2, annotate: MessageSquareText, pages: PanelLeft, previous: ChevronLeft, next: ChevronRight,
-  insert: LayoutGrid, plus: Plus, place: Scan, move: Move, asset: Paperclip, submit: ArrowUp, close: X,
-  bar: ChartColumn, lineChart: ChartLine, doughnut: ChartPie, rect: Square, ellipse: Circle, rightArrow: ArrowRight, line: Minus };
+  insert: LayoutGrid, plus: Plus, place: Scan, move: Move, moveEarlier: ArrowUp, moveLater: ArrowDown,
+  asset: Paperclip, submit: ArrowUp, generate: Sparkles, close: X,
+  bar: ChartColumn, lineChart: ChartLine, doughnut: ChartPie, rect: Square, ellipse: Circle, rightArrow: ArrowRight, line: Minus,
+  format: Paintbrush, save: Save, undo: Undo2, redo: Redo2, background: Monitor, layers: Layers,
+  layerFront: ChevronsUp, layerForward: ArrowUp, layerBackward: ArrowDown, layerBack: ChevronsDown,
+  check: Check, edit: Pencil, delete: Trash2, reset: RotateCcw, expand: Maximize2, collapse: Minimize2,
+  bold: Bold, italic: Italic, underline: Underline, strike: Strikethrough, link: Link2, left: AlignLeft, center: AlignCenter,
+  right: AlignRight, justify: AlignJustify, top: AlignVerticalJustifyStart, middle: AlignVerticalJustifyCenter, bottom: AlignVerticalJustifyEnd,
+  textStyle: CaseSensitive, fill: PaintBucket, border: SquareDashed, more: Ellipsis };
 
 const presets = { chart: ['bar', 'line', 'doughnut'], shape: ['rect', 'ellipse', 'rightArrow', 'line'] };
 
@@ -58,6 +69,7 @@ export function buildInsertPicker(trigger, labels, choose) {
     dialog.classList.remove('with-presets');
     previous?.setAttribute('aria-expanded', 'false');
     position();
+    if (previous && dialog.open && dialog.classList.contains('compact')) revealSlideSurface(categories, -6, 0);
     return previous;
   }
 
@@ -77,6 +89,7 @@ export function buildInsertPicker(trigger, labels, choose) {
       detail.hidden = false;
       dialog.classList.add('with-presets');
       position();
+      revealSlideSurface(detail, 6, 0);
     }
     if (focus) detail.querySelector('button:not(.preset-back)').focus();
   }
@@ -102,8 +115,10 @@ export function buildInsertPicker(trigger, labels, choose) {
   trigger.setAttribute('aria-controls', dialog.id);
   dialog.setAttribute('aria-label', labels.insert);
   trigger.onclick = () => {
+    back();
     dialog.showModal();
     position();
+    revealSlideSurface(dialog, 0, -4);
     categories.firstElementChild.focus();
     trigger.setAttribute('aria-expanded', 'true');
     window.addEventListener('resize', position);
@@ -111,6 +126,7 @@ export function buildInsertPicker(trigger, labels, choose) {
     viewport?.addEventListener('scroll', position);
   };
   dialog.onclose = () => {
+    if (dialog.open) return;
     back();
     trigger.setAttribute('aria-expanded', 'false');
     window.removeEventListener('resize', position);

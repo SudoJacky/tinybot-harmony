@@ -1,7 +1,9 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { HsvPalette } from '../common/HsvPalette';
+import { NumericSlider } from '../common/NumericSlider';
 import { Btn, Font, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
-import { colorHsv, hsvColor } from '../model/Appearance';
+import { rgbColor } from '../model/Appearance';
 import { MAX_BROWSER_ANNOTATION_NOTE } from '../model/BrowserAnnotationContent';
 import { BROWSER_STYLE_PROPERTIES, BrowserElementSelection } from '../model/BrowserScripts';
 import { t } from '../model/I18n';
@@ -25,17 +27,8 @@ export struct BrowserElementEditor {
   @State private value: string = '';
   @State private typed: boolean = false;
   @State private working: boolean = false;
-  @State private hue: number = 0;
-  @State private saturation: number = 0;
-  @State private colorValue: number = 0;
-  @State private paletteWidth: number = 1;
+  @State private pickerColor: string = '#000000';
   private pendingValue?: string;
-  private readonly paletteHeight: number = 92;
-  private readonly hueGradient: LinearGradient = new LinearGradient([
-    { color: '#FF0000', offset: 0 }, { color: '#FFFF00', offset: 1 / 6 }, { color: '#00FF00', offset: 2 / 6 },
-    { color: '#00FFFF', offset: 3 / 6 }, { color: '#0000FF', offset: 4 / 6 }, { color: '#FF00FF', offset: 5 / 6 },
-    { color: '#FF0000', offset: 1 }
-  ]);
 
   private title(property: string): string {
     switch (property) {
@@ -68,10 +61,16 @@ export struct BrowserElementEditor {
     return undefined;
   }
   private hex(value: string): string {
-    if (/^#[a-f0-9]{6}$/i.test(value)) { return value; }
+    if (/^#[a-f0-9]{6}$/i.test(value)) { return value.toUpperCase(); }
     const match = /^rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)/i.exec(value);
     if (!match) { return '#000000'; }
-    return '#' + match.slice(1, 4).map((channel) => Number(channel).toString(16).padStart(2, '0')).join('');
+    const channels = match.slice(1, 4).map((channel) => Math.min(255, Number(channel)));
+    return rgbColor(channels[0], channels[1], channels[2]);
+  }
+  private displayedValue(property: string): string {
+    const value = this.current(property);
+    // Keep computed CSS visible when it may carry alpha or use another color space.
+    return this.color(property) && /^(#[a-f0-9]{6}$|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)$)/i.test(value) ? this.hex(value) : value;
   }
   private color(property: string): boolean { return property === 'color' || property === 'background-color'; }
 
@@ -79,10 +78,7 @@ export struct BrowserElementEditor {
     if (this.working || this.capturing || !await this.commit()) { return; }
     this.property = this.property === property ? '' : property;
     this.value = this.current(this.property);
-    if (this.color(this.property)) {
-      const hsv = colorHsv(this.hex(this.value), this.hue);
-      this.hue = hsv.hue; this.saturation = hsv.saturation; this.colorValue = hsv.value;
-    }
+    if (this.color(this.property)) { this.pickerColor = this.hex(this.value); }
   }
   private async commit(): Promise<boolean> {
     if (!this.typed) { return true; }
@@ -91,16 +87,14 @@ export struct BrowserElementEditor {
       const value = this.property === 'text' ? this.value : this.value.trim();
       if (!await this.onStyle(this.property, value)) { return false; }
       this.typed = false;
-      if (this.color(this.property)) {
-        const hsv = colorHsv(this.hex(value), this.hue);
-        this.hue = hsv.hue; this.saturation = hsv.saturation; this.colorValue = hsv.value;
-      }
+      if (this.color(this.property)) { this.pickerColor = this.hex(value); }
       return true;
     } finally { this.working = false; }
   }
   private async preview(value: string): Promise<void> {
     if (this.capturing) { return; }
     this.value = value; this.typed = false; this.pendingValue = value;
+    if (this.color(this.property)) { this.pickerColor = value; }
     if (this.working) { return; }
     this.working = true;
     try {
@@ -121,48 +115,12 @@ export struct BrowserElementEditor {
       if (await this.onReset()) { this.property = ''; this.typed = false; }
     } finally { this.working = false; }
   }
-  private selectColor(event: GestureEvent): void {
-    const point = event.fingerList.find((finger: FingerInfo) => !!finger);
-    if (!point) { return; }
-    this.saturation = Math.max(0, Math.min(1, point.localX / this.paletteWidth));
-    this.colorValue = 1 - Math.max(0, Math.min(1, point.localY / this.paletteHeight));
-    this.preview(hsvColor(this.hue, this.saturation, this.colorValue));
-  }
-
-  @Builder
-  private colorPicker() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack() {
-        Column().width('100%').height('100%').backgroundColor(hsvColor(this.hue, 1, 1))
-          .linearGradient({ direction: GradientDirection.Right, colors: [['#FFFFFFFF', 0], ['#00FFFFFF', 1]] })
-        Column().width('100%').height('100%')
-          .linearGradient({ direction: GradientDirection.Bottom, colors: [['#00000000', 0], ['#FF000000', 1]] })
-      }.width('100%').height('100%').borderRadius(Radius.sm).clip(true).hitTestBehavior(HitTestMode.None)
-      Circle().width(16).height(16).fill(hsvColor(this.hue, this.saturation, this.colorValue))
-        .stroke(Color.White).strokeWidth(2).shadow({ radius: 2, color: '#66000000' })
-        .position({ x: this.paletteWidth * this.saturation - 8, y: this.paletteHeight * (1 - this.colorValue) - 8 })
-        .hitTestBehavior(HitTestMode.None)
-    }.width('100%').height(this.paletteHeight).accessibilityLevel('no-hide-descendants')
-      .onAreaChange((_old: Area, area: Area) => { this.paletteWidth = Math.max(1, Number(area.width)); })
-      .priorityGesture(GestureGroup(GestureMode.Exclusive,
-        PanGesture({ fingers: 1, isFingerCountLimited: true, direction: PanDirection.All, distance: 0 })
-          .onActionStart((event: GestureEvent) => this.selectColor(event))
-          .onActionUpdate((event: GestureEvent) => this.selectColor(event)),
-        TapGesture().onAction((event: GestureEvent) => this.selectColor(event))))
-    Slider({ value: this.hue, min: 0, max: 360, step: 1 }).width('100%').height(30)
-      .trackColor(this.hueGradient).trackThickness(10).selectedColor(Color.Transparent).blockSize({ width: 16, height: 16 })
-      .blockColor(hsvColor(this.hue, 1, 1)).blockBorderColor(Color.White).blockBorderWidth(2)
-      .accessibilityText(t('色相')).onChange((hue: number) => {
-        this.hue = hue; this.preview(hsvColor(hue, this.saturation, this.colorValue));
-      })
-  }
-
   @Builder
   private numericSlider(config: NumericStyle) {
-    Slider({ value: this.sliderValue(config), min: config.min, max: config.max, step: config.step })
-      .id('browser-annotation-number-' + this.property).width('100%').height(36).showTips(true, this.value)
-      .selectedColor(this.appearance.accent).accessibilityText(this.title(this.property))
-      .onChange((value: number) => this.preview(String(Number(value.toFixed(2))) + config.unit))
+    NumericSlider({ value: this.sliderValue(config), min: config.min, max: config.max, step: config.step,
+      compId: 'browser-annotation-number-' + this.property, interactive: !this.capturing,
+      tip: this.value, accent: this.appearance.accent, label: this.title(this.property),
+      onChange: (value: number) => { this.preview(String(Number(value.toFixed(2))) + config.unit); } })
   }
 
   private sliderValue(config: NumericStyle): number {
@@ -173,25 +131,32 @@ export struct BrowserElementEditor {
 
   @Builder
   private propertyRow(property: string) {
-    Column() {
+    Column({ space: this.color(property) ? Space.xs : 0 }) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: Space.xs }) {
           Text(this.title(property)).fontFamily(this.appearance.fontFamily).fontSize(Font.small).layoutWeight(1)
             .fontColor($r('app.color.text_primary'))
           Row({ space: Space.xs }) {
-            if (this.color(property)) {
-              Circle().width(15).height(15).fill(this.hex(this.current(property)))
-                .stroke($r('app.color.divider')).strokeWidth(0.5)
-            }
-            Text(this.current(property)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
+            Text(this.displayedValue(property)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary')).constraintSize({ maxWidth: 136 })
+            if (this.color(property)) {
+              Circle().width(20).height(20).fill(this.hex(this.current(property)))
+                .stroke($r('app.color.divider')).strokeWidth(0.5).accessibilityLevel('no')
+            }
           }.padding({ left: 8, right: 8, top: 5, bottom: 5 }).borderRadius(Radius.sm)
-            .backgroundColor($r('app.color.surface_variant'))
+            .backgroundColor(this.color(property) ? Color.Transparent : $r('app.color.surface_variant'))
         }.width('100%')
-      }.id('browser-annotation-property-' + property).height(38).width('100%').padding({ left: 4, right: 4 })
-        .backgroundColor(Color.Transparent).enabled(!this.capturing).onClick(() => this.choose(property))
+      }.id('browser-annotation-property-' + property).height(this.color(property) ? 42 : 38).width('100%')
+        .padding({ left: this.color(property) ? 12 : 4, right: 4 }).borderRadius(this.color(property) ? 14 : 0)
+        .backgroundColor(this.color(property) ? $r('app.color.surface') : Color.Transparent)
+        .border({ width: this.color(property) ? 0.5 : 0, color: $r('app.color.divider') })
+        .enabled(!this.capturing).onClick(() => this.choose(property))
       if (this.property === property) {
-        Column({ space: 2 }) {
+        Column({ space: this.color(property) ? Space.sm : 2 }) {
+          if (this.color(property)) {
+            HsvPalette({ color: this.pickerColor, compact: true, interactive: !this.capturing, idPrefix: 'browser-annotation-' + property,
+              onColor: (color: string) => { this.preview(color); } })
+          }
           Row({ space: Space.xs }) {
             TextInput({ text: this.value }).id('browser-annotation-value').fontFamily(this.appearance.fontFamily)
               .fontSize(Font.small).height(34).layoutWeight(1).maxLength(property === 'text' ? 160 : 120)
@@ -202,7 +167,6 @@ export struct BrowserElementEditor {
               disabled: !this.typed || this.working, onTap: () => this.commit() })
           }.width('100%')
           if (this.numeric(property)) { this.numericSlider(this.numeric(property)!) }
-          if (this.color(property)) { this.colorPicker() }
         }.padding({ left: 4, right: 4, bottom: 4 }).width('100%')
       }
       Divider().strokeWidth(0.5).color($r('app.color.divider'))

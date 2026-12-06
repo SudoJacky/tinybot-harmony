@@ -1,7 +1,11 @@
-import { readOfficePreview } from './preview.mjs';
+import { readOfficePreview, readPptxPreview } from './preview.mjs';
+import { openPackage } from './package.mjs';
 import { drawSlideChart } from './slide-chart-view.mjs';
 import { buildInsertPicker, presetKey, slideIcon } from './slide-controls.mjs';
 import { bindDraftDrag, decorateDraft, initialDraftBounds, positionDraft } from './slide-draft.mjs';
+import { buildSlideEditor, drawPicture } from './slide-editor.mjs';
+import { gradientImage, slideShadow } from './slide-appearance.mjs';
+import { allowsSlideMotion, animateSlideChange, cancelSlideMotion, revealSlideSurface } from './slide-motion.mjs';
 
 const toolbar = document.getElementById('toolbar');
 const viewport = document.getElementById('viewport');
@@ -42,6 +46,10 @@ let placing = false;
 let placementHint;
 let originalPlacement;
 let insertOrigin;
+let slideBase;
+let slideEditor;
+let slideCopy;
+let assetChunks = [];
 
 function element(tag, text, parent, className) {
   const node = document.createElement(tag);
@@ -158,17 +166,22 @@ function clearTarget() {
     insertOrigin?.focus({ preventScroll: true });
     insertOrigin = undefined;
   }
-  else if (wasReviewing) (viewport.querySelector('.stage [data-element="' + CSS.escape(previousElement || '') + '"]') || modeButton).focus({ preventScroll: true });
+  else if (wasReviewing) {
+    const target = viewport.querySelector('.stage [data-element="' + CSS.escape(previousElement || '') + '"]');
+    if (target) target.focus({ preventScroll: true });
+    else slideEditor?.focusToolbar();
+  }
 }
 
 function lockSlideControls(locked) {
   for (const tool of toolbar.querySelectorAll('.creation-tools button')) tool.disabled = locked;
   modeButton.disabled = locked;
   const thumbnails = viewport.querySelector('.slides');
-  if (thumbnails) thumbnails.inert = locked;
+  if (thumbnails) thumbnails.inert = locked || !thumbnails.closest('.deck').classList.contains('with-rail');
   const pager = toolbar.querySelector('.slide-navigation');
   if (pager) pager.inert = locked;
   viewport.classList.toggle('writing', locked);
+  slideEditor?.setLock(locked);
 }
 
 function openComment(target, x, y, range) {
@@ -181,20 +194,26 @@ function openComment(target, x, y, range) {
   submitComment.textContent = target.insert ? labels.toDraft : labels.add;
   if (format === 'pptx') {
     const action = submitComment.textContent;
-    submitComment.replaceChildren(slideIcon('submit'));
+    const type = target.insert?.type;
+    const key = type && presetKey(type, target.insert.preset);
+    form.toggleAttribute('data-slide-comment', !type);
+    submitComment.replaceChildren(slideIcon(type ? 'submit' : 'check'));
     submitComment.setAttribute('aria-label', action);
     submitComment.title = action;
     submitComment.disabled = true;
     heading.hidden = false;
-    const type = target.insert?.type;
-    const key = type && presetKey(type, target.insert.preset);
-    targetTitle.replaceChildren(slideIcon(key || 'annotate'), type ? labels.kinds[key] : labels.annotate);
+    const caption = type ? labels.kinds[key] : target.objectId ? slideEditor?.objectTitle(target.objectId) :
+      target.bounds ? labels.editor.areaComment : labels.annotate;
+    targetTitle.replaceChildren(slideIcon(key || 'annotate'), element('span', caption || labels.annotate));
     pageContext.textContent = (type === 'slide' ? labels.afterPage : labels.page).replace('{0}', target.slide);
   }
   imagePath.hidden = assetField.hidden = target.insert?.type !== 'image';
   placementButton.hidden = !target.insert || target.insert.type === 'slide';
   note.placeholder = target.insert ? labels.prompts[target.insert.type] : labels.placeholder;
-  if (format === 'pptx') { note.style.height = ''; note.rows = 1; }
+  if (format === 'pptx') {
+    note.rows = 1;
+    fitNote();
+  }
   drawRequestOutline();
   if (range) {
     CSS.highlights?.set('office-annotation', new Highlight(range));
@@ -202,12 +221,23 @@ function openComment(target, x, y, range) {
     commentExcerpt.hidden = false;
   }
   positionComment();
+  if (format === 'pptx') animateSlideChange(form, { opacity: .25 }, { opacity: 1 });
   note.focus({ preventScroll: true });
 }
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!pending || !note.value.trim() || submitting) return;
+  if (slideEditor && !pending.insert) {
+    const target = pending;
+    const comment = note.value.trim();
+    if (!slideEditor.canComment()) return;
+    if (mode) setAnnotationMode(false);
+    clearTarget();
+    slideEditor.addComment(target, comment);
+    slideEditor.showComments();
+    return;
+  }
   submitting = true;
   placementButton.disabled = true;
   cancelComment.disabled = true;
@@ -241,12 +271,17 @@ form.addEventListener('keydown', (event) => {
 });
 modeButton.onclick = () => {
   if (submitting || (format === 'pptx' && pending)) { if (!form.hidden) note.focus(); return; }
-  mode = !mode;
   clearTarget();
+  setAnnotationMode(!mode);
+};
+
+function setAnnotationMode(value) {
+  mode = value;
   modeButton.setAttribute('aria-pressed', String(mode));
   viewport.classList.toggle('annotating', mode);
-  for (const node of viewport.querySelectorAll('[data-element]')) node.tabIndex = mode ? 0 : -1;
-};
+  slideEditor?.setAreaMode(mode);
+  for (const node of viewport.querySelectorAll('[data-object]')) node.tabIndex = mode || slideEditor ? 0 : -1;
+}
 
 window.updateOfficeImages = (paths) => {
   const list = document.getElementById('image-files');
@@ -283,18 +318,13 @@ function drawRequestOutline() {
   positionDraft(box, pending.bounds);
 }
 
-function insertLocation(type, name) {
-  const page = (type === 'slide' ? labels.afterPage : labels.page).replace('{0}', active + 1);
-  return type === 'slide' ? page : page + ' · ' + labels.insert + ' ' + name;
-}
-
 function markers() {
   if (markDialog.open) markDialog.close();
   for (const node of viewport.querySelectorAll('.pin, .stage-mark')) node.remove();
   const frame = viewport.querySelector('.stage .slide-frame');
   const groups = new Map();
   for (const mark of marks) {
-    if (mark.slide && mark.slide !== active + 1) continue;
+    if (mark.slideId && format === 'pptx' ? mark.slideId !== data.slides[active].id : mark.slide && mark.slide !== active + 1) continue;
     if (frame && (mark.bounds || mark.insert)) {
       const key = mark.bounds ? mark.bounds.x.toFixed(2) + ',' + mark.bounds.y.toFixed(2) : 'slide';
       if (!groups.has(key)) groups.set(key, []);
@@ -320,6 +350,7 @@ function markers() {
         element('p', mark.comment, entry);
       }
       markDialog.showModal();
+      if (format === 'pptx') revealSlideSurface(markDialog);
     }, label);
     pin.className = 'stage-mark';
     pin.classList.toggle('grouped', group.length > 1);
@@ -336,6 +367,17 @@ function styleRun(node, run) {
   node.style.fontStyle = run.italic ? 'italic' : '';
   node.style.color = run.color || '';
   if (run.font) node.style.fontFamily = run.font + ', sans-serif';
+}
+
+function styleSlideText(node, run, annotate) {
+  styleRun(node, run);
+  node.style.textDecorationLine = [run.underline && 'underline', run.strike && 'line-through'].filter(Boolean).join(' ');
+  if (!annotate) return;
+  node.dataset.textSize = String(run.size);
+  if (run.font) node.dataset.textFont = run.font;
+  if (run.color) node.dataset.textColor = run.color;
+  for (const key of ['bold', 'italic', 'underline', 'strike']) node.toggleAttribute('data-text-' + key, run[key]);
+  if (run.link) node.dataset.textLink = run.link;
 }
 
 function renderWord() {
@@ -397,10 +439,15 @@ document.addEventListener('selectionchange', () => {
 selectionAction.onpointerdown = (event) => event.preventDefault();
 
 function renderSlides() {
-  const deck = element('div', undefined, viewport, 'deck');
-  const rail = element('nav', undefined, deck, 'slides');
+  const desktop = document.documentElement.hasAttribute('data-slide-desktop');
+  const workbench = element('div', undefined, viewport, 'slide-workbench');
+  const deck = element('div', undefined, workbench, 'deck');
+  const railTrack = element('div', undefined, deck, 'slide-rail');
+  const railClip = element('div', undefined, railTrack, 'slide-rail-clip');
+  const rail = element('nav', undefined, railClip, 'slides');
   rail.id = 'slide-thumbnails';
   rail.setAttribute('aria-label', labels.thumbnails);
+  const railHeader = desktop ? element('div', undefined, rail, 'slide-rail-header') : null;
   const strip = element('div', undefined, rail, 'thumbnail-strip');
   const stage = element('section', undefined, deck, 'stage');
   const frame = element('div', undefined, stage, 'slide-frame');
@@ -413,35 +460,150 @@ function renderSlides() {
     if (open) revealCurrent();
   });
   pages.append(slideIcon('pages'));
-  const counter = element('span', undefined, pages);
+  const counter = element('span', undefined, railHeader ?? pages);
+  counter.setAttribute('aria-live', 'polite');
   pages.className = 'page-switch';
   pages.setAttribute('aria-controls', rail.id);
   function setRail(open) {
     deck.classList.toggle('with-rail', open);
+    rail.inert = !open || viewport.classList.contains('writing');
     pages.setAttribute('aria-expanded', String(open));
+    if (railHeader) {
+      const focused = document.activeElement === pages;
+      (open ? railHeader : navigation).append(pages);
+      if (focused) pages.focus({ preventScroll: true });
+    }
   }
-  setRail(!narrow.matches);
-  narrow.onchange = () => setRail(!narrow.matches);
-  const previous = button('', navigation, () => show(active - 1), labels.previous);
-  previous.append(slideIcon('previous'));
-  const next = button('', navigation, () => show(active + 1), labels.next);
-  next.append(slideIcon('next'));
+  railTrack.addEventListener('transitionend', (event) => {
+    if (event.target === railTrack && event.propertyName === 'grid-template-rows') revealCurrent();
+  });
+  deck.addEventListener('transitionend', (event) => {
+    if (event.target === deck && event.propertyName === 'grid-template-columns') revealCurrent();
+  });
+  setRail(desktop || !narrow.matches);
+  if (!desktop) narrow.onchange = () => setRail(!narrow.matches);
+  const previous = desktop ? null : button('', navigation, () => show(active - 1), labels.previous);
+  previous?.append(slideIcon('previous'));
+  const next = desktop ? null : button('', navigation, () => show(active + 1), labels.next);
+  next?.append(slideIcon('next'));
   slideResize = new ResizeObserver((entries) => {
     for (const { target, contentRect } of entries) {
       target.resizeSlide(contentRect);
     }
   });
   const thumbnails = [];
-  for (let index = 0; index < data.slides.length; index++) {
-    const item = button('', strip, () => show(index));
+  let dragged;
+  let dropTarget;
+  function clearDrop() {
+    dropTarget?.removeAttribute('data-drop-position');
+    dropTarget = undefined;
+  }
+
+  function dropPosition(event) {
+    const target = event.target.closest('.slide-thumbnail');
+    if (!dragged || !target || target === dragged || rail.inert || appendPage.disabled) return;
+    const from = thumbnails.indexOf(dragged);
+    const index = thumbnails.indexOf(target);
+    const bounds = target.getBoundingClientRect();
+    const before = event.clientY < bounds.top + bounds.height / 2;
+    const to = index + Number(!before) - Number(from < index);
+    if (from !== to) return { target, from, to, before };
+  }
+
+  if (desktop) {
+    strip.ondragover = (event) => {
+      clearDrop();
+      const position = dropPosition(event);
+      if (!position) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      dropTarget = position.target;
+      dropTarget.dataset.dropPosition = position.before ? 'before' : 'after';
+    };
+    strip.ondragleave = (event) => {
+      if (!strip.contains(event.relatedTarget)) clearDrop();
+    };
+    strip.ondrop = (event) => {
+      const position = dropPosition(event);
+      clearDrop();
+      if (!position) return;
+      event.preventDefault();
+      slideEditor.moveSlide(position.to - position.from, position.from);
+    };
+  }
+
+  function numberThumbnail(item, index) {
     item.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
-    const miniature = element('span', undefined, item, 'slide-frame thumbnail');
-    miniature.setAttribute('aria-hidden', 'true');
-    const canvas = element('span', undefined, miniature, 'slide');
-    drawSlide(canvas, data.slides[index], index + 1, false);
-    element('span', String(index + 1), item, 'slide-number');
-    thumbnails.push(item);
-    scaleSlide(miniature, canvas);
+    item.lastElementChild.textContent = index + 1;
+  }
+  function buildThumbnails() {
+    for (const item of thumbnails) slideResize.unobserve(item.firstElementChild);
+    thumbnails.length = 0;
+    strip.replaceChildren();
+    data.slides.forEach((slide, index) => {
+      const item = button('', strip, () => show(thumbnails.indexOf(item)));
+      item.className = 'slide-thumbnail';
+      if (desktop) {
+        item.draggable = true;
+        item.ondragstart = (event) => {
+          if (appendPage.disabled || !slideEditor.finishText()) { event.preventDefault(); return; }
+          dragged = item;
+          item.classList.add('dragging');
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', '');
+        };
+        item.ondragend = () => {
+          item.classList.remove('dragging');
+          dragged = undefined;
+          clearDrop();
+        };
+        item.onkeydown = (event) => {
+          if (event.ctrlKey || event.metaKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+          const direction = event.key === 'ArrowUp' ? -1 : 1;
+          const index = thumbnails.indexOf(item);
+          event.preventDefault();
+          if (!thumbnails[index + direction]) return;
+          if (event.altKey) slideEditor.moveSlide(direction, index);
+          else {
+            show(index + direction);
+            if (active === index + direction) thumbnails[active].focus({ preventScroll: true });
+          }
+        };
+      }
+      const miniature = element('span', undefined, item, 'slide-frame thumbnail');
+      miniature.setAttribute('aria-hidden', 'true');
+      const preview = element('span', undefined, miniature, 'slide');
+      drawSlide(preview, slide, index + 1, false);
+      element('span', undefined, item, 'slide-number');
+      numberThumbnail(item, index);
+      thumbnails.push(item);
+      scaleSlide(miniature, preview);
+    });
+    if (desktop) strip.append(appendPage);
+  }
+
+  function updatePages(index, moved) {
+    if (!moved) {
+      buildThumbnails();
+      show(index);
+      return;
+    }
+    const focused = document.activeElement;
+    const { from, to } = moved;
+    const first = Math.min(from, to), last = Math.max(from, to);
+    const before = allowsSlideMotion() && thumbnails.slice(first, last + 1).map((node) => [node, node.getBoundingClientRect()]);
+    for (const [node] of before || []) cancelSlideMotion(node);
+    const [item] = thumbnails.splice(from, 1);
+    thumbnails.splice(to, 0, item);
+    strip.insertBefore(item, thumbnails[to + 1] ?? (desktop ? appendPage : null));
+    for (let i = first; i <= last; i++) numberThumbnail(thumbnails[i], i);
+    show(index, true);
+    if (focused === item) item.focus({ preventScroll: true });
+    for (const [node, origin] of before || []) {
+      const end = node.getBoundingClientRect();
+      animateSlideChange(node, { translate: (origin.left - end.left) + 'px ' + (origin.top - end.top) + 'px' },
+        { translate: '0px 0px' }, 190);
+    }
   }
   const canvas = element('div', undefined, frame, 'slide');
   canvas.tabIndex = -1;
@@ -464,13 +626,33 @@ function renderSlides() {
   more.removeAttribute('title');
   more.dataset.tip = labels.insert;
   buildInsertPicker(more, labels, (type, preset) => insert(type, preset, more));
-  const appendPage = button('', rail, () => insert('slide', undefined, appendPage), labels.kinds.slide);
+  const railActions = desktop ? null : element('div', undefined, rail, 'rail-actions');
+  const moveEarlier = desktop ? null : moveControl(-1, labels.editor.moveSlideEarlier, 'moveEarlier');
+  const moveLater = desktop ? null : moveControl(1, labels.editor.moveSlideLater, 'moveLater');
+  function moveControl(direction, label, icon) {
+    const control = button('', railActions, (event) => {
+      if (slideEditor.moveSlide(direction) && control.disabled && event.detail === 0) {
+        thumbnails[active].focus({ preventScroll: true });
+      }
+    }, label);
+    control.className = 'rail-move';
+    control.append(slideIcon(icon));
+    return control;
+  }
+  const appendPage = button('', railActions ?? strip, () => {
+    if (desktop) slideEditor.insert('slide', data.slides.length - 1);
+    else insert('slide', undefined, appendPage);
+  }, labels.kinds.slide);
   appendPage.className = 'rail-add';
-  appendPage.append(slideIcon('plus'));
+  if (desktop) {
+    const tile = element('span', undefined, appendPage, 'thumbnail');
+    tile.style.aspectRatio = data.width + ' / ' + data.height;
+    tile.append(slideIcon('plus'));
+  } else appendPage.append(slideIcon('plus'));
   modeButton.replaceChildren(slideIcon('annotate'));
   modeButton.setAttribute('aria-label', labels.annotate);
   modeButton.dataset.tip = labels.annotate;
-  toolbar.append(modeButton);
+  modeButton.hidden = true;
   placementHint = element('span', undefined, toolbar);
   placementHint.id = 'placement-hint';
   placementHint.setAttribute('role', 'status');
@@ -487,6 +669,11 @@ function renderSlides() {
     viewport.style.removeProperty('--review-height');
     placementHint.hidden = false;
     viewport.classList.add('annotating');
+    // Coordinate selection starts on the final canvas geometry.
+    for (const animation of workbench.getAnimations({ subtree: true })) {
+      if (animation.transitionProperty?.startsWith('grid-template-')) animation.finish();
+    }
+    revealSlideSurface(placementHint);
     canvas.focus({ preventScroll: true });
   };
   imagePath.placeholder = labels.asset;
@@ -500,41 +687,83 @@ function renderSlides() {
   note.before(promptRow);
   promptRow.append(note, submitComment);
   function insert(type, preset, origin) {
+    if (['slide', 'text', 'image'].includes(type)) { slideEditor.insert(type); return; }
+    if (!slideEditor.finishText()) return;
     insertOrigin = origin;
     origin.setAttribute('data-editing', '');
-    const after = type === 'slide';
-    const location = insertLocation(type, labels.kinds[presetKey(type, preset)]);
+    const location = labels.page.replace('{0}', active + 1) + ' · ' + labels.insert + ' ' + labels.kinds[presetKey(type, preset)];
     const rect = canvas.getBoundingClientRect();
-    const bounds = after ? undefined : initialDraftBounds(type, preset, data.slides[active], data.width / data.height);
-    openComment({ kind: 'slide', slide: active + 1, location, insert: { type, preset }, bounds },
+    const bounds = initialDraftBounds(type, preset, data.slides[active], data.width / data.height);
+    openComment({ kind: 'slide', slide: active + 1, slideId: data.slides[active].id, location, insert: { type, preset }, bounds },
       rect.left + rect.width / 2, rect.top);
   }
 
   function revealCurrent() {
-    if (rail.clientWidth) thumbnails[active].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (!rail.inert && rail.clientWidth) thumbnails[active]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  function show(index) {
+  function repaint(index, draft) {
+    const slide = draft ?? data.slides[index];
+    if (!draft) {
+      const thumbnail = thumbnails[index].querySelector('.slide');
+      thumbnail.replaceChildren();
+      drawSlide(thumbnail, slide, index + 1, false);
+    }
+    if (index === active) {
+      canvas.replaceChildren();
+      drawSlide(canvas, slide, index + 1, true);
+      markers();
+    }
+  }
+
+  function show(index, keepSelection = false) {
     const slide = data.slides[index];
-    if (!slide || submitting || pending) return;
-    clearTarget();
+    if (!slide || submitting || pending || (slideEditor && !slideEditor.finishText())) return;
+    const direction = index - active;
     active = index;
+    clearTarget();
     canvas.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
     thumbnails.forEach((item, i) => item.setAttribute('aria-current', String(i === index)));
     counter.textContent = (index + 1) + ' / ' + data.slides.length;
     pages.setAttribute('aria-label', labels.thumbnails + ' · ' + counter.textContent);
     pages.title = labels.thumbnails;
-    appendPage.setAttribute('aria-label', labels.afterPage.replace('{0}', index + 1));
+    appendPage.setAttribute('aria-label', labels.afterPage.replace('{0}', desktop ? data.slides.length : index + 1));
     appendPage.title = appendPage.getAttribute('aria-label');
-    previous.disabled = index === 0;
-    next.disabled = index + 1 === data.slides.length;
+    if (previous) previous.disabled = index === 0;
+    if (next) next.disabled = index + 1 === data.slides.length;
     canvas.replaceChildren();
     drawSlide(canvas, slide, index + 1, true);
     markers();
+    if (!keepSelection) slideEditor?.changePage();
+    if (!keepSelection && direction) revealSlideSurface(frame, Math.sign(direction) * 10, 0);
     revealCurrent();
   }
 
   if (!data.slides.length) throw new Error('Presentation has no slides.');
+  buildThumbnails();
+  slideEditor = buildSlideEditor({ base: slideBase, data, labels, toolbar, workbench, canvas, repaint, report, copy: slideCopy,
+    paintBackground: (background) => drawSlideBackground(canvas, background, true),
+    updatePages, desktop,
+    setMoveControls: (busy) => {
+      if (moveEarlier) moveEarlier.disabled = busy || active === 0;
+      if (moveLater) moveLater.disabled = busy || active === data.slides.length - 1;
+      if (desktop) appendPage.disabled = busy;
+    },
+    active: () => active, navigate: show,
+    areaMode: () => {
+      setAnnotationMode(!mode);
+      if (mode) canvas.focus({ preventScroll: true });
+    },
+    commentTarget: (id) => {
+      if (pending) return;
+      if (mode) setAnnotationMode(false);
+      const node = id && canvas.querySelector('[data-object="' + CSS.escape(id) + '"]');
+      const anchor = node || canvas;
+      const rect = anchor.getBoundingClientRect();
+      openComment({ kind: 'slide', slide: active + 1, slideId: data.slides[active].id, objectId: id,
+        elementId: node?.dataset.element, location: anchor.dataset.location, bounds: node ? relativeBox(node, canvas) : undefined },
+      rect.left + rect.width / 2, rect.top);
+    } });
   show(active);
   bindSlideAnnotations(canvas);
 }
@@ -547,7 +776,9 @@ function finishPlacement(bounds, x, y) {
   drawRequestOutline();
   commentAnchor = { x, y };
   form.hidden = false;
+  fitNote();
   positionComment();
+  animateSlideChange(form, { opacity: .25 }, { opacity: 1 });
   note.focus({ preventScroll: true });
 }
 
@@ -593,6 +824,7 @@ function bindSlideAnnotations(canvas) {
   }
 
   canvas.onkeydown = (event) => {
+    if (event.target.closest('[contenteditable]')) return;
     if (placing) {
       const box = pending.bounds;
       const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -614,14 +846,33 @@ function bindSlideAnnotations(canvas) {
       return;
     }
     if (pending) return;
-    if (!mode || (event.key !== 'Enter' && event.key !== ' ')) return;
-    const anchor = event.target.closest('[data-element]');
+    if (event.key === 'Escape' && mode) { setAnnotationMode(false); return; }
+    if (!mode && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      slideEditor?.openObjectMenu(event);
+      return;
+    }
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const anchor = event.target.closest('[data-object]');
     if (!anchor) return;
     highlight(null);
     event.preventDefault();
+    if (!mode) { slideEditor?.editText(anchor.dataset.object); return; }
     const bounds = anchor.getBoundingClientRect();
-    openComment({ kind: 'slide', slide: active + 1, elementId: anchor.dataset.element, location: anchor.dataset.location,
+    openComment({ kind: 'slide', slide: active + 1, slideId: data.slides[active].id, objectId: anchor.dataset.object,
+      elementId: anchor.dataset.element, location: anchor.dataset.location,
       bounds: relativeBox(anchor, canvas), excerpt: (anchor.dataset.excerpt || anchor.textContent).slice(0, 1000) }, bounds.right, bounds.bottom);
+  };
+  canvas.onclick = (event) => {
+    if (!mode && !pending && !event.target.closest('button, .slide-edit-outline, [contenteditable]')) {
+      slideEditor?.select(shapeAt(event.target)?.dataset.object);
+    }
+  };
+  canvas.oncontextmenu = (event) => {
+    if (!mode && !pending) slideEditor?.openObjectMenu(event);
+  };
+  canvas.ondblclick = (event) => {
+    const id = shapeAt(event.target)?.dataset.object;
+    if (id && !mode && !pending) slideEditor?.editText(id, event);
   };
   let drag;
   canvas.onpointerdown = (event) => {
@@ -675,8 +926,9 @@ function bindSlideAnnotations(canvas) {
       return box.right >= bounds.left + Number(left) * bounds.width && box.left <= bounds.left + Number(right) * bounds.width &&
         box.bottom >= bounds.top + Number(top) * bounds.height && box.top <= bounds.top + Number(bottom) * bounds.height;
     }).map((node) => node.dataset.excerpt || node.textContent).join('\n') : anchor === canvas ? '' : anchor.dataset.excerpt || anchor.textContent;
-    openComment({ kind: 'slide', slide: active + 1, elementId: region ? undefined : anchor.dataset.element,
-      location, bounds: region || anchor === canvas ? selected : relativeBox(anchor, canvas),
+    openComment({ kind: 'slide', slide: active + 1, slideId: data.slides[active].id, objectId: region ? undefined : anchor.dataset.object,
+      elementId: region ? undefined : anchor.dataset.element, location,
+      bounds: region ? selected : anchor === canvas ? undefined : relativeBox(anchor, canvas),
       excerpt: excerpt.slice(0, 1000) }, event.clientX + 8, event.clientY + 8);
   };
 }
@@ -704,24 +956,55 @@ function drawVector(box, shape) {
   const path = document.createElementNS(ns, tag);
   for (const [key, value] of Object.entries(attributes)) path.setAttribute(key, value);
   path.setAttribute('fill', shape.background || 'none');
+  path.setAttribute('fill-opacity', String(shape.fillOpacity / 100));
   path.setAttribute('stroke', shape.stroke || 'none');
   path.setAttribute('vector-effect', 'non-scaling-stroke');
-  path.style.strokeWidth = shape.strokeWidth / data.width * 100 + 'cqw';
+  const strokeWidth = shape.strokeWidth / data.width * 100;
+  path.style.strokeWidth = strokeWidth + 'cqw';
+  const dashes = { dot: [1, 3], dash: [4, 3], lgDash: [8, 3], dashDot: [4, 3, 1, 3], lgDashDot: [8, 3, 1, 3],
+    lgDashDotDot: [8, 3, 1, 3, 1, 3], sysDot: [1, 1], sysDash: [3, 1], sysDashDot: [3, 1, 1, 1], sysDashDotDot: [3, 1, 1, 1, 1, 1] }[shape.strokeDash];
+  if (dashes && strokeWidth > 0) path.style.strokeDasharray = dashes.map((length) => strokeWidth * length + 'cqw').join(' ');
   svg.append(path);
   box.append(svg);
 }
 
+function drawSlidePicture(box, picture, annotate) {
+  const unavailable = (reason) => {
+    box.dataset.imageIssue = reason;
+    const label = reason === 'linked' ? labels?.editor.linkedImage || 'Linked image' : labels?.editor.imageUnavailable || 'Image unavailable';
+    const placeholder = element('div', undefined, box, 'slide-picture-placeholder');
+    if (annotate) {
+      placeholder.setAttribute('role', 'img');
+      placeholder.setAttribute('aria-label', label);
+      placeholder.title = label;
+    }
+    placeholder.append(slideIcon('image'));
+  };
+  if (picture.issue) unavailable(picture.issue);
+  else drawPicture(box, picture, () => unavailable('decode'));
+}
+
+function drawSlideBackground(canvas, background, annotate) {
+  canvas.querySelector(':scope > :is(.slide-picture, .slide-picture-placeholder)')?.remove();
+  canvas.removeAttribute('data-image-issue');
+  canvas.style.background = background.type === 'solid' ? background.color : background.type === 'gradient' ?
+    gradientImage(background) : '#fff';
+  if (background.type === 'image') drawSlidePicture(canvas, background, annotate);
+}
+
 function drawSlide(canvas, slide, number, annotate) {
-  canvas.style.backgroundColor = slide.background || '#fff';
+  drawSlideBackground(canvas, slide.background, annotate);
   if (annotate) canvas.dataset.location = 'Slide ' + number;
   for (const shape of slide.shapes) {
     const box = element('div', undefined, canvas, 'shape');
     if (annotate) {
       box.dataset.location = canvas.dataset.location + ' / ' + (shape.label || 'Shape') + ' #' + shape.id;
+      if (shape.id) box.dataset.object = shape.id;
       if (shape.label) box.dataset.element = shape.label;
       box.dataset.excerpt = shape.alt || shape.chart?.title || shape.chart?.series.map((item) => item.name).join(', ') || '';
+      box.setAttribute('role', 'group');
       box.setAttribute('aria-label', shape.alt || shape.label || box.dataset.location);
-      box.tabIndex = mode ? 0 : -1;
+      box.tabIndex = slideEditor || mode ? 0 : -1;
     }
     box.style.left = shape.x * 100 + '%';
     box.style.top = shape.y * 100 + '%';
@@ -737,31 +1020,53 @@ function drawSlide(canvas, slide, number, annotate) {
         const tr = element('tr', undefined, table);
         for (const cell of row) element(index === 0 ? 'th' : 'td', cell, tr);
       });
-    } else if (shape.image) {
-      const image = element('img', undefined, box);
-      image.src = shape.image;
-      image.alt = shape.alt || '';
+    } else if (shape.photo) {
+      drawSlidePicture(box, shape.photo, annotate);
     } else if (!shape.paragraphs.length) {
       drawVector(box, shape);
     } else {
       box.style.backgroundColor = shape.background || '';
-      if (shape.stroke) box.style.border = shape.strokeWidth / data.width * 100 + 'cqw solid ' + shape.stroke;
+      if (shape.background && shape.fillOpacity < 100) box.style.backgroundColor = shape.background + Math.round(shape.fillOpacity * 2.55).toString(16).padStart(2, '0');
+      if (shape.preset === 'roundRect') box.style.borderRadius = '12%';
+      const borderStyle = shape.strokeDash === 'solid' ? 'solid' :
+        /^(?:dot|sysDot)$/.test(shape.strokeDash) ? 'dotted' : 'dashed';
+      if (shape.stroke) box.style.border = shape.strokeWidth / data.width * 100 + 'cqw ' + borderStyle + ' ' + shape.stroke;
       if (shape.verticalAlign === 'ctr' || shape.verticalAlign === 'b') {
         box.style.display = 'flex';
         box.style.flexDirection = 'column';
         box.style.justifyContent = shape.verticalAlign === 'ctr' ? 'center' : 'flex-end';
       }
     }
+    if (shape.shadow) box.style.filter = slideShadow(shape.shadow, data.width, shape.rotation);
     for (const paragraph of shape.paragraphs) {
-      const p = element('p', paragraph.bullet ? '• ' : '', box);
+      const p = element('p', undefined, box);
       const fontSize = Math.max(0, ...paragraph.runs.map((run) => run.size));
       if (fontSize) p.style.fontSize = (fontSize * 12700 / data.width * 100) + 'cqw';
       p.style.textAlign = { ctr: 'center', r: 'right', just: 'justify' }[paragraph.align] || 'left';
+      if (annotate) {
+        p.dataset.textSize = String(fontSize || 18);
+        p.dataset.textAlign = p.style.textAlign;
+      }
+      // A browser can insert the first character beside the empty span, directly in <p>.
+      if (paragraph.runs.length && paragraph.runs.every((run) => !run.text)) {
+        styleSlideText(p, paragraph.runs[0], annotate);
+      }
+      if (paragraph.bullet) {
+        const bullet = element('span', '• ', p);
+        bullet.setAttribute('data-slide-bullet', '');
+        bullet.contentEditable = 'false';
+      }
       for (const run of paragraph.runs) {
+        if (run.text === '\n') { element('br', undefined, p).setAttribute('data-slide-break', ''); continue; }
         const span = element('span', run.text, p);
         span.style.fontSize = (run.size * 12700 / data.width * 100) + 'cqw';
-        styleRun(span, run);
+        styleSlideText(span, run, annotate);
+        if (run.link) {
+          span.title = run.link;
+          if (!run.color) span.style.color = 'var(--slide-link, #2855a6)';
+        }
       }
+      if (!paragraph.runs.length || !paragraph.runs.at(-1).text || paragraph.runs.at(-1).text === '\n') element('br', undefined, p);
     }
   }
 }
@@ -770,11 +1075,13 @@ function slideIssues(canvas) {
   const page = canvas.getBoundingClientRect();
   const objects = [];
   const issues = [];
+  if (canvas.dataset.imageIssue) issues.push({ kind: 'image-unavailable', element: 'background', reason: canvas.dataset.imageIssue });
   const overflow = (box, boundary) => box.left < boundary.left - 2 || box.top < boundary.top - 2 ||
     box.right > boundary.right + 2 || box.bottom > boundary.bottom + 2;
   for (const node of canvas.children) {
     const box = node.getBoundingClientRect();
     const id = node.dataset.element || node.dataset.location;
+    if (node.dataset.imageIssue) issues.push({ kind: 'image-unavailable', element: id, reason: node.dataset.imageIssue });
     const paragraph = node.querySelector('p');
     const lines = [];
     if (paragraph) {
@@ -953,41 +1260,108 @@ function render() {
 
 window.updateOfficeAnnotations = (annotations) => { marks = annotations; markers(); };
 window.appendOfficeBytes = (chunk) => { loaded.push(chunk); };
+window.getOfficeSlideSaveChunk = (offset) => slideEditor.saveChunk(offset);
+window.ackOfficeSlideSave = (message) => slideEditor.acknowledgeSave(message);
+window.getOfficeSlideCommentBatch = () => JSON.stringify(slideEditor.getBatch());
+window.ackOfficeSlideCommentBatch = (message) => slideEditor.acknowledgeBatch(message);
+window.previewOfficeSlideColor = (color) => slideEditor.receiveColor(color, false);
+window.finishOfficeSlideColor = (color) => slideEditor.receiveColor(color);
+window.appendOfficeSlideAsset = (chunk) => { assetChunks.push(chunk); };
+window.finishOfficeSlideAsset = (mime, message) => {
+  const size = assetChunks.reduce((total, chunk) => total + chunk.length, 0);
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of assetChunks) {
+    const raw = atob(chunk);
+    for (let i = 0; i < raw.length; i++) bytes[offset++] = raw.charCodeAt(i);
+  }
+  assetChunks = [];
+  void slideEditor.receiveAsset(bytes.subarray(0, offset), mime, message);
+};
 function readLoadedOffice(type) {
   const raw = atob(loaded.join(''));
   loaded = [];
-  return readOfficePreview(Uint8Array.from(raw, (char) => char.charCodeAt(0)), type);
+  const bytes = Uint8Array.from(raw, (char) => char.charCodeAt(0));
+  if (type !== 'pptx') return readOfficePreview(bytes, type);
+  slideBase = openPackage(bytes, 'pptx');
+  return readPptxPreview(slideBase.entries, slideBase.main);
 }
 
 let officeReview;
 window.getOfficeReview = () => JSON.stringify(officeReview);
+function reviewCanvas(className) {
+  const frame = element('div', undefined, viewport, 'slide-frame ' + className);
+  const canvas = element('div', undefined, frame, 'slide');
+  canvas.style.width = data.width / 9525 + 'px';
+  canvas.style.height = data.height / 9525 + 'px';
+  return canvas;
+}
+
+function decodeSlideImages(canvas) {
+  return Promise.all([...canvas.querySelectorAll('img')].map((image) => image.decode().catch(() => image.dispatchEvent(new Event('error')))));
+}
+
+window.captureOfficeSlide = async (page, paintStrip) => {
+  try {
+    data = readLoadedOffice('pptx');
+    if (!Number.isSafeInteger(page) || page < 1 || page > data.slides.length) {
+      throw new Error('PowerPoint slide number must be between 1 and ' + data.slides.length + '.');
+    }
+    toolbar.hidden = true;
+    viewport.style.overflow = 'hidden';
+    const canvas = reviewCanvas('capture-frame');
+    const frame = canvas.parentElement;
+    const width = data.width / 9525;
+    const height = data.height / 9525;
+    const viewportWidth = viewport.clientWidth;
+    const viewportHeight = viewport.clientHeight;
+    const scale = Math.min(viewportWidth / width, (viewportHeight - paintStrip) / height);
+    if (!(scale > 0)) throw new Error('PowerPoint screenshot viewport is empty.');
+    frame.style.width = width * scale + 'px';
+    frame.style.height = height * scale + 'px';
+    canvas.style.transform = 'scale(' + scale + ')';
+    drawSlide(canvas, data.slides[page - 1], page, false);
+    await Promise.all([document.fonts.ready, decodeSlideImages(canvas)]);
+    // The native capture waits for this strip in the actual surface buffer and crops it out.
+    const strip = element('div', undefined, viewport);
+    strip.style.cssText = 'position:fixed;bottom:0;left:0;width:100%;background:#00ff00;height:' + paintStrip + 'px';
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    report('capture', { widthRatio: Math.min(1, width * scale / viewportWidth),
+      heightRatio: Math.min(1, height * scale / viewportHeight) });
+  } catch (error) {
+    report('error', { message: String(error.message || error).slice(0, 300) });
+  }
+};
+
 window.reviewOfficeSlides = async () => {
   try {
     data = readLoadedOffice('pptx');
-    const frame = element('div', undefined, viewport, 'slide-frame review-frame');
-    const canvas = element('div', undefined, frame, 'slide');
-    canvas.style.width = data.width / 9525 + 'px';
-    canvas.style.height = data.height / 9525 + 'px';
+    const canvas = reviewCanvas('review-frame');
     drawSlide(canvas, data.slides[0], 1, true);
     await document.fonts.ready;
-    const pages = data.slides.map((slide, index) => {
+    const pages = [];
+    for (const [index, slide] of data.slides.entries()) {
       canvas.replaceChildren();
       drawSlide(canvas, slide, index + 1, true);
-      return { page: index + 1, charts: slide.shapes.filter((shape) => shape.chart).length, ...slideIssues(canvas) };
-    });
+      await decodeSlideImages(canvas);
+      pages.push({ page: index + 1, charts: slide.shapes.filter((shape) => shape.chart).length, ...slideIssues(canvas) });
+    }
     officeReview = { engine: 'Tinybot PPT preview', slideCount: pages.length,
       issueCount: pages.reduce((count, page) => count + page.issueCount, 0), pages };
-    frame.remove();
+    canvas.parentElement.remove();
     report('review', {});
   } catch (error) {
     report('error', { message: String(error.message || error).slice(0, 300) });
   }
 };
-window.renderOffice = (type, strings) => {
+window.renderOffice = (type, strings, copy = false, desktop = false) => {
   try {
     format = type;
     document.documentElement.classList.toggle('presentation', type === 'pptx');
+    document.documentElement.toggleAttribute('data-slide-desktop', type === 'pptx' && desktop);
+    document.documentElement.removeAttribute('data-slide-pointer');
     labels = strings;
+    slideCopy = copy;
     data = readLoadedOffice(format);
     note.placeholder = labels.placeholder;
     note.setAttribute('aria-label', labels.placeholder);

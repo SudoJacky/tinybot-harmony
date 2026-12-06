@@ -11,12 +11,12 @@ import { UiValues } from '../model/InteractiveUi';
 import { RequestUsage } from '../model/Usage';
 import { ContextTokenItem, draftBreakdown } from '../model/ContextBreakdown';
 import { referenceContext } from '../model/ThreadReferences';
-import { FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
+import { FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
 import { TeamRun } from '../model/Team';
 import { Attachment, ProductivityData, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
 import { contextSettings } from '../model/ContextSettings';
-import { ImageGenerationConfig, ModelChoice, ProviderProfile, availableModels } from '../model/ProviderProfiles';
+import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
 import { ExtensionSettings, SkillData, defaultExtensions, expandSkillCommand } from '../model/Skills';
 import { SkillQuery, skillDraft } from '../model/SkillCompletion';
@@ -147,6 +147,15 @@ export class ChatViewModel {
         this.selectedConfig = this.requireSession().currentConfig;
       }
       if (event.kind === 'teams' && event.threadId === this.active.id) { this.teams = event.teams || []; }
+      if (event.turnVersion) {
+        const thread = this.threads.find((item) => item.id === event.threadId);
+        thread?.applyTurnVersion(event.turnVersion);
+        this.threadListCache = { query: '', archived: false, lists: new Map() };
+        if (thread === this.active) {
+          this.teams = event.teams || [];
+          if (this.searchMessageId && !thread.messages.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
+        }
+      }
       if (event.kind === 'thread' && event.thread) {
         const view = this.threads.find((thread) => thread.id === event.threadId);
         if (view) {
@@ -186,7 +195,7 @@ export class ChatViewModel {
           (event.tool.children || []).some((child) => child.call.function.name === 'publish_preview'))) { thread?.refreshPreviews(); }
       }
       const activeOutputChanged = (!event.threadId || event.threadId === this.active.id) &&
-        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams'].includes(event.kind);
+        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams', 'turn-version'].includes(event.kind);
       if (activeStreamChanged || activeOutputChanged) { this.outputs.get(this.active.id)?.(); }
     } finally { if (Diagnostics.recording) { Diagnostics.end('viewmodel.project', diagnosticMark); } }
   }
@@ -233,9 +242,17 @@ export class ChatViewModel {
     }
   }
 
+  refreshModelMetadata(): void {
+    if (this.ready) { this.selectedConfig = this.requireSession().currentConfig; }
+  }
+
   get currentConfig(): ModelConfig { return this.ready ? this.selectedConfig : copyModelConfig(this.config, false); }
   get configured(): boolean { return this.currentConfig.configured; }
   get modelChoices(): ModelChoice[] { return availableModels(this.providerProfiles); }
+  get defaultChatModel(): ModelReference | undefined {
+    return this.config.configured ? { providerId: this.config.providerId, modelId: this.config.model } : undefined;
+  }
+  get chatControlsAvailable(): boolean { return true; }
   get currentModelLabel(): string {
     const ref = this.active.modelRef;
     if (!ref) { return t('选择模型'); }
@@ -297,6 +314,9 @@ export class ChatViewModel {
   addFileAnnotation(threadId: string, path: string, version: string, target: FileAnnotationTarget, comment: string): Promise<void> {
     return this.requireSession().addFileAnnotation(threadId, path, version, target, comment);
   }
+  addFileAnnotations(threadId: string, path: string, version: string, inputs: FileAnnotationInput[]): Promise<void> {
+    return this.requireSession().addFileAnnotations(threadId, path, version, inputs);
+  }
   referenceThread(id: string): Promise<boolean> { return this.requireSession().referenceThread(id); }
   sideChats(): ThreadViewModel[] { return this.threads.filter((thread) => thread.sideChat && thread.parentThreadId === this.active.id); }
   createSideChat(parentId: string): Promise<string> { return this.requireSession().createSideChat(parentId); }
@@ -344,10 +364,10 @@ export class ChatViewModel {
     const threadId = this.active.id; this.outputs.set(threadId, onUpdate);
     try { await this.requireSession().send(); } finally { if (this.outputs.get(threadId) === onUpdate) { this.outputs.delete(threadId); } }
   }
-  async resendEditedTurn(threadId: string, id: string, text: string, started: () => void, onUpdate: () => void): Promise<void> {
+  async resendEditedTurn(threadId: string, id: string, text: string, started: (userMessageId: string) => void, onUpdate: () => void): Promise<void> {
     try {
-      await this.requireSession().resendEditedTurn(threadId, id, text, () => {
-        this.outputs.set(threadId, onUpdate); started();
+      await this.requireSession().resendEditedTurn(threadId, id, text, (userMessageId: string) => {
+        this.outputs.set(threadId, onUpdate); started(userMessageId);
       });
     } finally { if (this.outputs.get(threadId) === onUpdate) { this.outputs.delete(threadId); } }
   }

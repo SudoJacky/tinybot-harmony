@@ -19,7 +19,11 @@ import { exportFile, shareFile } from '../services/NativeActions';
 import { aiAssistedFile } from '../model/ConversationExport';
 import { MarkdownView } from './MarkdownView';
 import { DataTable } from './DataTable';
-import { OfficePreview, OfficePreviewSource } from './OfficePreview';
+import { OfficeFileVersion, OfficePreview, OfficePreviewSource, OfficeSlideAssetRequest } from './OfficePreview';
+import { MAX_PRESENTATION_BYTES } from '../services/OfficeLayoutReview';
+import { FileAnnotationInput, FileAnnotationTarget } from '../model/FileAnnotation';
+import { generatePresentationImage, pickPresentationImage, PresentationImage, presentationImage } from '../services/PresentationImage';
+import { MAX_IMAGE_BYTES } from '../services/ImageGenerationTools';
 import { filePreviewIcon } from '../common/FileArtwork';
 import { HtmlFilePreview } from './HtmlFilePreview';
 import { WebUiSpec, htmlPreviewLibrary } from '../model/WebUi';
@@ -35,7 +39,14 @@ const MARKDOWN_FILE: RegExp = /\.(md|markdown)$/i;
 const OFFICE_FILE: RegExp = /\.(docx|xlsx|pptx)$/i;
 const HTML_FILE: RegExp = /\.html?$/i;
 
+interface PresentationImageChoice { path?: string; gallery?: boolean; }
+
 function pad(value: number): string { return value < 10 ? '0' + value : value.toString(); }
+async function binaryDigest(bytes: Uint8Array): Promise<string> {
+  const hash = cryptoFramework.createMd('SHA256');
+  await hash.update({ data: bytes });
+  return new util.Base64Helper().encodeToStringSync((await hash.digest()).data);
+}
 
 @Component
 export struct WorkspacePanel {
@@ -67,6 +78,8 @@ export struct WorkspacePanel {
   @State private imagePath: string = '';
   @State private imageDecoded: boolean = false;
   @State private officeSource: OfficePreviewSource | undefined = undefined;
+  @State private officeDirty: boolean = false;
+  private officeVersion: string = '';
   @State private previewError: string = '';
   @State private previewing: boolean = false;
   @State private previewPresent: boolean = false;
@@ -83,6 +96,16 @@ export struct WorkspacePanel {
   @State private truncated: boolean = false;
   @State private insetTop: number = 0;
   @State private insetBottom: number = 0;
+  @State private showImagePicker: boolean = false;
+  @State private imagePickerPath: string = '';
+  @State private imageEntries: WorkspaceEntry[] = [];
+  @State private imageListingPending: boolean = false;
+  @State private imagePickerError: string = '';
+  @State private imageNextOffset: number = -1;
+  private imageListing?: Cancellation;
+  private imageChoice?: PresentationImageChoice;
+  private completeImageChoice?: (choice: PresentationImageChoice | undefined) => void;
+  private cancelImageChoice?: () => void;
   private files?: NativeWorkspaceFiles;
   private listingRequest?: Cancellation;
   aboutToAppear(): void {
@@ -98,7 +121,7 @@ export struct WorkspacePanel {
     const owner = this.ownerWorkspaceId;
     this.files = new NativeWorkspaceFiles(new WorkspaceStore(context.getApplicationContext().filesDir).pathFor(owner),
       this.app.activeProject?.sharedFolders || [], () => this.app.projects.find((project) => project.workspaceId === owner)?.sharedFolders || []);
-    this.directory = ''; this.previewing = false; this.editing = false; this.error = '';
+    this.directory = ''; this.previewing = false; this.editing = false; this.officeDirty = false; this.error = '';
     this.entries = []; this.truncated = false;
     if (this.initialPath) {
       const slash = this.initialPath.lastIndexOf('/');
@@ -126,11 +149,12 @@ export struct WorkspacePanel {
   }
 
   private locked(): boolean { return this.busy || this.app.busy; }
+  private localPresentation(): boolean { return this.officeSource?.format === 'pptx' && !this.files?.isCloudPath(this.selected); }
   private join(name: string): string { return (this.directory ? this.directory + '/' : '') + name; }
   private fileName(path: string): string { return path.split('/').pop() || t("文件.txt"); }
   private toast(message: string): void { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
   private crumbs(): string[] { return this.directory ? this.directory.split('/') : []; }
-  private dirty(): boolean { return this.editing && this.content !== this.original; }
+  private dirty(): boolean { return this.officeDirty || (this.editing && this.content !== this.original); }
 
   private mutationError(error: Error): string {
     Diagnostics.log('warn', 'workspace', 'mutation_failed', undefined, error);
@@ -176,16 +200,16 @@ export struct WorkspacePanel {
     this.imageDecoded = false;
     this.selected = path; this.editing = false; this.content = ''; this.original = ''; this.version = ''; this.imagePath = ''; this.previewError = '';
     this.baseline = undefined; this.csv = []; this.selection = ''; this.officeSource = undefined;
+    this.officeDirty = false; this.officeVersion = '';
     try {
       this.baseline = await this.files.baseline(path);
       if (this.directImage || IMAGE_FILE.test(path)) { this.imagePath = await this.files.checkedPath(path); }
       else if (office) {
-        const bytes = await this.files.readJobInput(path, 20 * 1024 * 1024, new Cancellation());
-        const hash = cryptoFramework.createMd('SHA256');
-        await hash.update({ data: bytes });
+        const bytes = await this.files.readJobInput(path, MAX_PRESENTATION_BYTES, new Cancellation());
         const base64 = new util.Base64Helper();
+        this.officeVersion = await binaryDigest(bytes);
         this.officeSource = { path: path, threadId: threadId, format: path.slice(-4).toLowerCase(), encoded: base64.encodeToStringSync(bytes),
-          version: base64.encodeToStringSync((await hash.digest()).data) };
+          version: this.officeVersion };
       }
       else {
         const read = await this.files.read(path, new Cancellation());
@@ -204,6 +228,173 @@ export struct WorkspacePanel {
     return JSON.stringify(spec);
   }
 
+  private async savePresentation(bytes: Uint8Array): Promise<OfficeFileVersion> {
+    const files = this.files;
+    if (!files || this.busy || this.officeSource?.format !== 'pptx' || bytes.length > MAX_PRESENTATION_BYTES ||
+      bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4) {
+      throw new Error(t('当前无法保存演示稿。'));
+    }
+    const source = this.selected;
+    const version = this.officeVersion;
+    const overwrite = files.canReplacePresentation(source);
+    const target = overwrite ? source : this.fileName(source).slice(0, -5).slice(0, 72) + '-' +
+      util.generateRandomUUID().slice(0, 8) + '.pptx';
+    this.busy = true;
+    try {
+      const updated = await binaryDigest(bytes);
+      if (!overwrite && await files.binaryVersion(source) !== version) { throw new Error(t('文件已变化，请重新打开并检查。')); }
+      await files.createJobOutput(target, bytes, new Cancellation(), overwrite ? version : undefined);
+      this.selected = target;
+      this.officeVersion = updated;
+      return { path: target, version: updated };
+    } catch (error) { throw new Error(this.mutationError(error as Error)); }
+    finally { this.busy = false; }
+  }
+
+  private async presentationAsset(request: OfficeSlideAssetRequest, cancellation: Cancellation): Promise<PresentationImage | undefined> {
+    if (request.kind === 'pick' && this.files) {
+      const files = this.files;
+      const choice = await this.choosePresentationImage(cancellation);
+      cancellation.check();
+      if (!choice) { return undefined; }
+      if (choice.gallery) { return await pickPresentationImage(cancellation); }
+      if (choice.path) {
+        return await presentationImage(await files.readJobInput(choice.path, MAX_IMAGE_BYTES, cancellation), cancellation);
+      }
+    }
+    if (request.kind === 'generate') {
+      return await generatePresentationImage(this.app.providerProfiles, this.app.productivity.options?.imageGeneration,
+        request.prompt ?? '', request.aspect ?? 0, cancellation);
+    }
+    throw new Error(t('图片加载失败'));
+  }
+
+  private choosePresentationImage(cancellation: Cancellation): Promise<PresentationImageChoice | undefined> {
+    cancellation.check();
+    return new Promise<PresentationImageChoice | undefined>((resolve) => {
+      this.imageChoice = undefined;
+      this.completeImageChoice = resolve;
+      this.cancelImageChoice = cancellation.onCancel(() => {
+        this.imageChoice = undefined;
+        this.showImagePicker = false;
+        this.imagePickerClosed();
+      });
+      this.showImagePicker = true;
+      this.listPresentationImages('');
+    });
+  }
+
+  private imagePickerClosed(): void {
+    const complete = this.completeImageChoice;
+    this.completeImageChoice = undefined;
+    this.cancelImageChoice?.();
+    this.cancelImageChoice = undefined;
+    this.imageListing?.cancel();
+    this.imageListing = undefined;
+    complete?.(this.imageChoice);
+    this.imageChoice = undefined;
+  }
+
+  private async listPresentationImages(directory: string, offset: number = 0): Promise<void> {
+    const files = this.files;
+    if (!files) { return; }
+    this.imageListing?.cancel();
+    const request = new Cancellation();
+    this.imageListing = request;
+    this.imagePickerPath = directory;
+    if (!offset) { this.imageEntries = []; }
+    this.imageListingPending = true;
+    this.imagePickerError = '';
+    this.imageNextOffset = -1;
+    try {
+      const listed = await files.list(directory || '.', request, offset);
+      if (this.imageListing !== request) { return; }
+      const entries = listed.entries.filter((entry: WorkspaceEntry) => {
+        const path = directory ? directory + '/' + entry.name : entry.name;
+        return !files.isShared(path) && (entry.kind === 'directory' || entry.kind === 'file' && IMAGE_FILE.test(entry.name));
+      });
+      this.imageEntries = this.imageEntries.concat(entries).sort((a, b) =>
+        (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1) || a.name.localeCompare(b.name));
+      this.imageNextOffset = listed.nextOffset ?? -1;
+    } catch (error) {
+      if (this.imageListing === request) {
+        Diagnostics.log('warn', 'workspace', 'mutation_failed', undefined, error as Error);
+        this.imagePickerError = (error as Error).message;
+      }
+    } finally {
+      if (this.imageListing === request) { this.imageListingPending = false; }
+    }
+  }
+
+  private usePresentationImage(choice: PresentationImageChoice): void {
+    this.imageChoice = choice;
+    this.showImagePicker = false;
+  }
+
+  @Builder
+  private presentationImagePicker() {
+    Column({ space: Space.sm }) {
+      Row({ space: Space.sm }) {
+        if (this.imagePickerPath) {
+          Button(t('上一级')).attributeModifier(Btn.textSmall).onClick(() =>
+            this.listPresentationImages(this.imagePickerPath.split('/').slice(0, -1).join('/')))
+        }
+        Text(this.imagePickerPath || t('工作区')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        Button(t('从系统相册选择')).attributeModifier(Btn.textSmall).onClick(() => this.usePresentationImage({ gallery: true }))
+      }.width('100%')
+      if (this.imagePickerError) { Banner({ text: this.imagePickerError }) }
+      List() {
+        ForEach(this.imageEntries, (entry: WorkspaceEntry) => {
+          ListItem() {
+            Button() {
+              Row({ space: Space.sm }) {
+                SymbolGlyph(entry.kind === 'directory' ? $r('sys.symbol.folder') : $r('sys.symbol.picture'))
+                  .fontSize(19).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
+                Text(entry.name).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              }.width('100%').padding({ left: Space.sm, right: Space.sm })
+            }.width('100%').height(48).backgroundColor(Color.Transparent)
+              .onClick(() => {
+                const path = this.imagePickerPath ? this.imagePickerPath + '/' + entry.name : entry.name;
+                if (entry.kind === 'directory') { this.listPresentationImages(path); }
+                else { this.usePresentationImage({ path: path }); }
+              })
+          }
+        }, (entry: WorkspaceEntry) => this.imagePickerPath + '/' + entry.name)
+        if (this.imageListingPending) {
+          ListItem() { ShuffleLoader({ diameter: 28, label: t('等待中') }).width('100%').padding(Space.sm) }
+        } else if (this.imageNextOffset >= 0) {
+          ListItem() {
+            Button(t('加载更多')).attributeModifier(Btn.textSmall)
+              .onClick(() => this.listPresentationImages(this.imagePickerPath, this.imageNextOffset))
+          }
+        } else if (!this.imageEntries.length && !this.imagePickerError) {
+          ListItem() { Text(t('此文件夹没有可选图片')).fontSize(Font.small).padding(Space.sm) }
+        }
+      }.width('100%').layoutWeight(1)
+    }.width('100%').height('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.page })
+  }
+
+  private async annotateOffice(source: OfficePreviewSource, target: FileAnnotationTarget, comment: string): Promise<void> {
+    if (source.format === 'pptx') {
+      if (this.officeDirty) { throw new Error(t('请先保存演示稿。')); }
+      await this.queuePresentationComments(source.threadId, [{ target: target, comment: comment }]);
+      return;
+    }
+    await this.app.addFileAnnotation(source.threadId, source.path, source.version, target, comment);
+  }
+
+  private async queuePresentationComments(threadId: string, items: FileAnnotationInput[]): Promise<void> {
+    if (!this.files || !items.length) { throw new Error(t('当前无法保存批注。')); }
+    const path = this.selected;
+    const version = this.officeVersion;
+    if (await this.files.binaryVersion(path) !== version || this.selected !== path || this.officeVersion !== version) {
+      throw new Error(t('文件已变化，请重新打开并检查。'));
+    }
+    await this.app.addFileAnnotations(threadId, path, version, items);
+  }
+
 
   private uniqueName(name: string): string {
     const taken = new Set<string>(this.entries.map((entry) => entry.name));
@@ -219,7 +410,7 @@ export struct WorkspacePanel {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.busy = true; this.error = '';
     try {
-      const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 5, fileSuffixFilters: [t("资料|.txt,.md,.csv,.tsv,.json,.log,.pdf,.docx,.xlsx,.pptx")] });
+      const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 5 });
       if (!uris.length) { return; }
       let count = 0;
       for (const uri of uris) {
@@ -311,6 +502,10 @@ export struct WorkspacePanel {
 
   private async fileAction(kind: string, path: string, version: string = ''): Promise<void> {
     if (!this.files || this.locked()) { return; }
+    if (this.officeDirty && path === this.selected && (kind === 'export' || kind === 'share')) {
+      this.toast(t('请先保存演示稿。'));
+      return;
+    }
     this.busy = true; this.error = '';
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     try {
@@ -354,7 +549,7 @@ export struct WorkspacePanel {
     this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t("放弃未保存的修改？"), message: this.fileName(this.selected),
       primaryButton: { value: t("继续编辑"), action: () => {} },
       secondaryButton: { value: t("放弃"), fontColor: $r('app.color.danger'),
-        action: () => { this.content = this.original; this.editing = false; this.previewing = false; } } });
+        action: () => { this.content = this.original; this.editing = false; this.officeDirty = false; this.previewing = false; } } });
   }
 
   private icon(entry: WorkspaceEntry): Resource {
@@ -431,12 +626,24 @@ export struct WorkspacePanel {
   }
 
   @Builder
-  backupMenu() {
+  fileMenu() {
     Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('导出修改前备份') })).id('workspace-export-backup')
-        .enabled(!this.locked()).onClick(() => this.exportBaseline())
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('恢复原版') })).id('workspace-restore')
-        .enabled(!this.locked() && this.previewError.length === 0).onClick(() => this.confirmRestore())
+      if (this.localPresentation()) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('分享'), icon: $r('sys.symbol.share') })).id('workspace-share')
+          .onClick(() => this.fileAction('share', this.selected))
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('导出'), icon: $r('sys.symbol.square_and_arrow_down') })).id('workspace-export')
+          .onClick(() => this.fileAction('export', this.selected))
+      }
+      if (this.baseline?.existed) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('导出修改前备份') })).id('workspace-export-backup')
+          .enabled(!this.locked()).onClick(() => this.exportBaseline())
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('恢复原版') })).id('workspace-restore')
+          .enabled(!this.locked() && this.previewError.length === 0).onClick(() => this.confirmRestore())
+      }
+      if (this.localPresentation()) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('删除'), icon: $r('sys.symbol.trash'), danger: true })).id('workspace-delete')
+          .onClick(() => this.confirmDelete(this.selected))
+      }
     }
   }
 
@@ -452,7 +659,7 @@ export struct WorkspacePanel {
         Column({ space: 1 }) {
           Text(this.fileName(this.selected)).fontFamily(this.appearance.fontFamily).fontSize(16).fontWeight(FontWeight.Medium).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-          Text(this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
+          Text(this.officeDirty ? t('有未保存的修改') : this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
             this.files?.isCloudPath(this.selected) ? t('WebDAV · {0}', [this.directory]) :
             this.embedded ? this.workspaceTitle : this.directory || t("工作区")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
             .fontColor(this.dirty() ? this.appearance.accent : $r('app.color.text_tertiary'))
@@ -465,15 +672,15 @@ export struct WorkspacePanel {
           Button(t("编辑")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.tonalSmall).enabled(!this.locked())
             .onClick(() => { this.editing = true; })
         }
-        if (!this.editing && this.baseline?.existed) {
+        if (!this.editing && (this.baseline?.existed || this.localPresentation())) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(22).fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
-          }.fontFamily(this.appearance.fontFamily).id('workspace-backup-menu').width(40).height(40)
+          }.fontFamily(this.appearance.fontFamily).id('workspace-backup-menu').width(44).height(44)
             .backgroundColor(Color.Transparent).accessibilityText(t('文件操作')).bindTips(t('文件操作'), { appearingTime: 550 })
             .hoverEffect(this.locked() ? HoverEffect.None : HoverEffect.Highlight)
             .clickEffect(!this.locked() && this.appearance.effectStrength > 0 ? Motion.press : null)
             .enabled(!this.locked())
-            .bindMenu(this.backupMenu, { systemMaterial: this.appearance.menu, mask: false })
+            .bindMenu(this.fileMenu, { systemMaterial: this.appearance.menu, mask: false })
         }
         if (this.embedded && !this.tabbed) {
           IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-file-preview',
@@ -507,11 +714,19 @@ export struct WorkspacePanel {
         ForEach([this.officeSource], (source: OfficePreviewSource) => {
           Column() {
             OfficePreview({ source: source, annotations: this.app.active.annotations,
-              imagePaths: this.entries.filter((entry: WorkspaceEntry) => entry.kind === 'file' && /\.(png|jpe?g)$/i.test(entry.name))
+              imagePaths: this.entries.filter((entry: WorkspaceEntry) => entry.kind === 'file' && IMAGE_FILE.test(entry.name))
                 .map((entry: WorkspaceEntry) => this.join(entry.name)),
-              onAnnotation: (target, comment) => this.app.addFileAnnotation(source.threadId, source.path, source.version, target, comment) })
+              onAnnotation: (target, comment) => this.annotateOffice(source, target, comment),
+              slideCopy: !this.files?.canReplacePresentation(source.path),
+              onSlideSave: (bytes) => this.savePresentation(bytes),
+              onSlideDirty: (dirty) => { this.officeDirty = dirty; },
+              onSlideAsset: (request, cancellation) => this.presentationAsset(request, cancellation),
+              onSlideComments: (items) => this.queuePresentationComments(source.threadId, items) })
           }.width('100%').layoutWeight(1)
-        }, (source: OfficePreviewSource) => this.selected + ':' + source.version)
+            .bindSheet($$this.showImagePicker, this.presentationImagePicker(), { radius: Radius.sheet, title: { title: t('选图') },
+              height: SheetSize.LARGE, showClose: true, systemMaterial: this.appearance.surface,
+              onDisappear: () => this.imagePickerClosed() })
+        }, (source: OfficePreviewSource) => source.path + ':' + source.version)
       } else if (HTML_FILE.test(this.selected) && !this.previewError) {
         ForEach([this.selected], (path: string) => {
           Column() {
@@ -537,7 +752,7 @@ export struct WorkspacePanel {
           }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
         }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
       }
-      if (!this.editing) {
+      if (!this.editing && this.officeSource?.format !== 'pptx') {
         Row() {
           if (!this.imagePath && !this.officeSource && !HTML_FILE.test(this.selected) && !this.previewError) {
             this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference())

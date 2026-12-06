@@ -1,7 +1,9 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { ChatViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
-import { ModelChoice } from '../model/ProviderProfiles';
+import { ModelChoice, providerModelSpec } from '../model/ProviderProfiles';
+import { ModelMedia } from '../model/ModelMetadata';
+import { ModelMediaGlyphs } from './ModelMediaGlyphs';
 import { Btn, Radius, Space } from '../common/Theme';
 import { Banner } from '../common/Widgets';
 
@@ -21,6 +23,7 @@ export struct ModelPickerPanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink app: ChatViewModel;
   @ObjectLink thread: ThreadViewModel;
+  @Prop remote: boolean = false;
   onSelected: () => void = () => {};
   onSettings: () => void = () => {};
   @State private query: string = '';
@@ -45,7 +48,13 @@ export struct ModelPickerPanel {
   }
 
   private isDefault(choice: ModelChoice): boolean {
-    return this.app.config.configured && this.app.config.providerId === choice.providerId && this.app.config.model === choice.modelId;
+    const model = this.app.defaultChatModel;
+    return model?.providerId === choice.providerId && model?.modelId === choice.modelId;
+  }
+
+  private modelMedia(choice: ModelChoice): ModelMedia | undefined {
+    const profile = this.app.providerProfiles.find((item) => item.id === choice.providerId);
+    return profile ? providerModelSpec(profile.protocol, profile.baseUrl, choice.modelId, profile.modelSpecs)?.media : undefined;
   }
 
   @Builder
@@ -56,15 +65,18 @@ export struct ModelPickerPanel {
   }
 
   @Builder
-  choiceRow(choice: ModelChoice) {
+  choiceRow(choice: ModelChoice, media: ModelMedia | undefined) {
     Row({ space: Space.md }) {
       Column({ space: 3 }) {
-        Text(choice.modelId).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontWeight(this.isCurrent(choice) ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.isCurrent(choice) ? this.appearance.accent : $r('app.color.text_primary'))
+        Row({ space: 6 }) {
+          Text(choice.modelId).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
+            .flexShrink(1).constraintSize({ minWidth: 0 }).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontWeight(this.isCurrent(choice) ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.isCurrent(choice) ? this.appearance.accent : $r('app.color.text_primary'))
+          if (media) { ModelMediaGlyphs({ media: media }) }
+        }.width('100%')
         if (this.isDefault(choice)) {
-          Text(t("新对话默认")).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary'))
+          Text(t('新对话默认')).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary'))
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).width(20)
@@ -88,15 +100,18 @@ export struct ModelPickerPanel {
       if (this.app.modelChoices.length === 0) {
         Column({ space: Space.md }) {
           SymbolGlyph($r('sys.symbol.cloud')).fontSize(36).fontColor([$r('app.color.text_tertiary')])
-          Text(t("尚无已启用的模型服务")).fontFamily(this.appearance.fontFamily).fontSize(15).fontColor($r('app.color.text_secondary'))
-          Button(t("添加模型服务")).fontFamily(this.appearance.fontFamily).id('picker-add-provider').attributeModifier(Btn.primary).onClick(() => this.onSettings())
+          Text(this.remote ? t('请先在执行设备配置可用模型。') : t("尚无已启用的模型服务"))
+            .fontFamily(this.appearance.fontFamily).fontSize(15).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
+          if (!this.remote) {
+            Button(t("添加模型服务")).fontFamily(this.appearance.fontFamily).id('picker-add-provider').attributeModifier(Btn.primary).onClick(() => this.onSettings())
+          }
         }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
       } else {
         List() {
           ForEach(this.groups(), (group: ProviderGroup) => {
             ListItemGroup({ header: this.groupHeader(group.name) }) {
               ForEach(group.choices, (choice: ModelChoice) => {
-                ListItem() { this.choiceRow(choice) }
+                ListItem() { this.choiceRow(choice, this.modelMedia(choice)) }
               }, (choice: ModelChoice) => choice.providerId + '/' + choice.modelId)
             }.borderRadius(Radius.sm).clip(true)
             .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 8 })

@@ -74,6 +74,7 @@ export interface LoopContext {
   turn: AgentTurn;
   maxSteps: number;
   contextWindow?: number;
+  inputBudget?: number;
 }
 
 // No UI, credentials, provider routing or run-lifecycle ownership in the loop.
@@ -109,7 +110,8 @@ export async function runAgentLoop(context: LoopContext, cancellation: Cancellat
       cancellation.check();
       if (prepared) { messages = prepared.messages; }
       const requestMessages = input && !prepared ? messages.concat(steeringMessages) : messages;
-      if (!prepared && context.contextWindow !== undefined && estimateContextTokens(requestMessages, definitions) > contextInputBudget(context.contextWindow)) {
+      const inputBudget = context.inputBudget ?? (context.contextWindow === undefined ? undefined : contextInputBudget(context.contextWindow));
+      if (!prepared && inputBudget !== undefined && estimateContextTokens(requestMessages, definitions) > inputBudget) {
         throw new Error(t("本轮内容超过上下文预算，执行已停止。已完成的工具结果已保留；请压缩历史、缩小任务或提高窗口设置。"));
       }
       const step: AgentStep = { content: '', tools: [], steering: input, runtimeContext: prepared?.runtimeContext,

@@ -325,6 +325,14 @@ desktopPage.toggleDetailMaximized();
 assert.equal(desktopPage.workbench().docked, true);
 assert.equal(desktopPage.workbench().detailWidth, 400);
 assert.equal(desktopPage.workspaceRequest, 1, 'Maximizing and restoring keep the editor mounted');
+desktopPage.deviceGroupVisible = true;
+desktopPage.windowChanged(730);
+assert.equal(desktopPage.detailOpen(), false, 'The device group stays above the workspace overlay');
+assert.equal(desktopPage.onBackPress(), false, 'The device group receives system Back before the retained workspace');
+assert.equal(desktopPage.workspaceRequest, 1);
+desktopPage.deviceGroupVisible = false;
+assert.equal(desktopPage.detailOpen(), true);
+assert.equal(desktopPage.detailTabVisible('files'), true);
 const restoredPage = Object.assign(new Page(), page, { desktop: true, windowWidth: 1080, detailPaneOpen: false,
   detailTabs: [], activeDetailTab: '', workspaceOpen: false, workspaceRequest: 0, appearance: { effectStrength: 0 },
   desktopLayoutPreferences: desktopPrefs, paths: { size: () => 0 } });
@@ -428,30 +436,48 @@ const chatSource = fs.readFileSync(chatSourcePath, 'utf8');
 const modelButtonAttributes = {};
 const modelButton = new Proxy({}, { get: (_, name) => (...values) => { modelButtonAttributes[name] = values; } });
 const modelControls = [];
+const modelAnimations = [];
+const modelTransition = scale => ({
+  combine(effect) { return modelTransition(effect.scale); },
+  animation(options) { return { scale, ...options }; }
+});
+const modelTransitionEffect = {
+  IDENTITY: {}, OPACITY: modelTransition(),
+  scale: scale => ({ scale }), asymmetric: (enter, exit) => ({ enter, exit })
+};
 class EffortStub { constructor(_, params) { modelControls.push({ type: 'effort', ...params }); } }
 class ModelListStub { constructor(_, params) { modelControls.push({ type: 'models', ...params }); } }
 const { reasoningEfforts } = sourceModule('entry/src/main/ets/model/ReasoningEffort.ets');
 const Picker = probe('views/ChatPanel', 'ChatPanel', ['modelButton', 'composerFooterTouchRegion', 'toggleModelMenu',
-  'modelMenu', 'modelMenuHeight', 'popupHeightLimit', 'selectedProvider'], {
+  'modelMenu', 'modelMenuMotion', 'setModelMenuPage', 'modelMenuPageMotion', 'modelMenuHeight', 'popupHeightLimit', 'selectedProvider'], {
   Button: modelButton, Row: gesture, Text: gesture, SymbolGlyph: gesture, Column: gesture, If: gesture, __Common__: gesture,
   ViewPU: { create() {} }, Context: { animation() {} }, Motion: {}, HoverEffect, ButtonType: {}, TextOverflow: {}, Color: {}, BlurStyle: {},
-  Placement: { TopRight: 'top-right' }, $r: value => value, t: value => value, reasoningEfforts,
+  Placement: { TopRight: 'top-right' }, RenderFit: { BOTTOM: 'bottom' }, TransitionEffect: modelTransitionEffect,
+  curves: { springMotion: (...params) => params }, $r: value => value, t: value => value, reasoningEfforts,
   Chevron: class {}, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
-}, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE']);
-const picker = Object.assign(new Picker(), { showModelMenu: false, appearance: {}, panelWidth: 360, panelTop: 0, modelButtonTop: 420,
+}, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE', 'MODEL_MENU_EXPAND_SPRING', 'MODEL_MENU_COLLAPSE_SPRING']);
+const picker = Object.assign(new Picker(), { showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
   thread: { id: 'chat', modelRef: { providerId: 'openai', modelId: 'gpt-5.4' }, reasoningEffort: 'high' },
   app: { ready: true, configured: true, error: '', saveError: '', modelChoices: [], providerProfiles: [
     { id: 'openai', protocol: 'responses', presetId: 'openai' },
     { id: 'anthropic', protocol: 'anthropic-messages', presetId: 'anthropic' }
   ] },
-  observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); }
+  observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); },
+  getUIContext: () => ({ animateTo(options, update) { modelAnimations.push(options); update(); } })
 });
+picker.modelButton();
+modelButtonAttributes.onAreaChange[0](undefined, { globalPosition: { x: 240, y: 420 }, width: 108 });
 picker.modelButton();
 const [showPopup, popup] = modelButtonAttributes.bindPopup;
 assert.equal(showPopup, false);
 assert.deepEqual(modelButtonAttributes.focusOnTouch, [false]);
 assert.equal(popup.focusable, false);
 assert.equal(popup.placement, 'top-right'); assert.equal(popup.targetSpace, 4);
+for (const phase of [popup.transition.enter, popup.transition.exit]) {
+  assert.equal(phase.scale.centerX, 294); assert.equal(phase.scale.centerY, 438);
+  assert.ok(phase.scale.x < 1 && phase.scale.y < 1);
+  assert.ok(phase.curve[1] < 1, 'Both directions use a lightly damped spring');
+}
 modelButtonAttributes.onClick[0]();
 assert.equal(picker.showModelMenu, true);
 const renderPicker = () => { popup.builder.builder(); return modelControls.at(-1); };
@@ -463,12 +489,18 @@ picker.thread.modelRef = { providerId: 'anthropic', modelId: 'claude-sonnet-4-6'
 picker.thread.reasoningEffort = 'default';
 list.onSelected();
 assert.equal(picker.showModelMenu, true, 'Selection returns within the existing popup');
+assert.deepEqual(modelAnimations.map(({ curve }) => curve), [popup.transition.enter.curve, popup.transition.exit.curve]);
 const nextEffort = renderPicker();
 assert.equal(nextEffort.modelName, 'claude-sonnet-4-6'); assert.equal(nextEffort.providerPreset, 'anthropic');
 assert.equal(nextEffort.value, 'default'); assert.ok(nextEffort.efforts.includes('max'));
 popup.onStateChange({ isVisible: false }); picker.app.configured = false;
 modelButtonAttributes.onClick[0](); assert.equal(renderPicker().type, 'models', 'Without a configured model the popup goes straight to the catalog');
-console.log('PASS model footer popup keeps focus, anchors above the trigger, and returns to the new model’s effort controls');
+picker.appearance.effectStrength = 0;
+renderPicker().onSelected(); assert.equal(renderPicker().type, 'effort');
+assert.equal(modelAnimations.length, 2);
+assert.equal(picker.modelMenuMotion(), modelTransitionEffect.IDENTITY);
+assert.equal(picker.modelMenuPageMotion(), modelTransitionEffect.IDENTITY);
+console.log('PASS model popup springs around the trigger, animates catalog navigation, keeps focus, and respects disabled effects');
 
 const headerControls = [];
 class HeaderIcon { constructor(_, params) { headerControls.push(params.compId); } }
@@ -482,10 +514,10 @@ const header = Object.assign(new Header(), { appearance: {}, moreMenu() {}, draw
   app: { ready: true, active: { messages: [] } }, browser: { permissionSaving: false },
   observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); }
 });
-header.phoneHeader(); assert.deepEqual(headerControls.splice(0), ['open-history', 'empty-open-browser']);
+header.phoneHeader(); assert.deepEqual(headerControls.splice(0), ['open-history', 'chat-more', 'empty-open-browser']);
 header.app.active.messages.push({ role: 'user' });
 header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-more', 'new-chat']);
-console.log('PASS empty phone header shows history and browser, then switches to conversation actions');
+console.log('PASS phone header keeps the actions menu available before the first message');
 
 // The tablet plus opens the add menu in place, while the phone opens a sheet.
 const addAt = chatSource.indexOf("'add-attachment'");

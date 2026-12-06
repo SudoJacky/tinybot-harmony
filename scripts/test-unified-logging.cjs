@@ -104,6 +104,11 @@ for (const file of fs.readdirSync(root, { recursive: true }).filter(file => file
   }
 }
 assert.ok(migratedCalls >= 55, 'Expected the existing logging paths to migrate');
+const officePreview = fs.readFileSync(path.join(root, 'views/OfficePreview.ets'), 'utf8');
+for (const [, event] of officePreview.matchAll(/this\.(?:fail|slideFailure)\('([^']+)'/g)) {
+  const fresh = new DiagnosticsCollector(); fresh.start(); fresh.log('warn', 'office_preview', event);
+  assert.equal(fresh.snapshot().logging.rejected, 0, 'Unregistered Office preview log: ' + event);
+}
 console.log('PASS application-wide logging architecture guard and fixed event catalog: ' + migratedCalls + ' literal call sites');
 const { LogSanitizer } = load(path.join(root, 'model/DiagnosticLog'));
 const transportFields = new LogSanitizer().sanitize({ code: 2300056, bytes: 1234, http: 0, phase: 'streaming', retryable: true,

@@ -274,6 +274,7 @@ export struct MessageBubble {
   onUi: (key: string, values: UiValues, action: string) => Promise<UiValues> = async () => { throw new Error('Interactive UI handler is not connected'); };
   @ObjectLink message: MessageViewModel;
   @Prop canEdit: boolean = true;
+  @Prop editBubbleHidden: boolean = false;
   onEdit: (id: string) => void = () => {};
   onVersion: (id: string, version: number) => void = () => {};
   onFork: (id: string) => void = () => {};
@@ -574,11 +575,13 @@ export struct MessageBubble {
         FileAnnotationList({ items: this.message.annotations })
       }
       if (this.message.content.length > 0) {
-        Text(this.message.content).fontFamily(this.appearance.fontFamily).fontSize(Font.body).lineHeight(24)
+        Text(this.message.content).id('turn-message-bubble-' + this.message.id)
+          .fontFamily(this.appearance.fontFamily).fontSize(Font.body).lineHeight(24)
           .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.None)
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
           .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
           .backgroundColor(this.appearance.userBubble)
+          .opacity(this.editBubbleHidden ? 0 : 1)
       }
       if (this.message.error.length > 0) {
         Text(this.message.error).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.danger'))

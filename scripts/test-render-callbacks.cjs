@@ -108,10 +108,16 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   assert.equal(panel.followOutput, true);
   panel.loadEarlierMessages();
   assert.equal(panel.app.visibleMessageCount, 120); assert.equal(panel.followOutput, false);
+  itemRect = { y: 400, height: 50 }; // The original row moved down when the earlier page was inserted.
   panel.syncMessages(); await drain(); render();
   const restored = jumps.pop();
   assert.deepEqual(restored.slice(0, 3), [60, false, 'start'], 'Last page restores the original message without the removed header');
   assert.equal(restored[3].extraOffset, -44, 'History insertion preserves the old message position');
+  panel.app.visibleMessageCount = 60;
+  panel.syncMessages(); await drain(); render();
+  panel.loadEarlierMessages();
+  panel.syncMessages(); await drain(); render();
+  assert.equal(jumps.length, 0, 'History insertion skips the jump when the row remains at its original position');
   const open = async id => { panel.thread.id = panel.app.active.id = id; panel.syncMessages(); await drain(); };
   panel.app.teams = [{ ownerMessageId: '' }];
   panel.transcriptAttached = true;

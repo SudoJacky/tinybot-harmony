@@ -1,9 +1,12 @@
-import { ProviderProfile, modelIds } from '../model/ProviderProfiles';
+import { ProviderProfile, modelIds, providerModelSpec, reportedModelSpec } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
+import { ListedModel } from '../model/ModelMetadata';
 import { ProviderDraft } from '../services/ProfileSettings';
 import { protocolUrl, providerEndpointRoot, sameCredentialScope } from '../model/ProviderEndpoint';
 import { t } from '../model/I18n';
 import { BalanceSettings, balanceCredentialScope, usesBalanceCredential } from '../model/BalanceSettings';
+
+interface DiscoveredSpecs { protocol: string; baseUrl: string; models: ListedModel[]; }
 
 @Observed
 export class ProviderEditorViewModel {
@@ -36,6 +39,9 @@ export class ProviderEditorViewModel {
   error: string = '';
   private originalProtocol: string = '';
   private originalUrl: string = '';
+  private originalNoApiKey: boolean = false;
+  private savedModelSpecs?: ListedModel[];
+  private discoveredSpecs?: DiscoveredSpecs;
   private initial: string = '';
 
   get apiKeyUrl(): string {
@@ -90,10 +96,38 @@ export class ProviderEditorViewModel {
     return '';
   }
 
+  recordDiscoveredModels(draft: ProviderDraft, models: ListedModel[]): boolean {
+    if (draft.id !== this.id || draft.protocol !== this.protocol || draft.noApiKey !== this.noApiKey ||
+      draft.apiKey !== this.apiKey || !sameCredentialScope(draft.protocol, draft.baseUrl, this.protocol, this.baseUrl)) { return false; }
+    const previous = this.reportedModels();
+    const ids = new Set(models.map((model) => model.id).concat(previous?.map((model) => model.id) ?? []));
+    const known: ListedModel[] = [];
+    for (const id of ids) {
+      const spec = reportedModelSpec(draft.protocol, id, models, previous);
+      if (spec) { known.push(spec); }
+    }
+    this.discoveredSpecs = known.length ? { protocol: draft.protocol, baseUrl: draft.baseUrl, models: known } : undefined;
+    return true;
+  }
+
+  clearDiscoveredModels(): void { this.discoveredSpecs = undefined; }
+
+  private reportedModels(): ListedModel[] | undefined {
+    const discovery = this.discoveredSpecs;
+    return discovery?.protocol === this.protocol && sameCredentialScope(discovery.protocol, discovery.baseUrl, this.protocol, this.baseUrl) ?
+      discovery.models : undefined;
+  }
+
+  modelSpec(id: string): ListedModel | undefined {
+    const canUseSaved = this.originalProtocol === this.protocol && this.originalNoApiKey === this.noApiKey &&
+      !this.apiKey.trim() && sameCredentialScope(this.originalProtocol, this.originalUrl, this.protocol, this.baseUrl);
+    return providerModelSpec(this.protocol, this.baseUrl, id, this.reportedModels(), canUseSaved ? this.savedModelSpecs : undefined);
+  }
+
   snapshot(): ProviderDraft {
     return { id: this.id, name: this.name, presetId: this.presetId, protocol: this.protocol, baseUrl: this.baseUrl,
       apiKey: this.apiKey, noApiKey: this.noApiKey, enabled: this.enabled, models: this.models, contextWindow: this.contextWindow,
-      balance: this.balanceSettings(), balanceApiKey: this.balanceApiKey };
+      discoveredModels: this.reportedModels(), balance: this.balanceSettings(), balanceApiKey: this.balanceApiKey };
   }
 
   balanceSettings(): BalanceSettings | undefined {
@@ -115,6 +149,7 @@ export class ProviderEditorViewModel {
 
   reset(profile?: ProviderProfile, preset?: ProviderInfo): void {
     this.id = profile?.id || '';
+    this.discoveredSpecs = undefined; this.savedModelSpecs = profile?.modelSpecs;
     this.name = profile?.name || preset?.name || '';
     this.presetId = profile?.presetId || preset?.id;
     this.protocol = profile?.protocol || preset?.protocol || 'chat-completions';
@@ -123,6 +158,7 @@ export class ProviderEditorViewModel {
     this.modelInput = '';
     this.hasSavedKey = (profile?.credentialAlias || '').length > 0;
     this.noApiKey = profile?.noApiKey === undefined ? preset?.noApiKey === true : profile.noApiKey;
+    this.originalNoApiKey = this.noApiKey;
     this.enabled = profile?.enabled === undefined ? true : profile.enabled;
     this.models = profile ? profile.models.join('\n') : (preset?.models || []).join('\n');
     this.contextWindow = profile?.contextWindow === undefined ? '' : String(profile.contextWindow);
