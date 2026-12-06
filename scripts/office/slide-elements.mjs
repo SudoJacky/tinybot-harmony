@@ -1,6 +1,7 @@
 import { children, elements, escapeXml, OFFICE_REL, PACKAGE_REL, part, relPath, saveXml, xml, xmlText } from './package.mjs';
 import { addSlideChart, CHART, slideChart, updateSlideChart } from './slide-charts.mjs';
 import { readSlideTable, TABLE_URI, tableXml } from './slide-tables.mjs';
+import { CENTER_GRADIENT, DEFAULT_SHADOW } from './slide-appearance.mjs';
 
 export const PRESENTATION = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 export const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -26,6 +27,10 @@ function finite(value, min, max, name) {
 function color(value) {
   if (typeof value !== 'string' || !/^#?[0-9a-f]{6}$/i.test(value)) throw new Error('Expected a six-digit slide color: ' + value);
   return value.replace(/^#/, '').toUpperCase();
+}
+
+function alphaXml(opacity) {
+  return '<a:alpha val="' + Math.round(finite(opacity, 0, 100, 'opacity') * 1000) + '"/>';
 }
 
 function choice(value, choices, name) {
@@ -225,13 +230,22 @@ export function updateSlideBackground(document, entries, path, links, background
   let fill;
   if (typeof background === 'string') fill = paint(background);
   else if (background?.type === 'gradient') {
-    const { start, end, angle, stops = [{ color: start, offset: 0 }, { color: end, offset: 100 }] } = background;
+    const { start, end, angle, focus = CENTER_GRADIENT, gradientKind = 'linear',
+      stops = [{ color: start, offset: 0 }, { color: end, offset: 100 }] } = background;
     if (!Array.isArray(stops) || stops.length < 2) throw new Error('Expected at least two gradient stops.');
-    const direction = Math.round((finite(angle, -360, 360, 'gradient angle') + 360) % 360 * 60000);
+    let geometry;
+    if (gradientKind === 'linear') {
+      const direction = Math.round((finite(angle, -360, 360, 'gradient angle') + 360) % 360 * 60000);
+      geometry = '<a:lin ang="' + direction + '" scaled="0"/>';
+    } else if (gradientKind === 'radial') {
+      const insets = ['l', 't', 'r', 'b'].map((key) =>
+        ' ' + key + '="' + Math.round(finite(focus[key], -100, 100, 'gradient inset') * 1000) + '"').join('');
+      geometry = '<a:path path="circle"><a:fillToRect' + insets + '/></a:path>';
+    } else throw new Error('Invalid slide gradient type: ' + gradientKind);
     fill = '<a:gradFill><a:gsLst>' + stops.map((stop) =>
       '<a:gs pos="' + Math.round(finite(stop.offset, 0, 100, 'gradient stop') * 1000) + '"><a:srgbClr val="' +
-        color(stop.color) + '"/></a:gs>').join('') + '</a:gsLst>' +
-      '<a:lin ang="' + direction + '" scaled="0"/></a:gradFill>';
+        color(stop.color) + '">' + (stop.opacity === undefined || stop.opacity === 100 ? '' : alphaXml(stop.opacity)) +
+        '</a:srgbClr></a:gs>').join('') + '</a:gsLst>' + geometry + '</a:gradFill>';
   } else if (background?.type === 'image') {
     const relation = addImage(entries, path, links, background.data, 0);
     fill = '<a:blipFill><a:blip r:embed="' + relation + '"/>' + cropXml(background.crop) +
@@ -298,6 +312,23 @@ export function slideElements(document) {
   return children(tree, PRESENTATION).filter((item) => ['sp', 'pic', 'graphicFrame'].includes(item.localName));
 }
 
+export function slideStack(tree) {
+  return Array.from(tree.childNodes).filter((node) => node.nodeType === 1 &&
+    !(node.namespaceURI === PRESENTATION && ['nvGrpSpPr', 'grpSpPr', 'extLst'].includes(node.localName)));
+}
+
+function reorderLayer(item, direction) {
+  const tree = item.parentNode;
+  const layers = slideStack(tree);
+  const from = layers.indexOf(item);
+  const destinations = { front: layers.length - 1, forward: from + 1, backward: from - 1, back: 0 };
+  const to = choice(direction, destinations, 'layer direction');
+  if (to === from) return;
+  const neighbor = layers[to];
+  if (!neighbor) throw new Error('Layer movement is outside the slide.');
+  tree.insertBefore(item, to < from ? neighbor : neighbor.nextSibling);
+}
+
 function identity(element) {
   return elements(element, PRESENTATION, 'cNvPr')[0];
 }
@@ -351,6 +382,44 @@ function replacePaint(parent, value, opacity) {
   }
 }
 
+function updateShadow(properties, settings) {
+  const fields = { blur: ['blurRad', 12700, 200], distance: ['dist', 12700, 200], direction: ['dir', 60000, 360] };
+  if (typeof settings !== 'boolean' && (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
+      Object.keys(settings).some((key) => !Object.hasOwn(DEFAULT_SHADOW, key)))) throw new Error('Invalid slide shadow settings.');
+  let effects = child(properties, DRAWING, 'effectLst');
+  let shadow = child(effects, DRAWING, 'outerShdw');
+  if (settings === false) {
+    if (shadow) effects.removeChild(shadow);
+    return;
+  }
+  if (!effects) {
+    if (child(properties, DRAWING, 'effectDag')) throw new Error('This shape uses a custom effect stack.');
+    effects = setChild(properties, DRAWING, 'effectLst', '<a:effectLst/>',
+      children(properties, DRAWING).find((node) => ['scene3d', 'sp3d', 'extLst'].includes(node.localName)));
+  }
+  let changes = settings === true ? {} : settings;
+  if (!shadow) {
+    shadow = setChild(effects, DRAWING, 'outerShdw', '<a:outerShdw algn="ctr" rotWithShape="0"/>',
+      children(effects, DRAWING).find((node) => ['prstShdw', 'reflection', 'softEdge'].includes(node.localName)));
+    changes = { ...DEFAULT_SHADOW, ...changes };
+  }
+  for (const [key, [attribute, factor, max]] of Object.entries(fields)) {
+    if (!Object.hasOwn(changes, key)) continue;
+    const value = finite(changes[key], 0, max, 'shadow ' + key);
+    shadow.setAttribute(attribute, String(Math.round((key === 'direction' ? value % 360 : value) * factor)));
+  }
+  let shade = children(shadow, DRAWING)[0];
+  if (Object.hasOwn(changes, 'color')) {
+    const alpha = child(shade, DRAWING, 'alpha');
+    const next = fragment(shadow.ownerDocument, '<a:srgbClr val="' + color(changes.color) + '"/>');
+    if (alpha) next.appendChild(alpha.cloneNode(true));
+    if (shade) shadow.replaceChild(next, shade);
+    else shadow.appendChild(next);
+    shade = next;
+  }
+  if (Object.hasOwn(changes, 'opacity')) setChild(shade, DRAWING, 'alpha', alphaXml(changes.opacity));
+}
+
 export function updateSlideElement(document, entries, path, links, name, changes, useObjectId = false) {
   const matches = slideElements(document).filter((element) => identity(element)?.getAttribute(useObjectId ? 'id' : 'name') === name);
   if (matches.length !== 1) throw new Error('Expected one slide element with ID: ' + name);
@@ -359,6 +428,11 @@ export function updateSlideElement(document, entries, path, links, name, changes
   const text = child(item, PRESENTATION, 'txBody');
   const image = item.localName === 'pic';
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new Error('Expected element changes.');
+  if (Object.hasOwn(changes, 'layer')) {
+    if (Object.keys(changes).length !== 1) throw new Error('Layer movement requires its own edit.');
+    reorderLayer(item, changes.layer);
+    return;
+  }
   const geometryKeys = ['x', 'y', 'w', 'h', 'rotate'];
   if (item.localName === 'graphicFrame') {
     const table = elements(item, DRAWING, 'tbl')[0];
@@ -396,21 +470,7 @@ export function updateSlideElement(document, entries, path, links, name, changes
     const alpha = Math.round(finite(changes.fillOpacity, 0, 100, 'opacity') * 1000);
     setChild(shade, DRAWING, 'alpha', '<a:alpha val="' + alpha + '"/>');
   }
-  if (Object.hasOwn(changes, 'shadow')) {
-    if (typeof changes.shadow !== 'boolean') throw new Error('Expected a slide shadow toggle.');
-    let effects = child(properties, DRAWING, 'effectLst');
-    if (!effects && changes.shadow) {
-      if (child(properties, DRAWING, 'effectDag')) throw new Error('This shape uses a custom effect stack.');
-      effects = setChild(properties, DRAWING, 'effectLst', '<a:effectLst/>',
-        children(properties, DRAWING).find((node) => ['scene3d', 'sp3d', 'extLst'].includes(node.localName)));
-    }
-    if (changes.shadow) setChild(effects, DRAWING, 'outerShdw', '<a:outerShdw blurRad="50800" dist="38100" dir="5400000" algn="ctr" rotWithShape="0"><a:srgbClr val="000000"><a:alpha val="28000"/></a:srgbClr></a:outerShdw>',
-      children(effects, DRAWING).find((node) => ['prstShdw', 'reflection', 'softEdge'].includes(node.localName)));
-    else {
-      const shadow = child(effects, DRAWING, 'outerShdw');
-      if (shadow) effects.removeChild(shadow);
-    }
-  }
+  if (Object.hasOwn(changes, 'shadow')) updateShadow(properties, changes.shadow);
   if (['stroke', 'strokeWidth', 'strokeDash'].some((key) => Object.hasOwn(changes, key))) {
     const stroke = child(properties, DRAWING, 'ln') || setChild(properties, DRAWING, 'ln', line('none'),
       children(properties, DRAWING).find((node) => ['effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'].includes(node.localName)));

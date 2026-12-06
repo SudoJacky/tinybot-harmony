@@ -23,16 +23,23 @@ const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'A
     addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved', edit: 'Edit comment',
     scope: 'Scope', status: 'Status', openComments: 'Open', resolved: 'Resolved', thisPage: 'This slide', wholeDeck: 'Entire presentation',
     undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', layers: 'Layers',
+    layerOrder: 'Layer order', layerFront: 'Bring to front', layerForward: 'Bring forward',
+    layerBackward: 'Send backward', layerBack: 'Send to back',
     moveSlideEarlier: 'Move slide earlier', moveSlideLater: 'Move slide later',
     underline: 'Underline', link: 'Link', linkAddress: 'Link address', missingPage: 'Slide deleted',
     moreFormat: 'More formatting options', editText: 'Edit text', textStyle: 'Text style', font: 'Font family', bold: 'Bold',
     customFont: 'Custom font', apply: 'Apply', mixed: 'Mixed',
     italic: 'Italic', strike: 'Strikethrough', textColor: 'Text color', fillColor: 'Fill color', border: 'Border',
-    borderColor: 'Border color', borderStyle: 'Border style', noBorder: 'Remove border', noFill: 'No fill', dash: 'Dashed', dot: 'Dotted',
+    borderColor: 'Border color', borderStyle: 'Border style', noBorder: 'Remove border', noFill: 'No fill', solidLine: 'Solid line',
+    dash: 'Dashed', dot: 'Dotted',
     align: 'Alignment', alignToSlide: 'Align to slide', verticalAlign: 'Vertical alignment', left: 'Align left', center: 'Center',
     right: 'Align right', justify: 'Justify', top: 'Top', middle: 'Center vertically', bottom: 'Bottom', width: 'Width',
     invalidLink: 'Enter a valid web or email link.', textEditFailed: 'Could not apply text changes.',
-    fill: 'Fill', solid: 'Solid', color: 'Color', gradient: 'Gradient', startColor: 'Start color', endColor: 'End color', angle: 'Angle',
+    fill: 'Fill', solid: 'Solid', color: 'Color', gradient: 'Gradient', angle: 'Angle', gradientType: 'Gradient type',
+    linearGradient: 'Linear', radialGradient: 'Radial', gradientStop: 'Gradient stop', stopPosition: 'Stop position',
+    addGradientStop: 'Add gradient stop', removeGradientStop: 'Remove gradient stop',
+    shadow: 'Shadow', showShadow: 'Show shadow', shadowColor: 'Shadow color', shadowBlur: 'Blur radius',
+    shadowDistance: 'Offset distance', shadowOpacity: 'Shadow opacity', shadowDirection: 'Shadow direction', opacity: 'Opacity (%)',
     position: 'Position and size', x: 'Horizontal position (in)', move: 'Move', generate: 'Generate background', crop: 'Crop (%)', cropPicture: 'Crop picture',
     composeBackground: 'Generate image', promptExample: 'Try a soft green gradient with an open center',
     resetBackground: 'Reset to theme background', imagePrompt: 'Describe the background', backgroundChanged: 'The background changed. Choose the image again.',
@@ -183,6 +190,184 @@ async function checkBackgroundDrafts(browser) {
     assert.equal(await gradient(), applied);
     assert.equal(await canvas.locator(':scope > .slide-picture').count(), 0);
     console.log('Background mode changes drop drafts, preserve gradient stops and apply one undoable edit');
+  } finally { await page.close(); }
+}
+
+async function checkDetailedSlideStyles(browser) {
+  const page = await browser.newPage({ viewport: { width: 1120, height: 780 } });
+  try {
+    const { unzipSync, strFromU8 } = require('./office/node_modules/fflate');
+    const background = { type: 'gradient', angle: 35, stops: [
+      { color: '112233', offset: 0 }, { color: '405060', offset: 42 }, { color: '8899AA', offset: 100 }
+    ] };
+    await openOffice(page, 'pptx', { slides: [{ background, elements: [
+      { type: 'shape', id: 'sample', shape: 'ellipse', x: 2, y: 2, w: 4, h: 3, fill: '#eaa274' }
+    ] }] }, true);
+    const canvas = page.locator('.stage .slide');
+    const sample = canvas.locator('[data-element=sample]');
+    const inspector = page.locator('.slide-editor-panel');
+    const button = (key) => page.getByRole('button', { name: labels.editor[key], exact: true });
+    const select = (key) => inspector.getByRole('combobox', { name: labels.editor[key], exact: true });
+    const number = (key, scope = inspector) => scope.getByRole('spinbutton', { name: labels.editor[key], exact: true });
+    const paintedGradient = () => canvas.evaluate((node) => node.style.backgroundImage);
+    const gradientSample = page.locator('.slide-gradient-sample');
+    await button('format').click();
+    const type = select('gradientType');
+    await type.selectOption('radial');
+    assert.equal(await number('angle').count(), 0);
+    assert.match(await paintedGradient(), /^radial-gradient/);
+    assert.equal(await paintedGradient(), await gradientSample.evaluate((node) => node.style.backgroundImage));
+    await page.getByRole('button', { name: labels.cancel, exact: true }).click();
+    assert.match(await paintedGradient(), /^linear-gradient\(125deg/);
+    await type.selectOption('radial');
+    const stops = select('gradientStop');
+    await button('addGradientStop').click();
+    assert.deepEqual(await stops.locator('option').allTextContents(), ['0%', '42%', '71%', '100%']);
+    await number('stopPosition').fill('60');
+    assert.match(await paintedGradient(), /60%/);
+    await button('removeGradientStop').click();
+    assert.deepEqual(await stops.locator('option').allTextContents(), ['0%', '42%', '100%']);
+    await stops.selectOption('1');
+    await number('stopPosition').fill('47');
+    await button('apply').click();
+    const radial = await paintedGradient();
+    assert.match(radial, /rgb\(64, 80, 96\) 47%/);
+
+    await sample.click();
+    await inspector.getByText(labels.editor.border, { exact: true }).click();
+    const line = select('borderStyle');
+    await line.click();
+    assert.equal(await line.evaluate((node) => node.matches(':open')), true);
+    assert.notEqual(await line.evaluate((node) => getComputedStyle(node, '::picker(select)').backgroundColor), 'rgba(0, 0, 0, 0)');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    assert.equal(await line.inputValue(), 'dash');
+    await inspector.getByText(labels.editor.shadow, { exact: true }).click();
+    await inspector.getByRole('checkbox', { name: labels.editor.showShadow }).check();
+    const shadow = inspector.locator('details').filter({ has: page.getByText(labels.editor.shadow, { exact: true }) });
+    const blur = number('shadowBlur', shadow);
+    const initial = await sample.evaluate((node) => node.style.filter);
+    assert.match(initial, /^drop-shadow/);
+    await button('shadowBlur').press('Enter');
+    const slider = page.getByRole('dialog', { name: labels.editor.shadowBlur }).getByRole('slider');
+    await slider.press('ArrowRight');
+    await page.waitForFunction((filter) => document.querySelector('.stage [data-element=sample]').style.filter !== filter, initial);
+    await slider.press('Escape');
+    assert.equal(await sample.evaluate((node) => node.style.filter), initial);
+    await blur.fill('12');
+    await number('shadowDistance', shadow).fill('8');
+    await number('shadowDirection', shadow).fill('45');
+    await number('shadowOpacity', shadow).fill('50');
+    await button('shadowColor').click();
+    await page.evaluate(() => window.finishOfficeSlideColor('#4D2233'));
+    const paintedShadow = await sample.evaluate((node) => node.style.filter);
+    assert.match(paintedShadow, /rgba\(77, 34, 51, 0\.5/);
+    await inspector.getByRole('checkbox', { name: labels.editor.showShadow }).uncheck();
+    assert.equal(await sample.evaluate((node) => node.style.filter), '');
+    await button('undo').click();
+    assert.equal(await sample.evaluate((node) => node.style.filter), paintedShadow);
+
+    const saved = await savePresentation(page);
+    const slide = strFromU8(unzipSync(saved)['ppt/slides/slide1.xml']);
+    assert.match(slide, /<a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"\/>/);
+    assert.match(slide, /<a:outerShdw[^>]*blurRad="152400"[^>]*dist="101600"[^>]*dir="2700000"[^>]*><a:srgbClr val="4D2233"><a:alpha val="50000"\/>/);
+    await openOfficeBytes(page, 'pptx', saved, true);
+    assert.equal(await paintedGradient(), radial);
+    assert.equal(await sample.evaluate((node) => node.style.filter), paintedShadow);
+    console.log('Styled PowerPoint picker, radial gradient stops and editable shape shadow round-trip');
+  } finally { await page.close(); }
+}
+
+async function checkDesktopObjectControls(browser) {
+  const page = await browser.newPage({ viewport: { width: 1190, height: 790 } });
+  try {
+    await openOffice(page, 'pptx', { slides: [{ elements: [
+      { id: 'back', type: 'shape', shape: 'rect', x: 3.7, y: 2.5, w: 2, h: 2, fill: '#35b862' },
+      { id: 'sample', type: 'shape', shape: 'rect', x: 1.6, y: 1.7, w: 2.4, h: 1.8, fill: '#eaa274' },
+      { id: 'title', type: 'text', x: 1.3, y: 5.2, w: 3, h: .55, text: 'Editable title' },
+      { id: 'table', type: 'table', x: 8, y: 3.8, w: 3, h: 2, rows: [['Key', 'Value'], ['A', '1']] }
+    ] }] }, true);
+    const canvas = page.locator('.stage .slide');
+    const selection = canvas.locator('.slide-edit-outline');
+    const shape = (id) => canvas.locator('[data-element="' + id + '"]');
+    const order = () => canvas.locator(':scope > .shape').evaluateAll((items) => items.map((item) => item.dataset.element));
+    const bounds = (id = 'sample') => shape(id).evaluate((item) => ['left', 'top', 'width', 'height'].map((key) => parseFloat(item.style[key])));
+    const same = (a, b) => assert.ok(Math.abs(a - b) < .002, `${a} should be close to ${b}`);
+    const drag = async (locator, dx, dy, cancel = false) => {
+      const box = await locator.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 5 });
+      if (cancel) await page.keyboard.press('Escape');
+      await page.mouse.up();
+    };
+    const menu = page.getByRole('menu');
+    const action = (key) => menu.getByRole('menuitem', { name: labels.editor[key], exact: true });
+    await shape('sample').click();
+    const initial = await bounds();
+    await drag(shape('sample'), 32, 16);
+    const moved = await bounds();
+    assert.ok(moved[0] > initial[0] && moved[1] > initial[1]);
+    same(moved[2], initial[2]);
+    same(moved[3], initial[3]);
+    assert.equal(await selection.count(), 1);
+    for (const [edge, dx, dy, fixed, resized] of [
+      ['e', 25, 0, [0, 1, 3], 2], ['s', 0, 22, [0, 1, 2], 3],
+      ['w', -25, 0, [1, 3], 2], ['n', 0, -22, [0, 2], 3]
+    ]) {
+      const before = await bounds();
+      await drag(selection.locator('[data-edge=' + edge + ']'), dx, dy);
+      const after = await bounds();
+      assert.ok(after[resized] > before[resized], 'Dragging ' + edge + ' should resize the object.');
+      for (const key of fixed) same(before[key], after[key]);
+      if (edge === 'w') same(before[0] + before[2], after[0] + after[2]);
+      if (edge === 'n') same(before[1] + before[3], after[1] + after[3]);
+    }
+    const enlarged = await bounds();
+    await drag(shape('sample'), 40, 0, true);
+    assert.deepEqual(await bounds(), enlarged);
+
+    await shape('sample').click({ button: 'right', position: { x: 20, y: 20 } });
+    assert.equal(await action('format').evaluate((button) => document.activeElement === button), true);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await action('layerFront').evaluate((button) => document.activeElement === button), true);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await order(), ['back', 'title', 'table', 'sample']);
+    assert.equal(await menu.count(), 0);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await order(), ['back', 'sample', 'title', 'table']);
+
+    await shape('title').click({ button: 'right' });
+    await action('editText').click();
+    assert.equal(await shape('title').evaluate((item) => item.isContentEditable), true);
+    await page.keyboard.press('Escape');
+    await shape('title').locator('p').dblclick();
+    assert.equal(await shape('title').evaluate((item) => item.isContentEditable), true);
+    await page.keyboard.press('Escape');
+    await shape('table').click({ button: 'right' });
+    assert.equal(await action('layerFront').isDisabled(), true);
+    await action('format').click();
+    const panel = page.locator('.slide-editor-panel');
+    await panel.getByText(labels.editor.layerOrder, { exact: true }).click();
+    await panel.getByRole('button', { name: labels.editor.layerBackward, exact: true }).click();
+    assert.deepEqual(await order(), ['back', 'sample', 'table', 'title']);
+    await panel.getByRole('button', { name: labels.editor.layerBack, exact: true }).click();
+    assert.deepEqual(await order(), ['table', 'back', 'sample', 'title']);
+    assert.equal(await panel.getByRole('button', { name: labels.editor.layerBack, exact: true }).isDisabled(), true);
+    await shape('table').focus();
+    await page.keyboard.press('Shift+F10');
+    await action('layerForward').click();
+    assert.deepEqual(await order(), ['back', 'table', 'sample', 'title']);
+    const pptx = await savePresentation(page);
+    await openOfficeBytes(page, 'pptx', pptx, true);
+    assert.deepEqual(await order(), ['back', 'table', 'sample', 'title']);
+    assert.deepEqual(await bounds(), enlarged);
+    await canvas.click({ button: 'right', position: { x: 18, y: 18 } });
+    assert.equal(await action('background').isVisible(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await menu.count(), 0);
+    console.log('Desktop object dragging, all four resize edges, context menu and layer order survive saving');
   } finally { await page.close(); }
 }
 
@@ -412,12 +597,14 @@ async function checkMobileInspector(browser) {
   assert.equal(await picked.getAttribute('aria-label'), original);
   await gradient.tap();
   const preview = await panel.locator('.slide-gradient-sample').boundingBox();
-  const endColor = panel.locator('.slide-gradient-colors .slide-color-control').last();
-  const colors = await endColor.boundingBox();
-  assert.ok(preview.x > colors.x && preview.y < colors.y + colors.height);
+  const stopColor = panel.getByRole('button', { name: labels.editor.color, exact: true });
+  const colors = await stopColor.boundingBox();
+  assert.ok(preview.x <= colors.x && preview.width >= colors.width && preview.y + preview.height <= colors.y);
+  await stopColor.scrollIntoViewIfNeeded();
+  const visibleColor = await stopColor.boundingBox();
   const fieldBox = await fields.boundingBox();
-  assert.ok(colors.y + colors.height <= fieldBox.y + fieldBox.height);
-  assert.equal(await endColor.evaluate((button) => {
+  assert.ok(visibleColor.y + visibleColor.height <= fieldBox.y + fieldBox.height);
+  assert.equal(await stopColor.evaluate((button) => {
     const { x, y, width, height } = button.getBoundingClientRect();
     return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   }), true);
@@ -1420,6 +1607,8 @@ async function main() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     await checkBackgroundDrafts(browser);
+    await checkDetailedSlideStyles(browser);
+    await checkDesktopObjectControls(browser);
     await checkDesktopSlideRail(browser);
     await checkSlideCapture(browser);
     const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });

@@ -4,6 +4,7 @@ import { drawSlideChart } from './slide-chart-view.mjs';
 import { buildInsertPicker, presetKey, slideIcon } from './slide-controls.mjs';
 import { bindDraftDrag, decorateDraft, initialDraftBounds, positionDraft } from './slide-draft.mjs';
 import { buildSlideEditor, drawPicture } from './slide-editor.mjs';
+import { gradientImage, slideShadow } from './slide-appearance.mjs';
 import { allowsSlideMotion, animateSlideChange, cancelSlideMotion, revealSlideSurface } from './slide-motion.mjs';
 
 const toolbar = document.getElementById('toolbar');
@@ -846,6 +847,10 @@ function bindSlideAnnotations(canvas) {
     }
     if (pending) return;
     if (event.key === 'Escape' && mode) { setAnnotationMode(false); return; }
+    if (!mode && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      slideEditor?.openObjectMenu(event);
+      return;
+    }
     if (event.key !== 'Enter' && event.key !== ' ') return;
     const anchor = event.target.closest('[data-object]');
     if (!anchor) return;
@@ -861,6 +866,9 @@ function bindSlideAnnotations(canvas) {
     if (!mode && !pending && !event.target.closest('button, .slide-edit-outline, [contenteditable]')) {
       slideEditor?.select(shapeAt(event.target)?.dataset.object);
     }
+  };
+  canvas.oncontextmenu = (event) => {
+    if (!mode && !pending) slideEditor?.openObjectMenu(event);
   };
   canvas.ondblclick = (event) => {
     const id = shapeAt(event.target)?.dataset.object;
@@ -980,7 +988,7 @@ function drawSlideBackground(canvas, background, annotate) {
   canvas.querySelector(':scope > :is(.slide-picture, .slide-picture-placeholder)')?.remove();
   canvas.removeAttribute('data-image-issue');
   canvas.style.background = background.type === 'solid' ? background.color : background.type === 'gradient' ?
-    'linear-gradient(' + (background.angle + 90) + 'deg,' + background.stops.map((stop) => stop.color + ' ' + stop.offset + '%').join(',') + ')' : '#fff';
+    gradientImage(background) : '#fff';
   if (background.type === 'image') drawSlidePicture(canvas, background, annotate);
 }
 
@@ -1029,7 +1037,7 @@ function drawSlide(canvas, slide, number, annotate) {
         box.style.justifyContent = shape.verticalAlign === 'ctr' ? 'center' : 'flex-end';
       }
     }
-    if (shape.shadow) box.classList.add('slide-shape-shadow');
+    if (shape.shadow) box.style.filter = slideShadow(shape.shadow, data.width, shape.rotation);
     for (const paragraph of shape.paragraphs) {
       const p = element('p', undefined, box);
       const fontSize = Math.max(0, ...paragraph.runs.map((run) => run.size));

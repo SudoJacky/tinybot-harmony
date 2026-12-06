@@ -1,6 +1,6 @@
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
   AlignVerticalJustifyStart, ArrowDown, ArrowRight, ArrowUp, Bold, CaseSensitive, ChartColumn, ChartLine, ChartPie, Check,
-  ChevronLeft, ChevronRight, Circle, Crop, Ellipsis, Image, Italic, Layers, LayoutGrid, Link2, Maximize2, MessageSquareText,
+  ChevronLeft, ChevronRight, ChevronsDown, ChevronsUp, Circle, Crop, Ellipsis, Image, Italic, Layers, LayoutGrid, Link2, Maximize2, MessageSquareText,
   Minimize2, Minus, Monitor, Move, PaintBucket, Paintbrush, PanelLeft, Paperclip, Pencil, Plus, Redo2, RotateCcw,
   Save, Scan, Shapes, Sparkles, Square, SquareDashed, SquarePlus, Strikethrough, Table2, Trash2, Type, Underline, Undo2, X,
   createElement } from 'lucide';
@@ -12,6 +12,7 @@ const icons = { slide: SquarePlus, text: Type, image: Image, crop: Crop, chart: 
   asset: Paperclip, submit: ArrowUp, generate: Sparkles, close: X,
   bar: ChartColumn, lineChart: ChartLine, doughnut: ChartPie, rect: Square, ellipse: Circle, rightArrow: ArrowRight, line: Minus,
   format: Paintbrush, save: Save, undo: Undo2, redo: Redo2, background: Monitor, layers: Layers,
+  layerFront: ChevronsUp, layerForward: ArrowUp, layerBackward: ArrowDown, layerBack: ChevronsDown,
   check: Check, edit: Pencil, delete: Trash2, reset: RotateCcw, expand: Maximize2, collapse: Minimize2,
   bold: Bold, italic: Italic, underline: Underline, strike: Strikethrough, link: Link2, left: AlignLeft, center: AlignCenter,
   right: AlignRight, justify: AlignJustify, top: AlignVerticalJustifyStart, middle: AlignVerticalJustifyCenter, bottom: AlignVerticalJustifyEnd,

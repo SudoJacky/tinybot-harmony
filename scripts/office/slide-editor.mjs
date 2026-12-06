@@ -9,6 +9,8 @@ import { buildInlineText, showFormatSelection } from './slide-inline-text.mjs';
 import { alignments, borderPatterns, fontPicker, fontSizeInput, formatPanels, formatToolbar, positionFormatTools, setSwatch, textAlign, textScope, textStyles } from './slide-format-tools.mjs';
 import { animateSlideChange, moveLiquidIndicator, revealSlideSurface } from './slide-motion.mjs';
 import { buildNumberAdjustment } from './slide-number-adjustment.mjs';
+import { DEFAULT_SHADOW, gradientImage, slideShadow } from './slide-appearance.mjs';
+import { bindObjectHandles } from './slide-object-controls.mjs';
 
 const EMU = 914400;
 const FILE_LIMIT = 20 * 1024 * 1024;
@@ -129,6 +131,19 @@ export function buildSlideEditor(view) {
   const footer = create('footer', panel);
   const quick = create('div', canvas.closest('.stage'), undefined, 'slide-selection-tools');
   quick.hidden = true;
+  const contextMenu = view.desktop ? create('div', workbench, undefined, 'slide-object-menu') : undefined;
+  if (contextMenu) {
+    contextMenu.setAttribute('popover', 'auto');
+    contextMenu.setAttribute('role', 'menu');
+  }
+  let objectHandles;
+  let suppressSlideClick = false;
+  canvas.addEventListener('pointerdown', () => { suppressSlideClick = false; }, true);
+  canvas.addEventListener('click', (event) => {
+    if (!suppressSlideClick || event.detail === 0) return;
+    suppressSlideClick = false;
+    event.stopImmediatePropagation();
+  }, true);
   let section;
   let selected;
   let highlighted;
@@ -211,13 +226,7 @@ export function buildSlideEditor(view) {
   const quickPanels = formatPanels(quick, positionQuickTools);
   const quickEdit = control(quickCommands, strings.editText, () => editText(selected), 'edit');
   const quickStyle = control(quickCommands, strings.textStyle, undefined, 'textStyle');
-  const quickCrop = control(quickCommands, strings.cropPicture, () => {
-    open('format');
-    const group = body.querySelector('details[data-picture-crop]');
-    group.open = true;
-    group.firstElementChild.focus({ preventScroll: true });
-    body.scrollTop += group.getBoundingClientRect().top - body.getBoundingClientRect().top;
-  }, 'crop');
+  const quickCrop = control(quickCommands, strings.cropPicture, openCrop, 'crop');
   const quickTextColor = quickColor(quickCommands, strings.textColor, (item) => {
     const colors = new Set(item.paragraphs.flatMap((paragraph) => paragraph.runs.map((run) => run.color)));
     return colors.size === 1 ? [...colors][0] : undefined;
@@ -258,7 +267,7 @@ export function buildSlideEditor(view) {
   dash.setAttribute('aria-label', strings.borderStyle);
   dash.append(new Option(strings.borderStyle, ''));
   dash.firstElementChild.disabled = true;
-  for (const pattern of borderPatterns) dash.append(new Option(strings[pattern], pattern));
+  for (const pattern of borderPatterns) dash.append(new Option(pattern === 'solid' ? strings.solidLine : strings[pattern], pattern));
   dash.onchange = () => change(withStroke(shape(), { strokeDash: dash.value }));
   const clearStroke = control(borderRow, strings.noBorder, () => change({ stroke: 'none' }), 'close');
   const quickTextAlignment = create('div', quick, undefined, 'slide-format-pane slide-format-options');
@@ -587,6 +596,95 @@ export function buildSlideEditor(view) {
     return change({ [axis]: index * (1 - size) * scale / (2 * EMU) });
   }
 
+  function openCrop() {
+    open('format');
+    const group = body.querySelector('details[data-picture-crop]');
+    group.open = true;
+    group.firstElementChild.focus({ preventScroll: true });
+    body.scrollTop += group.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  }
+
+  function layerCommands(item) {
+    const isFront = item.layer === slide().layerCount - 1;
+    const isBack = item.layer === 0;
+    return [
+      ['front', strings.layerFront, 'layerFront', isFront],
+      ['forward', strings.layerForward, 'layerForward', isFront],
+      ['backward', strings.layerBackward, 'layerBackward', isBack],
+      ['back', strings.layerBack, 'layerBack', isBack]
+    ];
+  }
+
+  function closeObjectMenu() {
+    if (contextMenu?.matches(':popover-open')) contextMenu.hidePopover();
+  }
+
+  function openObjectMenu(event) {
+    if (!contextMenu || locked || saving || selectingArea || inline.active() ||
+        event.target.closest('button, [contenteditable]')) return;
+    event.preventDefault();
+    const target = event.target.closest('[data-object], .slide-edit-outline[data-edit-object]');
+    const id = target?.dataset.object ?? target?.dataset.editObject;
+    const anchor = (target || canvas).getBoundingClientRect();
+    objectHandles?.cancel();
+    if (!select(id)) return;
+    const item = shape();
+    contextMenu.replaceChildren();
+    contextMenu.setAttribute('aria-label', item ? inspectorTitle(item) : strings.background);
+    function command(parent, label, icon, action, disabled = false) {
+      const button = labeledControl(parent, label, () => { closeObjectMenu(); action(); }, icon);
+      button.setAttribute('role', 'menuitem');
+      button.tabIndex = -1;
+      button.disabled = disabled;
+    }
+    if (!item) {
+      command(contextMenu, strings.background, 'background', showFormatDetails);
+      command(contextMenu, labels.kinds.slide, 'slide', () => insert('slide'));
+    } else {
+      command(contextMenu, strings.format, 'format', showFormatDetails);
+      if (objectIcon(item) === 'text') command(contextMenu, strings.editText, 'edit', () => editText(id));
+      if (item.photo?.source && !selectionNode()?.dataset.imageIssue) {
+        command(contextMenu, strings.cropPicture, 'crop', openCrop);
+      }
+      const layerGroup = create('div', contextMenu, undefined, 'slide-object-menu-group');
+      layerGroup.setAttribute('role', 'group');
+      layerGroup.setAttribute('aria-label', strings.layerOrder);
+      for (const [layer, label, icon, disabled] of layerCommands(item)) {
+        command(layerGroup, label, icon, () => {
+          change({ layer }, item);
+          selectionNode()?.focus({ preventScroll: true });
+        }, disabled);
+      }
+      command(contextMenu, strings.addComment, 'annotate', () => commentTarget(id));
+    }
+    contextMenu.showPopover();
+    const viewport = window.visualViewport;
+    const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
+    const width = viewport?.width ?? innerWidth, height = viewport?.height ?? innerHeight;
+    const x = event.clientX ?? anchor.left + anchor.width / 2;
+    const y = event.clientY ?? anchor.top + anchor.height / 2;
+    const edge = 6;
+    contextMenu.style.left = Math.max(left + edge, Math.min(x, left + width - contextMenu.offsetWidth - edge)) + 'px';
+    contextMenu.style.top = Math.max(top + edge, Math.min(y, top + height - contextMenu.offsetHeight - edge)) + 'px';
+    contextMenu.querySelector('button:enabled').focus({ preventScroll: true });
+  }
+
+  if (contextMenu) contextMenu.onkeydown = (event) => {
+    const buttons = [...contextMenu.querySelectorAll('button:enabled')];
+    const index = buttons.indexOf(document.activeElement);
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      closeObjectMenu();
+      (selectionNode() || canvas).focus({ preventScroll: true });
+      if (event.key !== 'Escape') return;
+    } else {
+      const next = { ArrowDown: (index + 1) % buttons.length, ArrowUp: (index + buttons.length - 1) % buttons.length,
+        Home: 0, End: buttons.length - 1 }[event.key];
+      if (next === undefined) return;
+      buttons[next].focus({ preventScroll: true });
+    }
+    event.preventDefault();
+  };
+
   function withStroke(item, changes) {
     if (item.stroke) return changes;
     return { stroke: '#000000', ...(item.strokeWidth ? {} : { strokeWidth: 1 }), ...changes };
@@ -611,6 +709,8 @@ export function buildSlideEditor(view) {
   }
 
   function drawSelection() {
+    objectHandles?.dispose();
+    objectHandles = undefined;
     canvas.querySelector('.slide-edit-outline')?.remove();
     canvas.removeAttribute('data-review-page');
     const item = shape();
@@ -667,75 +767,19 @@ export function buildSlideEditor(view) {
     }
     const { left, top, width, height, transform } = node.style;
     Object.assign(outline.style, { left, top, width, height, transform });
-    if (section !== 'format' || showLayers || locked || saving || selectingArea || inline.active()) return;
+    outline.dataset.editObject = item.id;
+    if (showLayers || locked || saving || selectingArea || inline.active() ||
+        (section !== 'format' && (!view.desktop || section))) return;
     if (item.photo?.source && body.querySelector('details[data-picture-crop][open]')) {
       bindCropHandles(outline, item);
       return;
     }
-    const move = create('span', outline, undefined, 'slide-edit-move');
-    move.append(slideIcon('move'));
-    move.title = strings.move;
-    move.setAttribute('aria-hidden', 'true');
-    const slideWidth = data.width / EMU, slideHeight = data.height / EMU;
-    const base = { x: item.x * slideWidth, y: item.y * slideHeight, w: item.w * slideWidth, h: item.h * slideHeight };
-    const radians = item.rotation * Math.PI / 180;
-    const cos = Math.cos(radians), sin = Math.sin(radians);
-    let drag;
-    function preview(event, corner) {
-      if (!drag || event.pointerId !== drag.pointer) return;
-      event.stopPropagation();
-      const dx = (event.clientX - drag.x) * slideWidth / drag.width;
-      const dy = (event.clientY - drag.y) * slideHeight / drag.height;
-      if (!corner) return { ...base, x: base.x + dx, y: base.y + dy };
-      const [horizontal, vertical] = corner;
-      let w = Math.max(.08, base.w + horizontal * (dx * cos + dy * sin));
-      let h = Math.max(.08, base.h + vertical * (-dx * sin + dy * cos));
-      if ((item.picture || event.shiftKey) && base.w > 0 && base.h > 0) {
-        const scaleX = w / base.w, scaleY = h / base.h;
-        const scale = Math.abs(scaleX - 1) > Math.abs(scaleY - 1) ? scaleX : scaleY;
-        w = Math.max(scale, .08 / base.w, .08 / base.h) * base.w;
-        h = w * base.h / base.w;
-      }
-      // Translate the centre by the rotated resize delta so the opposite corner stays fixed.
-      const dw = w - base.w, dh = h - base.h;
-      return { x: base.x + (horizontal * dw * cos - vertical * dh * sin - dw) / 2,
-        y: base.y + (horizontal * dw * sin + vertical * dh * cos - dh) / 2, w, h };
-    }
-    function display({ x, y, w, h }) {
-      const box = { left: x * 100 / slideWidth + '%', top: y * 100 / slideHeight + '%',
-        width: w * 100 / slideWidth + '%', height: h * 100 / slideHeight + '%' };
-      Object.assign(node.style, box);
-      Object.assign(outline.style, box);
-    }
-    function bindHandle(handle, corner) {
-      handle.onpointerdown = (event) => {
-        if (!event.isPrimary || event.button !== 0 || drag) return;
-        event.stopPropagation();
-        const rect = canvas.getBoundingClientRect();
-        drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, width: rect.width, height: rect.height };
-        handle.setPointerCapture(event.pointerId);
-      };
-      handle.onpointermove = (event) => {
-        const coords = preview(event, corner);
-        if (coords) display(coords);
-      };
-      handle.onpointerup = (event) => {
-        const coords = preview(event, corner);
-        if (!coords) return;
-        const moved = Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 2;
-        drag = undefined;
-        display(base);
-        if (moved) change(corner ? coords : { x: coords.x, y: coords.y }, item);
-      };
-      handle.onpointercancel = () => { drag = undefined; display(base); };
-    }
-    bindHandle(move);
-    for (const [name, directions] of Object.entries({ nw: [-1, -1], ne: [1, -1], sw: [-1, 1], se: [1, 1] })) {
-      const grip = create('span', outline, undefined, 'slide-resize-corner');
-      grip.dataset.corner = name;
-      grip.setAttribute('aria-hidden', 'true');
-      bindHandle(grip, directions);
-    }
+    objectHandles = bindObjectHandles({ canvas, node, outline, item, width: data.width / EMU, height: data.height / EMU,
+      desktop: view.desktop, label: strings.move, positionTools: positionQuickTools,
+      complete: (changes) => {
+        suppressSlideClick = true;
+        if (changes && change(changes, item) && view.desktop) selectionNode()?.focus({ preventScroll: true });
+      } });
   }
 
   function pictureModel(item) { return cropModel(item, data.width / EMU, data.height / EMU); }
@@ -946,8 +990,18 @@ export function buildSlideEditor(view) {
       return input;
     }
     for (const [key, caption] of options.items) input.append(new Option(caption, key));
+    if (options.placeholder) input.firstElementChild.disabled = true;
+    input.dataset.selectField = label;
     input.value = value ?? '';
-    input.onchange = () => action(input.value);
+    let current = input.value;
+    input.onchange = () => {
+      const focused = document.activeElement === input;
+      if (action(input.value) === false) input.value = current;
+      current = input.value;
+      if (focused && !input.isConnected) {
+        body.querySelector('select[data-select-field="' + CSS.escape(label) + '"]')?.focus({ preventScroll: true });
+      }
+    };
     return input;
   }
 
@@ -1127,8 +1181,9 @@ export function buildSlideEditor(view) {
   function backgroundFields(previousFill, existingKinds) {
     const current = slide().background;
     const solid = current.color || current.stops?.[0]?.color || '#' + (data.theme?.background ?? 'FFFFFF');
-    const gradient = { type: 'gradient', stops: current.stops ?? [
-      { color: solid, offset: 0 }, { color: '#8cabc8', offset: 100 }], angle: current.angle ?? 0 };
+    const gradient = current.type === 'gradient' ? current : { type: 'gradient', gradientKind: 'linear', angle: 0, stops: [
+      { color: solid, offset: 0 }, { color: '#8cabc8', offset: 100 }
+    ] };
     const bar = existingKinds?.parentElement ?? create('div', body, undefined, 'slide-background-bar');
     const type = existingKinds ?? create('div', bar, undefined, 'slide-background-kinds');
     const kinds = [['solid', strings.solid], ['gradient', strings.gradient], ['image', labels.kinds.image]];
@@ -1193,31 +1248,8 @@ export function buildSlideEditor(view) {
             swatch.style.setProperty('--swatch', '#' + value);
           }
         }
-      } else if (kind === 'gradient') {
-        let value = backgroundDraft?.value ?? gradient;
-        const colors = fieldsGrid(fields);
-        colors.classList.add('slide-gradient-colors');
-        const preview = create('div', colors, undefined, 'slide-gradient-sample');
-        const draw = () => {
-          preview.style.backgroundImage = 'linear-gradient(' + (value.angle + 90) + 'deg, ' +
-            value.stops.map((stop) => stop.color + ' ' + stop.offset + '%').join(', ') + ')';
-        };
-        const changeGradient = (changes) => {
-          value = { ...value, ...changes };
-          update(value);
-          draw();
-          return true;
-        };
-        draw();
-        const changeStop = (index, color) => changeGradient({
-          stops: value.stops.map((stop, i) => i === index ? { ...stop, color } : stop)
-        });
-        field(colors, strings.startColor, 'color', hex(value.stops[0].color), (color) => changeStop(0, color));
-        field(colors, strings.endColor, 'color', hex(value.stops.at(-1).color), (color) => changeStop(value.stops.length - 1, color));
-        field(fields, strings.angle, 'number', round(value.angle), (angle) => changeGradient({ angle }),
-          { min: 0, max: 360, step: 0.01, unit: '°', coarse: { step: 15 }, preview: (angle) =>
-            view.paintBackground({ ...value, angle }) });
-      } else assetControls(fields);
+      } else if (kind === 'gradient') gradientFields(fields, backgroundDraft?.value ?? gradient, update);
+      else assetControls(fields);
       const actions = buttonRow(fields);
       actions.hidden = !backgroundDraft?.value;
       control(actions, labels.cancel, () => { discardBackground(); refresh(); });
@@ -1225,6 +1257,77 @@ export function buildSlideEditor(view) {
       if (previous && kind !== previous) animateSlideChange(fields, { opacity: .35 }, { opacity: 1 });
     }
     show(backgroundDraft?.kind ?? current.type, previousFill);
+  }
+
+  function gradientFields(parent, value, stage) {
+    const sample = create('div', parent, undefined, 'slide-gradient-sample');
+    const geometry = fieldsGrid(parent);
+    const draw = () => { sample.style.backgroundImage = gradientImage(value); };
+    const update = (changes) => {
+      value = { ...value, ...changes };
+      stage(value);
+      draw();
+      return true;
+    };
+    field(geometry, strings.gradientType, 'select', value.gradientKind, (gradientKind) => {
+      update({ gradientKind, angle: value.angle ?? 0 });
+      angle.closest('.slide-editor-field').hidden = gradientKind === 'radial';
+    }, { items: [['linear', strings.linearGradient], ['radial', strings.radialGradient]] });
+    const angle = field(geometry, strings.angle, 'number', round(value.angle ?? 0), (angle) => update({ angle }),
+      { min: 0, max: 360, step: .01, unit: '°', coarse: { step: 15 },
+        preview: (angle) => view.paintBackground({ ...value, angle }) });
+    angle.closest('.slide-editor-field').hidden = value.gradientKind === 'radial';
+
+    const row = create('div', parent, undefined, 'slide-gradient-stop-tools');
+    const stopItems = () => value.stops.map((stop, i) => [String(i), round(stop.offset) + '%']);
+    const stopPicker = field(row, strings.gradientStop, 'select', '0', () => editStop(), { items: stopItems() });
+    const plus = control(row, strings.addGradientStop, () => {
+      const stops = [...value.stops];
+      const gaps = stops.slice(1).map((stop, i) => stop.offset - stops[i].offset);
+      const left = gaps.indexOf(Math.max(...gaps));
+      const offset = Number(((stops[left].offset + stops[left + 1].offset) / 2).toFixed(3));
+      const color = '#' + [1, 3, 5].map((i) => Math.round((parseInt(stops[left].color.slice(i, i + 2), 16) +
+        parseInt(stops[left + 1].color.slice(i, i + 2), 16)) / 2).toString(16).padStart(2, '0')).join('');
+      const opacity = ((stops[left].opacity ?? 100) + (stops[left + 1].opacity ?? 100)) / 2;
+      stops.splice(left + 1, 0, { offset, color, opacity });
+      update({ stops });
+      updateStops(left + 1);
+      editStop();
+    }, 'plus');
+    const minus = control(row, strings.removeGradientStop, () => {
+      const index = Number(stopPicker.value);
+      const stops = value.stops.filter((_, i) => i !== index);
+      update({ stops });
+      updateStops(Math.min(index, stops.length - 1));
+      editStop();
+    }, 'delete');
+    const fields = fieldsGrid(parent);
+    function updateStops(index) {
+      stopPicker.replaceChildren(...stopItems().map(([key, label]) => new Option(label, key)));
+      stopPicker.value = String(index);
+      minus.disabled = value.stops.length <= 2;
+    }
+    function editStop() {
+      fields.replaceChildren();
+      const index = Number(stopPicker.value);
+      const stop = value.stops[index];
+      const stopsWith = (changes) => value.stops.map((item, i) => i === index ? { ...item, ...changes } : item);
+      const changeStop = (changes) => update({ stops: stopsWith(changes) });
+      field(fields, strings.color, 'color', stop.color, (color) => changeStop({ color }));
+      const min = value.stops[index - 1]?.offset ?? 0;
+      const max = value.stops[index + 1]?.offset ?? 100;
+      const position = field(fields, strings.stopPosition, 'number', stop.offset, (offset) => {
+        changeStop({ offset });
+        updateStops(index);
+        return true;
+      }, { min, max, step: .001, unit: '%', coarse: { min, max, step: 1 },
+        preview: (offset) => view.paintBackground({ ...value, stops: stopsWith({ offset }) }) });
+      if (min === max) position.closest('.slide-editor-field').querySelectorAll('input, button').forEach((node) => { node.disabled = true; });
+    }
+    plus.className = minus.className = 'slide-gradient-stop-action';
+    updateStops(0);
+    editStop();
+    draw();
   }
 
   function geometryFields(item) {
@@ -1239,6 +1342,7 @@ export function buildSlideEditor(view) {
       const scale = key === 'x' || key === 'w' ? data.width : data.height;
       const visual = key === 'rotate' ? 'rotate(' + value + 'deg)' : (value * EMU * 100 / scale) + '%';
       node.style[property] = visual;
+      if (key === 'rotate' && item.shadow) node.style.filter = slideShadow(item.shadow, data.width, value);
       if (outline) outline.style[property] = visual;
     }
     for (const [key, scale] of [['x', data.width], ['y', data.height], ['w', data.width], ['h', data.height]]) {
@@ -1289,14 +1393,33 @@ export function buildSlideEditor(view) {
       (strokeWidth, group) => change({ strokeWidth }, shape(), active(), group),
       { min: 0, max: 30, step: 0.01, unit: 'pt', coarse: { step: 1 },
         preview: (strokeWidth) => previewNumberChange({ strokeWidth }) });
-    field(strokeFields, strings.borderStyle, 'select', borderPatterns.includes(item.strokeDash) ? item.strokeDash : '',
-      (strokeDash) => { if (strokeDash) change(withStroke(item, { strokeDash })); },
-      { items: [['', strings.borderStyle], ...borderPatterns.map((key) => [key, strings[key]])] });
+    const lineStyle = field(strokeFields, strings.borderStyle, 'select', borderPatterns.includes(item.strokeDash) ? item.strokeDash : '',
+      (strokeDash) => change(withStroke(item, { strokeDash })),
+      { placeholder: true, items: [['', strings.borderStyle], ...borderPatterns.map((key) => [key, key === 'solid' ? strings.solidLine : strings[key]])] });
+    lineStyle.className = 'slide-border-pattern';
     control(border, strings.noBorder, () => change({ stroke: 'none' })).disabled = !item.stroke;
     if (['rect', 'roundRect'].includes(item.preset)) {
       field(parent, strings.corners, 'checkbox', item.preset === 'roundRect', (round) => change({ shape: round ? 'roundRect' : 'rect' }));
     }
-    field(parent, strings.shadow, 'checkbox', item.shadow, (shadow) => change({ shadow }));
+    const shadow = details(parent, strings.shadow);
+    field(shadow, strings.showShadow, 'checkbox', item.shadow, (shadow) => change({ shadow }));
+    if (!item.shadow) return;
+    const controls = fieldsGrid(shadow);
+    field(controls, strings.shadowColor, 'color', item.shadow.color,
+      (color, group) => change({ shadow: { color } }, shape(), active(), group));
+    for (const [key, label, caption, max, unit, step] of [
+      ['opacity', strings.shadowOpacity, strings.opacity, 100, '%', 5],
+      ['blur', strings.shadowBlur, strings.shadowBlur, 200, 'pt', 1],
+      ['distance', strings.shadowDistance, strings.shadowDistance, 200, 'pt', 1],
+      ['direction', strings.shadowDirection, strings.angle, 360, '°', 15]
+    ]) {
+      field(controls, label, 'number', round(item.shadow[key]), (value, group) =>
+        change({ shadow: { [key]: value } }, shape(), active(), group),
+      { min: 0, max, step: .01, unit, caption,
+        coarse: { max: key === 'blur' || key === 'distance' ? Math.max(24, Math.ceil(item.shadow[key])) : max,
+          start: DEFAULT_SHADOW[key], step },
+        preview: (value) => previewNumberChange({ shadow: { [key]: value } }) });
+    }
   }
 
   function textFields(item) {
@@ -1529,6 +1652,18 @@ export function buildSlideEditor(view) {
       paintFields(item);
     }
     geometryFields(item);
+    const layerOrder = details(body, strings.layerOrder);
+    const layerButtons = fieldsGrid(layerOrder);
+    for (const [layer, label, icon, disabled] of layerCommands(item)) {
+      const button = labeledControl(layerButtons, label, () => {
+        const focused = document.activeElement === button;
+        if (!change({ layer }, item) || !focused) return;
+        const next = body.querySelector('button[data-layer="' + layer + '"]');
+        (next.disabled ? next.closest('details').firstElementChild : next).focus({ preventScroll: true });
+      }, icon);
+      button.dataset.layer = layer;
+      button.disabled = disabled;
+    }
   }
 
   function locate(entry) {
@@ -1717,6 +1852,7 @@ export function buildSlideEditor(view) {
   }
 
   function refresh(fields = true) {
+    closeObjectMenu();
     areaButton.hidden = section !== 'comments';
     areaButton.setAttribute('aria-pressed', String(selectingArea));
     workbench.classList.toggle('with-layer-list', showLayers);
@@ -1768,6 +1904,7 @@ export function buildSlideEditor(view) {
     }
     if (event.target.closest('textarea,input,select,[contenteditable]')) return;
     if (event.key === 'Escape') {
+      if (objectHandles?.cancel()) { event.preventDefault(); return; }
       if (quickPanels.close(quick.contains(event.target))) { event.preventDefault(); return; }
       if (showLayers) {
         event.preventDefault();
@@ -1779,7 +1916,7 @@ export function buildSlideEditor(view) {
       return;
     }
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-    if (section === 'format' && selectionNode() === event.target && Object.hasOwn(directions, event.key)) {
+    if ((section === 'format' || (view.desktop && !section)) && selectionNode() === event.target && Object.hasOwn(directions, event.key)) {
       event.preventDefault();
       const item = shape(), step = event.shiftKey ? .2 : .02;
       const [dx, dy] = directions[event.key];
@@ -1794,6 +1931,7 @@ export function buildSlideEditor(view) {
   };
   open(undefined);
   return { select, insert, moveSlide, refresh, saveChunk, acknowledgeSave, receiveAsset, addComment, acknowledgeBatch,
+    openObjectMenu,
     finishText: inline.finish,
     editText,
     getBatch: () => pendingBatch,

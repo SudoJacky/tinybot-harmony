@@ -1,5 +1,6 @@
 import { children, elements, OFFICE_REL, PACKAGE_REL, openPackage, related, relPath, root, targetPath, xml } from './package.mjs';
-import { deckTheme } from './slide-elements.mjs';
+import { deckTheme, slideStack } from './slide-elements.mjs';
+import { CENTER_GRADIENT } from './slide-appearance.mjs';
 import { slideChart } from './slide-charts.mjs';
 import { readSlideTable } from './slide-tables.mjs';
 import { readSlideComments } from './slide-comments.mjs';
@@ -161,9 +162,17 @@ export function readPptxPreview(entries, main, slideIndex) {
     const gradient = first(props, DRAW, 'gradFill');
     if (gradient) {
       const stops = children(first(gradient, DRAW, 'gsLst'), DRAW, 'gs').map((stop) => ({
-        color: shade(stop), offset: Number(stop.getAttribute('pos')) / 1000
+        color: shade(stop), offset: Number(stop.getAttribute('pos')) / 1000, opacity: opacity(stop)
       })).filter((stop) => stop.color);
-      if (stops.length >= 2) return { type: 'gradient', stops, angle: Number(first(gradient, DRAW, 'lin')?.getAttribute('ang') || 0) / 60000 };
+      if (stops.length >= 2) {
+        const path = first(gradient, DRAW, 'path');
+        if (path?.getAttribute('path') === 'circle') {
+          const focus = first(path, DRAW, 'fillToRect');
+          return { type: 'gradient', stops, gradientKind: 'radial', focus: focus ? rect(focus) : CENTER_GRADIENT };
+        }
+        return { type: 'gradient', stops, gradientKind: 'linear',
+          angle: Number(first(gradient, DRAW, 'lin')?.getAttribute('ang') || 0) / 60000 };
+      }
     }
     const photo = picture(slidePath, first(props, DRAW, 'blipFill'));
     if (photo) return { type: 'image', ...photo };
@@ -190,8 +199,9 @@ export function readPptxPreview(entries, main, slideIndex) {
       }
       return hyperlinks.get(id);
     }
-    const shapes = children(first(contents, SLIDE, 'spTree'), SLIDE).flatMap((shape) => {
-      if (!['sp', 'pic', 'graphicFrame'].includes(shape.localName)) return [];
+    const layers = slideStack(first(contents, SLIDE, 'spTree'));
+    const shapes = layers.flatMap((shape, layer) => {
+      if (shape.namespaceURI !== SLIDE || !['sp', 'pic', 'graphicFrame'].includes(shape.localName)) return [];
       const chart = shape.localName === 'graphicFrame' ? slideChart(entries, path, shape) : undefined;
       const table = shape.localName === 'graphicFrame' ? readSlideTable(shape) : undefined;
       if (shape.localName === 'graphicFrame' && !chart && !table) return [];
@@ -226,17 +236,26 @@ export function readPptxPreview(entries, main, slideIndex) {
       }) : [];
       const identity = elements(shape, SLIDE, 'cNvPr')[0];
       const stroke = first(properties, DRAW, 'ln');
+      const effect = first(first(properties, DRAW, 'effectLst'), DRAW, 'outerShdw');
+      const shadow = effect && {
+        color: shade(effect) || '#000000', opacity: opacity(effect),
+        blur: Number(effect.getAttribute('blurRad')) / 12700,
+        distance: Number(effect.getAttribute('dist')) / 12700,
+        direction: Number(effect.getAttribute('dir')) / 60000,
+        followsShape: !['0', 'false'].includes(effect.getAttribute('rotWithShape'))
+      };
       const photo = shape.localName === 'pic' ? (picture(path, first(shape, SLIDE, 'blipFill')) ?? { issue: 'missing' }) : undefined;
-      return [{ ...coordinates, paragraphs, chart, table, photo, image: photo?.source, picture: shape.localName === 'pic',
+      return [{ ...coordinates, layer, paragraphs, chart, table, photo, image: photo?.source, picture: shape.localName === 'pic',
         label: identity?.getAttribute('name'), id: identity?.getAttribute('id'),
         alt: identity?.getAttribute('descr'), preset: first(properties, DRAW, 'prstGeom')?.getAttribute('prst'),
         verticalAlign: first(textBody, DRAW, 'bodyPr')?.getAttribute('anchor'),
         background: paint(properties), fillOpacity: opacity(first(properties, DRAW, 'solidFill')),
-        shadow: !!first(first(properties, DRAW, 'effectLst'), DRAW, 'outerShdw'),
+        shadow,
         stroke: paint(stroke), strokeWidth: Number(stroke?.getAttribute('w') || 12700),
         strokeDash: first(stroke, DRAW, 'prstDash')?.getAttribute('val') || 'solid' }];
     });
-    return { id: slideId, shapes, background: ownBackground || inherited || { type: 'solid', color: theme?.background ? '#' + theme.background : '#fff' } };
+    return { id: slideId, shapes, layerCount: layers.length,
+      background: ownBackground || inherited || { type: 'solid', color: theme?.background ? '#' + theme.background : '#fff' } };
   }
   if (slideIndex !== undefined) return readSlide(ids[slideIndex]);
   return { width, height, slides: ids.map(readSlide), theme, comments: readSlideComments(deck) };
