@@ -2,9 +2,13 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
 const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
+const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 };
 const source = path.resolve('entry/src/main/ets/views/WorkspacePanel.ets');
 const emitted = path.resolve('entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/WorkspacePanel.ts');
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build WorkspacePanel before testing');
+const sortSource = path.resolve('entry/src/main/ets/services/WorkspaceFiles.ets');
+const sortModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(sortSource, 'utf8'), { compilerOptions }).outputText, sortModule);
 class Property { constructor(value) { this.value = value; } get() { return this.value; } set(v) { this.value = v; } reset(v) { this.value = v; } }
 const context = { cacheDir: '/cache' }, cached = new Map(), exportsSeen = [], removed = [], dialogs = [];
 const logs = []; let picked = [], pickerOptions;
@@ -22,6 +26,7 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
     if (id.includes('AppearanceStyle&')) return { AppearanceStyle: class {} };
     if (id.includes('I18n&')) return { t: s => s };
     if (id.includes('Cancellation&')) return { Cancellation: class { cancel() { this.cancelled = true; } } };
+    if (id.includes('/WorkspaceFiles&')) return sortModule.exports;
     if (id.includes('ToolFailure&')) return { ToolFailure };
     if (id.includes('Diagnostics&')) return { Diagnostics: { log: (...args) => logs.push(args) } };
     if (id.includes('TextFiles&')) return { importTextFile: async () => 'imported text' };
@@ -35,9 +40,7 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
     return {};
   }
 };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021
-} }).outputText, globals, { filename: emitted });
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compilerOptions }).outputText, globals, { filename: emitted });
 (async () => {
   const panel = new globals.exports.WorkspacePanel(undefined, { app: { busy: false } });
   panel.directory = 'shared/Vault';
@@ -169,4 +172,25 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   assert.equal(panel.listingError, '');
   assert.equal(panel.error, 'import failed');
   console.log('PASS successful listing retries clear only the directory error');
+
+  const entries = [{ name: 'Folder', kind: 'directory' },
+    { name: 'a.txt', kind: 'file', bytes: 8 }, { name: 'z.txt', kind: 'file', bytes: 1 }];
+  const sortRequests = [];
+  panel.files.list = async (directory, signal, offset, sort) => {
+    sortRequests.push(sort);
+    return { entries: sortModule.exports.sortWorkspaceEntries(entries, sort), truncated: false };
+  };
+  const names = () => Array.from(panel.entries, entry => entry.name);
+  await panel.refresh();
+  panel.changeSort('name', true);
+  assert.deepEqual(names(), ['Folder', 'z.txt', 'a.txt']);
+  panel.changeSort('bytes', panel.sort.descending);
+  assert.deepEqual(names(), ['Folder', 'a.txt', 'z.txt']);
+  panel.changeSort(panel.sort.field, !panel.sort.descending);
+  assert.deepEqual(names(), ['Folder', 'z.txt', 'a.txt']);
+  assert.equal(sortRequests.length, 1, 'Sorting a complete directory uses its loaded entries');
+  await panel.refresh();
+  assert.equal(sortRequests[1].field, 'bytes');
+  assert.equal(sortRequests[1].descending, false);
+  console.log('PASS file sort field and direction can be changed independently');
 })().catch(error => { console.error(error); process.exitCode = 1; });

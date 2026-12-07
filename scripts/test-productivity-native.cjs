@@ -172,14 +172,26 @@ const kits = {
         const tag = (event, name, depth, value = '') => emit(event, {
           getName: () => name, getNamespace: () => 'DAV:', getDepth: () => depth, getText: () => value
         });
+        const property = (name, value) => { tag(2, name, 5); tag(4, '', 5, value); tag(3, name, 5); };
+        const endProperties = (status) => {
+          tag(2, 'status', 4); tag(4, '', 4, 'HTTP/1.1 ' + status);
+          tag(3, 'status', 4); tag(3, 'propstat', 3);
+        };
         if (this.body.length > 1) {
           tag(2, 'multistatus', 1);
           for (const row of JSON.parse(this.body.toString('utf8'))) {
             tag(2, 'response', 2); tag(2, 'href', 3); tag(4, '', 3, row.href); tag(3, 'href', 3);
             tag(2, 'propstat', 3); tag(2, 'resourcetype', 5);
             if (row.directory) { tag(2, 'collection', 6); tag(3, 'collection', 6); }
-            tag(3, 'resourcetype', 5); tag(2, 'status', 4); tag(4, '', 4, 'HTTP/1.1 ' + (row.status || '200 OK'));
-            tag(3, 'status', 4); tag(3, 'propstat', 3); tag(3, 'response', 2);
+            tag(3, 'resourcetype', 5);
+            endProperties(row.status || '200 OK');
+            if (row.metadata) {
+              tag(2, 'propstat', 3);
+              property('getlastmodified', row.metadata.modifiedAt);
+              property('getcontentlength', row.metadata.bytes);
+              endProperties(row.metadata.status || '200 OK');
+            }
+            tag(3, 'response', 2);
           }
           tag(3, 'multistatus', 1);
           return;
@@ -1044,6 +1056,34 @@ async function test(name, run) {
     assert.ok(!toolMessage.content.includes('contextPreview'));
     assert.equal(invocations,1);
   });
+  await test('workspace sort orders the full directory before limiting the page', async () => {
+    const root = '/sandbox/workspace/sort';
+    fs.mkdirSync(nativePath(root + '/z-folder'), { recursive: true });
+    for (let i = 0; i < 200; i++) {
+      fs.writeFileSync(nativePath(root + '/f' + String(i).padStart(3, '0') + '.txt'), '');
+    }
+    const newest = nativePath(root + '/z-newest.txt');
+    fs.writeFileSync(newest, 'large');
+    const future = new Date(Date.now() + 60_000);
+    fs.utimesSync(newest, future, future);
+    const files = new NativeWorkspaceFiles(root), signal = new Cancellation();
+    const plain = await files.list('.', signal);
+    assert.equal(plain.entries[0].name, 'f000.txt');
+    assert.equal(Object.hasOwn(plain.entries[0], 'bytes'), false);
+
+    for (const field of ['name', 'modifiedAt', 'bytes']) {
+      const sort = { field, descending: true };
+      const first = await files.list('.', signal, 0, sort);
+      assert.deepEqual(Array.from(first.entries.slice(0, 2), entry => entry.name), ['z-folder', 'z-newest.txt']);
+      assert.equal(first.nextOffset, 200);
+      const last = await files.list('.', signal, first.nextOffset, sort);
+      assert.equal(last.entries.length, 2);
+      assert.equal(last.truncated, false);
+    }
+    const smallest = await files.list('.', signal, 0, { field: 'bytes', descending: false });
+    assert.deepEqual(Array.from(smallest.entries.slice(0, 2), entry => entry.name), ['z-folder', 'f000.txt']);
+    assert.equal(smallest.entries[1].bytes, 0);
+  });
   await test('search discovers beyond directory caps, filters globs, pages matches and preserves context',async()=>{
     const {WorkspaceTools}=load(path.join(source,'services/WorkspaceTools'));
     const root='/sandbox/workspace/search-pages';fs.mkdirSync(nativePath(root),{recursive:true});fs.mkdirSync(nativePath(root+'/src'));
@@ -1672,6 +1712,16 @@ async function test(name, run) {
               { href: 'https://other.example/dav/Bad/', directory: true },
               { href: '/dav/escape%2Fchild/', directory: true }, { href: '/elsewhere/', directory: true }
             ] : [{ href: '/dav/Docs/', directory: true }, { href: '/dav/Docs/note.txt', directory: false }];
+            if (request.content.includes('getlastmodified')) {
+              assert.match(request.content, /getcontentlength/);
+              entries[1].metadata = { modifiedAt: 'Fri, 01 Jan 2021 00:00:00 GMT', bytes: '0' };
+              entries.push(
+                { href: '/dav/Docs/a-unavailable.txt', directory: false,
+                  metadata: { modifiedAt: 'Sat, 01 Jan 2022 00:00:00 GMT', bytes: '0', status: '404 Not Found' } },
+                { href: '/dav/Docs/z-largest.txt', directory: false,
+                  metadata: { modifiedAt: 'Sun, 01 Jan 2023 00:00:00 GMT', bytes: '100' } }
+              );
+            }
             assert.equal(request.headers.Depth, '1');
             return { statusCode: 207, body: Uint8Array.from(Buffer.from(JSON.stringify(entries))).buffer };
           }
@@ -1715,6 +1765,10 @@ async function test(name, run) {
       const remotePath = 'shared/Cloud/note.txt';
       const call = (name, args) => ({ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } });
       assert.equal((await files.list('shared/Cloud', signal)).entries[0].name, 'note.txt');
+      const bySize = await files.list('shared/Cloud', signal, 0, { field: 'bytes', descending: false });
+      assert.deepEqual(Array.from(bySize.entries, entry => entry.name), ['note.txt', 'z-largest.txt', 'a-unavailable.txt']);
+      const byDate = await files.list('shared/Cloud', signal, 0, { field: 'modifiedAt', descending: true });
+      assert.deepEqual(Array.from(byDate.entries, entry => entry.name), ['z-largest.txt', 'note.txt', 'a-unavailable.txt']);
       assert.equal(await tools.readTextForCode(remotePath, 20, signal), 'first');
       const before = sent.length;
       const write = call('write_file', { path: remotePath, content: 'next' });
