@@ -13,7 +13,7 @@ import { ProviderEditorViewModel } from '../viewmodel/ProviderEditorViewModel';
 import { ProviderBalanceCard } from './ProviderBalanceCard';
 import { Btn, Motion, Radius, Space, Styles, protocolName } from '../common/Theme';
 import { IMAGE_PROTOCOLS, isImageProtocol } from '../model/ProviderEndpoint';
-import { Banner, BottomBar, GroupCard, IconButton, NavRow, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
+import { Banner, BottomBar, FieldError, GroupCard, IconButton, NavRow, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
 
 class ProviderFocusFrame extends FrameCallback {
   private action: () => void;
@@ -144,12 +144,13 @@ export struct ProviderEditorPanel {
   label(text: string) {
     Text(text).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').margin({ bottom: 6 })
   }
+  private validationMessage(field: string): string {
+    return this.attempted ? this.editor.fieldError(field) : '';
+  }
+
   @Builder
   fieldError(field: string) {
-    if (this.attempted && this.editor.fieldError(field)) {
-      Text(this.editor.fieldError(field)).fontFamily(this.appearance.fontFamily).id('provider-field-error-' + field).fontSize(12).lineHeight(18)
-        .fontColor($r('app.color.danger')).width('100%').margin({ top: 6 })
-    }
+    FieldError({ text: this.validationMessage(field), compId: 'provider-field-error-' + field })
   }
   private protocolHint(protocol: string): string {
     if (isImageProtocol(protocol)) { return t('用于图片生成和编辑'); }
@@ -321,6 +322,8 @@ export struct ProviderEditorPanel {
                 this.label(t('服务名称'))
                 TextInput({ text: this.editor.name, placeholder: t('例如：我的 DeepSeek、公司代理') }).fontFamily(this.appearance.fontFamily).id('provider-name')
                   .attributeModifier(Styles.input).maxLength(80).enterKeyType(EnterKeyType.Next)
+                  .border({ width: 1, color: this.validationMessage('name') ? $r('app.color.danger') : Color.Transparent })
+                  .accessibilityDescription(this.validationMessage('name'))
                   .onSubmit(() => this.focusField('url'))
                   .onChange((value: string) => { this.editor.name = value; })
                 this.fieldError('name')
@@ -329,6 +332,8 @@ export struct ProviderEditorPanel {
                 this.label(t('服务地址'))
                 TextInput({ text: this.editor.baseUrl, placeholder: this.endpointPlaceholder() }).fontFamily(this.appearance.fontFamily).id('provider-url')
                   .attributeModifier(Styles.input).type(InputType.URL).maxLength(1024)
+                  .border({ width: 1, color: this.validationMessage('url') ? $r('app.color.danger') : Color.Transparent })
+                  .accessibilityDescription(this.validationMessage('url'))
                   .onChange((value: string) => { this.editor.baseUrl = value; })
                 this.fieldError('url')
                 if (this.editor.baseUrl.startsWith('http://')) {
@@ -356,6 +361,8 @@ export struct ProviderEditorPanel {
                   Column() {
                     TextInput({ text: this.editor.apiKey, placeholder: this.editor.canKeepKey ? t('留空保留原密钥') : t('填写 API Key') }).fontFamily(this.appearance.fontFamily)
                       .id('provider-key').attributeModifier(Styles.input).type(InputType.Password).showPasswordIcon(true)
+                      .border({ width: 1, color: this.validationMessage('key') ? $r('app.color.danger') : Color.Transparent })
+                      .accessibilityDescription(this.validationMessage('key'))
                       .copyOption(CopyOptions.None).maxLength(512).onChange((value: string) => { this.editor.apiKey = value; this.editor.clearDiscoveredModels(); })
                     this.fieldError('key')
                     if (this.editor.hasSavedKey && !this.editor.canKeepKey && !this.attempted) {
@@ -419,6 +426,8 @@ export struct ProviderEditorPanel {
                       Column() {
                         this.label(t('上下文窗口（Token）'))
                         TextInput({ text: this.editor.contextWindow, placeholder: t('留空使用模型默认值') }).fontFamily(this.appearance.fontFamily).id('context-window').attributeModifier(Styles.input)
+                          .border({ width: 1, color: this.validationMessage('context') ? $r('app.color.danger') : Color.Transparent })
+                          .accessibilityDescription(this.validationMessage('context'))
                           .type(InputType.Number).maxLength(7).onChange((value: string) => { this.editor.contextWindow = value; })
                         this.fieldError('context')
                         Text(t('单模型设置优先于此处。')).fontFamily(this.appearance.fontFamily).fontSize(12).lineHeight(18)

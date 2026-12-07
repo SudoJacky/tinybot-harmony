@@ -31,7 +31,7 @@ import { parseDelimited } from '../model/RichArtifacts';
 import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, sortWorkspaceEntries } from '../services/WorkspaceFiles';
 import { ToolFailure } from '../model/ToolFailure';
 import { Diagnostics } from '../model/Diagnostics';
-import { Btn, Font, Motion, Radius, Space, systemInsets } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, Styles, systemInsets } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, IconButton } from '../common/Widgets';
 
 const IMAGE_FILE: RegExp = /\.(png|jpe?g|webp|gif|bmp)$/i;
@@ -72,6 +72,7 @@ export struct WorkspacePanel {
   @State private swipeRow: string = '';
   @State private entries: WorkspaceEntry[] = [];
   @State private sort: WorkspaceSort = { field: 'name', descending: false };
+  @State private sortMenuOpen: boolean = false;
   @State private selected: string = '';
   @State private content: string = '';
   @State private original: string = '';
@@ -638,10 +639,13 @@ export struct WorkspacePanel {
   sortMenu() {
     Menu() {
       ForEach(SORT_FIELDS, (field: WorkspaceSortField) => {
-        MenuItem(() => materialMenuContent.bind(this)({ label: this.sortLabel(field), selected: this.sort.field === field }))
+        MenuItem({ content: this.sortLabel(field) })
+          .id('workspace-sort-field-' + field)
+          .selected(this.sort.field === field)
+          .selectIcon(true)
           .onClick(() => this.changeSort(field, this.sort.descending))
       }, (field: WorkspaceSortField) => field)
-    }
+    }.width(176).radius(Radius.md).font({ size: Font.small })
   }
 
   @Builder
@@ -802,31 +806,54 @@ export struct WorkspacePanel {
   }
 
   @Builder
+  sortControls() {
+    Row({ space: Space.xs }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: Space.xs }) {
+          Text(this.sortLabel(this.sort.field)).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).maxLines(1)
+          Chevron({ subtle: true, tint: $r('app.color.text_secondary') })
+            .scale({ x: 0.8, y: 0.8 }).rotate({ angle: this.sortMenuOpen ? 180 : 0 })
+        }
+      }.id('workspace-sort').height(44).padding({ left: Space.sm, right: Space.sm })
+        .attributeModifier(this.sortMenuOpen ? Styles.ghostActive : Styles.ghost)
+        .accessibilityText(t('按{0}排序', [this.sortLabel(this.sort.field)]))
+        .bindMenu(this.sortMenu, {
+          placement: Placement.BottomRight, systemMaterial: this.appearance.menu, mask: false,
+          onWillAppear: () => { this.sortMenuOpen = true; },
+          onWillDisappear: () => { this.sortMenuOpen = false; }
+        })
+      Button({ type: ButtonType.Normal }) {
+        Stack() {
+          Chevron({ pointing: 'up', subtle: this.sort.descending,
+            tint: this.sort.descending ? $r('app.color.text_tertiary') : this.appearance.accent })
+            .translate({ y: -6 })
+          Chevron({ pointing: 'down', subtle: !this.sort.descending,
+            tint: this.sort.descending ? this.appearance.accent : $r('app.color.text_tertiary') })
+            .translate({ y: 6 })
+        }.width(20).height(28).scale({ x: 0.8, y: 0.8 }).accessibilityLevel('no-hide-descendants')
+      }.id('workspace-sort-direction').width(44).height(44).padding(0).attributeModifier(Styles.ghost)
+        .accessibilityText(this.sort.descending ? t('降序') : t('升序')).accessibilityDescription(t('切换排序方向'))
+        .bindTips(this.sort.descending ? t('降序') : t('升序'), { appearingTime: 550 })
+        .onClick(() => this.changeSort(this.sort.field, !this.sort.descending))
+    }.flexShrink(0)
+  }
+
+  @Builder
   listing() {
       Column() {
-        Row({ space: Space.sm }) {
-          if (this.directory) {
-            this.breadcrumbs()
-          } else {
-            Blank().layoutWeight(1)
-          }
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 4 }) {
-              Text(this.sortLabel(this.sort.field)).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary'))
-              Chevron({ pointing: 'down' })
+        if (this.directory || !this.embedded || this.tabbed) {
+          Row({ space: Space.sm }) {
+            if (this.directory) {
+              this.breadcrumbs()
+            } else {
+              Blank().layoutWeight(1)
             }
-          }.id('workspace-sort').height(44).padding({ left: Space.sm, right: Space.sm }).backgroundColor(Color.Transparent)
-            .accessibilityText(t('按{0}排序', [this.sortLabel(this.sort.field)])).hoverEffect(HoverEffect.Highlight)
-            .bindMenu(this.sortMenu, { systemMaterial: this.appearance.menu, mask: false })
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(this.sort.descending ? $r('sys.symbol.arrow_down') : $r('sys.symbol.arrow_up'))
-              .fontSize(18).fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
-          }.id('workspace-sort-direction').width(44).height(44).backgroundColor(Color.Transparent)
-            .hoverEffect(HoverEffect.Highlight)
-            .accessibilityText(this.sort.descending ? t('降序') : t('升序')).accessibilityDescription(t('切换排序方向'))
-            .bindTips(this.sort.descending ? t('降序') : t('升序'), { appearingTime: 550 })
-            .onClick(() => this.changeSort(this.sort.field, !this.sort.descending))
-        }.width('100%').padding({ left: Space.sm, right: Space.page })
+            if (!this.embedded || this.tabbed) {
+              this.sortControls()
+            }
+          }.width('100%').padding({ left: Space.sm, right: Space.page })
+        }
         if (this.error || this.listingError) {
           Banner({ text: this.error || this.listingError, actionLabel: t("关闭"),
             onAction: () => { if (this.error) { this.error = ''; } else { this.listingError = ''; } } })
@@ -905,11 +932,12 @@ export struct WorkspacePanel {
       Stack() {
       Column() {
         if (!this.tabbed) {
-          Row() {
+          Row({ space: Space.xs }) {
             Text(this.workspaceTitle).fontSize(16).fontWeight(FontWeight.Medium).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).fontColor($r('app.color.text_primary'))
+            this.sortControls()
             IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-files',
-              disabled: this.busy, onTap: () => this.requestClose() })
+              ghost: true, disabled: this.busy, onTap: () => this.requestClose() })
           }.height(56).width('100%').padding({ left: 16, right: 6 })
             .border({ width: { bottom: 0.5 }, color: $r('app.color.divider') })
         }
