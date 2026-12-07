@@ -11,19 +11,17 @@ import { isDocumentPath, readDocumentFile } from './DocumentFiles';
 import { withFileMutation } from './FileMutationQueue';
 import { readUtf8File } from './TextFiles';
 import { withWebDavShare } from './WebDavConnection';
-import { WorkspaceEntry, WorkspaceListing, WorkspaceText, WorkspaceWrite } from './WorkspaceFiles';
-
-const DIRECTORY_QUERY = '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>';
+import { WorkspaceEntry, WorkspaceListing, WorkspaceSort, WorkspaceText, WorkspaceWrite, workspacePage } from './WorkspaceFiles';
 
 interface Resource {
   href: string;
   directory?: boolean;
+  modifiedAt?: number;
+  bytes?: number;
 }
 
-export interface WebDavDirectoryEntry {
-  name: string;
+export interface WebDavDirectoryEntry extends WorkspaceEntry {
   uri: string;
-  kind: string;
 }
 
 export interface WebDavMount {
@@ -36,8 +34,11 @@ function resources(body?: ArrayBuffer): Resource[] {
   if (!body?.byteLength) { throw new Error(t('无法读取 WebDAV 文件夹信息。请检查目录地址。')); }
   let entry: Resource | undefined;
   let type: boolean | undefined;
+  let modifiedAt: number | undefined;
+  let bytes: number | undefined;
   let href = '';
   let status = '';
+  let value = '';
   let field = '';
   let document = false;
   try {
@@ -46,6 +47,7 @@ function resources(body?: ArrayBuffer): Resource[] {
         if (event === xml.EventType.TEXT || event === xml.EventType.CDSECT) {
           if (field === 'href') { href += info.getText(); }
           if (field === 'status') { status += info.getText(); }
+          if (field === 'getlastmodified' || field === 'getcontentlength') { value += info.getText(); }
           return true;
         }
         if (event !== xml.EventType.START_TAG && event !== xml.EventType.END_TAG) { return true; }
@@ -56,16 +58,31 @@ function resources(body?: ArrayBuffer): Resource[] {
           if (depth === 1 && name === 'multistatus') { document = true; }
           if (document && depth === 2 && name === 'response') { entry = { href: '' }; }
           if (entry && depth === 3 && name === 'href') { field = name; href = ''; }
-          if (entry && depth === 3 && name === 'propstat') { type = undefined; status = ''; }
+          if (entry && depth === 3 && name === 'propstat') {
+            type = undefined; modifiedAt = undefined; bytes = undefined; status = '';
+          }
           if (entry && depth === 4 && name === 'status') { field = name; }
           if (entry && depth === 5 && name === 'resourcetype') { type = false; }
+          if (entry && depth === 5 && (name === 'getlastmodified' || name === 'getcontentlength')) { field = name; value = ''; }
           if (entry && depth === 6 && name === 'collection' && type === false) { type = true; }
         }
         if (event === xml.EventType.END_TAG && entry) {
           if (depth === 3 && name === 'href') { entry.href = href.trim(); field = ''; }
           if (depth === 4 && name === 'status') { field = ''; }
-          if (depth === 3 && name === 'propstat' && /^HTTP\/\S+ 2\d\d(?:\s|$)/.test(status.trim()) && type !== undefined) {
-            entry.directory = type;
+          if (depth === 5 && name === 'getlastmodified') {
+            const timestamp = Date.parse(value.trim());
+            if (Number.isFinite(timestamp)) { modifiedAt = timestamp; }
+            field = '';
+          }
+          if (depth === 5 && name === 'getcontentlength') {
+            const size = Number(value.trim());
+            if (/^\d+$/.test(value.trim()) && Number.isSafeInteger(size)) { bytes = size; }
+            field = '';
+          }
+          if (depth === 3 && name === 'propstat' && /^HTTP\/\S+ 2\d\d(?:\s|$)/.test(status.trim())) {
+            if (type !== undefined) { entry.directory = type; }
+            if (modifiedAt !== undefined) { entry.modifiedAt = modifiedAt; }
+            if (bytes !== undefined) { entry.bytes = bytes; }
           }
           if (depth === 2 && name === 'response') { result.push(entry); entry = undefined; }
         }
@@ -116,10 +133,13 @@ async function request(session: rcp.Session, operation: () => Promise<rcp.Respon
   throw toolHttpFailure(response.statusCode, t('WebDAV 文件请求失败（HTTP {0}）。', [response.statusCode]), 'webdav');
 }
 
-export async function listWebDavDirectory(id: string, directory: string, cancellation: Cancellation): Promise<WebDavDirectoryEntry[]> {
+export async function listWebDavDirectory(id: string, directory: string, cancellation: Cancellation,
+  metadata: boolean = false): Promise<WebDavDirectoryEntry[]> {
+  const query = '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>' +
+    (metadata ? '<d:getlastmodified/><d:getcontentlength/>' : '') + '</d:prop></d:propfind>';
   return withWebDavShare(id, directory, async (session) => {
     const response = await request(session, () => session.fetch(new rcp.Request(directory, 'PROPFIND',
-      { Depth: '1', 'content-type': 'application/xml; charset=utf-8' }, DIRECTORY_QUERY)), cancellation, [207]);
+      { Depth: '1', 'content-type': 'application/xml; charset=utf-8' }, query)), cancellation, [207]);
     return parseWebDavDirectory(response.body, directory, cancellation);
   });
 }
@@ -138,7 +158,7 @@ export function parseWebDavDirectory(body: ArrayBuffer | undefined, directory: s
       const name = path.slice(parentPath.length).replace(/\/$/, '');
       if (safeName(name)) {
         entries.set(name, { name: name, uri: directory + encodeURIComponent(name) + (item.directory ? '/' : ''),
-          kind: item.directory ? 'directory' : 'file' });
+          kind: item.directory ? 'directory' : 'file', modifiedAt: item.modifiedAt, bytes: item.bytes });
       }
     }
     if (!listed) { throw new Error(t('无法读取 WebDAV 文件夹信息。请检查目录地址。')); }
@@ -156,13 +176,15 @@ export class WebDavWorkspaceFiles {
   private root: string;
   constructor(root: string) { this.root = root; }
 
-  async list(mount: WebDavMount, path: string, cancellation: Cancellation, offset: number): Promise<WorkspaceListing> {
+  async list(mount: WebDavMount, path: string, cancellation: Cancellation, offset: number,
+    sort?: WorkspaceSort): Promise<WorkspaceListing> {
     const address = remoteUrl(mount);
-    const entries = await listWebDavDirectory(mount.folder.webDavConnectionId as string,
-      address.endsWith('/') ? address : address + '/', cancellation);
-    const more = entries.length > offset + 200;
-    return { path: path, entries: entries.slice(offset, offset + 200).map((entry): WorkspaceEntry => ({ name: entry.name, kind: entry.kind })),
-      truncated: more, nextOffset: more ? offset + 200 : undefined };
+    const listed = await listWebDavDirectory(mount.folder.webDavConnectionId as string,
+      address.endsWith('/') ? address : address + '/', cancellation, sort !== undefined);
+    const entries = listed.map((entry): WorkspaceEntry => sort ?
+      { name: entry.name, kind: entry.kind, modifiedAt: entry.modifiedAt, bytes: entry.bytes } :
+      { name: entry.name, kind: entry.kind });
+    return workspacePage(path, entries, offset, sort);
   }
 
   read(mount: WebDavMount, path: string, cancellation: Cancellation, maximumTextBytes?: number, forceOcr?: boolean): Promise<WorkspaceText> {

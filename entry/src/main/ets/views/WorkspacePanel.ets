@@ -28,7 +28,7 @@ import { filePreviewIcon } from '../common/FileArtwork';
 import { HtmlFilePreview } from './HtmlFilePreview';
 import { WebUiSpec, htmlPreviewLibrary } from '../model/WebUi';
 import { parseDelimited } from '../model/RichArtifacts';
-import { FileBaseline, WorkspaceEntry } from '../services/WorkspaceFiles';
+import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, sortWorkspaceEntries } from '../services/WorkspaceFiles';
 import { ToolFailure } from '../model/ToolFailure';
 import { Diagnostics } from '../model/Diagnostics';
 import { Btn, Font, Motion, Radius, Space, systemInsets } from '../common/Theme';
@@ -38,6 +38,7 @@ const IMAGE_FILE: RegExp = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const MARKDOWN_FILE: RegExp = /\.(md|markdown)$/i;
 const OFFICE_FILE: RegExp = /\.(docx|xlsx|pptx)$/i;
 const HTML_FILE: RegExp = /\.html?$/i;
+const SORT_FIELDS: WorkspaceSortField[] = ['name', 'modifiedAt', 'bytes'];
 
 interface PresentationImageChoice { path?: string; gallery?: boolean; }
 
@@ -70,6 +71,7 @@ export struct WorkspacePanel {
   @State private directory: string = '';
   @State private swipeRow: string = '';
   @State private entries: WorkspaceEntry[] = [];
+  @State private sort: WorkspaceSort = { field: 'name', descending: false };
   @State private selected: string = '';
   @State private content: string = '';
   @State private original: string = '';
@@ -171,10 +173,9 @@ export struct WorkspacePanel {
     this.listingPending = true;
     this.listingError = '';
     try {
-      const list = await files.list(directory || '.', request);
+      const list = await files.list(directory || '.', request, 0, this.sort);
       if (this.listingRequest !== request) { return; }
-      // Folders first, then files, each alphabetical.
-      this.entries = list.entries.sort((a, b) => (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1) || a.name.localeCompare(b.name));
+      this.entries = list.entries;
       this.truncated = list.truncated;
     } catch (error) {
       if (this.listingRequest === request) { this.listingError = (error as Error).message; }
@@ -182,6 +183,27 @@ export struct WorkspacePanel {
       if (this.listingRequest === request) { this.listingPending = false; this.refreshing = false; }
     }
   }
+
+  private changeSort(field: WorkspaceSortField, descending: boolean): void {
+    if (this.sort.field === field && this.sort.descending === descending) { return; }
+    const sort: WorkspaceSort = { field: field, descending: descending };
+    this.sort = sort;
+    this.swipeRow = '';
+    if (this.truncated || this.listingPending || this.listingError) {
+      this.refresh();
+    } else {
+      this.entries = sortWorkspaceEntries(this.entries, sort);
+    }
+  }
+
+  private sortLabel(field: WorkspaceSortField): string {
+    switch (field) {
+      case 'name': return t('名称');
+      case 'modifiedAt': return t('修改时间');
+      case 'bytes': return t('大小');
+    }
+  }
+
   private go(directory: string): void {
     if (this.busy || this.directory === directory) { return; }
     this.directory = directory;
@@ -609,8 +631,17 @@ export struct WorkspacePanel {
             .onClick(() => { this.go(this.crumbs().slice(0, index + 1).join('/')); })
         }, (part: string, index: number) => index + part)
       }
-    }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-    .padding({ left: Space.sm, right: Space.page })
+    }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).layoutWeight(1).align(Alignment.Start)
+  }
+
+  @Builder
+  sortMenu() {
+    Menu() {
+      ForEach(SORT_FIELDS, (field: WorkspaceSortField) => {
+        MenuItem(() => materialMenuContent.bind(this)({ label: this.sortLabel(field), selected: this.sort.field === field }))
+          .onClick(() => this.changeSort(field, this.sort.descending))
+      }, (field: WorkspaceSortField) => field)
+    }
   }
 
   @Builder
@@ -773,9 +804,29 @@ export struct WorkspacePanel {
   @Builder
   listing() {
       Column() {
-        if (this.directory) {
-          this.breadcrumbs()
-        }
+        Row({ space: Space.sm }) {
+          if (this.directory) {
+            this.breadcrumbs()
+          } else {
+            Blank().layoutWeight(1)
+          }
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 4 }) {
+              Text(this.sortLabel(this.sort.field)).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary'))
+              Chevron({ pointing: 'down' })
+            }
+          }.id('workspace-sort').height(44).padding({ left: Space.sm, right: Space.sm }).backgroundColor(Color.Transparent)
+            .accessibilityText(t('按{0}排序', [this.sortLabel(this.sort.field)])).hoverEffect(HoverEffect.Highlight)
+            .bindMenu(this.sortMenu, { systemMaterial: this.appearance.menu, mask: false })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(this.sort.descending ? $r('sys.symbol.arrow_down') : $r('sys.symbol.arrow_up'))
+              .fontSize(18).fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
+          }.id('workspace-sort-direction').width(44).height(44).backgroundColor(Color.Transparent)
+            .hoverEffect(HoverEffect.Highlight)
+            .accessibilityText(this.sort.descending ? t('降序') : t('升序')).accessibilityDescription(t('切换排序方向'))
+            .bindTips(this.sort.descending ? t('降序') : t('升序'), { appearingTime: 550 })
+            .onClick(() => this.changeSort(this.sort.field, !this.sort.descending))
+        }.width('100%').padding({ left: Space.sm, right: Space.page })
         if (this.error || this.listingError) {
           Banner({ text: this.error || this.listingError, actionLabel: t("关闭"),
             onAction: () => { if (this.error) { this.error = ''; } else { this.listingError = ''; } } })
