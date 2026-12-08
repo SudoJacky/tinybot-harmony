@@ -182,6 +182,7 @@ async function device(name, address, form) {
   const defaults = { model: { providerId: name, modelId: 'host-a' }, approval: 'ask' };
   const session = { subscribeDeviceStream(callback) { streamUpdate = callback; return () => {}; }, subscribe(callback) { notify = callback; return () => {}; },
     collaborationThreads: () => Array.from(threads.values(), entry => ({ ...entry.thread })),
+    hasCollaborationThread: id => threads.has(id),
     collaborationControls: () => ({ models, defaults }),
     collaborationOutput: id => structuredClone(threads.get(id)),
     async createCollaborationThread(id, options) {
@@ -387,7 +388,9 @@ async function testChatHistory(controller, executor) {
   assert.equal(row.form, 'phone');
   assert.equal(row.thread, thread);
 
-  const bubble = chat.active.messages[1];
+  const transcript = chat.active.messages;
+  const received = controller.group.sessions.messages;
+  const bubble = transcript[1];
   const answer = host.messages[1];
   const update = { threadId: thread, messageId: answer.id, step: 0 };
   answer.steps.push({ content: '', reasoningContent: '思考', tools: [] });
@@ -399,6 +402,8 @@ async function testChatHistory(controller, executor) {
   executor.stream({ ...update, reasoningContent: answer.steps[0].reasoningContent });
   await until(() => bubble.content === '正文' && bubble.steps[0]?.reasoningContent === '思考完成');
   assert.equal(bubble.steps[0].content, '正文');
+  assert.equal(chat.active.messages, transcript, 'A streamed tail leaves the observed list in place');
+  assert.equal(controller.group.sessions.messages, received, 'A delta leaves the protocol transcript in place');
   answer.steps[0].tools.push({ call: { id: 'tool', type: 'function', function: { name: 'respond', arguments: '{}' } }, status: 'complete', output: '' });
   answer.status = 'complete'; host.thread.phase = 'idle'; executor.notify({ kind: 'snapshot' });
   await until(() => bubble.status === 'complete' && bubble.steps[0].tools.length === 1);
@@ -425,9 +430,23 @@ async function testChatHistory(controller, executor) {
   await chat.send(() => {});
   await until(() => chat.active.messages.length === 4);
   assert.equal(host.messages[2].content, 'Continue the same remote thread');
+  const extended = chat.active.messages;
+  const retained = extended[1];
+  host.messages[2] = { ...host.messages[2], id: 'edited', content: 'Revised remote turn' };
+  executor.notify({ kind: 'snapshot' });
+  await until(() => chat.active.messages[2]?.id === 'edited');
+  const revised = chat.active.messages;
+  assert.notEqual(revised, extended, 'A replacement publishes a new list even at the same length');
+  assert.equal(chat.active.messages[1], retained);
+  assert.equal(chat.active.messages[2].content, 'Revised remote turn');
+  host.messages.length = 3;
+  executor.notify({ kind: 'snapshot' });
+  await until(() => chat.active.messages.length === 3);
+  assert.notEqual(chat.active.messages, revised, 'A truncation publishes a new list even without replacements');
+  assert.equal(chat.active.messages[1], retained);
   await chat.removeHistory(row.id);
   assert.equal(records.size, 0);
-  assert.equal(host.messages.length, 4);
+  assert.equal(host.messages.length, 3);
   console.log('PASS shared chat projection, structured live steps, history-only persistence and continuation after reconnect');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fixtures.forEach(f => f.group.disable()));

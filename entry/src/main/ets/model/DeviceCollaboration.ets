@@ -36,19 +36,6 @@ export interface CollaborationStepUpdate {
   reasoningOffset?: number;
 }
 
-@Observed
-export class CollaborationMessageState implements CollaborationMessage {
-  id: string = ''; role: string = ''; content: string = ''; status: string = ''; error: string = '';
-  thinking: boolean = false; tools: CollaborationTool[] = [];
-  modelRef?: ModelReference;
-  steps?: AgentStep[];
-  constructor(message: CollaborationMessage) { this.update(message); }
-  update(message: CollaborationMessage): void {
-    this.id = message.id; this.role = message.role; this.content = message.content;
-    this.status = message.status; this.error = message.error; this.thinking = message.thinking; this.tools = message.tools;
-    this.steps = message.steps; this.modelRef = message.modelRef;
-  }
-}
 export type GroupDeviceForm = 'phone' | 'tablet' | '2in1';
 export function groupDeviceForm(value: string | undefined): GroupDeviceForm | undefined {
   if (value === 'phone' || value === 'tablet' || value === '2in1') { return value; }
@@ -96,7 +83,7 @@ export function applyCollaborationUpdate(previous: CollaborationOutput | undefin
   if (!Number.isSafeInteger(from) || from < 0 || (from > 0 && (!previous || previous.thread.id !== output.thread.id || from > previous.messages.length))) {
     throw new Error('Collaboration output sequence mismatch.');
   }
-  const messages = output.messages.map((message, index): CollaborationMessage => {
+  const tail = output.messages.map((message, index): CollaborationMessage => {
     const offset = message.contentOffset;
     const old = previous?.thread.id === output.thread.id ? previous.messages[from + index] : undefined;
     if (offset !== undefined && (!old || old.id !== message.id || offset !== old.content.length)) {
@@ -106,7 +93,14 @@ export function applyCollaborationUpdate(previous: CollaborationOutput | undefin
     return { id: message.id, role: message.role, content: (offset !== undefined ? old!.content : '') + message.content,
       status: message.status, error: message.error, thinking: message.thinking, tools: message.tools, steps, modelRef: message.modelRef };
   });
-  return { thread: output.thread, messages: (from > 0 ? previous!.messages.slice(0, from) : []).concat(messages) };
+  if (!previous || previous.thread.id !== output.thread.id) {
+    return { thread: output.thread, messages: tail };
+  }
+  // Validate the entire tail before updating the receiver's transcript in place.
+  const messages = previous.messages;
+  for (let index = 0; index < tail.length; index++) { messages[from + index] = tail[index]; }
+  messages.length = from + tail.length;
+  return { thread: output.thread, messages: messages };
 }
 
 function updatedText(previous: string, text: string | undefined, offset: number | undefined): string {

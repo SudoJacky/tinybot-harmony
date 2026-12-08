@@ -216,7 +216,8 @@ const sidebarProps = vm.runInNewContext(ts.transpileModule(
   { compilerOptions: { target: ts.ScriptTarget.ES2021 } }
 ).outputText);
 for (const initial of [true, false]) {
-  const state = { app: {}, workbench: () => ({expanded: true}), onboardingActive: false, chatVisible: false, drawerContentActive: false };
+  const state = { app: {}, remoteChat: { history: [], historyError: '', device: undefined },
+    workbench: () => ({expanded: true}), onboardingActive: false, chatVisible: false, drawerContentActive: false };
   assert.equal(sidebarProps.call(state, initial).active, true, 'Settings must retain the expanded sidebar');
   state.workbench = () => ({expanded: false});
   assert.equal(sidebarProps.call(state, initial).active, false, 'A hidden phone drawer must stay inactive');
@@ -225,7 +226,7 @@ for (const initial of [true, false]) {
   state.onboardingActive = true;
   assert.equal(sidebarProps.call(state, initial).active, false, 'Initial setup keeps history inactive');
 }
-const NavigationPage = probe('pages/Index', 'Index', ['createChat', 'revealChat'], {t: value => value, Diagnostics: { log() {} }});
+const NavigationPage = probe('pages/Index', 'Index', ['createChat', 'revealChat', 'leaveRemoteChat'], {t: value => value, Diagnostics: { log() {} }});
 (async () => {
   await Promise.resolve();
   assert.equal(toolbar.query, '', 'A closed field must ignore late text updates');
@@ -245,6 +246,7 @@ const NavigationPage = probe('pages/Index', 'Index', ['createChat', 'revealChat'
   const nav = Object.assign(new NavigationPage(), {paths: {clear(){cleared++; destinations=0;}, size: () => destinations}, appearance: {},
     getUIContext: () => ({ getPromptAction: () => ({ showToast: value => toasts.push(value.message) }) }),
     app: {canNavigate:true,active:{id:'old'},async newThread(){created++;this.active.id='new';return true;}},
+    remoteChat: { history: [], historyError: '', device: undefined, close() {} },
     workbench:()=>({expanded:true,docked:true}),setDrawer(open){assert.equal(open,false);drawerClosed++;},
     setDetailPane(open){assert.equal(open,false);detailClosed++;}});
   sidebarProps.call(nav,true).onSelected();

@@ -51,7 +51,7 @@ function panel(messages = [], signedIn = true, canNavigateNow = true) {
   let update;
   const value = Object.assign(new globals.exports.Panel(), { thread: { id: 'thread', messages }, sendingMessageId: '',
     account: { signedIn }, accountRequests: 0, onAccount() { this.accountRequests++; },
-    keyboardFocusRequest: 0, composerFocused: true, clearedFocus: 0,
+    keyboardFocusRequest: 0, composerFocused: true, composerMounted: true, clearedFocus: 0,
     speechActive: () => false, centeredWelcome: () => false, scroller: { scrollEdge() {} }, follow() {},
     getUIContext: () => ({ px2vp: x => x, postFrameCallback() {},
       getFocusController: () => ({ clearFocus() { value.clearedFocus++; } }), getComponentUtils: () => ({

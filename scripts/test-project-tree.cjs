@@ -176,6 +176,7 @@ async function testWorkspacePicker() {
   const headerFixture = new Fixture(empty), headerApp = new ChatViewModel(); await headerApp.initialize(headerFixture.session);
   const toasts = [];
   const header = Object.assign(new globals.exports.Header(), { app: headerApp, appearance: { surface: {} },
+    remoteChat: { device: undefined, close() {} },
     paths: {clear(){}, size: () => 0},setDrawer(){},workbench:()=>({docked:true}),
     getUIContext: () => ({ getPromptAction: () => ({ showToast: value => toasts.push(value.message) }) }) });
   const initialWrites = headerFixture.repository.writes.length;
