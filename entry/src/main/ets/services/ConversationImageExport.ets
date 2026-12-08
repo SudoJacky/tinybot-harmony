@@ -5,18 +5,24 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { Diagnostics } from '../model/Diagnostics';
+import { LogError } from '../model/DiagnosticLog';
 import { ConversationSection } from '../model/ConversationExport';
 import { Attachment } from '../model/Productivity';
 import { exportMetadata, stampPng } from '../model/ExportMetadata';
 import { t } from '../model/I18n';
 import { Attachments, writeBytes } from './Attachments';
 import { createEmptyPixel } from './EmptyPixel';
+import { Cancellation } from './Cancellation';
 
 const MAX_PIXELS = 24 * 1024 * 1024;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 interface CapturedSection { height: number; path: string; pixel?: image.PixelMap; }
 export interface ConversationImage { path: string; width: number; height: number; }
+export interface ImageExportJob {
+  cancellation: Cancellation;
+  onProgress: (completed: number, total: number) => void;
+}
 
 async function pack(pixel: image.PixelMap): Promise<ArrayBuffer> {
   const packer = image.createImagePacker();
@@ -58,7 +64,8 @@ async function drawSection(canvas: drawing.Canvas, section: CapturedSection, top
 
 // Keep common exports in memory and bound the extra bitmap memory needed to stitch long exports.
 export async function conversationImage(context: common.UIAbilityContext, sections: ConversationSection[],
-  capture: (section: ConversationSection) => Promise<image.PixelMap>, background: number = 0xffffffff): Promise<ConversationImage> {
+  capture: (section: ConversationSection) => Promise<image.PixelMap>, background: number = 0xffffffff,
+  job?: ImageExportJob): Promise<ConversationImage> {
   const id = util.generateRandomUUID();
   const captures: CapturedSection[] = [];
   let result: image.PixelMap | undefined;
@@ -66,19 +73,27 @@ export async function conversationImage(context: common.UIAbilityContext, sectio
   let stage = 'capture';
   let currentSection = -1;
   const output = context.cacheDir + '/conversation-' + id + '.png';
+  const totalSteps = sections.length * 2 + 1;
+  let completedSteps = 0;
   try {
+    job?.cancellation.check();
+    job?.onProgress(completedSteps, totalSteps);
     let height = 0;
     let width = 0;
     let bufferedBytes = 0;
     for (const section of sections) {
+      job?.cancellation.check();
       currentSection++;
       if (section.kind === 'attachment-image' && section.imageRatio === undefined) {
         section.imageRatio = await attachmentRatio(section.attachment!);
+        job?.cancellation.check();
       }
       const pixel = await capture(section);
       let retained = false;
       try {
+        job?.cancellation.check();
         const info = await pixel.getImageInfo();
+        job?.cancellation.check();
         if (info.size.width <= 0 || info.size.height <= 0 || (width && info.size.width !== width)) {
           throw new Error(t('会话图片尺寸无效，未导出。'));
         }
@@ -92,10 +107,15 @@ export async function conversationImage(context: common.UIAbilityContext, sectio
         } else {
           const path = context.cacheDir + '/conversation-' + id + '-' + captures.length + '.png';
           captures.push({ height: info.size.height, path: path });
-          await writeBytes(path, await pack(pixel));
+          const bytes = await pack(pixel);
+          job?.cancellation.check();
+          await writeBytes(path, bytes);
         }
       } finally { if (!retained) { await pixel.release(); } }
+      job?.cancellation.check();
+      job?.onProgress(++completedSteps, totalSteps);
     }
+    job?.cancellation.check();
     if (!width || !height) { throw new Error(t('会话图片尺寸无效，未导出。')); }
     stage = 'compose';
     result = createEmptyPixel({ editable: true, pixelFormat: image.PixelMapFormat.RGBA_8888,
@@ -105,21 +125,32 @@ export async function conversationImage(context: common.UIAbilityContext, sectio
     let top = 0;
     currentSection = -1;
     for (const section of captures) {
+      job?.cancellation.check();
       currentSection++;
       await drawSection(canvas, section, top, width);
+      job?.cancellation.check();
       top += section.height;
+      job?.onProgress(++completedSteps, totalSteps);
     }
     stage = 'encode';
-    const bytes = stampPng(new Uint8Array(await pack(result)),
+    job?.cancellation.check();
+    const encoded = await pack(result);
+    job?.cancellation.check();
+    const bytes = stampPng(new Uint8Array(encoded),
       new util.TextEncoder().encodeInto(JSON.stringify(exportMetadata(id))));
     if (bytes.byteLength > MAX_BYTES) { throw new Error(t('会话图片超过 20 MB，请导出 Markdown。')); }
     await writeBytes(output, bytes.buffer as ArrayBuffer);
+    job?.cancellation.check();
+    job?.onProgress(++completedSteps, totalSteps);
+    job?.cancellation.check();
     complete = true;
     return { path: output, width: width, height: height };
   } catch (error) {
     const failure = error as BusinessError;
-    Diagnostics.log('error', 'export', 'image_failed',
-      { phase: stage, chunk: currentSection, code: failure.code || 0 }, error as Error);
+    if ((error as LogError).code !== 'CANCELLED') {
+      Diagnostics.log('error', 'export', 'image_failed',
+        { phase: stage, chunk: currentSection, code: failure.code || 0 }, error as Error);
+    }
     throw error as Error;
   } finally {
     await result?.release();
