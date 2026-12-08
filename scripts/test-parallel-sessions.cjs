@@ -78,6 +78,21 @@ async function start(f, id, prompt = id) {
 async function main() {
   {
     const f = await fixture(data => {
+      data.threads[0].messages = Array.from({ length: 2000 }, (_, i) => ({ id: 'm' + i,
+        role: i % 2 ? 'assistant' : 'user', content: 'history', status: 'complete', error: '' }));
+    });
+    assert.equal(await f.app.openMessage('a', 'm1980'), true);
+    assert.equal(f.app.visibleMessageCount, 60);
+    assert.equal(f.app.historyWindowEnd, 0);
+    assert.equal(await f.app.openMessage('a', 'm300'), true);
+    assert.equal(f.app.visibleMessageCount, 60);
+    assert.equal(f.app.historyWindowEnd, 331);
+    assert.equal(await f.app.selectThread('b'), true);
+    assert.equal(f.app.historyWindowEnd, 0);
+    console.log('PASS seeking recent and early search hits preserves a 60-message window');
+  }
+  {
+    const f = await fixture(data => {
       for (const chat of data.threads) {
         chat.messages = Array.from({ length: 1000 }, (_, i) => ({ id: chat.id + i, role: i % 2 ? 'assistant' : 'user',
           content: 'history', status: 'complete', error: '' }));

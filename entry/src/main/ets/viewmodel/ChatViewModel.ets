@@ -75,9 +75,13 @@ export class ChatViewModel {
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = ''): Promise<boolean> {
     if (!await this.selectThread(threadId)) { return false; }
-    this.visibleMessageCount = this.active.messages.length;
+    const length = this.active.messages.length;
+    const index = this.active.messages.findIndex((message) => message.id === messageId);
+    const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
+    this.historyWindowEnd = end < length ? end : 0;
+    this.visibleMessageCount = 60;
     this.searchQuery = query;
-    this.searchMessageId = messageId;
+    this.searchMessageId = index >= 0 ? messageId : '';
     this.messageSearchRequest++;
     return true;
   }
@@ -97,6 +101,7 @@ export class ChatViewModel {
   contextSource: string = 'estimate';
   contextStatus: string = '';
   visibleMessageCount: number = 60;
+  historyWindowEnd: number = 0;
   config: ModelConfig = defaultConfig();
   threads: ThreadViewModel[] = [];
   private threadListCache: ThreadListCache = { query: '', archived: false, revision: 0, lists: new Map(), matches: new Map() };
@@ -256,7 +261,7 @@ export class ChatViewModel {
     this.teams = teams;
     const active = this.threads.find((thread) => thread.id === id);
     if (active) {
-      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.searchQuery = ''; this.searchMessageId = ''; }
+      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.searchQuery = ''; this.searchMessageId = ''; }
       this.active = active; this.draft = active.draft;
       this.selectedConfig = this.requireSession().currentConfig;
     }

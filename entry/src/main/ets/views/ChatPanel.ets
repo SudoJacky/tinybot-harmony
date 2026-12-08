@@ -137,8 +137,12 @@ export struct ChatPanel {
   private earlierAnchor?: HistoryPageAnchor;
   private versionEntrance?: VersionEntrance;
 
+  private historyEnd(): number { return Math.min(this.app.historyWindowEnd || this.thread.messages.length, this.thread.messages.length); }
+  private hasEarlierMessages(): boolean { return this.app.visibleMessageCount < this.historyEnd(); }
+  private hasNewerMessages(): boolean { return this.historyEnd() < this.thread.messages.length; }
+
   private loadEarlierMessages(): void {
-    if (this.app.visibleMessageCount >= this.thread.messages.length) { return; }
+    if (!this.hasEarlierMessages()) { return; }
     const first = this.messageSource.getData(0);
     if (first) {
       const rect = this.scroller.getItemRect(1); // The earlier-history button occupies index zero.
@@ -147,7 +151,16 @@ export struct ChatPanel {
     }
     this.followOutput = false;
     clearTimeout(this.scrollTimer); this.scrollTimer = -1;
-    this.app.visibleMessageCount = Math.min(this.thread.messages.length, this.app.visibleMessageCount + 60);
+    this.app.visibleMessageCount = Math.min(this.historyEnd(), this.app.visibleMessageCount + 60);
+  }
+
+  private loadNewerMessages(): void {
+    const end = this.historyEnd();
+    const next = Math.min(this.thread.messages.length, end + 60);
+    const start = Math.max(0, end - this.app.visibleMessageCount);
+    this.app.visibleMessageCount = next - start;
+    this.app.historyWindowEnd = next === this.thread.messages.length ? 0 : next;
+    this.syncMessages();
   }
 
   private syncMessages(): void {
@@ -161,6 +174,7 @@ export struct ChatPanel {
         const replacement = this.thread.messages.findIndex((message) => message.id === this.editTargetId);
         if (previous >= 0 && replacement >= 0) {
           const hidden = replacement - previous;
+          this.app.historyWindowEnd = 0;
           this.app.visibleMessageCount = hidden > 0 ? this.thread.messages.length - hidden :
             Math.max(this.app.visibleMessageCount, this.thread.messages.length);
           editedSuffix = true;
@@ -168,7 +182,7 @@ export struct ChatPanel {
       }
       const entrance = this.versionEntrance;
       this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount,
-        editedSuffix || entrance?.messages === this.thread.messages);
+        editedSuffix || entrance?.messages === this.thread.messages, this.historyEnd());
       if (entrance) {
         this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
           if (entrance === this.versionEntrance) { this.versionEntrance = undefined; }
@@ -181,13 +195,14 @@ export struct ChatPanel {
         if (anchor.threadId === this.thread.id) {
           const index = this.messageSource.indexOf(anchor.messageId);
           if (index >= 0) {
-            const destination = index + (visibleCount < this.thread.messages.length ? 1 : 0);
+            const destination = index + (this.hasEarlierMessages() ? 1 : 0);
             const lifetime = this.lifecycle;
             const messages = this.thread.messages;
+            const searchRequest = this.messageSearchRequest;
             // Anchor to the previous message, even when the button itself stayed visible.
             this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
               if (!this.composerMounted || this.lifecycle !== lifetime || this.thread.id !== anchor.threadId ||
-                this.thread.messages !== messages || this.messageSource.totalCount() !== visibleCount || this.app.searchMessageId) { return; }
+                this.thread.messages !== messages || this.messageSource.totalCount() !== visibleCount || this.messageSearchRequest !== searchRequest) { return; }
               const rect = this.scroller.getItemRect(destination);
               if (rect.height <= 0 || Math.abs(rect.y - anchor.y) > 1) {
                 this.scroller.scrollToIndex(destination, false, ScrollAlign.START,
@@ -386,11 +401,12 @@ export struct ChatPanel {
   }
   private locate(): void {
     const index = this.messageSource.indexOf(this.app.searchMessageId);
-    if (index >= 0) { this.followOutput = false; this.scroller.scrollToIndex(index + (this.thread.messages.length > this.app.visibleMessageCount ? 1 : 0), false, ScrollAlign.CENTER); }
+    if (index >= 0) { this.followOutput = false; this.scroller.scrollToIndex(index + (this.hasEarlierMessages() ? 1 : 0), false, ScrollAlign.CENTER); }
   }
 
   private messageSearchChanged(): void {
     if (!this.app.searchMessageId) { return; }
+    this.syncMessages();
     const request = this.messageSearchRequest;
     const threadId = this.app.active.id;
     this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
@@ -403,7 +419,7 @@ export struct ChatPanel {
     this.composerMounted = true;
     // The initial index must refer to rows already present in the data source.
     if (this.thread.id === this.app.active.id) {
-      this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount);
+      this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount, false, this.historyEnd());
     }
     this.syncMessages();
     this.messageSearchChanged();
@@ -642,7 +658,7 @@ export struct ChatPanel {
   }
 
   private follow(): void {
-    if (!this.followOutput || this.editingMessage || this.sendingMessageId || this.scrollTimer !== -1) {
+    if (!this.followOutput || this.hasNewerMessages() || this.editingMessage || this.sendingMessageId || this.scrollTimer !== -1) {
       return;
     }
     this.scrollTimer = setTimeout(() => {
@@ -666,6 +682,17 @@ export struct ChatPanel {
   }
 
   private scrollToLatest(smooth: boolean = true): void {
+    if (this.hasNewerMessages()) {
+      this.app.historyWindowEnd = 0;
+      this.app.visibleMessageCount = 60;
+      this.app.searchMessageId = '';
+      const threadId = this.thread.id;
+      this.messageSource.update(threadId, this.thread.messages, 60);
+      this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
+        if (this.composerMounted && this.thread.id === threadId && !this.app.searchMessageId) { this.scrollToLatest(false); }
+      }));
+      return;
+    }
     const lastIndex = this.lastMessageListIndex();
     if (lastIndex < 0) { return; }
     if (smooth) {
@@ -681,7 +708,7 @@ export struct ChatPanel {
   }
   private lastMessageListIndex(): number {
     const visible = this.messageSource.totalCount();
-    const earlier = visible < this.thread.messages.length ? 1 : 0;
+    const earlier = this.hasEarlierMessages() ? 1 : 0;
     const team = this.app.teams.some((run) => !run.ownerMessageId) ? 1 : 0;
     return earlier + visible + team - 1;
   }
@@ -691,7 +718,7 @@ export struct ChatPanel {
     // Native layout/snapshot flushes can invoke scrolling callbacks inside a render.
     Promise.resolve().then(() => {
       if (!this.composerMounted || this.thread.id !== threadId) { return; }
-      const atEnd = this.scroller.isAtEnd();
+      const atEnd = !this.hasNewerMessages() && this.scroller.isAtEnd();
       if (this.atBottom !== atEnd) { this.atBottom = atEnd; }
       if (reachedEnd && atEnd && !this.inspectingOutput && !this.followOutput) { this.followOutput = true; }
     });
@@ -702,6 +729,7 @@ export struct ChatPanel {
   private send(): void {
     if (this.speechActive() || !this.app.canNavigateNow) { return; }
     if (!this.remoteSession && !this.account.signedIn) { this.onAccount(); return; }
+    if (this.hasNewerMessages()) { this.scrollToLatest(false); }
     this.inspectingOutput = false; this.followOutput = true;
     const context = this.getUIContext();
     const composer = context.getComponentUtils().getRectangleById('composer');
@@ -1026,6 +1054,7 @@ export struct ChatPanel {
     }
     this.versionEntrance = { messages: current, ids: ids };
     // Keep the same history window so the shared prefix stays in the list when the suffix changes length.
+    this.app.historyWindowEnd = 0;
     this.app.visibleMessageCount = hidden > 0 ? current.length - hidden : Math.max(this.app.visibleMessageCount, current.length);
     if (rect.height > 0) {
       this.earlierAnchor = { threadId: threadId, messageId: current[position].id, y: Math.max(rect.y, this.topInset + Space.sm) };
@@ -1262,7 +1291,7 @@ export struct ChatPanel {
     Stack({ alignContent: Alignment.Bottom }) {
       List({ space: 22, scroller: this.scroller,
         initialIndex: this.app.searchMessageId ? 0 : Math.max(0, this.lastMessageListIndex()) }) {
-        if (this.app.visibleMessageCount < this.thread.messages.length) {
+        if (this.hasEarlierMessages()) {
           ListItem() {
             Button(t("加载更早的消息")).fontFamily(this.appearance.fontFamily).id('load-earlier-messages').attributeModifier(Btn.textSmall)
               .onClick(() => this.loadEarlierMessages())
@@ -1296,7 +1325,12 @@ export struct ChatPanel {
             .transition(this.messageEnter(message))
             .onAppear(() => { this.baseline.add(message.id); })
         }, (message: MessageViewModel) => this.thread.id + ":" + message.id)
-        if (this.app.teams.some((run) => !run.ownerMessageId)) {
+        if (this.hasNewerMessages()) {
+          ListItem() {
+            Button(t('加载更多')).fontFamily(this.appearance.fontFamily).id('load-newer-messages').attributeModifier(Btn.textSmall)
+              .onClick(() => this.loadNewerMessages())
+          }.width('100%')
+        } else if (this.app.teams.some((run) => !run.ownerMessageId)) {
           ListItem() { ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, onFiles: this.onFiles }) }.width('100%')
         }
       }
@@ -1320,7 +1354,7 @@ export struct ChatPanel {
         // RESIZE moves the composer but does not scroll the List. Follow its final viewport size.
         if (previous.height !== current.height && this.composerFocused && this.viewport.keyboardHeight > 0) { this.follow(); }
       })
-      if (!this.atBottom) {
+      if (!this.atBottom || this.hasNewerMessages()) {
         // Toggle supports native immersive material outside navigation bars; expose this momentary action as a button.
         Toggle({ type: ToggleType.Button, isOn: false }) {
           SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(18).fontColor([$r('sys.color.font_primary')])
