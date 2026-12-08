@@ -58,7 +58,7 @@ import { CONTENT_GUARD_REFUSAL } from '../model/ContentGuard';
 import { AgentEvent, AgentRuntime } from './AgentRuntime';
 import { AgentTools } from './AgentLoop';
 import { CredentialVault, ProfileSettings, ProviderDraft } from './ProfileSettings';
-import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, ThreadCheckpoint, TurnVersionMessage, TurnVersionUpdate } from './SessionContracts';
+import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, ThreadCheckpoint, TranscriptMessage, TranscriptUpdate } from './SessionContracts';
 import { ChatTurnInput, chatTurnInput, prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
 import { PromptSection, renderPrompt } from '../model/ContextProjection';
 interface UiComputeReceipt { status: string; result: UiValues; error: string; resultTruncated: boolean; }
@@ -1150,13 +1150,13 @@ export class SessionService {
     if (!this.canMutate) { return false; }
     const thread = this.active;
     const status = this.status;
-    const start = thread.messages.findIndex((item) => item.id === id);
-    const source = thread.messages[start];
+    const source = thread.messages.find((item) => item.id === id);
+    let start: number;
     const mark = Diagnostics.begin();
     status.error = '';
     try {
       if (thread.id !== threadId || !source) { throw new Error(t('消息版本已变更，请重试。')); }
-      replaceTurnPath(thread, source, version);
+      start = replaceTurnPath(thread, source, version);
     } catch (error) {
       status.error = (error as Error).message;
       this.resources.reportError('mutation_failed', error as Error, { threadId: threadId, messageId: id });
@@ -1164,14 +1164,6 @@ export class SessionService {
       return false;
     }
     status.contextStatus = '';
-    const messages = thread.messages.slice(start).map((message, offset): TurnVersionMessage => {
-      const versions = message.role === 'user' ? message.versions : thread.messages[start + offset - 1]?.replyVersions;
-      const data: MessageData = { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
-        attachments: message.attachments, annotations: message.annotations, references: message.references, steps: message.steps,
-        modelRef: message.modelRef, uiStates: message.uiStates };
-      return { data: data, selected: versions?.selected || 0, count: (versions?.others.length || 0) + 1 };
-    });
-    const update: TurnVersionUpdate = { start: start, messages: messages, updatedAt: thread.updatedAt, queuePaused: thread.queuePaused === true };
     try {
       this.refreshContext(threadId);
     } catch (error) {
@@ -1180,10 +1172,8 @@ export class SessionService {
     }
     // Publish the new path before disk IO and let the repository serialize saves.
     // Subsequent actions see the selected path, including while this write is pending.
-    this.emit({ kind: 'turn-version', state: this.state, threadId: threadId,
-      turnVersion: JSON.parse(JSON.stringify(update)) as TurnVersionUpdate,
-      teams: JSON.parse(JSON.stringify(thread.teams || [])) as TeamRun[] });
-    if (Diagnostics.recording) { Diagnostics.end('session.turnVersion', mark, { rows: messages.length }); }
+    this.publishTranscript(thread, start);
+    if (Diagnostics.recording) { Diagnostics.end('session.turnVersion', mark, { rows: thread.messages.length - start }); }
     try { await this.persist({ threadId: threadId }); return true; }
     catch (_) { return false; } // persist publishes the retained unsaved state and its error.
   }
@@ -1209,7 +1199,9 @@ export class SessionService {
   }
   async stop(reason?: string, threadId: string = this.data.activeThreadId): Promise<void> {
     if (!this.application.ready) { return; }
-    this.cancelThread(threadId, reason); this.publish('snapshot');
+    const thread = this.data.threads.find((item) => item.id === threadId);
+    if (!thread) { return; }
+    this.cancelThread(threadId, reason); this.publishThread(thread);
     try { await this.persist(threadId); } catch (_) { /* Persist failure remains visible; no queue is drained. */ }
   }
   async stopAll(reason?: string): Promise<void> {
@@ -1257,7 +1249,7 @@ export class SessionService {
     finally {
       status.phase = 'idle';
       if (status.error.length > 0) { status.contextStatus = ''; }
-      this.refreshContext(thread.id); this.publish('snapshot');
+      this.refreshContext(thread.id); this.publishThread(thread);
     }
   }
 
@@ -1280,7 +1272,7 @@ export class SessionService {
       status.acceptingSteering = false; status.phase = 'idle';
       Diagnostics.log('info', 'session', 'run_finished', { threadId: thread.id, count: this.runningThreadIds.length,
         failed: !!status.error || thread.messages[thread.messages.length - 1]?.status === 'failed' });
-      this.refreshContext(thread.id); this.publish('snapshot');
+      this.refreshContext(thread.id); this.publishThread(thread);
     }
   }
 
@@ -1319,34 +1311,16 @@ export class SessionService {
     const generateTitle = !sideChat && text.length > 0 && shouldGenerateTitle(thread);
     if (text.length > 0 && thread.messages.length === 0 && !thread.titleEdited) { thread.title = titleCharacters(text.replace(/\s+/g, ' '), 32); }
     const fallbackTitle = thread.title;
-    // Team catalogs must see attachments after they move from the composer to history.
+    let start = thread.messages.length;
     if (revision) {
-      if (revision.priorAnswer) { replaceTurnPath(thread, revision.priorAnswer, [answer]); }
-      else { replaceTurnPath(thread, revision.prompt, [user, answer]); }
-      revision.started(user.id);
+      start = revision.priorAnswer ? replaceTurnPath(thread, revision.priorAnswer, [answer]) : replaceTurnPath(thread, revision.prompt, [user, answer]);
     } else { thread.messages = thread.messages.concat([user, answer]); }
-    const prompt = this.chatPrompt(thread, config, input, true);
-    let chatTeams: ChatTeamTools | undefined = undefined;
-    if (thread.teamEnabled) {
-      const instructions = renderPrompt(prompt.shared.filter((section) => !section.dynamic));
-      chatTeams = new ChatTeamTools({ thread: thread, messageId: answer.id,
-        workerModel: options.teamWorker || { providerId: config.providerId, modelId: config.model },
-        toolSelection: selection,
-        usageOrigin: { threadId: thread.id, threadTitle: thread.title, turnId: user.id, turnLabel: text.slice(0, 80), skill: selected || undefined },
-        configFor: (model) => { const saved = this.configFor(model, thread); saved.systemPrompt = instructions; return saved; },
-        base: () => this.tools(thread, selected, false),
-        workerBase: () => this.withToolApproval(thread, this.tools(thread, selected, false)),
-        runtime: () => execution.runtime.fork(), createId: () => this.resources.createId(),
-        contextSections: prompt.shared.filter((section) => section.dynamic),
-        checkpoint: () => this.persist(thread.id), changed: () => this.publishTeams(thread) });
-      execution.teams = chatTeams;
-    }
-    const tools = this.chatTools(thread, selected, chatTeams || this.tools(thread, selected, false));
     if (queuedId) { thread.pendingInputs = (thread.pendingInputs || []).filter((item: PendingInput) => item.id !== queuedId); }
     else if (!revision) { thread.draft = ''; }
     thread.updatedAt = Date.now();
     this.data.threads = [thread].concat(this.data.threads.filter((item) => item.id !== thread.id));
-    status.error = ''; status.contextStatus = ''; this.refreshContext(thread.id, input); this.publish('snapshot');
+    status.error = ''; status.contextStatus = '';
+    let chatTeams: ChatTeamTools | undefined;
     let refused = false;
     const unsubscribe = execution.runtime.subscribe((event: AgentEvent) => {
       if (event.run.sessionId !== thread.id) { return; }
@@ -1372,13 +1346,35 @@ export class SessionService {
         const step = event.step || 0;
         this.queueStream(thread.id, answer, step, event.type === 'reasoning_delta');
       } else {
-        this.emit({ kind: 'message', state: this.state, threadId: thread.id,
-          message: JSON.parse(JSON.stringify(answer)) as MessageData });
+        this.publishMessage(thread.id, answer);
       }
     });
     // Queue admission already recorded the approval mode when the user submitted the input.
     let recordApprovalMode = !sideChat && queuedId === undefined;
     try {
+      // The turn has been admitted even if context inspection or tool preparation fails.
+      try {
+        revision?.started(user.id);
+        this.refreshContext(thread.id, input);
+      }
+      finally { this.publishTranscript(thread, start, true); }
+      const prompt = this.chatPrompt(thread, config, input, true);
+      // Team catalogs must see attachments after they move from the composer to history.
+      if (thread.teamEnabled) {
+        const instructions = renderPrompt(prompt.shared.filter((section) => !section.dynamic));
+        chatTeams = new ChatTeamTools({ thread: thread, messageId: answer.id,
+          workerModel: options.teamWorker || { providerId: config.providerId, modelId: config.model },
+          toolSelection: selection,
+          usageOrigin: { threadId: thread.id, threadTitle: thread.title, turnId: user.id, turnLabel: text.slice(0, 80), skill: selected || undefined },
+          configFor: (model) => { const saved = this.configFor(model, thread); saved.systemPrompt = instructions; return saved; },
+          base: () => this.tools(thread, selected, false),
+          workerBase: () => this.withToolApproval(thread, this.tools(thread, selected, false)),
+          runtime: () => execution.runtime.fork(), createId: () => this.resources.createId(),
+          contextSections: prompt.shared.filter((section) => section.dynamic),
+          checkpoint: () => this.persist(thread.id), changed: () => this.publishTeams(thread) });
+        execution.teams = chatTeams;
+      }
+      const tools = this.chatTools(thread, selected, chatTeams || this.tools(thread, selected, false));
       await execution.runtime.run({ sessionId: thread.id, config: config, messages: [], tools: tools, toolSelection: selection,
         usageOrigin: { threadId: thread.id, threadTitle: thread.title, turnId: user.id, turnLabel: text.slice(0, 80), purpose: 'conversation', skill: selected || undefined } }, {
         recoverUi: !readOnly && this.resources.recoverUi ? (content, error, cancellation) =>
@@ -1415,6 +1411,7 @@ export class SessionService {
       });
     } catch (error) {
       answer.status = 'failed'; answer.error = (error as Error).message; thread.queuePaused = true;
+      this.publishMessage(thread.id, answer);
       try { await this.persist(thread.id); } catch (_) { /* The in-memory receipt remains available for retry. */ }
     } finally {
       await chatTeams?.close(); execution.teams = undefined;
@@ -2003,7 +2000,24 @@ export class SessionService {
       this.publish('state'); throw new Error(this.application.saveError);
     }
   }
-  private publishThread(thread: ThreadData): void {
+  private publishMessage(threadId: string, message: MessageData): void {
+    this.emit({ kind: 'message', state: this.state, threadId: threadId, message: JSON.parse(JSON.stringify(message)) as MessageData });
+  }
+  private publishTranscript(thread: ThreadData, start: number, moveToFront: boolean = false): void {
+    const messages = thread.messages.slice(start).map((message, offset): TranscriptMessage => {
+      const versions = message.role === 'user' ? message.versions : thread.messages[start + offset - 1]?.replyVersions;
+      const data: MessageData = { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
+        attachments: message.attachments, annotations: message.annotations, references: message.references, steps: message.steps,
+        modelRef: message.modelRef, uiStates: message.uiStates };
+      return { data: data, selected: versions?.selected || 0, count: (versions?.others.length || 0) + 1 };
+    });
+    const update: TranscriptUpdate = { start: start, messages: messages, moveToFront: moveToFront };
+    this.emit({ kind: 'transcript', state: this.state, threadId: thread.id, thread: this.threadMetadata(thread),
+      transcript: JSON.parse(JSON.stringify(update)) as TranscriptUpdate,
+      teams: JSON.parse(JSON.stringify(thread.teams || [])) as TeamRun[] });
+  }
+  private threadMetadata(thread: ThreadData): ThreadData {
+    const selection = this.selectedToolSelection(thread);
     const metadata: ThreadData = { id: thread.id, title: thread.title, updatedAt: thread.updatedAt, messages: [],
       projectId: thread.projectId, importSource: thread.importSource, pinned: thread.pinned, archived: thread.archived, titleEdited: thread.titleEdited, draft: thread.draft, panelContext: thread.panelContext,
       attachments: thread.attachments, annotations: thread.annotations, references: thread.references, parentThreadId: thread.parentThreadId,
@@ -2012,9 +2026,11 @@ export class SessionService {
       pendingInputs: thread.pendingInputs, queuePaused: thread.queuePaused, compaction: thread.compaction,
       memoryReview: thread.memoryReview, reasoningEffort: thread.reasoningEffort, teamEnabled: this.selectedTeamMode(thread),
       toolApprovalMode: thread.toolApprovalMode,
-      agentMode: this.selectedToolSelection(thread).agentMode, disabledTools: this.selectedToolSelection(thread).disabledTools };
-    this.emit({ kind: 'thread', state: this.state, threadId: thread.id,
-      thread: JSON.parse(JSON.stringify(metadata)) as ThreadData });
+      agentMode: selection.agentMode, disabledTools: selection.disabledTools };
+    return JSON.parse(JSON.stringify(metadata)) as ThreadData;
+  }
+  private publishThread(thread: ThreadData): void {
+    this.emit({ kind: 'thread', state: this.state, threadId: thread.id, thread: this.threadMetadata(thread) });
   }
   private refreshCompatibility(): void {
     const issues = configurationIssues(this.data, this.pendingToolSelections);
@@ -2090,6 +2106,7 @@ export class SessionService {
   private emit(event: SessionEvent): void {
     // Full data already includes queued text. A full message supersedes only that turn's update.
     if (event.data) { this.pendingStream.clear(); }
+    if (event.threadId && event.transcript) { this.pendingStream.delete(event.threadId); }
     if (event.threadId && event.message && this.pendingStream.get(event.threadId)?.messageId === event.message.id) {
       this.pendingStream.delete(event.threadId);
     }

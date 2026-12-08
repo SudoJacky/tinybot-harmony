@@ -86,29 +86,28 @@ export interface SessionStreamUpdate {
   reasoningContent?: string;
 }
 
-export interface TurnVersionMessage {
+export interface TranscriptMessage {
   data: MessageData;
   selected: number;
   count: number;
 }
 
-export interface TurnVersionUpdate {
+export interface TranscriptUpdate {
   start: number;
-  messages: TurnVersionMessage[];
-  updatedAt: number;
-  queuePaused: boolean;
+  messages: TranscriptMessage[];
+  moveToFront: boolean;
 }
 
-// Structural changes carry detached snapshots. Selection and preference events omit transcripts.
+// Structural application changes carry snapshots. A transcript update replaces one thread's suffix.
 export interface SessionEvent {
-  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'teams' | 'task-complete' | 'turn-version';
+  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'teams' | 'task-complete' | 'transcript';
   state: SessionState;
   stream?: SessionStreamUpdate[];
   preferences?: SessionPreferences;
   reasoningSelection?: ReasoningSelection;
   data?: AppData;
   thread?: ThreadData;
-  turnVersion?: TurnVersionUpdate;
+  transcript?: TranscriptUpdate;
   teams?: TeamRun[];
   threadId?: string;
   message?: MessageData;

@@ -356,6 +356,50 @@ async function main() {
     console.log('PASS board context draft persistence, thread isolation, clean composer text, model delivery, replay and explicit draft clearing');
   }
   {
+    const turns = 500;
+    const f = await fixture(data => {
+      data.providerProfiles[0].contextWindow = 131072;
+      for (const row of data.threads) {
+        row.messages = Array.from({ length: turns * 2 }, (_, index) => ({
+          id: row.id + '-' + index, role: index % 2 ? 'assistant' : 'user',
+          content: 'Historical message ' + index, status: 'complete', error: ''
+        }));
+      }
+    });
+    const other = f.app.threads.find(row => row.id === 'b');
+    const otherMessages = other.messages;
+    const retained = f.app.active.messages[0];
+    let historicUpdates = 0;
+    for (const row of f.app.threads) {
+      for (const message of row.messages) {
+        const update = message.update.bind(message);
+        message.update = data => { historicUpdates++; update(data); };
+      }
+    }
+    const events = [];
+    f.session.subscribe(event => events.push(event));
+    f.app.setDraft('Send after a long history');
+    const sent = f.app.send(() => {});
+    await until(() => f.requests.length === 1);
+    assert.equal(f.requests[0].request.usageOrigin?.purpose, 'conversation');
+    const admitted = events.filter(event => event.transcript);
+    assert.equal(admitted.length, 1);
+    assert.equal(admitted[0].transcript.start, turns * 2);
+    assert.equal(admitted[0].transcript.messages.length, 2);
+    assert.equal(admitted[0].thread.messages.length, 0);
+    const wait = f.app.active.messages.at(-1);
+    f.requests[0].text('Live answer');
+    assert.equal(wait.content, 'Live answer');
+    f.requests[0].finish('Live answer'); await sent;
+    assert.equal(wait.status, 'complete');
+    assert.equal(f.app.active.messages[0], retained);
+    assert.equal(other.messages, otherMessages);
+    assert.equal(historicUpdates, 0, 'Neither send nor completion reprojects loaded history');
+    assert.ok(events.every(event => event.data === undefined), 'Turn events never copy unrelated transcripts');
+    assert.equal(thread(f, 'a', true).messages.at(-1).content, 'Live answer');
+    console.log('PASS admission and completion preserve 2,000 historical rows and publish only the two new messages');
+  }
+  {
     const f = await fixture(); let updatesA = 0, updatesB = 0;
     f.app.setDraft('A'); const a = f.app.send(() => updatesA++); await until(() => f.requests.length === 1);
     assert.equal(await f.app.selectThread('b'), true); assert.equal(f.app.busy, false); assert.equal(f.session.hasActiveRuns, true);

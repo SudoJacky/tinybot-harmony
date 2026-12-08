@@ -1169,13 +1169,13 @@ export default function sessionServiceTests(): void {
       expect(f.session.state.phase).assertEqual('idle');
       expect(f.session.state.canNavigate).assertTrue();
       expect(events.length).assertEqual(1);
-      expect(events[0].turnVersion?.start).assertEqual(3);
-      expect(events[0].turnVersion?.messages[0].data.id).assertEqual('answer-1');
-      expect(events[0].turnVersion?.messages[0].count).assertEqual(2);
-      expect(events[0].turnVersion?.messages[0].selected).assertEqual(0);
+      expect(events[0].transcript?.start).assertEqual(3);
+      expect(events[0].transcript?.messages[0].data.id).assertEqual('answer-1');
+      expect(events[0].transcript?.messages[0].count).assertEqual(2);
+      expect(events[0].transcript?.messages[0].selected).assertEqual(0);
       const second = f.session.selectTurnVersion('thread-1', 'answer-1', 1);
       expect(events.length).assertEqual(2);
-      expect(events[1].turnVersion?.messages[0].data.id).assertEqual(current.id);
+      expect(events[1].transcript?.messages[0].data.id).assertEqual(current.id);
       expect(active(await f.repository.load()).messages[3].id).assertEqual(current.id);
       gate.open();
       expect(await first).assertTrue();
