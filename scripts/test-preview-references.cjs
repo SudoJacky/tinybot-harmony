@@ -10,6 +10,7 @@ function load(file){file=path.resolve(file.endsWith('.ets')?file:file+'.ets');if
 const from=name=>load(path.join(root,name)),plain=x=>JSON.parse(JSON.stringify(x));
 const {previewReference,previewReferenceParts,previewReferenceTargets,previewReferenceError}=from('model/PreviewReferences');
 const {publishedAnswerParts,stepPreviews,stepDisplayContent,latestPreviewIds}=from('model/PublishedPreview');
+const {AnswerReferenceParser}=from('model/AnswerReferences');
 const {PreviewTools}=from('services/PreviewTools'),{runAgentLoop}=from('services/AgentLoop'),{Cancellation}=from('services/Cancellation');
 const {validateSteps}=from('model/Agent'),{parseAppData,emptyData}=from('model/Conversation');
 const {buildTimeline}=from('model/ProcessPresentation'),{conversationSections}=from('model/ConversationExport');
@@ -79,7 +80,7 @@ function panelReferences(){
     const globals={exports:{},Column:noUi,Row:noUi,ForEach:noUi,Text:noUi,Image:noUi,Blank:noUi,If:noUi,Space:{},HorizontalAlign:{},VerticalAlign:{},FontWeight:{},Motion:{},Alignment:{},
       TransitionEffect:{OPACITY:effect,translate:()=>effect},ViewPU:{create(){}},ViewStackProcessor:{StartGetAccessRecordingFor(){},StopGetAccessRecording(){}},
       InteractiveAnswer:child('text'),PublishedPanelCard:child('panel'),PublishedPreviewCard:child('preview'),ProcessGroup:child('process'),MessageUsage:child('usage'),
-      stepPreviews,publishedAnswerParts:(...args)=>{projections++;return publishedAnswerParts(...args);},
+      AnswerReferenceParser,stepPreviews,publishedAnswerParts:(...args)=>{projections++;return publishedAnswerParts(...args);},
       deliveredFiles:()=>[],turnFileChanges:()=>[], $r:x=>x};
     vm.runInNewContext(ts.transpileModule('class Probe{'+methods+'}exports.Probe=Probe;',{
       compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText,globals);

@@ -2,7 +2,7 @@ import { AgentStep, PreviewScreenshot, ToolExecution, toolReceipts } from './Age
 import { parseUiSurface, uiParts } from './InteractiveUi';
 import { parseWebUi } from './WebUi';
 import { PreviewReceipt, readPreviewReceipt, referencePreviewId } from './PreviewReferences';
-import { answerReferenceParts } from './AnswerReferences';
+import { answerReferenceParts, AnswerReferenceParser } from './AnswerReferences';
 import { PublishedPanel, publishedPanels } from './PublishedPanel';
 
 function previewReceipt(tool: ToolExecution): PreviewReceipt | undefined {
@@ -42,10 +42,11 @@ export function publishedPreviewSource(preview: PublishedPreview): PublishedPrev
   return { text: language === 'js' ? spec.js : spec.html, language: language };
 }
 
-export function publishedAnswerParts(messageId: string, steps: AgentStep[], index: number, status: string, latest: string[]): PublishedAnswerPart[] {
+export function publishedAnswerParts(messageId: string, steps: AgentStep[], index: number, status: string, latest: string[],
+  parser?: AnswerReferenceParser): PublishedAnswerPart[] {
   const step = steps[index];
   const final = status === 'complete' && index === steps.length - 1 && !step.tools.length && !step.uiValidation && !step.continuation;
-  const parts = answerReferenceParts(step.content, status === 'generating');
+  const parts = parser ? parser.update(step.content, status === 'generating') : answerReferenceParts(step.content, status === 'generating');
   const panels = final && parts.some((part) => part.kind === 'panel' || part.kind === 'board') ? publishedPanels(steps) : [];
   const referencedPanels = Array.from(new Set<string>(parts.filter((part) => part.kind === 'panel' &&
     panels.some((item) => item.key === part.panelKey && !!item.target.panelId)).map((part) => part.panelKey as string)));
