@@ -25,7 +25,7 @@ import { BrowserAnnotationCard } from './BrowserAnnotationCard';
 import { DataViewCard } from './DataViewCard';
 import { Attachment } from '../model/Productivity';
 import { Attachments } from '../services/Attachments';
-import { MessageViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
+import { AgentStepViewModel, MessageViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
 import { Btn, Font, Motion, PROCESS_ROW_HEIGHT, Radius, Space, fileSize } from '../common/Theme';
 import { MessageUsage } from './MessageUsage';
 import { ThinkingDisclosure } from './ThinkingDisclosure';
@@ -43,6 +43,16 @@ import { SendBubbleMotion, SendOrigin } from '../common/SendBubbleMotion';
 
 interface ToolArguments { path?: string; url?: string; query?: string; pattern?: string; name?: string; tool?: string; prompt?: string; title?: string;
   goal?: string; members?: Object[]; tasks?: Object[]; waitFor?: string; action?: string; }
+
+interface AnswerStepProjection {
+  messageId: string;
+  steps: AgentStepViewModel[];
+  content: string;
+  status: string;
+  latest: string[];
+  parts: PublishedAnswerPart[];
+  previews: PublishedPreview[];
+}
 
 function TEAM_ACTIONS(): Record<string, string> { return { 'pause': t("暂停派发"), 'cancel': t("取消员工"), 'retry': t("重试任务") }; }
 
@@ -292,6 +302,7 @@ export struct MessageBubble {
   @State private previewPath: string = '';
   @State private previewing: boolean = false;
   @State private branchInteracting: boolean = false;
+  private answerProjections: Map<number, AnswerStepProjection> = new Map();
 
   private timeline(): TimelineEntry[] { return this.message.timeline; }
   aboutToAppear(): void { this.settled = this.turnStatus === 'complete'; }
@@ -358,8 +369,29 @@ export struct MessageBubble {
       return tool !== undefined && persistentTool(tool);
     });
   }
+  private answerProjection(index: number): AnswerStepProjection {
+    const id = this.message.id;
+    const steps = this.message.stepViews;
+    const step = steps[index];
+    const content = step?.content || '';
+    const status = this.message.status;
+    const latest = this.latestPreviewIds;
+    const previous = this.answerProjections.get(index);
+    if (previous && previous.messageId === id && previous.steps === steps && previous.content === content &&
+      previous.status === status && previous.latest === latest) { return previous; }
+    // Keyed ArkUI callbacks can read current parts without reparsing the reply for
+    // each property. Streaming updates may change text within the same step.
+    const projection: AnswerStepProjection = { messageId: id, steps: steps, content: content, status: status, latest: latest,
+      parts: step ? publishedAnswerParts(id, steps, index, status, latest) : [],
+      previews: step ? stepPreviews(id, step, index, latest) : [] };
+    this.answerProjections.set(index, projection);
+    return projection;
+  }
   private answerParts(index: number): PublishedAnswerPart[] {
-    return publishedAnswerParts(this.message.id, this.message.stepViews, index, this.message.status, this.latestPreviewIds);
+    return this.answerProjection(index).parts;
+  }
+  private answerPreviews(index: number): PublishedPreview[] {
+    return this.answerProjection(index).previews;
   }
   private processSummary(): string {
     const elapsed = elapsedMs(this.message.steps);
@@ -717,9 +749,9 @@ export struct MessageBubble {
                   Text(this.answerParts(entry.step)[partIndex].content).fontSize(13).fontColor($r('app.color.danger'))
                 }
                 }, (part: PublishedAnswerPart) => part.key)
-                ForEach(stepPreviews(this.message.id, this.message.stepViews[entry.step], entry.step, this.latestPreviewIds),
+                ForEach(this.answerPreviews(entry.step),
                   (preview: PublishedPreview) => {
-                    PublishedPreviewCard({ preview: stepPreviews(this.message.id, this.message.stepViews[entry.step], entry.step, this.latestPreviewIds).find((item) => item.id === preview.id) as PublishedPreview,
+                    PublishedPreviewCard({ preview: this.answerPreviews(entry.step).find((item) => item.id === preview.id) as PublishedPreview,
                       inspectable: this.previewInspectable, inspected: this.inspectedPreviewId === preview.id,
                       onInspect: () => this.onInspectPreview(this.message.id, preview.id),
                       saved: this.message.uiStates,

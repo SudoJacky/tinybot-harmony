@@ -69,7 +69,7 @@ function answerVersionCheckpoint() {
   capture.capture(data);
   const fresh = { ...thread.messages[1], id: 'alternate' };
   replaceTurnPath(thread, thread.messages[1], [fresh]);
-  const saved = capture.capture(data, [thread.id], { threadId: thread.id, messageId: fresh.id });
+  const saved = capture.capture(data, [thread.id], [{ threadId: thread.id, messageId: fresh.id }]);
   const restored = restore(JSON.parse(saved.threads.get(thread.id)));
   assert.equal(restored.messages[0].replyVersions.selected, 1);
   const { ThreadViewModel } = from('viewmodel/SessionViewModels');

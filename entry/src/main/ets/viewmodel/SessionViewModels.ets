@@ -69,7 +69,7 @@ export class AgentStepViewModel implements AgentStep {
 }
 
 @Observed
-export class MessageViewModel {
+export class MessageViewModel implements MessageData {
   versionIndex: number = 0;
   versionCount: number = 1;
   uiPresentation: UiPresentation = new UiPresentation();

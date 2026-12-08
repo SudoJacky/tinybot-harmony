@@ -60,15 +60,22 @@ export interface CollaborationPacket {
   watchId?: string;
 }
 
-// Initial selection is a snapshot; later packets replace a changed tail and append only new text.
-export function collaborationUpdate(previous: CollaborationOutput | undefined, current: CollaborationOutput): CollaborationPacket | undefined {
-  if (!previous || previous.thread.id !== current.thread.id) { return { version: 2, kind: 'output', output: current, from: 0 }; }
-  let from = 0;
-  while (from < Math.min(previous.messages.length, current.messages.length) &&
-    JSON.stringify(previous.messages[from]) === JSON.stringify(current.messages[from])) { from++; }
-  if (from === previous.messages.length && from === current.messages.length &&
+// A scoped event supplies the current suffix starting at offset.
+export function collaborationUpdate(previous: CollaborationOutput | undefined, current: CollaborationOutput, offset: number = 0): CollaborationPacket | undefined {
+  if (!previous || previous.thread.id !== current.thread.id) {
+    if (offset !== 0) { throw new Error('Collaboration update has no matching history'); }
+    return { version: 2, kind: 'output', output: current, from: 0 };
+  }
+  if (!Number.isInteger(offset) || offset < 0 || offset > previous.messages.length) {
+    throw new Error('Invalid collaboration update offset');
+  }
+  let unchanged = 0;
+  while (unchanged < Math.min(previous.messages.length - offset, current.messages.length) &&
+    JSON.stringify(previous.messages[offset + unchanged]) === JSON.stringify(current.messages[unchanged])) { unchanged++; }
+  const from = offset + unchanged;
+  if (from === previous.messages.length && unchanged === current.messages.length &&
     JSON.stringify(previous.thread) === JSON.stringify(current.thread)) { return undefined; }
-  const messages = current.messages.slice(from).map((message, index): CollaborationMessage => {
+  const messages = current.messages.slice(unchanged).map((message, index): CollaborationMessage => {
     const old = previous.messages[from + index];
     if (!old || old.id !== message.id || !message.content.startsWith(old.content)) { return message; }
     return { id: message.id, role: message.role, content: message.content.slice(old.content.length),

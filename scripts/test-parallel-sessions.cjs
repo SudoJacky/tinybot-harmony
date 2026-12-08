@@ -41,10 +41,11 @@ async function fixture(configure = () => {}, approval, requestStreamFrame) {
     messages: [], draft: '', pendingInputs: [], modelRef: { providerId: 'test', modelId: 'model-a' } }));
   data.activeThreadId = 'a';
   configure(data);
-  let sequence = 0, pending = Promise.resolve(); const errors = [], requests = [], writeScopes = [];
+  let sequence = 0, pending = Promise.resolve(); const errors = [], requests = [], writeScopes = [], writeCheckpoints = [];
   const repository = { saved: JSON.stringify(data), beforeSave: async () => {}, load: async () => parseAppData(repository.saved),
-    save(value, threadIds) {
+    save(value, threadIds, checkpoints) {
       writeScopes.push(threadIds === undefined ? undefined : Array.from(threadIds));
+      writeCheckpoints.push(checkpoints === undefined ? undefined : copy(checkpoints));
       const captured = JSON.stringify(value);
       const result = pending.catch(() => {}).then(async () => { await repository.beforeSave(JSON.parse(captured)); repository.saved = captured; });
       pending = result; return result;
@@ -66,7 +67,7 @@ async function fixture(configure = () => {}, approval, requestStreamFrame) {
   const createSession = () => new SessionService(repository, new AgentRuntime(providers, credentials), credentials, resources, approval, requestStreamFrame);
   const session = createSession();
   const app = new ChatViewModel(); await app.initialize(session);
-  return { session, app, repository, requests, resources, errors, writeScopes, createSession };
+  return { session, app, repository, requests, resources, errors, writeScopes, writeCheckpoints, createSession };
 }
 function thread(f, id, saved = false) { return (saved ? JSON.parse(f.repository.saved) : f.session.snapshot()).threads.find(t => t.id === id); }
 async function start(f, id, prompt = id) {
@@ -398,6 +399,87 @@ async function main() {
     assert.ok(events.every(event => event.data === undefined), 'Turn events never copy unrelated transcripts');
     assert.equal(thread(f, 'a', true).messages.at(-1).content, 'Live answer');
     console.log('PASS admission and completion preserve 2,000 historical rows and publish only the two new messages');
+
+    f.session.setDraft('other draft', 'b');
+    f.session.setDraft('queued draft', 'a');
+    await f.session.flushDraft();
+    assert.deepEqual(f.writeCheckpoints.at(-1).map(item => item.threadId).sort(), ['a', 'b']);
+    assert.ok(f.writeCheckpoints.at(-1).every(item => item.messageId === undefined));
+    assert.equal(thread(f, 'b', true).draft, 'other draft');
+    await f.session.enqueueInput('followUp');
+    assert.deepEqual(f.writeScopes.at(-1), ['a']);
+    assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'a' }]);
+    const queued = f.app.active.pendingInputs[0];
+    assert.equal(queued.text, 'queued draft');
+    assert.equal(thread(f, 'a', true).draft, '');
+    await f.session.removePendingInput(queued.id, true);
+    assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'a' }]);
+    assert.equal(thread(f, 'a', true).draft, 'queued draft');
+    assert.equal(f.app.active.pendingInputs.length, 0);
+    assert.equal(f.app.draft, 'queued draft');
+    assert.equal(historicUpdates, 0);
+    assert.ok(events.every(event => event.data === undefined));
+    console.log('PASS drafts and queue actions save metadata for the changed chats and preserve 2,000 historical rows');
+  }
+  {
+    const f = await fixture(data => {
+      data.projects = [{ id: 'project', workspaceId: 'shared-workspace', name: 'Shared',
+        instructions: '', createdAt: 1, updatedAt: 1 }];
+      data.threads[0].projectId = 'project';
+      data.threads[1].projectId = 'project';
+      const ordinary = { ...data.threads[0], id: 'ordinary', title: 'Ordinary', projectId: undefined };
+      data.threads.push(ordinary, { ...ordinary, id: 'side', parentThreadId: 'ordinary', sideChatContext: 'quoted content' });
+    });
+    const checked = [];
+    f.resources.ensureWorkspace = async (id, workspace) => checked.push(workspace || id);
+    const reopened = f.createSession();
+    await reopened.initialize(true);
+    assert.equal(reopened.state.ready, true);
+    assert.deepEqual(checked, ['shared-workspace', 'ordinary']);
+    f.resources.ensureWorkspace = async () => { throw Error('Missing shared workspace'); };
+    const failed = f.createSession();
+    await failed.initialize(true);
+    assert.equal(failed.state.ready, false);
+    assert.match(failed.state.error, /Missing shared workspace/);
+    console.log('PASS startup validates each distinct workspace once and reports missing workspaces');
+  }
+  {
+    const f = await fixture(data => {
+      data.threads = Array.from({ length: 100 }, (_, thread) => ({
+        id: 'search-' + thread, title: 'Thread ' + thread, titleEdited: true, updatedAt: thread,
+        messages: Array.from({ length: 200 }, (_, index) => ({
+          id: 'history-' + index, role: index % 2 ? 'assistant' : 'user',
+          content: 'Ordinary history text ' + index, status: 'complete', error: ''
+        }))
+      }));
+      data.activeThreadId = data.threads[0].id;
+    });
+    let activeReads = 0, otherReads = 0;
+    for (const row of f.app.threads) {
+      for (const message of row.messages) {
+        let content = message.content;
+        Object.defineProperty(message, 'content', {
+          get() { if (row === f.app.active) activeReads++; else otherReads++; return content; },
+          set(value) { content = value; }
+        });
+      }
+    }
+    for (const query of ['xyz1', 'xyz12', 'xyz123', 'xyz1234', 'xyz12345']) {
+      assert.equal(f.app.filteredThreads(query, false).length, 0);
+    }
+    assert.equal(activeReads + otherReads, 20_000, 'Extending a miss reuses all known misses');
+    activeReads = otherReads = 0;
+    const tail = f.app.active.messages.at(-1);
+    f.app.project({ kind: 'stream', state: f.session.state,
+      stream: [{ threadId: f.app.active.id, messageId: tail.id, step: 0, content: 'Found xyz12345 in the reply' }] });
+    assert.equal(f.app.filteredThreads('xyz12345', false)[0], f.app.active);
+    assert.equal(otherReads, 0, 'Only the modified thread is searched again');
+    const match = f.app.threadSearchMatch(f.app.active, 'XYZ12345');
+    assert.equal(match.messageId, tail.id);
+    assert.equal(match.excerpt, 'Found xyz12345 in the reply');
+    assert.ok(activeReads <= 201, 'The result and row share one pass over the affected conversation');
+    assert.equal(f.app.filteredThreads('Thread 1', false).some(row => row.id === 'search-1'), true);
+    console.log('PASS search reads 20,000 rows once across extended misses and examines one thread after a stream update');
   }
   {
     const f = await fixture(); let updatesA = 0, updatesB = 0;

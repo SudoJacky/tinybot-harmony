@@ -70,22 +70,31 @@ function panelReferences(){
   assert.ok(fs.statSync(emitted).mtimeMs>=fs.statSync(source).mtimeMs,'Build before native answer rendering checks');
   const tree=ts.createSourceFile(emitted,fs.readFileSync(emitted,'utf8'),ts.ScriptTarget.Latest,true);
   const component=tree.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='MessageBubble');
-  const method=component.members.find(n=>n.name?.getText(tree)==='assistantMessage').getText(tree);
+  const methods=['assistantMessage','answerProjection','answerParts','answerPreviews'].map(name=>
+    component.members.find(n=>n.name?.getText(tree)===name).getText(tree)).join('\n');
   function mount(content,status='complete'){
     const rendered=[],noUi=new Proxy({},{get:()=>()=>{}}),effect={combine(){return this},animation(){return this}};
     const child=kind=>class{constructor(_parent,params){rendered.push({kind,...params});}};
+    let projections=0;
     const globals={exports:{},Column:noUi,Row:noUi,ForEach:noUi,Text:noUi,Image:noUi,Blank:noUi,If:noUi,Space:{},HorizontalAlign:{},VerticalAlign:{},FontWeight:{},Motion:{},Alignment:{},
       TransitionEffect:{OPACITY:effect,translate:()=>effect},ViewPU:{create(){}},ViewStackProcessor:{StartGetAccessRecordingFor(){},StopGetAccessRecording(){}},
       InteractiveAnswer:child('text'),PublishedPanelCard:child('panel'),PublishedPreviewCard:child('preview'),ProcessGroup:child('process'),MessageUsage:child('usage'),
-      stepPreviews,deliveredFiles:()=>[],turnFileChanges:()=>[], $r:x=>x};
-    vm.runInNewContext(ts.transpileModule('class Probe{'+method+'}exports.Probe=Probe;',{
+      stepPreviews,publishedAnswerParts:(...args)=>{projections++;return publishedAnswerParts(...args);},
+      deliveredFiles:()=>[],turnFileChanges:()=>[], $r:x=>x};
+    vm.runInNewContext(ts.transpileModule('class Probe{'+methods+'}exports.Probe=Probe;',{
       compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText,globals);
     const current=[publish,{content,tools:[]}];let next=0;
     const view=Object.assign(new globals.exports.Probe(),{message:{id:'native',content,status,error:'',stepViews:current,steps:current},appearance:{},latestPreviewIds:[],
       images:()=>[],workflowVisible:()=>false,timeline:()=>buildTimeline(current),entryVisible:()=>true,traceEntry:()=>false,folded:()=>true,workflowRail:()=>undefined,
-      answerParts:index=>publishedAnswerParts('native',current,index,status,[]),retryStatus:()=>'',messageActions(){},
+      answerProjections:new Map(),retryStatus:()=>'',messageActions(){},
       observeComponentCreation2:fn=>fn(++next,true),ifElseBranchUpdateFunction:(_id,render)=>render(),forEachUpdateFunction:(_id,items,render)=>items.forEach(render)});
-    view.assistantMessage();return rendered.filter(p=>['text','panel','preview'].includes(p.kind));
+    view.assistantMessage();
+    assert.equal(projections,1,'All bindings read the same answer projection');
+    const previous=view.answerParts(1);
+    current[1].content='New text';
+    assert.notEqual(view.answerParts(1),previous,'Streaming text invalidates the parts within the same step');
+    assert.equal(view.answerParts(1)[0].content,'New text');
+    return rendered.filter(p=>['text','panel','preview'].includes(p.kind));
   }
   assert.deepEqual(mount('Done').map(p=>p.kind),['text'],'The actual answer tail never appends published widgets');
   const native=mount(steps[1].content);
@@ -96,6 +105,17 @@ function panelReferences(){
   console.log('PASS emitted MessageBubble: optional inline widget placement, no appended cards, repeated reference mounts once and generation mounts none');
 }
 async function main(){
+  let receiptReads=0;
+  const publications=Array.from({length:20},(_,index)=>{
+    const previewId='pv_'+index, reference=previewReference(previewId);
+    const output=JSON.stringify({previewId,reference,path:'page-'+index+'.html',title:'Page '+index});
+    return {call:call('page-'+index,'publish_preview',{}),status:'complete',previewContent:'```tinybot-ui\n{}\n```',
+      get output(){receiptReads++;return output;}};
+  });
+  const answer=publications.map((_item,index)=>previewReference('pv_'+index)).join('\n\n');
+  const projected=publishedAnswerParts('answer',[{content:'',tools:publications},{content:answer,tools:[]}],1,'complete',[]);
+  assert.equal(projected.filter(part=>part.preview).length,20);
+  assert.equal(receiptReads,20,'The projection decodes each publication receipt once');
   panelReferences();
   const f=fixture();let reference;
   const rounds=await execute(f,(round,messages)=>{

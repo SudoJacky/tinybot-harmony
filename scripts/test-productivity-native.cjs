@@ -452,7 +452,7 @@ async function test(name, run) {
     const repository=new ConversationStore(root);await repository.save(data);
     const history=data.threads[0].messages[0],answer=data.threads[0].messages[1];
     Object.defineProperty(history,'content',{configurable:true,enumerable:true,get(){throw Error('Historical message reserialized');}});
-    const hint={threadId:'runtime',messageId:'answer'};
+    const hint=[{threadId:'runtime',messageId:'answer'}];
     answer.content='checkpoint';const saving=repository.save(data,['runtime'],hint);answer.content='later';await saving;
     let restored=await new ConversationStore(root).load();assert.equal(restored.threads[0].messages[1].content,'checkpoint');
     assert.equal(restored.threads[0].messages[0].content,'historical context');
@@ -3100,19 +3100,47 @@ async function test(name, run) {
     const store = checkpointStore(), data = await store.load(), chat = data.threads[0];
     chat.title = 'Converted'; await store.save(data, [chat.id]);
     const answer = chat.messages.at(-1); answer.content += '!';
-    await store.save(data, [chat.id], { threadId: chat.id, messageId: answer.id });
+    await store.save(data, [chat.id], [{ threadId: chat.id, messageId: answer.id }]);
     assert.deepEqual(Array.from(writes, row => row.id), [answer.id]);
     assert.equal(writes[0].text, JSON.stringify(answer));
     const checkpointBytes = Buffer.byteLength(writes[0].text);
     assert.ok(checkpointBytes < 9000);
     console.log('  200 x 8 KiB messages, one-byte edit: 1 message record, ' + checkpointBytes + ' payload bytes');
+    const first = chat.messages[0], original = first.content;
+    let historicalReads = 0;
+    Object.defineProperty(first, 'content', { enumerable: true, get() { historicalReads++; return original; } });
+    chat.draft = 'Saved with the same transcript';
+    await store.save(data, [chat.id], [{ threadId: chat.id }]);
+    assert.equal(historicalReads, 0);
+    assert.deepEqual(Array.from(writes, row => [row.scope, row.id]), [['thread', chat.id]]);
     const reloaded = (await checkpointStore().load()).threads[0];
+    assert.equal(reloaded.draft, chat.draft);
     assert.deepEqual(JSON.parse(JSON.stringify(reloaded.messages)), JSON.parse(JSON.stringify(chat.messages)));
     const bytes = await checkpointDb.sizes('thread', 'thread-messages:');
     assert.ok(bytes[0].bytes > 200 * 8192);
     data.threads = []; data.activeThreadId = '';
     await store.save(data);
     assert.equal((await checkpointDb.readScope('thread-messages:' + chat.id)).size, 0);
+    const startupDb = await ArkDataRecords.open(context, 'startup-batched.db');
+    const startupData = model.emptyData();
+    startupData.threads = Array.from({ length: 100 }, (_, i) => ({
+      id: 'startup-' + i, title: 'Startup ' + i, updatedAt: i,
+      messages: [{ id: 'q', role: 'user', content: 'Question', status: 'complete', error: '' },
+        { id: 'a', role: 'assistant', content: 'Answer', status: 'complete', error: '' }]
+    }));
+    startupData.activeThreadId = startupData.threads[0].id;
+    await new ArkDataConversationStore(async () => startupDb).save(startupData);
+    const reads = [];
+    const startupStore = new ArkDataConversationStore(async () => ({
+      read: (scope, id) => { reads.push(scope); return startupDb.read(scope, id); },
+      readScope: (scope, ids) => { reads.push(scope); return startupDb.readScope(scope, ids); }
+    }));
+    const startup = await startupStore.load();
+    assert.deepEqual(Array.from(startup.threads, item => item.id), startupData.threads.map(item => item.id));
+    assert.equal(reads.length, 102, 'Read the index, one batch of manifests, and each message scope');
+    assert.equal(reads.filter(scope => scope === 'thread').length, 1);
+    await startupDb.commit([{ scope: 'thread', id: startupData.activeThreadId }]);
+    await assert.rejects(startupStore.load(), /ArkData conversation is missing/);
 
     const originalSql = databases.get(ability);
     const originalRows = originalSql.prepare('SELECT * FROM records ORDER BY scope, record_id, part').all();

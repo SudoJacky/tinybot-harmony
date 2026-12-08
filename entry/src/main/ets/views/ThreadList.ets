@@ -54,6 +54,7 @@ interface ThreadSections {
 struct ThreadRow {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop query: string = '';
+  @Prop searchExcerpt: string = '';
   @Prop workbench: boolean = false;
   @Prop desktop: boolean = false;
   @Prop lastBranch: boolean = false;
@@ -97,16 +98,7 @@ struct ThreadRow {
   private active(): boolean {
     return this.current;
   }
-  private matchId(): string { return this.thread.messages.find((item) => item.content.toLocaleLowerCase().includes(this.query.trim().toLocaleLowerCase()))?.id || ''; }
-  private matchExcerpt(): string {
-    const needle = this.query.trim().toLocaleLowerCase();
-    if (!needle) { return ''; }
-    const message = this.thread.messages.find((item) => item.content.toLocaleLowerCase().includes(needle));
-    if (!message) { return ''; }
-    const offset = message.content.toLocaleLowerCase().indexOf(needle);
-    const start = Math.max(0, offset - 18);
-    return (start ? '…' : '') + message.content.slice(start, offset + 60).replace(/\s+/g, ' ').trim();
-  }
+  private matchId(): string { return this.app.threadSearchMatch(this.thread, this.query)?.messageId || ''; }
 
   private async openThread(): Promise<void> {
     this.opening = true;
@@ -197,8 +189,8 @@ struct ThreadRow {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontWeight(this.active() ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(this.workbench ? $r('app.color.text_primary') : this.active() ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
-            if (this.workbench && this.matchExcerpt()) {
-              Text(this.matchExcerpt()).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').maxLines(1)
+            if (this.workbench && this.searchExcerpt) {
+              Text(this.searchExcerpt).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -1160,6 +1152,7 @@ export struct ThreadList {
                     ListItem() { ThreadRow({ thread: thread, app: this.app, current: !this.remoteSelected && this.selectedSection === '' && this.app.active.id === thread.id,
                       navigationLocked: !this.app.canNavigate, running: this.app.runningThreadIds.includes(thread.id),
                       workbench: this.workbench, desktop: this.desktop, query: this.query, onSelected: () => { this.closeSearch(); this.onSelected(); },
+                      searchExcerpt: this.workbench ? this.app.threadSearchMatch(thread, this.query)?.excerpt || '' : '',
                       selecting: this.selecting, selected: this.selectedIds.includes(thread.id),
                       onSelectionChanged: (selected: boolean) => this.selectThread(thread.id, selected),
                       onModifiedSelection: (range: boolean, additive: boolean) => this.modifySelection(thread.id, range, additive,
