@@ -28,7 +28,7 @@ import { filePreviewIcon } from '../common/FileArtwork';
 import { HtmlFilePreview } from './HtmlFilePreview';
 import { WebUiSpec, htmlPreviewLibrary } from '../model/WebUi';
 import { parseDelimited } from '../model/RichArtifacts';
-import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, workspacePage } from '../services/WorkspaceFiles';
+import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, sortWorkspaceEntries } from '../services/WorkspaceFiles';
 import { ToolFailure } from '../model/ToolFailure';
 import { Diagnostics } from '../model/Diagnostics';
 import { Btn, Font, Motion, Radius, Space, Styles, systemInsets } from '../common/Theme';
@@ -47,6 +47,24 @@ async function binaryDigest(bytes: Uint8Array): Promise<string> {
   const hash = cryptoFramework.createMd('SHA256');
   await hash.update({ data: bytes });
   return new util.Base64Helper().encodeToStringSync((await hash.digest()).data);
+}
+
+class WorkspaceEntrySource implements IDataSource {
+  private entries: WorkspaceEntry[] = [];
+  private listeners: Set<DataChangeListener> = new Set();
+
+  replace(entries: WorkspaceEntry[]): void {
+    this.entries = entries;
+    if (this.listeners.size > 0) {
+      const operations: DataOperation[] = [{ type: DataOperationType.RELOAD }];
+      this.listeners.forEach((listener) => listener.onDatasetChange(operations));
+    }
+  }
+  totalCount(): number { return this.entries.length; }
+  get items(): WorkspaceEntry[] { return this.entries; }
+  getData(index: number): WorkspaceEntry { return this.entries[index]; }
+  registerDataChangeListener(listener: DataChangeListener): void { this.listeners.add(listener); }
+  unregisterDataChangeListener(listener: DataChangeListener): void { this.listeners.delete(listener); }
 }
 
 @Component
@@ -70,7 +88,8 @@ export struct WorkspacePanel {
   @ObjectLink app: ChatViewModel;
   @State private directory: string = '';
   @State private swipeRow: string = '';
-  @State private entries: WorkspaceEntry[] = [];
+  @State private entryCount: number = 0;
+  private entrySource: WorkspaceEntrySource = new WorkspaceEntrySource();
   @State private sort: WorkspaceSort = { field: 'name', descending: false };
   @State private sortMenuOpen: boolean = false;
   @State private selected: string = '';
@@ -96,7 +115,6 @@ export struct WorkspacePanel {
   @State private csv: string[][] = [];
   @State private selection: string = '';
   @State private selectedStart: number = 0;
-  @State private truncated: boolean = false;
   @State private insetTop: number = 0;
   @State private insetBottom: number = 0;
   @State private showImagePicker: boolean = false;
@@ -200,15 +218,14 @@ export struct WorkspacePanel {
 
   private clearListing(): void {
     this.directoryEntries = [];
-    this.entries = [];
-    this.truncated = false;
+    this.entrySource.replace([]);
+    this.entryCount = 0;
     this.swipeRow = '';
   }
 
   private projectListing(): void {
-    const page = workspacePage(this.directory || '.', this.directoryEntries, 0, this.sort);
-    this.entries = page.entries;
-    this.truncated = page.truncated;
+    this.entrySource.replace(sortWorkspaceEntries(this.directoryEntries, this.sort));
+    this.entryCount = this.directoryEntries.length;
   }
 
   private changeSort(field: WorkspaceSortField, descending: boolean): void {
@@ -774,7 +791,7 @@ export struct WorkspacePanel {
         ForEach([this.officeSource], (source: OfficePreviewSource) => {
           Column() {
             OfficePreview({ source: source, annotations: this.app.active.annotations,
-              imagePaths: this.entries.filter((entry: WorkspaceEntry) => entry.kind === 'file' && IMAGE_FILE.test(entry.name))
+              imagePaths: this.entrySource.items.filter((entry: WorkspaceEntry) => entry.kind === 'file' && IMAGE_FILE.test(entry.name))
                 .map((entry: WorkspaceEntry) => this.join(entry.name)),
               onAnnotation: (target, comment) => this.annotateOffice(source, target, comment),
               slideCopy: !this.files?.canReplacePresentation(source.path),
@@ -887,14 +904,14 @@ export struct WorkspacePanel {
         Refresh({ refreshing: $$this.refreshing }) {
           Stack({ alignContent: Alignment.Top }) {
             List() {
-              if (!this.listingPending && this.entries.length === 0 && !this.error && !this.listingError) {
+              if (!this.listingPending && this.entryCount === 0 && !this.error && !this.listingError) {
                 ListItem() {
                   EmptyState({ icon: $r('sys.symbol.folder'), title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
                     caption: this.files?.isCloudPath(this.directory) ? t('在此新建的笔记会保存到 WebDAV。') :
                       t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
                 }
               }
-              ForEach(this.entries, (entry: WorkspaceEntry) => {
+              LazyForEach(this.entrySource, (entry: WorkspaceEntry) => {
                 ListItem() {
                   if (entry.kind === 'file' && !this.files?.isCloudPath(this.join(entry.name))) {
                     SwipeRow({ rowKey: this.join(entry.name), label: entry.name, radius: 0,
@@ -908,17 +925,11 @@ export struct WorkspacePanel {
                     this.entryRow(entry)
                   }
                 }
-              }, (entry: WorkspaceEntry) => this.directory + '/' + entry.name)
-              if (this.truncated) {
-                ListItem() {
-                  Text(t("仅显示前 200 项")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%')
-                    .textAlign(TextAlign.Center).padding(Space.md)
-                }
-              }
+              }, (entry: WorkspaceEntry) => JSON.stringify([this.directory, entry.name, entry.kind, entry.modifiedAt, entry.bytes]))
             }.width('100%').height('100%')
             .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68, endMargin: 0 })
             .scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.lg)
-            if (this.listingPending && this.entries.length === 0) {
+            if (this.listingPending && this.entryCount === 0) {
               Column() {
                 Row({ space: Space.sm }) {
                   ShuffleLoader({ diameter: 20, label: t('等待中') })
