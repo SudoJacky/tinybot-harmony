@@ -10,6 +10,7 @@ import { WorkspaceRetention, withWorkspaceLifecycle } from './WorkspaceRetention
 import { workspaceDatabase } from './ArkDataWorkspace';
 import { RecordSize } from './ArkDataRecords';
 import { MESSAGE_SCOPE_PREFIX } from './ArkDataConversationStore';
+import { Cancellation } from './Cancellation';
 import { DiskFile, StorageCategoryId, StorageCleanResult, StorageEntry, StorageEntryResult, StorageReport,
   emptyStorageReport, isCacheCleanable, isStaleTemporary, orphanAttachmentPaths } from '../model/StoragePlan';
 
@@ -19,6 +20,7 @@ const REVIEW_DIR: string = '.tinybot-review';
 interface ManifestEntry { id: string; file: string; }
 interface SessionManifest { threads?: ManifestEntry[]; }
 interface DeleteOutcome { bytes: number; complete: boolean; }
+interface CleanupInventory { workspace: DiskFile[]; directories: string[]; cache: DiskFile[]; attachments: DiskFile[]; }
 
 // The app keeps data in two private roots: the ability directory holds conversations, usage and
 // feedback copies, while the application directory holds workspaces, attachments and the CPU profile.
@@ -47,11 +49,6 @@ function fileEntry(file: DiskFile, category: StorageCategoryId, label: string, d
   removable: boolean): StorageEntry {
   return { path: file.path, label: label, detail: detail, bytes: file.bytes, category: category,
     removable: removable, directory: false };
-}
-
-function under(relative: string, dirs: string[]): boolean {
-  for (const dir of dirs) { if (relative.startsWith(dir + '/')) { return true; } }
-  return false;
 }
 
 export class StorageUsage {
@@ -85,7 +82,8 @@ export class StorageUsage {
     catch (error) { StorageUsage.failed(failures, 'ArkData/' + scope, error as Error, 'read'); return []; }
   }
 
-  private static async listFiles(root: string, failures: string[]): Promise<DiskFile[]> {
+  private static async listFiles(root: string, failures: string[], cancellation?: Cancellation, directories?: string[]): Promise<DiskFile[]> {
+    cancellation?.check();
     const result: DiskFile[] = [];
     try {
       if (!await fs.access(root)) { return result; }
@@ -95,6 +93,7 @@ export class StorageUsage {
     }
     const pending: string[] = [''];
     while (pending.length > 0) {
+      cancellation?.check();
       const relativeDir = pending.pop() as string;
       const directory = relativeDir.length === 0 ? root : root + '/' + relativeDir;
       let names: string[] = [];
@@ -104,12 +103,16 @@ export class StorageUsage {
         continue;
       }
       for (const name of names) {
+        cancellation?.check();
         const relative = relativeDir.length === 0 ? name : relativeDir + '/' + name;
         const absolute = root + '/' + relative;
         try {
           const stat = await fs.lstat(absolute);
           if (stat.isSymbolicLink()) { continue; }
-          if (stat.isDirectory()) { pending.push(relative); }
+          if (stat.isDirectory()) {
+            pending.push(relative);
+            if (relativeDir === '') { directories?.push(name); }
+          }
           else if (stat.isFile()) {
             result.push({ path: absolute, relative: relative, bytes: stat.size, modifiedAt: stat.mtime * 1000 });
           }
@@ -119,11 +122,8 @@ export class StorageUsage {
         }
       }
     }
+    cancellation?.check();
     return result;
-  }
-
-  private static async sizeOf(path: string, failures: string[]): Promise<number> {
-    return sumFiles(await StorageUsage.listFiles(path, failures));
   }
 
   private static async listDirectories(root: string, failures: string[]): Promise<string[]> {
@@ -172,8 +172,8 @@ export class StorageUsage {
     return result;
   }
 
-  private static async workspaceFiles(roots: StorageRoots, failures: string[]): Promise<DiskFile[]> {
-    return StorageUsage.listFiles(StorageUsage.workspaceRoot(roots), failures);
+  private static async workspaceFiles(roots: StorageRoots, failures: string[], cancellation?: Cancellation): Promise<DiskFile[]> {
+    return StorageUsage.listFiles(StorageUsage.workspaceRoot(roots), failures, cancellation);
   }
 
   private static isReview(file: DiskFile): boolean {
@@ -191,63 +191,73 @@ export class StorageUsage {
     return owner.length > 0 ? owner + ' / ' + label : label;
   }
 
-  private static async safeCandidates(roots: StorageRoots, data: AppData, now: number,
-    failures: string[]): Promise<StorageEntry[]> {
+  private static async cleanupInventory(roots: StorageRoots, failures: string[], cancellation?: Cancellation): Promise<CleanupInventory> {
+    const directories: string[] = [];
+    const workspace = await StorageUsage.listFiles(StorageUsage.workspaceRoot(roots), failures, cancellation, directories);
+    const attachments = await StorageUsage.listFiles(roots.appFilesDir + '/attachments', failures, cancellation);
+    const cache = await StorageUsage.listFiles(roots.cacheDir, failures, cancellation);
+    return { workspace: workspace, directories: directories, cache: cache, attachments: attachments };
+  }
+
+  private static async safeCandidates(roots: StorageRoots, data: AppData, now: number, inventory: CleanupInventory,
+    failures: string[], cancellation?: Cancellation): Promise<StorageEntry[]> {
     const workspaceRoot = StorageUsage.workspaceRoot(roots);
-    const workspace = await StorageUsage.workspaceFiles(roots, failures);
-    const cache = await StorageUsage.listFiles(roots.cacheDir, failures);
-    const attachments = await StorageUsage.listFiles(roots.appFilesDir + '/attachments', failures);
-    const dirs = await StorageUsage.listDirectories(workspaceRoot, failures);
-    const retained = await StorageUsage.retained(roots, data, failures);
-    const cleanDirs = dirs.filter((id: string) => !retained.has(id));
+    const retained = await StorageUsage.retained(roots, data, failures, cancellation);
+    cancellation?.check();
+    const cleanDirs = new Map<string, number>();
+    for (const dir of inventory.directories) { if (!retained.has(dir)) { cleanDirs.set(dir, 0); } }
     const result: StorageEntry[] = [];
-    for (const dir of cleanDirs) {
-      const bytes = await StorageUsage.sizeOf(workspaceRoot + '/' + dir, failures);
-      result.push({ path: workspaceRoot + '/' + dir, label: dir, detail: t('已删除会话的残留工作区'),
-        bytes: bytes, category: 'workspace', removable: true, directory: true });
-    }
-    for (const file of workspace) {
-      // A whole orphan folder already counts this file once.
-      if (isStaleTemporary(baseName(file.relative), file.modifiedAt, now) && !under(file.relative, cleanDirs)) {
+    for (const file of inventory.workspace) {
+      const slash = file.relative.indexOf('/');
+      const owner = slash < 0 ? '' : file.relative.slice(0, slash);
+      const total = cleanDirs.get(owner);
+      if (total !== undefined) { cleanDirs.set(owner, total + file.bytes); }
+      else if (isStaleTemporary(baseName(file.relative), file.modifiedAt, now)) {
         result.push(fileEntry(file, 'workspace', file.relative, t('临时文件'), true));
       }
     }
-    for (const file of cache) {
+    const folders: StorageEntry[] = [];
+    cleanDirs.forEach((bytes, dir) => {
+      folders.push({ path: workspaceRoot + '/' + dir, label: dir, detail: t('已删除会话的残留工作区'),
+        bytes: bytes, category: 'workspace', removable: true, directory: true });
+    });
+    for (const file of inventory.cache) {
       if (isCacheCleanable(file.modifiedAt, now)) {
         result.push(fileEntry(file, 'cache', file.relative, t('缓存文件'), true));
       }
     }
     const references = StorageUsage.references(data);
-    const attachmentNames = attachments.map((file: DiskFile): string => file.relative);
+    const attachmentNames = inventory.attachments.map((file: DiskFile): string => file.relative);
     const orphans = new Set<string>(orphanAttachmentPaths(attachmentNames, Array.from(references.keys())));
-    for (const file of attachments) {
+    for (const file of inventory.attachments) {
       if (orphans.has(file.relative)) {
         result.push(fileEntry(file, 'attachments', baseName(file.relative), t('未使用'), true));
       }
     }
-    return result;
+    return folders.concat(result);
   }
 
-  static async scan(context: common.Context, data: AppData): Promise<StorageReport> {
+  static async scan(context: common.Context, data: AppData, cancellation?: Cancellation): Promise<StorageReport> {
+    cancellation?.check();
     const roots = StorageUsage.roots(context);
     const failures: string[] = [];
     const report = emptyStorageReport();
     const now = Date.now();
     const threadSizes = await StorageUsage.arkDataSizes(roots, 'thread', failures);
-    const sessions = await StorageUsage.listFiles(roots.abilityFilesDir + '/sessions-v2', failures);
+    const sessions = await StorageUsage.listFiles(roots.abilityFilesDir + '/sessions-v2', failures, cancellation);
     addCategory(report, 'sessions', sumFiles(sessions) + (threadSizes || []).reduce((total, item) => total + item.bytes, 0), sessions.length + (threadSizes?.length || 0));
-    const workspace = await StorageUsage.workspaceFiles(roots, failures);
+    const inventory = await StorageUsage.cleanupInventory(roots, failures, cancellation);
     let workspaceBytes = 0, workspaceCount = 0, backupBytes = 0, backupCount = 0;
-    for (const file of workspace) {
+    for (const file of inventory.workspace) {
       if (StorageUsage.isReview(file)) { backupBytes += file.bytes; backupCount++; }
       else { workspaceBytes += file.bytes; workspaceCount++; }
     }
     addCategory(report, 'workspace', workspaceBytes, workspaceCount);
     addCategory(report, 'backups', backupBytes, backupCount);
-    const attachments = await StorageUsage.listFiles(roots.appFilesDir + '/attachments', failures);
+    const attachments = inventory.attachments;
     addCategory(report, 'attachments', sumFiles(attachments), attachments.length);
     const requestSizes = await StorageUsage.arkDataSizes(roots, 'usage', failures);
-    const usage = await StorageUsage.listFiles(roots.abilityFilesDir + '/usage-records', failures);
+    const usage = await StorageUsage.listFiles(roots.abilityFilesDir + '/usage-records', failures, cancellation);
     addCategory(report, 'usage', sumFiles(usage) + (requestSizes || []).reduce((total, item) => total + item.bytes, 0), usage.length + (requestSizes?.length || 0));
     let diagnosticsBytes = 0, diagnosticsFiles = 0;
     const diagnosticPaths: string[] = [roots.abilityFilesDir + '/performance-current.jsonl',
@@ -255,6 +265,7 @@ export class StorageUsage {
       roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_JOURNAL,
       roots.appFilesDir + '/tinybot-cpu.json'];
     for (const path of diagnosticPaths) {
+      cancellation?.check();
       let operation: string = 'access';
       try {
         if (await fs.access(path)) {
@@ -268,23 +279,26 @@ export class StorageUsage {
       }
     }
     addCategory(report, 'diagnostics', diagnosticsBytes, diagnosticsFiles);
-    const cache = await StorageUsage.listFiles(roots.cacheDir, failures);
+    const cache = inventory.cache;
     addCategory(report, 'cache', sumFiles(cache), cache.length);
-    const feedback = await StorageUsage.listFiles(roots.abilityFilesDir + '/feedback-files', failures);
+    const feedback = await StorageUsage.listFiles(roots.abilityFilesDir + '/feedback-files', failures, cancellation);
     addCategory(report, 'feedback', sumFiles(feedback), feedback.length);
 
+    cancellation?.check();
     try {
       const stats = await storageStatistics.getCurrentBundleStats();
       // System dataSize already includes cacheSize.
       report.bundle = { totalBytes: stats.appSize + stats.dataSize, appBytes: stats.appSize,
         dataBytes: stats.dataSize, cacheBytes: stats.cacheSize };
     } catch (error) { Diagnostics.log('warn', 'storage', 'metric_failed', { operation: 'bundle_stats' }, error as Error); }
+    cancellation?.check();
     try { report.freeBytes = await storageStatistics.getFreeSize(); }
     catch (error) { Diagnostics.log('warn', 'storage', 'metric_failed', { operation: 'free_size' }, error as Error); }
+    cancellation?.check();
     try { report.deviceBytes = await storageStatistics.getTotalSize(); }
     catch (error) { Diagnostics.log('warn', 'storage', 'metric_failed', { operation: 'total_size' }, error as Error); }
 
-    const candidates = await StorageUsage.safeCandidates(roots, data, now, failures);
+    const candidates = await StorageUsage.safeCandidates(roots, data, now, inventory, failures, cancellation);
     for (const entry of candidates) {
       report.safeBytes += entry.bytes;
       if (entry.category === 'cache') { report.cacheCleanBytes += entry.bytes; }
@@ -300,12 +314,13 @@ export class StorageUsage {
   }
 
   private static async sessionEntries(roots: StorageRoots, data: AppData,
-    failures: string[]): Promise<StorageEntry[]> {
+    failures: string[], cancellation?: Cancellation): Promise<StorageEntry[]> {
     const root = roots.abilityFilesDir + '/sessions-v2';
     const threads = new Map<string, ThreadData>();
     for (const thread of data.threads) { threads.set(thread.id, thread); }
     const result: StorageEntry[] = [];
     const current = await StorageUsage.arkDataSizes(roots, 'thread', failures);
+    cancellation?.check();
     if (current) {
       for (const item of current) {
         const thread = threads.get(item.id);
@@ -325,6 +340,7 @@ export class StorageUsage {
     try { manifest = JSON.parse(text) as SessionManifest; }
     catch (error) { StorageUsage.failed(failures, root + '/index.json', error as Error, 'parse'); return result; }
     for (const item of manifest.threads || []) {
+      cancellation?.check();
       try {
         const stat = await fs.lstat(root + '/' + item.file);
         if (!stat.isFile() || stat.isSymbolicLink()) { continue; }
@@ -341,10 +357,10 @@ export class StorageUsage {
   }
 
   private static async workspaceEntries(roots: StorageRoots, data: AppData,
-    failures: string[]): Promise<StorageEntry[]> {
+    failures: string[], cancellation?: Cancellation): Promise<StorageEntry[]> {
     const names = StorageUsage.workspaceNames(data);
-    const files = await StorageUsage.workspaceFiles(roots, failures);
-    const retained = await StorageUsage.retained(roots, data, failures);
+    const files = await StorageUsage.workspaceFiles(roots, failures, cancellation);
+    const retained = await StorageUsage.retained(roots, data, failures, cancellation);
     const result: StorageEntry[] = [];
     for (const file of files) {
       if (StorageUsage.isReview(file)) { continue; }
@@ -358,9 +374,9 @@ export class StorageUsage {
   }
 
   private static async backupEntries(roots: StorageRoots, data: AppData,
-    failures: string[]): Promise<StorageEntry[]> {
+    failures: string[], cancellation?: Cancellation): Promise<StorageEntry[]> {
     const names = StorageUsage.workspaceNames(data);
-    const files = await StorageUsage.workspaceFiles(roots, failures);
+    const files = await StorageUsage.workspaceFiles(roots, failures, cancellation);
     const result: StorageEntry[] = [];
     for (const file of files) {
       if (!StorageUsage.isReview(file)) { continue; }
@@ -371,9 +387,9 @@ export class StorageUsage {
   }
 
   private static async attachmentEntries(roots: StorageRoots, data: AppData,
-    failures: string[]): Promise<StorageEntry[]> {
+    failures: string[], cancellation?: Cancellation): Promise<StorageEntry[]> {
     const references = StorageUsage.references(data);
-    const files = await StorageUsage.listFiles(roots.appFilesDir + '/attachments', failures);
+    const files = await StorageUsage.listFiles(roots.appFilesDir + '/attachments', failures, cancellation);
     const result: StorageEntry[] = [];
     for (const file of files) {
       // Referenced attachments can legitimately have an empty display name; use path presence.
@@ -385,21 +401,22 @@ export class StorageUsage {
     return result;
   }
 
-  static async entries(context: common.Context, data: AppData, category: string): Promise<StorageEntryResult> {
+  static async entries(context: common.Context, data: AppData, category: string, cancellation?: Cancellation): Promise<StorageEntryResult> {
+    cancellation?.check();
     const roots = StorageUsage.roots(context);
     const failures: string[] = [];
     let result: StorageEntry[] = [];
-    if (category === 'sessions') { result = await StorageUsage.sessionEntries(roots, data, failures); }
-    else if (category === 'workspace') { result = await StorageUsage.workspaceEntries(roots, data, failures); }
-    else if (category === 'backups') { result = await StorageUsage.backupEntries(roots, data, failures); }
-    else if (category === 'attachments') { result = await StorageUsage.attachmentEntries(roots, data, failures); }
+    if (category === 'sessions') { result = await StorageUsage.sessionEntries(roots, data, failures, cancellation); }
+    else if (category === 'workspace') { result = await StorageUsage.workspaceEntries(roots, data, failures, cancellation); }
+    else if (category === 'backups') { result = await StorageUsage.backupEntries(roots, data, failures, cancellation); }
+    else if (category === 'attachments') { result = await StorageUsage.attachmentEntries(roots, data, failures, cancellation); }
     else if (category === 'usage') {
       const current = await StorageUsage.arkDataSizes(roots, 'usage', failures);
       if (current) {
         result.push({ path: 'ArkData/usage', label: t('用量账本'), detail: 'ArkData',
           bytes: current.reduce((total, item) => total + item.bytes, 0), category: 'usage', removable: false, directory: false });
       } else {
-        for (const file of await StorageUsage.listFiles(roots.abilityFilesDir + '/usage-records', failures)) {
+        for (const file of await StorageUsage.listFiles(roots.abilityFilesDir + '/usage-records', failures, cancellation)) {
           result.push(fileEntry(file, 'usage', file.relative, t('用量账本'), false));
         }
       }
@@ -409,6 +426,7 @@ export class StorageUsage {
         roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_JOURNAL,
         roots.appFilesDir + '/tinybot-cpu.json'];
       for (const path of paths) {
+        cancellation?.check();
         let operation: string = 'access';
         try {
           if (await fs.access(path)) {
@@ -425,15 +443,16 @@ export class StorageUsage {
         }
       }
     } else if (category === 'cache') {
-      for (const file of await StorageUsage.listFiles(roots.cacheDir, failures)) {
+      for (const file of await StorageUsage.listFiles(roots.cacheDir, failures, cancellation)) {
         const cleanable = isCacheCleanable(file.modifiedAt, Date.now());
         result.push(fileEntry(file, 'cache', file.relative, cleanable ? t('缓存文件') : t('刚生成，稍后可清理'), cleanable));
       }
     } else if (category === 'feedback') {
-      for (const file of await StorageUsage.listFiles(roots.abilityFilesDir + '/feedback-files', failures)) {
+      for (const file of await StorageUsage.listFiles(roots.abilityFilesDir + '/feedback-files', failures, cancellation)) {
         result.push(fileEntry(file, 'feedback', file.relative, t('反馈记录使用中'), false));
       }
     }
+    cancellation?.check();
     result.sort((left: StorageEntry, right: StorageEntry): number => right.bytes - left.bytes);
     return { entries: result.slice(0, MAX_ENTRIES), incomplete: failures.length > 0, failedPaths: failures };
   }
@@ -481,10 +500,11 @@ export class StorageUsage {
     }
   }
 
-  private static async retained(roots: StorageRoots, data: AppData | undefined, failures: string[]): Promise<Set<string>> {
+  private static async retained(roots: StorageRoots, data: AppData | undefined, failures: string[], cancellation?: Cancellation): Promise<Set<string>> {
     const root = StorageUsage.workspaceRoot(roots);
-    try { return WorkspaceRetention.retained(data, await WorkspaceRetention.inventory(root)); }
+    try { return WorkspaceRetention.retained(data, await WorkspaceRetention.inventory(root, cancellation)); }
     catch (error) {
+      cancellation?.check();
       StorageUsage.failed(failures, root, error as Error, 'list');
       // An incomplete ownership scan cannot authorize workspace deletion.
       return new Set(await StorageUsage.listDirectories(root, failures));
@@ -493,9 +513,16 @@ export class StorageUsage {
   static async remove(context: common.Context, entries: StorageEntry[], data?: AppData): Promise<StorageCleanResult> {
     const storage = StorageUsage.roots(context);
     const roots: string[] = [storage.abilityFilesDir, storage.appFilesDir, storage.cacheDir];
+    const attachmentRoot = storage.appFilesDir + '/attachments/';
+    const references = data && entries.some((entry) => entry.path.startsWith(attachmentRoot)) ? StorageUsage.references(data) : undefined;
     let freedBytes = 0, removed = 0, failed = 0;
     for (const entry of entries) {
       if (!entry.removable || !StorageUsage.allowed(entry.path, roots)) { failed++; continue; }
+      if (entry.path.startsWith(attachmentRoot) && references?.has(entry.path.slice(attachmentRoot.length))) {
+        failed++;
+        Diagnostics.log('warn', 'storage', 'cleanup_protected', { count: 1 });
+        continue;
+      }
       try {
         const workspace = StorageUsage.workspaceRoot(storage), relative = entry.path.slice(workspace.length + 1), owner = relative.split('/')[0];
         const outcome = await withWorkspaceLifecycle(workspace + '/' + owner, async (): Promise<DeleteOutcome> => {
@@ -520,8 +547,9 @@ export class StorageUsage {
   static async cleanSafe(context: common.Context, data: AppData): Promise<StorageCleanResult> {
     const roots = StorageUsage.roots(context);
     const failures: string[] = [];
+    const inventory = await StorageUsage.cleanupInventory(roots, failures);
     const result = await StorageUsage.remove(context,
-      await StorageUsage.safeCandidates(roots, data, Date.now(), failures), data);
+      await StorageUsage.safeCandidates(roots, data, Date.now(), inventory, failures), data);
     result.incomplete = failures.length > 0;
     result.failedPaths = failures;
     return result;

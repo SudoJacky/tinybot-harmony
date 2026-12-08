@@ -92,6 +92,7 @@ const { StorageUsage } = load(path.join(sourceRoot, 'services/StorageUsage'));
 const diagnosticLogs = [];
 load(path.join(sourceRoot, 'model/Diagnostics')).Diagnostics.configureLogSink(data => diagnosticLogs.push(data));
 const plan = load(path.join(sourceRoot, 'model/StoragePlan'));
+const { Cancellation } = load(path.join(sourceRoot, 'services/Cancellation'));
 const data = {
   version: 2, activeThreadId: 'thread-1', projects: [],
   config: {}, threads: [{
@@ -124,7 +125,20 @@ const data = {
   assert.equal(plan.isCacheCleanable(now - 11 * 60 * 1000, now), true);
 
   const context = { filesDir: '/files', cacheDir: '/cache', getApplicationContext: () => ({ filesDir: '/app' }) };
+  const originalStat = fake.lstat;
+  const reads = new Map();
+  fake.lstat = async file => { reads.set(file, (reads.get(file) || 0) + 1); return originalStat(file); };
   const report = await StorageUsage.scan(context, data);
+  fake.lstat = originalStat;
+  for (const file of ['/app/workspace/thread-1/notes.md', '/app/workspace/orphan/old.md', '/cache/old.bin', '/app/attachments/b.jpg']) {
+    assert.equal(reads.get(file), 1, 'Totals and cleanup share the file stat for ' + file);
+  }
+  const cancellation = new Cancellation();
+  let visited = 0;
+  fake.lstat = async file => { visited++; cancellation.cancel(); return originalStat(file); };
+  try { await assert.rejects(StorageUsage.scan(context, data, cancellation), error => error.code === 'CANCELLED'); }
+  finally { fake.lstat = originalStat; }
+  assert.equal(visited, 1, 'Cancellation stops the inventory before the next file');
   assert.equal(report.categorizedBytes, 100 + 340 + 90 + 82 + 15 + 57 + 560 + 5);
   assert.equal(report.bundle.totalBytes, 2300, 'system data includes cache, so total adds only installation and data');
   assert.equal(report.bundle.appBytes, 300);
@@ -150,6 +164,11 @@ const data = {
   assert.equal(attachments.entries.find(item => item.label === 'b.jpg').removable, true);
   assert.equal(attachments.entries.find(item => item.label === 'c.jpg').removable, false, 'a parked reply still owns its screenshot');
   assert.equal(attachments.entries.find(item => item.label === 'c.jpg').detail, '使用中');
+  const staleAttachment = attachments.entries.find(item => item.label === 'b.jpg');
+  data.threads[0].attachments = [{ id: 'b', name: 'b.jpg', mime: 'image/jpeg', path: 'b.jpg', size: 40 }];
+  assert.equal((await StorageUsage.remove(context, [staleAttachment], data)).failed, 1);
+  assert.ok(files.has('/app/attachments/b.jpg'), 'A fresh reference protects the file from a stale removal dialog');
+  data.threads[0].attachments = [];
   const sessions = await StorageUsage.entries(context, data, 'sessions');
   assert.ok(sessions.entries.length === 1 && sessions.entries[0].removable === false && sessions.entries[0].label === 'Notes');
   const diagnostics = await StorageUsage.entries(context, data, 'diagnostics');
