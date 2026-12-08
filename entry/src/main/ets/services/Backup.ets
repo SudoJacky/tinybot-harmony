@@ -51,6 +51,32 @@ function backupThreadText(thread: ThreadData): string {
   copy.toolApprovalMode = undefined;
   return JSON.stringify(copy);
 }
+
+function equalBackupJson(left: Object | null, right: Object | null): boolean {
+  if (left === right) { return true; }
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') { return false; }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value: Object | null, index: number) => equalBackupJson(value, right[index]));
+  }
+  const leftRecord = left as Record<string, Object | null>;
+  const rightRecord = right as Record<string, Object | null>;
+  const keys = Object.keys(leftRecord);
+  const rightKeys = new Set<string>(Object.keys(rightRecord));
+  return keys.length === rightKeys.size && keys.every((key: string) =>
+    rightKeys.has(key) && equalBackupJson(leftRecord[key], rightRecord[key]));
+}
+
+function sameBackupThread(leftText: string, rightText: string): boolean {
+  if (leftText === rightText) { return true; }
+  const left = JSON.parse(leftText) as ThreadData;
+  const right = JSON.parse(rightText) as ThreadData;
+  // The importer stores an empty list even when an older backup omits this setting.
+  left.disabledMcpIds = left.disabledMcpIds ?? [];
+  right.disabledMcpIds = right.disabledMcpIds ?? [];
+  return equalBackupJson(left, right);
+}
+
 interface BackupFile { threadId?: string; workspaceId?: string; path: string; bytes: string; }
 interface BackupAttachment { id: string; bytes: string; }
 interface BackupEnvelope { protectedKeys?: EncryptedBackupKeys; deviceState?: BackupDeviceState; orphanWorkspaceIds?: string[]; format: string; data: AppData; attachments: BackupAttachment[]; files: BackupFile[]; miniAppWorkspaceIds?: string[]; lifePanelWorkspaceIds?: string[]; lifeBoardWorkspaceIds?: string[]; lifePanelSourceWorkspaceIds?: string[]; }
@@ -420,8 +446,9 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
       const current = local.threads.find((item) => item.id === thread.id);
       if (!current) { continue; }
       const savedThread = backupThreadText(thread);
-      if (backupThreadText(current) === savedThread) { continue; }
+      if (sameBackupThread(backupThreadText(current), savedThread)) { continue; }
       const previous = thread.id;
+      // Existing conflict copies use the fingerprint of the archived representation.
       const digest = (await contentVersion(savedThread)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
       thread.id = 'restore-' + digest;
       copiedThreads.set(previous, thread.id);

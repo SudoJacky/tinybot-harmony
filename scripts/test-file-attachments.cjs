@@ -517,7 +517,10 @@ async function largeBackupTest() {
   fs.writeFileSync(disk(sourceFile), payload);
   fs.writeFileSync(disk(app + '/workspace/large/empty.txt'), '');
   const data = emptyData(); data.activeThreadId = 'large';
-  data.threads = [{ id: 'large', title: 'Large backup', updatedAt: 1, messages: [] }];
+  data.threads = [{ id: 'large', title: 'Large backup', messages: [
+    { id: 'prompt', role: 'user', content: 'Check the restored file.', status: 'complete', error: '' },
+    { id: 'answer', role: 'assistant', content: 'The file is ready.', status: 'complete', error: '' }
+  ], updatedAt: 1 }];
   const originalRead = fileIo.read, originalWrite = fileIo.write;
   let maximumRead = 0, maximumWrite = 0, bytesWritten = 0;
   let duringRead;
@@ -568,9 +571,21 @@ async function largeBackupTest() {
     assert.deepEqual(fs.readdirSync(disk(target + '/cache')), [], 'successful restore cleans staging');
     assert.equal(bytesWritten, payload.length);
     bytesWritten = 0;
-    const repeated = await readBackupFile(restoreContext, backup, restored);
+    const { backupRestoreReport } = load('model/BackupRestoreReport');
+    const { messages, ...metadata } = restored.threads[0];
+    const persisted = { ...restored, threads: [{ ...metadata, disabledMcpIds: [], messages: messages.map(message => ({
+      role: message.role, ...message
+    })) }] };
+    const repeated = await readBackupFile(restoreContext, backup, persisted, undefined, 'copy');
     assert.equal(repeated.threads.length, 0);
+    assert.deepEqual({ ...backupRestoreReport(repeated) }, { added: 0, skipped: 1, copied: 0 });
     assert.equal(bytesWritten, 0, 'repeat import verifies, then skips staging existing workspace files');
+    persisted.threads[0].disabledMcpIds = ['local-server'];
+    await assert.rejects(readBackupFile(restoreContext, backup, persisted, undefined, 'copy', new Cancellation(), async report => {
+      assert.equal(report.copied, 1, 'a changed MCP setting still counts as a conflict');
+      return false;
+    }), { code: 'CANCELLED' });
+    assert.equal(bytesWritten, 0, 'cancelling the genuine conflict leaves workspace files alone');
     const picker = kits['@kit.CoreFileKit'].picker.DocumentViewPicker.prototype;
     picker.save = async options => { assert.ok(options.newFileNames[0].endsWith('.tinybot')); return [app + '/exported.tinybot']; };
     await exportBackup(context, data);
