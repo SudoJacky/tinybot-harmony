@@ -197,7 +197,6 @@ struct Index {
   @State private recoveryCloudStatus: string = '';
   @State private approval: ToolApproval = new ToolApproval();
   @State private browser: BrowserSession = new BrowserSession();
-  @State @Watch('offerAnnouncement') private browserExpanded: boolean = false;
   @State @Watch('offerAnnouncement') private showToolScope: boolean = false;
   @State private keyboardShortcutsOpen: boolean = false;
   private keyboardShortcutsDialog?: CustomDialogController;
@@ -355,7 +354,7 @@ struct Index {
 
   private offerAnnouncement(): void {
     if (!this.privacy.allowed || !this.foreground || !this.app.ready || !this.onboardingChecked || this.startupBackupChecking || this.startupBackupDialog ||
-      this.paths.size() > 0 || this.browserExpanded || this.showToolScope || this.desktopCommandsOpen || this.ratingOpen ||
+      this.paths.size() > 0 || this.detailTabs.includes('browser') || this.showToolScope || this.desktopCommandsOpen || this.ratingOpen ||
       this.reviewDialog || this.announcementDialog) { return; }
     const item = announcements.pending();
     if (!item) { return; }
@@ -421,7 +420,7 @@ struct Index {
       this.app.active.attachments.length === 0 && this.app.active.references.length === 0 &&
       this.app.active.pendingInputs.length === 0 && this.paths.size() === 0 && this.chatVisible &&
       !this.onboardingActive && !this.startupBackupDialog && !this.startupBackupRestoring && !this.receiving && !this.launching && !ShareInbox.peek() &&
-      !this.drawerOpen && !this.drawerDragging && !this.detailPaneOpen && !this.browserExpanded && !this.showToolScope && !this.desktopCommandsOpen &&
+      !this.drawerOpen && !this.drawerDragging && !this.detailPaneOpen && !this.detailTabs.includes('browser') && !this.showToolScope && !this.desktopCommandsOpen &&
       !this.voiceRequest && !this.approval.title && !this.approval.form && !this.ratingOpen &&
       !this.announcementDialog && !announcements.loading && !announcements.pending();
   }
@@ -511,7 +510,7 @@ struct Index {
       this.chosenDesktopCommand = undefined;
       this.desktopCommandsDialog?.close();
       this.closeReviewInvitation(); this.startupBackupDialog?.close();
-      this.app.stop(); this.browser.close(); this.browserExpanded = false; this.showToolScope = false;
+      this.app.stop(); this.browser.close(); this.showToolScope = false;
       this.voiceRequest = ''; this.paths.clear(); this.rootSection = ''; this.setDrawer(false);
       this.workspaceOpen = false; this.previewVisible = false; this.previewId = '';
       this.detailAnim++; this.detailPaneOpen = false; this.detailReveal = 0; this.detailClosing = false;
@@ -808,7 +807,7 @@ struct Index {
   private detailTabPresent(tab: string): boolean {
     if (tab === 'files') { return this.workspaceOpen; }
     if (tab === 'preview') { return this.previewVisible && this.hasPreview(); }
-    if (tab === 'browser') { return this.browserExpanded && this.browser.open; }
+    if (tab === 'browser') { return this.browser.open; }
     if (tab.startsWith('side:')) { return this.app.sideChats().some((thread) => 'side:' + thread.id === tab); }
     return false;
   }
@@ -962,11 +961,6 @@ struct Index {
     this.openFiles();
   }
 
-  private addBrowserTab(): void {
-    if (this.detailTabPresent('browser')) { this.openDetailTab('browser'); return; }
-    this.openBrowser();
-  }
-
   private toggleDetailPane(): void {
     this.getUIContext().getFocusController().clearFocus();
     if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || this.detailTabsAvailable().length === 0); return; }
@@ -983,23 +977,28 @@ struct Index {
 
   private browserPresenceChanged(present: boolean): void {
     this.browserPresent = present;
-    if (!present && !this.browser.open) {
-      this.browserExpanded = false;
-      this.removeDetailTab('browser');
+    if (present) { return; }
+    if (this.browserClosing) {
+      this.browserClosing = false;
+      if (this.browser.open) { this.browser.close(); }
     }
-    if (!present && this.browserClosing && !this.browserExpanded) { this.browserClosing = false; this.browser.close(); }
+    if (!this.browser.open) { this.hideBrowserTab(); }
   }
 
   private closeBrowser(): void {
-    this.browser.takeOver(); this.browserClosing = true; this.setBrowserExpanded(false);
-    this.removeDetailTab('browser');
+    this.getUIContext().getFocusController().clearFocus();
+    this.browser.takeOver();
+    this.browserClosing = this.browserPresent;
+    this.hideBrowserTab();
+    if (!this.browserClosing && this.browser.open) { this.browser.close(); }
   }
 
   // Collapsing the phone header hides the tab without closing the browser
   // session; the chat's browser status card can bring it back as a tab.
   private hideBrowserTab(): void {
-    this.browserExpanded = false;
+    if (!this.detailTabs.includes('browser')) { return; }
     this.removeDetailTab('browser');
+    this.offerAnnouncement();
   }
   private workbench(): WorkbenchLayout {
     return new WorkbenchLayout(this.onboardingActive ? 0 : this.windowWidth,
@@ -1218,7 +1217,7 @@ struct Index {
         }
         break;
       case 'files': if (!this.app.busy) { this.addFilesTab(); } break;
-      case 'browser': if (!this.browser.permissionSaving && !this.app.saveError) { this.addBrowserTab(); } break;
+      case 'browser': if (!this.app.saveError) { this.openBrowser(); } break;
       case 'detail': this.toggleDetailPane(); break;
       case 'side-chat': await this.createSideChat(); break;
       case 'tools': this.openTools('memory'); break;
@@ -1324,10 +1323,9 @@ struct Index {
     return false;
   }
 
-  private setBrowserExpanded(expanded: boolean): void {
-    this.getUIContext().getFocusController().clearFocus();
-    if (expanded) { this.browserClosing = false; }
-    this.browserExpanded = expanded;
+  private revealBrowserTab(): void {
+    this.browserClosing = false;
+    this.openDetailTab('browser');
   }
 
   private openBrowser(): void {
@@ -1339,7 +1337,7 @@ struct Index {
         secondaryButton: { value: t('允许并启用'), action: () => this.enableAndOpenBrowser() } });
       return;
     }
-    try { this.browser.openForUser(); this.setBrowserExpanded(true); this.openDetailTab('browser'); }
+    try { this.browser.openForUser(); this.revealBrowserTab(); }
     catch (error) {
       this.browser.report((error as Error).message);
       this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message });
@@ -2339,7 +2337,7 @@ struct Index {
                 onNavigationShortcut: (action: NavigationShortcut) => this.runNavigationShortcut(action),
                 onToolScope: () => { this.showToolScope = true; }, approval: this.approval, browser: this.browser, account: this.account,
                 onAccount: () => { this.paths.pushPath({ name: 'account' }); },
-                onBrowser: () => { this.setBrowserExpanded(true); this.openDetailTab('browser'); },
+                onBrowser: () => this.revealBrowserTab(),
                 onSettings: () => this.openSettings(),
                 topInset: this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
                 voiceRequest: this.voiceRequest, onVoiceShortcutConsumed: () => { this.voiceRequest = ''; },
@@ -2457,7 +2455,7 @@ struct Index {
               onSelect: (id: string) => this.selectDetailTab(id),
               onClose: (id: string) => this.closeDetailTab(id),
               onAddFiles: () => this.addFilesTab(),
-              onAddBrowser: () => this.addBrowserTab(),
+              onAddBrowser: () => this.openBrowser(),
               onAddSideChat: () => this.createSideChat(),
               onCollapse: () => { this.setDetailPane(false); } })
           }
@@ -2481,7 +2479,7 @@ struct Index {
               vertical: this.desktop ? !this.workbench().docked : this.windowWidth < 840,
               onPresenceChanged: (present: boolean) => this.browserPresenceChanged(present) }) {
               BrowserPanel({ browser: this.browser, expanded: this.detailTabVisible('browser'), presented: this.browserPresent,
-                onPresent: () => { this.setBrowserExpanded(true); this.openDetailTab('browser'); },
+                onPresent: () => this.revealBrowserTab(),
                 tabbed: this.largeScreen || this.workbench().docked, threadId: this.app.active.id,
                 startPreviews: this.browserStartPreviews(), onOpenPreview: (messageId, previewId) => this.openPreview(messageId, previewId),
                 canAnnotate: this.app.canQueueInput && this.app.active.attachments.length < MAX_MESSAGE_ATTACHMENTS,

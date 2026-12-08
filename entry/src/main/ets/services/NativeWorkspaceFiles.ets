@@ -17,7 +17,7 @@ import { WebDavMount as MountPath, WebDavWorkspaceFiles } from './WebDavWorkspac
 import { ArkDataWorkspace, isManagedWorkspaceRecord } from './ArkDataWorkspace';
 
 import { WorkspaceFiles, WorkspaceEntry, WorkspaceListing, WorkspaceText, WorkspaceWrite, WorkspaceWriteGuard,
-  FileBaseline, FileJobWorkspace, WorkspaceSort, WORKSPACE_PAGE_SIZE, workspacePage } from './WorkspaceFiles';
+  FileBaseline, FileJobWorkspace, WORKSPACE_PAGE_SIZE, workspaceListing, workspacePage } from './WorkspaceFiles';
 
 async function contentVersion(content: string): Promise<string> {
   const hash = cryptoFramework.createMd('SHA256');
@@ -219,21 +219,37 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
     return absolute;
   }
 
-  async list(path: string, cancellation: Cancellation, offset: number = 0, sort?: WorkspaceSort): Promise<WorkspaceListing> {
+  async list(path: string, cancellation: Cancellation, offset: number = 0): Promise<WorkspaceListing> {
     if (!Number.isSafeInteger(offset) || offset < 0) { throw new ToolFailure('FS_INVALID_ARGUMENTS', 'Invalid directory offset.', 'fix_arguments', { path: path }); }
+    return this.readDirectory(path, cancellation, offset);
+  }
+
+  async directoryEntries(path: string, cancellation: Cancellation): Promise<WorkspaceEntry[]> {
+    return (await this.readDirectory(path, cancellation)).entries;
+  }
+
+  // The file browser sorts a single metadata read. Paged callers only stat their requested page.
+  private async readDirectory(path: string, cancellation: Cancellation, offset?: number): Promise<WorkspaceListing> {
+    cancellation.check();
+    const metadata = offset === undefined;
     const cloud = this.cloudMount(path);
-    if (cloud) { workspaceRelativePath(path, false); return this.cloud.list(cloud, path, cancellation, offset, sort); }
+    if (cloud) {
+      workspaceRelativePath(path, false);
+      const entries = await this.cloud.directoryEntries(cloud, cancellation, metadata);
+      return offset === undefined ? workspaceListing(path, entries) : workspacePage(path, entries, offset);
+    }
     if (this.isShared(path)) {
       await this.activate();
       if (path === SHARED_FOLDER_ROOT) {
         const entries: WorkspaceEntry[] = this.mounts.map((folder: SharedFolder): WorkspaceEntry => {
           return { name: folder.name, kind: 'directory' };
         });
-        if (!sort) { entries.sort((a: WorkspaceEntry, b: WorkspaceEntry) => a.name.localeCompare(b.name)); }
-        return workspacePage(path, entries, offset, sort);
+        if (offset === undefined) { return workspaceListing(path, entries); }
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        return workspacePage(path, entries, offset);
       }
       const mount = await this.requireMount(path);
-      return this.externalList(mount, path, cancellation, offset, sort);
+      return this.externalList(mount, path, cancellation, offset);
     }
     const ark = ArkDataWorkspace.forRoot(this.root);
     const relative = workspaceRelativePath(path || '.', true);
@@ -263,18 +279,18 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
       .concat(Array.from(virtual.keys()))));
     const containsMounts = this.mounts.length > 0 && !relative;
     if (containsMounts && !names.includes(SHARED_FOLDER_ROOT)) { names.push(SHARED_FOLDER_ROOT); }
-    return this.listNamedEntries(path || '.', names, offset, cancellation, async (name): Promise<WorkspaceEntry> => {
+    return this.listNamedEntries(path || '.', names, cancellation, async (name): Promise<WorkspaceEntry> => {
       if (containsMounts && name === SHARED_FOLDER_ROOT) { return { name: name, kind: 'directory' }; }
       const entry = virtual.get(name);
       if (entry) { return entry; }
-      return statEntry(name, await fs.lstat(absolute + '/' + name), sort !== undefined);
-    }, sort);
+      return statEntry(name, await fs.lstat(absolute + '/' + name), metadata);
+    }, offset);
   }
 
-  private async listNamedEntries(path: string, names: string[], offset: number, cancellation: Cancellation,
-    readEntry: (name: string) => Promise<WorkspaceEntry>, sort?: WorkspaceSort): Promise<WorkspaceListing> {
-    const end = offset + WORKSPACE_PAGE_SIZE;
-    const candidates = sort ? names : names.sort().slice(offset, end);
+  private async listNamedEntries(path: string, names: string[], cancellation: Cancellation,
+    readEntry: (name: string) => Promise<WorkspaceEntry>, offset?: number): Promise<WorkspaceListing> {
+    const end = (offset ?? 0) + WORKSPACE_PAGE_SIZE;
+    const candidates = offset === undefined ? names : names.sort().slice(offset, end);
     const entries: WorkspaceEntry[] = [];
     const batchSize = 8;
     for (let start = 0; start < candidates.length; start += batchSize) {
@@ -283,9 +299,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
       entries.push(...batch);
     }
     cancellation.check();
-    if (sort) { return workspacePage(path, entries, offset, sort); }
-    const more = names.length > end;
-    return { path: path, entries: entries, truncated: more, nextOffset: more ? end : undefined };
+    return workspaceListing(path, entries, offset !== undefined && end < names.length ? end : undefined);
   }
 
   async read(path: string, cancellation: Cancellation, maximumTextBytes?: number, forceOcr?: boolean): Promise<WorkspaceText> {
@@ -763,8 +777,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
     }
   }
 
-  private async externalList(mount: MountPath, path: string, cancellation: Cancellation, offset: number,
-    sort?: WorkspaceSort): Promise<WorkspaceListing> {
+  private async externalList(mount: MountPath, path: string, cancellation: Cancellation, offset?: number): Promise<WorkspaceListing> {
     let names: string[];
     try {
       names = await fs.listFile(this.externalPath(mount.folder, mount.relative), { recursion: false });
@@ -776,10 +789,10 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
       }
     }
     names = names.filter((name: string) => !name.startsWith('.tinybot-'));
-    return this.listNamedEntries(path, names, offset, cancellation, async (name): Promise<WorkspaceEntry> => {
+    return this.listNamedEntries(path, names, cancellation, async (name): Promise<WorkspaceEntry> => {
       const stat = await this.externalStat(mount.folder, (mount.relative ? mount.relative + '/' : '') + name);
-      return statEntry(name, stat, sort !== undefined);
-    }, sort);
+      return statEntry(name, stat, offset === undefined);
+    }, offset);
   }
 
   private async mkdirExternal(folder: SharedFolder, relative: string): Promise<void> {

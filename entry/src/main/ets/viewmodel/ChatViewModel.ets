@@ -23,7 +23,7 @@ import { SkillQuery, skillDraft } from '../model/SkillCompletion';
 import { chatTurnInput } from '../services/SessionContext';
 import { InputMode } from '../model/PendingInput';
 import { matchingThreads } from '../model/SessionManagement';
-import { SessionEvent, SessionPhase, SessionState, SettingsToggle } from '../services/SessionContracts';
+import { SessionEvent, SessionPhase, SessionState, SettingsToggle, TranscriptUpdate } from '../services/SessionContracts';
 import { SessionService } from '../services/SessionService';
 import { ProviderEditorViewModel } from './ProviderEditorViewModel';
 import { SkillEditorViewModel } from './SkillEditorViewModel';
@@ -126,8 +126,8 @@ export class ChatViewModel {
   private project(event: SessionEvent): void {
     const diagnosticMark = Diagnostics.begin();
     try {
-      if (event.data || event.kind === 'thread') { this.threadListCache.lists.clear(); }
-      if (event.data || event.kind === 'thread' || event.kind === 'message' || event.stream?.some((update) => update.content !== undefined)) {
+      if (event.data) { this.threadListCache.lists.clear(); }
+      if (event.data || event.transcript || event.kind === 'message' || event.stream?.some((update) => update.content !== undefined)) {
         this.threadListCache.results = undefined;
       }
       this.projectState(event.state);
@@ -147,57 +147,60 @@ export class ChatViewModel {
         this.selectedConfig = this.requireSession().currentConfig;
       }
       if (event.kind === 'teams' && event.threadId === this.active.id) { this.teams = event.teams || []; }
-      if (event.turnVersion) {
-        const thread = this.threads.find((item) => item.id === event.threadId);
-        thread?.applyTurnVersion(event.turnVersion);
-        this.threadListCache = { query: '', archived: false, lists: new Map() };
-        if (thread === this.active) {
-          this.teams = event.teams || [];
-          if (this.searchMessageId && !thread.messages.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
-        }
-      }
-      if (event.kind === 'thread' && event.thread) {
-        const view = this.threads.find((thread) => thread.id === event.threadId);
-        if (view) {
-          const listChanged = view.title !== event.thread.title || view.pinned !== (event.thread.pinned === true);
-          view.updateMetadata(event.thread);
-          // Publish the changed filter/order to the sidebar while retaining the thread and message views.
-          if (listChanged) { this.threadListCache = { query: '', archived: false, lists: new Map() }; }
-        }
-        if (event.threadId === this.active.id) { this.draft = event.thread.draft || ''; }
-      }
+      if (event.thread) { this.projectThread(event.thread, event.transcript, event.teams); }
       if (event.kind === 'draft') {
         const draft = event.content || '';
         const thread = this.threads.find((item) => item.id === event.threadId);
-        if (thread) { thread.draft = draft; }
-        if (event.threadId === this.active.id) { this.draft = draft; this.active.draft = draft; }
+        if (thread) { thread.draft = draft; thread.panelContext = event.panelContext; }
+        if (thread === this.active) { this.draft = draft; }
       }
       let activeStreamChanged = false;
       for (const update of event.stream || []) {
         const isActive = update.threadId === this.active.id;
         const thread = isActive ? this.active : this.threads.find((item) => item.id === update.threadId);
         if (!thread) { continue; }
-        const tail = thread.messages[thread.messages.length - 1];
-        const message = tail?.id === update.messageId ? tail : thread.messages.find((item) => item.id === update.messageId);
+        const message = thread.message(update.messageId);
         if (!message) { continue; }
         message.updateStream(update.step, update.content, update.stepContent, update.reasoningContent);
         if (isActive) { activeStreamChanged = true; }
       }
       if (event.kind === 'message' && event.message) {
         const thread = this.threads.find((thread) => thread.id === event.threadId);
-        thread?.messages.find((message) => message.id === event.message?.id)?.update(event.message);
-        thread?.refreshPreviews();
+        thread?.updateMessage(event.message);
       }
       if (event.kind === 'tool' && event.tool) {
         const thread = this.threads.find((item) => item.id === event.threadId);
-        thread?.messages.find((item) => item.id === event.messageId)?.updateTool(event.step || 0, event.tool, event.parentToolCallId);
-        if (event.tool.status === 'complete' && (event.tool.call.function.name === 'publish_preview' ||
-          (event.tool.children || []).some((child) => child.call.function.name === 'publish_preview'))) { thread?.refreshPreviews(); }
+        thread?.updateMessageTool(event.messageId, event.step || 0, event.tool, event.parentToolCallId);
       }
       const activeOutputChanged = (!event.threadId || event.threadId === this.active.id) &&
-        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams', 'turn-version'].includes(event.kind);
+        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams', 'transcript'].includes(event.kind);
       if (activeStreamChanged || activeOutputChanged) { this.outputs.get(this.active.id)?.(); }
     } finally { if (Diagnostics.recording) { Diagnostics.end('viewmodel.project', diagnosticMark); } }
+  }
+  private projectThread(data: ThreadData, transcript?: TranscriptUpdate, teams?: TeamRun[]): void {
+    const position = this.threads.findIndex((item) => item.id === data.id);
+    if (position < 0) { throw new Error('Thread update has no matching conversation: ' + data.id); }
+    const view = this.threads[position];
+    const moveToFront = transcript?.moveToFront === true && position > 0;
+    if (moveToFront || view.title !== data.title || view.pinned !== (data.pinned === true) ||
+      view.archived !== (data.archived === true) || view.updatedAt !== data.updatedAt ||
+      view.projectId !== data.projectId || view.sideChat !== (data.sideChatContext !== undefined)) {
+      this.threadListCache.lists.clear();
+      this.threadListCache.results = undefined;
+    }
+    const queue = data.pendingInputs || [];
+    if (this.threadListCache.results && (queue.length !== view.pendingInputs.length ||
+      queue.some((input, index) => input.text !== view.pendingInputs[index].text))) {
+      this.threadListCache.results = undefined;
+    }
+    view.updateMetadata(data);
+    if (transcript) { view.updateTranscript(transcript); }
+    if (moveToFront) { this.threads = [view].concat(this.threads.filter((item) => item !== view)); }
+    if (view === this.active) {
+      this.draft = view.draft;
+      if (teams) { this.teams = teams; }
+      if (transcript && this.searchMessageId && !view.messages.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
+    }
   }
   private projectState(state: SessionState): void {
     this.canNavigate = state.canNavigate === true;

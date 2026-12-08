@@ -73,7 +73,7 @@ vm.runInNewContext(compile('export class Probe {\n' + methods + '\n}'), {
 function page() {
   return Object.assign(new exportsUI.Probe(), {
     privacy: { allowed: true }, foreground: true, chatVisible: true, reviewDisposed: false,
-    reviewTimer: -1, paths: { size: () => 0 }, appearance: {}, windowWidth: 390, approval: {},
+    reviewTimer: -1, paths: { size: () => 0 }, appearance: {}, windowWidth: 390, approval: {}, detailTabs: [],
     app: { ready: true, busy: false, draft: '', active: { id: 'chat', attachments: [], references: [], pendingInputs: [] } },
     getUIContext: () => ({ getHostContext: () => ({}), getPromptAction: () => ({ showToast() {} }) }),
     openSupport: name => { assert.equal(name, 'rating'); systemRequests++; }, offerAnnouncement() {}, offerStartupBackup() {}
@@ -87,7 +87,7 @@ assert.equal(dialogs.length, 0, 'Constructing/restoring the page cannot prompt')
 p.foregroundChanged(); fireTimers(); assert.equal(dialogs.length, 0, 'Foreground entry cannot prompt');
 for (const [target, key, value] of [
   [p, 'foreground', false], [p, 'reviewDisposed', true], [p, 'chatVisible', false], [p, 'onboardingActive', true],
-  [p, 'browserExpanded', true], [p, 'detailPaneOpen', true], [p, 'drawerOpen', true], [p, 'showToolScope', true],
+  [p, 'detailTabs', ['browser']], [p, 'detailPaneOpen', true], [p, 'drawerOpen', true], [p, 'showToolScope', true],
   [p, 'ratingOpen', true], [p, 'announcementDialog', {}], [p, 'voiceRequest', 'voice'],
   [p, 'startupBackupDialog', {}], [p, 'startupBackupRestoring', true],
   [p.app, 'busy', true], [p.app, 'error', 'failed'], [p.app, 'saveError', 'disk'], [p.app, 'draft', 'typing'],

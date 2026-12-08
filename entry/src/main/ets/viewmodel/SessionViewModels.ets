@@ -13,11 +13,11 @@ import { ToolApprovalMode, toolApprovalMode } from '../model/ToolApprovalMode';
 import { t } from '../model/I18n';
 import { UiSavedState } from '../model/InteractiveUi';
 import { UiPresentation } from '../model/UiPresentation';
-import { latestPreviewIds } from '../model/PublishedPreview';
+import { collectPreviewIds } from '../model/PublishedPreview';
 import { DisclosureStore } from './DisclosureState';
 import { PlanProgressViewModel } from './PlanProgressViewModel';
 import { buildTimeline, TimelineEntry } from '../model/ProcessPresentation';
-import { TurnVersionUpdate } from '../services/SessionContracts';
+import { TranscriptUpdate } from '../services/SessionContracts';
 
 @Observed
 export class ToolExecutionViewModel implements ToolExecution {
@@ -124,7 +124,7 @@ export class MessageViewModel {
     this.stepViews = this.stepViews.slice();
     this.timeline = buildTimeline(this.stepViews);
   }
-  updateTool(index: number, tool: ToolExecution, parentId?: string): void {
+  updateTool(index: number, tool: ToolExecution, parentId?: string): boolean {
     const step = this.steps[index]; const view = this.stepViews[index];
     if (!step || !view) { throw new Error('Tool update has no matching step: ' + index); }
     const id = parentId || tool.call.id;
@@ -132,12 +132,14 @@ export class MessageViewModel {
       (parentId !== undefined && toolReceipts(item.children || []).some((child) => child.call.id === parentId)));
     const execution = view.tools[position];
     if (position < 0 || !execution) { throw new Error('Tool update has no matching parent: ' + id); }
+    let previous: ToolExecution | undefined = step.tools[position];
     if (parentId) {
       const root = step.tools[position];
       const parent = toolReceipts([root]).find((item) => item.call.id === parentId);
       if (!parent) { throw new Error('Tool update has no matching parent: ' + parentId); }
       const children = (parent.children || []).slice();
       const child = children.findIndex((item) => item.call.id === tool.call.id);
+      previous = child < 0 ? undefined : children[child];
       if (child < 0) { children.push(tool); } else { children[child] = tool; }
       parent.children = children; execution.children = root.children?.slice() || [];
     } else {
@@ -151,10 +153,13 @@ export class MessageViewModel {
     // other step, tool, disclosure and timeline instead of reprojecting the turn.
     this.steps = this.steps.slice();
     this.stepViews = this.stepViews.slice();
-    if (tool.status === 'complete' && (tool.call.function.name === 'publish_preview' ||
-      (tool.children || []).some((child) => child.call.function.name === 'publish_preview'))) {
-      this.timeline = buildTimeline(this.stepViews);
-    }
+    const previewChanged = this.hasPreview(tool) || (previous !== undefined && this.hasPreview(previous));
+    if (previewChanged) { this.timeline = buildTimeline(this.stepViews); }
+    return previewChanged;
+  }
+  private hasPreview(tool: ToolExecution): boolean {
+    return (tool.status === 'complete' && tool.call.function.name === 'publish_preview' && !!tool.previewContent) ||
+      (tool.children || []).some((child) => this.hasPreview(child));
   }
   update(data: MessageData): void {
     this.uiStates = data.uiStates || [];
@@ -178,8 +183,25 @@ export class MessageViewModel {
 export class ThreadViewModel {
   panelContext?: string;
   latestPreviewIds: string[] = [];
-  refreshPreviews(): void {
-    const ids = latestPreviewIds(this.messages);
+  private previewPathsByMessage: Map<string, Map<string, string>> = new Map();
+  private capturePreviews(message: MessageViewModel): boolean {
+    const next = new Map<string, string>();
+    collectPreviewIds(message.id, message.steps, next);
+    if (next.size === 0) { return this.previewPathsByMessage.delete(message.id); }
+    const previous = this.previewPathsByMessage.get(message.id);
+    if (previous?.size === next.size) {
+      const paths = Array.from(previous.keys());
+      if (Array.from(next.keys()).every((path, index) => paths[index] === path && next.get(path) === previous.get(path))) { return false; }
+    }
+    this.previewPathsByMessage.set(message.id, next);
+    return true;
+  }
+  private refreshPreviews(): void {
+    const latest = new Map<string, string>();
+    for (const message of this.messages) {
+      this.previewPathsByMessage.get(message.id)?.forEach((id, path) => { latest.set(path, id); });
+    }
+    const ids = Array.from(latest.values());
     if (ids.length !== this.latestPreviewIds.length || ids.some((id, index) => id !== this.latestPreviewIds[index])) {
       this.latestPreviewIds = ids;
     }
@@ -215,18 +237,38 @@ export class ThreadViewModel {
   pendingInputs: PendingInput[] = [];
   queuePaused: boolean = false;
   constructor(data: ThreadData) { this.update(data); }
-  applyTurnVersion(update: TurnVersionUpdate): void {
+  message(id: string | undefined): MessageViewModel | undefined {
+    const tail = this.messages[this.messages.length - 1];
+    return tail?.id === id ? tail : this.messages.find((message) => message.id === id);
+  }
+  updateMessage(data: MessageData): void {
+    const message = this.message(data.id);
+    if (!message) { throw new Error('Message update has no matching row: ' + data.id); }
+    message.update(data);
+    if (this.capturePreviews(message)) { this.refreshPreviews(); }
+  }
+  updateMessageTool(messageId: string | undefined, step: number, tool: ToolExecution, parentId?: string): void {
+    const message = this.message(messageId);
+    if (!message) { throw new Error('Tool update has no matching message: ' + messageId); }
+    if (message.updateTool(step, tool, parentId) && this.capturePreviews(message)) { this.refreshPreviews(); }
+  }
+  updateTranscript(update: TranscriptUpdate): void {
+    if (update.start < 0 || update.start > this.messages.length) { throw new Error('Invalid transcript offset: ' + update.start); }
     const suffix = update.messages.map((message): MessageViewModel => {
       const view = new MessageViewModel(message.data);
       view.versionIndex = message.selected;
       view.versionCount = message.count;
       return view;
     });
-    this.compaction = undefined;
-    this.updatedAt = update.updatedAt;
-    this.queuePaused = update.queuePaused;
+    let previewsChanged = false;
+    for (let index = update.start; index < this.messages.length; index++) {
+      if (this.previewPathsByMessage.delete(this.messages[index].id)) { previewsChanged = true; }
+    }
     this.messages = this.messages.slice(0, update.start).concat(suffix);
-    this.refreshPreviews();
+    for (const message of suffix) {
+      if (this.capturePreviews(message)) { previewsChanged = true; }
+    }
+    if (previewsChanged) { this.refreshPreviews(); }
   }
   updateMetadata(data: ThreadData): void {
     this.panelContext = data.panelContext;
@@ -259,6 +301,8 @@ export class ThreadViewModel {
       view.versionIndex = versions?.selected || 0; view.versionCount = (versions?.others.length || 0) + 1;
       return view;
     });
+    this.previewPathsByMessage.clear();
+    for (const message of this.messages) { this.capturePreviews(message); }
     this.refreshPreviews();
   }
 }

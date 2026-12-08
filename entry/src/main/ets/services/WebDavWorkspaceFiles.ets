@@ -11,7 +11,7 @@ import { isDocumentPath, readDocumentFile } from './DocumentFiles';
 import { withFileMutation } from './FileMutationQueue';
 import { readUtf8File } from './TextFiles';
 import { withWebDavShare } from './WebDavConnection';
-import { WorkspaceEntry, WorkspaceListing, WorkspaceSort, WorkspaceText, WorkspaceWrite, workspacePage } from './WorkspaceFiles';
+import { WorkspaceEntry, WorkspaceText, WorkspaceWrite } from './WorkspaceFiles';
 
 interface Resource {
   href: string;
@@ -176,15 +176,13 @@ export class WebDavWorkspaceFiles {
   private root: string;
   constructor(root: string) { this.root = root; }
 
-  async list(mount: WebDavMount, path: string, cancellation: Cancellation, offset: number,
-    sort?: WorkspaceSort): Promise<WorkspaceListing> {
+  async directoryEntries(mount: WebDavMount, cancellation: Cancellation, metadata: boolean): Promise<WorkspaceEntry[]> {
     const address = remoteUrl(mount);
     const listed = await listWebDavDirectory(mount.folder.webDavConnectionId as string,
-      address.endsWith('/') ? address : address + '/', cancellation, sort !== undefined);
-    const entries = listed.map((entry): WorkspaceEntry => sort ?
+      address.endsWith('/') ? address : address + '/', cancellation, metadata);
+    return listed.map((entry): WorkspaceEntry => metadata ?
       { name: entry.name, kind: entry.kind, modifiedAt: entry.modifiedAt, bytes: entry.bytes } :
       { name: entry.name, kind: entry.kind });
-    return workspacePage(path, entries, offset, sort);
   }
 
   read(mount: WebDavMount, path: string, cancellation: Cancellation, maximumTextBytes?: number, forceOcr?: boolean): Promise<WorkspaceText> {

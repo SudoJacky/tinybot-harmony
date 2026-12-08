@@ -75,17 +75,19 @@ export function publishedAnswerParts(messageId: string, steps: AgentStep[], inde
 // Only successful publications replace an earlier revision. Keep distinct files independent.
 export function latestPreviewIds(messages: PreviewMessage[]): string[] {
   const latest = new Map<string, string>();
-  for (const message of messages) {
-    for (const step of message.steps) {
-      for (const tool of toolReceipts(step.tools)) {
-        if (tool.status === 'complete' && tool.call.function.name === 'publish_preview' && tool.previewContent) {
-          const receipt = previewReceipt(tool.output);
-          latest.set(receipt.path, message.id + ':' + tool.call.id);
-        }
+  for (const message of messages) { collectPreviewIds(message.id, message.steps, latest); }
+  return Array.from(latest.values());
+}
+
+export function collectPreviewIds(messageId: string, steps: AgentStep[], latest: Map<string, string>): void {
+  for (const step of steps) {
+    for (const tool of toolReceipts(step.tools)) {
+      if (tool.status === 'complete' && tool.call.function.name === 'publish_preview' && tool.previewContent) {
+        const receipt = previewReceipt(tool.output);
+        latest.set(receipt.path, messageId + ':' + tool.call.id);
       }
     }
   }
-  return Array.from(latest.values());
 }
 
 export function stepPreviews(messageId: string, step: AgentStep, index: number, latest: string[], includeReferenced: boolean = false): PublishedPreview[] {

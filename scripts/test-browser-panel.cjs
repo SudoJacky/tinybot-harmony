@@ -33,9 +33,9 @@ const presentationExports = {};
 vm.runInNewContext(ts.transpileModule('export function callback(){return (' + presentCallback + ');}', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
 }).outputText, { exports: presentationExports });
-const presented = { owner: 'agent', expanded: false, tab: '', setBrowserExpanded(value) { this.expanded = value; }, openDetailTab(value) { this.tab = value; } };
+const presented = { owner: 'agent', tab: '', revealBrowserTab() { this.tab = 'browser'; } };
 presentationExports.callback.call(presented)();
-assert.equal(presented.expanded, true); assert.equal(presented.tab, 'browser'); assert.equal(presented.owner, 'agent');
+assert.equal(presented.tab, 'browser'); assert.equal(presented.owner, 'agent');
 console.log('PASS emitted preview presentation expands the browser and selects its tab without taking control');
 const back = index.members.find(n => n.name?.getText(indexTree) === 'onBackPress').body.getText(indexTree);
 const navigate = panelClass.members.find(n => n.name?.getText(panelTree) === 'navigate').body.getText(panelTree);
@@ -92,9 +92,9 @@ events.change('https://example.com/edited'); events.blur(); compiled.navigate.ca
 assert.equal(navigated, 'https://example.com/edited', 'The Go button must use the draft even after blur');
 events.loaded({ url: navigated }); assert.equal(panel.addressDirty, false); assert.equal(events.display(), navigated);
 let backwards = 0, collapsed = 0, cleared = 0;
-const view = { browserExpanded: true, detailPaneOpen: true, currentDetailTab: () => 'browser',
+const view = { detailPaneOpen: true, currentDetailTab: () => 'browser',
   browser: { editingAddress: false, owner: 'agent', userBack() { backwards++; return true; } },
-  hideBrowserTab() { collapsed++; this.browserExpanded = false; },
+  hideBrowserTab() { collapsed++; },
   getUIContext() { return { getFocusController() { return { clearFocus() { cleared++; } }; } }; } };
 assert.equal(compiled.back.call(view), true); assert.equal(backwards, 0); assert.equal(collapsed, 1);
 view.browser.owner = 'user'; compiled.back.call(view);
@@ -118,28 +118,26 @@ function page(policy) {
   view.browser = { policy, permissionSaving: false, openForUser() { events.push('open'); },
     report(message) { events.push(['report', message]); },
     async setEnabled() { events.push('save'); this.policy = 'enabled'; } };
-  view.setBrowserExpanded = value => events.push(['expanded', value]);
-  // Permission behavior is under test here; the tab side effect has its own suite.
-  view.openDetailTab = () => {};
+  view.revealBrowserTab = () => events.push('reveal');
   view.getUIContext = () => ({ showAlertDialog(dialog) { view.dialog = dialog; },
     getPromptAction: () => ({ showToast: value => events.push(['toast', value.message]) }) });
   return { view, events };
 }
 (async () => {
   let { view, events } = page('enabled'); view.openBrowser();
-  assert.deepEqual(events, ['open', ['expanded', true]]); assert.equal(view.dialog, undefined);
+  assert.deepEqual(events, ['open', 'reveal']); assert.equal(view.dialog, undefined);
   for (const policy of ['unset', 'disabled']) {
     ({ view, events } = page(policy)); view.openBrowser();
     assert.equal(events.length, 0); assert.ok(view.dialog);
     view.dialog.primaryButton.action(); assert.equal(events.length, 0);
     await view.dialog.secondaryButton.action();
-    assert.deepEqual(events, ['save', 'open', ['expanded', true]]);
+    assert.deepEqual(events, ['save', 'open', 'reveal']);
   }
   ({ view, events } = page('unset')); let saved;
   view.browser.setEnabled = async () => { await new Promise(resolve => { saved = resolve; }); view.browser.policy = 'enabled'; };
   view.openBrowser(); const enabling = view.dialog.secondaryButton.action();
   assert.equal(events.length, 0, 'Do not mount the browser before permission persists');
-  saved(); await enabling; assert.deepEqual(events, ['open', ['expanded', true]]);
+  saved(); await enabling; assert.deepEqual(events, ['open', 'reveal']);
   ({ view, events } = page('disabled'));
   view.browser.setEnabled = async () => { throw Error('permission disk error'); };
   view.openBrowser(); await view.dialog.secondaryButton.action();

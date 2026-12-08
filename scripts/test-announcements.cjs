@@ -109,7 +109,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     AppStorage: { get: key => { assert.equal(key, 'tinybot.appearance.dark'); return dark; } }
   };
   vm.runInNewContext(compile('export class Probe {\n' + method + '\n}'), uiGlobals);
-  const probe = Object.assign(new exports.Probe(), { privacy, foreground: true, app: { ready: true }, onboardingChecked: true,
+  const probe = Object.assign(new exports.Probe(), { privacy, foreground: true, app: { ready: true }, onboardingChecked: true, detailTabs: [],
     paths: { size: () => depth }, appearance: { surface: 0, noMaterial: 'empty-material' }, windowWidth: 390 });
   for (const field of ['foreground', 'onboardingChecked']) {
     probe[field] = false; probe.offerAnnouncement(); probe[field] = true;
@@ -117,6 +117,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   probe.app.ready = false; probe.offerAnnouncement(); probe.app.ready = true;
   privacy.allowed = false; probe.offerAnnouncement(); privacy.allowed = true;
   depth = 1; probe.offerAnnouncement(); depth = 0;
+  probe.detailTabs = ['browser']; probe.offerAnnouncement(); probe.detailTabs = [];
   assert.equal(dialogs.length, 0, 'Wait for consent, foreground, local data and onboarding/navigation');
   failDialog = true; probe.offerAnnouncement(); assert.ok(uiService.pending(), 'Failed presentation cannot consume an announcement');
   failDialog = false; probe.offerAnnouncement(); probe.offerAnnouncement();

@@ -28,7 +28,7 @@ import { filePreviewIcon } from '../common/FileArtwork';
 import { HtmlFilePreview } from './HtmlFilePreview';
 import { WebUiSpec, htmlPreviewLibrary } from '../model/WebUi';
 import { parseDelimited } from '../model/RichArtifacts';
-import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, sortWorkspaceEntries } from '../services/WorkspaceFiles';
+import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, workspacePage } from '../services/WorkspaceFiles';
 import { ToolFailure } from '../model/ToolFailure';
 import { Diagnostics } from '../model/Diagnostics';
 import { Btn, Font, Motion, Radius, Space, Styles, systemInsets } from '../common/Theme';
@@ -111,9 +111,15 @@ export struct WorkspacePanel {
   private cancelImageChoice?: () => void;
   private files?: NativeWorkspaceFiles;
   private listingRequest?: Cancellation;
+  private directoryEntries: WorkspaceEntry[] = [];
   aboutToAppear(): void {
     this.bindWorkspace();
     systemInsets(this.getUIContext()).then((insets: number[]) => { this.insetTop = insets[0]; this.insetBottom = insets[1]; });
+  }
+
+  aboutToDisappear(): void {
+    this.listingRequest?.cancel();
+    this.listingRequest = undefined;
   }
 
   private bindWorkspace(): void {
@@ -125,7 +131,7 @@ export struct WorkspacePanel {
     this.files = new NativeWorkspaceFiles(new WorkspaceStore(context.getApplicationContext().filesDir).pathFor(owner),
       this.app.activeProject?.sharedFolders || [], () => this.app.projects.find((project) => project.workspaceId === owner)?.sharedFolders || []);
     this.directory = ''; this.previewing = false; this.editing = false; this.officeDirty = false; this.error = '';
-    this.entries = []; this.truncated = false;
+    this.clearListing();
     if (this.initialPath) {
       const slash = this.initialPath.lastIndexOf('/');
       this.directory = slash < 0 ? '' : this.initialPath.slice(0, slash);
@@ -174,27 +180,43 @@ export struct WorkspacePanel {
     this.listingPending = true;
     this.listingError = '';
     try {
-      const list = await files.list(directory || '.', request, 0, this.sort);
+      const entries = await files.directoryEntries(directory || '.', request);
       if (this.listingRequest !== request) { return; }
-      this.entries = list.entries;
-      this.truncated = list.truncated;
+      this.directoryEntries = entries;
+      this.projectListing();
     } catch (error) {
-      if (this.listingRequest === request) { this.listingError = (error as Error).message; }
+      if (this.listingRequest === request) {
+        this.listingError = (error as Error).message;
+        Diagnostics.log('warn', 'workspace', 'listing_failed', undefined, error as Error);
+      }
     } finally {
-      if (this.listingRequest === request) { this.listingPending = false; this.refreshing = false; }
+      if (this.listingRequest === request) {
+        this.listingRequest = undefined;
+        this.listingPending = false;
+        this.refreshing = false;
+      }
     }
+  }
+
+  private clearListing(): void {
+    this.directoryEntries = [];
+    this.entries = [];
+    this.truncated = false;
+    this.swipeRow = '';
+  }
+
+  private projectListing(): void {
+    const page = workspacePage(this.directory || '.', this.directoryEntries, 0, this.sort);
+    this.entries = page.entries;
+    this.truncated = page.truncated;
   }
 
   private changeSort(field: WorkspaceSortField, descending: boolean): void {
     if (this.sort.field === field && this.sort.descending === descending) { return; }
-    const sort: WorkspaceSort = { field: field, descending: descending };
-    this.sort = sort;
+    this.sort = { field: field, descending: descending };
     this.swipeRow = '';
-    if (this.truncated || this.listingPending || this.listingError) {
-      this.refresh();
-    } else {
-      this.entries = sortWorkspaceEntries(this.entries, sort);
-    }
+    if (this.listingError) { this.refresh(); }
+    else { this.projectListing(); }
   }
 
   private sortLabel(field: WorkspaceSortField): string {
@@ -208,7 +230,7 @@ export struct WorkspacePanel {
   private go(directory: string): void {
     if (this.busy || this.directory === directory) { return; }
     this.directory = directory;
-    this.entries = []; this.truncated = false; this.error = '';
+    this.clearListing(); this.error = '';
     this.refresh();
   }
 
@@ -419,8 +441,7 @@ export struct WorkspacePanel {
   }
 
 
-  private uniqueName(name: string): string {
-    const taken = new Set<string>(this.entries.map((entry) => entry.name));
+  private uniqueName(name: string, taken: Set<string>): string {
     if (!taken.has(name)) { return name; }
     const dot = name.lastIndexOf('.'); const stem = dot > 0 ? name.slice(0, dot) : name; const ext = dot > 0 ? name.slice(dot) : '';
     let index = 2;
@@ -435,13 +456,16 @@ export struct WorkspacePanel {
     try {
       const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 5 });
       if (!uris.length) { return; }
+      const taken = new Set<string>(this.directoryEntries.map((entry) => entry.name));
       let count = 0;
       for (const uri of uris) {
         let name = uri.slice(uri.lastIndexOf('/') + 1).split('?')[0];
         try { name = decodeURIComponent(name); } catch (_) { /* Keep literal URI name. */ }
         name = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-80) || t("导入-") + Date.now() + '.txt';
-        await this.files.importFile(uri, this.join(this.uniqueName(name)));
-        count++; await this.refresh();
+        const destination = this.uniqueName(name, taken);
+        await this.files.importFile(uri, this.join(destination));
+        taken.add(destination);
+        count++;
       }
       this.toast(t("已导入 ") + count + t(" 个文件"));
     } catch (error) { this.error = this.mutationError(error as Error); }
@@ -451,7 +475,8 @@ export struct WorkspacePanel {
   private async newNote(): Promise<void> {
     if (!this.files || this.locked()) { return; }
     const now = new Date();
-    const path = this.join(this.uniqueName(t("笔记-") + (now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.md'));
+    const name = t("笔记-") + (now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.md';
+    const path = this.join(this.uniqueName(name, new Set<string>(this.directoryEntries.map((entry) => entry.name))));
     this.busy = true; this.error = '';
     try {
       const saved = await this.files.write(path, '', new Cancellation(), { version: null }); await this.refresh();
