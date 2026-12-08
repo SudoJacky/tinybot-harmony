@@ -45,7 +45,7 @@ const fileIo = {
     const h = await fs.promises.open(nativePath(p), mode).catch(error=>{if(error.code==='ENOENT')error.code=13900002;throw error;});
     handles.set(h.fd, h); handlePaths.set(h.fd, nativePath(p)); if(flags & 36)writableHandles.add(h.fd); return { fd: h.fd };
   },
-  read: async (fd, bytes) => (await handles.get(fd).read(new Uint8Array(bytes))).bytesRead,
+  read: async (fd, bytes, options) => (await handles.get(fd).read(new Uint8Array(bytes), 0, bytes.byteLength, options?.offset ?? null)).bytesRead,
   write: async (fd, bytes, options) => {
     if(cancelSharedWrite && handlePaths.get(fd).includes('external')) {
       await handles.get(fd).write(new Uint8Array(bytes).slice(0,3),0,3,options.offset);
