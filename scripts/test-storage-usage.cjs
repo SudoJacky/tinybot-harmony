@@ -100,9 +100,13 @@ const data = {
       attachments: [
         { id: 'a', name: 'a.jpg', mime: 'image/jpeg', path: 'a.jpg', size: 30 }
       ],
-      steps: [{ content: '', tools: [{ browserObservation: { frames: [
-        { image: { id: 'c', name: '', mime: 'image/jpeg', path: 'c.jpg', size: 12 } }
-      ] } }] }]
+      versions: { selected: 1, others: [{ messages: [
+        { id: 'old-user', role: 'user', content: 'old question', status: 'complete', error: '' },
+        { id: 'old-answer', role: 'assistant', content: 'old answer', status: 'complete', error: '',
+          steps: [{ content: '', tools: [{ browserObservation: { frames: [
+            { image: { id: 'c', name: '', mime: 'image/jpeg', path: 'c.jpg', size: 12 } }
+          ] } }] }] }
+      ] }] }
     }], pendingInputs: []
   }]
 };
@@ -144,7 +148,7 @@ const data = {
   const attachments = await StorageUsage.entries(context, data, 'attachments');
   assert.equal(attachments.entries.find(item => item.label === 'a.jpg').removable, false);
   assert.equal(attachments.entries.find(item => item.label === 'b.jpg').removable, true);
-  assert.equal(attachments.entries.find(item => item.label === 'c.jpg').removable, false, 'empty display names still count as referenced');
+  assert.equal(attachments.entries.find(item => item.label === 'c.jpg').removable, false, 'a parked reply still owns its screenshot');
   assert.equal(attachments.entries.find(item => item.label === 'c.jpg').detail, '使用中');
   const sessions = await StorageUsage.entries(context, data, 'sessions');
   assert.ok(sessions.entries.length === 1 && sessions.entries[0].removable === false && sessions.entries[0].label === 'Notes');
@@ -177,7 +181,7 @@ const data = {
   assert.equal(result.freedBytes, 750); assert.equal(result.removed, 4); assert.equal(result.failed, 0);
   assert.ok(files.has('/files/sessions-v2/index.json'), 'cleanup never touches conversation history');
   assert.ok(files.has('/app/workspace/thread-1/notes.md'), 'cleanup never touches workspace files');
-  assert.ok(files.has('/app/attachments/a.jpg') && files.has('/app/attachments/c.jpg'), 'referenced attachments stay');
+  assert.ok(files.has('/app/attachments/a.jpg') && files.has('/app/attachments/c.jpg'), 'current and parked attachments survive cleanup');
   assert.ok(files.has('/cache/new.bin'), 'recent cache stays');
   assert.ok(!files.has('/cache/old.bin') && !files.has('/app/attachments/b.jpg'));
   assert.ok(!files.has('/app/workspace/orphan/old.md'), 'leftover workspace without baselines is removed');

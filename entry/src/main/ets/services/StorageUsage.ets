@@ -3,8 +3,7 @@ import { Diagnostics, TIMED_DIAGNOSTICS_FILE, TIMED_DIAGNOSTICS_JOURNAL } from '
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs, storageStatistics } from '@kit.CoreFileKit';
 import { AppData, ThreadData } from '../model/Conversation';
-import { Attachment } from '../model/Productivity';
-import { toolReceipts } from '../model/Agent';
+import { threadAttachments } from '../model/ThreadAttachments';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { t } from '../model/I18n';
 import { WorkspaceRetention, withWorkspaceLifecycle } from './WorkspaceRetention';
@@ -153,25 +152,12 @@ export class StorageUsage {
     return result;
   }
 
-  // Attachment paths referenced by any live thread, including pending inputs and tool screenshots.
+  // The current and parked versions have equal ownership of their attachments.
   private static references(data: AppData): Map<string, string> {
     const result = new Map<string, string>();
-    const add = (item: Attachment): void => { if (item && item.path && !item.workspaceId) { result.set(item.path, item.name); } };
     for (const thread of data.threads) {
-      for (const item of thread.attachments || []) { add(item); }
-      for (const input of thread.pendingInputs || []) {
-        for (const item of input.attachments || []) { add(item); }
-      }
-      for (const message of thread.messages) {
-        for (const item of message.attachments || []) { add(item); }
-        for (const step of message.steps || []) {
-          for (const item of step.steering?.attachments || []) { add(item); }
-          for (const tool of toolReceipts(step.tools)) {
-            if (tool.previewScreenshot) { add(tool.previewScreenshot.image); }
-            if (tool.inspectedImage) { add(tool.inspectedImage); }
-            for (const frame of tool.browserObservation?.frames || []) { add(frame.image); }
-          }
-        }
+      for (const item of threadAttachments(thread)) {
+        if (item && item.path && !item.workspaceId) { result.set(item.path, item.name); }
       }
     }
     return result;
