@@ -8,7 +8,7 @@ import { Diagnostics } from '../model/Diagnostics';
 import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, MAX_FILE_ANNOTATIONS, validateFileAnnotations } from '../model/FileAnnotation';
 import { configurationIssues } from '../model/ConfigurationCompatibility';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
-import { AgentStep, ToolExecution, toolReceipts } from '../model/Agent';
+import { AgentStep, RequestRetry, ToolExecution, toolReceipts } from '../model/Agent';
 import { projectFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
 import { cloudSharedFolder, SharedFolder } from '../model/SharedFolders';
 import { proposeSessionMemory, reviewSessionMemory, addMemoryDraft } from './SessionMemory';
@@ -138,6 +138,10 @@ export class SessionService {
   collaborationThreads(): CollaborationThread[] {
     return this.data.threads.filter((thread) => this.isCollaborationThread(thread)).map((thread) => this.collaborationSummary(thread));
   }
+  collaborationThread(id: string): CollaborationThread | undefined {
+    const thread = this.data.threads.find((item) => item.id === id);
+    return thread && this.isCollaborationThread(thread) ? this.collaborationSummary(thread) : undefined;
+  }
   hasCollaborationThread(id: string | undefined): boolean {
     return this.data.threads.some((thread) => thread.id === id && this.isCollaborationThread(thread));
   }
@@ -155,10 +159,11 @@ export class SessionService {
       modelRef: thread.modelRef, approval: toolApprovalMode(thread.toolApprovalMode)
     };
   }
-  collaborationOutput(id: string): CollaborationOutput {
+  collaborationOutput(id: string, from: number = 0): CollaborationOutput {
     const thread = this.requireThread(id);
     if (!this.isCollaborationThread(thread)) { throw new Error(t('请先恢复对话。')); }
-    const messages = thread.messages.map((message): CollaborationMessage => {
+    if (!Number.isInteger(from) || from < 0 || from > thread.messages.length) { throw new Error('Invalid collaboration transcript offset'); }
+    const messages = thread.messages.slice(from).map((message): CollaborationMessage => {
       const tools: CollaborationTool[] = [];
       for (const step of message.steps || []) {
         for (const tool of toolReceipts(step.tools)) {
@@ -167,7 +172,9 @@ export class SessionService {
       }
       const steps = message.role === 'assistant' || message.steps ? (message.steps || []).map((step): AgentStep => ({
         content: step.content, reasoningContent: step.reasoningContent, requestError: step.requestError,
-        retries: step.retries, usage: step.usage ? this.collaborationUsage(step.usage) : undefined,
+        retries: step.retries?.map((retry): RequestRetry => ({ attempt: retry.attempt, delayMs: retry.delayMs, code: retry.code,
+          waiting: retry.waiting })),
+        usage: step.usage ? this.collaborationUsage(step.usage) : undefined,
         tools: step.tools.map((tool) => this.collaborationTool(tool))
       })) : undefined;
       return { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
