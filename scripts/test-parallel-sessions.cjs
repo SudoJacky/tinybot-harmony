@@ -77,6 +77,27 @@ async function start(f, id, prompt = id) {
 }
 async function main() {
   {
+    let projections = 0;
+    const update = MessageViewModel.prototype.update;
+    MessageViewModel.prototype.update = function(data) { projections++; return update.call(this, data); };
+    try {
+      const f = await fixture(data => {
+        data.threads = Array.from({ length: 100 }, (_, chat) => ({ ...data.threads[0], id: 'cold-' + chat,
+          messages: Array.from({ length: 50 }, (_, i) => ({ id: 'm-' + i, role: i % 2 ? 'assistant' : 'user',
+            content: 'History for chat #' + chat, status: 'complete', error: '' })) }));
+        data.activeThreadId = 'cold-0';
+      });
+      assert.equal(projections, 0);
+      assert.deepEqual(Array.from(f.app.filteredThreads('chat #99', false), row => row.id), ['cold-99']);
+      assert.equal(projections, 0, 'A full search does not allocate any message view models');
+      for (let index = 0; index < f.app.active.records.length; index++) { assert.ok(f.app.active.messageAt(index)); }
+      assert.equal(projections, 50);
+      assert.equal(f.app.active.messageAt(0), f.app.active.message('m-0'));
+      assert.equal(projections, 50, 'Accessing the same message reuses the projected row');
+    } finally { MessageViewModel.prototype.update = update; }
+    console.log('PASS 5,000 cold-start messages are searchable while only 50 requested rows are projected');
+  }
+  {
     const f = await fixture(data => {
       data.threads[0].messages = Array.from({ length: 2000 }, (_, i) => ({ id: 'm' + i,
         role: i % 2 ? 'assistant' : 'user', content: 'history', status: 'complete', error: '' }));
@@ -502,7 +523,7 @@ async function main() {
     });
     let activeReads = 0, otherReads = 0;
     for (const row of f.app.threads) {
-      for (const message of row.messages) {
+      for (const message of row.records) {
         let content = message.content;
         Object.defineProperty(message, 'content', {
           get() { if (row === f.app.active) activeReads++; else otherReads++; return content; },
@@ -515,7 +536,7 @@ async function main() {
     }
     assert.equal(activeReads + otherReads, 20_000, 'Extending a miss reuses all known misses');
     activeReads = otherReads = 0;
-    const tail = f.app.active.messages.at(-1);
+    const tail = f.app.active.records.at(-1);
     f.app.project({ kind: 'stream', state: f.session.state,
       stream: [{ threadId: f.app.active.id, messageId: tail.id, step: 0, content: 'Found xyz12345 in the reply' }] });
     assert.equal(f.app.filteredThreads('xyz12345', false)[0], f.app.active);

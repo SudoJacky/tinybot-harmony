@@ -17,7 +17,7 @@ import { collectPreviewIds } from '../model/PublishedPreview';
 import { DisclosureStore } from './DisclosureState';
 import { PlanProgressViewModel } from './PlanProgressViewModel';
 import { buildTimeline, TimelineEntry } from '../model/ProcessPresentation';
-import { TranscriptUpdate } from '../services/SessionContracts';
+import { TranscriptMessage, TranscriptUpdate } from '../services/SessionContracts';
 
 @Observed
 export class ToolExecutionViewModel implements ToolExecution {
@@ -184,9 +184,9 @@ export class ThreadViewModel {
   panelContext?: string;
   latestPreviewIds: string[] = [];
   private previewPathsByMessage: Map<string, Map<string, string>> = new Map();
-  private capturePreviews(message: MessageViewModel): boolean {
+  private capturePreviews(message: MessageData): boolean {
     const next = new Map<string, string>();
-    collectPreviewIds(message.id, message.steps, next);
+    collectPreviewIds(message.id, message.steps || [], next);
     if (next.size === 0) { return this.previewPathsByMessage.delete(message.id); }
     const previous = this.previewPathsByMessage.get(message.id);
     if (previous?.size === next.size) {
@@ -198,7 +198,7 @@ export class ThreadViewModel {
   }
   private refreshPreviews(): void {
     const latest = new Map<string, string>();
-    for (const message of this.messages) {
+    for (const message of this.records) {
       this.previewPathsByMessage.get(message.id)?.forEach((id, path) => { latest.set(path, id); });
     }
     const ids = Array.from(latest.values());
@@ -215,7 +215,7 @@ export class ThreadViewModel {
   reasoningEffort: string = 'default';
   references: ThreadReference[] = [];
   get displayTitle(): string {
-    return !this.titleEdited && this.messages.length === 0 && (this.title === '新对话' || this.title === 'New chat') ? t('新对话') : this.title;
+    return !this.titleEdited && this.records.length === 0 && (this.title === '新对话' || this.title === 'New chat') ? t('新对话') : this.title;
   }
   teamEnabled: boolean = false;
   parentThreadId?: string;
@@ -227,7 +227,10 @@ export class ThreadViewModel {
   id: string = '';
   title: string = '';
   updatedAt: number = 0;
-  messages: MessageViewModel[] = [];
+  records: MessageData[] = [];
+  private messageViews: Map<string, MessageViewModel> = new Map();
+  private transcriptVersions: Map<string, TranscriptMessage> = new Map();
+  private materialized?: MessageViewModel[];
   pinned: boolean = false;
   archived: boolean = false;
   titleEdited: boolean = false;
@@ -237,15 +240,63 @@ export class ThreadViewModel {
   pendingInputs: PendingInput[] = [];
   queuePaused: boolean = false;
   constructor(data: ThreadData) { this.update(data); }
+  // Full consumers such as the side-chat pane can request all rows. The main
+  // transcript only creates the rows requested by the lazy list.
+  get messages(): MessageViewModel[] {
+    if (!this.materialized) { this.materialized = this.records.map((_record, index) => this.messageAt(index)!); }
+    return this.materialized;
+  }
+  set messages(views: MessageViewModel[]) {
+    this.records = views;
+    this.materialized = views;
+    this.messageViews.clear();
+    this.transcriptVersions.clear();
+    views.forEach((view) => { this.messageViews.set(view.id, view); });
+  }
+  private setVersion(view: MessageViewModel, data: MessageData, index: number): void {
+    const transcript = this.transcriptVersions.get(data.id);
+    const versions = data.role === 'user' ? data.versions : this.records[index - 1]?.replyVersions;
+    view.versionIndex = transcript?.selected ?? versions?.selected ?? 0;
+    view.versionCount = transcript?.count ?? ((versions?.others.length || 0) + 1);
+  }
+  messageAt(index: number, supplied?: MessageData): MessageViewModel | undefined {
+    const data = this.records[index];
+    // A native request can still belong to the outgoing list before its
+    // dataset notification. Keep that row on its own key.
+    if (supplied && supplied.id !== data?.id) { return new MessageViewModel(supplied); }
+    if (!data) { return undefined; }
+    let view = this.messageViews.get(data.id);
+    if (!view) {
+      view = new MessageViewModel(data);
+      this.setVersion(view, data, index);
+      this.messageViews.set(data.id, view);
+    }
+    return view;
+  }
+  private indexOfMessage(id: string | undefined): number {
+    const tail = this.records.length - 1;
+    return this.records[tail]?.id === id ? tail : this.records.findIndex((message) => message.id === id);
+  }
   message(id: string | undefined): MessageViewModel | undefined {
-    const tail = this.messages[this.messages.length - 1];
-    return tail?.id === id ? tail : this.messages.find((message) => message.id === id);
+    return this.messageAt(this.indexOfMessage(id));
   }
   updateMessage(data: MessageData): void {
-    const message = this.message(data.id);
-    if (!message) { throw new Error('Message update has no matching row: ' + data.id); }
-    message.update(data);
-    if (this.capturePreviews(message)) { this.refreshPreviews(); }
+    const index = this.indexOfMessage(data.id);
+    if (index < 0) { throw new Error('Message update has no matching row: ' + data.id); }
+    this.records[index] = data;
+    this.messageViews.get(data.id)?.update(data);
+    if (this.capturePreviews(data)) { this.refreshPreviews(); }
+  }
+  updateStream(id: string, step: number, content?: string, stepContent?: string, reasoningContent?: string): boolean {
+    const record = this.records[this.indexOfMessage(id)];
+    if (!record) { return false; }
+    const changed = content !== undefined && content !== record.content;
+    if (content !== undefined) { record.content = content; }
+    const source = record.steps?.[step];
+    if (source && stepContent !== undefined) { source.content = stepContent; }
+    if (source && reasoningContent !== undefined) { source.reasoningContent = reasoningContent; }
+    this.messageViews.get(id)?.updateStream(step, content, stepContent, reasoningContent);
+    return changed;
   }
   updateMessageTool(messageId: string | undefined, step: number, tool: ToolExecution, parentId?: string): void {
     const message = this.message(messageId);
@@ -253,20 +304,19 @@ export class ThreadViewModel {
     if (message.updateTool(step, tool, parentId) && this.capturePreviews(message)) { this.refreshPreviews(); }
   }
   updateTranscript(update: TranscriptUpdate): void {
-    if (update.start < 0 || update.start > this.messages.length) { throw new Error('Invalid transcript offset: ' + update.start); }
-    const suffix = update.messages.map((message): MessageViewModel => {
-      const view = new MessageViewModel(message.data);
-      view.versionIndex = message.selected;
-      view.versionCount = message.count;
-      return view;
-    });
+    if (update.start < 0 || update.start > this.records.length) { throw new Error('Invalid transcript offset: ' + update.start); }
     let previewsChanged = false;
-    for (let index = update.start; index < this.messages.length; index++) {
-      if (this.previewPathsByMessage.delete(this.messages[index].id)) { previewsChanged = true; }
+    for (let index = update.start; index < this.records.length; index++) {
+      const id = this.records[index].id;
+      this.messageViews.delete(id);
+      this.transcriptVersions.delete(id);
+      if (this.previewPathsByMessage.delete(id)) { previewsChanged = true; }
     }
-    this.messages = this.messages.slice(0, update.start).concat(suffix);
-    for (const message of suffix) {
-      if (this.capturePreviews(message)) { previewsChanged = true; }
+    this.materialized = undefined;
+    this.records = this.records.slice(0, update.start).concat(update.messages.map((message) => message.data));
+    for (const message of update.messages) {
+      this.transcriptVersions.set(message.data.id, message);
+      if (this.capturePreviews(message.data)) { previewsChanged = true; }
     }
     if (previewsChanged) { this.refreshPreviews(); }
   }
@@ -291,18 +341,17 @@ export class ThreadViewModel {
   }
   update(data: ThreadData): void {
     this.updateMetadata(data);
-    const existing = new Map<string, MessageViewModel>();
-    for (const message of this.messages) { existing.set(message.id, message); }
-    this.messages = data.messages.map((message: MessageData, index: number) => {
-      const retained = existing.get(message.id);
-      const view = retained || new MessageViewModel(message);
-      if (retained) { retained.update(message); }
-      const versions = message.role === 'user' ? message.versions : data.messages[index - 1]?.replyVersions;
-      view.versionIndex = versions?.selected || 0; view.versionCount = (versions?.others.length || 0) + 1;
-      return view;
-    });
+    this.records = data.messages;
+    this.materialized = undefined;
+    this.transcriptVersions.clear();
+    const previous = this.messageViews;
+    this.messageViews = new Map();
     this.previewPathsByMessage.clear();
-    for (const message of this.messages) { this.capturePreviews(message); }
+    this.records.forEach((message, index) => {
+      const view = previous.get(message.id);
+      if (view) { view.update(message); this.setVersion(view, message, index); this.messageViews.set(view.id, view); }
+      this.capturePreviews(message);
+    });
     this.refreshPreviews();
   }
 }

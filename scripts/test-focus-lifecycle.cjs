@@ -106,7 +106,7 @@ check('onboarding opens and renders invalid fields before requesting focus', () 
 function chat() { return fixture('ChatPanel', ['fork', 'openTurnEditor', 'turnBubbleAnchor', 'closeTurnEditor', 'finishTurnEditor', 'resendEdit', 'focusTurnEditor', 'showSpeechKeyboard', 'speechActive', 'selectSkill', 'dismissPlusMenu',
   'queueComposerFocus', 'composerActionCurrent', 'speechAvailabilityChanged', 'focusForegroundChanged', 'afterRender'], {
   focusOwner: 0, foreground: true, speechEnabled: true, keyboardFocusRequest: 0, composerMounted: true, lifecycle: 0,
-  thread: { id: 'source', messages: [{ id: 'user', role: 'user' }], archived: false },
+  thread: { id: 'source', messages: [{ id: 'user', role: 'user' }], archived: false, message(id) { return this.messages.find(row => row.id === id); } },
   app: { active: { id: 'source' }, draft: '', forkThread: async () => true, useSkill() { this.draft = '/skill:test '; return true; } },
   appearance: {}, speech: { phase: 'idle' }, voiceMode: false, composerController: { caretPosition() {} },
   currentSkillQuery: () => ({}), skillSuggested: () => true, cancelPlusAction() {},

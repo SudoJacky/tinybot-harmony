@@ -56,7 +56,7 @@ export struct ContextDetails {
   private label(item: ContextTokenItem): string {
     if (item.name === 'draft') { return t('输入框草稿'); }
     if (item.name === 'references') { return t('待发送的会话引用'); }
-    const users = this.app.active.messages.filter((message) => message.role === 'user');
+    const users = this.app.active.records.filter((message) => message.role === 'user');
     const turn = users.findIndex((message) => message.id === item.messageId);
     let label = turn < 0 ? '' : t('第 {0} 轮', [turn + 1]);
     if (item.step !== undefined) { label += ' · ' + t('第 {0} 步', [item.step + 1]); }
@@ -71,8 +71,8 @@ export struct ContextDetails {
     return (label ? label + (name ? ' · ' + name : '') : name) || this.title(item.kind);
   }
   private records(): (RequestUsage | undefined)[] {
-    return this.app.active.messages.filter((message) => message.role === 'assistant')
-      .flatMap((message) => message.steps.map((step) => step.usage));
+    return this.app.active.records.filter((message) => message.role === 'assistant')
+      .flatMap((message) => (message.steps || []).map((step) => step.usage));
   }
   private usage(): MessageUsageSummary {
     const records = this.records(); const summary = summarizeUsage(records);

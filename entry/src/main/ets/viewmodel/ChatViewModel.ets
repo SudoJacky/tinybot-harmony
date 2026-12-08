@@ -75,8 +75,8 @@ export class ChatViewModel {
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = ''): Promise<boolean> {
     if (!await this.selectThread(threadId)) { return false; }
-    const length = this.active.messages.length;
-    const index = this.active.messages.findIndex((message) => message.id === messageId);
+    const length = this.active.records.length;
+    const index = this.active.records.findIndex((message) => message.id === messageId);
     const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
     this.historyWindowEnd = end < length ? end : 0;
     this.visibleMessageCount = 60;
@@ -179,10 +179,9 @@ export class ChatViewModel {
         const isActive = update.threadId === this.active.id;
         const thread = isActive ? this.active : this.threads.find((item) => item.id === update.threadId);
         if (!thread) { continue; }
-        const message = thread.message(update.messageId);
-        if (!message) { continue; }
-        if (update.content !== undefined && update.content !== message.content) { this.invalidateSearch(thread.id); }
-        message.updateStream(update.step, update.content, update.stepContent, update.reasoningContent);
+        if (thread.updateStream(update.messageId, update.step, update.content, update.stepContent, update.reasoningContent)) {
+          this.invalidateSearch(thread.id);
+        }
         if (isActive) { activeStreamChanged = true; }
       }
       if (event.kind === 'message' && event.message) {
@@ -221,7 +220,7 @@ export class ChatViewModel {
     if (view === this.active) {
       this.draft = view.draft;
       if (teams) { this.teams = teams; }
-      if (transcript && this.searchMessageId && !view.messages.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
+      if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
     }
   }
   private projectState(state: SessionState): void {
@@ -318,7 +317,7 @@ export class ChatViewModel {
     const hit = this.searchHit(thread, cache);
     if (!hit) { return undefined; }
     if (!hit.titleOnly) { return hit; }
-    const match = searchMessages(thread.messages, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
+    const match = searchMessages(thread.records, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -336,7 +335,7 @@ export class ChatViewModel {
   private searchHit(thread: ThreadViewModel, cache: ThreadListCache): ThreadSearchMatch | null {
     const cached = cache.matches.get(thread.id);
     if (cached !== undefined) { return cached; }
-    const match = searchThread(thread.title, thread.messages, thread.pendingInputs, cache.query) || null;
+    const match = searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || null;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -455,7 +454,7 @@ export class ChatViewModel {
   async stop(): Promise<void> { if (this.session) { await this.session.stop(); } }
   retryPrompt(): void {
     if (!this.requireSession().canMutate) { return; }
-    if (this.active.messages.length >= 2) { this.requireSession().restoreMessageDraft(this.active.messages[this.active.messages.length - 2].id); }
+    if (this.active.records.length >= 2) { this.requireSession().restoreMessageDraft(this.active.records[this.active.records.length - 2].id); }
   }
 
   openSettings(): void { this.settings.reset(this.config, this.extensions.webEnabled); }

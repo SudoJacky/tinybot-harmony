@@ -65,6 +65,7 @@ import { ContextDetails } from './ContextDetails';
 import { Btn, Font, Motion, Radius, Space, fileSize } from '../common/Theme';
 import { Banner, IconBadge, IconButton } from '../common/Widgets';
 import { WindowViewport } from '../viewmodel/WindowViewport';
+import { MessageData } from '../model/Conversation';
 import { MessageListSource } from '../viewmodel/MessageListSource';
 import { SendFrame, SendOrigin } from '../common/SendBubbleMotion';
 
@@ -77,7 +78,7 @@ class ChatLayoutFrame extends FrameCallback {
 
 interface PendingComposerAction { owner: number; threadId: string; run: () => void; }
 interface HistoryPageAnchor { threadId: string; messageId: string; y: number; }
-interface VersionEntrance { messages: MessageViewModel[]; ids: Set<string>; }
+interface VersionEntrance { messages: MessageData[]; ids: Set<string>; }
 
 const PHONE_COMPOSER_ACTION_SIZE: number = 44;
 const PHONE_COMPOSER_EDITOR_MIN_HEIGHT: number = 52;
@@ -137,9 +138,14 @@ export struct ChatPanel {
   private earlierAnchor?: HistoryPageAnchor;
   private versionEntrance?: VersionEntrance;
 
-  private historyEnd(): number { return Math.min(this.app.historyWindowEnd || this.thread.messages.length, this.thread.messages.length); }
+  private historyEnd(): number { return Math.min(this.app.historyWindowEnd || this.thread.records.length, this.thread.records.length); }
   private hasEarlierMessages(): boolean { return this.app.visibleMessageCount < this.historyEnd(); }
-  private hasNewerMessages(): boolean { return this.historyEnd() < this.thread.messages.length; }
+  private hasNewerMessages(): boolean { return this.historyEnd() < this.thread.records.length; }
+  private updateMessageSource(replaceSuffix: boolean = false): void {
+    const thread = this.thread;
+    this.messageSource.update(thread.id, thread.records, this.app.visibleMessageCount, replaceSuffix, this.historyEnd(),
+      (index, record) => thread.messageAt(index, record));
+  }
 
   private loadEarlierMessages(): void {
     if (!this.hasEarlierMessages()) { return; }
@@ -156,10 +162,10 @@ export struct ChatPanel {
 
   private loadNewerMessages(): void {
     const end = this.historyEnd();
-    const next = Math.min(this.thread.messages.length, end + 60);
+    const next = Math.min(this.thread.records.length, end + 60);
     const start = Math.max(0, end - this.app.visibleMessageCount);
     this.app.visibleMessageCount = next - start;
-    this.app.historyWindowEnd = next === this.thread.messages.length ? 0 : next;
+    this.app.historyWindowEnd = next === this.thread.records.length ? 0 : next;
     this.syncMessages();
   }
 
@@ -171,18 +177,17 @@ export struct ChatPanel {
       let editedSuffix = false;
       if (this.editingMessage && this.editTargetId !== this.editingMessage.id) {
         const previous = this.messageSource.indexOf(this.editingMessage.id);
-        const replacement = this.thread.messages.findIndex((message) => message.id === this.editTargetId);
+        const replacement = this.thread.records.findIndex((message) => message.id === this.editTargetId);
         if (previous >= 0 && replacement >= 0) {
           const hidden = replacement - previous;
           this.app.historyWindowEnd = 0;
-          this.app.visibleMessageCount = hidden > 0 ? this.thread.messages.length - hidden :
-            Math.max(this.app.visibleMessageCount, this.thread.messages.length);
+          this.app.visibleMessageCount = hidden > 0 ? this.thread.records.length - hidden :
+            Math.max(this.app.visibleMessageCount, this.thread.records.length);
           editedSuffix = true;
         }
       }
       const entrance = this.versionEntrance;
-      this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount,
-        editedSuffix || entrance?.messages === this.thread.messages, this.historyEnd());
+      this.updateMessageSource(editedSuffix || entrance?.messages === this.thread.records);
       if (entrance) {
         this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
           if (entrance === this.versionEntrance) { this.versionEntrance = undefined; }
@@ -197,12 +202,12 @@ export struct ChatPanel {
           if (index >= 0) {
             const destination = index + (this.hasEarlierMessages() ? 1 : 0);
             const lifetime = this.lifecycle;
-            const messages = this.thread.messages;
+            const messages = this.thread.records;
             const searchRequest = this.messageSearchRequest;
             // Anchor to the previous message, even when the button itself stayed visible.
             this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
               if (!this.composerMounted || this.lifecycle !== lifetime || this.thread.id !== anchor.threadId ||
-                this.thread.messages !== messages || this.messageSource.totalCount() !== visibleCount || this.messageSearchRequest !== searchRequest) { return; }
+                this.thread.records !== messages || this.messageSource.totalCount() !== visibleCount || this.messageSearchRequest !== searchRequest) { return; }
               const rect = this.scroller.getItemRect(destination);
               if (rect.height <= 0 || Math.abs(rect.y - anchor.y) > 1) {
                 this.scroller.scrollToIndex(destination, false, ScrollAlign.START,
@@ -383,14 +388,14 @@ export struct ChatPanel {
   private isLive(id: string): boolean {
     if (this.baselineThread !== this.thread.id) {
       this.baselineThread = this.thread.id;
-      this.baseline = new Set<string>(this.thread.messages.map((item: MessageViewModel) => item.id));
+      this.baseline = new Set<string>(this.thread.records.map((item) => item.id));
     }
     return !this.baseline.has(id);
   }
   // The user's turn lifts in first; the answer follows a beat later.
   private messageEnter(message: MessageViewModel): TransitionEffect {
     if (message.id === this.editTargetId) { return TransitionEffect.IDENTITY; }
-    if (this.versionEntrance?.messages === this.thread.messages && this.versionEntrance.ids.has(message.id)) {
+    if (this.versionEntrance?.messages === this.thread.records && this.versionEntrance.ids.has(message.id)) {
       return this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(
         TransitionEffect.opacity(0.65).animation({ duration: Motion.fast, curve: Motion.enter }),
         TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY;
@@ -419,7 +424,7 @@ export struct ChatPanel {
     this.composerMounted = true;
     // The initial index must refer to rows already present in the data source.
     if (this.thread.id === this.app.active.id) {
-      this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount, false, this.historyEnd());
+      this.updateMessageSource();
     }
     this.syncMessages();
     this.messageSearchChanged();
@@ -527,7 +532,7 @@ export struct ChatPanel {
   }
   private readAnswer(id: string): void {
     if (this.reading.messageId === id) { this.reading.stop(); return; }
-    const message = this.thread.messages.find((item: MessageViewModel) => item.id === id);
+    const message = this.thread.records.find((item) => item.id === id);
     if (!message || message.role !== 'assistant' || message.status === 'generating' || !this.speechEnabled) { return; }
     this.endSpeech();
     this.reading.start(this.getUIContext().getHostContext() as common.UIAbilityContext, id, message.content);
@@ -663,7 +668,7 @@ export struct ChatPanel {
     }
     this.scrollTimer = setTimeout(() => {
       this.scrollTimer = -1;
-      if (this.followOutput && !this.editingMessage && this.thread.messages.length > 0) {
+      if (this.followOutput && !this.editingMessage && this.thread.records.length > 0) {
         if (Diagnostics.recording) { Diagnostics.event('scroll.follow'); }
         this.scroller.scrollEdge(Edge.Bottom);
       }
@@ -676,7 +681,7 @@ export struct ChatPanel {
         Diagnostics.event('layout.message', { previousHeightVp: Number(previous.height), heightVp: Number(current.height), following: this.followOutput ? 1 : 0 });
       }
     }
-    if (previous.height !== current.height && id === this.thread.messages[this.thread.messages.length - 1]?.id) {
+    if (previous.height !== current.height && id === this.thread.records[this.thread.records.length - 1]?.id) {
       this.follow();
     }
   }
@@ -687,7 +692,7 @@ export struct ChatPanel {
       this.app.visibleMessageCount = 60;
       this.app.searchMessageId = '';
       const threadId = this.thread.id;
-      this.messageSource.update(threadId, this.thread.messages, 60);
+      this.updateMessageSource();
       this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
         if (this.composerMounted && this.thread.id === threadId && !this.app.searchMessageId) { this.scrollToLatest(false); }
       }));
@@ -739,13 +744,13 @@ export struct ChatPanel {
       height: context.px2vp(composer.size.height),
       viewportHeight: this.centeredWelcome() ? this.panelHeight : context.px2vp(viewport.size.height) };
     const threadId = this.thread.id;
-    const previous = new Set(this.thread.messages.map((message: MessageViewModel) => message.id));
+    const previous = new Set(this.thread.records.map((message) => message.id));
     let accepted = false;
     this.app.send(() => {
       if (!this.composerMounted || (!this.remoteSession && this.thread.id !== threadId)) { return; }
       const sendThreadId = this.thread.id;
       if (!accepted) {
-        const message = this.thread.messages.find((item: MessageViewModel) => item.role === 'user' && !previous.has(item.id));
+        const message = this.thread.records.find((item) => item.role === 'user' && !previous.has(item.id));
         if (this.remoteSession || message) {
           this.keyboardFocusRequest++;
           context.getFocusController().clearFocus(); this.composerFocused = false;
@@ -959,8 +964,8 @@ export struct ChatPanel {
     MemoryDraftPanel({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId, onClose: () => { this.showMemoryDraft = false; } })
   }
   private openTurnEditor(id: string): void {
-    const source = this.thread.messages.find((item) => item.id === id && item.role === 'user');
-    if (!source || this.editingMessage || this.thread.archived || this.app.busy || this.app.saveError) { return; }
+    const source = this.thread.message(id);
+    if (!source || source.role !== 'user' || this.editingMessage || this.thread.archived || this.app.busy || this.app.saveError) { return; }
     this.editAnchor = this.turnBubbleAnchor(source);
     if (!this.editAnchor) { Diagnostics.log('warn', 'composer', 'edit_bubble_origin_unavailable', { messageId: id }); }
     this.editTargetId = id;
@@ -990,7 +995,7 @@ export struct ChatPanel {
   private closeTurnEditor(): void {
     const source = this.editingMessage;
     if (!source || this.editClosing || (this.submittingEdit && this.editTargetId === source.id)) { return; }
-    const target = this.thread.messages.find((item) => item.id === this.editTargetId);
+    const target = this.thread.message(this.editTargetId);
     this.editReturnAnchor = target ? this.turnBubbleAnchor(target) : undefined;
     this.editClosing = true;
   }
@@ -1035,7 +1040,7 @@ export struct ChatPanel {
 
   private changeTurnVersion(id: string, version: number): void {
     const threadId = this.thread.id;
-    const previous = this.thread.messages;
+    const previous = this.thread.records;
     const position = previous.findIndex((item) => item.id === id);
     const index = this.messageSource.indexOf(id);
     if (position < 0 || index < 0) { return; }
@@ -1043,7 +1048,7 @@ export struct ChatPanel {
     const rect = this.scroller.getItemRect(index + (hidden > 0 ? 1 : 0));
     // The service publishes the selected path synchronously and saves it in the background.
     this.app.selectTurnVersion(threadId, id, version);
-    const current = this.thread.messages;
+    const current = this.thread.records;
     if (current === previous) { return; }
     this.reading.stop(); this.followOutput = false;
     clearTimeout(this.scrollTimer); this.scrollTimer = -1;
@@ -1153,7 +1158,7 @@ export struct ChatPanel {
   }
 
   private emptyConversation(): boolean {
-    return this.thread.messages.length === 0 && this.app.teams.length === 0;
+    return this.thread.records.length === 0 && this.app.teams.length === 0;
   }
 
   private centeredWelcome(): boolean {
@@ -1267,8 +1272,15 @@ export struct ChatPanel {
   }
 
   private imageAttachments(): Attachment[] {
-    return this.thread.messages.flatMap((message) =>
-      message.attachments.concat(...message.steps.map((step) => step.steering?.attachments || [])));
+    return this.thread.records.flatMap((message) =>
+      (message.attachments || []).concat(...(message.steps || []).map((step) => step.steering?.attachments || [])));
+  }
+
+  private latestPlanMessage(): MessageViewModel[] {
+    const index = this.thread.records.length - 1;
+    if (this.thread.records[index]?.role !== 'assistant') { return []; }
+    const view = this.thread.messageAt(index);
+    return view ? [view] : [];
   }
 
   private openImageReference(path: string): void {
@@ -1783,7 +1795,7 @@ export struct ChatPanel {
   }
   private referenceMatches(): ThreadViewModel[] {
     const query = (referenceQuery(this.app.draft) || '').trim().toLowerCase();
-    return this.app.threads.filter((item) => !item.sideChat && item.id !== this.thread.id && item.messages.some((message) => message.role === 'assistant' && message.status === 'complete') &&
+    return this.app.threads.filter((item) => !item.sideChat && item.id !== this.thread.id && item.records.some((message) => message.role === 'assistant' && message.status === 'complete') &&
       !this.thread.references.some((ref) => ref.threadId === item.id) && item.title.toLowerCase().includes(query))
       .sort((a, b) => Number(!!this.thread.projectId && b.projectId === this.thread.projectId) -
         Number(!!this.thread.projectId && a.projectId === this.thread.projectId) || b.updatedAt - a.updatedAt).slice(0, 6);
@@ -2578,8 +2590,8 @@ export struct ChatPanel {
           Banner({ text: this.app.saveError, actionLabel: t("重试保存"), actionId: 'retry-save',
             actionEnabled: !this.app.busy, onAction: () => { this.app.retrySave(); } })
         }
-        if (!this.remoteSession && !this.app.busy && this.thread.messages.length > 0
-          && this.thread.messages[this.thread.messages.length - 1].status !== 'complete') {
+        if (!this.remoteSession && !this.app.busy && this.thread.records.length > 0
+          && this.thread.records[this.thread.records.length - 1].status !== 'complete') {
           Button() {
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(15).fontColor([this.appearance.onAccentContainer])
@@ -2595,14 +2607,14 @@ export struct ChatPanel {
           if (this.referenceSuggested()) { this.referenceSuggestions() }
         }
         // The latest turn's plan stays beside the composer, outside the scrolling transcript.
-        ForEach(this.thread.messages.slice(-1).filter((message) => message.role === 'assistant'), (message: MessageViewModel) => {
+        ForEach(this.latestPlanMessage(), (message: MessageViewModel) => {
           ChatPlanPanel({ plan: message.plan })
         }, (message: MessageViewModel) => this.thread.id + ':' + message.id)
         if (!this.remoteSession && this.account.ready && !this.account.signedIn && !this.workbench) {
           Banner({ text: t('登录华为账号后即可使用 AI 生成功能。'), danger: false, compId: 'chat-login-required',
             actionLabel: t('去登录'), actionId: 'chat-open-account', onAction: this.onAccount })
         }
-        if (!this.remoteSession && this.workbench && this.thread.messages.length === 0) { this.workbenchContext() }
+        if (!this.remoteSession && this.workbench && this.thread.records.length === 0) { this.workbenchContext() }
         this.composer()
         Row() {
           if (this.remoteSession && !this.app.chatControlsAvailable) {

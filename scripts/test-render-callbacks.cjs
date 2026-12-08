@@ -25,7 +25,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   } });
   const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'updateScrollState',
     'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
-    'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages']), {
+    'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
     TextArea: editor, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
     PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, ATTACHMENT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
     Space: { sm: 8 }, LengthMetrics: { vp: value => value },
@@ -33,7 +33,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   });
   let building = false, changes = 0, selectionWrites = 0;
   const panel = Object.assign(new Panel(), { composerMounted: true, composerEditRevision: 0, composerSelectionRevision: 0,
-    thread: { id: 'a', messages: [] }, speech: { phase: 'idle' },
+    thread: { id: 'a', records: [] }, speech: { phase: 'idle' },
     app: { ready: true, active: { id: 'a' }, draft: 'saved', setDraft(value) {
       assert.equal(building, false, 'No model writes inside a render callback'); this.draft = value; changes++;
     } } });
@@ -80,7 +80,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     cancelPlusAction() { assert.equal(building, false); }, cancelAttachmentDrop() { assert.equal(building, false); },
     reading: { stop() { assert.equal(building, false); } },
     messageSource: { update() { assert.equal(building, false); }, totalCount() { return 0; } } });
-  panel.thread.id = panel.app.active.id = 'c'; panel.thread.messages = [];
+  panel.thread.id = panel.app.active.id = 'c'; panel.thread.records = [];
   building = true; panel.speechThreadChanged(); panel.syncMessages();
   assert.equal(panel.composerSelectionStart, 5, 'Prop watches cannot synchronously reset selection during a render');
   building = false; await drain(); assert.equal(panel.composerSelectionStart, -1);
@@ -101,7 +101,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
       assert.ok(sourceReady && layoutReady, 'Position after the data source is ready'); jumps.push(args);
     } } });
   const render = () => { layoutReady = true; frames.splice(0).forEach(frame => frame.onIdle()); };
-  panel.thread.messages = Array.from({ length: 120 }, (_, id) => ({ id }));
+  panel.thread.records = Array.from({ length: 120 }, (_, id) => ({ id }));
   Object.assign(panel.app, { visibleMessageCount: 60, teams: [], searchMessageId: '' });
   building = true; panel.syncMessages(); panel.syncMessages(); building = false;
   await drain(); assert.equal(jumps.length, 0); assert.equal(frames.length, 1);
@@ -140,9 +140,9 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   render(); assert.equal(jumps.length, 0);
   panel.app.searchMessageId = ''; await open('stale'); panel.thread.id = 'different'; render(); assert.equal(jumps.length, 0);
   await open('disposed'); panel.lifecycle++; render(); assert.equal(jumps.length, 0, 'Disposal cancels pending positioning');
-  panel.thread.messages = []; panel.app.teams = [];
+  panel.thread.records = []; panel.app.teams = [];
   await open('empty'); assert.equal(frames.length, 0);
-  panel.thread.messages = [{ id: 'first' }];
+  panel.thread.records = [{ id: 'first' }];
   panel.syncMessages(); await drain(); assert.equal(frames.length, 0, 'First send remains owned by send motion');
   await open('short'); render(); assert.deepEqual(jumps.pop(), [0, false, 'end']);
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, true, 'end']); assert.equal(panel.followOutput, false);
