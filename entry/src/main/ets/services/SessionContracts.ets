@@ -19,8 +19,9 @@ export interface ThreadCheckpoint { threadId: string; messageId?: string; }
 export interface SessionRepository {
   load(): Promise<AppData>;
   // Capture call-time values synchronously. Omitted IDs mean a full save; otherwise unchanged threads are reused.
-  // A checkpoint can change only metadata, or one message in addition to metadata.
-  save(data: AppData, changedThreadIds?: string[], checkpoint?: ThreadCheckpoint): Promise<void>;
+  // A checkpoint changes only metadata, or one message in addition to metadata.
+  // A changed thread without a checkpoint can contain arbitrary transcript edits.
+  save(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): Promise<void>;
 }
 
 export interface SessionResources {

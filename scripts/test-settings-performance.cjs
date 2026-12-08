@@ -155,9 +155,9 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   effortFixture.session.snapshot = () => { effortSnapshots++; return effortSnapshot(); };
   effortFixture.session.refreshContext = () => { contextRefreshes++; return effortRefresh(); };
   MessageViewModel.prototype.update = function(data) { effortUpdates++; return update.call(this, data); };
-  effortFixture.repository.save = (data, ids, checkpoint) => {
-    capture.capture(data, ids, checkpoint);
-    effortCaptures.push({ ids, checkpoint });
+  effortFixture.repository.save = (data, ids, checkpoints) => {
+    capture.capture(data, ids, checkpoints);
+    effortCaptures.push({ ids, checkpoints });
     return effortSave(data);
   };
   try { assert.equal(await effortApp.setReasoningEffort('high'), true); }
@@ -167,8 +167,7 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   assert.equal(contextRefreshes, 0, 'Changing effort alone does not change retained context');
   assert.equal(effortCaptures.length, 1);
   assert.deepEqual(Array.from(effortCaptures[0].ids), [effortApp.active.id]);
-  assert.equal(effortCaptures[0].checkpoint.threadId, effortApp.active.id);
-  assert.equal(effortCaptures[0].checkpoint.messageId, undefined);
+  assert.deepEqual(Array.from(effortCaptures[0].checkpoints, item => [item.threadId, item.messageId]), [[effortApp.active.id, undefined]]);
   assert.equal(effortApp.threads, effortViews); assert.equal(effortApp.active.messages, effortMessages);
   assert.equal(effortApp.active.reasoningEffort, 'high'); assert.equal(effortApp.currentConfig.reasoning, 'high');
   assert.equal((await effortFixture.repository.load()).threads[0].reasoningEffort, 'high');
@@ -185,8 +184,8 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   assert.equal(effortApp.threads, effortViews); assert.equal(other.messages, otherMessages);
   assert.equal(effortCaptures.length, 3);
   for (const write of effortCaptures.slice(1)) {
-    assert.deepEqual(Array.from(write.ids), [other.id]); assert.equal(write.checkpoint.threadId, other.id);
-    assert.equal(write.checkpoint.messageId, undefined);
+    assert.deepEqual(Array.from(write.ids), [other.id]);
+    assert.deepEqual(Array.from(write.checkpoints, item => [item.threadId, item.messageId]), [[other.id, undefined]]);
   }
   assert.equal(effortApp.filteredThreads('Target title', false)[0], other);
   assert.equal(effortApp.filteredThreads('', false)[0], other);

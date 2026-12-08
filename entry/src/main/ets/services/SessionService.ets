@@ -550,7 +550,7 @@ export class SessionService {
         const prepared = await this.prepareAttachments(items, thread);
         if (this.active !== thread || !this.canQueueInput) { throw new Error(t('对话已切换，请在当前对话重新添加附件。')); }
         thread.attachments = prepared; this.publishThread(thread);
-        await this.persist(thread.id); return true;
+        await this.persist({ threadId: thread.id }); return true;
       } catch (error) {
         status.error = t('保存附件失败：') + (error as Error).message;
         this.resources.reportError('mutation_failed', error as Error); this.publish('state'); return false;
@@ -559,7 +559,7 @@ export class SessionService {
     return this.mutate(t("保存附件失败："), async () => {
       if (thread.archived) { throw new Error(t("请先恢复对话。")); }
       thread.attachments = await this.prepareAttachments(items, thread);
-      await this.persist(thread.id);
+      await this.persist({ threadId: thread.id });
       this.refreshContext(thread.id);
     }, { threadId: thread.id }, 'thread');
   }
@@ -600,7 +600,7 @@ export class SessionService {
     validateAttachments(attachments);
     thread.attachments = attachments;
     this.draftRevision++; this.dirtyDrafts.add(thread.id); this.publishThread(thread);
-    await this.persist(thread.id); this.refreshContext(thread.id);
+    await this.persist({ threadId: thread.id }); this.refreshContext(thread.id);
   }
   private async setFileAnnotations(threadId: string, items: FileAnnotation[]): Promise<void> {
     if (this.active.id !== threadId || !this.canQueueInput) { throw new Error(t('当前无法保存批注。')); }
@@ -610,7 +610,7 @@ export class SessionService {
     this.draftRevision++;
     this.dirtyDrafts.add(threadId);
     this.publishThread(thread);
-    await this.persist(threadId);
+    await this.persist({ threadId: threadId });
     this.refreshContext(threadId);
   }
   async addFileAnnotation(threadId: string, path: string, version: string, target: FileAnnotationTarget, comment: string): Promise<void> {
@@ -812,10 +812,10 @@ export class SessionService {
       const candidate = copyAppMetadata(this.data);
       candidate.activeThreadId = id;
       const draftRevision = this.draftRevision;
-      await this.commitCandidate(candidate, () => {
+      await this.commitMetadata(candidate, () => {
         this.data.activeThreadId = id;
         if (this.draftRevision === draftRevision) { this.dirtyDrafts.clear(); }
-      }, this.draftWriteIds());
+      });
     }, 'selection', 'navigation');
   }
   async deleteThread(id: string): Promise<boolean> {
@@ -905,12 +905,17 @@ export class SessionService {
     if (!this.application.ready || this.application.phase === 'saving' || this.application.saveError.length > 0 ||
       this.dirtyDrafts.size === 0) { return; }
     // Runtime checkpoints and draft writes use the repository's same ordered save lane.
-    try { await this.persist(this.data.activeThreadId); } catch (_) { /* persist publishes the retained unsaved state. */ }
+    try { await this.persist({ threadId: this.data.activeThreadId }); } catch (_) { /* persist publishes the retained unsaved state. */ }
   }
   async retrySave(): Promise<void> {
     if (!this.application.ready || this.application.phase !== 'idle' || this.hasActiveRuns) { return; }
     this.application.phase = 'saving'; this.publish('state');
-    try { await this.persistDraftChanges(-1); this.application.saveError = ''; }
+    try {
+      const revision = this.draftRevision;
+      await this.persist();
+      await this.persistDraftChanges(revision);
+      this.application.saveError = '';
+    }
     catch (_) { /* Keep the explicit retry error visible. */ }
     finally { this.application.phase = 'idle'; this.publish('snapshot'); }
   }
@@ -963,13 +968,13 @@ export class SessionService {
       });
       const mark = Diagnostics.begin();
       try {
-        await this.commitCandidate(candidate, () => {
+        await this.commitMetadata(candidate, () => {
           if (updateDefault) { this.data.config = candidate.config; }
           for (const thread of changed) { thread.reasoningEffort = effort; }
           this.refreshCompatibility();
           this.emit({ kind: 'reasoning-effort', state: this.state,
             reasoningSelection: { threadIds: threadIds, value: value, config: updateDefault ? copyModelConfig(candidate.config) : undefined } });
-        }, this.draftWriteIds(threadIds), { threadId: active.id });
+        }, threadIds);
       } finally { if (Diagnostics.recording) { Diagnostics.end('reasoning.effort.save', mark, { changed: threadIds.length }); } }
     }, 'state', 'thread');
   }
@@ -1092,12 +1097,12 @@ export class SessionService {
       validatePendingInputs(pending); thread.pendingInputs = pending;
       if (status.phase !== 'running') { thread.queuePaused = true; }
       const approvalMode = toolApprovalMode(thread.toolApprovalMode);
-      thread.draft = ''; thread.attachments = []; thread.annotations = undefined; this.publish('snapshot');
-      await this.exclusive(() => this.persist(undefined, approvalMode));
+      thread.draft = ''; thread.attachments = []; thread.annotations = undefined; this.publishThread(thread);
+      await this.exclusive(() => this.persist({ threadId: thread.id }, approvalMode));
     } catch (error) {
       status.error = t("指令未能提交：") + (error as Error).message;
       if (this.application.saveError.length > 0) { thread.queuePaused = true; this.execution(thread.id).runtime.abort(); }
-      this.publish('snapshot');
+      this.publishThread(thread);
     }
   }
   async removePendingInput(id: string, edit: boolean = false): Promise<void> {
@@ -1108,9 +1113,9 @@ export class SessionService {
     if (edit && ((thread.draft || '').trim().length > 0 || (thread.attachments || []).length > 0 || thread.annotations?.length)) { status.error = t("请先发送或清空当前草稿，再撤回编辑。"); this.publish('state'); return; }
     thread.pendingInputs = (thread.pendingInputs || []).filter((item: PendingInput) => item.id !== id);
     if (edit) { thread.draft = input.text; thread.attachments = input.attachments || []; thread.annotations = input.annotations; }
-    status.error = ''; this.publish('snapshot');
-    try { await this.persist(); }
-    catch (_) { thread.queuePaused = true; this.execution(thread.id).runtime.abort(); this.publish('snapshot'); }
+    status.error = ''; this.publishThread(thread);
+    try { await this.persist({ threadId: thread.id }); }
+    catch (_) { thread.queuePaused = true; this.execution(thread.id).runtime.abort(); this.publishThread(thread); }
   }
 
   async send(): Promise<void> {
@@ -1470,7 +1475,7 @@ export class SessionService {
           const revision = this.draftRevision;
           await this.commitCandidate(candidate, () => { thread.title = title; },
             this.draftWriteIds([threadId]));
-          await this.persistDraftChanges(revision, threadId);
+          await this.persistDraftChanges(revision);
           this.publishThread(thread);
         });
       } finally { this.application.phase = 'idle'; this.publish('state'); }
@@ -1913,8 +1918,7 @@ export class SessionService {
     try {
       await this.exclusive(action);
       // A settings commit must not overwrite typing that happened while disk/key IO was pending.
-      await this.persistDraftChanges(draftRevision, typeof publication !== 'string' ? publication.threadId :
-        publication === 'preferences' ? this.data.activeThreadId : undefined);
+      await this.persistDraftChanges(draftRevision);
       // State-only mutations publish their own field changes and leave the retained context intact.
       if (affectsContext && typeof publication === 'string' && publication !== 'state' && this.status.phase === 'idle') { this.refreshContext(); }
       return true;
@@ -1933,11 +1937,15 @@ export class SessionService {
       }
     }
   }
-  private async commitCandidate(candidate: AppData, publish: () => void, changedThreadIds?: string[], checkpoint?: ThreadCheckpoint): Promise<void> {
+  private async commitCandidate(candidate: AppData, publish: () => void, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): Promise<void> {
     if (this.pendingCommit) { throw new Error('A session commit is already in progress.'); }
-    const committed = this.repository.save(candidate, changedThreadIds, checkpoint).then(publish);
+    const committed = this.repository.save(candidate, changedThreadIds, checkpoints).then(publish);
     this.pendingCommit = committed;
     try { await committed; } finally { this.pendingCommit = undefined; }
+  }
+  private commitMetadata(candidate: AppData, publish: () => void, threadIds: string[] = []): Promise<void> {
+    const changed = this.draftWriteIds(threadIds);
+    return this.commitCandidate(candidate, publish, changed, changed.map((id): ThreadCheckpoint => ({ threadId: id })));
   }
   private preferencesSnapshot(): SessionPreferences {
     const preferences: SessionPreferences = { config: this.data.config, extensions: this.extensions,
@@ -1948,11 +1956,11 @@ export class SessionService {
     // The repository captures values before IO. Reuse unchanged transcript files and retain live drafts.
     const candidate = copyAppMetadata(this.data);
     candidate.config = preferences.config; candidate.extensions = preferences.extensions; candidate.productivity = preferences.productivity;
-    await this.commitCandidate(candidate, () => {
+    await this.commitMetadata(candidate, () => {
       this.data.config = preferences.config; this.data.extensions = preferences.extensions;
       this.data.productivity = preferences.productivity;
       this.refreshCompatibility();
-    }, this.draftWriteIds());
+    });
   }
   private async commitSettings(candidate: AppData, runningThreadIds: string[] = this.runningThreadIds): Promise<void> {
     const running = new Set(runningThreadIds);
@@ -1972,9 +1980,12 @@ export class SessionService {
   private draftWriteIds(threadIds: string[] = []): string[] {
     return Array.from(new Set(threadIds.concat(Array.from(this.dirtyDrafts))));
   }
-  private async persistDraftChanges(revision: number, threadId?: string): Promise<void> {
+  private async persistDraftChanges(revision: number): Promise<void> {
     // A draft can change during the follow-up save as well as during the original commit.
-    while (revision !== this.draftRevision) { revision = this.draftRevision; await this.persist(threadId); }
+    while (revision !== this.draftRevision) {
+      revision = this.draftRevision;
+      await this.persist({ threadId: this.data.activeThreadId });
+    }
   }
   private async persist(target?: string | ThreadCheckpoint, submittedApprovalMode?: ToolApprovalMode): Promise<void> {
     const threadId = typeof target === 'string' ? target : target?.threadId;
@@ -1984,12 +1995,14 @@ export class SessionService {
     const preferences = this.syncEmptyThreadPreferences(this.data); const draftRevision = this.draftRevision;
     try {
       const changed = threadId === undefined ? undefined : this.draftWriteIds(preferences.concat([threadId]));
+      const checkpoints = changed?.filter((id) => id !== threadId || checkpoint !== undefined)
+        .map((id): ThreadCheckpoint => id === threadId && checkpoint ? checkpoint : { threadId: id });
       if (submittedApprovalMode !== undefined && this.data.lastToolApprovalMode !== submittedApprovalMode) {
         const candidate = copyAppMetadata(this.data);
         candidate.lastToolApprovalMode = submittedApprovalMode;
-        await this.commitCandidate(candidate, () => { this.data.lastToolApprovalMode = submittedApprovalMode; }, changed, checkpoint);
+        await this.commitCandidate(candidate, () => { this.data.lastToolApprovalMode = submittedApprovalMode; }, changed, checkpoints);
       } else {
-        await this.repository.save(this.data, changed, checkpoint);
+        await this.repository.save(this.data, changed, checkpoints);
       }
       if (draftRevision === this.draftRevision) { this.dirtyDrafts.clear(); }
     }

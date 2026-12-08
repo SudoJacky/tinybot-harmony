@@ -20,12 +20,24 @@ interface MessageSource { message: MessageData; replyVersions?: TurnVersions; }
 
 export class CapturedThread {
   readonly metadata: string;
-  readonly messages: Map<string, string> = new Map<string, string>();
-  private sources: Map<string, MessageSource> = new Map<string, MessageSource>();
+  readonly messages: Map<string, string>;
+  private sources: Map<string, MessageSource>;
+  private sourceMessages: MessageData[];
   private fullText?: string;
 
   constructor(thread: ThreadData, previous?: CapturedThread, checkpoint?: ThreadCheckpoint) {
     this.metadata = metadataJson(thread, 'messages');
+    this.sourceMessages = thread.messages;
+    // Metadata writes retain the captured transcript. A replaced path must still
+    // capture the new membership and any changed version selectors.
+    if (previous && checkpoint?.threadId === thread.id && checkpoint.messageId === undefined &&
+      previous.sourceMessages === thread.messages && previous.messages.size === thread.messages.length) {
+      this.messages = previous.messages;
+      this.sources = previous.sources;
+      return;
+    }
+    this.messages = new Map<string, string>();
+    this.sources = new Map<string, MessageSource>();
     for (const message of thread.messages) {
       if (this.messages.has(message.id)) { throw new Error('Duplicate message ID in conversation'); }
       const source = previous?.sources.get(message.id);
@@ -49,21 +61,23 @@ export class ConversationCapture {
   private captured: Map<string, CapturedThread> = new Map<string, CapturedThread>();
   clear(): void { this.captured.clear(); }
 
-  captureRecords(data: AppData, changedThreadIds?: string[], checkpoint?: ThreadCheckpoint): CapturedRecords {
+  captureRecords(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): CapturedRecords {
     const changed = changedThreadIds === undefined ? undefined : new Set(changedThreadIds);
+    const byThread = new Map<string, ThreadCheckpoint>();
+    for (const checkpoint of checkpoints || []) { byThread.set(checkpoint.threadId, checkpoint); }
     const threads = new Map<string, CapturedThread>();
     for (const thread of data.threads) {
       const previous = this.captured.get(thread.id);
       threads.set(thread.id, previous && changed && !changed.has(thread.id) ? previous :
-        new CapturedThread(thread, previous, checkpoint));
+        new CapturedThread(thread, previous, byThread.get(thread.id)));
     }
     this.captured = threads;
     const header = metadataJson(data, 'threads').slice(0, -1) + ',"threads":[]}';
     return { header: header, threads: threads };
   }
 
-  capture(data: AppData, changedThreadIds?: string[], checkpoint?: ThreadCheckpoint): CapturedConversation {
-    const snapshot = this.captureRecords(data, changedThreadIds, checkpoint);
+  capture(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): CapturedConversation {
+    const snapshot = this.captureRecords(data, changedThreadIds, checkpoints);
     const threads = new Map<string, string>();
     snapshot.threads.forEach((thread, id) => { threads.set(id, thread.json()); });
     return { header: snapshot.header, threads: threads };

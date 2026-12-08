@@ -7,7 +7,7 @@ import { ProviderProfile, migrateProfiles, validateProviderProfiles } from '../m
 
 export const MESSAGE_SCOPE_PREFIX = 'thread-messages:';
 interface ThreadManifest { version: number; metadata: string; messageIds: string[]; }
-interface SavedThread { manifest: string; messages: Map<string, string>; legacy?: boolean; }
+interface SavedThread { manifest: string; messages: Map<string, string>; capture?: CapturedThread; legacy?: boolean; }
 interface ConversationIndex { metadata: string; threadIds: string[]; }
 
 // Launcher requests need the saved provider settings, without loading conversations or starting a UI session.
@@ -31,7 +31,7 @@ function threadManifest(thread: CapturedThread): string {
 }
 
 function threadChanges(records: StoredRecord[], id: string, thread: CapturedThread, previous?: SavedThread): SavedThread {
-  if (previous && thread.messages === previous.messages) { return previous; }
+  if (previous?.capture === thread) { return previous; }
   const manifest = threadManifest(thread);
   const scope = MESSAGE_SCOPE_PREFIX + id;
   if (previous?.legacy) {
@@ -46,13 +46,15 @@ function threadChanges(records: StoredRecord[], id: string, thread: CapturedThre
     previous = undefined;
   }
   if (manifest !== previous?.manifest) { records.push({ scope: 'thread', id: id, text: manifest }); }
-  thread.messages.forEach((text, key) => {
-    if (text !== previous?.messages.get(key)) { records.push({ scope: scope, id: key, text: text }); }
-  });
-  previous?.messages.forEach((_text, key) => {
-    if (!thread.messages.has(key)) { records.push({ scope: scope, id: key }); }
-  });
-  return { manifest: manifest, messages: thread.messages };
+  if (thread.messages !== previous?.messages) {
+    thread.messages.forEach((text, key) => {
+      if (text !== previous?.messages.get(key)) { records.push({ scope: scope, id: key, text: text }); }
+    });
+    previous?.messages.forEach((_text, key) => {
+      if (!thread.messages.has(key)) { records.push({ scope: scope, id: key }); }
+    });
+  }
+  return { manifest: manifest, messages: thread.messages, capture: thread };
 }
 
 export function conversationRecords(snapshot: CapturedRecords): StoredRecord[] {
@@ -115,9 +117,9 @@ export class ArkDataConversationStore implements SessionRepository {
     return loaded;
   }
 
-  save(data: AppData, changedThreadIds?: string[], checkpoint?: ThreadCheckpoint): Promise<void> {
+  save(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): Promise<void> {
     if (this.failed) { this.capture.clear(); }
-    const snapshot = this.capture.captureRecords(data, this.failed ? undefined : changedThreadIds, this.failed ? undefined : checkpoint);
+    const snapshot = this.capture.captureRecords(data, this.failed ? undefined : changedThreadIds, this.failed ? undefined : checkpoints);
     this.failed = false;
     const result = this.pending.then(async () => {
       const db = await this.database();
