@@ -101,13 +101,15 @@ export interface TranscriptUpdate {
 
 // Structural application changes carry snapshots. A transcript update replaces one thread's suffix.
 export interface SessionEvent {
-  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'teams' | 'task-complete' | 'transcript';
+  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'thread-list' | 'teams' | 'task-complete' | 'transcript';
   state: SessionState;
   stream?: SessionStreamUpdate[];
   preferences?: SessionPreferences;
   reasoningSelection?: ReasoningSelection;
   data?: AppData;
   thread?: ThreadData;
+  threadUpdates?: ThreadData[];
+  activeThreadId?: string;
   transcript?: TranscriptUpdate;
   teams?: TeamRun[];
   threadId?: string;

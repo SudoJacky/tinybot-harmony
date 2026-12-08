@@ -16,6 +16,12 @@ function metadataJson(record: Object, excluded: string): string {
   return '{' + parts.join(',') + '}';
 }
 
+export function copyThreadForMetadataSave(thread: ThreadData): ThreadData {
+  const copy = JSON.parse(metadataJson(thread, 'messages')) as ThreadData;
+  copy.messages = thread.messages;
+  return copy;
+}
+
 interface MessageSource { message: MessageData; replyVersions?: TurnVersions; }
 
 export class CapturedThread {

@@ -21,7 +21,7 @@ const { modelConfig } = from('model/ProviderProfiles');
 const { ProviderRegistry } = from('services/providers/ProviderRegistry');
 const { AgentRuntime } = from('services/AgentRuntime');
 const { SessionService } = from('services/SessionService');
-const { ChatViewModel } = from('viewmodel/ChatViewModel');
+const { ChatViewModel, MessageViewModel } = from('viewmodel/ChatViewModel');
 const { Cancellation, RunCancelledError } = from('services/Cancellation');
 const { ToolApproval } = from('services/ToolApproval');
 const { BrowserSession } = from('services/BrowserSession');
@@ -76,6 +76,37 @@ async function start(f, id, prompt = id) {
   return { done: f.session.send() };
 }
 async function main() {
+  {
+    const f = await fixture(data => {
+      for (const chat of data.threads) {
+        chat.messages = Array.from({ length: 1000 }, (_, i) => ({ id: chat.id + i, role: i % 2 ? 'assistant' : 'user',
+          content: 'history', status: 'complete', error: '' }));
+      }
+    });
+    const chats = f.app.threads.slice();
+    let updates = 0;
+    const update = MessageViewModel.prototype.update;
+    MessageViewModel.prototype.update = function(message) { updates++; return update.call(this, message); };
+    try {
+      const held = gate();
+      const failure = f.repository.beforeSave;
+      f.repository.beforeSave = async () => { await held.promise; throw Error('archive write failed'); };
+      const failed = f.session.archiveThreads(['a'], true);
+      held.open();
+      assert.equal(await failed, false);
+      assert.equal(f.app.active.id, 'a');
+      assert.equal(chats[0].archived, false);
+      f.repository.beforeSave = failure;
+      assert.equal(await f.session.archiveThreads(['a', 'b'], true), true);
+      assert.ok(!['a', 'b'].includes(f.app.active.id), 'Archiving all old chats creates and selects a usable replacement');
+      assert.ok(chats.every(chat => chat.archived));
+      assert.equal(await f.session.archiveThreads(['a'], false), true);
+      assert.equal(chats[0].archived, false);
+      assert.deepEqual(f.writeScopes.at(-1), ['a']);
+      assert.equal(updates, 0, 'Archiving and restoring do not reproject unchanged history');
+    } finally { MessageViewModel.prototype.update = update; }
+    console.log('PASS archive rollback, durable replacement selection and restore avoid projecting unchanged transcripts');
+  }
   for (const action of ['stop', 'stopAll']) {
     const f = await fixture();
     const before = f.repository.saved;

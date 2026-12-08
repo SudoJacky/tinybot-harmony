@@ -44,6 +44,7 @@ import { LiveResources, SkillRequest, McpRequest, McpSummary, saveSkillCandidate
 import { Cancellation } from './Cancellation';
 import { ToolSet } from './ToolSet';
 import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData } from '../model/Conversation';
+import { copyThreadForMetadataSave } from '../model/ConversationCapture';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelReference, ProviderProfile, availableModels, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
@@ -879,19 +880,39 @@ export class SessionService {
   async archiveThreads(ids: string[], archived: boolean): Promise<boolean> {
     if (ids.some((id) => this.runningThreadIds.includes(id))) { return false; }
     if (ids.length === 0) { return false; }
-    return this.mutate(t("归档状态保存失败："), async () => {
-      const running = this.runningThreadIds;
+    const updated: ThreadData[] = [];
+    const previousActive = this.data.activeThreadId;
+    const saved = await this.mutate(t("归档状态保存失败："), async () => {
       for (const id of ids) { this.requireThread(id); }
       const selected = new Set(ids);
-      const candidate = this.snapshot();
-      const activeChanged = archived && selected.has(candidate.activeThreadId);
+      const candidate = copyAppMetadata(this.data);
+      const current = new Map(this.data.threads.map((thread): [string, ThreadData] => [thread.id, thread]));
+      candidate.threads = this.data.threads.map((thread): ThreadData => {
+        if (!selected.has(thread.id)) { return thread; }
+        const copy = copyThreadForMetadataSave(thread);
+        copy.archived = archived;
+        return copy;
+      });
       if (archived) { await this.replaceActive(selected, candidate); }
       for (const thread of candidate.threads) {
-        if (selected.has(thread.id)) { thread.archived = archived; }
+        if (!current.has(thread.id)) { selected.add(thread.id); }
       }
-      await this.commitSettings(candidate, running);
-      if (activeChanged) { this.status.contextStatus = ''; }
-    }, 'snapshot', 'navigation');
+      await this.commitMetadata(candidate, () => {
+        this.data.threads = candidate.threads.map((thread) => {
+          const live = current.get(thread.id) || thread;
+          if (selected.has(thread.id)) { live.archived = thread.archived; updated.push(live); }
+          return live;
+        });
+        this.data.activeThreadId = candidate.activeThreadId;
+        this.refreshCompatibility();
+      }, Array.from(selected));
+      if (previousActive !== this.data.activeThreadId) { this.status.contextStatus = ''; this.refreshContext(); }
+    }, 'state', 'navigation');
+    if (updated.length > 0) {
+      this.emit({ kind: 'thread-list', state: this.state, threadUpdates: updated.map((thread) => this.threadMetadata(thread)),
+        activeThreadId: this.active.id, teams: JSON.parse(JSON.stringify(this.active.teams || [])) as TeamRun[] });
+    }
+    return saved;
   }
 
   setDraft(text: string, threadId: string = this.data.activeThreadId): void {

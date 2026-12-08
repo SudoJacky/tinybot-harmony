@@ -137,6 +137,16 @@ export class ChatViewModel {
       }
       this.projectState(event.state);
       if (event.data) { this.projectData(event.data); }
+      if (event.threadUpdates && event.activeThreadId) {
+        for (const data of event.threadUpdates) {
+          if (this.threads.some((thread) => thread.id === data.id)) { this.projectThread(data); }
+          else {
+            this.threads = [new ThreadViewModel(data)].concat(this.threads);
+            this.threadListCache.lists.clear(); this.threadListCache.results = undefined;
+          }
+        }
+        this.projectSelection(event.activeThreadId, event.teams || []);
+      }
       if (event.kind === 'selection' && event.threadId) { this.projectSelection(event.threadId, event.teams || []); }
       if (event.preferences) {
         this.config = event.preferences.config; this.extensions = event.preferences.extensions;
@@ -179,7 +189,7 @@ export class ChatViewModel {
         thread?.updateMessageTool(event.messageId, event.step || 0, event.tool, event.parentToolCallId);
       }
       const activeOutputChanged = (!event.threadId || event.threadId === this.active.id) &&
-        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams', 'transcript'].includes(event.kind);
+        ['message', 'tool', 'snapshot', 'selection', 'thread', 'thread-list', 'teams', 'transcript'].includes(event.kind);
       if (activeStreamChanged || activeOutputChanged) { this.outputs.get(this.active.id)?.(); }
     } finally { if (Diagnostics.recording) { Diagnostics.end('viewmodel.project', diagnosticMark); } }
   }
