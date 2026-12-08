@@ -96,7 +96,10 @@ class NativeUsageRecorder implements UsageRecorder {
 export class NativeSessionResources implements SessionResources {
   authorizeGeneration(): Promise<void> { return huaweiAccount.requireLogin(); }
   async prepareGeneration(): Promise<void> {
-    if (this.context) { await completionNotifications.prepare(); await backgroundGeneration.beginTurn(); }
+    if (!this.context) { return; }
+    await backgroundGeneration.beginTurn();
+    completionNotifications.prepare().catch((error: Error) =>
+      Diagnostics.log('error', 'notification', 'authorization_failed', undefined, error));
   }
   private workspaces: WorkspaceStore;
   private lifePanels: LifePanels;

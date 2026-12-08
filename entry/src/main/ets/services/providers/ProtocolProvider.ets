@@ -186,10 +186,12 @@ export class ProtocolProvider implements ModelProvider {
             finish();
           });
           const headers = protocolHeaders(this.info.protocol, input.apiKey);
+          const extraData = JSON.stringify(body);
+          input.onDispatch?.();
           request.requestInStream(endpoint, {
             method: http.RequestMethod.POST,
             header: headers,
-            extraData: JSON.stringify(body),
+            extraData: extraData,
             usingCache: false,
             connectTimeout: 15000,
             // SDK 0 disables its deadline; the resettable idle timer above owns reads.

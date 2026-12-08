@@ -13,6 +13,7 @@ export interface CredentialReader {
 }
 
 export interface ProviderRequest {
+  onDispatch?: () => void;
   usageOrigin?: UsageOrigin;
   reasoning?: string;
   requestUsage?: boolean;

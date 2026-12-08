@@ -4,7 +4,7 @@ import { cloudConfiguration } from '../model/CloudConfiguration';
 import { prepareBackupImport, finishBackupImport, discardBackupImport, rollbackBackupFailure } from '../model/BackupImport';
 import { SessionImportCandidate } from './SessionCandidates';
 import { resolveBrowserPreview } from '../model/BrowserPreview';
-import { Diagnostics } from '../model/Diagnostics';
+import { Diagnostics, PerfMark } from '../model/Diagnostics';
 import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, MAX_FILE_ANNOTATIONS, validateFileAnnotations } from '../model/FileAnnotation';
 import { configurationIssues } from '../model/ConfigurationCompatibility';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
@@ -71,6 +71,7 @@ interface ChatPrompt {
 interface FormReceipt { status: string; }
 
 interface TurnRevision { prompt: MessageData; priorAnswer?: MessageData; started: (userMessageId: string) => void; }
+interface SendObservation { mark: PerfMark; messageId: string; }
 
 class ThreadExecution {
   state: SessionState = { ready: true, phase: 'idle', error: '', saveError: '',
@@ -78,6 +79,7 @@ class ThreadExecution {
   runtime: AgentRuntime;
   teams?: ChatTeamTools;
   recovering?: Cancellation;
+  sendObservation?: SendObservation;
   constructor(runtime: AgentRuntime) { this.runtime = runtime; }
 }
 
@@ -1166,8 +1168,10 @@ export class SessionService {
     }
     if (!text && !this.active.attachments?.length && !this.active.references?.length && !this.active.annotations?.length) { return; }
     const threadId = this.active.id;
+    const mark = Diagnostics.recording ? Diagnostics.begin(Diagnostics.nextId()) : undefined;
+    if (mark) { Diagnostics.event('send.issued', {}, mark.id); }
     if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId || (this.active.draft || '').trim() !== text) { return; }
-    await this.runTasks(text);
+    await this.runTasks(text, this.active, undefined, mark);
   }
   async resendEditedTurn(threadId: string, id: string, input: string, started: (userMessageId: string) => void): Promise<void> {
     const thread = this.active;
@@ -1294,13 +1298,13 @@ export class SessionService {
     }
   }
 
-  private async runTasks(initial?: string, thread: ThreadData = this.active, revision?: TurnRevision): Promise<void> {
+  private async runTasks(initial?: string, thread: ThreadData = this.active, revision?: TurnRevision, sendMark?: PerfMark): Promise<void> {
     const execution = this.execution(thread.id); const status = execution.state;
     if (initial !== undefined && (thread.pendingInputs || []).length === 0) { thread.queuePaused = false; }
     status.phase = 'running'; this.publish('state');
     Diagnostics.log('info', 'session', 'run_started', { threadId: thread.id, count: this.runningThreadIds.length });
     try {
-      if (initial !== undefined && !await this.runTask(thread, initial, undefined, revision)) { return; }
+      if (initial !== undefined && !await this.runTask(thread, initial, undefined, revision, sendMark)) { return; }
       let next = nextPendingInput(thread.pendingInputs || [], thread.queuePaused === true);
       while (next && this.application.saveError.length === 0) {
         if (!await this.runTask(thread, next.text, next.id)) { return; }
@@ -1317,7 +1321,7 @@ export class SessionService {
     }
   }
 
-  private async runTask(thread: ThreadData, text: string, queuedId?: string, revision?: TurnRevision): Promise<boolean> {
+  private async runTask(thread: ThreadData, text: string, queuedId?: string, revision?: TurnRevision, sendMark?: PerfMark): Promise<boolean> {
     const execution = this.execution(thread.id); const status = execution.state;
     const queued = queuedId ? thread.pendingInputs?.find((item) => item.id === queuedId) : undefined;
     const draft = thread.draft;
@@ -1349,6 +1353,7 @@ export class SessionService {
       panelContext: revision ? revision.prompt.panelContext : queuedId ? undefined : thread.panelContext };
     if (!queuedId && !revision) { thread.attachments = []; thread.references = []; thread.annotations = undefined; thread.panelContext = undefined; }
     const answer: MessageData = { id: this.resources.createId(), role: 'assistant', content: '', status: 'generating', error: '', modelRef: thread.modelRef };
+    if (sendMark) { execution.sendObservation = { mark: sendMark, messageId: answer.id }; }
     const generateTitle = !sideChat && text.length > 0 && shouldGenerateTitle(thread);
     if (text.length > 0 && thread.messages.length === 0 && !thread.titleEdited) { thread.title = titleCharacters(text.replace(/\s+/g, ' '), 32); }
     const fallbackTitle = thread.title;
@@ -1416,7 +1421,11 @@ export class SessionService {
         execution.teams = chatTeams;
       }
       const tools = this.chatTools(thread, selected, chatTeams || this.tools(thread, selected, false));
+      let dispatched = false;
       await execution.runtime.run({ sessionId: thread.id, config: config, messages: [], tools: tools, toolSelection: selection,
+        onDispatch: sendMark ? () => {
+          if (!dispatched) { dispatched = true; Diagnostics.end('send.requestDispatched', sendMark); }
+        } : undefined,
         usageOrigin: { threadId: thread.id, threadTitle: thread.title, turnId: user.id, turnLabel: text.slice(0, 80), purpose: 'conversation', skill: selected || undefined } }, {
         recoverUi: !readOnly && this.resources.recoverUi ? (content, error, cancellation) =>
           this.resources.recoverUi!(thread.id, content, error, cancellation, projectFor(this.data, thread)?.workspaceId) : undefined,
@@ -1455,6 +1464,7 @@ export class SessionService {
       this.publishMessage(thread.id, answer);
       try { await this.persist(thread.id); } catch (_) { /* The in-memory receipt remains available for retry. */ }
     } finally {
+      execution.sendObservation = undefined;
       await chatTeams?.close(); execution.teams = undefined;
       unsubscribe(); status.acceptingSteering = false;
       if (answer.status !== 'complete') { thread.queuePaused = true; }
@@ -2167,5 +2177,19 @@ export class SessionService {
       try { listener(event); }
       catch (error) { this.resources.reportError('observer_failed', error as Error); }
     }
+    if (Diagnostics.recording) {
+      for (const update of event.stream || []) {
+        if (update.stepContent?.trim()) { this.markFirstPublishedText(update.threadId, update.messageId); }
+      }
+      if (event.threadId && event.message?.content.trim()) { this.markFirstPublishedText(event.threadId, event.message.id); }
+    }
+  }
+
+  private markFirstPublishedText(threadId: string, messageId: string): void {
+    const execution = this.executions.get(threadId);
+    const observation = execution?.sendObservation;
+    if (!execution || !observation || observation.messageId !== messageId) { return; }
+    execution.sendObservation = undefined;
+    Diagnostics.end('send.firstTextPublished', observation.mark);
   }
 }
