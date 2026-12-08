@@ -1,14 +1,13 @@
-import { AgentStep, PreviewScreenshot, toolReceipts } from './Agent';
+import { AgentStep, PreviewScreenshot, ToolExecution, toolReceipts } from './Agent';
 import { parseUiSurface, uiParts } from './InteractiveUi';
 import { parseWebUi } from './WebUi';
-import { referencePreviewId, previewReferenceTargets } from './PreviewReferences';
+import { PreviewReceipt, readPreviewReceipt, referencePreviewId } from './PreviewReferences';
 import { answerReferenceParts } from './AnswerReferences';
 import { PublishedPanel, publishedPanels } from './PublishedPanel';
 
-interface PreviewReceipt { path: string; title: string; version?: string; }
-function previewReceipt(output: string): PreviewReceipt {
-  const receipt = JSON.parse(output) as PreviewReceipt;
-  if (!receipt || typeof receipt.path !== 'string' || !receipt.path || typeof receipt.title !== 'string') {
+function previewReceipt(tool: ToolExecution): PreviewReceipt | undefined {
+  const receipt = readPreviewReceipt(tool);
+  if (receipt && (typeof receipt.path !== 'string' || !receipt.path || typeof receipt.title !== 'string')) {
     throw new Error('Published preview receipt is missing its path or title');
   }
   return receipt;
@@ -50,6 +49,15 @@ export function publishedAnswerParts(messageId: string, steps: AgentStep[], inde
   const panels = final && parts.some((part) => part.kind === 'panel' || part.kind === 'board') ? publishedPanels(steps) : [];
   const referencedPanels = Array.from(new Set<string>(parts.filter((part) => part.kind === 'panel' &&
     panels.some((item) => item.key === part.panelKey && !!item.target.panelId)).map((part) => part.panelKey as string)));
+  const previews = new Map<string, PublishedPreview>();
+  if (final && parts.some((part) => part.kind === 'preview')) {
+    const current = new Set(latest);
+    steps.forEach((item, position) => {
+      for (const publication of stepPublications(messageId, item, position, current)) {
+        if (publication.reference && !previews.has(publication.reference)) { previews.set(publication.reference, publication.card); }
+      }
+    });
+  }
   const shown = new Set<string>();
   return parts.map((part, position): PublishedAnswerPart => {
     const key = index + ':' + position + ':' + part.kind;
@@ -65,10 +73,9 @@ export function publishedAnswerParts(messageId: string, steps: AgentStep[], inde
         excludedPanelKeys: target.target.boardId ? referencedPanels : undefined } };
     }
     if (part.kind === 'invalid-panel' || part.kind === 'invalid') { return { kind: 'error', content: part.content, key: key }; }
-    const target = previewReferenceTargets(steps).find((item) => item.previewId === part.previewId);
-    if (!target) { return { kind: 'error', content: 'Preview reference is unavailable: ' + part.previewId, key: key }; }
-    const previews = stepPreviews(messageId, steps[target.step], target.step, latest, true);
-    return { kind: 'preview', content: '', key: key, preview: previews.find((item) => item.id === messageId + ':' + target.tool.call.id) };
+    const preview = previews.get(part.previewId || '');
+    if (!preview) { return { kind: 'error', content: 'Preview reference is unavailable: ' + part.previewId, key: key }; }
+    return { kind: 'preview', content: '', key: key, preview: preview };
   });
 }
 
@@ -82,26 +89,29 @@ export function latestPreviewIds(messages: PreviewMessage[]): string[] {
 export function collectPreviewIds(messageId: string, steps: AgentStep[], latest: Map<string, string>): void {
   for (const step of steps) {
     for (const tool of toolReceipts(step.tools)) {
-      if (tool.status === 'complete' && tool.call.function.name === 'publish_preview' && tool.previewContent) {
-        const receipt = previewReceipt(tool.output);
-        latest.set(receipt.path, messageId + ':' + tool.call.id);
-      }
+      const receipt = previewReceipt(tool);
+      if (receipt) { latest.set(receipt.path, messageId + ':' + tool.call.id); }
     }
   }
 }
 
 export function stepPreviews(messageId: string, step: AgentStep, index: number, latest: string[], includeReferenced: boolean = false): PublishedPreview[] {
+  return stepPublications(messageId, step, index, new Set(latest))
+    .filter((publication) => includeReferenced || !publication.reference).map((publication) => publication.card);
+}
+
+interface StepPublication { reference?: string; card: PublishedPreview; }
+function stepPublications(messageId: string, step: AgentStep, index: number, latest: Set<string>): StepPublication[] {
   if (!step.tools.length) { return []; }
-  const result: PublishedPreview[] = [];
-  let offset = uiParts(step.content, false).filter((part) => part.kind === 'ui').length;
+  const result: StepPublication[] = [];
+  let offset: number | undefined;
   for (const tool of toolReceipts(step.tools)) {
-    if (tool.status !== 'complete' || tool.call.function.name !== 'publish_preview' || !tool.previewContent) { continue; }
-    const receipt = previewReceipt(tool.output);
-    const referenced = referencePreviewId(tool) !== undefined;
+    const receipt = previewReceipt(tool);
+    if (!receipt || !tool.previewContent) { continue; }
+    if (offset === undefined) { offset = uiParts(step.content, false).filter((part) => part.kind === 'ui').length; }
     const id = messageId + ':' + tool.call.id;
-    if (!referenced || includeReferenced) { result.push({ id: id, path: receipt.path, version: receipt.version, title: receipt.title, content: tool.previewContent, step: index,
-      surfaceOffset: offset, superseded: !latest.includes(id), screenshot: tool.previewScreenshot });
-    }
+    result.push({ reference: receipt.previewId, card: { id: id, path: receipt.path, version: receipt.version, title: receipt.title,
+      content: tool.previewContent, step: index, surfaceOffset: offset, superseded: !latest.has(id), screenshot: tool.previewScreenshot } });
     // Preserve the original keys in stepDisplayContent, including multi-surface JSONL files.
     offset += uiParts(tool.previewContent, false).filter((part) => part.kind === 'ui').length;
   }
