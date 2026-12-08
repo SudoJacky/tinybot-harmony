@@ -169,8 +169,8 @@ export class ChatViewModel {
       if (event.kind === 'draft') {
         const draft = event.content || '';
         const thread = this.threads.find((item) => item.id === event.threadId);
-        if (thread) { thread.draft = draft; }
-        if (event.threadId === this.active.id) { this.draft = draft; this.active.draft = draft; }
+        if (thread) { thread.draft = draft; thread.panelContext = event.panelContext; }
+        if (thread === this.active) { this.draft = draft; }
       }
       let activeStreamChanged = false;
       for (const update of event.stream || []) {

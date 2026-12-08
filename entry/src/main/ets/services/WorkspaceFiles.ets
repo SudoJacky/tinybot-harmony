@@ -30,8 +30,11 @@ export function sortWorkspaceEntries(entries: WorkspaceEntry[], sort: WorkspaceS
 export function workspacePage(path: string, entries: WorkspaceEntry[], offset: number, sort?: WorkspaceSort): WorkspaceListing {
   const ordered = sort ? sortWorkspaceEntries(entries, sort) : entries;
   const end = offset + WORKSPACE_PAGE_SIZE;
-  const more = ordered.length > end;
-  return { path: path, entries: ordered.slice(offset, end), truncated: more, nextOffset: more ? end : undefined };
+  return workspaceListing(path, ordered.slice(offset, end), end < ordered.length ? end : undefined);
+}
+
+export function workspaceListing(path: string, entries: WorkspaceEntry[], nextOffset?: number): WorkspaceListing {
+  return { path: path, entries: entries, truncated: nextOffset !== undefined, nextOffset: nextOffset };
 }
 // null means create only. Interactive editors must pass the version they opened;
 // omission is an unconditional write for callers that explicitly own that policy.

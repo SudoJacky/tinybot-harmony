@@ -223,11 +223,11 @@ const page = Object.assign(new Page(), { app: { active }, session, browser, wind
   workspaceOpen: false, workspaceRequest: 0, workspaceCloseRequest: 0,
   detailTabs: [], activeDetailTab: '', detailPaneOpen: false, detailReveal: 0,
   detailClosing: false, detailClosingLauncher: false, detailAnim: 0, workspaceTabCloseRequest: 0,
-  previewId: '', previewThreadId: '', browserExpanded: false,
+  previewId: '', previewThreadId: '',
   drawerOpen: true, drawerDragging: true, drawerReveal: 0.6, drawerContentActive: true, drawerAnimation: 4,
   getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }),
     animateTo(_options, update) { update(); if (_options.onFinish) { _options.onFinish(); } } }),
-  setDrawer() {}, setBrowserExpanded(value) { this.browserExpanded = value; } });
+  setDrawer() {} });
 const imageRoutes = [];
 page.paths = { pushPath(route) { imageRoutes.push({ ...route }); } };
 page.openImageFile('generated-images/preview.png');

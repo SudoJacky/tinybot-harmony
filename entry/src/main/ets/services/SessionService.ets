@@ -549,17 +549,19 @@ export class SessionService {
       try {
         const prepared = await this.prepareAttachments(items, thread);
         if (this.active !== thread || !this.canQueueInput) { throw new Error(t('对话已切换，请在当前对话重新添加附件。')); }
-        this.active.attachments = prepared; this.publish('snapshot');
-        await this.persist(this.active.id); return true;
+        thread.attachments = prepared; this.publishThread(thread);
+        await this.persist(thread.id); return true;
       } catch (error) {
         status.error = t('保存附件失败：') + (error as Error).message;
-        this.resources.reportError('mutation_failed', error as Error); this.publish('snapshot'); return false;
+        this.resources.reportError('mutation_failed', error as Error); this.publish('state'); return false;
       }
     }
     return this.mutate(t("保存附件失败："), async () => {
       if (thread.archived) { throw new Error(t("请先恢复对话。")); }
-      thread.attachments = await this.prepareAttachments(items, thread); await this.persist(thread.id);
-    }, 'snapshot', 'thread');
+      thread.attachments = await this.prepareAttachments(items, thread);
+      await this.persist(thread.id);
+      this.refreshContext(thread.id);
+    }, { threadId: thread.id }, 'thread');
   }
   private async prepareAttachments(items: Attachment[], thread: ThreadData): Promise<Attachment[]> {
     validateAttachments(items);
@@ -575,7 +577,7 @@ export class SessionService {
     catch (error) {
       if (thread.attachments?.includes(item)) {
         thread.attachments = thread.attachments.filter((candidate) => candidate !== item);
-        this.draftRevision++; this.dirtyDrafts.add(thread.id); this.publish('snapshot');
+        this.draftRevision++; this.dirtyDrafts.add(thread.id); this.publishThread(thread);
       }
       throw error as Error;
     }
@@ -597,16 +599,17 @@ export class SessionService {
   private async setDraftAttachmentItems(thread: ThreadData, attachments: Attachment[]): Promise<void> {
     validateAttachments(attachments);
     thread.attachments = attachments;
-    this.draftRevision++; this.dirtyDrafts.add(thread.id); this.publish('snapshot');
+    this.draftRevision++; this.dirtyDrafts.add(thread.id); this.publishThread(thread);
     await this.persist(thread.id); this.refreshContext(thread.id);
   }
   private async setFileAnnotations(threadId: string, items: FileAnnotation[]): Promise<void> {
     if (this.active.id !== threadId || !this.canQueueInput) { throw new Error(t('当前无法保存批注。')); }
     validateFileAnnotations(items);
-    this.active.annotations = items.slice();
+    const thread = this.active;
+    thread.annotations = items.slice();
     this.draftRevision++;
     this.dirtyDrafts.add(threadId);
-    this.publish('snapshot');
+    this.publishThread(thread);
     await this.persist(threadId);
     this.refreshContext(threadId);
   }
@@ -888,12 +891,15 @@ export class SessionService {
     }
     if (!text.trim()) { thread.panelContext = undefined; }
     this.draftRevision++; this.dirtyDrafts.add(thread.id);
-    this.emit({ kind: 'draft', state: this.state, threadId: thread.id, content: text });
+    this.publishDraft(thread);
   }
   setPanelContext(context: string): void {
     if (!this.application.ready || context.length > 32768 || this.active.archived) { return; }
     this.active.panelContext = context;
-    this.draftRevision++; this.dirtyDrafts.add(this.active.id); this.publish('snapshot');
+    this.draftRevision++; this.dirtyDrafts.add(this.active.id); this.publishDraft(this.active);
+  }
+  private publishDraft(thread: ThreadData): void {
+    this.emit({ kind: 'draft', state: this.state, threadId: thread.id, content: thread.draft, panelContext: thread.panelContext });
   }
   async flushDraft(): Promise<void> {
     if (!this.application.ready || this.application.phase === 'saving' || this.application.saveError.length > 0 ||

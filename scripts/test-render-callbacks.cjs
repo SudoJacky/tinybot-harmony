@@ -149,7 +149,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     __chevron: { reset(value) { chevron = value; } },
     __animatedIcon: { reset(value) { animatedIcon = value; } }
   });
-  for (const key of ['icon', 'tint', 'fill', 'disabled', 'label', 'animatedSelected']) { icon['__' + key] = { reset() {} }; }
+  for (const key of ['icon', 'tint', 'fill', 'ghost', 'disabled', 'label', 'animatedSelected']) { icon['__' + key] = { reset() {} }; }
   for (const [nextDiameter, nextIcon, nextChevron] of [[36, 'plus'], [44, undefined, 'right'], [36, 'newChat'], [36, 'browser']]) {
     icon.updateStateVars({ diameter: nextDiameter, animatedIcon: nextIcon, chevron: nextChevron });
     assert.equal(diameter, nextDiameter, 'A retained icon button must follow phone/tablet sizing updates');
@@ -169,7 +169,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
         this.__diameter = { reset: value => { this.diameter = value; } };
         this.__animatedIcon = { reset: value => { this.animatedIcon = value; } };
         this.__animatedSelected = { reset: value => { this.animatedSelected = value; } };
-        for (const key of ['icon', 'chevron', 'tint', 'fill', 'disabled', 'label']) { this['__' + key] = { reset() {} }; }
+        for (const key of ['icon', 'chevron', 'tint', 'fill', 'ghost', 'disabled', 'label']) { this['__' + key] = { reset() {} }; }
       }
     },
     __Common__: { create() {}, bindPopup() {}, pop() {} }, ViewPU: { create() {} },

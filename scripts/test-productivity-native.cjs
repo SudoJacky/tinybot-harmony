@@ -1057,6 +1057,7 @@ async function test(name, run) {
     assert.equal(invocations,1);
   });
   await test('workspace sort orders the full directory before limiting the page', async () => {
+    const { workspacePage } = load(path.join(source, 'services/WorkspaceFiles'));
     const root = '/sandbox/workspace/sort';
     fs.mkdirSync(nativePath(root + '/z-folder'), { recursive: true });
     for (let i = 0; i < 200; i++) {
@@ -1070,17 +1071,21 @@ async function test(name, run) {
     const plain = await files.list('.', signal);
     assert.equal(plain.entries[0].name, 'f000.txt');
     assert.equal(Object.hasOwn(plain.entries[0], 'bytes'), false);
+    assert.equal(plain.nextOffset, 200);
+    assert.equal((await files.list('.', signal, plain.nextOffset)).entries.length, 2);
 
+    const entries = await files.directoryEntries('.', signal);
+    assert.equal(entries.length, 202);
     for (const field of ['name', 'modifiedAt', 'bytes']) {
       const sort = { field, descending: true };
-      const first = await files.list('.', signal, 0, sort);
+      const first = workspacePage('.', entries, 0, sort);
       assert.deepEqual(Array.from(first.entries.slice(0, 2), entry => entry.name), ['z-folder', 'z-newest.txt']);
       assert.equal(first.nextOffset, 200);
-      const last = await files.list('.', signal, first.nextOffset, sort);
+      const last = workspacePage('.', entries, first.nextOffset, sort);
       assert.equal(last.entries.length, 2);
       assert.equal(last.truncated, false);
     }
-    const smallest = await files.list('.', signal, 0, { field: 'bytes', descending: false });
+    const smallest = workspacePage('.', entries, 0, { field: 'bytes', descending: false });
     assert.deepEqual(Array.from(smallest.entries.slice(0, 2), entry => entry.name), ['z-folder', 'f000.txt']);
     assert.equal(smallest.entries[1].bytes, 0);
   });
@@ -1765,9 +1770,11 @@ async function test(name, run) {
       const remotePath = 'shared/Cloud/note.txt';
       const call = (name, args) => ({ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } });
       assert.equal((await files.list('shared/Cloud', signal)).entries[0].name, 'note.txt');
-      const bySize = await files.list('shared/Cloud', signal, 0, { field: 'bytes', descending: false });
+      const { workspacePage } = load(path.join(source, 'services/WorkspaceFiles'));
+      const cloudEntries = await files.directoryEntries('shared/Cloud', signal);
+      const bySize = workspacePage('shared/Cloud', cloudEntries, 0, { field: 'bytes', descending: false });
       assert.deepEqual(Array.from(bySize.entries, entry => entry.name), ['note.txt', 'z-largest.txt', 'a-unavailable.txt']);
-      const byDate = await files.list('shared/Cloud', signal, 0, { field: 'modifiedAt', descending: true });
+      const byDate = workspacePage('shared/Cloud', cloudEntries, 0, { field: 'modifiedAt', descending: true });
       assert.deepEqual(Array.from(byDate.entries, entry => entry.name), ['z-largest.txt', 'note.txt', 'a-unavailable.txt']);
       assert.equal(await tools.readTextForCode(remotePath, 20, signal), 'first');
       const before = sent.length;

@@ -54,7 +54,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   panel.files.write = async () => { throw Error('partial write'); };
   panel.editing = true; panel.content = 'edited'; await panel.save();
   assert.equal(panel.baseline, backup); assert.match(panel.previewError, /partial write/); assert.equal(panel.editing, true);
-  panel.files.write = async () => ({version:'saved'}); panel.files.list = async () => ({ entries: [], truncated: false });
+  panel.files.write = async () => ({version:'saved'}); panel.files.directoryEntries = async () => [];
   await panel.save(); assert.equal(panel.previewError, ''); assert.equal(panel.editing, false);
   const fresh = { ...backup, path: 'shared/Vault/new.md', existed: false, content: '' };
   panel.entries = []; panel.files.baseline = async () => fresh;
@@ -74,7 +74,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   let disk = {content:'first',version:'v1'}, writes = 0;
   panel.directory = ''; panel.previewError = ''; panel.error = '';
   const files = {
-    list: async () => ({entries:[],truncated:false}), baseline: async () => undefined,
+    directoryEntries: async () => [], baseline: async () => undefined,
     read: async p => ({path:p,...disk}),
     write: async (p, content, cancellation, guard) => {
       assert.ok(guard,'Every editor mutation must supply its observation');
@@ -114,18 +114,23 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   console.log('PASS new-note and import collisions remain visible after directory refresh');
 
   panel.directory = 'materials';
-  panel.entries = [{ name: 'photo.png', kind: 'file' }];
+  panel.directoryEntries = [{ name: 'photo.png', kind: 'file' }];
+  panel.entries = [];
+  let importRefreshes = 0;
+  files.directoryEntries = async () => { importRefreshes++; return []; };
   const imported = [];
   files.importFile = async (uri, destination) => imported.push({ uri, destination });
-  picked = ['file://fixtures/photo.png', 'file://fixtures/data.zip', 'file://fixtures/README'];
+  picked = ['file://fixtures/photo.png', 'file://fixtures/data.zip', 'file://fixtures/README', 'file://other/photo.png'];
   await panel.importFiles();
   assert.equal(pickerOptions.maxSelectNumber, 5);
   assert.equal(Object.hasOwn(pickerOptions, 'fileSuffixFilters'), false);
   assert.deepEqual(imported, [
     { uri: picked[0], destination: 'materials/photo (2).png' },
     { uri: picked[1], destination: 'materials/data.zip' },
-    { uri: picked[2], destination: 'materials/README' }
+    { uri: picked[2], destination: 'materials/README' },
+    { uri: picked[3], destination: 'materials/photo (3).png' }
   ]);
+  assert.equal(importRefreshes, 1, 'A batch import refreshes the directory once');
   assert.equal(panel.error, '');
   console.log('PASS workspace imports images, archives and extensionless files without a picker filter');
 
@@ -143,8 +148,8 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   panel.directory = 'shared/Old';
   panel.entries = [{ name: 'old.txt', kind: 'file' }];
   panel.files = {
-    list: (directory, signal) => {
-      if (directory === 'shared/New') { return Promise.resolve({ entries: [{ name: 'new.txt', kind: 'file' }], truncated: false }); }
+    directoryEntries: (directory, signal) => {
+      if (directory === 'shared/New') { return Promise.resolve([{ name: 'new.txt', kind: 'file' }]); }
       oldSignal = signal;
       return new Promise(resolve => { completeOld = resolve; });
     }
@@ -155,7 +160,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   assert.equal(panel.listingPending, true);
   assert.equal(oldSignal.cancelled, true);
   await Promise.resolve();
-  completeOld({ entries: [{ name: 'stale.txt', kind: 'file' }], truncated: true });
+  completeOld([{ name: 'stale.txt', kind: 'file' }]);
   await stale;
   assert.equal(panel.entries[0].name, 'new.txt');
   assert.equal(panel.listingPending, false);
@@ -163,11 +168,11 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   console.log('PASS folder navigation cancels old reads and keeps only the current directory result');
 
   panel.error = 'import failed';
-  panel.files.list = async () => { throw Error('directory unavailable'); };
+  panel.files.directoryEntries = async () => { throw Error('directory unavailable'); };
   await panel.refresh();
   assert.equal(panel.listingError, 'directory unavailable');
   assert.equal(panel.error, 'import failed');
-  panel.files.list = async () => ({ entries: [], truncated: false });
+  panel.files.directoryEntries = async () => [];
   await panel.refresh();
   assert.equal(panel.listingError, '');
   assert.equal(panel.error, 'import failed');
@@ -175,11 +180,8 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
 
   const entries = [{ name: 'Folder', kind: 'directory' },
     { name: 'a.txt', kind: 'file', bytes: 8 }, { name: 'z.txt', kind: 'file', bytes: 1 }];
-  const sortRequests = [];
-  panel.files.list = async (directory, signal, offset, sort) => {
-    sortRequests.push(sort);
-    return { entries: sortModule.exports.sortWorkspaceEntries(entries, sort), truncated: false };
-  };
+  let listingReads = 0;
+  panel.files.directoryEntries = async () => { listingReads++; return entries; };
   const names = () => Array.from(panel.entries, entry => entry.name);
   await panel.refresh();
   panel.changeSort('name', true);
@@ -188,9 +190,26 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   assert.deepEqual(names(), ['Folder', 'a.txt', 'z.txt']);
   panel.changeSort(panel.sort.field, !panel.sort.descending);
   assert.deepEqual(names(), ['Folder', 'z.txt', 'a.txt']);
-  assert.equal(sortRequests.length, 1, 'Sorting a complete directory uses its loaded entries');
+  assert.equal(listingReads, 1, 'Changing the sort uses the loaded entries');
+
+  const filler = Array.from({ length: 200 }, (_, i) => ({ name: 'file-' + i, kind: 'file', bytes: 4 }));
+  let finishRefresh;
+  panel.files.directoryEntries = () => { listingReads++; return new Promise(resolve => { finishRefresh = resolve; }); };
+  const pendingRefresh = panel.refresh();
+  panel.changeSort('bytes', true);
+  assert.equal(listingReads, 2, 'Sorting during a refresh keeps the current read in flight');
+  finishRefresh(entries.concat(filler));
+  await pendingRefresh;
+  assert.equal(panel.truncated, true);
+  assert.deepEqual(names().slice(0, 2), ['Folder', 'a.txt'], 'A pending read uses the latest sort');
+  assert.equal(names().includes('z.txt'), false, 'The smallest file falls outside the first page');
+  panel.changeSort('bytes', false);
+  assert.deepEqual(names().slice(0, 2), ['Folder', 'z.txt'], 'Reordering can bring files from beyond the visible page');
+  assert.equal(listingReads, 2, 'Reordering a truncated list does not read the directory again');
+
+  panel.files.directoryEntries = async () => { listingReads++; return entries.slice(0, 2); };
   await panel.refresh();
-  assert.equal(sortRequests[1].field, 'bytes');
-  assert.equal(sortRequests[1].descending, false);
-  console.log('PASS file sort field and direction can be changed independently');
+  assert.equal(listingReads, 3);
+  assert.deepEqual(names(), ['Folder', 'a.txt'], 'Explicit refresh picks up directory changes');
+  console.log('PASS workspace sorting reuses the full listing, including while a refresh is pending');
 })().catch(error => { console.error(error); process.exitCode = 1; });

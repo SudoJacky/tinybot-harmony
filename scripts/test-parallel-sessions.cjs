@@ -338,7 +338,21 @@ async function main() {
     assert.equal(thread(f,'a').panelContext,undefined,'Context is consumed by exactly one submitted message');
     f.requests[0].finish('Updated');await run;
     const saved=thread(f,'a',true);assert.equal(saved.messages[0].panelContext,context,'Replay retains the captured board context');
-    f.app.setDraft('Clear me');f.app.setPanelContext(context);f.app.setDraft('');assert.equal(f.session.active.panelContext,undefined);
+    const events = [];
+    f.session.subscribe(event => events.push(event));
+    const messages = f.app.active.messages;
+    f.app.setDraft('Clear me'); f.app.setPanelContext(context);
+    assert.equal(f.app.active.panelContext, context);
+    f.app.setDraft('');
+    assert.equal(f.app.active.panelContext, undefined, 'Clearing text also clears the panel context shown in the composer');
+    assert.equal(f.session.active.panelContext, undefined);
+    const attachment = { id: 'image', name: 'image.jpg', mime: 'image/jpeg', path: 'image.jpg', size: 1 };
+    assert.equal(await f.app.setAttachments([attachment]), true);
+    assert.equal(f.app.active.attachments[0]?.id, 'image');
+    assert.equal(await f.app.setAttachments([]), true);
+    assert.equal(f.app.active.attachments.length, 0);
+    assert.equal(f.app.active.messages, messages, 'Composer-only changes preserve the transcript array');
+    assert.ok(events.every(event => event.data === undefined), 'Composer changes do not publish the full conversation history');
     console.log('PASS board context draft persistence, thread isolation, clean composer text, model delivery, replay and explicit draft clearing');
   }
   {
@@ -352,6 +366,13 @@ async function main() {
     f.requests[0].text('A streaming'); assert.equal(f.app.active.id, 'b'); assert.equal(f.app.busy, true);
     assert.equal(f.app.active.messages.at(-1).content, '');
     assert.equal(f.app.threads.find(t => t.id === 'a').messages.at(-1).content, 'A streaming');
+    const runningMessages = f.app.active.messages;
+    const photo = { id: 'photo', name: 'photo.jpg', mime: 'image/jpeg', path: 'photo.jpg', size: 1 };
+    assert.equal(await f.app.setAttachments([photo]), true);
+    assert.equal(f.app.active.attachments[0]?.id, 'photo');
+    assert.equal(f.app.active.messages, runningMessages);
+    assert.equal(thread(f, 'b', true).attachments[0]?.id, 'photo');
+    assert.equal(thread(f, 'a', true).attachments?.length || 0, 0);
     assert.equal(await f.session.deleteThread('a'), false); assert.equal(await f.session.archiveThread('a'), false);
     assert.equal(await f.session.selectThread('a'), true);
     f.session.setDraft('A queued'); await f.session.enqueueInput('followUp');

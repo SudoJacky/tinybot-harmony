@@ -116,5 +116,6 @@ export interface SessionEvent {
   tool?: ToolExecution;
   parentToolCallId?: string;
   content?: string;
+  panelContext?: string;
   step?: number;
 }
