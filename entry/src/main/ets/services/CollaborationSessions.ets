@@ -1,6 +1,5 @@
 import { applyCollaborationUpdate, collaborationUpdate, CollaborationAction, CollaborationControls, CollaborationOptions, CollaborationPacket, CollaborationOutput,
-  CollaborationMessage, CollaborationStepUpdate, CollaborationThread, CollaborationMessageState,
-  MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
+  CollaborationMessage, CollaborationStepUpdate, CollaborationThread, MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
 import { AgentStep } from '../model/Agent';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
@@ -27,7 +26,7 @@ export class CollaborationSessions {
   threadId: string = '';
   threads: CollaborationThread[] = [];
   controls?: CollaborationControls;
-  messages: CollaborationMessageState[] = [];
+  messages: CollaborationMessage[] = [];
   current?: CollaborationThread;
   draft: string = '';
   busy: boolean = false;
@@ -182,14 +181,9 @@ export class CollaborationSessions {
         const value = applyCollaborationUpdate(packet.snapshot ? undefined : this.remote?.output, packet);
         this.remote = { epoch: packet.epoch, seq: packet.seq!, output: value };
         this.current = value.thread;
-        const start = packet.snapshot ? 0 : packet.from || 0;
-        const rows = this.messages.slice(0, start);
-        value.messages.slice(start).forEach((message, index) => {
-          const previous = this.messages[start + index];
-          if (previous?.id === message.id) { previous.update(message); rows.push(previous); }
-          else { rows.push(new CollaborationMessageState(message)); }
-        });
-        this.messages = rows; this.onViewChanged(start); break;
+        this.messages = value.messages;
+        this.onViewChanged(packet.snapshot ? 0 : packet.from ?? 0);
+        break;
       default: throw new Error('Unexpected collaboration packet');
     }
   }
@@ -201,7 +195,7 @@ export class CollaborationSessions {
       if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) { throw new Error('Invalid command ID'); }
       const session = this.session!;
       if (packet.action === 'create') { reply.threadId = await session.createCollaborationThread('remote-' + id, packet.options); }
-      else if (!session.collaborationThreads().some(item => item.id === packet.threadId)) { throw new Error(t('协同会话已不存在。')); }
+      else if (!session.hasCollaborationThread(packet.threadId)) { throw new Error(t('协同会话已不存在。')); }
       else if (packet.action === 'configure' && packet.options && (packet.options.model || packet.options.approval !== undefined)) {
         await session.configureCollaborationThread(packet.threadId!, packet.options, viewer.admission);
       }
@@ -226,7 +220,7 @@ export class CollaborationSessions {
     if (!this.viewers.size) { return; }
     if (event.kind === 'stream') { return; }
     this.flushStreams();
-    if (!['stream', 'preferences', 'draft', 'selection', 'reasoning-effort'].includes(event.kind)) {
+    if (!['preferences', 'draft', 'selection', 'reasoning-effort'].includes(event.kind)) {
       this.refreshCatalog();
       for (const id of this.feeds.keys()) {
         const feed = this.feeds.get(id)!;

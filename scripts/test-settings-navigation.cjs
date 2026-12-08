@@ -228,7 +228,7 @@ function form(app, tab, entryId = '') {
     modelSpecs: [{ id: 'vision', media: { textInput: true, imageInput: true, textOutput: true } },
       { id: 'art', media: { textInput: true, imageOutput: true } }] };
   const picker = Object.assign(new ModelPicker(), { app: { providerProfiles: [providerProfile],
-    config: { configured: true, providerId: 'hinted', model: 'vision' } } });
+    defaultChatModel: { providerId: 'hinted', modelId: 'vision' } } });
   assert.equal(picker.isDefault({ providerId: 'hinted', modelId: 'vision' }), true);
   assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' }).imageInput, true);
   assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'unknown' }), undefined);

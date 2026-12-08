@@ -31,16 +31,20 @@ export function gridSnap(origin: GridRect, dx: number, dy: number, width: number
 // Work in spatial order but return the original array order for stable card identities.
 export function gridCompact(rects: GridRect[]): GridRect[] {
   const result = rects.map((rect: GridRect): GridRect => ({ x: rect.x, y: rect.y, w: rect.w, h: rect.h }));
-  const order = result.map((_rect: GridRect, index: number) => index)
-    .sort((a: number, b: number) => result[a].y - result[b].y || result[a].x - result[b].x || a - b);
-  const placed: GridRect[] = [];
-  order.forEach((index: number) => {
-    const rect = result[index];
-    rect.y = placed.filter((other: GridRect) => rect.x < other.x + other.w && rect.x + rect.w > other.x)
-      .reduce((bottom: number, other: GridRect) => Math.max(bottom, other.y + other.h), 0);
-    placed.push(rect);
-  });
+  compactGrid(result);
   return result;
+}
+
+function compactGrid(rects: GridRect[]): void {
+  const order = rects.slice().sort((a: GridRect, b: GridRect) => a.y - b.y || a.x - b.x);
+  const bottoms = new Array<number>(GRID_COLUMNS).fill(0);
+  for (const rect of order) {
+    const right = rect.x + rect.w;
+    let y = 0;
+    for (let column = rect.x; column < right; column++) { y = Math.max(y, bottoms[column]); }
+    rect.y = y;
+    for (let column = rect.x; column < right; column++) { bottoms[column] = y + rect.h; }
+  }
 }
 // Resolve the requested placement first, then close vertical gaps across the board.
 export function gridPlace(rects: GridRect[], active: number, target: GridRect): GridRect[] {
@@ -53,14 +57,17 @@ export function gridPlace(rects: GridRect[], active: number, target: GridRect): 
     .sort((a: number, b: number) => rects[a].y - rects[b].y || rects[a].x - rects[b].x || a - b);
   order.forEach((index: number) => {
     const rect = result[index];
-    let collisions = placed.filter((other: GridRect) => gridOverlap(rect, other));
-    while (collisions.length) {
-      rect.y = Math.max(...collisions.map((other: GridRect) => other.y + other.h));
-      collisions = placed.filter((other: GridRect) => gridOverlap(rect, other));
-    }
+    let bottom = rect.y;
+    do {
+      rect.y = bottom;
+      for (const other of placed) {
+        if (gridOverlap(rect, other)) { bottom = Math.max(bottom, other.y + other.h); }
+      }
+    } while (bottom > rect.y);
     placed.push(rect);
   });
-  return gridCompact(result);
+  compactGrid(result);
+  return result;
 }
 export function gridHeight(vp: number): number { return Math.max(2, Math.min(GRID_MAX_ROWS, Math.ceil((vp + GRID_GAP) / GRID_ROW_STEP))); }
 export function gridVacancy(rects: GridRect[], w: number = 5, h: number = 8): GridRect {

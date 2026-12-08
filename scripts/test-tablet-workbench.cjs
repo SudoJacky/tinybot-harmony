@@ -511,6 +511,7 @@ const Header = probe('pages/Index', 'Index', ['phoneHeader'], {
   systemMaterialAttribute() {}, t: value => value
 });
 const header = Object.assign(new Header(), { appearance: {}, moreMenu() {}, executionButton() {}, drawerReveal: 0,
+  remoteChat: { device: undefined },
   app: { ready: true, active: { messages: [] } }, browser: { permissionSaving: false },
   observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); }
 });

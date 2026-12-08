@@ -136,19 +136,28 @@ export class SessionService {
   }
   // A separate projection: never share provider credentials, preferences or unsent local drafts.
   collaborationThreads(): CollaborationThread[] {
-    return this.data.threads.filter((thread) => !thread.archived && thread.sideChatContext === undefined).map((thread): CollaborationThread => ({
+    return this.data.threads.filter((thread) => this.isCollaborationThread(thread)).map((thread) => this.collaborationSummary(thread));
+  }
+  hasCollaborationThread(id: string | undefined): boolean {
+    return this.data.threads.some((thread) => thread.id === id && this.isCollaborationThread(thread));
+  }
+  private isCollaborationThread(thread: ThreadData): boolean {
+    return !thread.archived && thread.sideChatContext === undefined;
+  }
+  private collaborationSummary(thread: ThreadData): CollaborationThread {
+    const execution = this.executions.get(thread.id)?.state;
+    const lastMessage = thread.messages[thread.messages.length - 1];
+    return {
       id: thread.id, title: thread.title, updatedAt: thread.updatedAt,
-      phase: this.executions.get(thread.id)?.state.phase || 'idle', waiting: !!this.waitingTools.get(thread.id)?.size,
-      status: thread.messages[thread.messages.length - 1]?.status,
-      error: this.application.saveError || this.executions.get(thread.id)?.state.error || thread.messages[thread.messages.length - 1]?.error || '',
+      phase: execution?.phase || 'idle', waiting: !!this.waitingTools.get(thread.id)?.size,
+      status: lastMessage?.status, error: this.application.saveError || execution?.error || lastMessage?.error || '',
       queued: (thread.pendingInputs || []).length, model: thread.modelRef?.modelId || '',
       modelRef: thread.modelRef, approval: toolApprovalMode(thread.toolApprovalMode)
-    }));
+    };
   }
   collaborationOutput(id: string): CollaborationOutput {
     const thread = this.requireThread(id);
-    const summary = this.collaborationThreads().find((item) => item.id === id);
-    if (!summary) { throw new Error(t('请先恢复对话。')); }
+    if (!this.isCollaborationThread(thread)) { throw new Error(t('请先恢复对话。')); }
     const messages = thread.messages.map((message): CollaborationMessage => {
       const tools: CollaborationTool[] = [];
       for (const step of message.steps || []) {
@@ -164,7 +173,7 @@ export class SessionService {
       return { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
         thinking: (message.steps || []).some((step) => !!step.reasoningContent), tools, steps, modelRef: message.modelRef };
     });
-    return { thread: summary, messages: messages };
+    return { thread: this.collaborationSummary(thread), messages: messages };
   }
   private collaborationUsage(usage: RequestUsage): RequestUsage {
     return { id: usage.id, provider: usage.provider, model: usage.model, startedAt: usage.startedAt,
