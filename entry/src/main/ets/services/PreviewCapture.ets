@@ -1,9 +1,16 @@
 import { PreviewScreenshot } from '../model/Agent';
+import { UiDiagnosticError } from '../model/UiRepair';
 import { Cancellation, RunCancelledError } from './Cancellation';
 
 export interface PreviewCaptureRequest { id: number; content: string; png?: boolean; }
 export interface PreviewCaptureResult extends PreviewScreenshot { png?: Uint8Array; }
-interface PendingCapture { request: PreviewCaptureRequest; start: () => void; pause: () => void; finish: (result?: PreviewCaptureResult, error?: Error) => void; }
+interface PendingCapture {
+  request: PreviewCaptureRequest;
+  start: () => void;
+  ready: () => void;
+  pause: () => void;
+  finish: (result?: PreviewCaptureResult, error?: Error) => void;
+}
 
 // The UI host renders one whole card at a time at the same width as the chat.
 export class PreviewCapture {
@@ -37,11 +44,17 @@ export class PreviewCapture {
   static isCurrent(id: number): boolean {
     return PreviewCapture.foreground && PreviewCapture.queue[0]?.request.id === id;
   }
+  static webReady(id: number): void {
+    if (PreviewCapture.isCurrent(id)) { PreviewCapture.queue[0].ready(); }
+  }
   static capture(content: string, cancellation: Cancellation, png: boolean = false): Promise<PreviewCaptureResult> {
     cancellation.check();
-    if (!PreviewCapture.listener) { return Promise.reject(new Error('Preview capture host is unavailable')); }
+    if (!PreviewCapture.listener) {
+      return Promise.reject(new UiDiagnosticError('WEB_STARTUP_FAILED', 'Preview capture host is unavailable'));
+    }
     return new Promise<PreviewCaptureResult>((resolve, reject) => {
       let settled = false, timer = -1;
+      let webReady = false;
       let unsubscribe = (): void => {};
       const finish = (result?: PreviewCaptureResult, error?: Error): void => {
         if (settled) { return; }
@@ -53,10 +66,21 @@ export class PreviewCapture {
         request: { id: ++PreviewCapture.sequence, content: content, png: png || undefined }, finish: finish,
         start: (): void => {
           const id = pending.request.id;
-          if (timer < 0) { timer = setTimeout(() => PreviewCapture.complete(id, undefined, new Error('Preview capture timed out')), 30000); }
+          if (timer < 0) {
+            timer = setTimeout(() => PreviewCapture.complete(id, undefined, new UiDiagnosticError(
+              webReady ? 'SCREENSHOT_FAILED' : 'WEB_STARTUP_FAILED',
+              webReady ? 'Preview capture timed out' : 'Preview Web startup timed out') as Error), 30000);
+          }
+        },
+        ready: (): void => {
+          if (webReady) { return; }
+          webReady = true;
+          clearTimeout(timer); timer = -1;
+          pending.start();
         },
         pause: (): void => {
           clearTimeout(timer); timer = -1;
+          webReady = false;
           pending.request = { id: ++PreviewCapture.sequence, content: content, png: png || undefined };
         }
       };

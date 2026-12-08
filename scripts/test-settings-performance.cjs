@@ -70,10 +70,10 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   const snapshot = f.session.snapshot.bind(f.session), refresh = f.session.refreshContext.bind(f.session);
   f.session.snapshot = () => { snapshots++; return snapshot(); };
   f.session.refreshContext = () => { const start = performance.now(); refresh(); contextMs += performance.now() - start; };
+  const threadViews = app.threads, messages = app.active.messages, captureIds = [];
   const update = MessageViewModel.prototype.update;
   MessageViewModel.prototype.update = function(data) { messageUpdates++; return update.call(this, data); };
   f.repository.beforeSave = held.pause;
-  const threadViews = app.threads, messages = app.active.messages, captureIds = [];
   const save = f.repository.save.bind(f.repository);
   f.repository.save = (data, ids) => { captureIds.push(ids); return save(data); };
   const start = performance.now();

@@ -6,7 +6,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { t } from '../model/I18n';
 import { UiCompiler, UiNode, UiPart, UiSavedState, UiValue, UiValues,
-  copyUiValues, uiNodeText, uiNodeVisible, uiStepValue, uiText, uiParts, validateUiState } from '../model/InteractiveUi';
+  copyUiValues, uiNodeText, uiNodeVisible, uiStepValue, uiText, UiPartParser, validateUiState } from '../model/InteractiveUi';
 import { Motion, Btn, Radius, Space, Styles } from '../common/Theme';
 import { Segmented } from '../common/Widgets';
 import { NumericSlider } from '../common/NumericSlider';
@@ -314,8 +314,9 @@ export struct InteractiveAnswer {
   saved: UiSavedState[] = [];
   onInteract: (key: string, values: UiValues, action: string) => Promise<UiValues> = async () => { throw new Error('Interactive UI handler is not connected'); };
   @State private parts: UiPart[] = [];
+  private parser: UiPartParser = new UiPartParser();
   aboutToAppear(): void { this.refresh(); }
-  private refresh(): void { this.parts = uiParts(this.content, this.streaming); }
+  private refresh(): void { this.parts = this.parser.update(this.content, this.streaming); }
   build() {
     Column({ space: Space.md }) {
       // ForEach retains keyed item closures. Read the current state by index so reused children receive new chunks.

@@ -4,8 +4,10 @@ import { getLocale, t } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
 import { discardBackupImport } from '../model/BackupImport';
 import { Diagnostics } from '../model/Diagnostics';
+import { LogError } from '../model/DiagnosticLog';
 import { CloudBackup, CloudBackupItem, cloudBackupError, latestCloudBackup } from '../services/CloudBackup';
-import { reviewBackupRestore } from './BackupRestoreReview';
+import { confirmBackupRestore, reviewBackupRestore } from './BackupRestoreReview';
+import { BackupRestoreReport } from '../model/BackupRestoreReport';
 import { AutoCloudBackup, autoCloudBackup } from '../services/AutoCloudBackup';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Motion, Btn, Space } from '../common/Theme';
@@ -15,6 +17,7 @@ import { NativeData } from '../services/NativeData';
 import { DeviceSyncStore, SyncDevice, trustedDevices } from '../services/DeviceSyncStore';
 import { sendDeviceData, receiveDeviceData } from '../services/DeviceTransfer';
 import { exportBackup, readBackup, withBackupOperation } from '../services/Backup';
+import { Cancellation } from '../services/Cancellation';
 
 @Component
 export struct BackupPanel {
@@ -25,6 +28,7 @@ export struct BackupPanel {
   @StorageProp('tinybot.foreground') @Watch('foregroundChanged') private foreground: boolean = true;
   @State private automatic: AutoCloudBackup = autoCloudBackup;
   @State private busy: boolean = false;
+  @State private canCancelRestore: boolean = false;
   @State private error: string = '';
   @State private status: string = '';
   @State private backupDate: string = '';
@@ -38,6 +42,7 @@ export struct BackupPanel {
   private deviceStore?: DeviceSyncStore;
   private transferring: boolean = false;
   private reading?: Promise<void>;
+  private restoreRequest?: Cancellation;
   private statusError: boolean = false;
 
   aboutToAppear(): void {
@@ -47,6 +52,7 @@ export struct BackupPanel {
   }
   aboutToDisappear(): void {
     this.visible = false;
+    this.restoreRequest?.cancel();
     if (!this.transferring) { this.closeDeviceStore(); }
   }
   private async closeDeviceStore(): Promise<void> {
@@ -133,14 +139,24 @@ export struct BackupPanel {
     if (this.locked()) { return; }
     this.busy = true; this.error = ''; this.statusError = false; this.needsLogin = false;
     this.status = restore ? t('正在读取备份文件…') : t('正在准备完整备份…');
+    const request = restore ? new Cancellation() : undefined;
+    this.restoreRequest = request;
+    this.canCancelRestore = request !== undefined;
     try {
       await withBackupOperation(async () => {
         const context = this.context();
-        if (restore) {
-          const data = await readBackup(context, this.app.exportSnapshot());
+        if (request) {
+          const data = await readBackup(context, this.app.exportSnapshot(), request, async (report: BackupRestoreReport) => {
+            this.canCancelRestore = false;
+            if (!this.visible) { return false; }
+            const accepted = await confirmBackupRestore(this.getUIContext(), report, request);
+            this.canCancelRestore = accepted && !request.cancelled;
+            return accepted;
+          });
+          this.canCancelRestore = false;
           if (!data) { this.status = ''; return; }
-          if (!this.visible) { this.status = ''; await discardBackupImport(data); return; }
-          if (!await reviewBackupRestore(this.getUIContext(), data)) { this.status = ''; return; }
+          if (!this.visible || request.cancelled) { this.status = ''; await discardBackupImport(data); return; }
+          this.restoreRequest = undefined;
           if (!await this.app.importSnapshot(data)) {
             throw new Error(this.app.error || this.app.saveError || t('当前无法导入数据。'));
           }
@@ -153,9 +169,18 @@ export struct BackupPanel {
       });
     } catch (error) {
       this.status = ''; this.needsLogin = error instanceof BackupLoginRequired;
+      if ((error as LogError).code === 'CANCELLED') { return; }
       this.error = (error as Error).message;
       if (!this.needsLogin) { Diagnostics.log('error', 'backup', restore ? 'local_import_failed' : 'local_export_failed', undefined, error as Error); }
-    } finally { this.busy = false; }
+    } finally {
+      this.restoreRequest = undefined;
+      this.canCancelRestore = false;
+      this.busy = false;
+    }
+  }
+  private cancelLocalRestore(): void {
+    this.restoreRequest?.cancel();
+    this.canCancelRestore = false;
   }
 
   private async discover(sending: boolean): Promise<void> {
@@ -265,6 +290,10 @@ export struct BackupPanel {
           Row({ space: Space.sm }) {
             LoadingProgress().width(20).height(20).color(this.appearance.accent)
             Text(this.status).fontSize(13).fontColor($r('app.color.text_secondary'))
+            if (this.canCancelRestore) {
+              Button(t('取消')).attributeModifier(Btn.tonal).id('cancel-local-backup-restore')
+                .onClick(() => this.cancelLocalRestore())
+            }
           }.width('100%').transition(Motion.loadingExit)
         } else if (this.status) {
           Banner({ text: this.status, danger: false, compId: 'cloud-backup-status' }).transition(Motion.contentEnter)

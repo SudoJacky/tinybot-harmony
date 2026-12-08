@@ -37,6 +37,7 @@ export interface AgentEvent {
 }
 
 export interface AgentRunRequest {
+  onDispatch?: () => void;
   toolSelection?: ToolSelection;
   toolExecution?: ToolExecutionMode;
   usageOrigin?: UsageOrigin;
@@ -171,7 +172,7 @@ export class AgentRuntime {
         const selection = JSON.parse(JSON.stringify(request.toolSelection || {})) as ToolSelection;
         validateToolSelection(selection, true);
         try {
-          model = this.providers.bind(config, this.credentials, request.usageOrigin);
+          model = this.providers.bind(config, this.credentials, request.usageOrigin, request.onDispatch);
           if (this.gate) { model = new ControlledModel(model, this.gate); }
         } catch (error) {
           bindingError = error as Error;

@@ -7,7 +7,7 @@ import { ProviderProfile, migrateProfiles, validateProviderProfiles } from '../m
 
 export const MESSAGE_SCOPE_PREFIX = 'thread-messages:';
 interface ThreadManifest { version: number; metadata: string; messageIds: string[]; }
-interface SavedThread { manifest: string; messages: Map<string, string>; capture?: CapturedThread; legacy?: boolean; }
+interface SavedThread { manifest: string; messages?: Map<string, string>; capture?: CapturedThread; legacy?: boolean; }
 interface ConversationIndex { metadata: string; threadIds: string[]; }
 
 // Launcher requests need the saved provider settings, without loading conversations or starting a UI session.
@@ -26,35 +26,45 @@ function appIndex(snapshot: CapturedRecords): string {
 }
 
 function threadManifest(thread: CapturedThread): string {
-  const manifest: ThreadManifest = { version: 2, metadata: thread.metadata, messageIds: Array.from(thread.messages.keys()) };
-  return JSON.stringify(manifest);
+  return '{"version":2,"metadata":' + JSON.stringify(thread.metadata) + ',"messageIds":' + thread.messageIdsJson + '}';
+}
+
+function savedRow(thread: SavedThread | undefined, id: string): string | undefined {
+  return thread?.capture ? thread.capture.row(id) : thread?.messages?.get(id);
 }
 
 function threadChanges(records: StoredRecord[], id: string, thread: CapturedThread, previous?: SavedThread): SavedThread {
   if (previous?.capture === thread) { return previous; }
-  const manifest = threadManifest(thread);
+  const manifest = previous?.capture?.metadata === thread.metadata && previous.capture.messageIdsJson === thread.messageIdsJson ?
+    previous.manifest : threadManifest(thread);
   const scope = MESSAGE_SCOPE_PREFIX + id;
   if (previous?.legacy) {
     // Convert an inline transcript atomically on its first change. An unrelated save can leave it in place.
     if (manifest === previous.manifest) {
       let unchanged = true;
       for (const key of thread.messages.keys()) {
-        if (previous.messages.get(key) !== thread.messages.get(key)) { unchanged = false; break; }
+        if (savedRow(previous, key) !== thread.row(key)) { unchanged = false; break; }
       }
       if (unchanged) { return previous; }
     }
     previous = undefined;
   }
   if (manifest !== previous?.manifest) { records.push({ scope: 'thread', id: id, text: manifest }); }
-  if (thread.messages !== previous?.messages) {
-    thread.messages.forEach((text, key) => {
-      if (text !== previous?.messages.get(key)) { records.push({ scope: scope, id: key, text: text }); }
-    });
-    previous?.messages.forEach((_text, key) => {
-      if (!thread.messages.has(key)) { records.push({ scope: scope, id: key }); }
-    });
+  if (!thread.sameRows(previous?.capture)) {
+    const row = thread.changedRow(previous?.capture);
+    if (row) {
+      if (row.text !== savedRow(previous, row.id)) { records.push({ scope: scope, id: row.id, text: row.text }); }
+    } else {
+      const messages = thread.messages;
+      messages.forEach((text, key) => {
+        if (text !== savedRow(previous, key)) { records.push({ scope: scope, id: key, text: text }); }
+      });
+      (previous?.capture?.messages || previous?.messages)?.forEach((_text, key) => {
+        if (!messages.has(key)) { records.push({ scope: scope, id: key }); }
+      });
+    }
   }
-  return { manifest: manifest, messages: thread.messages, capture: thread };
+  return { manifest: manifest, capture: thread };
 }
 
 export function conversationRecords(snapshot: CapturedRecords): StoredRecord[] {
@@ -134,7 +144,9 @@ export class ArkDataConversationStore implements SessionRepository {
         if (next.has(id)) { return; }
         changes.push({ scope: 'thread', id: id });
         if (!before.legacy) {
-          for (const key of before.messages.keys()) { changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key }); }
+          (before.capture?.messages || before.messages)?.forEach((_text, key) => {
+            changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key });
+          });
         }
       });
       await db.commit(changes);

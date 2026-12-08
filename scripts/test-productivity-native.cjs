@@ -45,7 +45,7 @@ const fileIo = {
     const h = await fs.promises.open(nativePath(p), mode).catch(error=>{if(error.code==='ENOENT')error.code=13900002;throw error;});
     handles.set(h.fd, h); handlePaths.set(h.fd, nativePath(p)); if(flags & 36)writableHandles.add(h.fd); return { fd: h.fd };
   },
-  read: async (fd, bytes) => (await handles.get(fd).read(new Uint8Array(bytes))).bytesRead,
+  read: async (fd, bytes, options) => (await handles.get(fd).read(new Uint8Array(bytes), 0, bytes.byteLength, options?.offset ?? null)).bytesRead,
   write: async (fd, bytes, options) => {
     if(cancelSharedWrite && handlePaths.get(fd).includes('external')) {
       await handles.get(fd).write(new Uint8Array(bytes).slice(0,3),0,3,options.offset);
@@ -475,6 +475,44 @@ async function test(name, run) {
     fs.writeFileSync(incoming,Buffer.from([0xff,0xff]));const binary=await Attachments.import(incoming,false);
     assert.deepEqual(fs.readFileSync(Attachments.path(binary)),Buffer.from([0xff,0xff]));
   });
+  await test('model image hydration reuses bounded payloads per run and checks cancellation', async () => {
+    const root = '/sandbox/model-image-cache';
+    Attachments.configure(root);
+    fs.mkdirSync(nativePath(root + '/attachments'), { recursive: true });
+    const bytes = Buffer.alloc(256 * 1024, 7);
+    const attachments = Array.from({ length: 3 }, (_, i) => {
+      const id = 'hydrated-' + i;
+      fs.writeFileSync(nativePath(root + '/attachments/' + id + '.jpg'), bytes);
+      return { id, name: id + '.jpg', mime: 'image/jpeg', path: id + '.jpg', size: bytes.length };
+    });
+    const messages = [{ role: 'user', content: 'Three images', attachments }];
+    const originalOpen = fileIo.open, originalRead = fileIo.read;
+    let opens = 0, requested = 0, openedHandle, stop;
+    fileIo.open = async (...args) => { opens++; const file = await originalOpen(...args); openedHandle = file.fd; return file; };
+    fileIo.read = async (fd, buffer) => {
+      requested += buffer.byteLength;
+      const count = await originalRead(fd, buffer);
+      stop?.cancel();
+      return count;
+    };
+    try {
+      const run = new Cancellation();
+      const expected = 'data:image/jpeg;base64,' + bytes.toString('base64');
+      for (let i = 0; i < 5; i++) {
+        const [hydrated] = await Attachments.hydrate(messages, run);
+        assert.deepEqual(Array.from(hydrated.images), [expected, expected, expected]);
+      }
+      assert.equal(opens, 3);
+      assert.ok(requested < 1024 * 1024, 'Read buffers follow actual file sizes');
+      stop = new Cancellation();
+      await assert.rejects(Attachments.hydrate(messages, stop), error => error.code === 'CANCELLED');
+      assert.equal(opens, 4, 'A different run reads fresh bytes and cancellation stops before the next image');
+      assert.equal(handles.has(openedHandle), false);
+    } finally {
+      fileIo.open = originalOpen; fileIo.read = originalRead; Attachments.configure(fixture);
+    }
+  });
+
   await test('drawing attachments encode, persist and hydrate images for all model protocols',async()=>{
     Attachments.configure(fixture);
     const previousImage=kits['@kit.ImageKit'].image;
@@ -3106,6 +3144,20 @@ async function test(name, run) {
     const checkpointBytes = Buffer.byteLength(writes[0].text);
     assert.ok(checkpointBytes < 9000);
     console.log('  200 x 8 KiB messages, one-byte edit: 1 message record, ' + checkpointBytes + ' payload bytes');
+    const watched = chat.messages[0], rowId = watched.id;
+    let oldIds = 0;
+    Object.defineProperty(watched, 'id', { enumerable: true, configurable: true, get() { oldIds++; return rowId; } });
+    const savedBodies = [];
+    const writesInFlight = [];
+    for (const suffix of ['first', 'second', 'third']) {
+      answer.content += suffix;
+      savedBodies.push(JSON.stringify(answer));
+      writesInFlight.push(store.save(data, [chat.id], [{ threadId: chat.id, messageId: answer.id }]));
+    }
+    await Promise.all(writesInFlight);
+    assert.deepEqual(Array.from(writes, row => row.text), [savedBodies.at(-1)]);
+    assert.equal(oldIds, 0, 'Steady checkpoints do not traverse the old message IDs');
+    Object.defineProperty(watched, 'id', { value: rowId, enumerable: true, configurable: true, writable: true });
     const first = chat.messages[0], original = first.content;
     let historicalReads = 0;
     Object.defineProperty(first, 'content', { enumerable: true, get() { historicalReads++; return original; } });

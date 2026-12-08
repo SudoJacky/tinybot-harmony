@@ -3,6 +3,8 @@ import { image } from '@kit.ImageKit';
 import { PreviewCapture, PreviewCaptureRequest } from '../services/PreviewCapture';
 import { Attachments } from '../services/Attachments';
 import { UiCompiler, UiNode, uiNodeVisible, uiParts } from '../model/InteractiveUi';
+import { UiDiagnosticError } from '../model/UiRepair';
+import { Attachment } from '../model/Productivity';
 import { Space } from '../common/Theme';
 import { InteractiveAnswer } from './InteractiveAnswer';
 
@@ -28,14 +30,29 @@ struct PreviewCaptureView {
         if (visible) { this.waiting.add('0:' + part.key + '/' + node.id); }
       }
     }
+    this.schedule();
   }
   aboutToDisappear(): void { this.mounted = false; clearTimeout(this.timer); }
   private schedule(): void {
     clearTimeout(this.timer);
-    if (this.mounted && PreviewCapture.isCurrent(this.request.id) && !this.capturing && !this.waiting.size && this.cardWidth > 0) {
+    if (!this.mounted || !PreviewCapture.isCurrent(this.request.id) || this.capturing || this.waiting.size) { return; }
+    PreviewCapture.webReady(this.request.id);
+    if (this.cardWidth > 0) {
       // Area changes reset the delay; capture the settled layout, not the loading placeholder.
       this.timer = setTimeout(() => { this.capture(); }, 200);
     }
+  }
+  private onWebReady(id: string, error: string): void {
+    if (!this.mounted || !PreviewCapture.isCurrent(this.request.id) || !this.waiting.has(id)) { return; }
+    if (error) {
+      const surface = id.slice(id.indexOf(':') + 1, id.lastIndexOf('/'));
+      const node = id.slice(id.lastIndexOf('/') + 1);
+      PreviewCapture.complete(this.request.id, undefined, new UiDiagnosticError('WEB_STARTUP_FAILED',
+        'surface=' + surface + ' node=' + node + '\n' + error, { surface: surface, node: node, field: 'node.data' }) as Error);
+      return;
+    }
+    this.waiting.delete(id);
+    this.schedule();
   }
   private async png(pixel: image.PixelMap): Promise<Uint8Array | undefined> {
     if (!this.request.png) { return undefined; }
@@ -47,28 +64,36 @@ struct PreviewCaptureView {
     if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
     this.capturing = true;
     let pixel: image.PixelMap | undefined;
+    let attachment: Attachment | undefined;
     try {
       pixel = await this.getUIContext().getComponentSnapshot().get('preview-capture-' + this.request.id,
         { waitUntilRenderFinished: true });
       if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
       const png = await this.png(pixel);
       if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
-      const attachment = await Attachments.savePreview(pixel);
       const info = await pixel.getImageInfo();
+      if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
+      attachment = await Attachments.savePreview(pixel);
       if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
       if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'preview', 'captured', { operationId: this.request.id, width: info.size.width, height: info.size.height, widthVp: this.cardWidth }); };
       PreviewCapture.complete(this.request.id, { image: attachment, width: info.size.width, height: info.size.height, viewportWidth: this.cardWidth, png: png });
+      attachment = undefined;
     } catch (error) {
       if (this.mounted && PreviewCapture.isCurrent(this.request.id)) { PreviewCapture.complete(this.request.id, undefined, error as Error); }
-    } finally { await pixel?.release(); }
+    } finally {
+      try { await pixel?.release(); }
+      finally {
+        if (attachment) {
+          try { await Attachments.discardImportedFile(attachment); }
+          catch (error) { Diagnostics.log('warn', 'preview', 'cleanup_failed', { operationId: this.request.id }, error as Error); }
+        }
+      }
+    }
   }
   build() {
     Column() {
       InteractiveAnswer({ content: this.request.content, available: true, snapshotMode: true, allowSurface: true, frameless: true,
-        onWebReady: (id: string, error: string) => {
-          if (error) { PreviewCapture.complete(this.request.id, undefined, new Error(error)); return; }
-          this.waiting.delete(id); this.schedule();
-        } })
+        onWebReady: (id: string, error: string) => this.onWebReady(id, error) })
     }.id('preview-capture-' + this.request.id).width('100%').backgroundColor($r('app.color.page_background'))
       .onAreaChange((_old: Area, area: Area) => { this.cardWidth = Number(area.width); this.schedule(); })
   }

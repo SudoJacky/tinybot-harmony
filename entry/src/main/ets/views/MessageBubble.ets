@@ -19,6 +19,7 @@ import { MarkdownView } from './MarkdownView';
 import { ImageViewer } from './ImageViewer';
 import { InteractiveAnswer } from './InteractiveAnswer';
 import { UiValues } from '../model/InteractiveUi';
+import { AnswerReferenceParser } from '../model/AnswerReferences';
 import { DocumentPreview } from './DocumentPreview';
 import { FileAnnotationList } from './FileAnnotationList';
 import { BrowserAnnotationCard } from './BrowserAnnotationCard';
@@ -52,6 +53,7 @@ interface AnswerStepProjection {
   latest: string[];
   parts: PublishedAnswerPart[];
   previews: PublishedPreview[];
+  parser: AnswerReferenceParser;
 }
 
 function TEAM_ACTIONS(): Record<string, string> { return { 'pause': t("暂停派发"), 'cancel': t("取消员工"), 'retry': t("重试任务") }; }
@@ -381,9 +383,10 @@ export struct MessageBubble {
       previous.status === status && previous.latest === latest) { return previous; }
     // Keyed ArkUI callbacks can read current parts without reparsing the reply for
     // each property. Streaming updates may change text within the same step.
+    const parser = previous?.messageId === id ? previous.parser : new AnswerReferenceParser();
     const projection: AnswerStepProjection = { messageId: id, steps: steps, content: content, status: status, latest: latest,
-      parts: step ? publishedAnswerParts(id, steps, index, status, latest) : [],
-      previews: step ? stepPreviews(id, step, index, latest) : [] };
+      parts: step ? publishedAnswerParts(id, steps, index, status, latest, parser) : [],
+      previews: step ? stepPreviews(id, step, index, latest) : [], parser: parser };
     this.answerProjections.set(index, projection);
     return projection;
   }

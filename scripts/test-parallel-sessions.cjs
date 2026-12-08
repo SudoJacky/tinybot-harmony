@@ -21,7 +21,7 @@ const { modelConfig } = from('model/ProviderProfiles');
 const { ProviderRegistry } = from('services/providers/ProviderRegistry');
 const { AgentRuntime } = from('services/AgentRuntime');
 const { SessionService } = from('services/SessionService');
-const { ChatViewModel } = from('viewmodel/ChatViewModel');
+const { ChatViewModel, MessageViewModel } = from('viewmodel/ChatViewModel');
 const { Cancellation, RunCancelledError } = from('services/Cancellation');
 const { ToolApproval } = from('services/ToolApproval');
 const { BrowserSession } = from('services/BrowserSession');
@@ -76,6 +76,73 @@ async function start(f, id, prompt = id) {
   return { done: f.session.send() };
 }
 async function main() {
+  {
+    let projections = 0;
+    const update = MessageViewModel.prototype.update;
+    MessageViewModel.prototype.update = function(data) { projections++; return update.call(this, data); };
+    try {
+      const f = await fixture(data => {
+        data.threads = Array.from({ length: 100 }, (_, chat) => ({ ...data.threads[0], id: 'cold-' + chat,
+          messages: Array.from({ length: 50 }, (_, i) => ({ id: 'm-' + i, role: i % 2 ? 'assistant' : 'user',
+            content: 'History for chat #' + chat, status: 'complete', error: '' })) }));
+        data.activeThreadId = 'cold-0';
+      });
+      assert.equal(projections, 0);
+      assert.deepEqual(Array.from(f.app.filteredThreads('chat #99', false), row => row.id), ['cold-99']);
+      assert.equal(projections, 0, 'A full search does not allocate any message view models');
+      for (let index = 0; index < f.app.active.records.length; index++) { assert.ok(f.app.active.messageAt(index)); }
+      assert.equal(projections, 50);
+      assert.equal(f.app.active.messageAt(0), f.app.active.message('m-0'));
+      assert.equal(projections, 50, 'Accessing the same message reuses the projected row');
+    } finally { MessageViewModel.prototype.update = update; }
+    console.log('PASS 5,000 cold-start messages are searchable while only 50 requested rows are projected');
+  }
+  {
+    const f = await fixture(data => {
+      data.threads[0].messages = Array.from({ length: 2000 }, (_, i) => ({ id: 'm' + i,
+        role: i % 2 ? 'assistant' : 'user', content: 'history', status: 'complete', error: '' }));
+    });
+    assert.equal(await f.app.openMessage('a', 'm1980'), true);
+    assert.equal(f.app.visibleMessageCount, 60);
+    assert.equal(f.app.historyWindowEnd, 0);
+    assert.equal(await f.app.openMessage('a', 'm300'), true);
+    assert.equal(f.app.visibleMessageCount, 60);
+    assert.equal(f.app.historyWindowEnd, 331);
+    assert.equal(await f.app.selectThread('b'), true);
+    assert.equal(f.app.historyWindowEnd, 0);
+    console.log('PASS seeking recent and early search hits preserves a 60-message window');
+  }
+  {
+    const f = await fixture(data => {
+      for (const chat of data.threads) {
+        chat.messages = Array.from({ length: 1000 }, (_, i) => ({ id: chat.id + i, role: i % 2 ? 'assistant' : 'user',
+          content: 'history', status: 'complete', error: '' }));
+      }
+    });
+    const chats = f.app.threads.slice();
+    let updates = 0;
+    const update = MessageViewModel.prototype.update;
+    MessageViewModel.prototype.update = function(message) { updates++; return update.call(this, message); };
+    try {
+      const held = gate();
+      const failure = f.repository.beforeSave;
+      f.repository.beforeSave = async () => { await held.promise; throw Error('archive write failed'); };
+      const failed = f.session.archiveThreads(['a'], true);
+      held.open();
+      assert.equal(await failed, false);
+      assert.equal(f.app.active.id, 'a');
+      assert.equal(chats[0].archived, false);
+      f.repository.beforeSave = failure;
+      assert.equal(await f.session.archiveThreads(['a', 'b'], true), true);
+      assert.ok(!['a', 'b'].includes(f.app.active.id), 'Archiving all old chats creates and selects a usable replacement');
+      assert.ok(chats.every(chat => chat.archived));
+      assert.equal(await f.session.archiveThreads(['a'], false), true);
+      assert.equal(chats[0].archived, false);
+      assert.deepEqual(f.writeScopes.at(-1), ['a']);
+      assert.equal(updates, 0, 'Archiving and restoring do not reproject unchanged history');
+    } finally { MessageViewModel.prototype.update = update; }
+    console.log('PASS archive rollback, durable replacement selection and restore avoid projecting unchanged transcripts');
+  }
   for (const action of ['stop', 'stopAll']) {
     const f = await fixture();
     const before = f.repository.saved;
@@ -456,7 +523,7 @@ async function main() {
     });
     let activeReads = 0, otherReads = 0;
     for (const row of f.app.threads) {
-      for (const message of row.messages) {
+      for (const message of row.records) {
         let content = message.content;
         Object.defineProperty(message, 'content', {
           get() { if (row === f.app.active) activeReads++; else otherReads++; return content; },
@@ -469,7 +536,7 @@ async function main() {
     }
     assert.equal(activeReads + otherReads, 20_000, 'Extending a miss reuses all known misses');
     activeReads = otherReads = 0;
-    const tail = f.app.active.messages.at(-1);
+    const tail = f.app.active.records.at(-1);
     f.app.project({ kind: 'stream', state: f.session.state,
       stream: [{ threadId: f.app.active.id, messageId: tail.id, step: 0, content: 'Found xyz12345 in the reply' }] });
     assert.equal(f.app.filteredThreads('xyz12345', false)[0], f.app.active);

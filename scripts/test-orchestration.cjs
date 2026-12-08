@@ -30,6 +30,7 @@ const { TeamTools, TeamToolLane } = load(root + '/services/TeamCoordinator');
 const { Cancellation } = load(root + '/services/Cancellation');
 const { validateSteps, interruptTools, stepMessages } = load(root + '/model/Agent');
 const { stepEntry } = load(root + '/model/ContextProjection');
+const { UiDiagnosticError } = load(root + '/model/UiRepair');
 const { collectFileOperations } = load(root + '/model/FileOperations');
 const { emptyData, parseAppData } = load(root + '/model/Conversation');
 const executor = { async execute(code, catalog, invoke) {
@@ -210,9 +211,9 @@ async function visualizeScenarios() {
         return {path,version:versions.get(path),written:true,bytes:after.length,before,after};
       }
     };
-    const preview = new PreviewTools(store, async content => {
-      events.push('startup');if(content.includes('BROKEN'))throw Error('fixture startup failed');
-    }, async () => {
+    const preview = new PreviewTools(store, async () => assert.fail('Capture handles startup validation'), async content => {
+      events.push('startup');
+      if(content.includes('BROKEN'))throw new UiDiagnosticError('WEB_STARTUP_FAILED', 'fixture startup failed');
       events.push('capture');if(options.captureFailure)throw Error('fixture capture failed');
       return {image,width:360,height:240,viewportWidth:360};
     });

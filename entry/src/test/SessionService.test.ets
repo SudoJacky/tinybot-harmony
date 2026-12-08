@@ -214,9 +214,13 @@ export default function sessionServiceTests(): void {
 
     it('batchKeepsStateAndPendingTeamSelectionsWhenSavingFails', 0, async () => {
       for (const remove of [false, true]) {
-        const f = new Fixture(batchSeed()); await f.session.initialize(); await f.session.setTeamEnabled(true);
-        let published = f.session.snapshot();
-        f.session.subscribe((event: SessionEvent) => { if (event.data) { published = event.data; } });
+        const f = new Fixture(batchSeed()); await f.session.initialize();
+        let publishedTeam = false;
+        f.session.subscribe((event: SessionEvent) => {
+          if (event.data) { publishedTeam = active(event.data).teamEnabled === true; }
+          if (event.thread?.id === 'thread-1') { publishedTeam = event.thread.teamEnabled === true; }
+        });
+        await f.session.setTeamEnabled(true);
         const before = JSON.stringify(f.session.snapshot()); const saved = f.repository.saved;
         f.repository.beforeSave = async () => { throw new Error('batch disk failure'); };
         expect(remove ? await f.session.deleteThreads(['thread-1', 'selected']) :
@@ -225,7 +229,7 @@ export default function sessionServiceTests(): void {
         expect(f.repository.saved).assertEqual(saved);
         expect(f.session.state.error.includes('batch disk failure')).assertTrue();
         expect(f.resources.errors.some((error) => error.includes('batch disk failure'))).assertTrue();
-        expect(active(published).teamEnabled).assertTrue();
+        expect(publishedTeam).assertTrue();
       }
     });
 

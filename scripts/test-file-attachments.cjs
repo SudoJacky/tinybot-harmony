@@ -28,7 +28,10 @@ const fileIo = {
   stat: p => typeof p === 'number' ? handles.get(p).stat() : fs.promises.stat(disk(p)),
   open: async (p, flags) => { const handle = await fs.promises.open(disk(p), flags & 4 ? 'w' : 'r'); handles.set(handle.fd, handle); return { fd: handle.fd }; },
   close: async file => { const fd = typeof file === 'number' ? file : file.fd; const handle = handles.get(fd); handles.delete(fd); await handle.close(); },
-  read: async (fd, bytes) => { jsReads++; return (await handles.get(fd).read(new Uint8Array(bytes))).bytesRead; },
+  read: async (fd, bytes, options) => {
+    jsReads++;
+    return (await handles.get(fd).read(new Uint8Array(bytes), 0, bytes.byteLength, options?.offset ?? null)).bytesRead;
+  },
   write: async (fd, bytes, options) => (await handles.get(fd).write(new Uint8Array(bytes), 0, bytes.byteLength, options.offset)).bytesWritten,
   fsync: fd => handles.get(fd).sync(), unlink: p => fs.promises.unlink(disk(p)),
   listFile: p => fs.promises.readdir(disk(p)), rename: (a, b) => fs.promises.rename(disk(a), disk(b)),
@@ -501,7 +504,8 @@ async function main() {
 }
 async function largeBackupTest() {
   const { createBackupFile, readBackupFile, exportBackup } = load('services/Backup');
-  const { writeBackupArchive, openBackupArchive, cleanupBackupArchive } = load('services/BackupArchive');
+  const { writeBackupArchive, openBackupArchive } = load('services/BackupArchive');
+  const { Cancellation } = load('services/Cancellation');
   const app = '/sandbox/large-backup', target = '/sandbox/large-restored';
   fs.mkdirSync(disk(app + '/workspace/large'), { recursive: true });
   fs.mkdirSync(disk(app + '/cache'), { recursive: true });
@@ -515,20 +519,58 @@ async function largeBackupTest() {
   const data = emptyData(); data.activeThreadId = 'large';
   data.threads = [{ id: 'large', title: 'Large backup', updatedAt: 1, messages: [] }];
   const originalRead = fileIo.read, originalWrite = fileIo.write;
-  let maximumRead = 0, maximumWrite = 0;
-  fileIo.read = async (fd, bytes) => { maximumRead = Math.max(maximumRead, bytes.byteLength); return originalRead(fd, bytes); };
-  fileIo.write = async (fd, bytes, options) => { maximumWrite = Math.max(maximumWrite, bytes.byteLength); return originalWrite(fd, bytes, options); };
+  let maximumRead = 0, maximumWrite = 0, bytesWritten = 0;
+  let duringRead;
+  fileIo.read = async (fd, bytes, options) => {
+    maximumRead = Math.max(maximumRead, bytes.byteLength);
+    const count = await originalRead(fd, bytes, options);
+    duringRead?.(options, count);
+    return count;
+  };
+  fileIo.write = async (fd, bytes, options) => {
+    maximumWrite = Math.max(maximumWrite, bytes.byteLength);
+    const written = await originalWrite(fd, bytes, options);
+    bytesWritten += written;
+    return written;
+  };
   try {
     const backup = await createBackupFile(context, data);
     assert.ok(backup.endsWith('.tinybot'));
     const size = fs.statSync(disk(backup)).size;
     assert.ok(size > 20 * 1024 * 1024 && size < payload.length + 4096, 'raw files have no Base64 expansion');
+    bytesWritten = 0;
+    await assert.rejects(readBackupFile(restoreContext, backup, emptyData(), undefined, 'copy', new Cancellation(), async report => {
+      assert.equal(report.added, 1);
+      assert.equal(bytesWritten, 0, 'the confirmation is shown before staging');
+      return false;
+    }), { code: 'CANCELLED' });
+    assert.deepEqual(fs.readdirSync(disk(target)), ['cache']);
+    assert.equal(handles.size, 0);
+    const signal = new Cancellation();
+    duringRead = (options, count) => { if (!options && count === 256 * 1024) signal.cancel(); };
+    await assert.rejects(readBackupFile(restoreContext, backup, emptyData(), undefined, 'copy', signal), { code: 'CANCELLED' });
+    assert.deepEqual(fs.readdirSync(disk(target)), ['cache']);
+    assert.equal(handles.size, 0);
+    const stagingSignal = new Cancellation();
+    duringRead = options => { if (options) stagingSignal.cancel(); };
+    await assert.rejects(readBackupFile(restoreContext, backup, emptyData(), undefined, 'copy', stagingSignal), { code: 'CANCELLED' });
+    assert.deepEqual(fs.readdirSync(disk(restoreContext.cacheDir)), []);
+    assert.equal(fs.existsSync(disk(target + '/workspace/large/payload.bin')), false);
+    assert.equal(fs.existsSync(disk(target + '/workspace/large/empty.txt')), false);
+    assert.equal(handles.size, 0);
+    duringRead = undefined;
+    bytesWritten = 0;
     const restored = await readBackupFile(restoreContext, backup, emptyData());
     assert.equal(restored.threads[0].id, 'large');
     assert.deepEqual(fs.readFileSync(disk(target + '/workspace/large/payload.bin')), payload);
     assert.equal(fs.statSync(disk(target + '/workspace/large/empty.txt')).size, 0);
     assert.ok(maximumRead <= 256 * 1024 && maximumWrite <= 256 * 1024, 'binary I/O stays bounded');
     assert.deepEqual(fs.readdirSync(disk(target + '/cache')), [], 'successful restore cleans staging');
+    assert.equal(bytesWritten, payload.length);
+    bytesWritten = 0;
+    const repeated = await readBackupFile(restoreContext, backup, restored);
+    assert.equal(repeated.threads.length, 0);
+    assert.equal(bytesWritten, 0, 'repeat import verifies, then skips staging existing workspace files');
     const picker = kits['@kit.CoreFileKit'].picker.DocumentViewPicker.prototype;
     picker.save = async options => { assert.ok(options.newFileNames[0].endsWith('.tinybot')); return [app + '/exported.tinybot']; };
     await exportBackup(context, data);
@@ -544,11 +586,21 @@ async function largeBackupTest() {
     const bad = app + '/cache/bad.tinybot';
     const rejected = '/sandbox/rejected-backup'; fs.mkdirSync(disk(rejected + '/cache'), { recursive: true });
     const rejectContext = { cacheDir: rejected + '/cache', getApplicationContext: () => ({ filesDir: rejected }) };
+    fs.writeFileSync(disk(bad), pristine);
+    await assert.rejects(readBackupFile(rejectContext, bad, emptyData(), undefined, 'copy', new Cancellation(), async () => {
+      const modified = fs.openSync(disk(bad), 'r+');
+      try { fs.writeSync(modified, corrupt.subarray(-33, -32), 0, 1, corrupt.length - 33); }
+      finally { fs.closeSync(modified); }
+      return true;
+    }), /不完整或已损坏/);
+    assert.deepEqual(fs.readdirSync(disk(rejectContext.cacheDir)), [], 'changed bytes are rejected and staging is removed');
+    const separate = '/sandbox/unverified-backup'; fs.mkdirSync(disk(separate + '/cache'), { recursive: true });
+    const unverified = { cacheDir: separate + '/cache', getApplicationContext: () => ({ filesDir: separate }) };
     for (const bytes of [corrupt, pristine.subarray(0, -1), Buffer.concat([pristine, Buffer.from([0])])]) {
       fs.writeFileSync(disk(bad), bytes);
-      await assert.rejects(readBackupFile(rejectContext, bad, emptyData()), /不完整或已损坏/);
-      assert.deepEqual(fs.readdirSync(disk(rejected)), ['cache'], 'corruption never reaches app files');
-      assert.deepEqual(fs.readdirSync(disk(rejected + '/cache')), [], 'failed restore cleans staging');
+      await assert.rejects(readBackupFile(unverified, bad, emptyData()), /不完整或已损坏/);
+      assert.deepEqual(fs.readdirSync(disk(separate)), ['cache'], 'corruption never reaches app files');
+      assert.deepEqual(fs.readdirSync(disk(unverified.cacheDir)), [], 'failed restore cleans staging');
     }
     const invalidIndex = Buffer.from(pristine.subarray(0, 12)); invalidIndex.writeUInt32LE(0xffffffff, 8);
     fs.writeFileSync(disk(bad), invalidIndex);
@@ -565,14 +617,15 @@ async function largeBackupTest() {
     assert.deepEqual(fs.readdirSync(disk(rejected + '/cache')), []);
 
     // Native APIs can return short reads/writes without an error.
-    fileIo.read = async (fd, bytes) => {
+    fileIo.read = async (fd, bytes, options) => {
       const part = new ArrayBuffer(Math.min(7, bytes.byteLength));
-      const count = await originalRead(fd, part); new Uint8Array(bytes).set(new Uint8Array(part, 0, count)); return count;
+      const count = await originalRead(fd, part, options); new Uint8Array(bytes).set(new Uint8Array(part, 0, count)); return count;
     };
     fileIo.write = (fd, bytes, options) => originalWrite(fd, bytes.slice(0, 11), options);
     envelope.files[0].bytes = '0';
-    await writeBackupArchive(bad, JSON.stringify(envelope), [app + '/workspace/large/empty.txt']);
+    await writeBackupArchive(bad, JSON.stringify(envelope), [new Uint8Array(43).fill(7)]);
     await readBackupFile(rejectContext, bad, emptyData());
+    assert.deepEqual(fs.readFileSync(disk(rejected + '/workspace/large/valid.txt')), Buffer.alloc(43, 7));
     fileIo.read = originalRead;
     fileIo.write = async () => { throw Error('injected backup disk full'); };
     const failed = app + '/cache/failed.tinybot';
@@ -587,7 +640,7 @@ async function largeBackupTest() {
     await writeBackupArchive(bad, 'x'.repeat(metadataLength), []);
     const opened = await openBackupArchive(bad, context.cacheDir);
     assert.equal(opened.metadata.length, metadataLength);
-    await cleanupBackupArchive(opened.directory);
+    await opened.close();
     const legacyData = emptyData(); legacyData.config.userDocument = 'y'.repeat(20 * 1024 * 1024 + 1);
     fs.writeFileSync(disk(bad), JSON.stringify({ format:'tinybot-harmony.backup.v2', data:legacyData, attachments:[], files:[] }));
     const legacyRestored = await readBackupFile(restoreContext, bad, emptyData());

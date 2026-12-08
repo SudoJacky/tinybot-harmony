@@ -149,6 +149,18 @@ console.log('PASS lazy row identity, retained disclosure/height state, thread sw
 }
 
 {
+  const row = id => ({ id, role: 'assistant', content: id, status: 'complete', error: '' });
+  const thread = new ThreadViewModel({ ...data, messages: [row('before')] });
+  const source = new MessageListSource();
+  const project = (index, record) => thread.messageAt(index, record);
+  source.update(thread.id, thread.records, 1, false, 1, project);
+  thread.updateTranscript({ start: 0, messages: [{ data: row('after'), selected: 0, count: 1 }] });
+  assert.equal(source.getData(0).id, 'before', 'An outgoing source never projects the replacement under the old row');
+  source.update(thread.id, thread.records, 1, true, 1, project);
+  assert.equal(source.getData(0).id, 'after');
+}
+
+{
   let rowReads = 0;
   const rows = new Proxy(Array.from({ length: 2400 }, (_, id) => ({ id: String(id) })), {
     get(target, key) {

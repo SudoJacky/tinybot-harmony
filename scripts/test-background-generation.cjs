@@ -6,6 +6,7 @@ const root = path.resolve(__dirname, '../entry/src'), cache = new Map(), leases 
 let sequence = 0, startCalls = 0, stopCalls = 0, acquireFailure, releaseFailure, now = 0, timerId = 0;
 let beforeStart = async () => {}, beforeStop = async () => {}, beforeAck = async () => {};
 let notificationsEnabled = true, authorizationCalls = 0, authorizationFailure, publishFailure, beforeNotificationAgent = async () => {};
+let beforeAuthorization = async () => {};
 const notifications = [];
 const context = { abilityInfo: { bundleName: 'cn.tinybot.app', name: 'EntryAbility' } };
 const noOp = () => {};
@@ -38,7 +39,7 @@ const mocks = {
   } }, '@kit.BackgroundTasksKit': { backgroundTaskManager }, '@ohos/hypium': {},
   '@kit.NotificationKit': { notificationManager: {
     isNotificationEnabled: async () => notificationsEnabled,
-    async requestEnableNotification(ctx) { assert.equal(ctx, context); authorizationCalls++; if (authorizationFailure) throw authorizationFailure; notificationsEnabled = true; },
+    async requestEnableNotification(ctx) { assert.equal(ctx, context); authorizationCalls++; await beforeAuthorization(); if (authorizationFailure) throw authorizationFailure; notificationsEnabled = true; },
     async publish(request) { if (publishFailure) throw publishFailure; notifications.push(request); },
     SlotType: { SERVICE_INFORMATION: 2 }, ContentType: { NOTIFICATION_CONTENT_BASIC_TEXT: 0 }
   } },
@@ -103,15 +104,27 @@ async function advance(ms) {
   const { Diagnostics } = load(path.join(root, 'main/ets/model/Diagnostics'));
   const { Fixture } = load(path.join(root, 'test/SessionService.test'));
   const logs = []; Diagnostics.start(); Diagnostics.configureLogSink(event => logs.push(event)); const ability = new EntryAbility();
+  const resourcesFile = path.join(root, 'main/ets/services/NativeSessionService.ets');
+  const tree = ts.createSourceFile(resourcesFile, fs.readFileSync(resourcesFile, 'utf8'), ts.ScriptTarget.Latest, true);
+  const resources = tree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'NativeSessionResources');
+  const prepare = resources.members.find(node => node.name?.getText(tree) === 'prepareGeneration').getText(tree);
+  const source = ts.transpileModule('class Resources {' + prepare + '} exports.Resources = Resources;',
+    { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText;
+  function prepareGeneration(f, notifications = completionNotifications) {
+    const globals = { exports: {}, backgroundGeneration, completionNotifications: notifications, Diagnostics };
+    vm.runInNewContext(source, globals);
+    const native = Object.assign(new globals.exports.Resources(), { context });
+    f.resources.prepareGeneration = () => native.prepareGeneration();
+  }
   async function fixture(data) {
     ability.onForeground(); await settle();
     const f = new Fixture(data); await f.session.initialize(); backgroundGeneration.attach(f.session, context);
     completionNotifications.attach(f.session, context);
-    f.resources.prepareGeneration = async () => { await completionNotifications.prepare(); await backgroundGeneration.beginTurn(); };
+    prepareGeneration(f);
     const original = f.provider.stream.bind(f.provider);
     f.provider.stream = async (request, signal, ...args) => {
       const end = await NetworkTransfers.begin(signal);
-      try { return await original(request, signal, ...args); } finally { await end(); }
+      try { request.onDispatch?.(); return await original(request, signal, ...args); } finally { await end(); }
     };
     f.provider.respond = (_index, signal) => new Promise((resolve, reject) => {
       f.complete = (content = 'done', toolCalls = []) => resolve({ content, toolCalls });
@@ -165,6 +178,24 @@ async function advance(ms) {
   const allowedProbe = new CompletionNotifications(); allowedProbe.attach(f.session, context); allowedProbe.setForeground(true);
   await allowedProbe.prepare(); assert.equal(authorizationCalls, 2); assert.equal(notificationsEnabled, true); allowedProbe.dispose();
   console.log('PASS notification authorization only runs in foreground, denial is observable and is not repeatedly requested');
+
+  f = await fixture();
+  const heldPermission = new CompletionNotifications();
+  heldPermission.attach(f.session, context); heldPermission.setForeground(true);
+  let finishPermission;
+  notificationsEnabled = false;
+  beforeAuthorization = () => new Promise(resolve => { finishPermission = resolve; });
+  prepareGeneration(f, heldPermission);
+  const count = name => Diagnostics.snapshot().metrics.find(metric => metric.name === name)?.count || 0;
+  const dispatches = count('send.requestDispatched'), answers = count('send.firstTextPublished');
+  ({ pending } = await send(f));
+  assert.equal(typeof finishPermission, 'function');
+  assert.equal(typeof f.complete, 'function', 'The request reaches transport before notification permission resolves');
+  assert.equal(count('send.requestDispatched'), dispatches + 1);
+  f.complete('Response during permission request'); await pending; await settle();
+  assert.equal(count('send.firstTextPublished'), answers + 1);
+  finishPermission(); await settle(); heldPermission.dispose(); beforeAuthorization = async () => {};
+  console.log('PASS a pending notification prompt does not delay the request or its first published text');
 
   f = await fixture(); ({ pending } = await send(f)); ability.onBackground(); await settle();
   f.fail(Error('provider failed')); await pending; await settle();

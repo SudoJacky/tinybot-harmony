@@ -761,7 +761,7 @@ struct Index {
 
   private recentPreviews(): BrowserStartPreview[] {
     const thread = this.app.active;
-    return thread.messages.slice(-12).flatMap((message) => message.stepViews.flatMap((step, index) =>
+    return thread.records.slice(-12).flatMap((message) => (message.steps || []).flatMap((step, index) =>
       stepPreviews(message.id, step, index, thread.latestPreviewIds, true).filter((preview) => !preview.superseded)
         .map((preview): BrowserStartPreview => ({ id: preview.id, title: preview.title, messageId: message.id }))))
       .slice(-3).reverse();
@@ -840,7 +840,7 @@ struct Index {
           'browser'));
       } else if (tab.startsWith('side:')) {
         const thread = this.app.sideChats().find((item) => 'side:' + item.id === tab);
-        if (thread) { items.push(new DetailTabItem(tab, thread.messages.length ? thread.displayTitle : t('旁聊'), 'sideChat')); }
+        if (thread) { items.push(new DetailTabItem(tab, thread.records.length ? thread.displayTitle : t('旁聊'), 'sideChat')); }
       }
     }
     return items;
@@ -873,7 +873,7 @@ struct Index {
   private closeDetailTab(tab: string): void {
     if (tab.startsWith('side:')) {
       const thread = this.app.sideChats().find((item) => 'side:' + item.id === tab);
-      if (thread && !thread.messages.length && !thread.draft.trim() && !this.app.runningThreadIds.includes(thread.id)) {
+      if (thread && !thread.records.length && !thread.draft.trim() && !this.app.runningThreadIds.includes(thread.id)) {
         this.app.deleteThread(thread.id).then((deleted: boolean) => { if (deleted) { this.removeDetailTab(tab); } });
       } else { this.removeDetailTab(tab); }
       return;
@@ -884,7 +884,7 @@ struct Index {
   }
 
   private canCreateSideChat(): boolean {
-    return this.largeScreen && this.app.canNavigate && !this.app.active.archived && this.app.active.messages.length > 0;
+    return this.largeScreen && this.app.canNavigate && !this.app.active.archived && this.app.active.records.length > 0;
   }
 
   private async createSideChat(): Promise<void> {
@@ -903,7 +903,7 @@ struct Index {
   }
 
   private recentDetailFiles(): PresentedFile[] {
-    return this.app.active.messages.slice(-12).reverse().flatMap((message) => deliveredFiles(message.steps || []))
+    return this.app.active.records.slice(-12).reverse().flatMap((message) => deliveredFiles(message.steps || []))
       .filter((file, index, items) => items.findIndex((item) => item.path === file.path) === index).slice(0, 4);
   }
 
@@ -916,7 +916,7 @@ struct Index {
   }
 
   private compactDetailHeight(): number {
-    const hasContent = this.app.active.messages.length > 0 || this.app.sideChats().length > 0;
+    const hasContent = this.app.active.records.length > 0 || this.app.sideChats().length > 0;
     return Math.min(Math.max(160, this.windowHeight - 72), hasContent ? 424 : 208);
   }
 
@@ -925,7 +925,7 @@ struct Index {
     if (this.app.sideChats().length) {
       Text(t('旁聊')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
       ForEach(this.app.sideChats(), (thread: ThreadViewModel) => {
-        Button(thread.messages.length ? thread.displayTitle : t('旁聊')).attributeModifier(Btn.textSmall)
+        Button(thread.records.length ? thread.displayTitle : t('旁聊')).attributeModifier(Btn.textSmall)
           .id('reopen-side-chat-' + thread.id).width('100%').onClick(() => this.openDetailTab('side:' + thread.id))
       }, (thread: ThreadViewModel) => thread.id)
     }
@@ -1063,8 +1063,8 @@ struct Index {
       if (!selection || selection.threadId !== this.app.active.id || this.detailPaneOpen) { return; }
       if (selection.tab === 'files') { this.addFilesTab(); }
       else if (selection.tab === 'preview' && selection.messageId && selection.previewId) {
-        const message = this.app.active.messages.find(item => item.id === selection.messageId);
-        if (message && message.stepViews.some((step, index) => stepPreviews(message.id, step, index,
+        const message = this.app.active.records.find(item => item.id === selection.messageId);
+        if (message && (message.steps || []).some((step, index) => stepPreviews(message.id, step, index,
           this.app.active.latestPreviewIds, true).some(preview => preview.id === selection.previewId))) {
           this.openPreview(selection.messageId, selection.previewId);
         }
@@ -1697,7 +1697,7 @@ struct Index {
   }
 
   private openConversationShare(): void {
-    if (!this.app.ready || this.app.busy || !this.app.active.messages.length) { return; }
+    if (!this.app.ready || this.app.busy || !this.app.active.records.length) { return; }
     const snapshot = this.app.exportSnapshot();
     const data: ConversationShareData = {
       thread: snapshot.threads.find((thread) => thread.id === this.app.active.id)!,
@@ -1752,10 +1752,10 @@ struct Index {
         MenuItem(() => this.moreMenuContent($r('app.media.message_branch'), t('分支关系'), true))
           .enabled(!this.app.busy).onClick(() => this.paths.pushPath({ name: 'branches' }))
         MenuItem(() => this.moreMenuContent($r('app.media.message_branch'), t('创建分支'), true))
-          .enabled(!this.app.busy && this.app.saveError.length === 0 && this.app.active.messages.length > 0)
+          .enabled(!this.app.busy && this.app.saveError.length === 0 && this.app.active.records.length > 0)
           .onClick(() => this.fork())
         MenuItem(() => this.moreMenuContent($r('sys.symbol.share'), t('分享会话')))
-          .id('share-conversation').enabled(this.app.ready && !this.app.busy && this.app.active.messages.length > 0)
+          .id('share-conversation').enabled(this.app.ready && !this.app.busy && this.app.active.records.length > 0)
           .onClick(() => this.openConversationShare())
       }
       } else if (this.deviceGroup.online.length === 0) {
@@ -2059,7 +2059,7 @@ struct Index {
           icon: deviceFormIcon(peer.form), selected: this.remoteChat.device?.key === peer.key
         })).id('execute-on-peer-' + peer.key).enabled(this.deviceGroup.online.includes(peer.key)).onClick(() => {
           if (this.remoteChat.device?.key !== peer.key) {
-            const draft = !this.remoteChat.device && this.app.active.messages.length === 0 ? this.app.draft : undefined;
+            const draft = !this.remoteChat.device && this.app.active.records.length === 0 ? this.app.draft : undefined;
             this.openRemoteChat(peer, '', draft);
           }
         })
@@ -2104,7 +2104,7 @@ struct Index {
           fill: $r('app.color.surface_variant'), disabled: !this.app.ready, onTap: () => this.toggleHistory() })
         this.executionButton()
         Blank().layoutWeight(1)
-        if (this.remoteChat.device || this.app.active.messages.length > 0) {
+        if (this.remoteChat.device || this.app.active.records.length > 0) {
           Button({ type: ButtonType.Circle, stateEffect: true }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_secondary')])
           }.id('workbench-chat-more').width(44).height(44).borderRadius(22)
@@ -2199,7 +2199,7 @@ struct Index {
         .attributeModifier(systemMaterialAttribute<ButtonAttribute>(this.appearance.control)).accessibilityText(t('会话操作'))
         .bindTips(t('会话操作'), { appearingTime: 550 })
         .enabled(this.app.ready).bindMenu(this.moreMenu, { systemMaterial: this.appearance.menu, mask: false })
-      if (this.remoteChat?.device || this.app.active.messages.length > 0) {
+      if (this.remoteChat?.device || this.app.active.records.length > 0) {
         IconButton({ label: t('新建对话'), compId: 'new-chat', animatedIcon: 'newChat',
           material: this.appearance.control, tint: $r('sys.color.font_primary'),
           disabled: !this.app.canNavigate, onTap: () => { this.createChat(); } })

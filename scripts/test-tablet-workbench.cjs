@@ -512,11 +512,11 @@ const Header = probe('pages/Index', 'Index', ['phoneHeader'], {
 });
 const header = Object.assign(new Header(), { appearance: {}, moreMenu() {}, executionButton() {}, drawerReveal: 0,
   remoteChat: { device: undefined },
-  app: { ready: true, active: { messages: [] } }, browser: { permissionSaving: false },
+  app: { ready: true, active: { records: [] } }, browser: { permissionSaving: false },
   observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); }
 });
 header.phoneHeader(); assert.deepEqual(headerControls.splice(0), ['open-history', 'chat-more', 'empty-open-browser']);
-header.app.active.messages.push({ role: 'user' });
+header.app.active.records.push({ role: 'user' });
 header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-more', 'new-chat']);
 console.log('PASS phone header keeps the actions menu available before the first message');
 
@@ -691,14 +691,16 @@ const frames = [];
 const SearchProbe = probe('views/ChatPanel', 'ChatPanel', ['messageSearchChanged'], {
   ChatLayoutFrame: class { constructor(action) { this.onFrame = action; } }
 });
-const chatSearch = Object.assign(new SearchProbe(), { composerMounted: true, messageSearchRequest: 0,
+const chatSearch = Object.assign(new SearchProbe(), { composerMounted: true, messageSearchRequest: 0, windowUpdates: 0,
   app: { active: { id: 'current' }, searchMessageId: '' },
   getUIContext: () => ({ postFrameCallback: frame => frames.push(frame) }),
+  syncMessages() { this.windowUpdates++; },
   locate() { this.located = this.app.searchMessageId; } });
 chatSearch.app.searchMessageId = 'first'; chatSearch.messageSearchRequest++; chatSearch.messageSearchChanged();
 chatSearch.app.searchMessageId = 'second'; chatSearch.messageSearchRequest++; chatSearch.messageSearchChanged();
 frames[0].onFrame(); assert.equal(chatSearch.located, undefined);
 frames[1].onFrame(); assert.equal(chatSearch.located, 'second');
+assert.equal(chatSearch.windowUpdates, 2, 'Each jump prepares its transcript window before positioning');
 console.log('PASS desktop command filtering, message targets and same-conversation jumps');
 
 const dialogs = [], toasts = [];
@@ -966,7 +968,8 @@ function load(file) {
     output: JSON.stringify({ path: 'demo.html', title: 'Demo', previewId: 'pv_final', reference: '[[tinybot-preview:pv_final]]' }),
     previewContent: 'published snapshot' }] };
   const side = Object.assign(new SidePreview(), { messageId: 'answer', previewId: 'answer:publish',
-    app: { active: { messages: [{ id: 'answer', stepViews: [publishedStep] }], latestPreviewIds: ['answer:publish'] } } });
+    app: { active: { records: [{ id: 'answer', steps: [publishedStep], stepViews: [publishedStep] }],
+      latestPreviewIds: ['answer:publish'], message(id) { return this.records.find(row => row.id === id); } } } });
   assert.equal(stepPreviews('answer', publishedStep, 0, []).length, 0, 'Referenced previews stay out of legacy cards');
   assert.equal(side.previews().length, 1); assert.equal(side.previews()[0].content, 'published snapshot');
   side.previewId = 'foreign-preview'; assert.equal(side.previews().length, 0);

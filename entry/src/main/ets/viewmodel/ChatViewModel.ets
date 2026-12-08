@@ -75,9 +75,13 @@ export class ChatViewModel {
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = ''): Promise<boolean> {
     if (!await this.selectThread(threadId)) { return false; }
-    this.visibleMessageCount = this.active.messages.length;
+    const length = this.active.records.length;
+    const index = this.active.records.findIndex((message) => message.id === messageId);
+    const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
+    this.historyWindowEnd = end < length ? end : 0;
+    this.visibleMessageCount = 60;
     this.searchQuery = query;
-    this.searchMessageId = messageId;
+    this.searchMessageId = index >= 0 ? messageId : '';
     this.messageSearchRequest++;
     return true;
   }
@@ -97,6 +101,7 @@ export class ChatViewModel {
   contextSource: string = 'estimate';
   contextStatus: string = '';
   visibleMessageCount: number = 60;
+  historyWindowEnd: number = 0;
   config: ModelConfig = defaultConfig();
   threads: ThreadViewModel[] = [];
   private threadListCache: ThreadListCache = { query: '', archived: false, revision: 0, lists: new Map(), matches: new Map() };
@@ -137,6 +142,16 @@ export class ChatViewModel {
       }
       this.projectState(event.state);
       if (event.data) { this.projectData(event.data); }
+      if (event.threadUpdates && event.activeThreadId) {
+        for (const data of event.threadUpdates) {
+          if (this.threads.some((thread) => thread.id === data.id)) { this.projectThread(data); }
+          else {
+            this.threads = [new ThreadViewModel(data)].concat(this.threads);
+            this.threadListCache.lists.clear(); this.threadListCache.results = undefined;
+          }
+        }
+        this.projectSelection(event.activeThreadId, event.teams || []);
+      }
       if (event.kind === 'selection' && event.threadId) { this.projectSelection(event.threadId, event.teams || []); }
       if (event.preferences) {
         this.config = event.preferences.config; this.extensions = event.preferences.extensions;
@@ -164,10 +179,9 @@ export class ChatViewModel {
         const isActive = update.threadId === this.active.id;
         const thread = isActive ? this.active : this.threads.find((item) => item.id === update.threadId);
         if (!thread) { continue; }
-        const message = thread.message(update.messageId);
-        if (!message) { continue; }
-        if (update.content !== undefined && update.content !== message.content) { this.invalidateSearch(thread.id); }
-        message.updateStream(update.step, update.content, update.stepContent, update.reasoningContent);
+        if (thread.updateStream(update.messageId, update.step, update.content, update.stepContent, update.reasoningContent)) {
+          this.invalidateSearch(thread.id);
+        }
         if (isActive) { activeStreamChanged = true; }
       }
       if (event.kind === 'message' && event.message) {
@@ -179,7 +193,7 @@ export class ChatViewModel {
         thread?.updateMessageTool(event.messageId, event.step || 0, event.tool, event.parentToolCallId);
       }
       const activeOutputChanged = (!event.threadId || event.threadId === this.active.id) &&
-        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams', 'transcript'].includes(event.kind);
+        ['message', 'tool', 'snapshot', 'selection', 'thread', 'thread-list', 'teams', 'transcript'].includes(event.kind);
       if (activeStreamChanged || activeOutputChanged) { this.outputs.get(this.active.id)?.(); }
     } finally { if (Diagnostics.recording) { Diagnostics.end('viewmodel.project', diagnosticMark); } }
   }
@@ -206,7 +220,7 @@ export class ChatViewModel {
     if (view === this.active) {
       this.draft = view.draft;
       if (teams) { this.teams = teams; }
-      if (transcript && this.searchMessageId && !view.messages.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
+      if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
     }
   }
   private projectState(state: SessionState): void {
@@ -246,7 +260,7 @@ export class ChatViewModel {
     this.teams = teams;
     const active = this.threads.find((thread) => thread.id === id);
     if (active) {
-      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.searchQuery = ''; this.searchMessageId = ''; }
+      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.searchQuery = ''; this.searchMessageId = ''; }
       this.active = active; this.draft = active.draft;
       this.selectedConfig = this.requireSession().currentConfig;
     }
@@ -303,7 +317,7 @@ export class ChatViewModel {
     const hit = this.searchHit(thread, cache);
     if (!hit) { return undefined; }
     if (!hit.titleOnly) { return hit; }
-    const match = searchMessages(thread.messages, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
+    const match = searchMessages(thread.records, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -321,7 +335,7 @@ export class ChatViewModel {
   private searchHit(thread: ThreadViewModel, cache: ThreadListCache): ThreadSearchMatch | null {
     const cached = cache.matches.get(thread.id);
     if (cached !== undefined) { return cached; }
-    const match = searchThread(thread.title, thread.messages, thread.pendingInputs, cache.query) || null;
+    const match = searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || null;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -440,7 +454,7 @@ export class ChatViewModel {
   async stop(): Promise<void> { if (this.session) { await this.session.stop(); } }
   retryPrompt(): void {
     if (!this.requireSession().canMutate) { return; }
-    if (this.active.messages.length >= 2) { this.requireSession().restoreMessageDraft(this.active.messages[this.active.messages.length - 2].id); }
+    if (this.active.records.length >= 2) { this.requireSession().restoreMessageDraft(this.active.records[this.active.records.length - 2].id); }
   }
 
   openSettings(): void { this.settings.reset(this.config, this.extensions.webEnabled); }

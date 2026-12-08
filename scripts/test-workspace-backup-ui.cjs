@@ -146,7 +146,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
 
   let completeOld, oldSignal;
   panel.directory = 'shared/Old';
-  panel.entries = [{ name: 'old.txt', kind: 'file' }];
+  panel.entrySource.replace([{ name: 'old.txt', kind: 'file' }]);
   panel.files = {
     directoryEntries: (directory, signal) => {
       if (directory === 'shared/New') { return Promise.resolve([{ name: 'new.txt', kind: 'file' }]); }
@@ -156,15 +156,14 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   };
   const stale = panel.refresh();
   panel.go('shared/New');
-  assert.equal(panel.entries.length, 0, 'Folder navigation clears the previous entries immediately');
+  assert.equal(panel.entrySource.totalCount(), 0, 'Folder navigation clears the previous entries immediately');
   assert.equal(panel.listingPending, true);
   assert.equal(oldSignal.cancelled, true);
   await Promise.resolve();
   completeOld([{ name: 'stale.txt', kind: 'file' }]);
   await stale;
-  assert.equal(panel.entries[0].name, 'new.txt');
+  assert.equal(panel.entrySource.getData(0).name, 'new.txt');
   assert.equal(panel.listingPending, false);
-  assert.equal(panel.truncated, false);
   console.log('PASS folder navigation cancels old reads and keeps only the current directory result');
 
   panel.error = 'import failed';
@@ -182,7 +181,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
     { name: 'a.txt', kind: 'file', bytes: 8 }, { name: 'z.txt', kind: 'file', bytes: 1 }];
   let listingReads = 0;
   panel.files.directoryEntries = async () => { listingReads++; return entries; };
-  const names = () => Array.from(panel.entries, entry => entry.name);
+  const names = () => Array.from({ length: panel.entrySource.totalCount() }, (_, i) => panel.entrySource.getData(i).name);
   await panel.refresh();
   panel.changeSort('name', true);
   assert.deepEqual(names(), ['Folder', 'z.txt', 'a.txt']);
@@ -192,7 +191,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   assert.deepEqual(names(), ['Folder', 'z.txt', 'a.txt']);
   assert.equal(listingReads, 1, 'Changing the sort uses the loaded entries');
 
-  const filler = Array.from({ length: 200 }, (_, i) => ({ name: 'file-' + i, kind: 'file', bytes: 4 }));
+  const filler = Array.from({ length: 997 }, (_, i) => ({ name: 'file-' + i, kind: 'file', bytes: 4 }));
   let finishRefresh;
   panel.files.directoryEntries = () => { listingReads++; return new Promise(resolve => { finishRefresh = resolve; }); };
   const pendingRefresh = panel.refresh();
@@ -200,12 +199,12 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   assert.equal(listingReads, 2, 'Sorting during a refresh keeps the current read in flight');
   finishRefresh(entries.concat(filler));
   await pendingRefresh;
-  assert.equal(panel.truncated, true);
+  assert.equal(panel.entrySource.totalCount(), 1000);
   assert.deepEqual(names().slice(0, 2), ['Folder', 'a.txt'], 'A pending read uses the latest sort');
-  assert.equal(names().includes('z.txt'), false, 'The smallest file falls outside the first page');
+  assert.equal(panel.entrySource.getData(999).name, 'z.txt', 'The lazy list can open the last file without another directory read');
   panel.changeSort('bytes', false);
   assert.deepEqual(names().slice(0, 2), ['Folder', 'z.txt'], 'Reordering can bring files from beyond the visible page');
-  assert.equal(listingReads, 2, 'Reordering a truncated list does not read the directory again');
+  assert.equal(listingReads, 2, 'Accessing and reordering the full list does not read the directory again');
 
   panel.files.directoryEntries = async () => { listingReads++; return entries.slice(0, 2); };
   await panel.refresh();
