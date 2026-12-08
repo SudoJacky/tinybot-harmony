@@ -422,6 +422,44 @@ async function main() {
     console.log('PASS drafts and queue actions save metadata for the changed chats and preserve 2,000 historical rows');
   }
   {
+    const f = await fixture(data => {
+      data.threads = Array.from({ length: 100 }, (_, thread) => ({
+        id: 'search-' + thread, title: 'Thread ' + thread, titleEdited: true, updatedAt: thread,
+        messages: Array.from({ length: 200 }, (_, index) => ({
+          id: 'history-' + index, role: index % 2 ? 'assistant' : 'user',
+          content: 'Ordinary history text ' + index, status: 'complete', error: ''
+        }))
+      }));
+      data.activeThreadId = data.threads[0].id;
+    });
+    let activeReads = 0, otherReads = 0;
+    for (const row of f.app.threads) {
+      for (const message of row.messages) {
+        let content = message.content;
+        Object.defineProperty(message, 'content', {
+          get() { if (row === f.app.active) activeReads++; else otherReads++; return content; },
+          set(value) { content = value; }
+        });
+      }
+    }
+    for (const query of ['xyz1', 'xyz12', 'xyz123', 'xyz1234', 'xyz12345']) {
+      assert.equal(f.app.filteredThreads(query, false).length, 0);
+    }
+    assert.equal(activeReads + otherReads, 20_000, 'Extending a miss reuses all known misses');
+    activeReads = otherReads = 0;
+    const tail = f.app.active.messages.at(-1);
+    f.app.project({ kind: 'stream', state: f.session.state,
+      stream: [{ threadId: f.app.active.id, messageId: tail.id, step: 0, content: 'Found xyz12345 in the reply' }] });
+    assert.equal(f.app.filteredThreads('xyz12345', false)[0], f.app.active);
+    assert.equal(otherReads, 0, 'Only the modified thread is searched again');
+    const match = f.app.threadSearchMatch(f.app.active, 'XYZ12345');
+    assert.equal(match.messageId, tail.id);
+    assert.equal(match.excerpt, 'Found xyz12345 in the reply');
+    assert.ok(activeReads <= 201, 'The result and row share one pass over the affected conversation');
+    assert.equal(f.app.filteredThreads('Thread 1', false).some(row => row.id === 'search-1'), true);
+    console.log('PASS search reads 20,000 rows once across extended misses and examines one thread after a stream update');
+  }
+  {
     const f = await fixture(); let updatesA = 0, updatesB = 0;
     f.app.setDraft('A'); const a = f.app.send(() => updatesA++); await until(() => f.requests.length === 1);
     assert.equal(await f.app.selectThread('b'), true); assert.equal(f.app.busy, false); assert.equal(f.session.hasActiveRuns, true);
