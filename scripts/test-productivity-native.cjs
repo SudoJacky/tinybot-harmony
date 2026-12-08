@@ -3106,6 +3106,20 @@ async function test(name, run) {
     const checkpointBytes = Buffer.byteLength(writes[0].text);
     assert.ok(checkpointBytes < 9000);
     console.log('  200 x 8 KiB messages, one-byte edit: 1 message record, ' + checkpointBytes + ' payload bytes');
+    const watched = chat.messages[0], rowId = watched.id;
+    let oldIds = 0;
+    Object.defineProperty(watched, 'id', { enumerable: true, configurable: true, get() { oldIds++; return rowId; } });
+    const savedBodies = [];
+    const writesInFlight = [];
+    for (const suffix of ['first', 'second', 'third']) {
+      answer.content += suffix;
+      savedBodies.push(JSON.stringify(answer));
+      writesInFlight.push(store.save(data, [chat.id], [{ threadId: chat.id, messageId: answer.id }]));
+    }
+    await Promise.all(writesInFlight);
+    assert.deepEqual(Array.from(writes, row => row.text), [savedBodies.at(-1)]);
+    assert.equal(oldIds, 0, 'Steady checkpoints do not traverse the old message IDs');
+    Object.defineProperty(watched, 'id', { value: rowId, enumerable: true, configurable: true, writable: true });
     const first = chat.messages[0], original = first.content;
     let historicalReads = 0;
     Object.defineProperty(first, 'content', { enumerable: true, get() { historicalReads++; return original; } });
