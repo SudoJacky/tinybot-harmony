@@ -51,9 +51,19 @@ export class ArkDataRecords {
     return this.collectRecords(rows).get(id);
   }
 
-  async readScope(scope: string): Promise<Map<string, string>> {
-    const rows = await this.store.querySql('SELECT part, part_count, body, record_id FROM records WHERE scope = ? ORDER BY record_id, part', [scope]);
-    return this.collectRecords(rows);
+  async readScope(scope: string, ids?: string[]): Promise<Map<string, string>> {
+    const select = 'SELECT part, part_count, body, record_id FROM records WHERE scope = ?';
+    const order = ' ORDER BY record_id, part';
+    if (ids === undefined) { return this.collectRecords(await this.store.querySql(select + order, [scope])); }
+    const records = new Map<string, string>();
+    const batchSize = 200;
+    for (let start = 0; start < ids.length; start += batchSize) {
+      const batch = ids.slice(start, start + batchSize);
+      const query = select + ' AND record_id IN (' + batch.map(() => '?').join(',') + ')' + order;
+      const rows = this.collectRecords(await this.store.querySql(query, [scope].concat(batch)));
+      rows.forEach((text, id) => { records.set(id, text); });
+    }
+    return records;
   }
 
   private collectRecords(rows: relationalStore.ResultSet): Map<string, string> {

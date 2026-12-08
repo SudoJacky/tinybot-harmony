@@ -83,9 +83,11 @@ export class ArkDataConversationStore implements SessionRepository {
     }
     const data = JSON.parse(index.metadata) as AppData;
     const saved = new Map<string, SavedThread>();
+    const manifests = await db.readScope('thread', index.threadIds);
     for (const id of index.threadIds) {
-      const text = await db.read('thread', id);
+      const text = manifests.get(id);
       if (text === undefined) { throw new Error('ArkData conversation is missing'); }
+      manifests.delete(id);
       const value = JSON.parse(text) as Object;
       let thread = value as ThreadData;
       if (Array.isArray(thread.messages)) {

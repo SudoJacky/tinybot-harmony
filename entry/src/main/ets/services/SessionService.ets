@@ -479,10 +479,18 @@ export class SessionService {
       if (data.extensions.browserPolicy === undefined) { data.extensions.browserPolicy = 'enabled'; defaultsApplied = true; }
       if (!data.productivity.options) { data.productivity.options = defaultAssistantOptions(); defaultsApplied = true; }
       else if (!data.productivity.options.search) { data.productivity.options.search = defaultSearchConfig(); defaultsApplied = true; }
-      for (const project of data.projects || []) { await this.resources.ensureWorkspace(project.id, project.workspaceId); }
+      const checkedWorkspaces = new Set<string>();
+      for (const project of data.projects || []) {
+        await this.resources.ensureWorkspace(project.id, project.workspaceId);
+        checkedWorkspaces.add(project.workspaceId);
+      }
       if (this.resources.activateProjectFolders) { await this.resources.activateProjectFolders(data.projects || []); }
       for (const thread of data.threads) {
-        await this.ensureThreadWorkspace(thread, data);
+        const workspace = workspaceIdFor(data, thread);
+        if (!checkedWorkspaces.has(workspace)) {
+          await this.ensureThreadWorkspace(thread, data);
+          checkedWorkspaces.add(workspace);
+        }
         if ((thread.pendingInputs || []).length > 0) { thread.queuePaused = true; }
         if (migrate && data.config.configured) { thread.modelRef = { providerId: data.config.providerId, modelId: data.config.model }; }
       }

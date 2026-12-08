@@ -423,6 +423,28 @@ async function main() {
   }
   {
     const f = await fixture(data => {
+      data.projects = [{ id: 'project', workspaceId: 'shared-workspace', name: 'Shared',
+        instructions: '', createdAt: 1, updatedAt: 1 }];
+      data.threads[0].projectId = 'project';
+      data.threads[1].projectId = 'project';
+      const ordinary = { ...data.threads[0], id: 'ordinary', title: 'Ordinary', projectId: undefined };
+      data.threads.push(ordinary, { ...ordinary, id: 'side', parentThreadId: 'ordinary', sideChatContext: 'quoted content' });
+    });
+    const checked = [];
+    f.resources.ensureWorkspace = async (id, workspace) => checked.push(workspace || id);
+    const reopened = f.createSession();
+    await reopened.initialize(true);
+    assert.equal(reopened.state.ready, true);
+    assert.deepEqual(checked, ['shared-workspace', 'ordinary']);
+    f.resources.ensureWorkspace = async () => { throw Error('Missing shared workspace'); };
+    const failed = f.createSession();
+    await failed.initialize(true);
+    assert.equal(failed.state.ready, false);
+    assert.match(failed.state.error, /Missing shared workspace/);
+    console.log('PASS startup validates each distinct workspace once and reports missing workspaces');
+  }
+  {
+    const f = await fixture(data => {
       data.threads = Array.from({ length: 100 }, (_, thread) => ({
         id: 'search-' + thread, title: 'Thread ' + thread, titleEdited: true, updatedAt: thread,
         messages: Array.from({ length: 200 }, (_, index) => ({

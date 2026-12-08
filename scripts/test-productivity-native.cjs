@@ -3121,6 +3121,26 @@ async function test(name, run) {
     data.threads = []; data.activeThreadId = '';
     await store.save(data);
     assert.equal((await checkpointDb.readScope('thread-messages:' + chat.id)).size, 0);
+    const startupDb = await ArkDataRecords.open(context, 'startup-batched.db');
+    const startupData = model.emptyData();
+    startupData.threads = Array.from({ length: 100 }, (_, i) => ({
+      id: 'startup-' + i, title: 'Startup ' + i, updatedAt: i,
+      messages: [{ id: 'q', role: 'user', content: 'Question', status: 'complete', error: '' },
+        { id: 'a', role: 'assistant', content: 'Answer', status: 'complete', error: '' }]
+    }));
+    startupData.activeThreadId = startupData.threads[0].id;
+    await new ArkDataConversationStore(async () => startupDb).save(startupData);
+    const reads = [];
+    const startupStore = new ArkDataConversationStore(async () => ({
+      read: (scope, id) => { reads.push(scope); return startupDb.read(scope, id); },
+      readScope: (scope, ids) => { reads.push(scope); return startupDb.readScope(scope, ids); }
+    }));
+    const startup = await startupStore.load();
+    assert.deepEqual(Array.from(startup.threads, item => item.id), startupData.threads.map(item => item.id));
+    assert.equal(reads.length, 102, 'Read the index, one batch of manifests, and each message scope');
+    assert.equal(reads.filter(scope => scope === 'thread').length, 1);
+    await startupDb.commit([{ scope: 'thread', id: startupData.activeThreadId }]);
+    await assert.rejects(startupStore.load(), /ArkData conversation is missing/);
 
     const originalSql = databases.get(ability);
     const originalRows = originalSql.prepare('SELECT * FROM records ORDER BY scope, record_id, part').all();
