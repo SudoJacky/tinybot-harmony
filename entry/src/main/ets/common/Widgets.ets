@@ -2,7 +2,7 @@ import { Chevron, CHEVRON_SIZE, ChevronDirection } from './Chevron';
 import { AppearanceStyle } from './AppearanceStyle';
 import { systemMaterialAttribute } from './MaterialAttributes';
 import { t } from '../model/I18n';
-import { Btn, Font, Motion, Radius, Space } from './Theme';
+import { Btn, Font, Motion, Radius, Space, Styles } from './Theme';
 import { LiquidToggle } from './LiquidToggle';
 import { AnimatorResult, ColorMetrics, uiMaterial } from '@kit.ArkUI';
 import { SegmentFrame, SegmentedMotion } from './SegmentedMotion';
@@ -19,6 +19,7 @@ export struct IconButton {
   @Prop chevron: ChevronDirection | undefined = undefined;
   @Prop tint: ResourceColor = $r('app.color.text_primary');
   @Prop fill: ResourceColor = Color.Transparent;
+  @Prop ghost: boolean = false;
   @Prop @Watch('disabledChanged') disabled: boolean = false;
   @Prop label: string = '';
   compId: string = '';
@@ -36,7 +37,7 @@ export struct IconButton {
   private pressed(): boolean { return !this.disabled && (this.mousePressed || this.touchPressed); }
 
   private iconScale(): number {
-    if (this.disabled) { return 1; }
+    if (this.disabled || this.ghost) { return 1; }
     return 1 + (this.pressed() ? -0.08 : this.iconHovered ? 0.045 : 0) * this.appearance.effectStrength;
   }
 
@@ -84,7 +85,7 @@ export struct IconButton {
     }.fontFamily(this.appearance.fontFamily)
     .id(this.compId).width(this.diameter).height(this.diameter)
     .backgroundColor(this.fill === Color.Transparent ? this.appearance.controlBackground : this.fill)
-    .border({ width: !this.appearance.materialEnabled && this.fill === Color.Transparent ? 0.5 : 0,
+    .border({ width: !this.ghost && !this.appearance.materialEnabled && this.fill === Color.Transparent ? 0.5 : 0,
       color: $r('app.color.divider') })
     // API 20 resets the native button color during repaint. Apply plain fills immediately so
     // draft/message updates cannot interpolate through the system's green accent color.
@@ -97,7 +98,7 @@ export struct IconButton {
     .enabled(!this.disabled).accessibilityText(this.label).onClick(() => this.onTap())
     .bindTips(this.label, { appearingTime: 550, disappearingTime: 80 })
     .borderRadius(this.diameter / 2)
-    .attributeModifier(systemMaterialAttribute<ButtonAttribute>(this.material))
+    .attributeModifier(this.ghost ? Styles.ghost : systemMaterialAttribute<ButtonAttribute>(this.material))
   }
 }
 
@@ -272,6 +273,20 @@ export struct SwitchRow {
   }
 }
 
+@Component
+export struct FieldError {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+  @Prop text: string = '';
+  @Prop compId: string = '';
+
+  build() {
+    if (this.text) {
+      Text(this.text).id(this.compId).width('100%').fontFamily(this.appearance.fontFamily)
+        .fontSize(Font.caption).lineHeight(18).fontColor($r('app.color.danger')).margin({ top: Space.xs })
+    }
+  }
+}
+
 // Inline status message with an optional action, e.g. save failures.
 @Component
 export struct Banner {
@@ -334,20 +349,35 @@ export struct EmptyState {
   @Prop icon: Resource = $r('sys.symbol.doc_text');
   @Prop title: string = '';
   @Prop caption: string = '';
+  @Prop compact: boolean = false;
+  @Prop actionLabel: string = '';
+  actionId: string = '';
+  onAction: () => void = () => {};
   animatedIcon?: AnimatedIconName;
 
   build() {
-    Column({ space: Space.md }) {
-      if (this.animatedIcon) {
-        AnimatedIcon({ iconName: this.animatedIcon, iconSize: 40, tint: $r('app.color.text_tertiary') })
-      } else {
-        SymbolGlyph(this.icon).fontSize(40).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
+    Column({ space: Space.sm }) {
+      Stack() {
+        if (this.animatedIcon) {
+          AnimatedIcon({ iconName: this.animatedIcon, iconSize: this.compact ? 20 : 24, tint: $r('app.color.text_secondary') })
+        } else {
+          SymbolGlyph(this.icon).fontSize(this.compact ? 20 : 24).fontColor([$r('app.color.text_secondary')])
+        }
+      }.width(this.compact ? 40 : 48).height(this.compact ? 40 : 48).borderRadius(Radius.xl)
+        .backgroundColor($r('app.color.surface_variant'))
+        .accessibilityLevel('no-hide-descendants')
+      Text(this.title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+        .textAlign(TextAlign.Center).fontColor($r('app.color.text_primary'))
+      if (this.caption) {
+        Text(this.caption).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19).textAlign(TextAlign.Center)
+          .fontColor($r('app.color.text_secondary')).constraintSize({ maxWidth: 320 })
       }
-      Text(this.title).fontFamily(this.appearance.fontFamily).fontSize(15).fontColor($r('app.color.text_secondary'))
-      if (this.caption.length > 0) {
-        Text(this.caption).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19).textAlign(TextAlign.Center).fontColor($r('app.color.text_tertiary'))
+      if (this.actionLabel) {
+        Button(this.actionLabel).id(this.actionId).attributeModifier(Btn.tonal).margin({ top: Space.xs })
+          .onClick(() => this.onAction())
       }
-    }.width('100%').padding({ left: Space.xl, right: Space.xl, top: 56, bottom: 56 })
+    }.width('100%').padding({ left: Space.xl, right: Space.xl,
+      top: this.compact ? Space.md : 56, bottom: this.compact ? Space.md : 56 })
   }
 }
 

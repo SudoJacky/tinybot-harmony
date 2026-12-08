@@ -1965,7 +1965,7 @@ export struct ChatPanel {
   private modelMenuHeight(): number {
     const choices = this.app.modelChoices;
     const providerCount = new Set(choices.map((choice) => choice.providerId)).size;
-    const height = choices.length === 0 ? 240 : 60 + providerCount * 26 + choices.length * 46;
+    const height = choices.length === 0 ? 240 : Math.max(188, 80 + providerCount * 30 + choices.length * 54);
     return Math.min(this.popupHeightLimit(this.modelButtonTop, 380), height + (this.app.error.length > 0 ? 56 : 0));
   }
 
@@ -2429,33 +2429,43 @@ export struct ChatPanel {
 
   @Builder
   approvalCard() {
-    Column({ space: 10 }) {
+    Column() {
+      Column({ space: Space.sm }) {
+        Row({ space: Space.sm }) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.lock')).fontSize(16).fontColor([this.appearance.accent])
+          }.width(32).height(32).borderRadius(Radius.sm).backgroundColor($r('app.color.surface_variant'))
+            .accessibilityLevel('no-hide-descendants')
+          Column({ space: Space.xs }) {
+            Text(t('允许调用工具？')).fontFamily(this.appearance.fontFamily)
+              .fontSize(Font.small).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+            Text(this.approval.title).fontFamily(this.appearance.fontFamily).id('approval-title').fontSize(Font.caption)
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Button(this.showApprovalDetails ? t("收起") : t("详情")).fontFamily(this.appearance.fontFamily)
+            .attributeModifier(Btn.textSmall).constraintSize({ minHeight: 44 })
+            .onClick(() => { this.showApprovalDetails = !this.showApprovalDetails; })
+        }.width('100%')
+        if (this.showApprovalDetails) {
+          Scroll() {
+            Text(this.approval.details).fontSize(Font.caption).lineHeight(18).fontFamily('monospace').width('100%')
+              .copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.text_secondary'))
+          }.constraintSize({ maxHeight: 160 }).width('100%').align(Alignment.TopStart).padding(Space.md)
+            .borderRadius(Radius.sm).backgroundColor($r('app.color.surface_variant'))
+        }
+      }.width('100%').padding({ left: Space.md, right: Space.md, top: Space.sm, bottom: Space.sm })
+      Divider().strokeWidth(0.5).color($r('app.color.divider'))
       Row({ space: Space.sm }) {
-        SymbolGlyph($r('sys.symbol.lock')).fontSize(20).fontColor([this.appearance.accent]).accessibilityLevel('no')
-        Column({ space: 2 }) {
-          Text(t('允许调用工具？')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-          Text(this.approval.title).fontFamily(this.appearance.fontFamily).id('approval-title').fontSize(15).fontWeight(FontWeight.Medium).maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Button(this.showApprovalDetails ? t("收起") : t("详情")).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.textSmall)
-          .onClick(() => { this.showApprovalDetails = !this.showApprovalDetails; })
-      }.width('100%')
-      if (this.showApprovalDetails) {
-        Scroll() {
-          Text(this.approval.details).fontSize(12).lineHeight(18).fontFamily('monospace').width('100%')
-            .copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.text_secondary'))
-        }.constraintSize({ maxHeight: 160 }).width('100%').align(Alignment.TopStart).padding(10)
-        .borderRadius(Radius.sm).backgroundColor($r('app.color.surface_variant'))
-      }
-      Row({ space: Space.sm }) {
-        Button(t("拒绝")).fontFamily(this.appearance.fontFamily).id('deny-tool').attributeModifier(Btn.plainSmall).height(40).layoutWeight(1)
+        Blank().layoutWeight(1)
+        Button(t("拒绝")).fontFamily(this.appearance.fontFamily).id('deny-tool').attributeModifier(Btn.plainSmall)
+          .constraintSize({ minHeight: 44 })
           .onClick(() => { this.showApprovalDetails = false; this.approval.respond(false); })
-        Button(t("允许本次")).fontFamily(this.appearance.fontFamily).id('approve-tool').attributeModifier(Btn.primarySmall).height(40).layoutWeight(1)
+        Button(t("允许本次")).fontFamily(this.appearance.fontFamily).id('approve-tool').attributeModifier(Btn.primarySmall)
+          .constraintSize({ minHeight: 44 })
           .onClick(() => { this.showApprovalDetails = false; this.approval.respond(true); })
-      }.width('100%')
-    }.width('100%').padding(Space.md).backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
-    .border({ width: 1, color: this.appearance.accentContainer })
-    .shadow({ radius: 16, color: '#1A000000', offsetY: 2 })
+      }.width('100%').padding(Space.sm)
+    }.width('100%').backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
+    .border({ width: 1, color: $r('app.color.divider') })
     .transition(Motion.rise(0, 24))
   }
 

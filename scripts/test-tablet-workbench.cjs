@@ -510,7 +510,7 @@ const Header = probe('pages/Index', 'Index', ['phoneHeader'], {
   IconButton: HeaderIcon, ViewPU: { create() {} }, CHAT_HEADER_HEIGHT: 56, HoverEffect, Motion: {}, HitTestMode: {}, ButtonType: {},
   systemMaterialAttribute() {}, t: value => value
 });
-const header = Object.assign(new Header(), { appearance: {}, moreMenu() {}, drawerReveal: 0,
+const header = Object.assign(new Header(), { appearance: {}, moreMenu() {}, executionButton() {}, drawerReveal: 0,
   app: { ready: true, active: { messages: [] } }, browser: { permissionSaving: false },
   observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); }
 });
