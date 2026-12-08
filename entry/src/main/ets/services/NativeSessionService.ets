@@ -82,7 +82,7 @@ import { backgroundGeneration } from './BackgroundGeneration';
 import { completionNotifications } from './CompletionNotifications';
 
 class NativeProviderEffects implements ProviderEffects {
-  hydrate(messages: ModelMessage[]): Promise<ModelMessage[]> { return Attachments.hydrate(messages); }
+  hydrate(messages: ModelMessage[], cancellation: Cancellation): Promise<ModelMessage[]> { return Attachments.hydrate(messages, cancellation); }
   recordUsage(record: RequestUsage): void { UsageLedger.record(record); }
 }
 

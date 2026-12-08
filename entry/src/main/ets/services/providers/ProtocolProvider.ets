@@ -45,7 +45,7 @@ export class ProtocolProvider implements ModelProvider {
     cancellation.check();
     const root = this.endpoint(input.baseUrl);
     const endpoint = this.info.protocol === 'gemini' ? geminiStreamUrl(root, input.model) : root;
-    const messages = await this.effects.hydrate(input.messages);
+    const messages = await this.effects.hydrate(input.messages, cancellation);
     cancellation.check();
     const usage = new UsageStream(); let firstToken: number | undefined = undefined;
     const diagnosticId = Diagnostics.nextId(); const networkMark = Diagnostics.begin(diagnosticId); let textChunks = 0; let textChars = 0;

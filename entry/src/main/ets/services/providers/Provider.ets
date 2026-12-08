@@ -4,7 +4,7 @@ import { Cancellation } from '../Cancellation';
 import { UsageOrigin, RequestUsage } from '../../model/Usage';
 
 export interface ProviderEffects {
-  hydrate: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
+  hydrate: (messages: ModelMessage[], cancellation: Cancellation) => Promise<ModelMessage[]>;
   recordUsage: (record: RequestUsage) => void;
 }
 

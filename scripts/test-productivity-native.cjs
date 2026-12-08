@@ -475,6 +475,44 @@ async function test(name, run) {
     fs.writeFileSync(incoming,Buffer.from([0xff,0xff]));const binary=await Attachments.import(incoming,false);
     assert.deepEqual(fs.readFileSync(Attachments.path(binary)),Buffer.from([0xff,0xff]));
   });
+  await test('model image hydration reuses bounded payloads per run and checks cancellation', async () => {
+    const root = '/sandbox/model-image-cache';
+    Attachments.configure(root);
+    fs.mkdirSync(nativePath(root + '/attachments'), { recursive: true });
+    const bytes = Buffer.alloc(256 * 1024, 7);
+    const attachments = Array.from({ length: 3 }, (_, i) => {
+      const id = 'hydrated-' + i;
+      fs.writeFileSync(nativePath(root + '/attachments/' + id + '.jpg'), bytes);
+      return { id, name: id + '.jpg', mime: 'image/jpeg', path: id + '.jpg', size: bytes.length };
+    });
+    const messages = [{ role: 'user', content: 'Three images', attachments }];
+    const originalOpen = fileIo.open, originalRead = fileIo.read;
+    let opens = 0, requested = 0, openedHandle, stop;
+    fileIo.open = async (...args) => { opens++; const file = await originalOpen(...args); openedHandle = file.fd; return file; };
+    fileIo.read = async (fd, buffer) => {
+      requested += buffer.byteLength;
+      const count = await originalRead(fd, buffer);
+      stop?.cancel();
+      return count;
+    };
+    try {
+      const run = new Cancellation();
+      const expected = 'data:image/jpeg;base64,' + bytes.toString('base64');
+      for (let i = 0; i < 5; i++) {
+        const [hydrated] = await Attachments.hydrate(messages, run);
+        assert.deepEqual(Array.from(hydrated.images), [expected, expected, expected]);
+      }
+      assert.equal(opens, 3);
+      assert.ok(requested < 1024 * 1024, 'Read buffers follow actual file sizes');
+      stop = new Cancellation();
+      await assert.rejects(Attachments.hydrate(messages, stop), error => error.code === 'CANCELLED');
+      assert.equal(opens, 4, 'A different run reads fresh bytes and cancellation stops before the next image');
+      assert.equal(handles.has(openedHandle), false);
+    } finally {
+      fileIo.open = originalOpen; fileIo.read = originalRead; Attachments.configure(fixture);
+    }
+  });
+
   await test('drawing attachments encode, persist and hydrate images for all model protocols',async()=>{
     Attachments.configure(fixture);
     const previousImage=kits['@kit.ImageKit'].image;
