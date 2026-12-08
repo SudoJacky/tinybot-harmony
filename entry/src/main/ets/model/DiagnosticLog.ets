@@ -88,7 +88,7 @@ EVENTS.math = ['invalid_formula', 'formula_too_large', 'rasterize_failed', 'bitm
   'worker_failed', 'worker_message_failed', 'worker_exited', 'worker_timeout', 'worker_dispatch_failed'];
 EVENTS.mermaid = ['startup_timeout', 'render_timeout', 'script_failed', 'diagram_failed', 'page_failed', 'process_exited',
   'snapshot_failed', 'snapshot_release_failed'];
-EVENTS.preview = ['failed', 'captured', 'thumbnail_failed', 'surface_moved', 'compare_reference_failed'];
+EVENTS.preview = ['failed', 'captured', 'thumbnail_failed', 'surface_moved', 'compare_reference_failed', 'cleanup_failed'];
 EVENTS.sandbox = ['execution_failed', 'orchestration_failed'];
 EVENTS.tool = ['failed', 'partial'];
 EVENTS.workspace = ['mutation_failed', 'listing_failed', 'preview_failed', 'folder_support_failed', 'folder_picker_support_failed',

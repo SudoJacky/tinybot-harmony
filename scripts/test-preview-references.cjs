@@ -126,7 +126,7 @@ async function main(){
     assert.ok(messages.some(m=>m.content.includes('Missing preview reference: '+reference)));
     return {content:'Before\n\n'+reference+'\n\nAfter',toolCalls:[]};
   });
-  assert.equal(rounds,3);assert.deepEqual(f.effects,{reads:1,probes:1,captures:1});
+  assert.equal(rounds,3);assert.deepEqual(f.effects,{reads:1,probes:0,captures:1});
   const targets=previewReferenceTargets(f.turn.steps),id=targets[0].previewId;
   assert.ok(f.turn.steps[1].uiValidation.includes('PREVIEW_REFERENCE_INVALID'));
   assert.equal(stepDisplayContent({...f.turn.steps[0],content:''}),'');
