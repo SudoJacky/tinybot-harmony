@@ -116,7 +116,6 @@ export class ChatViewModel {
   private session?: SessionService;
   private phase: SessionPhase = 'idle';
   teams: TeamRun[] = [];
-  setTeamEnabled(enabled: boolean): Promise<boolean> { return this.requireSession().setTeamEnabled(enabled); }
   setAgentMode(mode: AgentMode): Promise<boolean> { return this.requireSession().setAgentMode(mode); }
   setToolEnabled(name: string, enabled: boolean): Promise<boolean> { return this.requireSession().setToolEnabled(name, enabled); }
   setDisabledTools(names: string[]): Promise<boolean> { return this.requireSession().setDisabledTools(names); }
@@ -284,7 +283,7 @@ export class ChatViewModel {
     return name + ' · ' + ref.modelId + (this.configured ? '' : t(' · 不可用'));
   }
   get contextDraft(): ContextTokenItem[] {
-    const input = chatTurnInput(this.draft, this.active.sideChat, this.active.teamEnabled, this.extensions.skills);
+    const input = chatTurnInput(this.draft, this.active.sideChat, this.extensions.skills);
     const text = input.skill ? expandSkillCommand(input.text, this.extensions.skills)! : input.text;
     return draftBreakdown(text, referenceContext(this.active.references) + (this.active.panelContext || '') +
       fileAnnotationContext(this.active.annotations), this.active.attachments);

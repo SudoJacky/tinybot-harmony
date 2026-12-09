@@ -63,7 +63,7 @@ const suites = {
     'test-startup-backup.cjs',
     'test-auto-cloud-backup.cjs',
     'test-system-bars-native.cjs',
-    'test-team-toggle.cjs',
+    'test-team-board.cjs',
     'test-tool-catalog.cjs',
     'test-tool-responsiveness.cjs',
     'test-tool-outcomes.cjs',

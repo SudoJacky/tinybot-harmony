@@ -32,7 +32,8 @@ import { ReferenceTools } from './ReferenceTools';
 import { saveSearchSettings } from './SearchSettings';
 import { SearchDraft } from '../model/WebSearch';
 import { TeamRun, teamCommand } from '../model/Team';
-import { SharedTask, SubagentMode, changeSharedTask, newSharedTask, subagentName, taskConflicts, taskReady, validateSharedTasks } from '../model/Subagent';
+import { hasLegacyTeamHistory, migrateTeamHistory } from '../model/TeamHistoryMigration';
+import { SharedTask, SubagentMode, changeSharedTask, newSharedTask, subagentName, taskConflicts, taskReady, validateSharedTasks, validateSubagentSessions } from '../model/Subagent';
 import { SubagentArgs, SubagentOperations, SubagentTools, SHARED_TASK_GUIDE, SUBAGENT_GUIDE } from './SubagentTools';
 import { ToolFailure } from '../model/ToolFailure';
 import { TeamTools, TeamToolLane } from './TeamToolLane';
@@ -305,24 +306,6 @@ export class SessionService {
   snapshot(): AppData { return JSON.parse(JSON.stringify(this.data)) as AppData; }
   get workspaceId(): string { return workspaceIdFor(this.data, this.active); }
   attributeUsage(records: RequestUsage[]): RequestUsage[] { return attributeLegacyUsage(records, this.data.threads); }
-  async setTeamEnabled(enabled: boolean): Promise<boolean> {
-    if (!this.data.threads.length) { return false; }
-    const thread = this.subagentRoot(this.active);
-    if (!this.canNavigate || thread.archived || this.readOnly(thread)) { return false; }
-    return this.mutate(t('保存团队模式失败：'), async () => {
-      const candidate = copyAppMetadata(this.data);
-      const updated = copyThreadForMetadataSave(thread);
-      updated.teamEnabled = enabled;
-      candidate.threads = this.data.threads.map((item) => item === thread ? updated : item);
-      await this.commitMetadata(candidate, () => { thread.teamEnabled = enabled; }, [thread.id]);
-      this.refreshContext(this.active.id);
-      this.publishThread(thread);
-      if (this.active !== thread) { this.publishThread(this.active); }
-    }, 'state', 'navigation');
-  }
-  private selectedTeamMode(thread: ThreadData): boolean {
-    return this.subagentRoot(thread).teamEnabled === true;
-  }
   async setAgentMode(mode: AgentMode): Promise<boolean> {
     if (!this.canMutate || this.active.archived) { return false; }
     validateAgentMode(mode);
@@ -354,7 +337,7 @@ export class SessionService {
   }
   private readOnly(thread: ThreadData): boolean { return thread.sideChatContext !== undefined || this.data.productivity?.options?.readOnly === true; }
   private draftInput(thread: ThreadData, text: string): ChatTurnInput {
-    return chatTurnInput(text, thread.sideChatContext !== undefined, this.selectedTeamMode(thread), this.extensions.skills);
+    return chatTurnInput(text, thread.sideChatContext !== undefined, this.extensions.skills);
   }
 
   private chatPrompt(thread: ThreadData, config: ModelConfig, input: ChatTurnInput, captureMemory: boolean): ChatPrompt {
@@ -374,8 +357,7 @@ export class SessionService {
     }
     if (this.readOnly(thread)) { return { sections: shared, shared: shared, memory: memory }; }
     const sections = shared.concat([{ name: 'subagents', content: SUBAGENT_GUIDE }]);
-    const team = thread.subagent ? this.selectedTeamMode(this.subagentRoot(thread)) : input.team;
-    if (team) { sections.push({ name: 'team', content: SHARED_TASK_GUIDE, dynamic: true }); }
+    if (toolEnabled('team_task_create', selection)) { sections.push({ name: 'team', content: SHARED_TASK_GUIDE }); }
     if (thread.subagent) {
       sections.push({ name: 'subagent-role', dynamic: true,
         content: 'You are Agent ' + this.subagentPath(thread) + '. Your lead is in this tree. Your workspace is shared; coordinate writes.' });
@@ -461,6 +443,7 @@ export class SessionService {
         await commitBackupKeys(this.data, imported, importedCandidate, this.credentials, () => this.resources.createId(),
           (data) => this.commitSettings(data));
       } catch (error) { await rollbackBackupFailure(error as Error, rollback); }
+      this.scheduleTeamHistoryMigration(importedCandidate.threads);
       this.resources.configureProviders(this.providerProfiles);
       try { await finishBackupImport(imported); }
       catch (error) { throw new Error(t('主要数据已导入，附加数据恢复未完成，请重试：{0}', [(error as Error).message])); }
@@ -547,6 +530,52 @@ export class SessionService {
     } catch (error) { this.application.error = t("打开本地会话或工作区失败：") + (error as Error).message;
       Diagnostics.log('error', 'configuration', 'load_failed', undefined, error as Error); }
     finally { this.application.phase = 'idle'; this.publish('snapshot'); }
+    if (this.application.ready) { this.scheduleTeamHistoryMigration(this.data.threads); }
+  }
+
+  private scheduleTeamHistoryMigration(threads: ThreadData[]): void {
+    void this.migrateTeamHistories(threads.map((thread) => thread.id)).catch((error: Error) => {
+      this.status.error = t('迁移历史团队失败，原记录已保留。') + ' ' + error.message;
+      this.resources.reportError('team_history_migration_failed', error);
+      this.publish('state');
+    });
+  }
+
+  private async migrateTeamHistories(ids: string[]): Promise<void> {
+    for (let index = 0; index < ids.length; index++) {
+      // Let the first screen and other UI work run while scanning stored conversations.
+      if (index % 16 === 0) { await new Promise<void>((resolve) => { setTimeout(resolve, 0); }); }
+      const id = ids[index];
+      const thread = this.data.threads.find((item) => item.id === id);
+      if (!thread || !hasLegacyTeamHistory(thread)) { continue; }
+      while (!await this.exclusive(() => this.commitTeamHistory(id))) {
+        if (this.application.saveError) { return; }
+        await new Promise<void>((resolve) => { setTimeout(resolve, 250); });
+      }
+    }
+  }
+
+  private async commitTeamHistory(id: string): Promise<boolean> {
+    const thread = this.data.threads.find((item) => item.id === id);
+    if (!thread) { return true; }
+    if (!this.canNavigate || this.runningThreadIds.includes(id)) { return false; }
+    const children = this.data.threads.filter((item) => item.parentThreadId === id && item.subagent !== undefined);
+    const migration = migrateTeamHistory(thread, children.map((item) => item.subagent!.name), () => this.resources.createId());
+    if (!migration) { return true; }
+    const candidate = copyAppMetadata(this.data);
+    candidate.threads = this.data.threads.map((item) => item === thread ? migration.source : item).concat(migration.archives);
+    validateSubagentSessions(candidate.threads);
+    await this.commitCandidate(candidate, () => {
+      thread.teams = undefined;
+      thread.messages = migration.source.messages;
+      thread.subagentIds = migration.source.subagentIds;
+      this.data.threads = this.data.threads.concat(migration.archives);
+    }, [id].concat(migration.archives.map((archive) => archive.id)));
+    this.emit({ kind: 'thread-list', state: this.state, activeThreadId: this.active.id,
+      threadUpdates: [this.threadMetadata(thread)].concat(migration.archives.map((archive) => this.threadMetadata(archive))),
+      teams: JSON.parse(JSON.stringify(this.active.teams || [])) as TeamRun[] });
+    for (const archive of migration.archives) { this.publishTranscript(archive, 0); }
+    return true;
   }
 
   async saveSearch(draft: SearchDraft): Promise<boolean> {
@@ -755,6 +784,7 @@ export class SessionService {
     }, 'snapshot', 'thread');
   }
   async forkThread(messageId: string = ''): Promise<boolean> {
+    if (this.active.subagent?.mode === 'history') { return false; }
     return this.mutate(t("创建分支失败："), async () => {
       const source = this.active;
       const branch = forkedThreadCandidate(source, () => this.freshThread(), this.selectedToolSelection(source), messageId);
@@ -925,7 +955,7 @@ export class SessionService {
       candidate.threads = this.data.threads.map((thread): ThreadData => {
         if (!selected.has(thread.id)) { return thread; }
         const copy = copyThreadForMetadataSave(thread);
-        copy.archived = archived;
+        copy.archived = archived || thread.subagent?.mode === 'history';
         return copy;
       });
       if (archived) { await this.replaceActive(selected, candidate); }
@@ -957,7 +987,7 @@ export class SessionService {
     const previous = this.draftInput(thread, thread.draft || '');
     thread.draft = text;
     const input = this.draftInput(thread, text);
-    if (this.execution(thread.id).state.phase === 'idle' && (input.skill !== previous.skill || input.team !== previous.team)) {
+    if (this.execution(thread.id).state.phase === 'idle' && input.skill !== previous.skill) {
       this.refreshContext(thread.id, input);
     }
     if (!text.trim()) { thread.panelContext = undefined; }
@@ -1196,8 +1226,8 @@ export class SessionService {
       if (!isCompactCommand(text)) { this.status.error = t('/compact 不接受参数，请单独发送。'); this.publish('state'); return; }
       await this.compactHistory(true); return;
     }
-    if (teamCommand(text) === '' && !(this.active.attachments || []).length && !this.active.annotations?.length) {
-      this.setDraft(''); await this.setTeamEnabled(true); return;
+    if (teamCommand(text) === '' && !this.active.attachments?.length && !this.active.annotations?.length && !this.active.references?.length) {
+      this.status.error = t('请描述任务，助手会按需创建共享任务板。'); this.publish('state'); return;
     }
     if (!text && !this.active.attachments?.length && !this.active.references?.length && !this.active.annotations?.length) { return; }
     const threadId = this.active.id;
@@ -1212,8 +1242,11 @@ export class SessionService {
     const source = thread.messages.find((item) => item.id === id && item.role === 'user');
     if (!this.canMutate || thread.id !== threadId || thread.archived || !source || text === source.content.trim() ||
       input.length > MAX_INPUT_TEXT || (!text && !source.attachments?.length && !source.annotations?.length && !source.references?.length)) { return; }
-    if (/^\/compact(?:\s|$)/i.test(text) || (teamCommand(text) === '' && !source.attachments?.length && !source.annotations?.length)) {
+    if (/^\/compact(?:\s|$)/i.test(text)) {
       this.status.error = t('请在聊天输入框中单独发送此命令。'); this.publish('state'); return;
+    }
+    if (teamCommand(text) === '' && !source.attachments?.length && !source.annotations?.length && !source.references?.length) {
+      this.status.error = t('请描述任务，助手会按需创建共享任务板。'); this.publish('state'); return;
     }
     await this.runRevision(thread, text, { prompt: source, started: started });
   }
@@ -1309,7 +1342,7 @@ export class SessionService {
     const thread = this.active; const config = this.currentConfig;
     const input = this.draftInput(thread, '');
     const sections = this.chatPrompt(thread, config, input, true).sections;
-    const tools = this.chatTools(thread, '', undefined, input.team);
+    const tools = this.chatTools(thread);
     const definitions = this.runtime.contextDefinitions(tools, [], this.selectedToolSelection(thread));
     status.phase = 'compacting'; status.error = ''; this.publish('state');
     try {
@@ -1346,7 +1379,10 @@ export class SessionService {
   private subagentMembers(root: ThreadData): ThreadData[] {
     const members: ThreadData[] = [root];
     for (let index = 0; index < members.length; index++) {
-      for (const id of members[index].subagentIds || []) { members.push(this.requireThread(id)); }
+      for (const id of members[index].subagentIds || []) {
+        const child = this.requireThread(id);
+        if (child.subagent?.mode !== 'history') { members.push(child); }
+      }
     }
     return members;
   }
@@ -1515,8 +1551,8 @@ export class SessionService {
     return this.exclusive(async () => {
       signal.check();
       const root = this.subagentRoot(thread);
-      if (!this.selectedTeamMode(root) || root.archived) {
-        throw new ToolFailure('TOOL_UNAVAILABLE', 'The shared task board is disabled.', 'check_available_tools');
+      if (thread.archived || root.archived || this.readOnly(thread)) {
+        throw new ToolFailure('TOOL_UNAVAILABLE', 'The shared task board is unavailable in archived or read-only sessions.', 'check_available_tools');
       }
       const tasks = root.sharedTasks || [];
       if (tool === 'team_task_list') { return JSON.stringify(tasks.filter((task) => task.status !== 'deleted')
@@ -1545,7 +1581,7 @@ export class SessionService {
       ready: taskReady(task, tasks), overlaps: taskConflicts(task, tasks) };
   }
 
-  private agentTools(thread: ThreadData, previewTeam?: boolean): AgentTools {
+  private agentTools(thread: ThreadData): AgentTools {
     const operations: SubagentOperations = {
       spawn: (mode, args, signal) => this.launchSubagent(thread, mode, args, signal),
       list: () => {
@@ -1579,7 +1615,7 @@ export class SessionService {
       wait: (args, signal) => this.waitForAgentInput(thread, args, signal),
       tasks: (tool, args, signal) => this.sharedTaskTool(thread, tool, args, signal)
     };
-    return new SubagentTools(operations, () => previewTeam ?? this.selectedTeamMode(thread));
+    return new SubagentTools(operations);
   }
 
   private async finishSubagent(thread: ThreadData, start: number): Promise<void> {
@@ -1636,8 +1672,7 @@ export class SessionService {
     const annotations = revision ? revision.prompt.annotations : queuedId ? queued?.annotations : thread.annotations;
     const sideChat = thread.sideChatContext !== undefined;
     const input: ChatTurnInput = revision?.priorAnswer ?
-      { text: text, skill: sideChat ? '' : explicitSkill(text), team: !sideChat && this.selectedTeamMode(thread) } :
-      chatTurnInput(text, sideChat, this.selectedTeamMode(thread));
+      { text: text, skill: sideChat ? '' : explicitSkill(text) } : chatTurnInput(text, sideChat);
     text = input.text;
     const options = this.data.productivity?.options || defaultAssistantOptions();
     const config = this.threadConfig(thread); const selected = input.skill;
@@ -1650,7 +1685,6 @@ export class SessionService {
       if (!revision && (queued ? !thread.pendingInputs?.includes(queued) : thread.draft !== draft || thread.annotations !== annotations)) { return false; }
     }
     // Commit the choice with the message through the runtime's initial checkpoint, before requesting the model.
-    if (!thread.subagent) { thread.teamEnabled = input.team; }
     const selection = this.selectedToolSelection(thread); const readOnly = this.readOnly(thread);
     thread.agentMode = selection.agentMode; thread.disabledTools = selection.disabledTools;
     this.pendingToolSelections.delete(thread.id);
@@ -1902,10 +1936,12 @@ export class SessionService {
 
   async proposeMemory(messageId: string): Promise<string[]> {
     if (!this.canMutate) { throw new Error(t("请等待当前任务结束后再提炼记忆。")); }
-    const execution = this.execution(); const status = execution.state;
     const thread = this.active; const index = thread.messages.findIndex((item) => item.id === messageId);
     const source = thread.messages[index];
-    if (!source || source.status === 'generating' || !source.content.trim()) { throw new Error(t("这条消息暂时无法提炼记忆。")); }
+    if (thread.subagent?.mode === 'history' || !source || source.status === 'generating' || !source.content.trim()) {
+      throw new Error(t("这条消息暂时无法提炼记忆。"));
+    }
+    const execution = this.execution(); const status = execution.state;
     const reference = this.data.productivity?.options?.memory;
     const config = reference ? this.configFor(reference, thread) : this.threadConfig(thread);
     if (!config.configured) { throw new Error(t("请先配置记忆模型或当前模型，也可以手动写一条记忆。")); }
@@ -1942,7 +1978,7 @@ export class SessionService {
     return content;
   }
 
-  private chatTools(thread: ThreadData, selected: string = '', base?: AgentTools, previewTeam?: boolean): AgentTools {
+  private chatTools(thread: ThreadData, selected: string = '', base?: AgentTools): AgentTools {
     let tools = base || this.tools(thread, selected);
     if (thread.sideChatContext !== undefined) {
       return new ToolSet([tools], ['list_files', 'find_files', 'read_file', 'search_file_content', 'read_reference']);
@@ -1952,7 +1988,7 @@ export class SessionService {
       const rootId = this.subagentRoot(thread).id;
       let lane = this.subagentLanes.get(rootId);
       if (!lane) { lane = new TeamToolLane(); this.subagentLanes.set(rootId, lane); }
-      tools = new SelectedTools(new ToolSet([new TeamTools(tools, lane), this.agentTools(thread, previewTeam),
+      tools = new SelectedTools(new ToolSet([new TeamTools(tools, lane), this.agentTools(thread),
         new ResourceTools((request, cancellation) => this.manageSkill(thread, request, cancellation),
         (request, cancellation) => this.manageMcp(thread, request, cancellation))]), this.selectedToolSelection(thread));
     }
@@ -2198,7 +2234,7 @@ export class SessionService {
       const input = turn || this.draftInput(thread, thread.draft || '');
       const sections = this.chatPrompt(thread, config, input, false).sections;
       const source = sessionContextSource(thread, () => sections, async () => {}, () => {});
-      const prepared = this.runtime.inspectContext(source, config, this.chatTools(thread, input.skill, undefined, input.team),
+      const prepared = this.runtime.inspectContext(source, config, this.chatTools(thread, input.skill),
         [], this.selectedToolSelection(thread));
       status.contextTokens = prepared.context.tokens;
       status.contextBreakdown = prepared.breakdown;
@@ -2379,7 +2415,7 @@ export class SessionService {
       parentMessageId: thread.parentMessageId, disabledMcpIds: thread.disabledMcpIds, modelRef: thread.modelRef,
       sideChatContext: thread.sideChatContext, subagent: thread.subagent, subagentIds: thread.subagentIds, sharedTasks: thread.sharedTasks,
       pendingInputs: thread.pendingInputs, queuePaused: thread.queuePaused, compaction: thread.compaction,
-      memoryReview: thread.memoryReview, reasoningEffort: thread.reasoningEffort, teamEnabled: this.selectedTeamMode(thread),
+      memoryReview: thread.memoryReview, reasoningEffort: thread.reasoningEffort,
       toolApprovalMode: thread.toolApprovalMode,
       agentMode: selection.agentMode, disabledTools: selection.disabledTools };
     return JSON.parse(JSON.stringify(metadata)) as ThreadData;
@@ -2413,7 +2449,6 @@ export class SessionService {
       const data = kind === 'snapshot' ? this.snapshot() : undefined;
       if (data) {
         for (const thread of data.threads) {
-          thread.teamEnabled = this.selectedTeamMode(thread);
           const selection = this.selectedToolSelection(thread);
           thread.agentMode = selection.agentMode; thread.disabledTools = selection.disabledTools;
         }

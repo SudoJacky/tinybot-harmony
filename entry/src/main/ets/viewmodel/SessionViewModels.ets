@@ -218,10 +218,10 @@ export class ThreadViewModel {
   get displayTitle(): string {
     return !this.titleEdited && this.records.length === 0 && (this.title === '新对话' || this.title === 'New chat') ? t('新对话') : this.title;
   }
-  teamEnabled: boolean = false;
   subagent?: SubagentIdentity;
   subagentIds: string[] = [];
   sharedTasks: SharedTask[] = [];
+  get visibleSharedTasks(): SharedTask[] { return this.sharedTasks.filter((task) => task.status !== 'deleted'); }
   parentThreadId?: string;
   sideChat: boolean = false;
   parentMessageId?: string;
@@ -333,7 +333,6 @@ export class ThreadViewModel {
     this.memoryReview = data.memoryReview;
     this.reasoningEffort = data.reasoningEffort || 'default';
     this.references = data.references || [];
-    this.teamEnabled = data.teamEnabled === true;
     this.subagent = data.subagent; this.subagentIds = data.subagentIds ?? []; this.sharedTasks = data.sharedTasks ?? [];
     this.parentThreadId = data.parentThreadId; this.parentMessageId = data.parentMessageId; this.disabledMcpIds = data.disabledMcpIds || [];
     this.sideChat = data.sideChatContext !== undefined;

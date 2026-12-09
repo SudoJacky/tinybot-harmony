@@ -2,7 +2,7 @@ import type { ThreadData } from './Conversation';
 import { ToolFailure } from './ToolFailure';
 
 export type SubagentMode = 'spawn' | 'fork';
-export interface SubagentIdentity { rootId: string; mode: SubagentMode; name: string; }
+export interface SubagentIdentity { rootId: string; mode: SubagentMode | 'history'; name: string; }
 export type SharedTaskStatus = 'pending' | 'in_progress' | 'completed' | 'deleted';
 export interface SharedTask {
   id: string;
@@ -53,8 +53,11 @@ export function validateSubagentSessions(threads: ThreadData[]): void {
     const parent = byId.get(thread.parentThreadId || '');
     if (!root || root === thread || root.subagent || root.sideChatContext !== undefined || !parent ||
       !parent.subagentIds?.includes(thread.id) || (parent.subagent?.rootId ?? parent.id) !== root.id ||
-      !subagentName(entry.name) || !['spawn', 'fork'].includes(entry.mode) || thread.sideChatContext !== undefined ||
+      !subagentName(entry.name) || !['spawn', 'fork', 'history'].includes(entry.mode) || thread.sideChatContext !== undefined ||
       thread.projectId !== root.projectId) { throw new Error('Invalid subagent identity.'); }
+    if (entry.mode === 'history' && (!thread.archived || thread.subagentIds?.length || thread.pendingInputs?.length)) {
+      throw new Error('A Team history session must be read-only and cannot run tasks.');
+    }
     const ancestors = new Set<string>([thread.id]);
     let ancestor: ThreadData | undefined = parent;
     while (ancestor && ancestor !== root) {

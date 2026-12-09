@@ -86,7 +86,7 @@ hdc rport tcp:18770 tcp:18770
 | `test-window-viewport.cjs` | 窗口与视口尺寸 | 是 |
 | `test-answer-speech-native.cjs` | 回答朗读分段、取消、后台释放 | 是 |
 | `test-launch-actions-renderer.cjs` | 桌面快捷入口与服务卡片的编译后路由、草稿保留、忙碌和隐私门禁、语音一次性消费，以及两种尺寸的 FormLink | 是 |
-| `test-team-toggle.cjs` | 团队开关与继承 | 否 |
+| `test-team-board.cjs` | 共享任务按需创建、旧记录回显、删除与保存失败 | 否 |
 | `test-custom-tools.cjs` | 完整版/自定义选择、14 项能力覆盖、旧配置迁移、目录与执行限制 | 否 |
 | `test-custom-tools-renderer.cjs` | 能力行回调、联动开关、忙碌/归档时禁用 | 是 |
 | `test-help-demo.cjs` | 帮助演示动画生命周期 | 是 |

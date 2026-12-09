@@ -68,13 +68,11 @@ export default function systemPromptTests(): void {
       config.userDocument = ' \n ';
       expect(renderPrompt(sessionPromptSections(config, extensions)).includes('# USER.md')).assertFalse();
     });
-    it('only_gates_the_shared_board_on_team_mode', 0, () => {
-      const ordinary = subagentDefinitions(false).map((tool) => tool.function.name);
-      const team = subagentDefinitions(true).map((tool) => tool.function.name);
-      expect(ordinary.includes('subagent')).assertTrue();
-      expect(ordinary.includes('team_task_create')).assertFalse();
-      expect(team.includes('team_task_create')).assertTrue();
-      expect(team.includes('team_complete_task')).assertFalse();
+    it('provides_task_board_and_delegation_in_the_same_catalog', 0, () => {
+      const tools = subagentDefinitions().map((tool) => tool.function.name);
+      expect(tools.includes('subagent')).assertTrue();
+      expect(tools.includes('team_task_create')).assertTrue();
+      expect(tools.includes('team_complete_task')).assertFalse();
     });
   });
 }

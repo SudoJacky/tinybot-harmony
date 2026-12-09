@@ -212,15 +212,11 @@ export default function sessionServiceTests(): void {
       }
     });
 
-    it('batchKeepsStateAndPersistedTeamModeWhenSavingFails', 0, async () => {
+    it('batchKeepsStateAndPersistedBoardWhenSavingFails', 0, async () => {
       for (const remove of [false, true]) {
-        const f = new Fixture(batchSeed()); await f.session.initialize();
-        let publishedTeam = false;
-        f.session.subscribe((event: SessionEvent) => {
-          if (event.data) { publishedTeam = active(event.data).teamEnabled === true; }
-          if (event.thread?.id === 'thread-1') { publishedTeam = event.thread.teamEnabled === true; }
-        });
-        await f.session.setTeamEnabled(true);
+        const data = batchSeed();
+        active(data).sharedTasks = [{ id: 'task', title: 'Saved task', details: '', dependencies: [], writeScopes: [], revision: 1, status: 'pending' }];
+        const f = new Fixture(data); await f.session.initialize();
         const before = JSON.stringify(f.session.snapshot()); const saved = f.repository.saved;
         f.repository.beforeSave = async () => { throw new Error('batch disk failure'); };
         expect(remove ? await f.session.deleteThreads(['thread-1', 'selected']) :
@@ -229,7 +225,7 @@ export default function sessionServiceTests(): void {
         expect(f.repository.saved).assertEqual(saved);
         expect(f.session.state.error.includes('batch disk failure')).assertTrue();
         expect(f.resources.errors.some((error) => error.includes('batch disk failure'))).assertTrue();
-        expect(publishedTeam).assertTrue();
+        expect(active(await f.repository.load()).sharedTasks?.[0].id).assertEqual('task');
       }
     });
 
@@ -262,7 +258,7 @@ export default function sessionServiceTests(): void {
 
     it('reusesUntouchedActiveChatWithoutWritingOrCreatingWorkspaces', 0, async () => {
       const f = new Fixture(titleSeed()); await f.session.initialize();
-      await f.session.setTeamEnabled(true); await f.session.setReasoningEffort('high');
+      await f.session.setReasoningEffort('high');
       const before = f.session.snapshot(); const writes = f.repository.writes.length;
       const workspaces = f.resources.workspaces.length; const ids = f.resources.ids;
       for (let i = 0; i < 10; i++) { expect(await f.session.newThread()).assertTrue(); }
@@ -270,8 +266,6 @@ export default function sessionServiceTests(): void {
       expect(f.repository.writes.length).assertEqual(writes);
       expect(f.resources.workspaces.length).assertEqual(workspaces); expect(f.resources.ids).assertEqual(ids);
       expect(f.session.currentConfig.reasoning).assertEqual('high');
-      f.session.setDraft('Keep team choice'); await f.session.send();
-      expect(active(f.session.snapshot()).teamEnabled).assertTrue();
     });
     it('newChatPreservesPreparedInputAndNamedOrArchivedChats', 0, async () => {
       const candidates: ThreadData[] = [];
@@ -845,15 +839,14 @@ export default function sessionServiceTests(): void {
       expect(await f.session.removeThreadReference('source')).assertTrue();
       expect((active(await f.repository.load()).references || []).length).assertEqual(0);
     });
-    it('slashTeamPersistsBoardModeAndLeavesOrdinaryDelegationAvailable', 0, async () => {
+    it('sharedBoardToolsAreAvailableOnDemandAndBareLegacyCommandRequiresATask', 0, async () => {
       const f = new Fixture(); await f.session.initialize(); f.session.setDraft('/team'); await f.session.send();
-      expect(f.provider.requests.length).assertEqual(0); expect(active(await f.repository.load()).teamEnabled).assertTrue();
-      expect(active(f.session.snapshot()).draft).assertEqual('');
+      expect(f.provider.requests.length).assertEqual(0);
+      expect(active(f.session.snapshot()).draft).assertEqual('/team');
       f.session.setDraft('简单回答即可'); await f.session.send();
       expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'team_task_create')).assertTrue();
-      expect(await f.session.setTeamEnabled(false)).assertTrue(); f.session.setDraft('普通模式'); await f.session.send();
-      expect(f.provider.requests[1].tools.some((tool) => tool.function.name === 'team_task_create')).assertFalse();
-      expect(f.provider.requests[1].tools.some((tool) => tool.function.name === 'subagent')).assertTrue();
+      expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'subagent')).assertTrue();
+      expect(active(await f.repository.load()).sharedTasks === undefined).assertTrue();
     });
     it('spawnUsesConfiguredModelAndPublishesTheDurableResult', 0, async () => {
       const data = seed();
@@ -1011,16 +1004,15 @@ export default function sessionServiceTests(): void {
       expect(sent?.content.includes('请参考引用的会话。')).assertFalse();
       expect(active(await f.repository.load()).messages[0].content).assertEqual('');
     });
-    it('readsLargeComposerAttachmentsInNormalAndTeamChats', 0, async () => {
-      for (const team of [false, true]) {
-        const data = seed(); data.threads[0].teamEnabled = team;
-        const f = new Fixture(data); await f.session.initialize();
+    it('readsLargeComposerAttachmentsWithOrWithoutLegacyTeamPrefix', 0, async () => {
+      for (const prefix of ['', '/team ']) {
+        const f = new Fixture(); await f.session.initialize();
         const text = 'x'.repeat(70000) + '\nATTACHMENT-END';
         const attachment: Attachment = { id: 'large', name: 'large.txt', path: 'large.txt', mime: 'text/plain', size: text.length, text: text };
         expect(await f.session.setAttachments([attachment])).assertTrue();
         f.provider.respond = async (index) => index === 0 ? { content: '', toolCalls: [{ id: 'read-large', type: 'function',
           function: { name: 'read_attachment', arguments: JSON.stringify({ id: 'large', offset: 2 }) } }] } : reply('Read the end.');
-        f.session.setDraft('Read the last line of the attachment.'); await f.session.send();
+        f.session.setDraft(prefix + 'Read the last line of the attachment.'); await f.session.send();
         expect(f.provider.requests.length).assertEqual(2);
         expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'read_attachment')).assertTrue();
         expect(f.provider.requests[1].messages.some((message) => message.role === 'tool' && message.content.includes('ATTACHMENT-END'))).assertTrue();

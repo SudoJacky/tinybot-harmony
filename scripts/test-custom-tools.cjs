@@ -242,7 +242,7 @@ async function main() {
   release(); await running; assert.ok(frozen.session.active.disabledTools.includes('read_web'));
   console.log('PASS a running task cannot change mode or tool selection');
 
-  const team = fixture(); await team.session.initialize(); await team.session.setTeamEnabled(true);
+  const team = fixture(); await team.session.initialize();
   await team.session.setToolEnabled('execute_code', false); await team.session.setToolEnabled('orchestrate', false);
   let parentCalls = 0, workerCalls = 0;
   team.provider.respond = async index => {
