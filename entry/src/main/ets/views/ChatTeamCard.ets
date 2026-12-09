@@ -258,7 +258,7 @@ struct ChatTeamRun {
             Column() {
               SymbolGlyph($r('sys.symbol.person_2')).fontSize(16).fontColor([this.appearance.onAccentContainer])
             }.width(28).height(28).borderRadius(9).justifyContent(FlexAlign.Center).backgroundColor(this.appearance.accentContainer)
-            Text(input.run.ownerMessageId ? t("Agent 团队") : t("历史团队")).fontFamily(this.appearance.fontFamily).fontSize(15).fontWeight(FontWeight.Medium)
+            Text(t("历史团队")).fontFamily(this.appearance.fontFamily).fontSize(15).fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary')).layoutWeight(1)
             this.statusPill({ status: input.run.status })
             Chevron({ pointing: 'down' })

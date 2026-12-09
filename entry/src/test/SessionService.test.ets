@@ -212,7 +212,7 @@ export default function sessionServiceTests(): void {
       }
     });
 
-    it('batchKeepsStateAndPendingTeamSelectionsWhenSavingFails', 0, async () => {
+    it('batchKeepsStateAndPersistedTeamModeWhenSavingFails', 0, async () => {
       for (const remove of [false, true]) {
         const f = new Fixture(batchSeed()); await f.session.initialize();
         let publishedTeam = false;
@@ -845,55 +845,41 @@ export default function sessionServiceTests(): void {
       expect(await f.session.removeThreadReference('source')).assertTrue();
       expect((active(await f.repository.load()).references || []).length).assertEqual(0);
     });
-    it('slashTeamEnablesModeWithoutCallingModelUntilThereIsATask', 0, async () => {
+    it('slashTeamPersistsBoardModeAndLeavesOrdinaryDelegationAvailable', 0, async () => {
       const f = new Fixture(); await f.session.initialize(); f.session.setDraft('/team'); await f.session.send();
-      expect(f.provider.requests.length).assertEqual(0); expect(active(await f.repository.load()).teamEnabled === true).assertFalse();
+      expect(f.provider.requests.length).assertEqual(0); expect(active(await f.repository.load()).teamEnabled).assertTrue();
       expect(active(f.session.snapshot()).draft).assertEqual('');
       f.session.setDraft('简单回答即可'); await f.session.send();
-      expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'team_recruit')).assertTrue();
+      expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'team_task_create')).assertTrue();
       expect(await f.session.setTeamEnabled(false)).assertTrue(); f.session.setDraft('普通模式'); await f.session.send();
-      expect(f.provider.requests[1].tools.some((tool) => tool.function.name === 'team_recruit')).assertFalse();
-      expect(f.provider.requests[1].tools.some((tool) => tool.function.name === 'team_recruit')).assertFalse();
+      expect(f.provider.requests[1].tools.some((tool) => tool.function.name === 'team_task_create')).assertFalse();
+      expect(f.provider.requests[1].tools.some((tool) => tool.function.name === 'subagent')).assertTrue();
     });
-    it('chatCoordinatorRecruitsAndIntegratesWithoutManualPlanOrSecondTurn', 0, async () => {
+    it('spawnUsesConfiguredModelAndPublishesTheDurableResult', 0, async () => {
       const data = seed();
       data.providerProfiles![0].models.push('worker-model');
       data.productivity!.options!.teamWorker = { providerId: 'test', modelId: 'worker-model' };
       const f = new Fixture(data); await f.session.initialize(); let parentRequests = 0;
-      const teams: SessionEvent[] = []; const metadata: SessionEvent[] = [];
-      f.session.subscribe((event: SessionEvent) => {
-        if (event.kind === 'teams') { teams.push(event); }
-        if (event.kind === 'thread') { metadata.push(event); }
-      });
       f.provider.respond = async (index) => {
         const request = f.provider.requests[index];
-        if (request.tools.some((tool) => tool.function.name === 'team_complete_task')) {
+        if (request.usageOrigin?.purpose === 'team_task') {
           expect(request.model).assertEqual('worker-model');
-          expect(request.usageOrigin?.purpose).assertEqual('team_task');
-          expect(request.tools.some((tool) => tool.function.name === 'team_recruit')).assertFalse();
-          if (request.messages.some((message) => message.role === 'tool')) { return reply('内部草稿'); }
-          return { content: '', toolCalls: [{ id: 'handoff', type: 'function', function: { name: 'team_complete_task', arguments: '{"summary":"研究证据已整理","unresolved":[],"artifacts":[]}' } }] };
+          return reply('研究证据已整理');
         }
-        expect(request.model).assertEqual('model');
         parentRequests++;
-        if (parentRequests === 1) { return { content: '我来招募研究员。', toolCalls: [{ id: 'recruit', type: 'function', function: { name: 'team_recruit', arguments: '{"goal":"研究","members":[{"id":"researcher","displayName":"研究员","instructions":"查证"}],"tasks":[{"id":"facts","title":"整理证据","memberId":"researcher","instructions":"整理后交接","dependencies":[]}]}' } }] }; }
-        // The finish guard must turn a premature answer into integration inside this same turn.
-        if (parentRequests === 2) { return reply('正在等待。'); }
-        expect(JSON.stringify(request.messages).includes('研究证据已整理')).assertTrue(); return reply('根据员工证据，最终结论如下。');
+        if (parentRequests === 1) { return { content: '', toolCalls: [{ id: 'spawn', type: 'function',
+          function: { name: 'subagent', arguments: '{"name":"reader","prompt":"查证"}' } }] }; }
+        if (!request.messages.some((message) => message.content.includes('研究证据已整理'))) {
+          return { content: '', toolCalls: [{ id: 'wait', type: 'function', function: { name: 'wait_agent', arguments: '{}' } }] };
+        }
+        return reply('根据证据，最终结论如下。');
       };
-      f.session.setDraft('/team 请招募员工研究'); await f.session.send();
-      const thread = active(f.session.snapshot());
-      expect(thread.messages.length).assertEqual(2); expect(thread.messages[0].content).assertEqual('请招募员工研究');
-      expect(thread.messages[1].status).assertEqual('complete'); expect(thread.messages[1].content.includes('最终结论')).assertTrue();
-      expect(thread.teams![0].status).assertEqual('completed'); expect(thread.teams![0].ownerMessageId).assertEqual(thread.messages[1].id);
-      const savedTeam = active(await f.repository.load()).teams![0];
-      expect(savedTeam.tasks[0].attempts[0].handoff?.summary).assertEqual('研究证据已整理');
-      expect(savedTeam.model.modelId).assertEqual('worker-model');
-      expect(teams.length > 0).assertTrue(); expect(metadata.length > 0).assertTrue();
-      expect(teams.every((event) => event.data === undefined && event.thread === undefined)).assertTrue();
-      expect(metadata.every((event) => event.data === undefined && event.thread?.messages.length === 0 && event.thread.teams === undefined)).assertTrue();
-      teams[teams.length - 1].teams![0].goal = 'observer edit';
-      expect(active(f.session.snapshot()).teams![0].goal === 'observer edit').assertFalse();
+      f.session.setDraft('请研究'); await f.session.send(); await f.session.waitForIdle();
+      const root = active(await f.repository.load());
+      const child = (await f.repository.load()).threads.find((thread) => thread.id === root.subagentIds?.[0]);
+      expect(child?.subagent?.name).assertEqual('reader');
+      expect(child?.messages[1].content).assertEqual('研究证据已整理');
+      expect(root.messages[root.messages.length - 1].content.includes('最终结论')).assertTrue();
     });
     it('memoryProposalDoesNotSaveOrCopyLongAnswersAndIncludesRoleEvidence', 0, async () => {
       const data = seed(); const thread = data.threads[0]; thread.draft = 'keep draft';

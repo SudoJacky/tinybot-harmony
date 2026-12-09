@@ -28,7 +28,8 @@ export function projectFor(data: AppData, thread: ThreadData): ProjectData | und
 }
 
 export function workspaceIdFor(data: AppData, thread: ThreadData): string {
-  return projectFor(data, thread)?.workspaceId || (thread.sideChatContext !== undefined ? thread.parentThreadId || thread.id : thread.id);
+  return projectFor(data, thread)?.workspaceId ?? thread.subagent?.rootId ??
+    (thread.sideChatContext !== undefined ? thread.parentThreadId || thread.id : thread.id);
 }
 
 export function validateProjects(data: AppData): void {
@@ -64,6 +65,7 @@ export function validateProjects(data: AppData): void {
 export function projectContext(data: AppData, thread: ThreadData): string {
   const project = projectFor(data, thread);
   if (!project) { return thread.sideChatContext !== undefined ? '旁聊与主会话使用同一工作区，只能读取文件。' :
+    thread.subagent ? '' :
     thread.parentThreadId ? '这是从历史创建的会话分支，使用独立的新工作区。历史文件操作发生在原会话，不能假设原文件仍存在；先列出或读取当前文件。' : ''; }
   const folders = project.sharedFolders || [];
   const shared = folders.length === 0 ? '' : '\n项目共享文件夹（用户通过项目设置授权，路径前缀 ' + SHARED_FOLDER_ROOT +

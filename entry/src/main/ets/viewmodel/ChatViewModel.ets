@@ -302,7 +302,7 @@ export class ChatViewModel {
     const existing = search ? (cache.archived === archived && cache.revision === this.searchRevision ? cache.results : undefined) :
       cache.lists.get(archived);
     if (existing) { return existing; }
-    const results = this.threads.filter((thread) => !thread.sideChat && thread.archived === archived &&
+    const results = this.threads.filter((thread) => !thread.sideChat && !thread.subagent && thread.archived === archived &&
       (!search || this.searchHit(thread, cache) !== null))
       .sort((a, b) => compareThreadOrder(a.pinned, a.updatedAt, b.pinned, b.updatedAt));
     if (search) { cache.archived = archived; cache.revision = this.searchRevision; cache.results = results; }

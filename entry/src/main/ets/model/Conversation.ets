@@ -6,6 +6,7 @@ import { isConfigurationName } from './ConfigurationValue';
 import { mergeSavedConfiguration } from './SavedConfiguration';
 import { ThreadReference, referenceContext, validateThreadReferences } from './ThreadReferences';
 import { TeamRun, recoverTeams } from './Team';
+import { SharedTask, SubagentIdentity, validateSubagentSessions } from './Subagent';
 import { Attachment, ProductivityData, validateAttachments, validateProductivity } from './Productivity';
 import { AgentStep, ModelMessage, interruptTools, migrateWebIcons, stepMessages, stepInputs, validateSteps } from './Agent';
 import { builtinProviderInfos, DEFAULT_PROVIDER_ID, LEGACY_PROVIDER_ID } from './Provider';
@@ -105,6 +106,9 @@ export interface ThreadData extends ContextState, ToolSelection {
   references?: ThreadReference[];
   teamEnabled?: boolean;
   teams?: TeamRun[];
+  subagent?: SubagentIdentity;
+  subagentIds?: string[];
+  sharedTasks?: SharedTask[];
   id: string;
   title: string;
   updatedAt: number;
@@ -397,6 +401,7 @@ export function normalizeAppData(decoded: AppData): AppData {
     throw new Error(t("找不到上次打开的会话，原文件已保留。"));
   }
   validateProjects(data);
+  validateSubagentSessions(data.threads);
   data.projects = data.projects || [];
   data.version = 2;
   return data;

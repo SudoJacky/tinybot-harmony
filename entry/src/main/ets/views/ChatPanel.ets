@@ -53,6 +53,7 @@ import { BrowserSession } from '../services/BrowserSession';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
 import { ChatTeamCard } from './ChatTeamCard';
+import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
 import { MemoryDraftPanel } from './MemoryDraftPanel';
 import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
@@ -1925,14 +1926,10 @@ export struct ChatPanel {
   commandSuggestion() {
     Row({ space: Space.md }) {
       IconBadge({ icon: $r('sys.symbol.person_2'), diameter: 36 })
-      Column({ space: 2 }) {
-        Row({ space: 6 }) {
-          Text('/team').fontSize(14).fontWeight(FontWeight.Medium).fontFamily('monospace').fontColor($r('app.color.text_primary'))
-          Text(t("Agent 团队")).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
-        }
-        Text(t("主 Agent 自主招募员工、并行分工并汇总结果")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Row({ space: 6 }) {
+        Text('/team').fontSize(14).fontWeight(FontWeight.Medium).fontFamily('monospace').fontColor($r('app.color.text_primary'))
+        Text(t('共享任务板')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
+      }.layoutWeight(1)
       Chevron({ pointing: 'right' })
     }
     .id('slash-team').width('100%').padding({ left: Space.md, right: Space.md, top: 10, bottom: 10 })
@@ -2237,7 +2234,7 @@ export struct ChatPanel {
   composerEditor(threadId: string) {
       TextArea({ text: this.app.draft, controller: this.composerController,
         placeholder: this.speechActive() ? t('请说出要输入的内容') : this.thread.archived ? t("已归档的对话无法继续") : this.app.generating ? t("补充要求，或排队下一项任务…")
-          : this.remoteSession || !this.composerExpanded() ? t('输入消息…') : this.thread.teamEnabled ? t("描述目标，主 Agent 会按需组建团队…") : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
+          : this.remoteSession || !this.composerExpanded() ? t('输入消息…') : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
         .id('composer').fontSize(this.desktop ? 15 : Font.body).fontColor($r('app.color.text_primary'))
         .allowDrop(ATTACHMENT_DROP_TYPES.concat(['general.plain-text', 'general.hyperlink', 'general.html']))
         .onDrop((event: DragEvent) => this.composerDrop(event))
@@ -2548,6 +2545,9 @@ export struct ChatPanel {
         .onActionEnd((event: GestureEvent) => this.onHistoryDragEnd(event))
         .onActionCancel(() => this.onHistoryDragCancel()))
       Column({ space: Space.sm }) {
+        if (!this.remoteSession && (this.thread.subagent || this.thread.subagentIds.length > 0 || this.thread.teamEnabled)) {
+          SubagentPanel({ app: this.app, thread: this.thread })
+        }
         if (this.app.searchMessageId) { Banner({ text: this.app.searchQuery ? t("匹配：") + this.app.searchQuery : t("历史节点"), danger: false, actionLabel: t("定位"), onAction: () => this.locate() }) }
         if (!this.remoteSession && (this.browser.permissionPending || (this.browser.open && (this.browser.owner === 'agent' || this.browser.hasTask ||
           (this.browser.url !== '' && this.browser.url !== 'about:blank'))) || this.browser.error)) {
@@ -2560,7 +2560,7 @@ export struct ChatPanel {
         if (this.thread.archived) {
           Banner({ text: t("这段对话已归档"), danger: false, actionLabel: t("恢复对话"), actionId: 'restore-thread',
             actionEnabled: !this.app.busy && this.app.saveError.length === 0,
-            onAction: () => { this.app.archiveThread(this.thread.id); } })
+            onAction: () => { this.app.archiveThread(this.thread.subagent?.rootId ?? this.thread.id); } })
         }
         if (this.app.compatibilityWarnings.length > 0) {
           Banner({ text: t('部分配置来自较新版本，相关功能暂不可用。原配置已保留。'), danger: false,
