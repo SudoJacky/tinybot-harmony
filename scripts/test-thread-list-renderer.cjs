@@ -11,7 +11,7 @@ const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.S
 const cls = name => tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === name);
 let mount, saveProject;
 const rowUpdates = [];
-let checkboxUpdate, rowClick;
+let checkboxUpdate, rowClick, rowLongPress, rowMenuOptions, rowShadow;
 function visit(node) {
   if (ts.isCallExpression(node) && node.expression.getText(tree) === 'this.observeComponentCreation2' &&
       node.arguments[1]?.getText(tree) === 'ForEach' && node.arguments[0].getText(tree).includes('ListItemGroup.create')) mount = node.getText(tree);
@@ -30,10 +30,14 @@ function rowVisit(node) {
     node.arguments[1]?.getText(tree) === 'Checkbox') checkboxUpdate = node.getText(tree);
   if (ts.isCallExpression(node) && node.expression.getText(tree) === 'Row.onClick' &&
     node.arguments[0].getText(tree).includes('this.onSelectionChanged')) rowClick = node.arguments[0].getText(tree);
+  if (ts.isCallExpression(node) && node.expression.getText(tree) === 'LongPressGesture.onAction') rowLongPress = node.arguments[0].getText(tree);
+  if (ts.isCallExpression(node) && node.expression.getText(tree) === 'Column.bindContextMenu') rowMenuOptions = node.arguments[2].getText(tree);
+  if (ts.isCallExpression(node) && node.expression.getText(tree) === 'Column.shadow') rowShadow = node.arguments[0].getText(tree);
   ts.forEachChild(node, rowVisit);
 }
 rowVisit(cls('ThreadRow')); assert.equal(rowUpdates.length, 1);
 assert.ok(checkboxUpdate && rowClick, 'Locate real checkbox and selection click callbacks');
+assert.ok(rowLongPress && rowMenuOptions && rowShadow, 'Locate the long-press menu lifecycle and shadow');
 let serial = 0, current, initial, activeMenu;
 const effects = new Map(), lists = new Map(), branches = new Map(), texts = new Map(), groups = new Set(), readers = new Set(), menuItems = new Map();
 let checkboxSelected, checkboxChange;
@@ -53,7 +57,7 @@ class ViewPU {
 const noop = new Proxy({}, { get: () => () => {} });
 const globals = { exports: {}, ViewPU, ObservedObject: { GetRawObject: value => value }, t: key => key, Motion: {}, Space: {}, Btn: {}, AppMaterials: {}, IS_PC: false,
   IconButton: class {}, Chevron: class {}, SymbolGlyphModifier: class { fontColor() { return this; } }, Context: noop,
-  HoverEffect: { None: 'none', Highlight: 'highlight' }, HitTestMode: { None: 'none' },
+  HoverEffect: { None: 'none', Highlight: 'highlight' }, HitTestMode: { None: 'none' }, ShadowStyle: { OUTER_DEFAULT_SM: 'raised' },
   TransitionEffect: { OPACITY: { animation() { return this; } } },
   ListItemGroup: { create(options) { if (initial) { groups.add(current); options.header(); } }, pop() {} },
   Text: new Proxy({}, { get: (_, key) => key === 'create' ? value => {
@@ -91,6 +95,8 @@ class RowProbe extends ViewPU {
 ${cls('ThreadRow').members.filter(n => ['active', 'actions', 'locked'].includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
 mount() { ${rowUpdates.join(';')}; this.actions(); }
 mountSelection() { ${checkboxUpdate}; } selectFromRow() { return (${rowClick})(); }
+longPress() { (${rowLongPress})(); } dismissMenu() { (${rowMenuOptions}).onDisappear(); }
+shadow() { return ${rowShadow}; }
 }
 exports.Sidebar = Sidebar; exports.RowProbe = RowProbe;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
 const cache = new Map();
@@ -134,6 +140,13 @@ globals.MAX_PROJECT_SHARED_FOLDERS = load(path.join(root, 'entry/src/main/ets/mo
   }) });
   row.mount(); const titleId = [...texts].find(([, value]) => value === 'Test')[0];
   const pinMenuId = [...menuItems].find(([, value]) => value.content === '置顶')[0];
+  row.longPress(); assert.equal(row.menuOpen, true); assert.equal(row.shadow(), 'raised');
+  row.dismissMenu(); assert.equal(row.menuOpen, false); assert.equal(row.shadow(), undefined);
+  row.selecting = true;
+  row.longPress(); assert.equal(row.menuOpen, false, 'Long press must leave multi-select active');
+  row.selecting = false; row.navigationLocked = true;
+  row.longPress(); assert.equal(row.menuOpen, false, 'A locked row must not open actions');
+  row.navigationLocked = false;
   assert.equal(await app.renameThread('three', 'Renamed chat'), true); sidebar.flush();
   assert.equal(texts.get(titleId), 'Renamed chat', 'Retained row must display renamed title immediately');
   assert.equal(await app.deleteThread('one'), true); sidebar.flush();
