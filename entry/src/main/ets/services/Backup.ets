@@ -32,6 +32,7 @@ import { captureBackupConnections, prepareBackupConnections, RestoredPanelFile }
 import { attachBackupImport, BackupImportActions, rollbackBackupActions, rollbackBackupFailure } from '../model/BackupImport';
 import { SessionImportCandidate } from './SessionCandidates';
 import { BackupConnections, backupSearchConfig } from '../model/BackupConnections';
+import { validateSubagentSessions } from '../model/Subagent';
 import { BackupRestoreReport, attachBackupRestoreReport } from '../model/BackupRestoreReport';
 import { contentVersion } from './TextDigest';
 export type BackupConflictMode = 'skip' | 'copy';
@@ -441,12 +442,20 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
   const totalThreads = data.threads.length;
   const copiedThreads = new Map<string, string>(), copiedProjects = new Map<string, string>();
   if (conflicts === 'copy') {
+    const copiedTrees = new Set<string>();
+    for (const thread of data.threads) {
+      if (!thread.subagent && !thread.subagentIds?.length) { continue; }
+      const current = local.threads.find((item) => item.id === thread.id);
+      if (current && !sameBackupThread(backupThreadText(current), backupThreadText(thread))) {
+        copiedTrees.add(thread.subagent?.rootId ?? thread.id);
+      }
+    }
     for (const thread of data.threads) {
       cancellation.check();
       const current = local.threads.find((item) => item.id === thread.id);
-      if (!current) { continue; }
       const savedThread = backupThreadText(thread);
-      if (sameBackupThread(backupThreadText(current), savedThread)) { continue; }
+      if (!copiedTrees.has(thread.subagent?.rootId ?? thread.id) &&
+        (!current || sameBackupThread(backupThreadText(current), savedThread))) { continue; }
       const previous = thread.id;
       // Existing conflict copies use the fingerprint of the archived representation.
       const digest = (await contentVersion(savedThread)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
@@ -468,6 +477,11 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     for (const thread of data.threads) {
       if (thread.projectId) { thread.projectId = copiedProjects.get(thread.projectId) || thread.projectId; }
       if (thread.parentThreadId) { thread.parentThreadId = copiedThreads.get(thread.parentThreadId) || thread.parentThreadId; }
+      if (thread.subagent) { thread.subagent.rootId = copiedThreads.get(thread.subagent.rootId) ?? thread.subagent.rootId; }
+      if (thread.subagentIds) { thread.subagentIds = thread.subagentIds.map((id) => copiedThreads.get(id) ?? id); }
+      for (const task of thread.sharedTasks || []) {
+        if (task.ownerId) { task.ownerId = copiedThreads.get(task.ownerId) ?? task.ownerId; }
+      }
       const references = (thread.references || []).concat(
         ...storedContinuations(thread).flatMap((path) => path.messages.map((message) => message.references || [])),
         ...(thread.pendingInputs || []).map((input) => input.references || []));
@@ -485,7 +499,9 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     data.activeThreadId = copiedThreads.get(data.activeThreadId) || data.activeThreadId;
     data.threads = parseAppData(JSON.stringify(data)).threads;
   }
-  data.threads = data.threads.filter((thread) => !known.has(thread.id));
+  const existingTrees = new Set(data.threads.filter((thread) => known.has(thread.id) &&
+    (thread.subagent !== undefined || !!thread.subagentIds?.length)).map((thread) => thread.subagent?.rootId ?? thread.id));
+  data.threads = data.threads.filter((thread) => !known.has(thread.id) && !existingTrees.has(thread.subagent?.rootId ?? thread.id));
   const copyIds = new Set(Array.from(copiedThreads.values()));
   report.copied = data.threads.filter((thread) => copyIds.has(thread.id)).length;
   report.added = data.threads.length - report.copied; report.skipped = totalThreads - data.threads.length;
@@ -516,6 +532,7 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     threads: local.threads.concat(data.threads), projects: (local.projects || []).concat((data.projects || [])
       .filter((project) => !(local.projects || []).some((item) => item.id === project.id))) };
   validateProjects(merged);
+  validateSubagentSessions(merged.threads);
   for (const project of data.projects || []) {
     cancellation.check();
     if ((local.projects || []).some((item) => item.id === project.id)) { await workspace.requireWorkspace(project.workspaceId); }

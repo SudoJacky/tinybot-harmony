@@ -75,6 +75,18 @@ async function start(f, id, prompt = id) {
   f.session.setDraft(prompt);
   return { done: f.session.send() };
 }
+function legacyTeam(id, ownerMessageId) {
+  const task = { id: 'analyse', title: 'Review files', memberId: 'reader', instructions: 'Review the report', dependencies: [] };
+  return { id, ownerMessageId, sequence: 1, goal: 'Older Team run', members: [{ id: 'reader', name: 'Reader', instructions: 'Review', toolProfile: 'review' }],
+    concurrency: 1, model: { providerId: 'test', modelId: 'model-a' }, revision: 4, status: 'completed', error: '', createdAt: 900,
+    finalTaskId: '', planning: { content: 'Original plan', steps: [] }, tasks: [{ task, status: 'succeeded', attempts: [
+      { id: 'try-1', status: 'failed', startedAt: 901, finishedAt: 902, error: 'Old error', turn: { content: 'Partial result', steps: [] } },
+      { id: 'try-2', status: 'succeeded', startedAt: 903, finishedAt: 904, error: '',
+        turn: { content: 'Final result', steps: [{ content: 'Read completed', tools: [{ call: { id: 'read-1', type: 'function',
+          function: { name: 'read_file', arguments: '{"path":"result.txt"}' } }, status: 'complete', output: 'Original report' }] }] },
+        handoff: { summary: 'Handoff summary', unresolved: ['Verify dates'], artifacts: [{ path: 'result.txt', content: 'Original snapshot' }], sequence: 1 } }
+    ] }] };
+}
 async function main() {
   {
     let projections = 0;
@@ -328,12 +340,202 @@ async function main() {
     assert.equal(draft.tokens, estimateTextTokens(expandSkillCommand('/skill:report summarize', [skill])));
     const before = preview.messages.map(m => m.content);
     assert.ok(before.some(text => text.includes('<team>')));
-    assert.ok(before.some(text => text.includes('<team-state>') && text.includes('report')));
+    assert.ok(before.some(text => text.includes('shared task board')));
     const run = f.session.send(); await until(() => f.requests.length === 1);
     for (const content of before) assert.ok(f.requests[0].request.messages.some(m => m.content === content));
     assert.ok(f.requests[0].request.messages.some(m => m.content.includes('Use the full report procedure.')));
     f.requests[0].finish('done'); await run;
     console.log('PASS team and explicit Skill drafts use the same prompt sections and Skill text as the request');
+  }
+  {
+    const f = await fixture(data => {
+      data.threads[0].messages = [
+        { id: 'prior-question', role: 'user', content: 'Prior approved plan', status: 'complete', error: '' },
+        { id: 'prior-answer', role: 'assistant', content: 'Check the inventory', status: 'complete', error: '' }
+      ];
+    });
+    const tool = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const main = await start(f, 'a', 'Delegate the inventory check');
+    await until(() => f.requests.length === 1);
+    const original = copy(f.requests[0].request);
+    const names = original.tools.map(entry => entry.function.name);
+    assert.ok(names.includes('subagent_fork') && names.includes('wait_agent'));
+    assert.ok(!names.includes('team_recruit') && names.includes('team_task_create'));
+    f.requests[0].finish('', [tool('spawn', 'subagent_fork', { name: 'reader', prompt: 'Verify inventory' })]);
+    await until(() => thread(f, 'a', true).subagentIds?.length === 1 && f.requests.length === 3);
+    const child = thread(f, 'a', true).subagentIds[0];
+    const childRequest = f.requests.find(entry => entry.request.usageOrigin.threadId === child);
+    const rootFollowup = f.requests.filter(entry => entry.request.usageOrigin.threadId === 'a').at(-1);
+    assert.ok(childRequest.request.messages.some(message => message.content === 'Prior approved plan'));
+    assert.ok(!childRequest.request.messages.some(message => message.content === 'Delegate the inventory check'));
+    const prefixEnd = original.messages.findIndex(message => message.content === 'Check the inventory') + 1;
+    assert.ok(prefixEnd > 0);
+    assert.deepEqual(copy(childRequest.request.messages.slice(0, prefixEnd)), original.messages.slice(0, prefixEnd),
+      'The stable system and inherited turns form an identical wire prefix');
+    assert.deepEqual(copy(childRequest.request.tools), original.tools, 'The fork inherits an identical authorized tool catalog');
+    assert.ok(!f.app.filteredThreads('', false).some(item => item.id === child), 'Children stay out of the root list');
+    const childView = f.app.threads.find(item => item.id === child);
+    assert.ok(childView?.records.some(message => message.content === 'Prior approved plan'), 'The live child view includes the fork seed');
+    assert.ok(f.app.active.subagentIds.includes(child));
+    rootFollowup.finish('', [tool('wait', 'wait_agent', { timeout_ms: 10000 })]);
+    childRequest.finish('Inventory verified');
+    await until(() => f.requests.length === 4);
+    assert.ok(f.requests[3].request.messages.some(message => message.content.includes('Inventory verified')));
+    f.requests[3].finish('Summary');
+    await main.done;
+    await f.session.waitForIdle();
+    assert.equal(parseAppData(f.repository.saved).threads.find(item => item.id === child).subagent.name, 'reader');
+
+    const followup = await start(f, child, 'Check the totals as well');
+    await until(() => f.requests.length === 5);
+    assert.ok(f.requests[4].request.messages.some(message => message.content === 'Inventory verified'));
+    f.requests[4].finish('Totals checked');
+    await followup.done;
+    await until(() => f.requests.length === 6);
+    assert.ok(f.requests[5].request.messages.some(message => message.content.includes('Totals checked')));
+    f.requests[5].finish('Final totals');
+    await f.session.waitForIdle();
+    assert.equal(await f.session.archiveThreads(['a'], true), true);
+    assert.equal(thread(f, child, true).archived, true);
+    assert.notEqual(f.session.active.id, child);
+    assert.equal(await f.session.archiveThreads(['a'], false), true);
+    assert.equal(thread(f, child, true).archived, false);
+    assert.equal(await f.session.deleteThread('a'), true);
+    assert.equal(thread(f, child, true), undefined);
+    console.log('PASS durable fork, ordinary delegation, result wakeup, independent continuation and root cleanup');
+  }
+  {
+    const f = await fixture(data => { data.productivity.options.maxActiveSubagents = 2; });
+    const run = await start(f, 'a', 'Run independent checks');
+    const tool = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const rootRequest = () => f.requests.filter(entry => entry.request.usageOrigin.threadId === 'a').at(-1);
+    await until(() => f.requests.length === 1);
+    rootRequest().finish('', ['first', 'second', 'overflow'].map(name => tool(name, 'subagent', { name, prompt: 'Check ' + name })));
+    await until(() => f.requests.length === 4);
+    const children = thread(f, 'a', true).subagentIds;
+    assert.equal(children.length, 2);
+    assert.ok(rootRequest().request.messages.some(message => message.role === 'tool' && message.content.includes('LIMIT_EXCEEDED')));
+    const first = f.requests.find(entry => entry.request.usageOrigin.threadId === children[0]);
+    const second = f.requests.find(entry => entry.request.usageOrigin.threadId === children[1]);
+    rootRequest().finish('', [tool('stop', 'interrupt_agent', { agent: 'first' })]);
+    await until(() => first.cancellation.cancelled && thread(f, children[0], true).messages.at(-1).status === 'stopped');
+    assert.equal(second.cancellation.cancelled, false);
+    second.finish('Second finished');
+    const hasSecondResult = () => rootRequest().request.messages.some(message => message.content.includes('Second finished'));
+    await until(() => f.requests.length >= 5 && (hasSecondResult() ||
+      thread(f, 'a', true).pendingInputs?.some(input => input.text.includes('Second finished'))));
+    if (!hasSecondResult()) {
+      rootRequest().finish('First result received');
+      await until(hasSecondResult);
+    }
+    rootRequest().finish('Checks finished');
+    await run.done;
+    await f.session.waitForIdle();
+    assert.equal(thread(f, children[1], true).messages.at(-1).status, 'complete');
+    assert.deepEqual(f.errors, [], 'Child registration and live projection emit no observer errors');
+    console.log('PASS concurrent child admission, explicit overflow and stopping one child in isolation');
+  }
+  {
+    const f = await fixture();
+    assert.equal(thread(f, 'a', true).sharedTasks, undefined, 'The board starts empty');
+    const run = await start(f, 'a', 'Plan some work');
+    const tool = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    await until(() => f.requests.length === 1);
+    assert.ok(f.requests[0].request.tools.some(entry => entry.function.name === 'team_task_create'));
+    f.requests[0].finish('', [tool('create', 'team_task_create', { title: 'Collect evidence', writeScopes: ['notes'] })]);
+    await until(() => f.requests.length === 2);
+    const taskId = thread(f, 'a', true).sharedTasks[0].id;
+    f.requests[1].finish('', [tool('claim', 'team_task_update', { task_id: taskId, action: 'claim', revision: 1 })]);
+    await until(() => f.requests.length === 3);
+    assert.equal(thread(f, 'a', true).sharedTasks[0].status, 'in_progress');
+    f.requests[2].finish('', [tool('stale', 'team_task_update', { task_id: taskId, action: 'complete', revision: 1 })]);
+    await until(() => f.requests.length === 4);
+    assert.equal(thread(f, 'a', true).sharedTasks[0].revision, 2, 'A stale update leaves the task untouched');
+    f.requests[3].finish('', [tool('complete', 'team_task_update', { task_id: taskId, action: 'complete', revision: 2 })]);
+    await until(() => f.requests.length === 5);
+    assert.equal(thread(f, 'a', true).sharedTasks[0].status, 'completed');
+    f.requests[4].finish('Board updated');
+    await run.done;
+    assert.equal(thread(f, 'a', true).sharedTasks[0].status, 'completed');
+    console.log('PASS on-demand task creation, shared task claims, stale revisions, and retained task history');
+  }
+  {
+    const held = gate();
+    const f = await fixture(data => {
+      const root = data.threads[0];
+      const message = (id, role) => ({ id, role, content: id, status: 'complete', error: '' });
+      root.messages = [message('question', 'user'), message('answer', 'assistant')];
+      const parkedRun = legacyTeam('parked-run', 'parked-answer');
+      parkedRun.status = 'paused'; parkedRun.tasks[0].status = 'pending';
+      root.messages[0].replyVersions = { selected: 0, others: [
+        { messages: [message('parked-answer', 'assistant')], teams: [parkedRun] }
+      ] };
+      root.teams = [legacyTeam('run', 'answer')];
+      root.sharedTasks = [{ id: 'new-task', title: 'Current task', details: '', dependencies: [], writeScopes: [], revision: 1, status: 'pending' }];
+    });
+    let migrating = false;
+    f.repository.beforeSave = async value => {
+      if (value.threads.some(item => item.subagent?.mode === 'history')) { migrating = true; await held.promise; }
+    };
+    await until(() => migrating);
+    assert.equal(thread(f, 'a', true).teams.length, 1);
+    assert.equal(thread(f, 'a').teams.length, 1, 'Keep the original records until their replacement is committed');
+    assert.equal(f.app.active.subagentIds.length, 0);
+    f.session.setDraft('Draft typed during migration');
+    held.open();
+    await until(() => f.app.active.subagentIds.length === 2);
+    const saved = parseAppData(f.repository.saved);
+    const root = saved.threads.find(item => item.id === 'a');
+    const archives = saved.threads.filter(item => item.subagent?.mode === 'history');
+    assert.deepEqual(copy(root.subagentIds), copy(archives.map(item => item.id)));
+    assert.equal(root.teams, undefined);
+    assert.equal(root.messages[0].replyVersions.others[0].teams, undefined);
+    assert.equal(root.messages[0].replyVersions.others[0].messages[0].content, 'parked-answer');
+    assert.equal(root.sharedTasks[0].id, 'new-task');
+    assert.equal(f.app.draft, 'Draft typed during migration');
+    assert.deepEqual(copy(archives.map(item => item.parentMessageId)), ['answer', 'parked-answer']);
+    const archive = archives[0];
+    assert.equal(archive.archived, true);
+    assert.ok(archives[1].messages.some(item => item.content.includes('"status": "pending"')));
+    assert.equal(archives[1].pendingInputs, undefined);
+    const history = JSON.stringify(archive.messages);
+    for (const text of ['Original plan', 'Old error', 'Handoff summary', 'Verify dates', 'Original snapshot', 'Original report', 'Final result']) {
+      assert.ok(history.includes(text), text + ' survives the migration');
+    }
+    assert.equal(await f.session.selectThread(archive.id), true);
+    assert.equal(f.app.active.records.length, archive.messages.length);
+    assert.equal(f.session.canQueueInput, false);
+    assert.equal(await f.session.forkThread(), false);
+    await assert.rejects(f.session.proposeMemory(archive.messages[1].id), /无法提炼记忆/);
+    assert.equal(await f.session.archiveThreads(['a'], true), true);
+    assert.equal(await f.session.archiveThreads(['a'], false), true);
+    assert.equal(thread(f, archive.id, true).archived, true);
+    const restarted = f.createSession(); await restarted.initialize(true);
+    assert.equal(restarted.snapshot().threads.filter(item => item.subagent?.mode === 'history').length, 2);
+    assert.equal(f.requests.length, 0);
+    assert.deepEqual(f.errors, []);
+    console.log('PASS old Team migration preserves parked replies, attempt history, draft changes, and permanent read-only subagent sessions');
+  }
+  {
+    const f = await fixture(data => { data.threads[0].teams = [legacyTeam('run', 'answer')]; });
+    f.repository.beforeSave = async value => {
+      if (value.threads.some(item => item.subagent?.mode === 'history')) { throw new Error('Injected storage error'); }
+    };
+    await until(() => f.errors.some(item => item.event === 'team_history_migration_failed'));
+    assert.equal(thread(f, 'a', true).teams.length, 1);
+    assert.equal(thread(f, 'a').teams.length, 1);
+    assert.match(f.app.error, /Injected storage error/);
+    assert.equal(f.app.active.subagentIds.length, 0);
+    f.repository.beforeSave = async () => {};
+    const restarted = f.createSession(); await restarted.initialize(true);
+    await until(() => !thread(f, 'a', true).teams);
+    assert.equal(restarted.snapshot().threads.filter(item => item.subagent?.mode === 'history').length, 1);
+    const backup = emptyData();
+    backup.threads = [{ id: 'restored', title: 'Restored Team', updatedAt: 50, messages: [], teams: [legacyTeam('earlier-run', 'answer')] }];
+    assert.equal(await restarted.importSnapshot(backup), true);
+    await until(() => !thread(f, 'restored', true)?.teams && thread(f, 'restored', true)?.subagentIds?.length === 1);
+    assert.equal(f.requests.length, 0);
+    console.log('PASS failed Team migration leaves its original data intact and old backups are migrated on import');
   }
   {
     const approval = new ToolApproval();
@@ -379,15 +581,14 @@ async function main() {
     f.requests[3].finish('Wrote the file');
     await full.done;
 
-    assert.equal(await f.session.setTeamEnabled(true), true);
-    f.session.setDraft('Write with team mode enabled');
+    f.session.setDraft('Write another file with approval');
     const team = f.session.send();
     await until(() => f.requests.length === 5);
     f.requests[4].finish('', [write]);
     await until(() => approval.title.includes('write_file'));
     approval.respond(true);
     await until(() => f.requests.length === 6);
-    assert.equal(writes.length, 2, 'Team mode still asks only once for the main agent');
+    assert.equal(writes.length, 2, 'Each main-agent write asks for approval once');
     f.requests[5].finish('Wrote with approval');
     await team;
     assert.equal(await f.session.newThread(), true);

@@ -1,6 +1,5 @@
 import { BrowserPreview } from '../model/BrowserPreview';
 import { LogFields } from '../model/DiagnosticLog';
-import { TeamRun } from '../model/Team';
 import { ProductivityData, Attachment, McpServer } from '../model/Productivity';
 import { AppData, MessageData, ModelConfig, ThreadData } from '../model/Conversation';
 import { ProviderProfile } from '../model/ProviderProfiles';
@@ -101,7 +100,7 @@ export interface TranscriptUpdate {
 
 // Structural application changes carry snapshots. A transcript update replaces one thread's suffix.
 export interface SessionEvent {
-  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'thread-list' | 'teams' | 'task-complete' | 'transcript';
+  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'thread-list' | 'task-complete' | 'transcript';
   state: SessionState;
   stream?: SessionStreamUpdate[];
   preferences?: SessionPreferences;
@@ -111,7 +110,6 @@ export interface SessionEvent {
   threadUpdates?: ThreadData[];
   activeThreadId?: string;
   transcript?: TranscriptUpdate;
-  teams?: TeamRun[];
   threadId?: string;
   message?: MessageData;
   messageId?: string;

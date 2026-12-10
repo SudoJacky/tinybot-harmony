@@ -29,6 +29,7 @@ import { Banner, BottomBar, EmptyState, GroupCard, IconButton, NavRow, RowDivide
 const ROW_MENU_SIZE: number = 32;
 const RENAME_CONTROL_HEIGHT: number = 36;
 const ROW_MENU_RIGHT_INSET: number = 4;
+const NEW_CHAT_FOOTER_HEIGHT: number = 88;
 
 class ThreadSection {
   id: string;
@@ -74,20 +75,14 @@ struct ThreadRow {
   @State private opening: boolean = false;
   @State private name: string = '';
   @State private hovered: boolean = false;
-  @State private focused: boolean = false;
-  @State private actionsFocused: boolean = false;
-  @State private keyboardMenu: boolean = false;
+  @State private menuOpen: boolean = false;
 
   private rowMinHeight(): number { return this.desktop ? 36 : 38; }
 
   private rowKeyEvent(event: KeyEvent): void {
-    if (event.type !== KeyType.Down || this.selecting || this.locked() || this.editing) { return; }
-    if (event.keyCode === KeyCode.KEYCODE_F2) {
-      this.name = this.thread.title; this.editing = true;
-    } else if (event.keyCode === KeyCode.KEYCODE_MENU ||
-      (event.keyCode === KeyCode.KEYCODE_F10 && event.getModifierKeyState?.(['Shift']))) {
-      this.keyboardMenu = true;
-    } else { return; }
+    if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_F2 ||
+      this.selecting || this.locked() || this.editing) { return; }
+    this.name = this.thread.title; this.editing = true;
     event.stopPropagation();
   }
 
@@ -195,30 +190,14 @@ struct ThreadRow {
             }
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           }.layoutWeight(1)
-          if (!this.selecting) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
-            }.id('thread-actions-' + this.thread.id).fontFamily(this.appearance.fontFamily)
-            .width(32).height(32).margin({ left: Space.xs })
-            .backgroundColor(Color.Transparent).accessibilityText(t("对话管理"))
-            .hoverEffect(this.locked() ? HoverEffect.None : HoverEffect.Highlight)
-            .clickEffect(!this.locked() && this.appearance.effectStrength > 0 ? Motion.press : null)
-            .bindTips(t('对话管理') + ' · Shift+F10', { appearingTime: 550 })
-            .opacity(!this.desktop || this.active() || this.hovered || this.focused || this.actionsFocused ? 1 : 0)
-            .hitTestBehavior(!this.desktop || this.active() || this.hovered ? HitTestMode.Default : HitTestMode.None)
-            .onFocus(() => { this.actionsFocused = true; }).onBlur(() => { this.actionsFocused = false; })
-            .enabled(!this.locked()).bindMenu(this.actions, {
-              systemMaterial: this.appearance.menu, mask: false })
-          }
         }
-        .width('100%').padding({ left: this.workbench && !this.thread.parentThreadId ? 28 : Space.md, right: ROW_MENU_RIGHT_INSET,
+        .width('100%').padding({ left: this.workbench && !this.thread.parentThreadId ? 28 : Space.md, right: Space.md,
           top: this.desktop ? 2 : 3, bottom: this.desktop ? 2 : 3 }).constraintSize({ minHeight: this.rowMinHeight() })
         .focusable(!this.locked())
         .stateStyles({ pressed: { .opacity(this.locked() ? 1 : 0.75) }, normal: { .opacity(1) } })
         .accessibilitySelected(this.selecting ? this.selected : this.active())
         .focusOnTouch(false).focusBox({ strokeWidth: LengthMetrics.vp(2), strokeColor: ColorMetrics.resourceColor(this.appearance.accent),
           margin: LengthMetrics.vp(-2) })
-        .onFocus(() => { this.focused = true; }).onBlur(() => { this.focused = false; })
         .onKeyEvent((event: KeyEvent) => this.rowKeyEvent(event))
         .onClick(async (event: ClickEvent) => {
           if (!this.app.canNavigateNow) { return; }
@@ -228,17 +207,20 @@ struct ThreadRow {
           if (this.selecting) { this.onSelectionChanged(!this.selected); return; }
           await this.openThread();
         })
-        .bindContextMenu(this.actions, ResponseType.LongPress, {
-          systemMaterial: this.appearance.menu, mask: false })
+        .gesture(LongPressGesture().onAction(() => {
+          if (!this.selecting && !this.locked()) { this.menuOpen = true; }
+        }))
       }
     }
     .width(this.workbench && !this.thread.parentThreadId ? '100%' : 'calc(100% - 28vp)').borderRadius(this.workbench ? 10 : Radius.md)
-    .backgroundColor((this.selecting ? this.selected : this.active()) ? $r('app.color.selection')
-      : this.hovered && !this.locked() ? $r('app.color.surface_variant') : Color.Transparent)
+    .backgroundColor(this.menuOpen ? $r('app.color.surface')
+      : (this.selecting ? this.selected : this.active()) ? $r('app.color.selection')
+        : this.hovered && !this.locked() ? $r('app.color.surface_variant') : Color.Transparent)
+    .shadow(this.menuOpen ? ShadowStyle.OUTER_DEFAULT_SM : undefined)
     .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
     .onHover((hovered: boolean) => { this.hovered = hovered; })
-    .bindMenu(this.keyboardMenu, this.actions, { systemMaterial: this.appearance.menu, mask: false,
-      onDisappear: () => { this.keyboardMenu = false; } })
+    .bindContextMenu(this.menuOpen, this.actions, { systemMaterial: this.appearance.menu, mask: false,
+      onDisappear: () => { this.menuOpen = false; } })
     .opacity(this.locked() && !this.active() ? 0.6 : 1)
     .onAreaChange((_old: Area, area: Area) => { this.rowHeight = Number(area.height); })
     Shape() {
@@ -254,7 +236,6 @@ struct ThreadRow {
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
       .visibility(this.workbench && !this.thread.parentThreadId ? Visibility.None : Visibility.Visible)
     }.id('thread-row-' + this.thread.id).width('100%')
-      .bindContextMenu(this.actions, ResponseType.RightClick, { systemMaterial: this.appearance.menu, mask: false })
   }
 }
 
@@ -282,6 +263,8 @@ export struct ThreadList {
   @Prop @Watch('searchRequested') searchRequest: number = 0;
   @State @Watch('searchVisibilityChanged') private searchOpen: boolean = false;
   @State private toolbarWidth: number = 44;
+  @State private listHeight: number = 0;
+  @State private remoteMenuThread: string = '';
   private mounted: boolean = false;
   private sectionCache?: ThreadSections;
   private focusRequest: number = 0;
@@ -992,10 +975,6 @@ export struct ThreadList {
             .backgroundColor(this.archived || this.projectFilter !== null ? this.appearance.accentContainer : Color.Transparent)
             .accessibilityText(t('筛选对话')).enabled(!this.locked())
             .bindMenu(this.scopeMenu, { systemMaterial: this.appearance.menu, mask: false })
-          IconButton({ animatedIcon: 'newChat', label: t('新建对话'), compId: 'workbench-new-chat',
-            diameter: this.searchHeight(), iconSize: 19, disabled: this.locked(), onTap: () => this.onNewChat(
-              this.projectFilter === null && this.workbench ? this.app.activeProject?.id :
-                this.projectFilter === DEEPSEEK_IMPORT_GROUP ? undefined : this.projectFilter || undefined) })
         }.width('100%').height(this.searchHeight()).enabled(!this.searchOpen)
           .accessibilityLevel(this.searchOpen ? 'no-hide-descendants' : 'auto')
         this.searchControl()
@@ -1090,50 +1069,60 @@ export struct ThreadList {
 
   @Builder
   remoteHistoryRow(entry: CollaborationHistoryEntry) {
-    Row({ space: Space.xs }) {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: Space.sm }) {
-          SymbolGlyph(deviceFormIcon(entry.form)).fontSize(17)
-            .fontColor([this.remoteSelected === entry.id ? this.appearance.accent : $r('app.color.text_secondary')])
-            .accessibilityLevel('no')
-          Column({ space: 2 }) {
-            Text(entry.title).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
-              .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(entry.deviceName).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-              .fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        }.width('100%').padding({ left: Space.sm, right: Space.xs })
-      }.id('remote-thread-' + entry.id).height(this.desktop ? 44 : 50).layoutWeight(1)
-        .backgroundColor(Color.Transparent).padding(0).hoverEffect(HoverEffect.Highlight)
-        .onClick(() => { this.closeSearch(); this.onRemoteSelected(entry); })
-      IconButton({ icon: $r('sys.symbol.ellipsis_circle'), label: t('更多操作'), diameter: ROW_MENU_SIZE })
-        .bindMenu(this.remoteHistoryMenu(entry.id), { systemMaterial: this.appearance.menu, mask: false })
-    }.width('100%').borderRadius(Radius.md)
-      .backgroundColor(this.remoteSelected === entry.id ? this.appearance.accentContainer : Color.Transparent)
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Space.sm }) {
+        SymbolGlyph(deviceFormIcon(entry.form)).fontSize(17)
+          .fontColor([this.remoteSelected === entry.id ? this.appearance.accent : $r('app.color.text_secondary')])
+          .accessibilityLevel('no')
+        Column({ space: 2 }) {
+          Text(entry.title).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(entry.deviceName).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+            .fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').padding({ left: Space.sm, right: Space.sm })
+    }.id('remote-thread-' + entry.id).height(this.desktop ? 44 : 50).width('100%').borderRadius(Radius.md)
+      .backgroundColor(this.remoteMenuThread === entry.id ? $r('app.color.surface') :
+        this.remoteSelected === entry.id ? this.appearance.accentContainer : Color.Transparent)
+      .shadow(this.remoteMenuThread === entry.id ? ShadowStyle.OUTER_DEFAULT_SM : undefined)
+      .padding(0).hoverEffect(HoverEffect.Highlight)
+      .onClick(() => { this.closeSearch(); this.onRemoteSelected(entry); })
+      .gesture(LongPressGesture().onAction(() => { this.remoteMenuThread = entry.id; }))
+      .bindContextMenu(this.remoteMenuThread === entry.id, this.remoteHistoryMenu(entry.id), {
+        systemMaterial: this.appearance.menu, mask: false,
+        onDisappear: () => { if (this.remoteMenuThread === entry.id) { this.remoteMenuThread = ''; } }
+      })
+  }
+
+  private showNewChat(): boolean { return !this.selecting && !this.searchOpen; }
+
+  @Builder
+  newChatButton() {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.wave_bubble_badge_plus')).fontSize(21).fontColor([$r('app.color.text_primary')])
+          .accessibilityLevel('no')
+        Text(t('新建')).fontFamily(this.appearance.fontFamily).fontSize(16).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+      }.padding({ left: Space.lg, right: Space.lg })
+    }.id('workbench-new-chat').height(54).constraintSize({ minWidth: 148 }).margin({ bottom: Space.sm })
+      .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+      .shadow(ShadowStyle.OUTER_FLOATING_SM).enabled(!this.locked()).accessibilityText(t('新建对话'))
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .onClick(() => this.onNewChat(this.projectFilter === null && this.workbench ? this.app.activeProject?.id :
+        this.projectFilter === DEEPSEEK_IMPORT_GROUP ? undefined : this.projectFilter || undefined))
   }
 
   @Builder
-  listContent() {
-    Column({ space: Space.sm }) {
-      this.historyToolbar()
-      if (this.archived || this.projectFilter !== null) {
-        Row({ space: Space.sm }) {
-          if (this.archived) {
-            Text(t('已归档')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-          }
-          if (this.projectFilter !== null) {
-            Text(this.sectionTitle(this.projectFilter)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-              .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-        }.width('100%').padding({ left: Space.sm, right: Space.sm })
-      }
+  historyItems() {
+    Stack({ alignContent: Alignment.Bottom }) {
       if (this.sections().length === 0 && this.remoteRows().length === 0) {
         Column({ space: Space.sm }) {
           SymbolGlyph(this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.ellipsis_message'))
             .fontSize(32).fontColor([$r('app.color.text_tertiary')])
           Text(this.query.trim().length > 0 ? t("没有匹配的对话") : this.archived ? t("没有归档的对话") : t("还没有对话")).fontFamily(this.appearance.fontFamily)
             .fontSize(Font.small).fontColor($r('app.color.text_secondary'))
-        }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+        }.height('100%').width('100%').justifyContent(FlexAlign.Center)
       } else {
         List({ space: 6 }) {
           if (this.remoteRows().length > 0) {
@@ -1174,9 +1163,40 @@ export struct ThreadList {
                 }
               }
             }, (id: string) => id || 'ordinary')
-        }.id('project-thread-tree').layoutWeight(1).width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
-        .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+        }.id('project-thread-tree').height('100%').width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
+          .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+          .contentEndOffset(this.showNewChat() ? NEW_CHAT_FOOTER_HEIGHT : 0)
+          .linearGradientBlur(this.showNewChat() ? 10 * this.appearance.effectStrength : 0, {
+            direction: GradientDirection.Bottom,
+            fractionStops: [[0, 0], [0, Math.max(0.01, 1 - NEW_CHAT_FOOTER_HEIGHT / Math.max(1, this.listHeight))], [1, 1]]
+          })
+          .onAreaChange((_old: Area, area: Area) => { this.listHeight = Number(area.height); })
       }
+      if (this.showNewChat()) {
+        Column().width('100%').height(NEW_CHAT_FOOTER_HEIGHT)
+          .linearGradient({ direction: GradientDirection.Bottom, colors: [[Color.Transparent, 0], [$r('app.color.page_background'), 1]] })
+          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+        this.newChatButton()
+      }
+    }.layoutWeight(1).width('100%')
+  }
+
+  @Builder
+  listContent() {
+    Column({ space: Space.sm }) {
+      this.historyToolbar()
+      if (this.archived || this.projectFilter !== null) {
+        Row({ space: Space.sm }) {
+          if (this.archived) {
+            Text(t('已归档')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
+          }
+          if (this.projectFilter !== null) {
+            Text(this.sectionTitle(this.projectFilter)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+              .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }.width('100%').padding({ left: Space.sm, right: Space.sm })
+      }
+      this.historyItems()
       if (this.remoteHistoryError) {
         Banner({ text: this.remoteHistoryError, compId: 'remote-history-error' })
       }

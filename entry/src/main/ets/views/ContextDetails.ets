@@ -2,7 +2,7 @@ import { Chevron } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { ContextTokenItem } from '../model/ContextBreakdown';
-import { MessageUsageSummary, summarizeUsage } from '../model/MessageUsage';
+import { cacheHitRateLabel, MessageUsageSummary, summarizeUsage } from '../model/MessageUsage';
 import { RequestUsage } from '../model/Usage';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Btn, Motion, Radius, Space } from '../common/Theme';
@@ -83,10 +83,10 @@ export struct ContextDetails {
     return reports === 0 ? t('未报告') : value.toString() + (reports < this.usage().requests ? t('（部分）') : '');
   }
   @Builder
-  metric(label: string, value: string) {
+  metric(label: string, value: () => string) {
     Row({ space: 12 }) {
       Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).layoutWeight(1)
-      Text(value).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_primary')).textAlign(TextAlign.End)
+      Text(value()).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_primary')).textAlign(TextAlign.End)
     }.width('100%')
   }
   build() {
@@ -97,9 +97,9 @@ export struct ContextDetails {
           onCompact: this.onCompact, onSelect: (kind: string) => this.selectKind(kind) })
         if (this.selected && this.rows(this.selected).length > 0) {
           Column({ space: 12 }) {
-            this.metric(this.title(this.selected), '~' + this.tokens(this.selected))
+            this.metric(this.title(this.selected), () => '~' + this.tokens(this.selected))
             ForEach(this.rows(this.selected).slice(0, this.shown), (item: ContextTokenItem) => {
-              this.metric(this.label(item), '~' + item.tokens)
+              this.metric(this.label(item), () => '~' + item.tokens)
             }, (item: ContextTokenItem) => item.id)
             if (this.rows(this.selected).length > this.shown) {
               Button(t('显示更多明细')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.textSmall)
@@ -136,7 +136,7 @@ export struct ContextDetails {
             Text(this.remaining().toString() + ' (' + this.percent(this.app.contextWindow > 0 ? this.remaining() / this.app.contextWindow : 0) + ')')
               .fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
           }.id('context-free-space').width('100%')
-          this.metric(t('分类估算合计'), '~' + this.total())
+          this.metric(t('分类估算合计'), () => '~' + this.total())
           Text(t('分类按实际保留的内容估算，不是账单。分类合计可能与服务端校准的占用不同。')).fontFamily(this.appearance.fontFamily)
             .fontSize(12).lineHeight(18).fontColor($r('app.color.text_tertiary'))
           Text(t('色条按分类估算比例分配，总占用以校准值为准。')).fontFamily(this.appearance.fontFamily)
@@ -151,12 +151,13 @@ export struct ContextDetails {
         .padding(Space.lg).borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
       Column({ space: 12 }) {
         Text(t('会话累计用量（服务端报告）')).fontFamily(this.appearance.fontFamily).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
-        this.metric(t('会话模型请求'), this.usage().requests.toString())
-        this.metric(t('会话累计输入'), this.counted(this.usage().input, this.usage().reported))
-        this.metric(t('会话累计输出'), this.counted(this.usage().output, this.usage().reported))
-        this.metric(t('缓存读取 Token'), this.counted(this.usage().cached, this.usage().cacheReports))
-        this.metric(t('缓存写入 Token'), this.counted(this.usage().cacheWrite, this.usage().writeReports))
-        this.metric(t('推理 Token'), this.counted(this.usage().reasoning, this.usage().reasoningReports))
+        this.metric(t('会话模型请求'), () => this.usage().requests.toString())
+        this.metric(t('会话累计输入'), () => this.counted(this.usage().input, this.usage().reported))
+        this.metric(t('会话累计输出'), () => this.counted(this.usage().output, this.usage().reported))
+        this.metric(t('缓存命中率'), () => cacheHitRateLabel(this.usage()))
+        this.metric(t('缓存读取 Token'), () => this.counted(this.usage().cached, this.usage().cacheReports))
+        this.metric(t('缓存写入 Token'), () => this.counted(this.usage().cacheWrite, this.usage().writeReports))
+        this.metric(t('推理 Token'), () => this.counted(this.usage().reasoning, this.usage().reasoningReports))
         Text(t('累计当前会话聊天记录中的模型请求，不含标题、记忆整理或团队员工。缓存属于输入，推理属于输出，不重复相加。')).fontFamily(this.appearance.fontFamily)
           .fontSize(12).lineHeight(18).fontColor($r('app.color.text_tertiary'))
         if (this.usage().reported < this.usage().requests) {

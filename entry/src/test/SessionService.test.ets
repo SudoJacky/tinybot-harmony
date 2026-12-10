@@ -212,15 +212,11 @@ export default function sessionServiceTests(): void {
       }
     });
 
-    it('batchKeepsStateAndPendingTeamSelectionsWhenSavingFails', 0, async () => {
+    it('batchKeepsStateAndPersistedBoardWhenSavingFails', 0, async () => {
       for (const remove of [false, true]) {
-        const f = new Fixture(batchSeed()); await f.session.initialize();
-        let publishedTeam = false;
-        f.session.subscribe((event: SessionEvent) => {
-          if (event.data) { publishedTeam = active(event.data).teamEnabled === true; }
-          if (event.thread?.id === 'thread-1') { publishedTeam = event.thread.teamEnabled === true; }
-        });
-        await f.session.setTeamEnabled(true);
+        const data = batchSeed();
+        active(data).sharedTasks = [{ id: 'task', title: 'Saved task', details: '', dependencies: [], writeScopes: [], revision: 1, status: 'pending' }];
+        const f = new Fixture(data); await f.session.initialize();
         const before = JSON.stringify(f.session.snapshot()); const saved = f.repository.saved;
         f.repository.beforeSave = async () => { throw new Error('batch disk failure'); };
         expect(remove ? await f.session.deleteThreads(['thread-1', 'selected']) :
@@ -229,7 +225,7 @@ export default function sessionServiceTests(): void {
         expect(f.repository.saved).assertEqual(saved);
         expect(f.session.state.error.includes('batch disk failure')).assertTrue();
         expect(f.resources.errors.some((error) => error.includes('batch disk failure'))).assertTrue();
-        expect(publishedTeam).assertTrue();
+        expect(active(await f.repository.load()).sharedTasks?.[0].id).assertEqual('task');
       }
     });
 
@@ -262,7 +258,7 @@ export default function sessionServiceTests(): void {
 
     it('reusesUntouchedActiveChatWithoutWritingOrCreatingWorkspaces', 0, async () => {
       const f = new Fixture(titleSeed()); await f.session.initialize();
-      await f.session.setTeamEnabled(true); await f.session.setReasoningEffort('high');
+      await f.session.setReasoningEffort('high');
       const before = f.session.snapshot(); const writes = f.repository.writes.length;
       const workspaces = f.resources.workspaces.length; const ids = f.resources.ids;
       for (let i = 0; i < 10; i++) { expect(await f.session.newThread()).assertTrue(); }
@@ -270,8 +266,6 @@ export default function sessionServiceTests(): void {
       expect(f.repository.writes.length).assertEqual(writes);
       expect(f.resources.workspaces.length).assertEqual(workspaces); expect(f.resources.ids).assertEqual(ids);
       expect(f.session.currentConfig.reasoning).assertEqual('high');
-      f.session.setDraft('Keep team choice'); await f.session.send();
-      expect(active(f.session.snapshot()).teamEnabled).assertTrue();
     });
     it('newChatPreservesPreparedInputAndNamedOrArchivedChats', 0, async () => {
       const candidates: ThreadData[] = [];
@@ -845,55 +839,40 @@ export default function sessionServiceTests(): void {
       expect(await f.session.removeThreadReference('source')).assertTrue();
       expect((active(await f.repository.load()).references || []).length).assertEqual(0);
     });
-    it('slashTeamEnablesModeWithoutCallingModelUntilThereIsATask', 0, async () => {
+    it('sharedBoardToolsAreAvailableOnDemandAndBareLegacyCommandRequiresATask', 0, async () => {
       const f = new Fixture(); await f.session.initialize(); f.session.setDraft('/team'); await f.session.send();
-      expect(f.provider.requests.length).assertEqual(0); expect(active(await f.repository.load()).teamEnabled === true).assertFalse();
-      expect(active(f.session.snapshot()).draft).assertEqual('');
+      expect(f.provider.requests.length).assertEqual(0);
+      expect(active(f.session.snapshot()).draft).assertEqual('/team');
       f.session.setDraft('简单回答即可'); await f.session.send();
-      expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'team_recruit')).assertTrue();
-      expect(await f.session.setTeamEnabled(false)).assertTrue(); f.session.setDraft('普通模式'); await f.session.send();
-      expect(f.provider.requests[1].tools.some((tool) => tool.function.name === 'team_recruit')).assertFalse();
-      expect(f.provider.requests[1].tools.some((tool) => tool.function.name === 'team_recruit')).assertFalse();
+      expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'team_task_create')).assertTrue();
+      expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'subagent')).assertTrue();
+      expect(active(await f.repository.load()).sharedTasks === undefined).assertTrue();
     });
-    it('chatCoordinatorRecruitsAndIntegratesWithoutManualPlanOrSecondTurn', 0, async () => {
+    it('spawnUsesConfiguredModelAndPublishesTheDurableResult', 0, async () => {
       const data = seed();
       data.providerProfiles![0].models.push('worker-model');
       data.productivity!.options!.teamWorker = { providerId: 'test', modelId: 'worker-model' };
       const f = new Fixture(data); await f.session.initialize(); let parentRequests = 0;
-      const teams: SessionEvent[] = []; const metadata: SessionEvent[] = [];
-      f.session.subscribe((event: SessionEvent) => {
-        if (event.kind === 'teams') { teams.push(event); }
-        if (event.kind === 'thread') { metadata.push(event); }
-      });
       f.provider.respond = async (index) => {
         const request = f.provider.requests[index];
-        if (request.tools.some((tool) => tool.function.name === 'team_complete_task')) {
+        if (request.usageOrigin?.purpose === 'team_task') {
           expect(request.model).assertEqual('worker-model');
-          expect(request.usageOrigin?.purpose).assertEqual('team_task');
-          expect(request.tools.some((tool) => tool.function.name === 'team_recruit')).assertFalse();
-          if (request.messages.some((message) => message.role === 'tool')) { return reply('内部草稿'); }
-          return { content: '', toolCalls: [{ id: 'handoff', type: 'function', function: { name: 'team_complete_task', arguments: '{"summary":"研究证据已整理","unresolved":[],"artifacts":[]}' } }] };
+          return reply('研究证据已整理');
         }
-        expect(request.model).assertEqual('model');
         parentRequests++;
-        if (parentRequests === 1) { return { content: '我来招募研究员。', toolCalls: [{ id: 'recruit', type: 'function', function: { name: 'team_recruit', arguments: '{"goal":"研究","members":[{"id":"researcher","displayName":"研究员","instructions":"查证"}],"tasks":[{"id":"facts","title":"整理证据","memberId":"researcher","instructions":"整理后交接","dependencies":[]}]}' } }] }; }
-        // The finish guard must turn a premature answer into integration inside this same turn.
-        if (parentRequests === 2) { return reply('正在等待。'); }
-        expect(JSON.stringify(request.messages).includes('研究证据已整理')).assertTrue(); return reply('根据员工证据，最终结论如下。');
+        if (parentRequests === 1) { return { content: '', toolCalls: [{ id: 'spawn', type: 'function',
+          function: { name: 'subagent', arguments: '{"name":"reader","prompt":"查证"}' } }] }; }
+        if (!request.messages.some((message) => message.content.includes('研究证据已整理'))) {
+          return { content: '', toolCalls: [{ id: 'wait', type: 'function', function: { name: 'wait_agent', arguments: '{}' } }] };
+        }
+        return reply('根据证据，最终结论如下。');
       };
-      f.session.setDraft('/team 请招募员工研究'); await f.session.send();
-      const thread = active(f.session.snapshot());
-      expect(thread.messages.length).assertEqual(2); expect(thread.messages[0].content).assertEqual('请招募员工研究');
-      expect(thread.messages[1].status).assertEqual('complete'); expect(thread.messages[1].content.includes('最终结论')).assertTrue();
-      expect(thread.teams![0].status).assertEqual('completed'); expect(thread.teams![0].ownerMessageId).assertEqual(thread.messages[1].id);
-      const savedTeam = active(await f.repository.load()).teams![0];
-      expect(savedTeam.tasks[0].attempts[0].handoff?.summary).assertEqual('研究证据已整理');
-      expect(savedTeam.model.modelId).assertEqual('worker-model');
-      expect(teams.length > 0).assertTrue(); expect(metadata.length > 0).assertTrue();
-      expect(teams.every((event) => event.data === undefined && event.thread === undefined)).assertTrue();
-      expect(metadata.every((event) => event.data === undefined && event.thread?.messages.length === 0 && event.thread.teams === undefined)).assertTrue();
-      teams[teams.length - 1].teams![0].goal = 'observer edit';
-      expect(active(f.session.snapshot()).teams![0].goal === 'observer edit').assertFalse();
+      f.session.setDraft('请研究'); await f.session.send(); await f.session.waitForIdle();
+      const root = active(await f.repository.load());
+      const child = (await f.repository.load()).threads.find((thread) => thread.id === root.subagentIds?.[0]);
+      expect(child?.subagent?.name).assertEqual('reader');
+      expect(child?.messages[1].content).assertEqual('研究证据已整理');
+      expect(root.messages[root.messages.length - 1].content.includes('最终结论')).assertTrue();
     });
     it('memoryProposalDoesNotSaveOrCopyLongAnswersAndIncludesRoleEvidence', 0, async () => {
       const data = seed(); const thread = data.threads[0]; thread.draft = 'keep draft';
@@ -1025,16 +1004,15 @@ export default function sessionServiceTests(): void {
       expect(sent?.content.includes('请参考引用的会话。')).assertFalse();
       expect(active(await f.repository.load()).messages[0].content).assertEqual('');
     });
-    it('readsLargeComposerAttachmentsInNormalAndTeamChats', 0, async () => {
-      for (const team of [false, true]) {
-        const data = seed(); data.threads[0].teamEnabled = team;
-        const f = new Fixture(data); await f.session.initialize();
+    it('readsLargeComposerAttachmentsWithOrWithoutLegacyTeamPrefix', 0, async () => {
+      for (const prefix of ['', '/team ']) {
+        const f = new Fixture(); await f.session.initialize();
         const text = 'x'.repeat(70000) + '\nATTACHMENT-END';
         const attachment: Attachment = { id: 'large', name: 'large.txt', path: 'large.txt', mime: 'text/plain', size: text.length, text: text };
         expect(await f.session.setAttachments([attachment])).assertTrue();
         f.provider.respond = async (index) => index === 0 ? { content: '', toolCalls: [{ id: 'read-large', type: 'function',
           function: { name: 'read_attachment', arguments: JSON.stringify({ id: 'large', offset: 2 }) } }] } : reply('Read the end.');
-        f.session.setDraft('Read the last line of the attachment.'); await f.session.send();
+        f.session.setDraft(prefix + 'Read the last line of the attachment.'); await f.session.send();
         expect(f.provider.requests.length).assertEqual(2);
         expect(f.provider.requests[0].tools.some((tool) => tool.function.name === 'read_attachment')).assertTrue();
         expect(f.provider.requests[1].messages.some((message) => message.role === 'tool' && message.content.includes('ATTACHMENT-END'))).assertTrue();

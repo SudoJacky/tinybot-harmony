@@ -135,7 +135,7 @@ export struct HelpTutorialScreen {
     if (this.screen === 'team') {
       Row({ space: 8 }) {
         this.glyph($r('sys.symbol.person_2'), 18)
-        Text(this.text('团队模式')).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+        Text(this.text('共享任务板')).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
       }.padding(12).borderRadius(22).backgroundColor($r('app.color.surface')).position({ x: 16, y: 580 })
     }
     this.card(16, this.screen === 'draft' ? 584 : 638, 328, this.screen === 'draft' ? 110 : 56)

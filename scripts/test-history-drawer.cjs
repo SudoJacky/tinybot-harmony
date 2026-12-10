@@ -86,9 +86,9 @@ const uiGlobals = {
   },
   SymbolGlyphModifier: class {}
 };
-for (const name of ['If','Stack','Blank','SymbolGlyph','__Common__','ViewStackProcessor','Menu','MenuItemGroup','ForEach']) uiGlobals[name] = noop;
+for (const name of ['If','Stack','Column','Blank','SymbolGlyph','__Common__','ViewStackProcessor','Menu','MenuItemGroup','ForEach']) uiGlobals[name] = noop;
 for (const name of ['Alignment','Space','Font','FontWeight','TextOverflow','Color','ButtonType','Visibility','Motion',
-  'Radius','SheetSize','SheetKeyboardAvoidMode']) {
+  'Radius','SheetSize','SheetKeyboardAvoidMode','FlexAlign','ShadowStyle','GradientDirection','HitTestMode']) {
   uiGlobals[name] = {};
 }
 const Pill = probe('common/SearchPill', 'SearchPill', ['launcher', 'initialRender'], {
@@ -104,8 +104,8 @@ uiGlobals.SearchPill = class extends Pill {
 uiGlobals.ViewPU.create = component => { if (component instanceof Pill) component.initialRender(); };
 const Toolbar = probe('views/ThreadList', 'ThreadList', ['historyToolbar','scopeMenu','searchControl','searchRequested','closeSearch',
   'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',
-  'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek'],
-  { ...uiGlobals, DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
+  'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','showNewChat','newChatButton'],
+  { ...uiGlobals, NEW_CHAT_FOOTER_HEIGHT: 88, DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
 const focus = [], newChats = [];
 let boardOpens = 0;
 const toolbar = Object.assign(new Toolbar(), {
@@ -114,7 +114,8 @@ const toolbar = Object.assign(new Toolbar(), {
   appearance: {}, app: { ready: true, activeProject: { id: 'current' }, projects: [{ id: 'project', name: 'Project' }], threads: [], filteredThreads: () => [
     { id: 'one', projectId: 'project' }, { id: 'two' }, { id: 'old', projectId: 'deleted' }
   ] },
-  locked: () => false, onNewChat: projectId => newChats.push(projectId), onLifePanels: () => boardOpens++,
+  locked: () => false, sections: () => [], remoteRows: () => [],
+  onNewChat: projectId => newChats.push(projectId), onLifePanels: () => boardOpens++,
   getUIContext: () => ({
     postFrameCallback(frame) { requestFrame = frame.action; },
     getFocusController: () => ({ requestFocus: id => focus.push(id), clearFocus: () => focus.push(null) })
@@ -145,8 +146,11 @@ function renderToolbar() {
 }
 renderToolbar();
 assert.equal(widths.get('thread-search-pill'), 44);
-assert.deepEqual([...icons.keys()], ['open-life-panels', 'workbench-new-chat']);
-icons.get('workbench-new-chat').onTap();
+assert.deepEqual([...icons.keys()], ['open-life-panels']);
+assert.equal(buttonActions.has('workbench-new-chat'), false);
+toolbar.historyItems();
+assert.ok(labels.includes('新建'));
+buttonActions.get('workbench-new-chat')();
 assert.deepEqual(newChats, ['current']);
 assert.equal(labels.includes('对话'), false);
 icons.get('open-life-panels').onTap();
@@ -155,6 +159,8 @@ buttonActions.get('thread-search-toggle')();
 renderToolbar();
 assert.equal(widths.get('thread-search-pill'), 280);
 assert.equal(buttonActions.has('thread-search-toggle'), false);
+toolbar.historyItems();
+assert.equal(buttonActions.has('workbench-new-chat'), false, 'Keep search results clear while searching');
 requestFrame();
 assert.deepEqual(focus, ['search-threads']);
 inputChanged('test');
@@ -171,7 +177,8 @@ toolbar.scopeMenu();
 assert.deepEqual(menuChoices.filter(item => item.selected).map(item => item.label), ['对话','Project']);
 assert.ok(menuChoices.some(item => item.label === '已归档 · 3'));
 renderToolbar();
-icons.get('workbench-new-chat').onTap();
+toolbar.historyItems();
+buttonActions.get('workbench-new-chat')();
 assert.deepEqual(newChats, ['current', 'project']);
 toolbar.setScope(true, '');
 assert.deepEqual(toolbar.filtered().map(thread => thread.id), ['two','old']);
@@ -179,6 +186,8 @@ toolbar.selecting = true;
 toolbar.selectThread('two', true);
 renderToolbar();
 assert.ok(labels.includes('已选中 1 个会话'));
+toolbar.historyItems();
+assert.equal(buttonActions.has('workbench-new-chat'), false, 'Keep the batch toolbar clear while selecting');
 toolbar.selectAll();
 assert.deepEqual(Array.from(toolbar.selectedIds), ['two','old']);
 toolbar.selectAll();

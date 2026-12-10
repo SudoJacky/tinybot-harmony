@@ -39,7 +39,7 @@ export function compareThreadOrder(leftPinned: boolean, leftAt: number, rightPin
 
 export function matchingThreads(threads: ThreadData[], query: string, archived: boolean): ThreadData[] {
   const needle = query.trim().toLocaleLowerCase();
-  return threads.filter((thread: ThreadData) => thread.sideChatContext === undefined && (thread.archived === true) === archived &&
+  return threads.filter((thread: ThreadData) => thread.sideChatContext === undefined && thread.subagent === undefined && (thread.archived === true) === archived &&
     (!needle || searchThread(thread.title, thread.messages, thread.pendingInputs || [], needle) !== undefined))
     .sort((left, right) => compareThreadOrder(left.pinned === true, left.updatedAt, right.pinned === true, right.updatedAt));
 }

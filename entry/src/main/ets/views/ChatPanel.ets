@@ -52,7 +52,7 @@ import { ToolApproval } from '../services/ToolApproval';
 import { BrowserSession } from '../services/BrowserSession';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
-import { ChatTeamCard } from './ChatTeamCard';
+import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
 import { MemoryDraftPanel } from './MemoryDraftPanel';
 import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
@@ -714,8 +714,7 @@ export struct ChatPanel {
   private lastMessageListIndex(): number {
     const visible = this.messageSource.totalCount();
     const earlier = this.hasEarlierMessages() ? 1 : 0;
-    const team = this.app.teams.some((run) => !run.ownerMessageId) ? 1 : 0;
-    return earlier + visible + team - 1;
+    return earlier + visible - 1;
   }
 
   private updateScrollState(reachedEnd: boolean = false): void {
@@ -1158,7 +1157,7 @@ export struct ChatPanel {
   }
 
   private emptyConversation(): boolean {
-    return this.thread.records.length === 0 && this.app.teams.length === 0;
+    return this.thread.records.length === 0;
   }
 
   private centeredWelcome(): boolean {
@@ -1191,14 +1190,6 @@ export struct ChatPanel {
   }
 
   @Builder
-  workbenchModeMenu() {
-    Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('标准模式') })).onClick(() => this.toggleTeam(false))
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('团队模式') })).onClick(() => this.toggleTeam(true))
-    }
-  }
-
-  @Builder
   workbenchContext() {
     Row({ space: 8 }) {
       Button() {
@@ -1210,16 +1201,6 @@ export struct ChatPanel {
       }.id('workbench-project-picker').height(40).padding({ left: 10, right: 10 }).borderRadius(10)
         .backgroundColor(Color.Transparent).fontColor($r('app.color.text_primary')).enabled(!this.app.busy && !this.app.saveError)
         .bindMenu(this.projectMenu, { systemMaterial: this.appearance.menu, mask: false })
-      Button() {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.person_2')).fontSize(17).fontColor([$r('app.color.text_secondary')])
-          Text(this.thread.teamEnabled ? t('团队模式') : t('标准模式')).fontSize(14)
-          Chevron({ pointing: 'down', tint: $r('app.color.text_secondary') })
-        }
-      }.id('workbench-team-mode').height(40).padding({ left: 10, right: 10 }).borderRadius(10)
-        .backgroundColor(Color.Transparent).fontColor($r('app.color.text_secondary'))
-        .enabled(!this.app.busy && !this.thread.archived && !this.app.saveError)
-        .bindMenu(this.workbenchModeMenu, { systemMaterial: this.appearance.menu, mask: false })
     }.width('100%').padding({ left: 6, bottom: 4 })
   }
 
@@ -1323,13 +1304,11 @@ export struct ChatPanel {
               canEdit: !this.remoteSession && !this.thread.archived, onEdit: (id: string) => this.openTurnEditor(id),
               editBubbleHidden: this.editBubbleLifted && this.editTargetId === message.id,
               onVersion: (id: string, version: number) => this.changeTurnVersion(id, version),
-              actionsEnabled: !this.remoteSession && !this.app.busy && !this.app.saveError, onRegenerate: (id: string) => this.regenerate(id),
+              actionsEnabled: !this.remoteSession && !this.app.busy && !this.app.saveError && this.thread.subagent?.mode !== 'history',
+              onRegenerate: (id: string) => this.regenerate(id),
               onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); }, onRemember: (id: string) => { this.remember(id); },
               onInspect: () => { this.inspectingOutput = true; this.followOutput = false; clearTimeout(this.scrollTimer); this.scrollTimer = -1; },
-              onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id),
-              hasExtra: message.role === 'assistant' && this.app.teams.some((run) => run.ownerMessageId === message.id) }) {
-              ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, messageId: message.id, onFiles: this.onFiles })
-            }
+              onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id) })
           }
             .onAreaChange((previous: Area, current: Area) => this.messageAreaChanged(message.id, previous, current))
             .backgroundColor(this.app.searchMessageId === message.id ? this.appearance.accentContainer : Color.Transparent)
@@ -1342,8 +1321,6 @@ export struct ChatPanel {
             Button(t('加载更多')).fontFamily(this.appearance.fontFamily).id('load-newer-messages').attributeModifier(Btn.textSmall)
               .onClick(() => this.loadNewerMessages())
           }.width('100%')
-        } else if (this.app.teams.some((run) => !run.ownerMessageId)) {
-          ListItem() { ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, onFiles: this.onFiles }) }.width('100%')
         }
       }
       .id('message-list').width('100%').height('100%').clip(!this.sendingMessageId)
@@ -1760,13 +1737,6 @@ export struct ChatPanel {
     ImageViewer({ source: 'file://' + this.previewPath, onClose: () => { this.previewing = false; } })
   }
 
-  private async toggleTeam(enabled: boolean): Promise<void> {
-    await this.app.setTeamEnabled(enabled);
-  }
-
-  private teamSuggested(): boolean {
-    return this.commandSuggested('/team') && !this.thread.teamEnabled;
-  }
   private commandSuggested(command: string): boolean {
     const draft = this.app.draft.trim().toLowerCase();
     return !this.speechActive() && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0 && draft.startsWith('/') && command.startsWith(draft);
@@ -1804,7 +1774,7 @@ export struct ChatPanel {
   private completionCount(): number {
     if (this.skillSuggested()) { return this.skillMatches().length; }
     if (this.referenceSuggested()) { return this.referenceMatches().length; }
-    return Number(this.teamSuggested()) + Number(this.commandSuggested('/compact'));
+    return Number(this.commandSuggested('/compact'));
   }
 
   private completionKey(event: KeyEvent): boolean {
@@ -1822,7 +1792,6 @@ export struct ChatPanel {
     const index = Math.min(this.completionIndex, count - 1);
     if (this.skillSuggested()) { this.selectSkill(this.skillMatches()[index].name); }
     else if (this.referenceSuggested()) { this.app.referenceThread(this.referenceMatches()[index].id); }
-    else if (index === 0 && this.teamSuggested()) { this.app.setTeamEnabled(true).then((ok) => { if (ok) { this.app.setDraft(''); } }); }
     else { this.app.setDraft('/compact'); this.send(); }
     return true;
   }
@@ -1893,54 +1862,9 @@ export struct ChatPanel {
         Text(t('压缩较早对话，保留完整记录')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.id('slash-compact').width('100%').padding(12).borderRadius(Radius.lg)
-    .backgroundColor(this.commandSearch && this.completionIndex === Number(this.teamSuggested()) ? $r('app.color.selection') : $r('app.color.surface'))
+    .backgroundColor(this.commandSearch && this.completionIndex === 0 ? $r('app.color.selection') : $r('app.color.surface'))
     .border({ width: 0.5, color: $r('app.color.divider') })
     .onClick(() => { this.app.setDraft('/compact'); this.send(); })
-  }
-
-  @Builder
-  teamToggle() {
-    // Toggle supports native material in the content area; ordinary Button and Chip do not.
-    Toggle({ type: ToggleType.Button, isOn: this.thread.teamEnabled }) {
-      Row({ space: 6 }) {
-        SymbolGlyph($r('sys.symbol.person_2')).fontSize(16)
-          .fontColor([this.thread.teamEnabled ? this.appearance.onAccent : $r('sys.color.font_primary')])
-        Text(t('团队模式')).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
-          .fontColor(this.thread.teamEnabled ? this.appearance.onAccent : $r('sys.color.font_primary'))
-      }
-    }.id('composer-team-toggle').height(32).padding({ left: 12, right: 12 }).borderRadius(16)
-      .margin({ left: 14, bottom: Space.sm })
-      .backgroundColor(this.appearance.controlBackground).selectedColor(this.appearance.accent)
-      .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.thread.teamEnabled ? this.appearance.accentControl : this.appearance.control))
-      .enabled(this.app.ready && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0)
-      .accessibilityText(t('团队模式'))
-      .accessibilityDescription(this.thread.teamEnabled ? t('关闭团队模式') : t('开启团队模式'))
-      .onChange((enabled: boolean) => {
-        if (enabled !== this.thread.teamEnabled) { this.toggleTeam(enabled); }
-      })
-  }
-
-  // Slash-command suggestion shown while the draft is a prefix of /team.
-  @Builder
-  commandSuggestion() {
-    Row({ space: Space.md }) {
-      IconBadge({ icon: $r('sys.symbol.person_2'), diameter: 36 })
-      Column({ space: 2 }) {
-        Row({ space: 6 }) {
-          Text('/team').fontSize(14).fontWeight(FontWeight.Medium).fontFamily('monospace').fontColor($r('app.color.text_primary'))
-          Text(t("Agent 团队")).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
-        }
-        Text(t("主 Agent 自主招募员工、并行分工并汇总结果")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Chevron({ pointing: 'right' })
-    }
-    .id('slash-team').width('100%').padding({ left: Space.md, right: Space.md, top: 10, bottom: 10 })
-    .borderRadius(Radius.lg).backgroundColor(this.commandSearch && this.completionIndex === 0 ? $r('app.color.selection') : $r('app.color.surface'))
-    .border({ width: 0.5, color: $r('app.color.divider') }).shadow({ radius: 12, color: '#0F000000', offsetY: 2 })
-    .clickEffect(Motion.press).accessibilityText(t("开启团队模式"))
-    .transition(Motion.rise(0, 12))
-    .onClick(async () => { if (await this.app.setTeamEnabled(true)) { this.app.setDraft(''); } })
   }
 
   private selectedProvider(): ProviderProfile | undefined {
@@ -2137,10 +2061,6 @@ export struct ChatPanel {
   @Builder
   composerOptions() {
     Menu() {
-      MenuItem({ content: this.thread.teamEnabled ? t('关闭团队模式') : t('开启团队模式'),
-        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.person_2')) }).id('composer-team-option')
-        .enabled(this.app.ready && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0)
-        .onClick(() => this.toggleTeam(!this.thread.teamEnabled))
       MenuItem({ content: t('工具范围'),
         symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.wrench_and_screwdriver')) }).id('composer-tool-scope-option')
         .enabled(this.app.ready && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0)
@@ -2237,7 +2157,7 @@ export struct ChatPanel {
   composerEditor(threadId: string) {
       TextArea({ text: this.app.draft, controller: this.composerController,
         placeholder: this.speechActive() ? t('请说出要输入的内容') : this.thread.archived ? t("已归档的对话无法继续") : this.app.generating ? t("补充要求，或排队下一项任务…")
-          : this.remoteSession || !this.composerExpanded() ? t('输入消息…') : this.thread.teamEnabled ? t("描述目标，主 Agent 会按需组建团队…") : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
+          : this.remoteSession || !this.composerExpanded() ? t('输入消息…') : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
         .id('composer').fontSize(this.desktop ? 15 : Font.body).fontColor($r('app.color.text_primary'))
         .allowDrop(ATTACHMENT_DROP_TYPES.concat(['general.plain-text', 'general.hyperlink', 'general.html']))
         .onDrop((event: DragEvent) => this.composerDrop(event))
@@ -2538,7 +2458,6 @@ export struct ChatPanel {
           }
         }.width('100%').height(this.centeredWelcome() ? 'auto' : '100%').zIndex(this.sendingMessageId ? 1 : 0)
           .visibility(this.emptyConversation() && this.voiceOverlayVisible() ? Visibility.Hidden : Visibility.Visible)
-        if (this.thread.teamEnabled && this.keyboardVisibleInLayout() && !this.voiceMode && !this.voiceOverlayVisible()) { this.teamToggle() }
       }.id('chat-swipe-area').layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').zIndex(this.sendingMessageId ? 1 : 0)
       // Normal priority lets nested horizontal scrollers keep their gestures. The composer
       // stays outside this region so selecting or moving through draft text does not open history.
@@ -2548,6 +2467,9 @@ export struct ChatPanel {
         .onActionEnd((event: GestureEvent) => this.onHistoryDragEnd(event))
         .onActionCancel(() => this.onHistoryDragCancel()))
       Column({ space: Space.sm }) {
+        if (!this.remoteSession && (this.thread.subagent || this.thread.subagentIds.length > 0 || this.thread.visibleSharedTasks.length > 0)) {
+          SubagentPanel({ app: this.app, thread: this.thread })
+        }
         if (this.app.searchMessageId) { Banner({ text: this.app.searchQuery ? t("匹配：") + this.app.searchQuery : t("历史节点"), danger: false, actionLabel: t("定位"), onAction: () => this.locate() }) }
         if (!this.remoteSession && (this.browser.permissionPending || (this.browser.open && (this.browser.owner === 'agent' || this.browser.hasTask ||
           (this.browser.url !== '' && this.browser.url !== 'about:blank'))) || this.browser.error)) {
@@ -2557,10 +2479,12 @@ export struct ChatPanel {
         if (!this.remoteSession && this.approval.title) {
           this.approvalCard()
         }
-        if (this.thread.archived) {
+        if (this.thread.subagent?.mode === 'history') {
+          Banner({ text: t('历史团队') + ' · ' + t('只读'), danger: false })
+        } else if (this.thread.archived) {
           Banner({ text: t("这段对话已归档"), danger: false, actionLabel: t("恢复对话"), actionId: 'restore-thread',
             actionEnabled: !this.app.busy && this.app.saveError.length === 0,
-            onAction: () => { this.app.archiveThread(this.thread.id); } })
+            onAction: () => { this.app.archiveThread(this.thread.subagent?.rootId ?? this.thread.id); } })
         }
         if (this.app.compatibilityWarnings.length > 0) {
           Banner({ text: t('部分配置来自较新版本，相关功能暂不可用。原配置已保留。'), danger: false,
@@ -2601,7 +2525,6 @@ export struct ChatPanel {
           .transition(Motion.rise()).onClick(() => this.app.retryPrompt())
         }
         if (!this.remoteSession && (!this.commandSearch || this.completionDismissed !== this.app.draft)) {
-          if (this.teamSuggested()) { this.commandSuggestion() }
           if (this.commandSuggested('/compact')) { this.compactSuggestion() }
           if (this.skillSuggested()) { this.skillSuggestions() }
           if (this.referenceSuggested()) { this.referenceSuggestions() }

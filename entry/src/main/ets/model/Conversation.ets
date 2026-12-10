@@ -6,6 +6,7 @@ import { isConfigurationName } from './ConfigurationValue';
 import { mergeSavedConfiguration } from './SavedConfiguration';
 import { ThreadReference, referenceContext, validateThreadReferences } from './ThreadReferences';
 import { TeamRun, recoverTeams } from './Team';
+import { SharedTask, SubagentIdentity, validateSubagentSessions } from './Subagent';
 import { Attachment, ProductivityData, validateAttachments, validateProductivity } from './Productivity';
 import { AgentStep, ModelMessage, interruptTools, migrateWebIcons, stepMessages, stepInputs, validateSteps } from './Agent';
 import { builtinProviderInfos, DEFAULT_PROVIDER_ID, LEGACY_PROVIDER_ID } from './Provider';
@@ -103,8 +104,10 @@ export interface ThreadData extends ContextState, ToolSelection {
   // Absent means follow the selected model's assistant settings.
   reasoningEffort?: string;
   references?: ThreadReference[];
-  teamEnabled?: boolean;
   teams?: TeamRun[];
+  subagent?: SubagentIdentity;
+  subagentIds?: string[];
+  sharedTasks?: SharedTask[];
   id: string;
   title: string;
   updatedAt: number;
@@ -210,6 +213,7 @@ export function requestHistory(messages: MessageData[], systemPrompt: string): M
 }
 
 interface ExperimentalThreadData extends ThreadData {
+  teamEnabled?: boolean;
   peerOwner?: string;
   peerThreadId?: string;
   peerDraft?: string;
@@ -223,6 +227,7 @@ interface ExperimentalAppData extends AppData {
 }
 
 function restoreLocalThread(thread: ExperimentalThreadData): void {
+  thread.teamEnabled = undefined;
   if (thread.peerOwner !== undefined || thread.peerThreadId !== undefined) {
     // Keep conversation history and this installation's draft, without taking over the remote queue.
     thread.draft = thread.peerDraft;
@@ -364,7 +369,6 @@ export function normalizeAppData(decoded: AppData): AppData {
     }
     validateToolSelection(thread, true);
     if (thread.disabledTools !== undefined) { thread.disabledTools = normalizeDisabledTools(thread.disabledTools); }
-    if (thread.teamEnabled !== undefined && typeof thread.teamEnabled !== 'boolean') { throw new Error(t("团队模式设置损坏。")); }
     if (thread.teams !== undefined) { recoverTeams(thread.teams); }
     if (thread.attachments) { validateAttachments(thread.attachments); }
     if (thread.annotations !== undefined) { validateFileAnnotations(thread.annotations); }
@@ -397,6 +401,7 @@ export function normalizeAppData(decoded: AppData): AppData {
     throw new Error(t("找不到上次打开的会话，原文件已保留。"));
   }
   validateProjects(data);
+  validateSubagentSessions(data.threads);
   data.projects = data.projects || [];
   data.version = 2;
   return data;

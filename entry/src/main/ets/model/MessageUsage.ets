@@ -1,4 +1,5 @@
 import { RequestUsage } from './Usage';
+import { t } from './I18n';
 
 // Output includes reasoning and tool-call tokens; exclude prefill/queueing latency.
 export function outputTokensPerSecond(record: RequestUsage | undefined): number | undefined {
@@ -27,6 +28,13 @@ export class MessageUsageSummary {
     return this.requests > 0 && this.cacheReports === this.requests && this.input > 0
       ? this.cached / this.input * 100 : undefined;
   }
+}
+
+export function cacheHitRateLabel(usage: MessageUsageSummary): string {
+  const rate = usage.cacheHitRate;
+  if (rate !== undefined) { return rate.toFixed(1) + '%'; }
+  if (usage.requests === 0 || usage.cacheReports === 0) { return t('未报告'); }
+  return usage.cacheReports === usage.requests ? t('不适用') : t('未完整报告');
 }
 
 export function summarizeUsage(records: (RequestUsage | undefined)[]): MessageUsageSummary {
