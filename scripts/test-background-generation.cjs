@@ -55,7 +55,8 @@ const mocks = {
   '../services/DeveloperDiagnostics': { DeveloperDiagnostics: { initialize: noOp, stop: noOp, setForeground: noOp } },
   '../services/HuaweiAccount': { huaweiAccount: { refresh: noOp } },
   '../services/AutoCloudBackup': { autoCloudBackup: { setForeground: noOp, onBackground: noOp, dispose: noOp } },
-  '../services/HostedPrivacy': { hostedPrivacy: { allowed: true, initialize: noOp, refresh: noOp, onPageHide: noOp, dispose: noOp } }
+  '../services/HostedPrivacy': { hostedPrivacy: { allowed: true, initialize: (_context, onChange) => onChange(true),
+    refresh: noOp, onPageHide: noOp, dispose: noOp } }
 };
 function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
@@ -103,7 +104,9 @@ async function advance(ms) {
   const { Cancellation, RunCancelledError } = load(path.join(root, 'main/ets/services/Cancellation'));
   const { Diagnostics } = load(path.join(root, 'main/ets/model/Diagnostics'));
   const { Fixture } = load(path.join(root, 'test/SessionService.test'));
-  const logs = []; Diagnostics.start(); Diagnostics.configureLogSink(event => logs.push(event)); const ability = new EntryAbility();
+  const logs = []; Diagnostics.start(); Diagnostics.configureLogSink(event => logs.push(event));
+  const ability = new EntryAbility(); ability.context = context;
+  ability.onCreate({}, {});
   const resourcesFile = path.join(root, 'main/ets/services/NativeSessionService.ets');
   const tree = ts.createSourceFile(resourcesFile, fs.readFileSync(resourcesFile, 'utf8'), ts.ScriptTarget.Latest, true);
   const resources = tree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'NativeSessionResources');

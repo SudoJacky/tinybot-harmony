@@ -4,16 +4,16 @@ import { deviceFormIcon, localDeviceIcon } from '../common/DeviceForm';
 import { CollaborationHistory } from '../services/CollaborationHistory';
 import { CollaborationChatViewModel } from '../viewmodel/CollaborationChatViewModel';
 import { Chevron } from '../common/Chevron';
-import { DeviceGroupPanel } from '../views/DeviceGroupPanel';
+import lazy { DeviceGroupPanel } from '../views/DeviceGroupPanel';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AppData } from '../model/Conversation';
 import { ConversationShareData, sharingMessages } from '../model/ConversationShare';
-import { ConversationSharePanel } from '../views/ConversationSharePanel';
+import lazy { ConversationSharePanel } from '../views/ConversationSharePanel';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { SearchPill } from '../common/SearchPill';
 import { chatShortcuts, NavigationShortcut } from '../common/KeyboardShortcuts';
 import { KeyboardShortcutsDialog } from '../views/KeyboardShortcutsDialog';
-import { DesktopCommandDialog } from '../views/DesktopCommandDialog';
+import lazy { DesktopCommandDialog } from '../views/DesktopCommandDialog';
 import { DesktopCommandItem } from '../model/DesktopCommandPalette';
 import { SideChatPanel } from '../views/SideChatPanel';
 import { ThreadViewModel } from '../viewmodel/SessionViewModels';
@@ -34,29 +34,29 @@ import { Attachments } from '../services/Attachments';
 import { MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
 import { getLocale, t } from '../model/I18n';
 import { agentModeName } from '../model/AgentMode';
-import { ToolScopePanel } from '../views/ToolScopePanel';
-import { ProductivityPanel, ProductivityEditorRoute, productivityEditorTitle } from '../views/ProductivityPanel';
-import { ModelSettingsPanel } from '../views/AssistantPanel';
-import { ImageGenerationPanel } from '../views/ImageGenerationPanel';
+import lazy { ToolScopePanel } from '../views/ToolScopePanel';
+import lazy { ProductivityPanel, ProductivityEditorRoute, productivityEditorTitle } from '../views/ProductivityPanel';
+import lazy { ModelSettingsPanel } from '../views/AssistantPanel';
+import lazy { ImageGenerationPanel } from '../views/ImageGenerationPanel';
 import { ProviderProfile } from '../model/ProviderProfiles';
-import { BackupPanel } from '../views/BackupPanel';
-import { WebDavBackupPanel } from '../views/WebDavBackupPanel';
-import { UsagePanel } from '../views/UsagePanel';
-import { StorageCategoryPanel, StoragePanel } from '../views/StoragePanel';
+import lazy { BackupPanel } from '../views/BackupPanel';
+import lazy { WebDavBackupPanel } from '../views/WebDavBackupPanel';
+import lazy { UsagePanel } from '../views/UsagePanel';
+import lazy { StorageCategoryPanel, StoragePanel } from '../views/StoragePanel';
 import { storageCategoryKey } from '../model/StoragePlan';
-import { BranchesPanel } from '../views/BranchesPanel';
-import { WorkspacePanel } from '../views/WorkspacePanel';
-import { LifePanelsPanel } from '../views/LifePanelsPanel';
+import lazy { BranchesPanel } from '../views/BranchesPanel';
+import lazy { WorkspacePanel } from '../views/WorkspacePanel';
+import lazy { LifePanelsPanel } from '../views/LifePanelsPanel';
 import { parsePanelTarget } from '../model/LifeBoard';
 import { LifePanels } from '../services/LifePanels';
 import { PanelExpiryUpdates } from '../services/PanelExpiryUpdates';
-import { SearchSettingsPanel } from '../views/SearchSettingsPanel';
-import { MailSettingsPanel } from '../views/MailSettingsPanel';
-import { ImaSettingsPanel } from '../views/ImaSettingsPanel';
-import { KnowledgeBaseSettingsPanel } from '../views/KnowledgeBaseSettingsPanel';
+import lazy { SearchSettingsPanel } from '../views/SearchSettingsPanel';
+import lazy { MailSettingsPanel } from '../views/MailSettingsPanel';
+import lazy { ImaSettingsPanel } from '../views/ImaSettingsPanel';
+import lazy { KnowledgeBaseSettingsPanel } from '../views/KnowledgeBaseSettingsPanel';
 import { imaClient } from '../services/ImaClient';
 import { knowledgeBaseAccess } from '../services/KnowledgeBaseAccess';
-import { SearchProviderPanel } from '../views/SearchProviderPanel';
+import lazy { SearchProviderPanel } from '../views/SearchProviderPanel';
 import { SearchEditorDraft, SearchProviderRoute, searchProviderName } from '../model/SearchEditor';
 import { ToolApproval } from '../services/ToolApproval';
 import { common } from '@kit.AbilityKit';
@@ -77,9 +77,9 @@ import { AppearancePanel, appearanceChoiceTitle } from '../views/AppearancePanel
 import { LanguagePanel } from '../views/LanguagePanel';
 import { SupportPanel, supportTitle } from '../views/SupportPanel';
 import { ThreadList } from '../views/ThreadList';
-import { ProviderEditorPanel } from '../views/ProviderEditorPanel';
-import { SkillsPanel } from '../views/SkillsPanel';
-import { SkillEditorPanel } from '../views/SkillEditorPanel';
+import lazy { ProviderEditorPanel } from '../views/ProviderEditorPanel';
+import lazy { SkillsPanel } from '../views/SkillsPanel';
+import lazy { SkillEditorPanel } from '../views/SkillEditorPanel';
 import { SessionService } from '../services/SessionService';
 import { createNativeSessionService } from '../services/NativeSessionService';
 import { LegacyRecoverySource, NativeData } from '../services/NativeData';
@@ -275,7 +275,6 @@ struct Index {
   private startBusiness(): void {
     if (!this.privacy.allowed) { return; }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    announcements.checkOnStartup(context).then(() => this.offerAnnouncement());
     this.account.initialize(context).then(() => this.account.refresh());
     const starting = !this.session;
     if (!this.session) {
@@ -296,6 +295,7 @@ struct Index {
     }
     this.app.initialize(this.session, LaunchActions.peek() === 'continue-chat').then(() => {
       if (!this.privacy.allowed) { return; }
+      announcements.checkOnStartup(context).then(() => this.offerAnnouncement());
       this.deviceGroup.initialize(context); this.deviceGroup.sessions.attach(this.session!);
       const data = NativeData.forFilesDir(context.filesDir);
       if (this.app.ready) {

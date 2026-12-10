@@ -1,6 +1,6 @@
 import { Diagnostics } from '../model/Diagnostics';
 import { ApplicationStateChangeCallback, common } from '@kit.AbilityKit';
-import { textToSpeech } from '@kit.CoreSpeechKit';
+import lazy { textToSpeech } from '@kit.CoreSpeechKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { answerSpeechChunks, answerSpeechText } from '../model/AnswerSpeechText';
 import { t } from '../model/I18n';

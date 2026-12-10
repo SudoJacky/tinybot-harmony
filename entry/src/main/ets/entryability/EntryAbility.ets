@@ -1,19 +1,19 @@
 import { Diagnostics } from '../model/Diagnostics';
 import { configureNativeDiagnosticLog } from '../services/NativeDiagnosticLog';
-import { ShareInbox } from '../services/NativeActions';
+import lazy { ShareInbox } from '../services/NativeActions';
 import { LanguagePreferences } from '../services/LanguagePreferences';
 import { AppearancePreferences } from '../services/AppearancePreferences';
-import { configureBackupPreferenceRefresh } from '../services/BackupDeviceState';
-import { McpOAuth } from '../services/McpOAuth';
+import lazy { configureBackupPreferenceRefresh } from '../services/BackupDeviceState';
+import lazy { McpOAuth } from '../services/McpOAuth';
 import { LaunchActions } from '../services/LaunchActions';
-import { DeveloperDiagnostics } from '../services/DeveloperDiagnostics';
+import lazy { DeveloperDiagnostics } from '../services/DeveloperDiagnostics';
 
 import { hostedPrivacy } from '../services/HostedPrivacy';
-import { autoCloudBackup } from '../services/AutoCloudBackup';
-import { backgroundGeneration } from '../services/BackgroundGeneration';
-import { completionNotifications } from '../services/CompletionNotifications';
-import { WebUiPreflight } from '../services/WebUiPreflight';
-import { PreviewCapture } from '../services/PreviewCapture';
+import lazy { autoCloudBackup } from '../services/AutoCloudBackup';
+import lazy { backgroundGeneration } from '../services/BackgroundGeneration';
+import lazy { completionNotifications } from '../services/CompletionNotifications';
+import lazy { WebUiPreflight } from '../services/WebUiPreflight';
+import lazy { PreviewCapture } from '../services/PreviewCapture';
 import { ApiLevel } from '../common/ApiLevel';
 import { IS_PC } from '../common/DeviceForm';
 /*
@@ -54,7 +54,7 @@ export default class EntryAbility extends UIAbility {
     else if (event === window.WindowStageLifecycleEventType.HIDDEN) { this.pcWindowVisible = false; }
     else { return; }
     // Minimizing hides the window while the ability and its transfers keep running.
-    completionNotifications.setForeground(this.abilityForeground && this.pcWindowVisible);
+    if (this.servicesStarted) { completionNotifications.setForeground(this.abilityForeground && this.pcWindowVisible); }
     AppStorage.setOrCreate('tinybot.pcWindowVisible', this.pcWindowVisible);
     Diagnostics.log('info', 'app', 'pc_window_visibility', { visible: this.pcWindowVisible });
   };
@@ -114,15 +114,11 @@ export default class EntryAbility extends UIAbility {
     globalThis._brushEngineContext = this.context;
     LanguagePreferences.initialize(this.context);
     AppearancePreferences.initialize(this.context);
-    configureBackupPreferenceRefresh(() => {
-      AppearancePreferences.initialize(this.context); AppearancePreferences.activate();
-      LanguagePreferences.initialize(this.context);
-    });
     this.pendingWants.push(want);
     // AppGallery presents startup consent automatically. A second request would stack two system dialogs.
     hostedPrivacy.initialize(this.context, (allowed: boolean) => {
       if (allowed) { this.startServices(); }
-      else { DeveloperDiagnostics.stop(); }
+      else if (this.servicesStarted) { DeveloperDiagnostics.stop(); }
     });
     Diagnostics.log('info', 'app', 'created');
   }
@@ -135,6 +131,11 @@ export default class EntryAbility extends UIAbility {
     if (!this.servicesStarted) {
       this.servicesStarted = true;
       DeveloperDiagnostics.initialize(this.context);
+      configureBackupPreferenceRefresh(() => {
+        AppearancePreferences.initialize(this.context); AppearancePreferences.activate();
+        LanguagePreferences.initialize(this.context);
+      });
+      this.setServicesForeground(this.abilityForeground);
       // ArkWeb initializes with the first Web view; native chat needs no engine prewarm.
     }
     DeveloperDiagnostics.setForeground(this.abilityForeground);
@@ -149,17 +150,21 @@ export default class EntryAbility extends UIAbility {
   }
 
   private receiveWant(want: Want): void {
-    McpOAuth.receive(want.uri || '');
-    ShareInbox.receive(want, this.context.getApplicationContext().filesDir);
+    if (want.uri) { McpOAuth.receive(want.uri); }
+    if (want.action === 'ohos.want.action.sendData') {
+      ShareInbox.receive(want, this.context.getApplicationContext().filesDir);
+    }
     LaunchActions.receive(want);
   }
 
   onDestroy(): void {
-    autoCloudBackup.dispose();
-    completionNotifications.dispose();
-    backgroundGeneration.dispose();
+    if (this.servicesStarted) {
+      autoCloudBackup.dispose();
+      completionNotifications.dispose();
+      backgroundGeneration.dispose();
+    }
     hostedPrivacy.dispose();
-    DeveloperDiagnostics.stop();
+    if (this.servicesStarted) { DeveloperDiagnostics.stop(); }
     Diagnostics.log('info', 'app', 'destroyed');
   }
 
@@ -209,16 +214,22 @@ export default class EntryAbility extends UIAbility {
     Diagnostics.log('info', 'app', 'window_destroyed');
   }
 
+  private setServicesForeground(foreground: boolean): void {
+    if (foreground) { autoCloudBackup.setForeground(true); }
+    completionNotifications.setForeground(foreground && this.pcWindowVisible);
+    WebUiPreflight.setForeground(foreground);
+    PreviewCapture.setForeground(foreground);
+    backgroundGeneration.setForeground(foreground);
+  }
+
   onForeground(): void {
     this.abilityForeground = true;
-    autoCloudBackup.setForeground(true);
-    completionNotifications.setForeground(this.pcWindowVisible);
-    backgroundGeneration.setForeground(true);
-    // Index.onPageShow checks privacy before refreshing account and business state.
-    if (hostedPrivacy.allowed) { DeveloperDiagnostics.setForeground(true); }
+    if (this.servicesStarted) {
+      this.setServicesForeground(true);
+      // Index.onPageShow checks privacy before refreshing account and business state.
+      if (hostedPrivacy.allowed) { DeveloperDiagnostics.setForeground(true); }
+    }
     AppStorage.setOrCreate('tinybot.foreground', true);
-    WebUiPreflight.setForeground(true);
-    PreviewCapture.setForeground(true);
     LaunchActions.setForeground(true);
     LanguagePreferences.refresh();
     // Ability has brought to foreground
@@ -228,12 +239,11 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     this.abilityForeground = false;
     hostedPrivacy.onPageHide();
-    autoCloudBackup.onBackground();
-    completionNotifications.setForeground(false);
-    WebUiPreflight.setForeground(false);
-    PreviewCapture.setForeground(false);
-    backgroundGeneration.setForeground(false);
-    DeveloperDiagnostics.setForeground(false);
+    if (this.servicesStarted) {
+      autoCloudBackup.onBackground();
+      this.setServicesForeground(false);
+      DeveloperDiagnostics.setForeground(false);
+    }
     AppStorage.setOrCreate('tinybot.foreground', false);
     LaunchActions.setForeground(false);
     // Ability has back to background
