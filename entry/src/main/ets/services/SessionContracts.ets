@@ -35,9 +35,10 @@ export interface SessionResources {
   recoverUi?(threadId: string, content: string, error: Error, cancellation: Cancellation, workspaceId?: string): Promise<string>;
   afterTask?(threadId: string, messageId: string, content: string, workspaceId?: string): Promise<void>;
   createId(): string;
-  ensureWorkspace(threadId: string, workspaceId?: string): Promise<void>;
+  // Provision the conversation's workspace, or require its existing shared workspace.
+  ensureWorkspace(threadId: string, sharedWorkspaceId?: string): Promise<void>;
   prepareWorkspaces?(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void>;
-  prepareAttachments?(items: Attachment[], threadId: string, workspaceId?: string): Promise<Attachment[]>;
+  prepareAttachments?(items: Attachment[], threadId: string, sharedWorkspaceId?: string): Promise<Attachment[]>;
   verifyFileAnnotations?(threadId: string, items: FileAnnotation[], project?: ProjectData): Promise<void>;
   tools(threadId: string, extensions: ExtensionSettings, selected: string, productivity?: ProductivityData, attachments?: Attachment[], live?: LiveResources, workspaceId?: string, project?: ProjectData, resolvePreview?: (previewId: string) => BrowserPreview): AgentTools;
   persistProjectFolders?(folders: SharedFolder[]): Promise<void>;

@@ -99,9 +99,8 @@ struct ThreadRow {
     this.opening = true;
     try {
       const query = this.query.trim();
-      const opened = query ? await this.app.openMessage(this.thread.id, this.matchId(), query) :
-        await this.app.selectThread(this.thread.id);
-      if (opened) { this.onSelected(); }
+      if (query) { await this.app.openMessage(this.thread.id, this.matchId(), query, this.onSelected); }
+      else { await this.app.selectThread(this.thread.id, this.onSelected); }
     } finally { this.opening = false; }
   }
 
