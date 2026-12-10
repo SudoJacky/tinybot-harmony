@@ -109,8 +109,8 @@ export struct BackupPanel {
       this.error = ''; this.statusError = false;
       const context = this.context();
       if (restore) {
-        const data = name ? await CloudBackup.restore(context, name, this.app.exportSnapshot(), 'copy') :
-          await CloudBackup.restoreLatest(context, this.app.exportSnapshot());
+        const data = name ? await CloudBackup.restore(context, name, await this.app.exportSnapshot(), 'copy') :
+          await CloudBackup.restoreLatest(context, await this.app.exportSnapshot());
         if (!await reviewBackupRestore(this.getUIContext(), data)) { this.status = ''; return; }
         if (!await this.app.importSnapshot(data)) { throw new Error(this.app.error); }
         NativeData.forFilesDir(context.filesDir)?.allowAutoBackup();
@@ -146,7 +146,7 @@ export struct BackupPanel {
       await withBackupOperation(async () => {
         const context = this.context();
         if (request) {
-          const data = await readBackup(context, this.app.exportSnapshot(), request, async (report: BackupRestoreReport) => {
+          const data = await readBackup(context, await this.app.exportSnapshot(), request, async (report: BackupRestoreReport) => {
             this.canCancelRestore = false;
             if (!this.visible) { return false; }
             const accepted = await confirmBackupRestore(this.getUIContext(), report, request);
@@ -164,7 +164,7 @@ export struct BackupPanel {
           this.recoveryPending = false;
           this.status = t('备份已恢复，已保留本机已有数据。');
         } else {
-          this.status = await exportBackup(context, this.app.exportSnapshot()) ? t('完整备份已保存。') : '';
+          this.status = await exportBackup(context, await this.app.exportSnapshot()) ? t('完整备份已保存。') : '';
         }
       });
     } catch (error) {
@@ -206,7 +206,7 @@ export struct BackupPanel {
         const context = this.context(), store = this.deviceStore;
         if (!store) { throw new Error('Device transfer session is closed'); }
         if (this.sending) {
-          await sendDeviceData(context, store, device.id, this.app.exportSnapshot());
+          await sendDeviceData(context, store, device.id, await this.app.exportSnapshot());
           this.status = t('数据已发送。请在对方设备选择从本机接收。');
         } else {
           let summary = '';

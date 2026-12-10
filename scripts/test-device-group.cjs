@@ -180,7 +180,7 @@ async function device(name, address, form) {
   const models = [{ providerId: name, providerName: 'Host models', modelId: 'host-a' },
     { providerId: name, providerName: 'Host models', modelId: 'host-b' }];
   const defaults = { model: { providerId: name, modelId: 'host-a' }, approval: 'ask' };
-  const session = { subscribeDeviceStream(callback) { streamUpdate = callback; return () => {}; }, subscribe(callback) { notify = callback; return () => {}; },
+  const session = { async loadHistory() {}, subscribeDeviceStream(callback) { streamUpdate = callback; return () => {}; }, subscribe(callback) { notify = callback; return () => {}; },
     collaborationThreads: () => Array.from(threads.values(), entry => ({ ...entry.thread })),
     collaborationThread: id => threads.has(id) ? { ...threads.get(id).thread } : undefined,
     hasCollaborationThread: id => threads.has(id),
@@ -247,6 +247,7 @@ async function main() {
     collaborationThreads() { return [{ ...summary }]; },
     collaborationThread() { return { ...summary }; },
     collaborationControls() { return { models: [], defaults: {} }; },
+    async loadHistory() {},
     collaborationOutput(_id, from = 0) {
       starts.push(from);
       return { thread: { ...summary }, messages: history.slice(from).map(item => ({ ...item })) };

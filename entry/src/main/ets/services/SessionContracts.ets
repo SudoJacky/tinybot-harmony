@@ -5,6 +5,7 @@ import { AppData, MessageData, ModelConfig, ThreadData } from '../model/Conversa
 import { ProviderProfile } from '../model/ProviderProfiles';
 import { ExtensionSettings, SkillData } from '../model/Skills';
 import { LiveResources, McpRequest } from '../model/ResourceManagement';
+import { ThreadSearchMatch } from '../model/SessionManagement';
 import { Cancellation } from './Cancellation';
 import { AgentTools } from './AgentLoop';
 import { ContextTokenItem } from '../model/ContextBreakdown';
@@ -16,6 +17,11 @@ import { FileAnnotation } from '../model/FileAnnotation';
 export interface ThreadCheckpoint { threadId: string; messageId?: string; }
 
 export interface SessionRepository {
+  loadStartup?(): Promise<AppData>;
+  promoteHistoryOrders?(): Promise<void>;
+  loadHistory?(thread: ThreadData, retainRows?: boolean): Promise<MessageData[]>;
+  loadHistoryPage?(thread: ThreadData, end: number, limit: number): Promise<MessageData[]>;
+  searchHistory?(thread: ThreadData, needle: string, cancellation: Cancellation): Promise<ThreadSearchMatch | undefined>;
   load(): Promise<AppData>;
   // Capture call-time values synchronously. Omitted IDs mean a full save; otherwise unchanged threads are reused.
   // A checkpoint changes only metadata, or one message in addition to metadata.
@@ -31,6 +37,7 @@ export interface SessionResources {
   createId(): string;
   // Provision the conversation's workspace, or require its existing shared workspace.
   ensureWorkspace(threadId: string, sharedWorkspaceId?: string): Promise<void>;
+  prepareWorkspaces?(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void>;
   prepareAttachments?(items: Attachment[], threadId: string, sharedWorkspaceId?: string): Promise<Attachment[]>;
   verifyFileAnnotations?(threadId: string, items: FileAnnotation[], project?: ProjectData): Promise<void>;
   tools(threadId: string, extensions: ExtensionSettings, selected: string, productivity?: ProductivityData, attachments?: Attachment[], live?: LiveResources, workspaceId?: string, project?: ProjectData, resolvePreview?: (previewId: string) => BrowserPreview): AgentTools;

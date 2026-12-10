@@ -701,6 +701,17 @@ chatSearch.app.searchMessageId = 'second'; chatSearch.messageSearchRequest++; ch
 frames[0].onFrame(); assert.equal(chatSearch.located, undefined);
 frames[1].onFrame(); assert.equal(chatSearch.located, 'second');
 assert.equal(chatSearch.windowUpdates, 2, 'Each jump prepares its transcript window before positioning');
+const unopened = {
+  id: 'unopened', displayTitle: 'Older conversation', updatedAt: 1,
+  get messages() { throw Error('Command results must not materialize history'); }
+};
+const storedResult = desktopCommandResults([], 'database', [unopened], [], 'Standalone', (thread, needle) => {
+  assert.equal(thread.id, 'unopened');
+  assert.equal(needle, 'database');
+  return { messageId: 'stored-message', excerpt: 'database results' };
+})[0];
+assert.equal(storedResult.messageId, 'stored-message');
+assert.equal(storedResult.excerpt, 'database results');
 console.log('PASS desktop command filtering, message targets and same-conversation jumps');
 
 const dialogs = [], toasts = [];

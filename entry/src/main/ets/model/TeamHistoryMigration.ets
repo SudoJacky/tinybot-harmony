@@ -37,9 +37,7 @@ interface AttemptReceipt {
   handoff?: TeamHandoff;
 }
 
-export function hasLegacyTeamHistory(thread: ThreadData): boolean {
-  return !!thread.teams?.length || storedContinuations(thread).some((path) => !!path.teams?.length);
-}
+export { hasLegacyTeamHistory } from './TurnVersions';
 
 function receipt(value: Object): string {
   return '```json\n' + JSON.stringify(value, null, 2) + '\n```';

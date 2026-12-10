@@ -30,6 +30,8 @@ import { MessageViewModel, ThreadViewModel } from './SessionViewModels';
 
 export { AgentStepViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
+interface HistorySearch { query: string; cancellation: Cancellation; result: Promise<void>; }
+
 interface ThreadListCache {
   lists: Map<boolean, ThreadViewModel[]>;
   query: string;
@@ -86,18 +88,22 @@ export class ChatViewModel {
   searchQuery: string = '';
   searchMessageId: string = '';
   messageSearchRequest: number = 0;
-  openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
-    return this.selectThread(threadId, () => {
-      const length = this.active.records.length;
-      const index = this.active.records.findIndex((message) => message.id === messageId);
-      const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
-      this.historyWindowEnd = end < length ? end : 0;
-      this.visibleMessageCount = 60;
-      this.searchQuery = query;
-      this.searchMessageId = index >= 0 ? messageId : '';
-      this.messageSearchRequest++;
-      onOpened?.();
-    });
+  async openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
+    if (!await this.selectThread(threadId)) { return false; }
+    if (this.active.historySize !== undefined && !this.active.records.some((message) => message.id === messageId)) {
+      await this.requireSession().loadHistory(threadId);
+      if (this.active.id !== threadId) { return false; }
+    }
+    const length = this.active.records.length;
+    const index = this.active.records.findIndex((message) => message.id === messageId);
+    const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
+    this.historyWindowEnd = end < length ? end : 0;
+    this.visibleMessageCount = 60;
+    this.searchQuery = query;
+    this.searchMessageId = index >= 0 ? messageId : '';
+    this.messageSearchRequest++;
+    onOpened?.();
+    return true;
   }
   loading: boolean = false;
   busy: boolean = false;
@@ -129,6 +135,9 @@ export class ChatViewModel {
   providerProfiles: ProviderProfile[] = [];
   get providerPresets(): ProviderInfo[] { return builtinProviderInfos(); }
   private session?: SessionService;
+  private historySearch?: HistorySearch;
+  private historyMatches: Map<string, Map<string, ThreadSearchMatch>> = new Map();
+  searchingHistories: boolean = false;
   private phase: SessionPhase = 'idle';
   setAgentMode(mode: AgentMode): Promise<boolean> { return this.requireSession().setAgentMode(mode); }
   setToolEnabled(name: string, enabled: boolean): Promise<boolean> { return this.requireSession().setToolEnabled(name, enabled); }
@@ -345,7 +354,8 @@ export class ChatViewModel {
     const hit = this.searchHit(thread, cache);
     if (!hit) { return undefined; }
     if (!hit.titleOnly) { return hit; }
-    const match = searchMessages(thread.records, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
+    const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(needle)?.get(thread.id);
+    const match = fromStorage || searchMessages(thread.records, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -363,7 +373,9 @@ export class ChatViewModel {
   private searchHit(thread: ThreadViewModel, cache: ThreadListCache): ThreadSearchMatch | null {
     const cached = cache.matches.get(thread.id);
     if (cached !== undefined) { return cached; }
-    const match = searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || null;
+    const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(cache.query)?.get(thread.id);
+    const match = searchThread(thread.title, [], [], cache.query) || fromStorage ||
+      searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || null;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -388,7 +400,43 @@ export class ChatViewModel {
     return this.requireSession().receiveFromDevice(apply);
   }
   configurationSnapshot(): AppData { return this.requireSession().configurationSnapshot(); }
-  exportSnapshot(): AppData { return this.requireSession().snapshot(); }
+  exportSnapshot(): Promise<AppData> { return this.requireSession().completeSnapshot(); }
+  async activeSnapshot(): Promise<AppData> {
+    const id = this.active.id;
+    const session = this.requireSession();
+    await session.loadHistory(id);
+    if (this.active.id !== id) { throw new Error(t('对话不存在：') + id); }
+    return session.activeSnapshot();
+  }
+  loadConversationHistory(id: string): Promise<void> { return this.requireSession().loadHistory(id); }
+  loadEarlierHistory(id: string): Promise<void> { return this.requireSession().loadEarlierHistory(id); }
+  loadContextStatistics(id: string): Promise<void> { return this.requireSession().loadContextStatistics(id); }
+  get hasDeferredHistories(): boolean { return this.session?.hasDeferredHistories === true; }
+  searchConversationHistory(query: string): Promise<void> {
+    const needle = query.trim().toLocaleLowerCase();
+    if (needle && this.historySearch?.query === needle) { return this.historySearch.result; }
+    this.historySearch?.cancellation.cancel();
+    if (!needle || !this.hasDeferredHistories || this.historyMatches.has(needle)) { return Promise.resolve(); }
+    const cancellation = new Cancellation();
+    this.searchingHistories = true;
+    const result = this.requireSession().searchDeferredHistories(needle, cancellation).then((matches) => {
+      if (cancellation.cancelled) { return; }
+      if (this.historyMatches.size >= 8) {
+        const oldest = this.historyMatches.keys().next();
+        if (!oldest.done) { this.historyMatches.delete(oldest.value); }
+      }
+      this.historyMatches.set(needle, matches);
+      this.invalidateSearch();
+    }).catch((error: Error) => {
+      if (!cancellation.cancelled) { throw error; }
+    }).finally(() => {
+      if (this.historySearch?.cancellation === cancellation) { this.historySearch = undefined; this.searchingHistories = false; }
+    });
+    this.historySearch = { query: needle, cancellation: cancellation, result: result };
+    return result;
+  }
+  get onboardingCandidate(): boolean { return this.requireSession().onboardingCandidate; }
+  get startupBackupCandidate(): boolean { return this.requireSession().startupBackupCandidate; }
   attributeUsage(records: RequestUsage[]): RequestUsage[] { return this.requireSession().attributeUsage(records); }
   importSnapshot(data: AppData): Promise<boolean> { return this.requireSession().importSnapshot(data); }
   importDeepSeek(threads: ThreadData[], prepare: (added: ThreadData[]) => Promise<() => Promise<void>>): Promise<number> {

@@ -370,6 +370,9 @@ export struct ThreadList {
   private updateQuery(query: string): void {
     if (this.query === query) { return; }
     this.query = query;
+    if (this.app.hasDeferredHistories || this.app.searchingHistories) {
+      this.app.searchConversationHistory(query).catch((error: Error) => { this.app.error = error.message; });
+    }
     this.visibleCounts = {};
     this.selectedIds = [];
     this.selectionAnchor = '';
@@ -1117,10 +1120,14 @@ export struct ThreadList {
     Stack({ alignContent: Alignment.Bottom }) {
       if (this.sections().length === 0 && this.remoteRows().length === 0) {
         Column({ space: Space.sm }) {
-          SymbolGlyph(this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.ellipsis_message'))
-            .fontSize(32).fontColor([$r('app.color.text_tertiary')])
-          Text(this.query.trim().length > 0 ? t("没有匹配的对话") : this.archived ? t("没有归档的对话") : t("还没有对话")).fontFamily(this.appearance.fontFamily)
-            .fontSize(Font.small).fontColor($r('app.color.text_secondary'))
+          if (this.query.trim() && this.app.searchingHistories) {
+            LoadingProgress().width(24).height(24).color(this.appearance.accent)
+          } else {
+            SymbolGlyph(this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.ellipsis_message'))
+              .fontSize(32).fontColor([$r('app.color.text_tertiary')])
+            Text(this.query.trim().length > 0 ? t("没有匹配的对话") : this.archived ? t("没有归档的对话") : t("还没有对话")).fontFamily(this.appearance.fontFamily)
+              .fontSize(Font.small).fontColor($r('app.color.text_secondary'))
+          }
         }.height('100%').width('100%').justifyContent(FlexAlign.Center)
       } else {
         List({ space: 6 }) {

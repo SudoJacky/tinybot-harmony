@@ -30,8 +30,6 @@ export class SessionWrites {
 
   constructor(repository: SessionRepository) { this.repository = repository; }
 
-  load(): Promise<AppData> { return this.repository.load(); }
-
   async commit(data: AppData, apply: () => void, threads?: ThreadWrite[]): Promise<void> {
     if (this.publication) { throw new Error('A session commit is already in progress.'); }
     const committed = this.save(data, threads).then(apply);

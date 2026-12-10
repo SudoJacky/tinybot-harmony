@@ -66,21 +66,43 @@ export class ArkDataRecords {
     return records;
   }
 
+  async readScopes(scopes: string[]): Promise<Map<string, Map<string, string>>> {
+    const result = new Map<string, Map<string, string>>();
+    if (scopes.length === 0) { return result; }
+    const query = 'SELECT part, part_count, body, record_id, scope FROM records WHERE scope IN (' +
+      scopes.map(() => '?').join(',') + ') ORDER BY scope, record_id, part';
+    const rows = await this.store.querySql(query, scopes);
+    this.visitRecords(rows, (id, body, scope) => {
+      let records = result.get(scope);
+      if (records === undefined) { records = new Map<string, string>(); result.set(scope, records); }
+      records.set(id, body);
+    }, true);
+    return result;
+  }
+
   private collectRecords(rows: relationalStore.ResultSet): Map<string, string> {
     const result = new Map<string, string>();
+    this.visitRecords(rows, (id, body) => { result.set(id, body); });
+    return result;
+  }
+
+  private visitRecords(rows: relationalStore.ResultSet, visit: (id: string, body: string, scope: string) => void,
+    scoped: boolean = false): void {
     try {
       let parts: string[] = [];
-      let count = 0, id = '';
+      let count = 0, id = '', scope = '';
       while (rows.goToNextRow()) {
-        if (!parts.length) { count = rows.getLong(1); id = rows.getString(3); }
-        if (rows.getString(3) !== id || rows.getLong(0) !== parts.length || rows.getLong(1) !== count || count < 1) {
+        const rowId = rows.getString(3);
+        const rowScope = scoped ? rows.getString(4) : '';
+        const rowCount = rows.getLong(1);
+        if (!parts.length) { count = rowCount; id = rowId; scope = rowScope; }
+        if (rowId !== id || rowScope !== scope || rows.getLong(0) !== parts.length || rowCount !== count || count < 1) {
           throw new Error('Invalid ArkData record chunks');
         }
         parts.push(rows.getString(2));
-        if (parts.length === count) { result.set(id, parts.join('')); parts = []; }
+        if (parts.length === count) { visit(id, parts.join(''), scope); parts = []; }
       }
       if (parts.length) { throw new Error('Incomplete ArkData record'); }
-      return result;
     } finally { rows.close(); }
   }
 

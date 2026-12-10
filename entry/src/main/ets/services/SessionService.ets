@@ -1,6 +1,7 @@
 import { CollaborationControls, CollaborationOptions, CollaborationThread, CollaborationOutput, CollaborationMessage, CollaborationTool } from '../model/DeviceCollaboration';
 import { commitBackupKeys } from './BackupKeyRestore';
 import { cloudConfiguration } from '../model/CloudConfiguration';
+import { isOnboardingCandidate, isStartupBackupCandidate } from '../model/Onboarding';
 import { prepareBackupImport, finishBackupImport, discardBackupImport, rollbackBackupFailure } from '../model/BackupImport';
 import { SessionImportCandidate } from './SessionCandidates';
 import { resolveBrowserPreview } from '../model/BrowserPreview';
@@ -48,8 +49,9 @@ import { ResourceTools } from './ResourceTools';
 import { LiveResources, SkillRequest, McpRequest, McpSummary, saveSkillCandidate, changeSkillCandidate } from '../model/ResourceManagement';
 import { Cancellation } from './Cancellation';
 import { ToolSet } from './ToolSet';
-import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData } from '../model/Conversation';
+import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData, threadMessageCount } from '../model/Conversation';
 import { copyThreadForMetadataSave } from '../model/ConversationCapture';
+import { ThreadSearchMatch } from '../model/SessionManagement';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelReference, ProviderProfile, availableModels, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
@@ -110,6 +112,7 @@ export class SessionService {
   private data: AppData = emptyData();
   private application: SessionState = { ready: false, phase: 'idle', error: '', saveError: '',
     contextStatus: '', contextTokens: 0, acceptingSteering: false };
+  private readonly repository: SessionRepository;
   private writes: SessionWrites;
   private resources: SessionResources;
   private runtime: AgentRuntime;
@@ -127,27 +130,38 @@ export class SessionService {
   private compatibilityIssues: Set<string> = new Set<string>();
   private readonly pendingStream: Map<string, SessionStreamUpdate> = new Map();
   private readonly requestStreamFrame: (flush: () => void) => void;
+  private readonly requestStartupFrame: (flush: () => void) => void;
   private streamFramePending: boolean = false;
+  private historyWindows: Map<string, MessageData[]> = new Map();
 
   constructor(repository: SessionRepository, runtime: AgentRuntime, credentials: CredentialVault, resources: SessionResources, approval?: ToolApproval,
-    requestStreamFrame: (flush: () => void) => void = (flush: () => void) => { flush(); }) {
+    requestStreamFrame: (flush: () => void) => void = (flush: () => void) => { flush(); },
+    requestStartupFrame: (flush: () => void) => void = (flush: () => void) => { flush(); }) {
+    this.repository = repository;
     this.writes = new SessionWrites(repository);
     this.runtime = runtime;
     this.credentials = credentials;
     this.mcpSettings = new McpSettings(credentials, () => resources.createId(), (message) => resources.reportError('mcp_failed', message));
     this.resources = resources;
     this.approval = approval;
-    this.requestStreamFrame = requestStreamFrame;
+    this.requestStreamFrame = requestStreamFrame; this.requestStartupFrame = requestStartupFrame;
     this.profiles = new ProfileSettings(credentials, () => resources.createId());
   }
 
   async receiveFromDevice(apply: (snapshot: AppData) => Promise<AppData>): Promise<boolean> {
     return this.mutate(t('导入失败：'), async () => {
+      await this.hydrateAllHistories();
       const candidate = await apply(this.snapshot());
       await this.commitSettings(candidate);
     });
   }
   configurationSnapshot(): AppData { return JSON.parse(JSON.stringify(cloudConfiguration(this.data))) as AppData; }
+
+  runtimeSettings(): AppData {
+    const settings = copyAppMetadata(this.data);
+    settings.threads = [];
+    return settings;
+  }
   collaborationControls(): CollaborationControls {
     const models = availableModels(this.providerProfiles);
     const config = this.data.config;
@@ -183,6 +197,7 @@ export class SessionService {
   collaborationOutput(id: string, from: number = 0): CollaborationOutput {
     const thread = this.requireThread(id);
     if (!this.isCollaborationThread(thread)) { throw new Error(t('请先恢复对话。')); }
+    if (thread.deferredHistory) { throw new Error('Collaboration requested unloaded history'); }
     if (!Number.isInteger(from) || from < 0 || from > thread.messages.length) { throw new Error('Invalid collaboration transcript offset'); }
     const messages = thread.messages.slice(from).map((message): CollaborationMessage => {
       const tools: CollaborationTool[] = [];
@@ -239,6 +254,8 @@ export class SessionService {
       if (!this.canNavigate || !this.isCollaborationThread(thread) || this.execution(id).state.phase !== 'idle') {
         throw new Error(this.application.saveError || t('当前会话无法接收指令，请稍后重试。'));
       }
+      await this.hydrateHistory(thread);
+      admission.check();
       const edited: ThreadData = { id, title: thread.title, updatedAt: thread.updatedAt, messages: [],
         modelRef: thread.modelRef, modelPinned: thread.modelPinned, reasoningEffort: thread.reasoningEffort,
         toolApprovalMode: thread.toolApprovalMode };
@@ -283,6 +300,8 @@ export class SessionService {
     await this.exclusive(async () => {
       admission?.check();
       const thread = this.requireThread(id); const state = this.execution(id).state;
+      await this.hydrateHistory(thread);
+      admission?.check();
       if (thread.collaborationReceipts?.includes(requestId)) { return; }
       if (!this.canNavigate || !this.isCollaborationThread(thread) || !['idle', 'running'].includes(state.phase)) {
         throw new Error(this.application.saveError || t('当前会话无法接收指令，请稍后重试。'));
@@ -313,6 +332,105 @@ export class SessionService {
     }
   }
   snapshot(): AppData { return JSON.parse(JSON.stringify(this.data)) as AppData; }
+
+  activeSnapshot(): AppData {
+    const data = copyAppMetadata(this.data);
+    data.threads = [this.active];
+    return JSON.parse(JSON.stringify(data)) as AppData;
+  }
+
+  get hasDeferredHistories(): boolean { return this.data.threads.some((thread) => thread.deferredHistory !== undefined); }
+
+  async loadHistory(id: string): Promise<void> {
+    const thread = this.requireThread(id);
+    if (!thread.deferredHistory) { return; }
+    await this.exclusive(() => this.hydrateHistory(this.requireThread(id)));
+  }
+
+  async searchDeferredHistories(needle: string, cancellation: Cancellation): Promise<Map<string, ThreadSearchMatch>> {
+    const results = new Map<string, ThreadSearchMatch>();
+    const pending = this.data.threads.filter((thread) => thread.deferredHistory !== undefined &&
+      thread.sideChatContext === undefined && thread.subagent === undefined).map((thread) => thread.id);
+    for (const id of pending) {
+      cancellation.check();
+      await this.exclusive(async () => {
+        cancellation.check();
+        const thread = this.data.threads.find((item) => item.id === id);
+        if (thread?.deferredHistory) {
+          if (!this.repository.searchHistory) { throw new Error('The conversation repository cannot search unloaded history'); }
+          const match = await this.repository.searchHistory(thread, needle, cancellation);
+          if (match) { results.set(id, match); }
+        }
+      });
+    }
+    return results;
+  }
+
+  async completeSnapshot(): Promise<AppData> {
+    return this.exclusive(async () => {
+      await this.hydrateAllHistories();
+      return this.snapshot();
+    });
+  }
+
+  async loadEarlierHistory(id: string): Promise<void> {
+    await this.exclusive(async () => {
+      const thread = this.requireThread(id);
+      const window = this.historyWindows.get(id);
+      if (!window || !thread.deferredHistory || !this.repository.loadHistoryPage) { return; }
+      const end = thread.deferredHistory.count - window.length;
+      if (end <= 0) { return; }
+      const older = await this.repository.loadHistoryPage(thread, end, 60);
+      const records = older.concat(window);
+      this.historyWindows.set(id, records);
+      this.publishTranscript(thread, 0, false, records);
+    });
+  }
+
+  async loadContextStatistics(id: string): Promise<void> {
+    await this.loadHistory(id);
+    if (this.active.id !== id || this.status.phase !== 'idle') { return; }
+    this.refreshContext(id);
+    this.publish('state');
+  }
+
+  private async hydrateAllHistories(): Promise<void> {
+    for (const thread of this.data.threads) { await this.hydrateHistory(thread); }
+  }
+
+  private async hydrateHistory(thread: ThreadData, publish: boolean = true): Promise<void> {
+    if (!thread.deferredHistory) { return; }
+    if (!this.repository.loadHistory) { throw new Error('The conversation repository cannot load history'); }
+    thread.messages = await this.repository.loadHistory(thread);
+    thread.deferredHistory = undefined;
+    this.historyWindows.delete(thread.id);
+    if (publish) { this.publishTranscript(thread, 0); }
+  }
+
+  private async hydrateConversation(thread: ThreadData, publish: boolean = true): Promise<void> {
+    if (thread.deferredHistory && thread.deferredHistory.count > 60 && this.repository.loadHistoryPage) {
+      if (!this.historyWindows.has(thread.id)) {
+        const window = await this.repository.loadHistoryPage(thread, thread.deferredHistory.count, 60);
+        this.historyWindows.set(thread.id, window);
+        if (publish) { this.publishTranscript(thread, 0, false, window); }
+      }
+    } else { await this.hydrateHistory(thread, publish); }
+    for (const side of this.data.threads) {
+      if (side.parentThreadId === thread.id && side.sideChatContext !== undefined) { await this.hydrateHistory(side, publish); }
+    }
+  }
+
+  private async prepareOperationHistory(id: string): Promise<boolean> {
+    try { await this.loadHistory(id); return true; }
+    catch (error) {
+      this.execution(id).state.error = (error as Error).message;
+      this.resources.reportError('mutation_failed', error as Error, { threadId: id });
+      this.publish('state');
+      return false;
+    }
+  }
+  get onboardingCandidate(): boolean { return isOnboardingCandidate(this.data); }
+  get startupBackupCandidate(): boolean { return isStartupBackupCandidate(this.data); }
   get workspaceId(): string { return workspaceIdFor(this.data, this.active); }
   attributeUsage(records: RequestUsage[]): RequestUsage[] { return attributeLegacyUsage(records, this.data.threads); }
   async setAgentMode(mode: AgentMode): Promise<boolean> {
@@ -447,6 +565,7 @@ export class SessionService {
     return this.mutate(t("导入失败："), async () => {
       let importedCandidate: SessionImportCandidate;
       try {
+        await this.hydrateAllHistories();
         importedCandidate = importedSessionCandidate(this.data, imported, () => this.resources.createId());
         for (const thread of importedCandidate.threads) { await this.ensureThreadWorkspace(thread, importedCandidate.data); }
       } catch (error) { await rollbackBackupFailure(error as Error, () => discardBackupImport(imported)); throw error as Error; }
@@ -493,9 +612,12 @@ export class SessionService {
 
   async initialize(continueChat: boolean = false): Promise<void> {
     if (this.application.ready || this.application.phase !== 'idle') { return; }
+    const startup = Diagnostics.begin();
     this.application.phase = 'loading'; this.application.error = ''; this.publish('state');
     try {
-      const data = await this.writes.load();
+      const load = Diagnostics.begin();
+      const data = this.repository.loadStartup ? await this.repository.loadStartup() : await this.repository.load();
+      Diagnostics.end('startup.repository', load, { threads: data.threads.length });
       validateProjects(data);
       const migrate = data.providerProfiles === undefined;
       data.providerProfiles = data.providerProfiles || migrateProfiles(data.config);
@@ -507,21 +629,23 @@ export class SessionService {
       if (data.extensions.browserPolicy === undefined) { data.extensions.browserPolicy = 'enabled'; defaultsApplied = true; }
       if (!data.productivity.options) { data.productivity.options = defaultAssistantOptions(); defaultsApplied = true; }
       else if (!data.productivity.options.search) { data.productivity.options.search = defaultSearchConfig(); defaultsApplied = true; }
-      const checkedWorkspaces = new Set<string>();
-      for (const project of data.projects || []) {
-        await this.resources.ensureWorkspace(project.id, project.workspaceId);
-        checkedWorkspaces.add(project.workspaceId);
-      }
-      if (this.resources.activateProjectFolders) { await this.resources.activateProjectFolders(data.projects || []); }
+      const workspaceCheck = Diagnostics.begin();
+      const projects = data.projects || [];
+      const projectWorkspaces = new Set(projects.map((project) => project.workspaceId));
+      const threadWorkspaces = new Set<string>();
       for (const thread of data.threads) {
         const workspace = workspaceIdFor(data, thread);
-        if (!checkedWorkspaces.has(workspace)) {
-          await this.ensureThreadWorkspace(thread, data);
-          checkedWorkspaces.add(workspace);
-        }
+        if (!projectWorkspaces.has(workspace)) { threadWorkspaces.add(workspace); }
         if ((thread.pendingInputs || []).length > 0) { thread.queuePaused = true; }
         if (migrate && data.config.configured) { thread.modelRef = { providerId: data.config.providerId, modelId: data.config.model }; }
       }
+      if (this.resources.prepareWorkspaces) {
+        await this.resources.prepareWorkspaces(Array.from(projectWorkspaces), Array.from(threadWorkspaces));
+      } else {
+        for (const project of projects) { await this.resources.ensureWorkspace(project.id, project.workspaceId); }
+        for (const id of threadWorkspaces) { await this.resources.ensureWorkspace(id); }
+      }
+      Diagnostics.end('startup.workspaces', workspaceCheck, { workspaces: projectWorkspaces.size + threadWorkspaces.size });
       this.data = data;
       this.contextRevision++;
       this.refreshCompatibility();
@@ -535,43 +659,93 @@ export class SessionService {
       const created = !active;
       if (!active) { active = this.freshThread(); await this.resources.ensureWorkspace(active.id); data.threads.unshift(active); }
       data.activeThreadId = active.id;
+      this.historyWindows.clear();
+      await this.hydrateConversation(active, false);
       const preferencesChanged = this.syncEmptyThreadPreferences(data);
       if (created || migrate || builtinsChanged || defaultsApplied || preferencesChanged.length > 0) { await this.persist(); }
-      this.refreshContext();
       this.application.saveError = '';
       this.application.ready = true;
     } catch (error) { this.application.error = t("打开本地会话或工作区失败：") + (error as Error).message;
       Diagnostics.log('error', 'configuration', 'load_failed', undefined, error as Error); }
-    finally { this.application.phase = 'idle'; this.publish('snapshot'); }
-    if (this.application.ready) { this.scheduleTeamHistoryMigration(this.data.threads); }
+    finally {
+      this.application.phase = 'idle';
+      this.publish('snapshot');
+      Diagnostics.end('startup.session', startup, { failed: this.application.ready ? 0 : 1 });
+    }
+    if (this.application.ready) {
+      const initialThreadId = this.data.activeThreadId;
+      this.requestStartupFrame(() => {
+        if (initialThreadId === this.data.activeThreadId && this.status.phase === 'idle' && this.status.contextTokens === 0) {
+          try { this.refreshContext(initialThreadId); }
+          catch (error) {
+            this.status.error = (error as Error).message;
+            Diagnostics.log('error', 'configuration', 'load_failed', undefined, error as Error);
+          }
+          this.publish('state');
+        }
+        const projects = this.data.projects || [];
+        if (this.resources.activateProjectFolders && projects.some((project) => project.sharedFolders?.length)) {
+          void this.resources.activateProjectFolders(projects).catch((error: Error) =>
+            Diagnostics.log('warn', 'workspace', 'folder_startup_failed', undefined, error));
+        }
+        if (this.repository.promoteHistoryOrders) {
+          void this.repository.promoteHistoryOrders().catch((error: Error) =>
+            Diagnostics.log('error', 'storage', 'history_order_upgrade_failed', undefined, error));
+        }
+        this.scheduleTeamHistoryMigration(this.data.threads);
+      });
+    }
   }
 
   private scheduleTeamHistoryMigration(threads: ThreadData[]): void {
-    void this.migrateTeamHistories(threads.map((thread) => thread.id)).catch((error: Error) => {
+    void this.migrateTeamHistories(threads.slice()).catch((error: Error) => {
       this.status.error = t('迁移历史团队失败，原记录已保留。') + ' ' + error.message;
       this.resources.reportError('team_history_migration_failed', error);
       this.publish('state');
     });
   }
 
-  private async migrateTeamHistories(ids: string[]): Promise<void> {
-    for (let index = 0; index < ids.length; index++) {
+  private async migrateTeamHistories(threads: ThreadData[]): Promise<void> {
+    const inspected: string[] = [];
+    for (let index = 0; index < threads.length; index++) {
       // Let the first screen and other UI work run while scanning stored conversations.
       if (index % 16 === 0) { await new Promise<void>((resolve) => { setTimeout(resolve, 0); }); }
-      const id = ids[index];
-      const thread = this.data.threads.find((item) => item.id === id);
-      if (!thread || !hasLegacyTeamHistory(thread)) { continue; }
-      while (!await this.exclusive(() => this.commitTeamHistory(id))) {
+      const thread = threads[index];
+      if (thread.deferredHistory?.legacyTeams === false ||
+        (thread.deferredHistory === undefined && !hasLegacyTeamHistory(thread))) { continue; }
+      while (!await this.exclusive(() => this.commitTeamHistory(thread.id, inspected))) {
         if (this.application.saveError) { return; }
         await new Promise<void>((resolve) => { setTimeout(resolve, 250); });
       }
     }
+    if (inspected.length) {
+      await this.exclusive(async () => {
+        if (this.application.saveError) { return; }
+        const pending = new Set(inspected);
+        const ids = this.data.threads.filter((thread) => pending.has(thread.id) && thread.deferredHistory?.legacyTeams === false)
+          .map((thread) => thread.id);
+        if (ids.length) { await this.commitMetadata(this.data, () => {}, ids); }
+      });
+    }
   }
 
-  private async commitTeamHistory(id: string): Promise<boolean> {
+  private async commitTeamHistory(id: string, inspected: string[]): Promise<boolean> {
     const thread = this.data.threads.find((item) => item.id === id);
     if (!thread) { return true; }
     if (!this.canNavigate || this.runningThreadIds.includes(id)) { return false; }
+    const deferred = thread.deferredHistory;
+    if (deferred?.legacyTeams === false) { return true; }
+    if (deferred && deferred.legacyTeams === undefined) {
+      if (!this.repository.loadHistory) { throw new Error('The conversation repository cannot inspect history'); }
+      const checked = copyThreadForMetadataSave(thread);
+      checked.messages = await this.repository.loadHistory(thread, false);
+      if (!hasLegacyTeamHistory(checked)) {
+        thread.deferredHistory = { count: deferred.count, legacyTeams: false };
+        inspected.push(id);
+        return true;
+      }
+    }
+    await this.hydrateHistory(thread);
     const children = this.data.threads.filter((item) => item.parentThreadId === id && item.subagent !== undefined);
     const migration = migrateTeamHistory(thread, children.map((item) => item.subagent!.name), () => this.resources.createId());
     if (!migration) { return true; }
@@ -730,6 +904,7 @@ export class SessionService {
       const items = this.active.references || [];
       if (items.some((item) => item.threadId === id)) { throw new Error(t('已引用该会话。')); }
       const source = this.requireThread(id);
+      await this.hydrateHistory(source);
       if (fromSideChat && (source.sideChatContext === undefined || source.parentThreadId !== this.active.id ||
         this.runningThreadIds.includes(id))) { throw new Error(t('当前无法带回旁聊。')); }
       const references = items.concat([captureThreadReference(source)]);
@@ -744,6 +919,7 @@ export class SessionService {
     let id = '';
     const created = await this.mutate(t('无法新建旁聊。'), async () => {
       const parent = this.requireThread(parentId);
+      if (parent.id === this.active.id) { await this.hydrateHistory(parent); }
       if (parent.id !== this.active.id || parent.archived || parent.sideChatContext !== undefined || !parent.messages.length) {
         throw new Error(t('请先在主会话发送一条消息。'));
       }
@@ -786,6 +962,7 @@ export class SessionService {
   async restoreMessageDraft(id: string): Promise<boolean> {
     return this.mutate(t('恢复草稿失败：'), async () => {
       if (this.active.archived) { throw new Error(t('请先恢复对话。')); }
+      await this.hydrateHistory(this.active);
       const message = this.active.messages.find((item) => item.id === id && item.role === 'user');
       if (!message) { throw new Error(t('消息已不存在。')); }
       this.active.attachments = JSON.parse(JSON.stringify(message.attachments || [])) as Attachment[];
@@ -799,6 +976,7 @@ export class SessionService {
     if (this.active.subagent?.mode === 'history') { return false; }
     return this.mutate(t("创建分支失败："), async () => {
       const source = this.active;
+      await this.hydrateHistory(source);
       const branch = forkedThreadCandidate(source, () => this.freshThread(), this.selectedToolSelection(source), messageId);
       await this.ensureThreadWorkspace(branch);
       branch.attachments = await this.prepareAttachments(branch.attachments || [], branch);
@@ -843,7 +1021,7 @@ export class SessionService {
 
   private isUntouchedThread(thread: ThreadData): boolean {
     return !thread.archived && !thread.titleEdited && !thread.pinned && !thread.parentThreadId &&
-      thread.messages.length === 0 && !thread.draft?.length && !thread.attachments?.length &&
+      threadMessageCount(thread) === 0 && !thread.draft?.length && !thread.attachments?.length &&
       !thread.references?.length && !thread.annotations?.length && !thread.pendingInputs?.length &&
       !thread.subagentIds?.length && !thread.sharedTasks?.length;
   }
@@ -880,6 +1058,7 @@ export class SessionService {
   async regenerateReply(messageId: string, started?: (threadId: string) => void): Promise<boolean> {
     if (!this.canMutate || this.active.archived) { return false; }
     const thread = this.active;
+    if (thread.deferredHistory && (!await this.prepareOperationHistory(thread.id) || this.active !== thread || !this.canMutate)) { return false; }
     const index = thread.messages.findIndex((message) => message.id === messageId && message.role === 'assistant');
     const prompt = thread.messages[index - 1];
     if (prompt?.role !== 'user') { return false; }
@@ -893,7 +1072,8 @@ export class SessionService {
     if (this.data.activeThreadId === id) { onOpened?.(); return true; }
     if (this.data.threads.some((thread) => thread.id === id && thread.sideChatContext !== undefined)) { return false; }
     return this.mutate(t("打开对话失败："), async () => {
-      this.requireThread(id);
+      const thread = this.requireThread(id);
+      await this.hydrateConversation(thread);
       const previousId = this.data.activeThreadId;
       const candidate = copyAppMetadata(this.data);
       candidate.activeThreadId = id;
@@ -941,7 +1121,9 @@ export class SessionService {
       // Deleting a conversation deliberately retains its workspace.
       candidate.threads = candidate.threads.filter((thread) => !selected.has(thread.id));
       await this.commitSettings(candidate, running);
-      for (const id of ids) { this.executions.delete(id); this.pendingToolSelections.delete(id); this.subagentLanes.delete(id); }
+      for (const id of ids) {
+        this.executions.delete(id); this.pendingToolSelections.delete(id); this.subagentLanes.delete(id); this.historyWindows.delete(id);
+      }
       if (activeChanged) { this.status.contextStatus = ''; }
     }, 'snapshot', 'navigation');
   }
@@ -1054,7 +1236,7 @@ export class SessionService {
       if (!thread) { throw new Error(t("当前对话不存在。")); }
       if (thread.modelRef?.providerId !== providerId || thread.modelRef?.modelId !== modelId) { thread.reasoningEffort = undefined; }
       thread.modelRef = reference;
-      if (thread.messages.length === 0 && !thread.modelPinned) {
+      if (threadMessageCount(thread) === 0 && !thread.modelPinned) {
         config.reasoning = thread.reasoningEffort;
         candidate.config = config;
       }
@@ -1070,8 +1252,8 @@ export class SessionService {
         throw new Error(t('当前模型或协议不支持此推理强度设置。'));
       }
       const effort = value === 'default' ? undefined : value;
-      const sharedDefault = active.messages.length === 0 && !active.modelPinned;
-      const affected = sharedDefault ? this.data.threads.filter((thread) => !thread.modelPinned && thread.sideChatContext === undefined && thread.messages.length === 0 &&
+      const sharedDefault = threadMessageCount(active) === 0 && !active.modelPinned;
+      const affected = sharedDefault ? this.data.threads.filter((thread) => !thread.modelPinned && thread.sideChatContext === undefined && threadMessageCount(thread) === 0 &&
         this.executions.get(thread.id)?.state.phase !== 'running') : [active];
       const changed = affected.filter((thread) => thread.reasoningEffort !== effort);
       const updateDefault = sharedDefault && this.data.config.reasoning !== effort;
@@ -1250,10 +1432,13 @@ export class SessionService {
     const mark = Diagnostics.recording ? Diagnostics.begin(Diagnostics.nextId()) : undefined;
     if (mark) { Diagnostics.event('send.issued', {}, mark.id); }
     if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId || (this.active.draft || '').trim() !== text) { return; }
+    if (this.active.deferredHistory && (!await this.prepareOperationHistory(threadId) || !this.canMutate ||
+      this.active.id !== threadId || (this.active.draft || '').trim() !== text)) { return; }
     await this.runTasks(text, this.active, undefined, mark);
   }
   async resendEditedTurn(threadId: string, id: string, input: string, started: (userMessageId: string) => void): Promise<void> {
     const thread = this.active;
+    if (thread.deferredHistory && (thread.id !== threadId || !await this.prepareOperationHistory(threadId) || this.active !== thread)) { return; }
     const text = input.trim();
     const source = thread.messages.find((item) => item.id === id && item.role === 'user');
     if (!this.canMutate || thread.id !== threadId || thread.archived || !source || text === source.content.trim() ||
@@ -1276,6 +1461,8 @@ export class SessionService {
   async selectTurnVersion(threadId: string, id: string, version: number): Promise<boolean> {
     if (!this.canMutate) { return false; }
     const thread = this.active;
+    if (thread.deferredHistory && (thread.id !== threadId || !await this.prepareOperationHistory(threadId) ||
+      !this.canMutate || this.active !== thread)) { return false; }
     const status = this.status;
     const source = thread.messages.find((item) => item.id === id);
     let start: number;
@@ -1314,6 +1501,8 @@ export class SessionService {
     if (!this.canMutate || this.active.archived || (this.active.pendingInputs || []).length === 0) { return; }
     const threadId = this.active.id;
     if ((this.resources.authorizeGeneration && !await this.authorizeGeneration()) || !this.canMutate || this.active.id !== threadId) { return; }
+    if (this.active.deferredHistory && (!await this.prepareOperationHistory(threadId) || !this.canMutate ||
+      this.active.id !== threadId)) { return; }
     this.active.queuePaused = false; await this.runTasks();
   }
   private cancelThread(threadId: string, reason?: string): void {
@@ -1354,6 +1543,8 @@ export class SessionService {
     if (!this.currentConfig.configured) {
       status.error = t('当前对话没有可用模型，请选择模型，或添加、启用模型服务。'); this.publish('state'); return;
     }
+    if (this.active.deferredHistory && (!await this.prepareOperationHistory(threadId) || !this.canMutate ||
+      this.active.id !== threadId)) { return; }
     const draftRevision = this.draftRevision;
     const thread = this.active; const config = this.currentConfig;
     const input = this.draftInput(thread, '');
@@ -1517,6 +1708,8 @@ export class SessionService {
         !['running', 'idle'].includes(this.execution(target.id).state.phase)) {
         throw new ToolFailure('INVALID_STATE', 'The recipient cannot accept input right now.', 'inspect_state');
       }
+      await this.hydrateHistory(target);
+      signal?.check();
       const pending = (target.pendingInputs || []).concat(input);
       validatePendingInputs(pending);
       const previouslyReserved = this.subagentSlots.has(target.id);
@@ -1646,6 +1839,7 @@ export class SessionService {
   }
 
   private async runTasks(initial?: string, thread: ThreadData = this.active, revision?: TurnRevision, sendMark?: PerfMark): Promise<void> {
+    if (thread.deferredHistory) { await this.loadHistory(thread.id); }
     const execution = this.execution(thread.id); const status = execution.state;
     if (status.phase !== 'idle') { return; }
     const start = thread.messages.length;
@@ -1869,6 +2063,7 @@ export class SessionService {
     const saved = await this.mutate(t('界面操作失败：'), async () => {
       const thread = this.requireThread(threadId);
       if (thread.archived || this.data.activeThreadId !== threadId) { throw new Error(t('请先打开并恢复此对话。')); }
+      await this.hydrateHistory(thread);
       const message = thread.messages.find((item) => item.id === messageId);
       if (!message || message.role !== 'assistant' || message.status === 'generating' || !/^\d+:\d+$/.test(key)) { throw new Error(t('交互界面已不可用。')); }
       const indexes = key.split(':'); const step = Number(indexes[0]);
@@ -1924,6 +2119,7 @@ export class SessionService {
     if ((this.resources.authorizeGeneration && !await this.authorizeGeneration(threadId)) ||
       !this.canMutate || this.active.id !== threadId || this.active.archived) { return; }
     const thread = this.active;
+    if (thread.deferredHistory && (!await this.prepareOperationHistory(threadId) || !this.canMutate || this.active !== thread)) { return; }
     const execution = this.execution(threadId); const status = execution.state;
     const message = thread.messages.find((item) => item.id === messageId);
     const tool = message?.steps?.flatMap((step) => step.tools).find((item) => item.call.id === callId);
@@ -1944,7 +2140,10 @@ export class SessionService {
 
   async proposeMemory(messageId: string): Promise<string[]> {
     if (!this.canMutate) { throw new Error(t("请等待当前任务结束后再提炼记忆。")); }
-    const thread = this.active; const index = thread.messages.findIndex((item) => item.id === messageId);
+    const thread = this.active;
+    if (thread.deferredHistory) { await this.loadHistory(thread.id); }
+    if (!this.canMutate || this.active !== thread) { throw new Error(t('消息已不存在。')); }
+    const index = thread.messages.findIndex((item) => item.id === messageId);
     const source = thread.messages[index];
     if (thread.subagent?.mode === 'history' || !source || source.status === 'generating' || !source.content.trim()) {
       throw new Error(t("这条消息暂时无法提炼记忆。"));
@@ -1964,6 +2163,7 @@ export class SessionService {
     let added = 0;
     const saved = await this.mutate(t("保存记忆失败："), async () => {
       const thread = this.requireThread(threadId);
+      await this.hydrateHistory(thread);
       if (!thread.messages.some((item) => item.id === messageId)) { throw new Error(t("来源消息已不存在。")); }
       const candidate = this.snapshot(); const extras = candidate.productivity || defaultProductivity();
       added = addMemoryDraft(extras, contents, threadId, messageId, global, () => this.resources.createId());
@@ -2238,6 +2438,7 @@ export class SessionService {
     const thread = this.requireThread(threadId);
     const execution = this.execution(threadId); const status = execution.state;
     execution.contextRevision = -1;
+    if (thread.deferredHistory) { return; }
     const diagnosticMark = Diagnostics.begin();
     try {
       const config = this.threadConfig(thread);
@@ -2270,7 +2471,7 @@ export class SessionService {
     const reference: ModelReference | undefined = data.config.configured ?
       { providerId: data.config.providerId, modelId: data.config.model } : undefined;
     for (const thread of data.threads) {
-      if (thread.modelPinned || thread.sideChatContext !== undefined || thread.messages.length > 0 || this.executions.get(thread.id)?.state.phase === 'running') { continue; }
+      if (thread.modelPinned || thread.sideChatContext !== undefined || threadMessageCount(thread) > 0 || this.executions.get(thread.id)?.state.phase === 'running') { continue; }
       if (thread.modelRef?.providerId === reference?.providerId && thread.modelRef?.modelId === reference?.modelId &&
         thread.reasoningEffort === data.config.reasoning) { continue; }
       thread.modelRef = reference ? { providerId: reference.providerId, modelId: reference.modelId } : undefined;
@@ -2285,6 +2486,17 @@ export class SessionService {
     const remaining = candidate.threads.filter((item) => !ids.has(item.id) && !item.archived && item.sideChatContext === undefined && !item.subagent);
     const next = remaining.find((item) => item.projectId === projectId) || remaining[0] || this.freshThread();
     await this.ensureThreadWorkspace(next, candidate);
+    const live = this.data.threads.find((item) => item.id === next.id);
+    if (live) {
+      await this.hydrateConversation(live);
+      next.messages = live.messages; next.deferredHistory = live.deferredHistory;
+      for (const side of candidate.threads) {
+        if (side.parentThreadId === next.id && side.sideChatContext !== undefined && side.deferredHistory) {
+          const loaded = this.requireThread(side.id);
+          side.messages = loaded.messages; side.deferredHistory = loaded.deferredHistory;
+        }
+      }
+    }
     if (!candidate.threads.some((item) => item.id === next.id)) { candidate.threads.unshift(next); }
     candidate.activeThreadId = next.id;
   }
@@ -2430,9 +2642,9 @@ export class SessionService {
   private publishMessage(threadId: string, message: MessageData): void {
     this.emit({ kind: 'message', state: this.state, threadId: threadId, message: JSON.parse(JSON.stringify(message)) as MessageData });
   }
-  private publishTranscript(thread: ThreadData, start: number, moveToFront: boolean = false): void {
-    const messages = thread.messages.slice(start).map((message, offset): TranscriptMessage => {
-      const versions = message.role === 'user' ? message.versions : thread.messages[start + offset - 1]?.replyVersions;
+  private publishTranscript(thread: ThreadData, start: number, moveToFront: boolean = false, records: MessageData[] = thread.messages): void {
+    const messages = records.slice(start).map((message, offset): TranscriptMessage => {
+      const versions = message.role === 'user' ? message.versions : records[start + offset - 1]?.replyVersions;
       const data: MessageData = { id: message.id, role: message.role, content: message.content, status: message.status, error: message.error,
         attachments: message.attachments, annotations: message.annotations, references: message.references, steps: message.steps,
         modelRef: message.modelRef, uiStates: message.uiStates };
@@ -2445,6 +2657,7 @@ export class SessionService {
   private threadMetadata(thread: ThreadData): ThreadData {
     const selection = this.selectedToolSelection(thread);
     const metadata: ThreadData = { id: thread.id, title: thread.title, updatedAt: thread.updatedAt, messages: [],
+      deferredHistory: thread.deferredHistory,
       projectId: thread.projectId, importSource: thread.importSource, pinned: thread.pinned, archived: thread.archived, titleEdited: thread.titleEdited, draft: thread.draft, panelContext: thread.panelContext,
       attachments: thread.attachments, annotations: thread.annotations, references: thread.references, parentThreadId: thread.parentThreadId,
       parentMessageId: thread.parentMessageId, disabledMcpIds: thread.disabledMcpIds, modelRef: thread.modelRef,
@@ -2472,6 +2685,19 @@ export class SessionService {
     }
     this.compatibilityIssues = next;
   }
+  private viewSnapshot(): AppData {
+    if (!this.historyWindows.size) { return this.snapshot(); }
+    const data = copyAppMetadata(this.data);
+    data.threads = this.data.threads.map((thread): ThreadData => {
+      const window = this.historyWindows.get(thread.id);
+      if (!window || !thread.deferredHistory) { return thread; }
+      const visible = copyThreadForMetadataSave(thread);
+      visible.messages = window;
+      return visible;
+    });
+    return JSON.parse(JSON.stringify(data)) as AppData;
+  }
+
   private publish(kind: 'snapshot' | 'selection' | 'state' | 'preferences'): void {
     const diagnosticMark = Diagnostics.begin();
     try {
@@ -2479,7 +2705,7 @@ export class SessionService {
         this.emit({ kind: kind, state: this.state, threadId: this.active.id });
         return;
       }
-      const data = kind === 'snapshot' ? this.snapshot() : undefined;
+      const data = kind === 'snapshot' ? this.viewSnapshot() : undefined;
       if (data) {
         for (const thread of data.threads) {
           const selection = this.selectedToolSelection(thread);

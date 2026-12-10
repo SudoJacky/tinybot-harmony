@@ -232,6 +232,7 @@ export class ThreadViewModel {
   title: string = '';
   updatedAt: number = 0;
   records: MessageData[] = [];
+  historySize?: number;
   private messageViews: Map<string, MessageViewModel> = new Map();
   private transcriptVersions: Map<string, TranscriptMessage> = new Map();
   private materialized?: MessageViewModel[];
@@ -336,6 +337,7 @@ export class ThreadViewModel {
     this.subagent = data.subagent; this.subagentIds = data.subagentIds ?? []; this.sharedTasks = data.sharedTasks ?? [];
     this.parentThreadId = data.parentThreadId; this.parentMessageId = data.parentMessageId; this.disabledMcpIds = data.disabledMcpIds || [];
     this.sideChat = data.sideChatContext !== undefined;
+    this.historySize = data.deferredHistory?.count;
     this.id = data.id; this.title = data.title; this.updatedAt = data.updatedAt;
     this.pinned = data.pinned === true; this.archived = data.archived === true; this.titleEdited = data.titleEdited === true;
     this.attachments = data.attachments || [];
