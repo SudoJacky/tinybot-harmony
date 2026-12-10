@@ -136,10 +136,13 @@ export struct ChatPanel {
   private positionedThreadId: string = '';
   private transcriptAttached: boolean = false;
   private earlierAnchor?: HistoryPageAnchor;
+  private loadingEarlierHistory: boolean = false;
   private versionEntrance?: VersionEntrance;
 
   private historyEnd(): number { return Math.min(this.app.historyWindowEnd || this.thread.records.length, this.thread.records.length); }
-  private hasEarlierMessages(): boolean { return this.app.visibleMessageCount < this.historyEnd(); }
+  private hasEarlierMessages(): boolean {
+    return this.app.visibleMessageCount < this.historyEnd() || (this.thread.historySize ?? 0) > this.thread.records.length;
+  }
   private hasNewerMessages(): boolean { return this.historyEnd() < this.thread.records.length; }
   private updateMessageSource(replaceSuffix: boolean = false): void {
     const thread = this.thread;
@@ -148,7 +151,7 @@ export struct ChatPanel {
   }
 
   private loadEarlierMessages(): void {
-    if (!this.hasEarlierMessages()) { return; }
+    if (!this.hasEarlierMessages() || this.loadingEarlierHistory) { return; }
     const first = this.messageSource.getData(0);
     if (first) {
       const rect = this.scroller.getItemRect(1); // The earlier-history button occupies index zero.
@@ -157,7 +160,21 @@ export struct ChatPanel {
     }
     this.followOutput = false;
     clearTimeout(this.scrollTimer); this.scrollTimer = -1;
-    this.app.visibleMessageCount = Math.min(this.historyEnd(), this.app.visibleMessageCount + 60);
+    const end = this.historyEnd();
+    const visible = this.app.visibleMessageCount;
+    if (end < visible + 60 && (this.thread.historySize ?? 0) > this.thread.records.length) {
+      const id = this.thread.id;
+      this.loadingEarlierHistory = true;
+      this.app.visibleMessageCount = visible + 60;
+      this.app.loadEarlierHistory(id).then(() => {
+        if (this.thread.id === id) { this.app.visibleMessageCount = Math.min(this.historyEnd(), visible + 60); }
+      }).catch((error: Error) => {
+        if (this.thread.id === id) { this.app.visibleMessageCount = visible; this.earlierAnchor = undefined; }
+        this.app.error = error.message;
+      }).finally(() => { this.loadingEarlierHistory = false; });
+      return;
+    }
+    this.app.visibleMessageCount = Math.min(end, visible + 60);
   }
 
   private loadNewerMessages(): void {
@@ -749,7 +766,8 @@ export struct ChatPanel {
       if (!this.composerMounted || (!this.remoteSession && this.thread.id !== threadId)) { return; }
       const sendThreadId = this.thread.id;
       if (!accepted) {
-        const message = this.thread.records.find((item) => item.role === 'user' && !previous.has(item.id));
+        const lastUser = this.thread.records[this.thread.records.length - 2];
+        const message = lastUser?.role === 'user' && !previous.has(lastUser.id) ? lastUser : undefined;
         if (this.remoteSession || message) {
           this.keyboardFocusRequest++;
           context.getFocusController().clearFocus(); this.composerFocused = false;
@@ -2101,7 +2119,13 @@ export struct ChatPanel {
       .padding(0).backgroundColor(Color.Transparent)
       .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .focusOnTouch(false).accessibilityText(this.app.contextLabel)
-      .onClick(() => { this.showContext = true; })
+      .onClick(() => {
+        if (this.remoteSession || this.thread.historySize === undefined) { this.showContext = true; return; }
+        const id = this.thread.id;
+        this.app.loadContextStatistics(id).then(() => {
+          if (this.thread.id === id) { this.showContext = true; }
+        }).catch((error: Error) => { this.app.error = error.message; });
+      })
       .bindSheet($$this.showContext, this.contextSheet(), { radius: Radius.sheet,
         title: { title: t('上下文') }, detents: [SheetSize.LARGE, SheetSize.MEDIUM],
         detentSelection: SheetSize.LARGE, preferType: this.workbench ? SheetType.CENTER : SheetType.BOTTOM,

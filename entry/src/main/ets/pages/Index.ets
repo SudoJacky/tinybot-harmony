@@ -6,6 +6,7 @@ import { CollaborationChatViewModel } from '../viewmodel/CollaborationChatViewMo
 import { Chevron } from '../common/Chevron';
 import { DeviceGroupPanel } from '../views/DeviceGroupPanel';
 import { ShuffleLoader } from '../common/ShuffleLoader';
+import { AppData } from '../model/Conversation';
 import { ConversationShareData, sharingMessages } from '../model/ConversationShare';
 import { ConversationSharePanel } from '../views/ConversationSharePanel';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -1070,14 +1071,20 @@ struct Index {
     } catch (error) { Diagnostics.log('error', 'navigation', 'desktop_layout_save_failed', undefined, error as Error); }
   }
 
-  private restoreDetailSelection(): void {
+  private async restoreDetailSelection(): Promise<void> {
     try {
       const selection = this.desktopLayoutPreferences?.panelSelection();
       if (!selection || selection.threadId !== this.app.active.id || this.detailPaneOpen) { return; }
       if (selection.tab === 'files') { this.addFilesTab(); }
       else if (selection.tab === 'preview' && selection.messageId && selection.previewId) {
-        const message = this.app.active.records.find(item => item.id === selection.messageId);
-        if (message && (message.steps || []).some((step, index) => stepPreviews(message.id, step, index,
+        let message = this.app.active.records.find(item => item.id === selection.messageId);
+        if (!message && this.app.active.historySize !== undefined) {
+          await this.app.loadConversationHistory(selection.threadId);
+          if (selection.threadId !== this.app.active.id || this.detailPaneOpen) { return; }
+          message = this.app.active.records.find(item => item.id === selection.messageId);
+        }
+        const previewMessage = message;
+        if (previewMessage && (previewMessage.steps || []).some((step, index) => stepPreviews(previewMessage.id, step, index,
           this.app.active.latestPreviewIds, true).some(preview => preview.id === selection.previewId))) {
           this.openPreview(selection.messageId, selection.previewId);
         }
@@ -1709,9 +1716,11 @@ struct Index {
     }
   }
 
-  private openConversationShare(): void {
+  private async openConversationShare(): Promise<void> {
     if (!this.app.ready || this.app.busy || !this.app.active.records.length) { return; }
-    const snapshot = this.app.activeSnapshot();
+    let snapshot: AppData;
+    try { snapshot = await this.app.activeSnapshot(); }
+    catch (error) { this.app.error = (error as Error).message; return; }
     const data: ConversationShareData = {
       thread: snapshot.threads.find((thread) => thread.id === this.app.active.id)!,
       profiles: snapshot.providerProfiles || []

@@ -19,6 +19,7 @@ export interface SessionRepository {
   loadStartup?(): Promise<AppData>;
   promoteHistoryOrders?(): Promise<void>;
   loadHistory?(thread: ThreadData, retainRows?: boolean): Promise<MessageData[]>;
+  loadHistoryPage?(thread: ThreadData, end: number, limit: number): Promise<MessageData[]>;
   load(): Promise<AppData>;
   // Capture call-time values synchronously. Omitted IDs mean a full save; otherwise unchanged threads are reused.
   // A checkpoint changes only metadata, or one message in addition to metadata.

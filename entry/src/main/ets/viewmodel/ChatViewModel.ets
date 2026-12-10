@@ -74,6 +74,10 @@ export class ChatViewModel {
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = ''): Promise<boolean> {
     if (!await this.selectThread(threadId)) { return false; }
+    if (this.active.historySize !== undefined && !this.active.records.some((message) => message.id === messageId)) {
+      await this.requireSession().loadHistory(threadId);
+      if (this.active.id !== threadId) { return false; }
+    }
     const length = this.active.records.length;
     const index = this.active.records.findIndex((message) => message.id === messageId);
     const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
@@ -357,7 +361,16 @@ export class ChatViewModel {
   }
   configurationSnapshot(): AppData { return this.requireSession().configurationSnapshot(); }
   exportSnapshot(): Promise<AppData> { return this.requireSession().completeSnapshot(); }
-  activeSnapshot(): AppData { return this.requireSession().activeSnapshot(); }
+  async activeSnapshot(): Promise<AppData> {
+    const id = this.active.id;
+    const session = this.requireSession();
+    await session.loadHistory(id);
+    if (this.active.id !== id) { throw new Error(t('对话不存在：') + id); }
+    return session.activeSnapshot();
+  }
+  loadConversationHistory(id: string): Promise<void> { return this.requireSession().loadHistory(id); }
+  loadEarlierHistory(id: string): Promise<void> { return this.requireSession().loadEarlierHistory(id); }
+  loadContextStatistics(id: string): Promise<void> { return this.requireSession().loadContextStatistics(id); }
   get hasDeferredHistories(): boolean { return this.session?.hasDeferredHistories === true; }
   loadHistoryForSearch(): Promise<void> {
     if (!this.historySearch) {

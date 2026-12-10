@@ -162,6 +162,24 @@ export class ArkDataConversationStore implements SessionRepository {
     return loaded.messages;
   }
 
+  async loadHistoryPage(thread: ThreadData, end: number, limit: number): Promise<MessageData[]> {
+    await this.pending;
+    const saved = this.saved.get(thread.id);
+    if (!thread.deferredHistory || !saved || saved.unreadCount !== thread.deferredHistory.count ||
+      !Number.isInteger(end) || end < 0 || end > saved.unreadCount || end % 2 !== 0 ||
+      !Number.isInteger(limit) || limit <= 0 || limit % 2 !== 0) { throw new Error('Invalid conversation history page'); }
+    const db = await this.database();
+    const order = saved.hasOrder ? saved.order ?? await db.read(MESSAGE_ORDER_SCOPE, thread.id) : undefined;
+    const ids = saved.legacyIds ?? parseMessageOrder(order, saved.unreadCount);
+    const page = ids.slice(Math.max(0, end - limit), end);
+    const rows = await db.readScope(MESSAGE_SCOPE_PREFIX + thread.id, page);
+    const loaded = copyThreadForMetadataSave(thread);
+    loaded.messages = decodeHistory(page, rows);
+    normalizeThreadHistory(loaded, false);
+    saved.order = order;
+    return loaded.messages;
+  }
+
   // Upgrade inline ID lists after the chat is ready, with one atomic save.
   promoteHistoryOrders(): Promise<void> {
     if (!Array.from(this.saved.values()).some((thread) => !thread.hasOrder && thread.legacyIds !== undefined)) {

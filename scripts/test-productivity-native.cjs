@@ -3249,6 +3249,51 @@ async function test(name, run) {
     assert.ok(full.threads.every(thread => thread.deferredHistory === undefined && thread.messages.length === 2));
     console.log('  100 chat manifests, one startup transcript; unopened history survives metadata edits and complete export');
 
+    const pagingDb = await ArkDataRecords.open(context, 'startup-pagination.db');
+    const pagingData = model.emptyData();
+    pagingData.activeThreadId = 'long-chat';
+    pagingData.threads = [{
+      id: 'long-chat', title: 'Long chat', updatedAt: 1,
+      messages: Array.from({ length: 180 }, (_, i) => ({
+        id: 'page-' + i, role: i % 2 ? 'assistant' : 'user', content: 'Message ' + i, status: 'complete', error: ''
+      }))
+    }];
+    await new ArkDataConversationStore(async () => pagingDb).save(pagingData);
+    const pageReads = [];
+    const pagingStore = new ArkDataConversationStore(async () => ({
+      read: (scope, id) => pagingDb.read(scope, id),
+      readScope: (scope, ids) => {
+        if (scope.startsWith('thread-messages:')) { pageReads.push(ids?.length ?? 'full'); }
+        return pagingDb.readScope(scope, ids);
+      },
+      commit: changes => pagingDb.commit(changes)
+    }));
+    const pagingSession = new LazySession(pagingStore, idleRuntime(lazyVault), lazyVault, {
+      createId: () => 'page-generated-' + ++nextId, ensureWorkspace: async () => {},
+      configureProviders: () => {}, reportError: (_event, error) => { throw error; },
+      tools: () => ({ definitions: () => [] })
+    });
+    let shown = [];
+    pagingSession.subscribe(event => {
+      if (event.data) { shown = event.data.threads[0].messages; }
+      if (event.transcript) { shown = event.transcript.messages.map(message => message.data); }
+    });
+    await pagingSession.initialize(true);
+    assert.equal(pagingSession.state.ready, true, pagingSession.state.error);
+    assert.deepEqual(pageReads, [60]);
+    assert.equal(shown.length, 60);
+    assert.equal(shown[0].id, 'page-120');
+    assert.equal(pagingSession.snapshot().threads[0].messages.length, 0, 'A displayed page is not a save candidate');
+    await pagingSession.loadEarlierHistory('long-chat');
+    assert.deepEqual(pageReads, [60, 60]);
+    assert.equal(shown.length, 120);
+    assert.equal(shown[0].id, 'page-60');
+    await pagingSession.loadContextStatistics('long-chat');
+    assert.deepEqual(pageReads, [60, 60, 'full']);
+    assert.equal(pagingSession.snapshot().threads[0].messages.length, 180);
+    assert.ok(pagingSession.state.contextTokens > 0);
+    console.log('  Long chats read one page at startup, prepend an older page and load the complete context on demand');
+
     // Old manifests have no migration hint. Discover a parked Team after the first frame
     // without opening the chat, and mark a clean inspected history without making it resident.
     const olderId = 'startup-3', cleanId = 'startup-4';

@@ -322,9 +322,10 @@ function normalizeMessages(messages: MessageData[], messageIds: Set<string>, thr
   }
 }
 
-export function normalizeThreadHistory(thread: ThreadData): void {
+export function normalizeThreadHistory(thread: ThreadData, complete: boolean = true): void {
   if (thread.messages.length % 2 !== 0) { throw new Error('Invalid ArkData conversation history'); }
   normalizeMessages(thread.messages, new Set<string>(), thread);
+  if (!complete) { return; }
   if (thread.compaction !== undefined) { validateCompaction(thread.compaction, thread); }
   if (thread.memoryReviewedMessageId !== undefined && !thread.messages.some((message) => message.role === 'user' && message.id === thread.memoryReviewedMessageId)) {
     throw new Error(t('本地记忆状态损坏，原文件已保留。'));
