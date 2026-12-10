@@ -1723,10 +1723,6 @@ export class SessionService {
     const unsubscribe = execution.runtime.subscribe((event: AgentEvent) => {
       if (event.run.sessionId !== thread.id) { return; }
       answer.content = event.run.turn.content; answer.steps = event.run.turn.steps;
-      if (event.type === 'step_start') {
-        const context = answer.steps[event.step || 0]?.context;
-        if (context) { status.contextTokens = context.tokens; }
-      }
       answer.status = event.run.status === 'running' ? 'generating' : event.run.status; answer.error = event.run.error;
       status.acceptingSteering = execution.runtime.acceptsSteering && !thread.queuePaused;
       if (event.type === 'run_finishing') {
@@ -1750,11 +1746,8 @@ export class SessionService {
     // Queue admission already recorded the approval mode when the user submitted the input.
     let recordApprovalMode = !sideChat && queuedId === undefined;
     try {
-      // The turn has been admitted even if context inspection or tool preparation fails.
-      try {
-        revision?.started(user.id);
-        this.refreshContext(thread.id, input);
-      }
+      // Publish the admitted turn before preparing the model request.
+      try { revision?.started(user.id); }
       finally { this.publishTranscript(thread, start, true); }
       const prompt = this.chatPrompt(thread, config, input, true);
       const tools = this.chatTools(thread, selected, this.tools(thread, selected, false));

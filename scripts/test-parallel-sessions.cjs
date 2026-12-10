@@ -316,20 +316,17 @@ async function main() {
     assert.equal(await f.app.selectThread(id), false);
     f.app.setDraft('Why compact?', id);
     const inspect = f.session.runtime.inspectContext.bind(f.session.runtime);
-    let preview;
+    let sideEstimates = 0;
     f.session.runtime.inspectContext = (source, ...args) => {
-      const result = inspect(source, ...args);
-      if (source.state.id === id && !preview) preview = result.messages;
-      return result;
+      if (source.state.id === id) sideEstimates++;
+      return inspect(source, ...args);
     };
     const sideRun = f.app.sendSideChat(id);
     await until(() => f.requests.length === 2);
     assert.equal(sideWorkspace, 'a');
-    const inspectedContext = preview.find(item => item.runtimeContext)?.content;
-    assert.ok(inspectedContext?.includes('Keep the sidebar compact'), 'The initial side-chat estimate includes its parent');
-    assert.ok(f.requests[1].request.messages.some(item => item.content === inspectedContext),
-      'The provider receives the same dynamic sections as the inspector');
-    assert.ok(f.requests[1].request.messages.some(item => item.content.includes('Keep the sidebar compact')));
+    assert.equal(sideEstimates, 0, 'Dispatch uses prepared request context without a side-chat preview pass');
+    assert.ok(f.requests[1].request.messages.some(item => item.runtimeContext && item.content.includes('Keep the sidebar compact')),
+      'The prepared side-chat request includes its parent in the dynamic context');
     assert.ok(f.requests[1].request.messages.some(item => item.content.includes('Why compact?')));
     assert.deepEqual(Array.from(f.requests[1].request.tools, tool => tool.function.name), ['read_file']);
     assert.equal(f.app.active.id, 'a');
@@ -365,7 +362,12 @@ async function main() {
     const before = preview.messages.map(m => m.content);
     assert.ok(before.some(text => text.includes('<team>')));
     assert.ok(before.some(text => text.includes('shared task board')));
+    const previewBeforeSend = preview;
     const run = f.session.send(); await until(() => f.requests.length === 1);
+    assert.equal(preview, previewBeforeSend, 'Send does not rebuild the preview before the model request');
+    const step = thread(f, 'a').messages.at(-1).steps[0];
+    assert.equal(f.app.contextTokens, step.context.tokens, 'The composer uses the prepared request estimate');
+    assert.ok(f.app.contextItems.length > 0);
     for (const content of before) assert.ok(f.requests[0].request.messages.some(m => m.content === content));
     assert.ok(f.requests[0].request.messages.some(m => m.content.includes('Use the full report procedure.')));
     f.requests[0].finish('done'); await run;
