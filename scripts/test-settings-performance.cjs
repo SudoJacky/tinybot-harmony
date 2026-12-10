@@ -147,7 +147,8 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   const effortFixture = new Fixture(data), effortApp = new ChatViewModel();
   await effortApp.initialize(effortFixture.session);
   const effortViews = effortApp.threads, effortMessages = effortApp.active.messages, effortCaptures = [];
-  const capture = new ConversationCapture(); capture.capture(effortFixture.session.data);
+  const capture = new ConversationCapture();
+  let captured = capture.captureRecords(effortFixture.session.data);
   const effortSnapshot = effortFixture.session.snapshot.bind(effortFixture.session);
   const effortRefresh = effortFixture.session.refreshContext.bind(effortFixture.session);
   const effortSave = effortFixture.repository.save.bind(effortFixture.repository);
@@ -156,8 +157,11 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   effortFixture.session.refreshContext = () => { contextRefreshes++; return effortRefresh(); };
   MessageViewModel.prototype.update = function(data) { effortUpdates++; return update.call(this, data); };
   effortFixture.repository.save = (data, ids, checkpoints) => {
-    capture.capture(data, ids, checkpoints);
-    effortCaptures.push({ ids, checkpoints });
+    const next = capture.captureRecords(data, ids, checkpoints);
+    const activeId = effortApp.active.id;
+    const retainedActiveRows = next.threads.get(activeId).sameRows(captured.threads.get(activeId));
+    effortCaptures.push({ ids, checkpoints, retainedActiveRows });
+    captured = next;
     return effortSave(data);
   };
   try { assert.equal(await effortApp.setReasoningEffort('high'), true); }
@@ -192,6 +196,22 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   const savedOther = (await effortFixture.repository.load()).threads.find(t => t.id === other.id);
   assert.equal(savedOther.title, 'Target title'); assert.equal(savedOther.pinned, true);
   console.log('PASS rename and pin target one thread without updating any of 1,000 historical messages');
+
+  assert.equal(await effortApp.setToolApprovalMode('full'), true);
+  const approvalWrite = effortCaptures.at(-1);
+  assert.deepEqual(Array.from(approvalWrite.ids), [effortApp.active.id]);
+  assert.deepEqual(Array.from(approvalWrite.checkpoints, item => [item.threadId, item.messageId]), [[effortApp.active.id, undefined]]);
+  assert.equal(approvalWrite.retainedActiveRows, true, 'Approval changes reuse the active transcript in storage');
+  assert.equal(effortApp.threads, effortViews);
+  assert.equal(effortApp.active.messages, effortMessages);
+  assert.equal(effortApp.active.toolApprovalMode, 'full');
+  assert.equal((await effortFixture.repository.load()).threads[0].toolApprovalMode, 'full');
+  assert.equal(effortSnapshots, 0); assert.equal(contextRefreshes, 0);
+  effortFixture.repository.beforeSave = async () => { throw Error('Approval write failed'); };
+  assert.equal(await effortApp.setToolApprovalMode('ask'), false);
+  assert.equal(effortApp.active.toolApprovalMode, 'full');
+  assert.match(effortApp.error, /Approval write failed/);
+  console.log('PASS approval changes preserve transcript rows and retain the current mode if storage fails');
 
   const empty = await setup(); await empty.f.session.newThread();
   const emptyViews = empty.app.threads;

@@ -1094,15 +1094,15 @@ export class SessionService {
   }
 
   async setToolApprovalMode(mode: ToolApprovalMode): Promise<boolean> {
-    if (!this.canMutate || this.active.archived) { return false; }
+    const thread = this.active;
+    if (!this.canMutate || thread.archived) { return false; }
     return this.mutate(t('保存工具审批设置失败：'), async () => {
-      const thread = this.active;
       const candidate = copyAppMetadata(this.data);
-      const updated = JSON.parse(JSON.stringify(thread)) as ThreadData;
+      const updated = copyThreadForMetadataSave(thread);
       updated.toolApprovalMode = mode;
       candidate.threads = this.data.threads.map((item) => item.id === thread.id ? updated : item);
-      await this.commitCandidate(candidate, () => { thread.toolApprovalMode = mode; }, [thread.id]);
-    }, 'snapshot', 'thread');
+      await this.commitMetadata(candidate, () => { thread.toolApprovalMode = mode; }, [thread.id]);
+    }, { threadId: thread.id }, 'thread');
   }
 
   async saveProvider(draft: ProviderDraft): Promise<boolean> {
