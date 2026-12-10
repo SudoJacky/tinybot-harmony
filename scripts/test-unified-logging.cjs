@@ -11,8 +11,10 @@ function load(name) {
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2021,
-    module: ts.ModuleKind.CommonJS } }).outputText, { exports, JSON: { stringify: value => { serialization++; return JSON.stringify(value); } },
-    require: id => id === '@kit.PerformanceAnalysisKit' ? { hilog: sink } : load(path.resolve(path.dirname(file), id)) });
+    module: ts.ModuleKind.CommonJS } }).outputText, { exports, console, setTimeout, clearTimeout,
+    JSON: { parse: JSON.parse, stringify: value => { serialization++; return JSON.stringify(value); } },
+    require: id => id === '@kit.PerformanceAnalysisKit' ? { hilog: sink } :
+      id.startsWith('@kit.') ? {} : load(path.resolve(path.dirname(file), id)) });
   return exports;
 }
 const { DiagnosticsCollector, Diagnostics } = load(path.join(root, 'model/Diagnostics'));
@@ -134,27 +136,43 @@ for (let index = 0; index < 1000000; index++) Diagnostics.log('info', 'network',
 // Benchmark is separate from deterministic zero-work assertions; never use host timing as device proof.
 console.log(JSON.stringify({ iterations: 1000000, hostDurationMs: +(performance.now() - begin).toFixed(2), note: 'Host microbenchmark only' }));
 
-// Replay the real persistence failure boundary through the production log sanitizer/sink.
-const sessionFile = path.join(root, 'services/SessionService.ets');
-const sessionTree = ts.createSourceFile(sessionFile, fs.readFileSync(sessionFile, 'utf8'), ts.ScriptTarget.Latest, true);
-const sessionClass = sessionTree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'SessionService');
-const persistMethods = ['persist', 'draftWriteIds'].map(name =>
-  sessionClass.members.find(node => node.name?.getText(sessionTree) === name).getText(sessionTree)
-).join('\n');
-const persistScope = { exports: {}, t: text => text };
-vm.runInNewContext(ts.transpileModule(`class Probe { ${persistMethods} } exports.Probe = Probe;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, persistScope);
+// Fail the first durable checkpoint through the real send path and production log sink.
 (async () => {
-  Diagnostics.start();
+  const from = name => load(path.join(root, name));
+  const { SessionService } = from('services/SessionService');
+  const { AgentRuntime } = from('services/AgentRuntime');
+  const { ProviderRegistry } = from('services/providers/ProviderRegistry');
+  const { emptyData } = from('model/Conversation');
+  const { modelConfig } = from('model/ProviderProfiles');
+  const data = emptyData();
+  const profile = { id: 'test', name: 'Test', protocol: 'chat-completions', baseUrl: 'https://example.com/v1',
+    credentialAlias: '', noApiKey: true, enabled: true, models: ['model'] };
+  const thread = { id: 'private-thread', title: 'Saved chat', titleEdited: true, updatedAt: 1, messages: [],
+    modelRef: { providerId: profile.id, modelId: 'model' } };
+  data.providerProfiles = [profile]; data.threads = [thread]; data.activeThreadId = thread.id;
+  data.config = modelConfig(data.providerProfiles, thread.modelRef, data.config);
+  const registry = new ProviderRegistry();
+  let requests = 0;
+  registry.register({ info: { id: profile.id, name: profile.name, protocol: 'test', defaultBaseUrl: profile.baseUrl, defaultModel: 'model' },
+    endpoint: () => profile.baseUrl, stream: async () => { requests++; return { content: 'Done', toolCalls: [] }; } });
+  const credentials = { read: async () => '', write: async () => {}, remove: async () => {} };
   const failure = Object.assign(Error('disk full PRIVATE_PATH'), { code: 28 });
-  const view = Object.assign(new persistScope.exports.Probe(), {
-    data: {}, draftRevision: 0, dirtyDrafts: new Set(), executions: new Map(), application: {}, runningThreadIds: [],
-    syncEmptyThreadPreferences: () => [], publish() {}, repository: { async save() { throw failure; } },
-    resources: { reportError: (event, error, fields) => Diagnostics.log('error', 'session', event, fields, error) }
-  });
-  await assert.rejects(view.persist({ threadId: 'private-thread', messageId: 'private-message' }), /disk full/);
-  const record = recentDiagnosticLogs().records.at(-1).data;
+  let failing = false, sequence = 0;
+  const repository = { load: async () => data, save: async () => { if (failing) throw failure; } };
+  const resources = { createId: () => 'private-message-' + ++sequence, ensureWorkspace: async () => {}, configureProviders: () => {},
+    tools: () => ({ definitions: () => [] }),
+    reportError: (event, error, fields) => Diagnostics.log('error', 'session', event, fields, error) };
+  const session = new SessionService(repository, new AgentRuntime(registry, credentials), credentials, resources);
+  await session.initialize(true);
+  assert.equal(session.state.ready, true, session.state.error);
+  clearRecentDiagnosticLogs();
+  Diagnostics.start();
+  failing = true;
+  session.setDraft('Private input');
+  await session.send();
+  assert.match(session.state.saveError, /disk full/);
+  assert.equal(requests, 0, 'A failed admission checkpoint prevents dispatch');
+  const record = recentDiagnosticLogs().records.find(entry => entry.data.event === 'save_failed').data;
   assert.equal(record.fields.errorCode, 28, 'Preserve the native error object before formatting a user-facing message');
   assert.equal(record.fields.errorKind, 'storage');
   assert.equal(record.fields.threadId, 'ref-1'); assert.equal(record.fields.messageId, 'ref-2');

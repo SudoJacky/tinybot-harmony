@@ -293,6 +293,51 @@ async function main() {
     console.log('PASS switching reuses current estimates and checks workspace availability when sending');
   }
   {
+    const f = await fixture();
+    const running = await start(f, 'a', 'Continue while settings are saving');
+    await until(() => f.requests.length === 1);
+    assert.equal(await f.app.selectThread('b'), true);
+    const events = [];
+    f.session.subscribe(event => events.push(event));
+    const held = gate();
+    let savingB = false;
+    f.repository.beforeSave = async data => {
+      if (data.threads.find(item => item.id === 'b')?.toolApprovalMode === 'full' && !savingB) {
+        savingB = true;
+        await held.promise;
+        throw Error('Approval write rejected');
+      }
+    };
+    const mode = f.app.setToolApprovalMode('full');
+    await until(() => savingB);
+    assert.equal(f.app.active.toolApprovalMode, 'ask');
+    f.session.setDraft('Typed while the approval was saving');
+    const beforeFinish = f.writeScopes.length;
+    f.requests[0].finish('Saved despite the unrelated settings failure');
+    await until(() => thread(f, 'a').messages.at(-1).status === 'complete');
+    assert.equal(f.writeScopes.length, beforeFinish, 'A live checkpoint waits through candidate publication');
+    held.open();
+    assert.equal(await mode, false);
+    await running.done;
+    assert.equal(thread(f, 'a', true).messages.at(-1).status, 'complete');
+    assert.equal(thread(f, 'b', true).draft, 'Typed while the approval was saving');
+    assert.ok(events.some(event => event.kind === 'task-complete' && event.threadId === 'a'));
+    assert.equal(f.app.active.toolApprovalMode, 'ask');
+    assert.equal(f.app.saveError, '');
+    assert.ok(events.every(event => event.kind !== 'snapshot' && !(event.kind === 'thread' && event.threadId === 'b')));
+    f.repository.beforeSave = async () => {};
+    assert.equal(await f.app.setToolApprovalMode('full'), true);
+    assert.equal(f.app.active.toolApprovalMode, 'full');
+    assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'b' }]);
+    assert.equal(events.at(-1).kind, 'thread');
+    assert.equal(events.at(-1).threadId, 'b');
+    assert.equal(await f.session.setThreadMcp('test-server', false), true);
+    assert.deepEqual(Array.from(f.app.active.disabledMcpIds), ['test-server']);
+    assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'b' }]);
+    assert.equal(events.at(-1).kind, 'thread');
+    console.log('PASS a rejected metadata write releases a waiting live checkpoint and preserves concurrent drafts');
+  }
+  {
     const f = await fixture(data => {
       data.threads[0].messages = [
         { id: 'parent-user', role: 'user', content: 'Decide the workspace layout', status: 'complete', error: '' },
@@ -882,11 +927,15 @@ async function main() {
     f.repository.beforeSave = async value => { if (value.config.model === 'model-b' && !saving) { saving = true; await blocked.promise; } };
     const choose = f.session.selectModel('test', 'model-b'); await until(() => saving);
     f.requests[0].text('during metadata write'); f.requests[0].finish('A survives');
-    f.session.setDraft('new draft', id); blocked.open(); assert.equal(await choose, true); await a.done;
+    f.session.setDraft('new draft', id);
+    f.session.setPanelContext('Board context added during settings write');
+    blocked.open(); assert.equal(await choose, true); await a.done;
     assert.equal(thread(f, 'a').messages.at(-1).content, 'A survives');
     assert.equal(thread(f, 'a', true).messages.at(-1).content, 'A survives');
     assert.equal(thread(f, id, true).draft, 'new draft');
-    console.log('PASS new chat and delayed settings commit retain live background transcript and concurrent draft');
+    assert.equal(thread(f, id, true).panelContext, 'Board context added during settings write');
+    assert.equal(f.app.active.panelContext, 'Board context added during settings write');
+    console.log('PASS delayed settings commit retains the background transcript, draft and its panel context');
   }
   {
     const f = await fixture(), a = await start(f, 'a'); await until(() => f.requests.length === 1);
