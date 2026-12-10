@@ -33,7 +33,7 @@ function threadManifest(thread: CapturedThread, messageIdsJson: string = thread.
 }
 
 function savedRow(thread: SavedThread | undefined, id: string): string | undefined {
-  return thread?.capture ? thread.capture.row(id) : thread?.messages?.get(id);
+  return thread?.messages?.get(id) ?? thread?.capture?.row(id);
 }
 
 function threadChanges(records: StoredRecord[], id: string, thread: CapturedThread, previous?: SavedThread): SavedThread {
@@ -44,7 +44,7 @@ function threadChanges(records: StoredRecord[], id: string, thread: CapturedThre
     }
     const manifest = threadManifest(thread, JSON.stringify(previous.deferredIds));
     if (manifest !== previous.manifest) { records.push({ scope: 'thread', id: id, text: manifest }); }
-    return { manifest: manifest, deferredIds: previous.deferredIds, messages: previous.messages };
+    return { manifest: manifest, deferredIds: previous.deferredIds, messages: previous.messages, capture: thread };
   }
   if (previous?.deferredIds && !previous.messages) { throw new Error('Cannot overwrite unloaded conversation: ' + id); }
   const manifest = previous?.capture?.metadata === thread.metadata && previous.capture.messageIdsJson === thread.messageIdsJson &&

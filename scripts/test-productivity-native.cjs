@@ -3218,7 +3218,12 @@ async function test(name, run) {
     startupFrames.shift()();
     assert.ok(lazySession.state.contextTokens > 0);
 
+    assert.equal(await lazySession.renameThread('startup-1', 'First rename'), true, lazySession.state.error);
+    const untouchedIds = startupStore.saved.get('startup-2').deferredIds;
+    let untouchedSerializations = 0;
+    Object.defineProperty(untouchedIds, 'toJSON', { value() { untouchedSerializations++; return Array.from(this); } });
     assert.equal(await lazySession.renameThread('startup-1', 'Renamed before reading'), true, lazySession.state.error);
+    assert.equal(untouchedSerializations, 0, 'A metadata save reuses the captured index of other unopened chats');
     assert.equal((await startupDb.readScope('thread-messages:startup-1')).size, 2);
     assert.deepEqual(reads, ['app', 'thread', 'thread-messages:startup-0'], 'Metadata edits must not load the transcript');
     assert.equal(await lazySession.selectThread('startup-1'), true, lazySession.state.error);
