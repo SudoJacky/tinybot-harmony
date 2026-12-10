@@ -1,4 +1,5 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
+import { AnimatedIcon } from '../common/AnimatedIcon';
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -23,13 +24,14 @@ import { ProjectFolderAccess } from '../services/ProjectFolderAccess';
 import { Cancellation } from '../services/Cancellation';
 import { webDavSettings, webDavShareRoot, WebDavSettings } from '../services/WebDavConnection';
 import { listWebDavDirectory, WebDavDirectoryEntry } from '../services/WebDavWorkspaceFiles';
-import { Btn, Font, Motion, Radius, Space, Styles } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, Styles, gradientColor } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, GroupCard, IconButton, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
 
 const ROW_MENU_SIZE: number = 32;
 const RENAME_CONTROL_HEIGHT: number = 36;
 const ROW_MENU_RIGHT_INSET: number = 4;
-const NEW_CHAT_FOOTER_HEIGHT: number = 88;
+const NEW_CHAT_FOOTER_HEIGHT: number = 84;
+const HISTORY_TOP_FADE_HEIGHT: number = 36;
 
 class ThreadSection {
   id: string;
@@ -262,8 +264,9 @@ export struct ThreadList {
   @Prop @Watch('searchRequested') searchRequest: number = 0;
   @State @Watch('searchVisibilityChanged') private searchOpen: boolean = false;
   @State private toolbarWidth: number = 44;
-  @State private listHeight: number = 0;
+  @State private historyTopFade: number = 0;
   @State private remoteMenuThread: string = '';
+  private historyScroller: Scroller = new Scroller();
   private mounted: boolean = false;
   private sectionCache?: ThreadSections;
   private focusRequest: number = 0;
@@ -1098,21 +1101,39 @@ export struct ThreadList {
 
   private showNewChat(): boolean { return !this.selecting && !this.searchOpen; }
 
+  private updateHistoryTopFade(): void {
+    const offset = this.historyScroller.currentOffset().yOffset;
+    this.historyTopFade = Math.min(1, Math.max(0, offset / HISTORY_TOP_FADE_HEIGHT));
+  }
+
   @Builder
   newChatButton() {
     Button({ type: ButtonType.Capsule }) {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.wave_bubble_badge_plus')).fontSize(21).fontColor([$r('app.color.text_primary')])
-          .accessibilityLevel('no')
-        Text(t('新建')).fontFamily(this.appearance.fontFamily).fontSize(16).fontWeight(FontWeight.Medium)
+      Row({ space: Space.sm }) {
+        AnimatedIcon({ iconName: 'newChat', iconSize: 22, tint: $r('app.color.text_primary') })
+        Text(t('新建')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
       }.padding({ left: Space.lg, right: Space.lg })
-    }.id('workbench-new-chat').height(54).constraintSize({ minWidth: 148 }).margin({ bottom: Space.sm })
-      .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
-      .shadow(ShadowStyle.OUTER_FLOATING_SM).enabled(!this.locked()).accessibilityText(t('新建对话'))
+    }.id('workbench-new-chat').height(52).constraintSize({ minWidth: 140 }).margin({ bottom: Space.sm })
+      .backgroundColor($r('app.color.surface'))
+      .shadow({ radius: 20, offsetY: 6, color: '#1A000000' }).enabled(!this.locked()).accessibilityText(t('新建对话'))
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .onClick(() => this.onNewChat(this.projectFilter === null && this.workbench ? this.app.activeProject?.id :
         this.projectFilter === DEEPSEEK_IMPORT_GROUP ? undefined : this.projectFilter || undefined))
+  }
+
+  @Builder
+  historyFade(direction: GradientDirection, height: number) {
+    Column().width('100%').height(height)
+      .position(direction === GradientDirection.Top ? { left: 0, top: 0 } : { left: 0, bottom: 0 })
+      .linearGradient({ direction: direction, colors: [
+        [gradientColor($r('app.color.page_background'), 0), 0],
+        [gradientColor($r('app.color.page_background'), 0.16), 0.28],
+        [gradientColor($r('app.color.page_background'), 0.82), 0.75],
+        [$r('app.color.page_background'), 1]
+      ] })
+      .opacity(direction === GradientDirection.Top ? this.historyTopFade : 1)
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
   }
 
   @Builder
@@ -1130,7 +1151,7 @@ export struct ThreadList {
           }
         }.height('100%').width('100%').justifyContent(FlexAlign.Center)
       } else {
-        List({ space: 6 }) {
+        List({ space: 6, scroller: this.historyScroller }) {
           if (this.remoteRows().length > 0) {
             ListItemGroup({ header: this.remoteHistoryTitle, space: 2 }) {
               ForEach(this.remoteRows(), (entry: CollaborationHistoryEntry) => {
@@ -1172,16 +1193,13 @@ export struct ThreadList {
         }.id('project-thread-tree').height('100%').width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
           .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
           .contentEndOffset(this.showNewChat() ? NEW_CHAT_FOOTER_HEIGHT : 0)
-          .linearGradientBlur(this.showNewChat() ? 10 * this.appearance.effectStrength : 0, {
-            direction: GradientDirection.Bottom,
-            fractionStops: [[0, 0], [0, Math.max(0.01, 1 - NEW_CHAT_FOOTER_HEIGHT / Math.max(1, this.listHeight))], [1, 1]]
-          })
-          .onAreaChange((_old: Area, area: Area) => { this.listHeight = Number(area.height); })
+          .onDidScroll(() => this.updateHistoryTopFade())
+          .onReachStart(() => { this.historyTopFade = 0; })
+          .onDisAppear(() => { this.historyTopFade = 0; })
       }
       if (this.showNewChat()) {
-        Column().width('100%').height(NEW_CHAT_FOOTER_HEIGHT)
-          .linearGradient({ direction: GradientDirection.Bottom, colors: [[Color.Transparent, 0], [$r('app.color.page_background'), 1]] })
-          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+        if (this.historyTopFade > 0) { this.historyFade(GradientDirection.Top, HISTORY_TOP_FADE_HEIGHT); }
+        this.historyFade(GradientDirection.Bottom, NEW_CHAT_FOOTER_HEIGHT)
         this.newChatButton()
       }
     }.layoutWeight(1).width('100%')
@@ -1216,8 +1234,8 @@ export struct ThreadList {
       } else if (this.app.error.length > 0) {
         Banner({ text: this.app.error })
       }
-      Divider().strokeWidth(0.5).color($r('app.color.divider'))
       if (this.selecting) {
+        Divider().strokeWidth(0.5).color($r('app.color.divider'))
         Row({ space: Space.sm }) {
           Button(this.allSelected() ? t('取消全选') : t('全选')).fontFamily(this.appearance.fontFamily).id('thread-select-all').attributeModifier(Btn.textSmall)
             .enabled(!this.locked() && this.filtered().length > 0).onClick(() => this.selectAll())

@@ -69,9 +69,11 @@ const icons = new Map(), buttonActions = new Map(), widths = new Map(), labels =
 let buttonId, rowId, inputChanged, requestFrame;
 const uiGlobals = {
   t: (value, args = []) => value.replace(/\{(\d+)\}/g, (_, index) => args[index]),
+  gradientColor: (color, opacity) => ({ color, opacity }),
   ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_LARGE_SCREEN: true, Diagnostics: { log() {} },
   ThreadSearchFrame: class { constructor(action) { this.action = action; } },
   IconButton: class { constructor(_parent, props) { icons.set(props.compId, props); } },
+  AnimatedIcon: class {},
   Row: new Proxy({}, { get: (_, key) => key === 'create' ? () => { rowId = undefined; } :
     key === 'id' ? id => { rowId = id; } :
     key === 'width' ? width => { if (rowId) widths.set(rowId, width); } : () => {} }),
@@ -91,6 +93,10 @@ for (const name of ['Alignment','Space','Font','FontWeight','TextOverflow','Colo
   'Radius','SheetSize','SheetKeyboardAvoidMode','FlexAlign','ShadowStyle','GradientDirection','HitTestMode']) {
   uiGlobals[name] = {};
 }
+const fadeDirections = [];
+uiGlobals.GradientDirection = { Top: 'top', Bottom: 'bottom' };
+uiGlobals.Column = new Proxy({}, { get: (_, key) => key === 'linearGradient'
+  ? gradient => { fadeDirections.push(gradient.direction); } : () => {} });
 const Pill = probe('common/SearchPill', 'SearchPill', ['launcher', 'initialRender'], {
   ...uiGlobals, Flex: uiGlobals.Row, FlexDirection: { Row: 'right', RowReverse: 'left' }, ItemAlign: {}, EnterKeyType: {}
 });
@@ -104,13 +110,15 @@ uiGlobals.SearchPill = class extends Pill {
 uiGlobals.ViewPU.create = component => { if (component instanceof Pill) component.initialRender(); };
 const Toolbar = probe('views/ThreadList', 'ThreadList', ['historyToolbar','scopeMenu','searchControl','searchRequested','closeSearch',
   'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',
-  'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','showNewChat','newChatButton'],
-  { ...uiGlobals, NEW_CHAT_FOOTER_HEIGHT: 88, DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
+  'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','historyFade','updateHistoryTopFade','showNewChat','newChatButton'],
+  { ...uiGlobals, NEW_CHAT_FOOTER_HEIGHT: 84, HISTORY_TOP_FADE_HEIGHT: 36, DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
 const focus = [], newChats = [];
 let boardOpens = 0;
+let historyOffset = 0;
 const toolbar = Object.assign(new Toolbar(), {
   active: true, mounted: true, foreground: true, searchOpen: false, toolbarWidth: 280, workbench: true,
   query: '', visibleCounts: {}, focusRequest: 0, searchInputRevision: 0, selecting: false, selectedIds: [], archived: false, projectFilter: null,
+  historyTopFade: 0, historyScroller: { currentOffset: () => ({ yOffset: historyOffset }) },
   appearance: {}, app: { ready: true, activeProject: { id: 'current' }, projects: [{ id: 'project', name: 'Project' }], threads: [], filteredThreads: () => [
     { id: 'one', projectId: 'project' }, { id: 'two' }, { id: 'old', projectId: 'deleted' }
   ] },
@@ -150,6 +158,12 @@ assert.deepEqual([...icons.keys()], ['open-life-panels']);
 assert.equal(buttonActions.has('workbench-new-chat'), false);
 toolbar.historyItems();
 assert.ok(labels.includes('新建'));
+assert.deepEqual(fadeDirections.splice(0), ['bottom'], 'The first history row stays fully visible at the top');
+historyOffset = 18;
+toolbar.updateHistoryTopFade();
+assert.equal(toolbar.historyTopFade, 0.5);
+toolbar.historyItems();
+assert.deepEqual(fadeDirections.splice(0), ['top', 'bottom'], 'Scrolling fades the upper edge without removing the bottom fade');
 buttonActions.get('workbench-new-chat')();
 assert.deepEqual(newChats, ['current']);
 assert.equal(labels.includes('对话'), false);
@@ -161,6 +175,10 @@ assert.equal(widths.get('thread-search-pill'), 280);
 assert.equal(buttonActions.has('thread-search-toggle'), false);
 toolbar.historyItems();
 assert.equal(buttonActions.has('workbench-new-chat'), false, 'Keep search results clear while searching');
+assert.deepEqual(fadeDirections.splice(0), [], 'Search results stay clear of both fades');
+historyOffset = -8;
+toolbar.updateHistoryTopFade();
+assert.equal(toolbar.historyTopFade, 0, 'Overscroll returns the top edge to full visibility');
 requestFrame();
 assert.deepEqual(focus, ['search-threads']);
 inputChanged('test');
