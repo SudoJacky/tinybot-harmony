@@ -251,12 +251,14 @@ async function main() {
     const commit = gate();
     let persisting = false;
     f.repository.beforeSave = async () => { persisting = true; await commit.promise; };
-    const selection = f.app.selectThread('b');
+    let opened = '';
+    const selection = f.app.selectThread('b', () => { opened = f.app.active.id; });
     await until(() => persisting);
+    assert.equal(opened, 'b', 'The destination is shown while the selection write is pending');
     assert.equal(f.session.canNavigate, false, 'Selection owns the service write lock until it commits');
     assert.equal(f.app.canNavigateNow, false);
     assert.equal(await f.session.selectThread('a'), false);
-    assert.equal(f.app.active.id, 'a');
+    assert.equal(f.app.active.id, 'b');
     assert.equal(f.app.canNavigate, true, 'A pending selection does not disable the whole interface');
     assert.equal(f.app.busy, false);
     f.session.setDraft('Draft during selection', 'a');
@@ -266,7 +268,29 @@ async function main() {
     assert.equal(f.app.active.id, 'b');
     assert.equal(thread(f, 'a', true).draft, 'Draft during selection');
     assert.equal(f.app.canNavigateNow, true);
-    console.log('PASS selection keeps its live write lock without publishing a global saving state');
+    console.log('PASS selection shows the chat before storage and keeps the write lock without a global saving state');
+  }
+  {
+    const f = await fixture();
+    let inspections = 0;
+    const inspect = AgentRuntime.prototype.inspectContext;
+    AgentRuntime.prototype.inspectContext = function(...args) { inspections++; return inspect.apply(this, args); };
+    f.resources.ensureWorkspace = async () => { throw Error('Workspace is unavailable'); };
+    try {
+      assert.equal(await f.app.selectThread('b'), true);
+      assert.equal(await f.app.selectThread('a'), true);
+      assert.equal(await f.app.selectThread('b'), true);
+      assert.equal(inspections, 1, 'Revisiting a chat reuses a current estimate');
+      assert.equal(await f.session.setSettingsToggle('webEnabled', false), true);
+      const afterSettings = inspections;
+      assert.equal(await f.app.selectThread('a'), true);
+      assert.equal(inspections, afterSettings + 1, 'A changed tool catalog invalidates previous estimates');
+      f.session.setDraft('Try using the workspace');
+      await f.session.send();
+      assert.equal(f.requests.length, 0);
+      assert.match(thread(f, 'a').messages.at(-1).error, /Workspace is unavailable/);
+    } finally { AgentRuntime.prototype.inspectContext = inspect; }
+    console.log('PASS switching reuses current estimates and checks workspace availability when sending');
   }
   {
     const f = await fixture();
@@ -337,20 +361,17 @@ async function main() {
     assert.equal(await f.app.selectThread(id), false);
     f.app.setDraft('Why compact?', id);
     const inspect = f.session.runtime.inspectContext.bind(f.session.runtime);
-    let preview;
+    let sideEstimates = 0;
     f.session.runtime.inspectContext = (source, ...args) => {
-      const result = inspect(source, ...args);
-      if (source.state.id === id && !preview) preview = result.messages;
-      return result;
+      if (source.state.id === id) sideEstimates++;
+      return inspect(source, ...args);
     };
     const sideRun = f.app.sendSideChat(id);
     await until(() => f.requests.length === 2);
     assert.equal(sideWorkspace, 'a');
-    const inspectedContext = preview.find(item => item.runtimeContext)?.content;
-    assert.ok(inspectedContext?.includes('Keep the sidebar compact'), 'The initial side-chat estimate includes its parent');
-    assert.ok(f.requests[1].request.messages.some(item => item.content === inspectedContext),
-      'The provider receives the same dynamic sections as the inspector');
-    assert.ok(f.requests[1].request.messages.some(item => item.content.includes('Keep the sidebar compact')));
+    assert.equal(sideEstimates, 0, 'Dispatch uses prepared request context without a side-chat preview pass');
+    assert.ok(f.requests[1].request.messages.some(item => item.runtimeContext && item.content.includes('Keep the sidebar compact')),
+      'The prepared side-chat request includes its parent in the dynamic context');
     assert.ok(f.requests[1].request.messages.some(item => item.content.includes('Why compact?')));
     assert.deepEqual(Array.from(f.requests[1].request.tools, tool => tool.function.name), ['read_file']);
     assert.equal(f.app.active.id, 'a');
@@ -383,10 +404,22 @@ async function main() {
     f.app.setDraft('/team /skill:report summarize');
     const draft = f.app.contextDraft.find(row => row.id === 'draft-text');
     assert.equal(draft.tokens, estimateTextTokens(expandSkillCommand('/skill:report summarize', [skill])));
+    const draftItems = f.app.contextDraft;
+    assert.equal(f.app.contextUsed, f.app.contextTokens + draftItems.reduce((sum, item) => sum + item.tokens, 0));
+    assert.equal(f.app.contextDraft, draftItems, 'The meter and details reuse one estimate');
+    f.app.setPanelContext('Panel reference');
+    assert.notEqual(f.app.contextDraft, draftItems);
+    assert.ok(f.app.contextDraft.some(row => row.id === 'draft-references'));
+    f.app.setPanelContext('');
     const before = preview.messages.map(m => m.content);
     assert.ok(before.some(text => text.includes('<team>')));
     assert.ok(before.some(text => text.includes('shared task board')));
+    const previewBeforeSend = preview;
     const run = f.session.send(); await until(() => f.requests.length === 1);
+    assert.equal(preview, previewBeforeSend, 'Send does not rebuild the preview before the model request');
+    const step = thread(f, 'a').messages.at(-1).steps[0];
+    assert.equal(f.app.contextTokens, step.context.tokens, 'The composer uses the prepared request estimate');
+    assert.ok(f.app.contextItems.length > 0);
     for (const content of before) assert.ok(f.requests[0].request.messages.some(m => m.content === content));
     assert.ok(f.requests[0].request.messages.some(m => m.content.includes('Use the full report procedure.')));
     f.requests[0].finish('done'); await run;

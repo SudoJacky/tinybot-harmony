@@ -27,9 +27,13 @@ export function projectFor(data: AppData, thread: ThreadData): ProjectData | und
   return project;
 }
 
-export function workspaceIdFor(data: AppData, thread: ThreadData): string {
+export function sharedWorkspaceIdFor(data: AppData, thread: ThreadData): string | undefined {
   return projectFor(data, thread)?.workspaceId ?? thread.subagent?.rootId ??
-    (thread.sideChatContext !== undefined ? thread.parentThreadId || thread.id : thread.id);
+    (thread.sideChatContext !== undefined ? thread.parentThreadId : undefined);
+}
+
+export function workspaceIdFor(data: AppData, thread: ThreadData): string {
+  return sharedWorkspaceIdFor(data, thread) ?? thread.id;
 }
 
 export function validateProjects(data: AppData): void {

@@ -610,9 +610,10 @@ async function test(name, run) {
     const {createBackupFile,readBackupFile}=load(path.join(source,'services/Backup'));
     const root='/sandbox/preview-backup';fs.mkdirSync(nativePath(root+'/attachments'),{recursive:true});fs.mkdirSync(nativePath(root+'/cache'));
     Attachments.configure(root);const bytes=Buffer.from('preview-jpeg');fs.writeFileSync(nativePath(root+'/attachments/shot.jpg'),bytes);
-    const shot={image:{id:'shot',name:'Preview.jpg',mime:'image/jpeg',path:'shot.jpg',size:bytes.length},width:100,height:80,viewportWidth:344};
+    // Old preview receipts can describe a snapshot larger than the resized JPEG.
+    const shot={image:{id:'shot',name:'Preview.jpg',mime:'image/jpeg',path:'shot.jpg',size:bytes.length},width:1204,height:1610,viewportWidth:344};
     const browserBytes=Buffer.from('browser-jpeg');fs.writeFileSync(nativePath(root+'/attachments/browser.jpg'),browserBytes);
-    const browserFrame={...shot,image:{id:'browser',name:'Browser.jpg',mime:'image/jpeg',path:'browser.jpg',size:browserBytes.length},elapsedMs:123,capturedAt:Date.now()};
+    const browserFrame={...shot,width:100,height:80,image:{id:'browser',name:'Browser.jpg',mime:'image/jpeg',path:'browser.jpg',size:browserBytes.length},elapsedMs:123,capturedAt:Date.now()};
     const data=model.emptyData();data.activeThreadId='preview-backup';data.threads=[{id:'preview-backup',title:'Preview',updatedAt:1,messages:[
       {id:'user',role:'user',content:'Create preview',status:'complete',error:''},
       {id:'assistant',role:'assistant',content:'',status:'complete',error:'',steps:[{content:'',tools:[{
@@ -626,6 +627,7 @@ async function test(name, run) {
     const backup=await createBackupFile(context,data);const envelope=legacyBackupFixture(fs.readFileSync(nativePath(backup)));
     assert.equal(envelope.attachments.length,2);
     const restored=await readBackupFile(context,backup,model.emptyData());const image=restored.threads[0].messages[1].steps[0].tools[0].previewScreenshot.image;
+    assert.equal(restored.threads[0].messages[1].steps[0].tools[0].previewScreenshot.height,1610);
     assert.notEqual(image.id,'shot');assert.deepEqual(fs.readFileSync(nativePath(Attachments.path(image))),bytes);
     const browserImage=restored.threads[0].messages[1].steps[0].tools[1].browserObservation.frames[0].image;
     assert.notEqual(browserImage.id,'browser');assert.deepEqual(fs.readFileSync(nativePath(Attachments.path(browserImage))),browserBytes);
@@ -1365,6 +1367,7 @@ async function test(name, run) {
     const old=model.emptyData();old.version=1;delete old.projects;
     old.threads=[{id:'legacy',title:'original',updatedAt:1,messages:[]}];old.activeThreadId='legacy';
     await repository.save(old);const session=create();await session.initialize();assert.equal(session.state.ready,true,session.state.error);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/legacy')).isDirectory(), 'Opening a legacy standalone chat provisions its workspace');
     const before=session.snapshot();failManifest=true;
     assert.equal(await session.saveProject('Failed','do not publish'),false);failManifest=false;
     assert.equal(JSON.stringify(session.snapshot()),JSON.stringify(before));
@@ -1395,9 +1398,14 @@ async function test(name, run) {
     const restart=create();await restart.initialize();assert.equal(restart.state.ready,true,restart.state.error);
     assert.equal(await restart.newThread(project.id),true);
     assert.equal(restart.workspaceId,project.workspaceId);assert.equal(restart.snapshot().projects[0].name,'Renamed');
-    await restart.selectThread('legacy');await restart.forkThread();
-    const ordinary=restart.snapshot().threads.find(t=>t.id===restart.snapshot().activeThreadId);
+    assert.equal(await restart.selectThread('legacy'),true,restart.state.error);
+    assert.equal(await restart.forkThread(),true,restart.state.error);
+    const ordinary=restart.active;
     assert.equal(ordinary.projectId,undefined);assert.equal(restart.workspaceId,ordinary.id);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/'+ordinary.id)).isDirectory(), 'A standalone fork gets its own workspace');
+    assert.equal(await restart.newThread(),true,restart.state.error);
+    assert.notEqual(restart.active.id,ordinary.id);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/'+restart.active.id)).isDirectory());
     await assert.rejects(Promise.resolve().then(()=>model.parseAppData(JSON.stringify({...data,projects:[],threads:[{...data.threads[0],projectId:project.id}]}))),/项目/);
     fs.renameSync(nativePath(root+'/workspace/'+project.workspaceId),nativePath(root+'/workspace/missing-project'));
     const missing=create();await missing.initialize();assert.equal(missing.state.ready,false);assert.match(missing.state.error,/项目工作区/);

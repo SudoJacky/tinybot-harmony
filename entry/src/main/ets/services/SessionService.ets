@@ -9,7 +9,7 @@ import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, MAX_FILE_ANN
 import { configurationIssues } from '../model/ConfigurationCompatibility';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
 import { AgentStep, RequestRetry, ToolExecution, toolReceipts } from '../model/Agent';
-import { projectFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
+import { projectFor, sharedWorkspaceIdFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
 import { cloudSharedFolder, SharedFolder } from '../model/SharedFolders';
 import { proposeSessionMemory, reviewSessionMemory, addMemoryDraft } from './SessionMemory';
 import { McpSettings, McpSettingsCommand, McpSettingsResult, McpSettingsHost } from './McpSettings';
@@ -89,6 +89,7 @@ class ThreadExecution {
   state: SessionState = { ready: true, phase: 'idle', error: '', saveError: '',
     contextStatus: '', contextTokens: 0, acceptingSteering: false };
   runtime: AgentRuntime;
+  contextRevision: number = -1;
   recovering?: Cancellation;
   sendObservation?: SendObservation;
   constructor(runtime: AgentRuntime) { this.runtime = runtime; }
@@ -116,6 +117,8 @@ export class SessionService {
   private mcpSettings: McpSettings;
   private profiles: ProfileSettings;
   private approval?: ToolApproval;
+  // A selection can reuse its last estimate until a context input changes.
+  private contextRevision: number = 0;
   private draftRevision: number = 0;
   private dirtyDrafts: Set<string> = new Set<string>();
   // Team and tool scope choices are committed with the next user message.
@@ -223,7 +226,7 @@ export class SessionService {
       await this.ensureThreadWorkspace(thread);
       const candidate = copyAppMetadata(this.data);
       candidate.threads = [thread].concat(this.data.threads);
-      await this.writes.commit(candidate, () => { this.data.threads.unshift(thread); }, [ThreadWrite.transcript(thread.id)]);
+      await this.commitCandidate(candidate, () => { this.data.threads.unshift(thread); }, [ThreadWrite.transcript(thread.id)]);
     }, 'snapshot', 'navigation');
     if (!created) { throw new Error(this.state.error || this.state.saveError || t('当前无法创建协同会话。')); }
     return thread.id;
@@ -246,7 +249,7 @@ export class SessionService {
       updated.messages = thread.messages;
       const candidate = copyAppMetadata(this.data);
       candidate.threads = this.data.threads.map((item) => item === thread ? updated : item);
-      await this.writes.commit(candidate, () => {
+      await this.commitCandidate(candidate, () => {
         thread.modelRef = updated.modelRef; thread.modelPinned = updated.modelPinned;
         thread.reasoningEffort = updated.reasoningEffort; thread.toolApprovalMode = updated.toolApprovalMode;
       }, [ThreadWrite.metadata(id)]);
@@ -297,7 +300,7 @@ export class SessionService {
       updated.pendingInputs = pending; updated.collaborationReceipts = receipts;
       if (state.phase === 'idle') { updated.queuePaused = false; }
       candidate.threads = this.data.threads.map((item) => item === thread ? updated : item);
-      await this.writes.commit(candidate, () => {
+      await this.commitCandidate(candidate, () => {
         thread.pendingInputs = (thread.pendingInputs || []).concat(pending[pending.length - 1]);
         thread.collaborationReceipts = receipts;
         if (resume && state.phase === 'idle') { thread.queuePaused = false; }
@@ -386,7 +389,7 @@ export class SessionService {
     const state = JSON.parse(JSON.stringify(this.status)) as SessionState;
     state.ready = this.application.ready; state.saveError = this.application.saveError;
     state.compatibilityWarnings = this.application.compatibilityWarnings?.slice() || [];
-    // A selection still holds the service write lock. Until it commits, the visible chat keeps its own state.
+    // Navigation holds the write lock without replacing the visible chat's state.
     if (this.application.phase !== 'idle' && !this.selectingThread) { state.phase = this.application.phase; }
     state.runningThreadIds = this.runningThreadIds;
     state.canNavigate = this.selectingThread ? state.ready && !state.saveError : this.canNavigate;
@@ -468,7 +471,7 @@ export class SessionService {
       candidate.threads = added.concat(this.data.threads);
       const rollback = await prepare(added);
       try {
-        await this.writes.commit(candidate, () => { this.data.threads = candidate.threads; },
+        await this.commitCandidate(candidate, () => { this.data.threads = candidate.threads; },
           this.withDraftWrites(added.map(thread => ThreadWrite.transcript(thread.id))));
         count = added.length;
       } catch (error) { await rollbackBackupFailure(error as Error, rollback); }
@@ -520,6 +523,7 @@ export class SessionService {
         if (migrate && data.config.configured) { thread.modelRef = { providerId: data.config.providerId, modelId: data.config.model }; }
       }
       this.data = data;
+      this.contextRevision++;
       this.refreshCompatibility();
       this.resources.configureProviders(this.providerProfiles);
       let active = data.threads.find((thread) => thread.id === data.activeThreadId && !thread.archived && thread.sideChatContext === undefined) ||
@@ -574,7 +578,7 @@ export class SessionService {
     const candidate = copyAppMetadata(this.data);
     candidate.threads = this.data.threads.map((item) => item === thread ? migration.source : item).concat(migration.archives);
     validateSubagentSessions(candidate.threads);
-    await this.writes.commit(candidate, () => {
+    await this.commitCandidate(candidate, () => {
       thread.teams = undefined;
       thread.messages = migration.source.messages;
       thread.subagentIds = migration.source.subagentIds;
@@ -645,7 +649,7 @@ export class SessionService {
     validateAttachments(items);
     if (!items.some((item) => item.original)) { return items; }
     if (!this.resources.prepareAttachments) { throw new Error('Workspace file attachment storage is unavailable.'); }
-    return this.resources.prepareAttachments(items, thread.id, workspaceIdFor(this.data, thread));
+    return this.resources.prepareAttachments(items, thread.id, sharedWorkspaceIdFor(this.data, thread));
   }
   async appendDraftAttachment(threadId: string, item: Attachment): Promise<void> {
     if (this.active.id !== threadId) { throw new Error(t('对话已切换，请在当前对话重新添加附件。')); }
@@ -754,7 +758,7 @@ export class SessionService {
       side.sideChatContext = complete ? captureThreadReference(parent).content : parent.messages[0].content.slice(0, 8000);
       const candidate = copyAppMetadata(this.data);
       candidate.threads = this.data.threads.concat(side);
-      await this.writes.commit(candidate, () => { this.data.threads = this.data.threads.concat(side); }, [ThreadWrite.transcript(side.id)]);
+      await this.commitCandidate(candidate, () => { this.data.threads = this.data.threads.concat(side); }, [ThreadWrite.transcript(side.id)]);
       id = side.id;
     }, 'snapshot', 'navigation');
     return created ? id : '';
@@ -817,7 +821,7 @@ export class SessionService {
   }
 
   private ensureThreadWorkspace(thread: ThreadData, data: AppData = this.data): Promise<void> {
-    return this.resources.ensureWorkspace(thread.id, workspaceIdFor(data, thread));
+    return this.resources.ensureWorkspace(thread.id, sharedWorkspaceIdFor(data, thread));
   }
 
   async saveProject(name: string, instructions: string, id?: string, folders?: SharedFolder[]): Promise<boolean> {
@@ -869,7 +873,7 @@ export class SessionService {
       candidate.threads = this.data.threads.map((item) => item.id === thread.id ? updated : item);
       validateProjects(candidate);
       await this.ensureThreadWorkspace(updated, candidate);
-      await this.writes.commit(candidate, () => { thread.projectId = projectId; }, [ThreadWrite.metadata(thread.id)]);
+      await this.commitCandidate(candidate, () => { thread.projectId = projectId; }, [ThreadWrite.metadata(thread.id)]);
     }, 'snapshot', 'thread');
   }
 
@@ -884,18 +888,28 @@ export class SessionService {
       started: () => { accepted = true; started?.(thread.id); } });
     return accepted && !this.application.saveError;
   }
-  async selectThread(id: string): Promise<boolean> {
-    if (this.data.activeThreadId === id) { return this.canNavigate; }
+  async selectThread(id: string, onOpened?: () => void): Promise<boolean> {
+    if (!this.canNavigate) { return false; }
+    if (this.data.activeThreadId === id) { onOpened?.(); return true; }
     if (this.data.threads.some((thread) => thread.id === id && thread.sideChatContext !== undefined)) { return false; }
     return this.mutate(t("打开对话失败："), async () => {
-      const thread = this.requireThread(id); await this.ensureThreadWorkspace(thread);
+      this.requireThread(id);
+      const previousId = this.data.activeThreadId;
       const candidate = copyAppMetadata(this.data);
       candidate.activeThreadId = id;
       const draftRevision = this.draftRevision;
-      await this.commitMetadata(candidate, () => {
-        this.data.activeThreadId = id;
-        if (this.draftRevision === draftRevision) { this.dirtyDrafts.clear(); }
-      });
+      // Opening a transcript does not need its workspace. File operations check it when used.
+      this.data.activeThreadId = id;
+      try {
+        this.publish('selection');
+        onOpened?.();
+        await this.commitMetadata(candidate, () => {
+          if (this.draftRevision === draftRevision) { this.dirtyDrafts.clear(); }
+        }, [], false);
+      } catch (error) {
+        this.data.activeThreadId = previousId;
+        throw error as Error;
+      }
     }, 'selection', 'navigation');
   }
   async deleteThread(id: string): Promise<boolean> {
@@ -1151,7 +1165,7 @@ export class SessionService {
       const candidate = this.snapshot();
       candidate.extensions = candidate.extensions || defaultExtensions();
       candidate.extensions.browserPolicy = policy;
-      await this.writes.commit(candidate, () => {
+      await this.commitCandidate(candidate, () => {
         if (!this.data.extensions) { this.data.extensions = defaultExtensions(); }
         this.data.extensions.browserPolicy = policy;
       });
@@ -1476,7 +1490,7 @@ export class SessionService {
         const updated = copyThreadForMetadataSave(caller);
         updated.subagentIds = ids;
         candidate.threads = this.data.threads.map((item) => item === caller ? updated : item).concat(child);
-        await this.writes.commit(candidate, () => {
+        await this.commitCandidate(candidate, () => {
           caller.subagentIds = ids; this.data.threads = this.data.threads.concat(child);
         }, [ThreadWrite.metadata(caller.id), ThreadWrite.transcript(child.id)]);
       } catch (error) { this.subagentSlots.delete(child.id); throw error as Error; }
@@ -1712,10 +1726,6 @@ export class SessionService {
     const unsubscribe = execution.runtime.subscribe((event: AgentEvent) => {
       if (event.run.sessionId !== thread.id) { return; }
       answer.content = event.run.turn.content; answer.steps = event.run.turn.steps;
-      if (event.type === 'step_start') {
-        const context = answer.steps[event.step || 0]?.context;
-        if (context) { status.contextTokens = context.tokens; }
-      }
       answer.status = event.run.status === 'running' ? 'generating' : event.run.status; answer.error = event.run.error;
       status.acceptingSteering = execution.runtime.acceptsSteering && !thread.queuePaused;
       if (event.type === 'run_finishing') {
@@ -1739,11 +1749,8 @@ export class SessionService {
     // Queue admission already recorded the approval mode when the user submitted the input.
     let recordApprovalMode = !sideChat && queuedId === undefined;
     try {
-      // The turn has been admitted even if context inspection or tool preparation fails.
-      try {
-        revision?.started(user.id);
-        this.refreshContext(thread.id, input);
-      }
+      // Publish the admitted turn before preparing the model request.
+      try { revision?.started(user.id); }
       finally { this.publishTranscript(thread, start, true); }
       const prompt = this.chatPrompt(thread, config, input, true);
       const tools = this.chatTools(thread, selected, this.tools(thread, selected, false));
@@ -2033,7 +2040,7 @@ export class SessionService {
   private async commitResources(thread: ThreadData, candidate: AppData, detail: string): Promise<void> {
     // Runtime owns thread identity. Replacing AppData here would detach in-flight messages and drafts.
     try {
-      await this.writes.commit(candidate, () => {
+      await this.commitCandidate(candidate, () => {
         this.data.extensions = candidate.extensions; this.data.productivity = candidate.productivity;
         thread.disabledMcpIds = candidate.threads.find((item) => item.id === thread.id)?.disabledMcpIds;
       });
@@ -2149,7 +2156,7 @@ export class SessionService {
       duplicates: change.receipt.duplicates, characters: change.receipt.characters, updatedAt: Date.now(), error: '' };
     if (reviewedId) { target.memoryReviewedMessageId = reviewedId; }
     try {
-      await this.writes.commit(candidate, () => {
+      await this.commitCandidate(candidate, () => {
         this.data.productivity = extras; thread.memoryReview = target.memoryReview;
         thread.memoryReviewedMessageId = target.memoryReviewedMessageId;
         for (const item of this.data.threads) {
@@ -2228,7 +2235,9 @@ export class SessionService {
   }
   private refreshContext(threadId: string = this.data.activeThreadId, turn?: ChatTurnInput): void {
     if (!this.data.threads.length) { return; }
-    const thread = this.requireThread(threadId); const status = this.execution(threadId).state;
+    const thread = this.requireThread(threadId);
+    const execution = this.execution(threadId); const status = execution.state;
+    execution.contextRevision = -1;
     const diagnosticMark = Diagnostics.begin();
     try {
       const config = this.threadConfig(thread);
@@ -2240,6 +2249,7 @@ export class SessionService {
       status.contextTokens = prepared.context.tokens;
       status.contextBreakdown = prepared.breakdown;
       status.contextSource = prepared.context.source;
+      execution.contextRevision = this.contextRevision;
     } finally { if (Diagnostics.recording) { Diagnostics.end('context.inspect', diagnosticMark); } }
   }
   private contextProgress(threadId: string, progress: string): void { this.execution(threadId).state.contextStatus = progress; this.publish('state'); }
@@ -2299,7 +2309,10 @@ export class SessionService {
       // A settings commit must not overwrite typing that happened while disk/key IO was pending.
       await this.persistDraftChanges(draftRevision);
       const refresh = typeof publication === 'string' ? publication !== 'state' : publication.refreshContext === true;
-      if (affectsContext && refresh && this.status.phase === 'idle') { this.refreshContext(); }
+      if (affectsContext && refresh && this.status.phase === 'idle' &&
+        (publication !== 'selection' || this.execution().contextRevision !== this.contextRevision)) {
+        this.refreshContext();
+      }
       return true;
     }
     catch (error) { this.status.error = prefix + (error as Error).message; this.resources.reportError('mutation_failed', error as Error); return false; }
@@ -2330,8 +2343,16 @@ export class SessionService {
       }, [thread.id]);
     }, publication, 'thread');
   }
-  private commitMetadata(candidate: AppData, apply: () => void, threadIds: string[] = []): Promise<void> {
-    return this.writes.commit(candidate, apply, this.withDraftWrites([], threadIds));
+  private commitMetadata(candidate: AppData, apply: () => void, threadIds: string[] = [],
+    affectsContext: boolean = true): Promise<void> {
+    return this.commitCandidate(candidate, apply, this.withDraftWrites([], threadIds), affectsContext);
+  }
+  private commitCandidate(candidate: AppData, apply: () => void, threads?: ThreadWrite[],
+    affectsContext: boolean = true): Promise<void> {
+    return this.writes.commit(candidate, () => {
+      if (affectsContext) { this.contextRevision++; }
+      apply();
+    }, threads);
   }
   private preferencesSnapshot(): SessionPreferences {
     const preferences: SessionPreferences = { config: this.data.config, extensions: this.extensions,
@@ -2354,7 +2375,7 @@ export class SessionService {
     // Retain these same objects through the disk await so later deltas cannot be detached.
     candidate.threads = candidate.threads.map((thread) => running.has(thread.id) ? this.requireThread(thread.id) : thread);
     this.syncEmptyThreadPreferences(candidate);
-    await this.writes.commit(candidate, () => {
+    await this.commitCandidate(candidate, () => {
       const live = new Map(this.data.threads.map((thread): [string, ThreadData] => [thread.id, thread]));
       for (const thread of candidate.threads) {
         const current = live.get(thread.id);
@@ -2380,6 +2401,11 @@ export class SessionService {
     }
   }
   private async persist(target?: ThreadWrite, submittedApprovalMode?: ToolApprovalMode): Promise<void> {
+    if (target === undefined) { this.contextRevision++; }
+    else {
+      const execution = this.executions.get(target.threadId);
+      if (execution) { execution.contextRevision = -1; }
+    }
     let draftRevision = this.draftRevision;
     try {
       await this.writes.checkpoint((): SessionWrite => {

@@ -71,9 +71,9 @@ struct PreviewCaptureView {
       if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
       const png = await this.png(pixel);
       if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
-      const info = await pixel.getImageInfo();
-      if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
       attachment = await Attachments.savePreview(pixel);
+      if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
+      const info = await pixel.getImageInfo();
       if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
       if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'preview', 'captured', { operationId: this.request.id, width: info.size.width, height: info.size.height, widthVp: this.cardWidth }); };
       PreviewCapture.complete(this.request.id, { image: attachment, width: info.size.width, height: info.size.height, viewportWidth: this.cardWidth, png: png });
