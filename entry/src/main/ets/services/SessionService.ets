@@ -9,7 +9,7 @@ import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, MAX_FILE_ANN
 import { configurationIssues } from '../model/ConfigurationCompatibility';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
 import { AgentStep, RequestRetry, ToolExecution, toolReceipts } from '../model/Agent';
-import { projectFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
+import { projectFor, sharedWorkspaceIdFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
 import { cloudSharedFolder, SharedFolder } from '../model/SharedFolders';
 import { proposeSessionMemory, reviewSessionMemory, addMemoryDraft } from './SessionMemory';
 import { McpSettings, McpSettingsCommand, McpSettingsResult, McpSettingsHost } from './McpSettings';
@@ -82,6 +82,7 @@ class ThreadExecution {
   state: SessionState = { ready: true, phase: 'idle', error: '', saveError: '',
     contextStatus: '', contextTokens: 0, acceptingSteering: false };
   runtime: AgentRuntime;
+  contextRevision: number = -1;
   recovering?: Cancellation;
   sendObservation?: SendObservation;
   constructor(runtime: AgentRuntime) { this.runtime = runtime; }
@@ -110,6 +111,8 @@ export class SessionService {
   private mcpSettings: McpSettings;
   private profiles: ProfileSettings;
   private approval?: ToolApproval;
+  // A selection can reuse its last estimate until a context input changes.
+  private contextRevision: number = 0;
   private draftRevision: number = 0;
   private dirtyDrafts: Set<string> = new Set<string>();
   // Team and tool scope choices are committed with the next user message.
@@ -380,7 +383,7 @@ export class SessionService {
     const state = JSON.parse(JSON.stringify(this.status)) as SessionState;
     state.ready = this.application.ready; state.saveError = this.application.saveError;
     state.compatibilityWarnings = this.application.compatibilityWarnings?.slice() || [];
-    // A selection still holds the service write lock. Until it commits, the visible chat keeps its own state.
+    // Navigation holds the write lock without replacing the visible chat's state.
     if (this.application.phase !== 'idle' && !this.selectingThread) { state.phase = this.application.phase; }
     state.runningThreadIds = this.runningThreadIds;
     state.canNavigate = this.selectingThread ? state.ready && !state.saveError : this.canNavigate;
@@ -511,6 +514,7 @@ export class SessionService {
         if (migrate && data.config.configured) { thread.modelRef = { providerId: data.config.providerId, modelId: data.config.model }; }
       }
       this.data = data;
+      this.contextRevision++;
       this.refreshCompatibility();
       this.resources.configureProviders(this.providerProfiles);
       let active = data.threads.find((thread) => thread.id === data.activeThreadId && !thread.archived && thread.sideChatContext === undefined) ||
@@ -636,7 +640,7 @@ export class SessionService {
     validateAttachments(items);
     if (!items.some((item) => item.original)) { return items; }
     if (!this.resources.prepareAttachments) { throw new Error('Workspace file attachment storage is unavailable.'); }
-    return this.resources.prepareAttachments(items, thread.id, workspaceIdFor(this.data, thread));
+    return this.resources.prepareAttachments(items, thread.id, sharedWorkspaceIdFor(this.data, thread));
   }
   async appendDraftAttachment(threadId: string, item: Attachment): Promise<void> {
     if (this.active.id !== threadId) { throw new Error(t('对话已切换，请在当前对话重新添加附件。')); }
@@ -808,7 +812,7 @@ export class SessionService {
   }
 
   private ensureThreadWorkspace(thread: ThreadData, data: AppData = this.data): Promise<void> {
-    return this.resources.ensureWorkspace(thread.id, workspaceIdFor(data, thread));
+    return this.resources.ensureWorkspace(thread.id, sharedWorkspaceIdFor(data, thread));
   }
 
   async saveProject(name: string, instructions: string, id?: string, folders?: SharedFolder[]): Promise<boolean> {
@@ -875,18 +879,28 @@ export class SessionService {
       started: () => { accepted = true; started?.(thread.id); } });
     return accepted && !this.application.saveError;
   }
-  async selectThread(id: string): Promise<boolean> {
-    if (this.data.activeThreadId === id) { return this.canNavigate; }
+  async selectThread(id: string, onOpened?: () => void): Promise<boolean> {
+    if (!this.canNavigate) { return false; }
+    if (this.data.activeThreadId === id) { onOpened?.(); return true; }
     if (this.data.threads.some((thread) => thread.id === id && thread.sideChatContext !== undefined)) { return false; }
     return this.mutate(t("打开对话失败："), async () => {
-      const thread = this.requireThread(id); await this.ensureThreadWorkspace(thread);
+      this.requireThread(id);
+      const previousId = this.data.activeThreadId;
       const candidate = copyAppMetadata(this.data);
       candidate.activeThreadId = id;
       const draftRevision = this.draftRevision;
-      await this.commitMetadata(candidate, () => {
-        this.data.activeThreadId = id;
-        if (this.draftRevision === draftRevision) { this.dirtyDrafts.clear(); }
-      });
+      // Opening a transcript does not need its workspace. File operations check it when used.
+      this.data.activeThreadId = id;
+      try {
+        this.publish('selection');
+        onOpened?.();
+        await this.commitMetadata(candidate, () => {
+          if (this.draftRevision === draftRevision) { this.dirtyDrafts.clear(); }
+        }, [], false);
+      } catch (error) {
+        this.data.activeThreadId = previousId;
+        throw error as Error;
+      }
     }, 'selection', 'navigation');
   }
   async deleteThread(id: string): Promise<boolean> {
@@ -1080,15 +1094,15 @@ export class SessionService {
   }
 
   async setToolApprovalMode(mode: ToolApprovalMode): Promise<boolean> {
-    if (!this.canMutate || this.active.archived) { return false; }
+    const thread = this.active;
+    if (!this.canMutate || thread.archived) { return false; }
     return this.mutate(t('保存工具审批设置失败：'), async () => {
-      const thread = this.active;
       const candidate = copyAppMetadata(this.data);
-      const updated = JSON.parse(JSON.stringify(thread)) as ThreadData;
+      const updated = copyThreadForMetadataSave(thread);
       updated.toolApprovalMode = mode;
       candidate.threads = this.data.threads.map((item) => item.id === thread.id ? updated : item);
-      await this.commitCandidate(candidate, () => { thread.toolApprovalMode = mode; }, [thread.id]);
-    }, 'snapshot', 'thread');
+      await this.commitMetadata(candidate, () => { thread.toolApprovalMode = mode; }, [thread.id]);
+    }, { threadId: thread.id }, 'thread');
   }
 
   async saveProvider(draft: ProviderDraft): Promise<boolean> {
@@ -1709,10 +1723,6 @@ export class SessionService {
     const unsubscribe = execution.runtime.subscribe((event: AgentEvent) => {
       if (event.run.sessionId !== thread.id) { return; }
       answer.content = event.run.turn.content; answer.steps = event.run.turn.steps;
-      if (event.type === 'step_start') {
-        const context = answer.steps[event.step || 0]?.context;
-        if (context) { status.contextTokens = context.tokens; }
-      }
       answer.status = event.run.status === 'running' ? 'generating' : event.run.status; answer.error = event.run.error;
       status.acceptingSteering = execution.runtime.acceptsSteering && !thread.queuePaused;
       if (event.type === 'run_finishing') {
@@ -1736,11 +1746,8 @@ export class SessionService {
     // Queue admission already recorded the approval mode when the user submitted the input.
     let recordApprovalMode = !sideChat && queuedId === undefined;
     try {
-      // The turn has been admitted even if context inspection or tool preparation fails.
-      try {
-        revision?.started(user.id);
-        this.refreshContext(thread.id, input);
-      }
+      // Publish the admitted turn before preparing the model request.
+      try { revision?.started(user.id); }
       finally { this.publishTranscript(thread, start, true); }
       const prompt = this.chatPrompt(thread, config, input, true);
       const tools = this.chatTools(thread, selected, this.tools(thread, selected, false));
@@ -2226,7 +2233,9 @@ export class SessionService {
   }
   private refreshContext(threadId: string = this.data.activeThreadId, turn?: ChatTurnInput): void {
     if (!this.data.threads.length) { return; }
-    const thread = this.requireThread(threadId); const status = this.execution(threadId).state;
+    const thread = this.requireThread(threadId);
+    const execution = this.execution(threadId); const status = execution.state;
+    execution.contextRevision = -1;
     const diagnosticMark = Diagnostics.begin();
     try {
       const config = this.threadConfig(thread);
@@ -2238,6 +2247,7 @@ export class SessionService {
       status.contextTokens = prepared.context.tokens;
       status.contextBreakdown = prepared.breakdown;
       status.contextSource = prepared.context.source;
+      execution.contextRevision = this.contextRevision;
     } finally { if (Diagnostics.recording) { Diagnostics.end('context.inspect', diagnosticMark); } }
   }
   private contextProgress(threadId: string, progress: string): void { this.execution(threadId).state.contextStatus = progress; this.publish('state'); }
@@ -2297,7 +2307,10 @@ export class SessionService {
       // A settings commit must not overwrite typing that happened while disk/key IO was pending.
       await this.persistDraftChanges(draftRevision);
       // State-only mutations publish their own field changes and leave the retained context intact.
-      if (affectsContext && typeof publication === 'string' && publication !== 'state' && this.status.phase === 'idle') { this.refreshContext(); }
+      if (affectsContext && typeof publication === 'string' && publication !== 'state' && this.status.phase === 'idle' &&
+        (publication !== 'selection' || this.execution().contextRevision !== this.contextRevision)) {
+        this.refreshContext();
+      }
       return true;
     }
     catch (error) { this.status.error = prefix + (error as Error).message; this.resources.reportError('mutation_failed', error as Error); return false; }
@@ -2314,15 +2327,19 @@ export class SessionService {
       }
     }
   }
-  private async commitCandidate(candidate: AppData, publish: () => void, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): Promise<void> {
+  private async commitCandidate(candidate: AppData, publish: () => void, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[],
+    affectsContext: boolean = true): Promise<void> {
     if (this.pendingCommit) { throw new Error('A session commit is already in progress.'); }
-    const committed = this.repository.save(candidate, changedThreadIds, checkpoints).then(publish);
+    const committed = this.repository.save(candidate, changedThreadIds, checkpoints).then(() => {
+      if (affectsContext) { this.contextRevision++; }
+      publish();
+    });
     this.pendingCommit = committed;
     try { await committed; } finally { this.pendingCommit = undefined; }
   }
-  private commitMetadata(candidate: AppData, publish: () => void, threadIds: string[] = []): Promise<void> {
+  private commitMetadata(candidate: AppData, publish: () => void, threadIds: string[] = [], affectsContext: boolean = true): Promise<void> {
     const changed = this.draftWriteIds(threadIds);
-    return this.commitCandidate(candidate, publish, changed, changed.map((id): ThreadCheckpoint => ({ threadId: id })));
+    return this.commitCandidate(candidate, publish, changed, changed.map((id): ThreadCheckpoint => ({ threadId: id })), affectsContext);
   }
   private preferencesSnapshot(): SessionPreferences {
     const preferences: SessionPreferences = { config: this.data.config, extensions: this.extensions,
@@ -2367,6 +2384,11 @@ export class SessionService {
   private async persist(target?: string | ThreadCheckpoint, submittedApprovalMode?: ToolApprovalMode): Promise<void> {
     const threadId = typeof target === 'string' ? target : target?.threadId;
     const checkpoint = typeof target === 'string' ? undefined : target;
+    if (threadId === undefined) { this.contextRevision++; }
+    else {
+      const execution = this.executions.get(threadId);
+      if (execution) { execution.contextRevision = -1; }
+    }
     // Draft autosaves and team checkpoints must capture resources after the transaction publishes them.
     if (this.pendingCommit) { await this.pendingCommit; }
     const preferences = this.syncEmptyThreadPreferences(this.data); const draftRevision = this.draftRevision;

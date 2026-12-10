@@ -122,12 +122,12 @@ export class NativeSessionResources implements SessionResources {
     return savePreviewRepair(new NativeWorkspaceFiles(this.workspaces.pathFor(workspaceId || threadId)),
       this.createId(), content, error, cancellation);
   }
-  ensureWorkspace(id: string, workspaceId?: string): Promise<void> {
-    return workspaceId ? this.workspaces.requireWorkspace(workspaceId) : this.workspaces.ensureThread(id);
+  ensureWorkspace(id: string, sharedWorkspaceId?: string): Promise<void> {
+    return sharedWorkspaceId === undefined ? this.workspaces.ensureThread(id) : this.workspaces.requireWorkspace(sharedWorkspaceId);
   }
-  async prepareAttachments(items: Attachment[], threadId: string, workspaceId?: string): Promise<Attachment[]> {
-    await this.ensureWorkspace(threadId, workspaceId);
-    return Attachments.inWorkspace(items, workspaceId || threadId);
+  async prepareAttachments(items: Attachment[], threadId: string, sharedWorkspaceId?: string): Promise<Attachment[]> {
+    await this.ensureWorkspace(threadId, sharedWorkspaceId);
+    return Attachments.inWorkspace(items, sharedWorkspaceId ?? threadId);
   }
   async verifyFileAnnotations(threadId: string, items: FileAnnotation[], project?: ProjectData): Promise<void> {
     const files = new NativeWorkspaceFiles(this.workspaces.pathFor(project?.workspaceId || threadId), project?.sharedFolders || []);

@@ -10,8 +10,8 @@ import { SearchDraft } from '../model/WebSearch';
 import { UiValues } from '../model/InteractiveUi';
 import { RequestUsage } from '../model/Usage';
 import { ContextTokenItem, draftBreakdown } from '../model/ContextBreakdown';
-import { referenceContext } from '../model/ThreadReferences';
-import { FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
+import { ThreadReference, referenceContext } from '../model/ThreadReferences';
+import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
 import { Attachment, ProductivityData, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
 import { contextSettings } from '../model/ContextSettings';
@@ -38,6 +38,20 @@ interface ThreadListCache {
   matches: Map<string, ThreadSearchMatch | null>;
   results?: ThreadViewModel[];
 }
+
+interface DraftContextEstimate {
+  draft: string;
+  sideChat: boolean;
+  skills: SkillData[];
+  references: ThreadReference[];
+  panelContext?: string;
+  annotations: FileAnnotation[];
+  attachments: Attachment[];
+  items: ContextTokenItem[];
+  tokens: number;
+}
+
+interface DraftContextCache { estimate?: DraftContextEstimate; }
 
 @Observed
 export class SettingsViewModel {
@@ -72,17 +86,18 @@ export class ChatViewModel {
   searchQuery: string = '';
   searchMessageId: string = '';
   messageSearchRequest: number = 0;
-  async openMessage(threadId: string, messageId: string, query: string = ''): Promise<boolean> {
-    if (!await this.selectThread(threadId)) { return false; }
-    const length = this.active.records.length;
-    const index = this.active.records.findIndex((message) => message.id === messageId);
-    const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
-    this.historyWindowEnd = end < length ? end : 0;
-    this.visibleMessageCount = 60;
-    this.searchQuery = query;
-    this.searchMessageId = index >= 0 ? messageId : '';
-    this.messageSearchRequest++;
-    return true;
+  openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
+    return this.selectThread(threadId, () => {
+      const length = this.active.records.length;
+      const index = this.active.records.findIndex((message) => message.id === messageId);
+      const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
+      this.historyWindowEnd = end < length ? end : 0;
+      this.visibleMessageCount = 60;
+      this.searchQuery = query;
+      this.searchMessageId = index >= 0 ? messageId : '';
+      this.messageSearchRequest++;
+      onOpened?.();
+    });
   }
   loading: boolean = false;
   busy: boolean = false;
@@ -97,6 +112,7 @@ export class ChatViewModel {
   draft: string = '';
   contextTokens: number = 0;
   contextItems: ContextTokenItem[] = [];
+  private readonly draftContextCache: DraftContextCache = {};
   contextSource: string = 'estimate';
   contextStatus: string = '';
   visibleMessageCount: number = 60;
@@ -277,14 +293,32 @@ export class ChatViewModel {
     const name = this.providerProfiles.find((item) => item.id === ref.providerId)?.name || t('已删除服务');
     return name + ' · ' + ref.modelId + (this.configured ? '' : t(' · 不可用'));
   }
-  get contextDraft(): ContextTokenItem[] {
-    const input = chatTurnInput(this.draft, this.active.sideChat, this.extensions.skills);
-    const text = input.skill ? expandSkillCommand(input.text, this.extensions.skills)! : input.text;
-    return draftBreakdown(text, referenceContext(this.active.references) + (this.active.panelContext || '') +
-      fileAnnotationContext(this.active.annotations), this.active.attachments);
+  private draftContextEstimate(): DraftContextEstimate {
+    const draft = this.draft;
+    const sideChat = this.active.sideChat;
+    const references = this.active.references;
+    const panelContext = this.active.panelContext;
+    const annotations = this.active.annotations;
+    const attachments = this.active.attachments;
+    const skills = this.extensions.skills;
+    const cached = this.draftContextCache.estimate;
+    if (cached && cached.draft === draft && cached.sideChat === sideChat && cached.skills === skills &&
+      cached.references === references && cached.panelContext === panelContext && cached.annotations === annotations &&
+      cached.attachments === attachments) {
+      return cached;
+    }
+    const input = chatTurnInput(draft, sideChat, skills);
+    const text = input.skill ? expandSkillCommand(input.text, skills)! : input.text;
+    const items = draftBreakdown(text, referenceContext(references) + (panelContext || '') + fileAnnotationContext(annotations), attachments);
+    const estimate: DraftContextEstimate = { draft: draft, sideChat: sideChat, skills: skills, references: references,
+      panelContext: panelContext, annotations: annotations, attachments: attachments,
+      items: items, tokens: items.reduce((sum, item) => sum + item.tokens, 0) };
+    this.draftContextCache.estimate = estimate;
+    return estimate;
   }
+  get contextDraft(): ContextTokenItem[] { return this.draftContextEstimate().items; }
   get contextDetails(): ContextTokenItem[] { return this.contextItems.concat(this.contextDraft); }
-  get contextUsed(): number { return this.contextTokens + this.contextDraft.reduce((sum, item) => sum + item.tokens, 0); }
+  get contextUsed(): number { return this.contextTokens + this.draftContextEstimate().tokens; }
   get contextWindow(): number { return contextSettings(this.currentConfig).window; }
   get contextLabel(): string { return t('上下文约 {0} / {1} tokens', [this.contextUsed, this.contextWindow]); }
   get canQueueInput(): boolean {
@@ -389,7 +423,7 @@ export class ChatViewModel {
     return this.requireSession().switchThreadWorkspace(threadId, projectId);
   }
   get canNavigateNow(): boolean { return this.session?.canNavigate ?? this.canNavigate; }
-  selectThread(id: string): Promise<boolean> { return this.requireSession().selectThread(id); }
+  selectThread(id: string, onOpened?: () => void): Promise<boolean> { return this.requireSession().selectThread(id, onOpened); }
   deleteThread(id: string): Promise<boolean> { return this.requireSession().deleteThread(id); }
   deleteThreads(ids: string[]): Promise<boolean> { return this.requireSession().deleteThreads(ids); }
   renameThread(id: string, value: string): Promise<boolean> { return this.requireSession().renameThread(id, value); }

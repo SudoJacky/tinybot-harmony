@@ -149,7 +149,7 @@ vm.runInNewContext(ts.transpileModule(`class Probe { ${persistMethods} } exports
   Diagnostics.start();
   const failure = Object.assign(Error('disk full PRIVATE_PATH'), { code: 28 });
   const view = Object.assign(new persistScope.exports.Probe(), {
-    data: {}, draftRevision: 0, dirtyDrafts: new Set(), application: {}, runningThreadIds: [],
+    data: {}, draftRevision: 0, dirtyDrafts: new Set(), executions: new Map(), application: {}, runningThreadIds: [],
     syncEmptyThreadPreferences: () => [], publish() {}, repository: { async save() { throw failure; } },
     resources: { reportError: (event, error, fields) => Diagnostics.log('error', 'session', event, fields, error) }
   });
