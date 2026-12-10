@@ -52,7 +52,6 @@ import { ToolApproval } from '../services/ToolApproval';
 import { BrowserSession } from '../services/BrowserSession';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
-import { ChatTeamCard } from './ChatTeamCard';
 import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
 import { MemoryDraftPanel } from './MemoryDraftPanel';
@@ -715,8 +714,7 @@ export struct ChatPanel {
   private lastMessageListIndex(): number {
     const visible = this.messageSource.totalCount();
     const earlier = this.hasEarlierMessages() ? 1 : 0;
-    const team = this.app.teams.some((run) => !run.ownerMessageId) ? 1 : 0;
-    return earlier + visible + team - 1;
+    return earlier + visible - 1;
   }
 
   private updateScrollState(reachedEnd: boolean = false): void {
@@ -1159,7 +1157,7 @@ export struct ChatPanel {
   }
 
   private emptyConversation(): boolean {
-    return this.thread.records.length === 0 && this.app.teams.length === 0;
+    return this.thread.records.length === 0;
   }
 
   private centeredWelcome(): boolean {
@@ -1310,10 +1308,7 @@ export struct ChatPanel {
               onRegenerate: (id: string) => this.regenerate(id),
               onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); }, onRemember: (id: string) => { this.remember(id); },
               onInspect: () => { this.inspectingOutput = true; this.followOutput = false; clearTimeout(this.scrollTimer); this.scrollTimer = -1; },
-              onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id),
-              hasExtra: message.role === 'assistant' && this.app.teams.some((run) => run.ownerMessageId === message.id) }) {
-              ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, messageId: message.id, onFiles: this.onFiles })
-            }
+              onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id) })
           }
             .onAreaChange((previous: Area, current: Area) => this.messageAreaChanged(message.id, previous, current))
             .backgroundColor(this.app.searchMessageId === message.id ? this.appearance.accentContainer : Color.Transparent)
@@ -1326,8 +1321,6 @@ export struct ChatPanel {
             Button(t('加载更多')).fontFamily(this.appearance.fontFamily).id('load-newer-messages').attributeModifier(Btn.textSmall)
               .onClick(() => this.loadNewerMessages())
           }.width('100%')
-        } else if (this.app.teams.some((run) => !run.ownerMessageId)) {
-          ListItem() { ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, onFiles: this.onFiles }) }.width('100%')
         }
       }
       .id('message-list').width('100%').height('100%').clip(!this.sendingMessageId)

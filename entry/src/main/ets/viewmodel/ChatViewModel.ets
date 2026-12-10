@@ -12,7 +12,6 @@ import { RequestUsage } from '../model/Usage';
 import { ContextTokenItem, draftBreakdown } from '../model/ContextBreakdown';
 import { referenceContext } from '../model/ThreadReferences';
 import { FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
-import { TeamRun } from '../model/Team';
 import { Attachment, ProductivityData, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
 import { contextSettings } from '../model/ContextSettings';
@@ -115,7 +114,6 @@ export class ChatViewModel {
   get providerPresets(): ProviderInfo[] { return builtinProviderInfos(); }
   private session?: SessionService;
   private phase: SessionPhase = 'idle';
-  teams: TeamRun[] = [];
   setAgentMode(mode: AgentMode): Promise<boolean> { return this.requireSession().setAgentMode(mode); }
   setToolEnabled(name: string, enabled: boolean): Promise<boolean> { return this.requireSession().setToolEnabled(name, enabled); }
   setDisabledTools(names: string[]): Promise<boolean> { return this.requireSession().setDisabledTools(names); }
@@ -149,9 +147,9 @@ export class ChatViewModel {
             this.threadListCache.lists.clear(); this.threadListCache.results = undefined;
           }
         }
-        this.projectSelection(event.activeThreadId, event.teams || []);
+        this.projectSelection(event.activeThreadId);
       }
-      if (event.kind === 'selection' && event.threadId) { this.projectSelection(event.threadId, event.teams || []); }
+      if (event.kind === 'selection' && event.threadId) { this.projectSelection(event.threadId); }
       if (event.preferences) {
         this.config = event.preferences.config; this.extensions = event.preferences.extensions;
         this.productivity = event.preferences.productivity; this.selectedConfig = this.requireSession().currentConfig;
@@ -165,8 +163,7 @@ export class ChatViewModel {
         if (selection.config) { this.config = selection.config; }
         this.selectedConfig = this.requireSession().currentConfig;
       }
-      if (event.kind === 'teams' && event.threadId === this.active.id) { this.teams = event.teams || []; }
-      if (event.thread) { this.projectThread(event.thread, event.transcript, event.teams); }
+      if (event.thread) { this.projectThread(event.thread, event.transcript); }
       if (event.kind === 'draft') {
         const draft = event.content || '';
         const thread = this.threads.find((item) => item.id === event.threadId);
@@ -192,11 +189,11 @@ export class ChatViewModel {
         thread?.updateMessageTool(event.messageId, event.step || 0, event.tool, event.parentToolCallId);
       }
       const activeOutputChanged = (!event.threadId || event.threadId === this.active.id) &&
-        ['message', 'tool', 'snapshot', 'selection', 'thread', 'thread-list', 'teams', 'transcript'].includes(event.kind);
+        ['message', 'tool', 'snapshot', 'selection', 'thread', 'thread-list', 'transcript'].includes(event.kind);
       if (activeStreamChanged || activeOutputChanged) { this.outputs.get(this.active.id)?.(); }
     } finally { if (Diagnostics.recording) { Diagnostics.end('viewmodel.project', diagnosticMark); } }
   }
-  private projectThread(data: ThreadData, transcript?: TranscriptUpdate, teams?: TeamRun[]): void {
+  private projectThread(data: ThreadData, transcript?: TranscriptUpdate): void {
     const position = this.threads.findIndex((item) => item.id === data.id);
     if (position < 0) { throw new Error('Thread update has no matching conversation: ' + data.id); }
     const view = this.threads[position];
@@ -218,7 +215,6 @@ export class ChatViewModel {
     if (moveToFront) { this.threads = [view].concat(this.threads.filter((item) => item !== view)); }
     if (view === this.active) {
       this.draft = view.draft;
-      if (teams) { this.teams = teams; }
       if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
     }
   }
@@ -253,10 +249,9 @@ export class ChatViewModel {
       if (view) { view.update(thread); return view; }
       return new ThreadViewModel(thread);
     });
-    this.projectSelection(data.activeThreadId, data.threads.find((thread) => thread.id === data.activeThreadId)?.teams || []);
+    this.projectSelection(data.activeThreadId);
   }
-  private projectSelection(id: string, teams: TeamRun[]): void {
-    this.teams = teams;
+  private projectSelection(id: string): void {
     const active = this.threads.find((thread) => thread.id === id);
     if (active) {
       if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.searchQuery = ''; this.searchMessageId = ''; }

@@ -58,10 +58,6 @@ interface AnswerStepProjection {
 
 function TEAM_ACTIONS(): Record<string, string> { return { 'pause': t("暂停派发"), 'cancel': t("取消员工"), 'retry': t("重试任务") }; }
 
-@Builder
-function noContent() {}
-
-
 // The most telling argument (file, link, query…) shown next to the tool name.
 function toolDetail(execution: ToolExecutionViewModel): string {
   const name = execution.call.function.name;
@@ -294,9 +290,6 @@ export struct MessageBubble {
   onReference: (text: string) => void = () => {};
   onResume: (id: string) => void = () => {};
   onInspect: () => void = () => {};
-  // Rich content attached to an answer (the chat team card) sits above the answer actions.
-  @Prop hasExtra: boolean = false;
-  @BuilderParam extra: () => void = noContent;
   @State private documentOpen: boolean = false;
   @State private documentName: string = '';
   @State private documentText: string = '';
@@ -778,9 +771,6 @@ export struct MessageBubble {
         InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
           selectable: false, allowSurface: false, chatSpacing: true })
-      }
-      if (this.hasExtra) {
-        this.extra()
       }
       if (this.workspaceRoot) {
         Stack({ alignContent: Alignment.TopStart }) {

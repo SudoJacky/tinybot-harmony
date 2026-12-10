@@ -78,7 +78,7 @@ function archiveRun(thread: ThreadData, run: TeamRun, name: string, createId: ()
     modelRef: run.model, subagent: { rootId: thread.subagent?.rootId ?? thread.id, mode: 'history', name: name } };
 }
 
-// Read the original history until the repository commits both these records and the source update.
+// Keep the original history until the repository commits the archives and source update together.
 export function migrateTeamHistory(thread: ThreadData, childNames: string[], createId: () => string): TeamHistoryMigration | undefined {
   const paths = storedContinuations(thread);
   if (!paths.some((path) => !!path.teams?.length)) { return undefined; }

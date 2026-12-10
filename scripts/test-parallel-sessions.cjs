@@ -479,10 +479,11 @@ async function main() {
     };
     await until(() => migrating);
     assert.equal(thread(f, 'a', true).teams.length, 1);
-    assert.equal(f.app.teams.length, 1, 'Old Team remains visible while its replacement is being committed');
+    assert.equal(thread(f, 'a').teams.length, 1, 'Keep the original records until their replacement is committed');
+    assert.equal(f.app.active.subagentIds.length, 0);
     f.session.setDraft('Draft typed during migration');
     held.open();
-    await until(() => f.app.active.subagentIds.length === 2 && f.app.teams.length === 0);
+    await until(() => f.app.active.subagentIds.length === 2);
     const saved = parseAppData(f.repository.saved);
     const root = saved.threads.find(item => item.id === 'a');
     const archives = saved.threads.filter(item => item.subagent?.mode === 'history');
@@ -522,7 +523,8 @@ async function main() {
     };
     await until(() => f.errors.some(item => item.event === 'team_history_migration_failed'));
     assert.equal(thread(f, 'a', true).teams.length, 1);
-    assert.equal(f.app.teams.length, 1);
+    assert.equal(thread(f, 'a').teams.length, 1);
+    assert.match(f.app.error, /Injected storage error/);
     assert.equal(f.app.active.subagentIds.length, 0);
     f.repository.beforeSave = async () => {};
     const restarted = f.createSession(); await restarted.initialize(true);

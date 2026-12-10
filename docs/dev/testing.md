@@ -121,7 +121,7 @@ Debug 和 Release 组要求已有相应构建产物；浏览器组不属于默�
 | `test-project-tree.cjs` | 侧栏项目分组、普通聊天、空项目、同名项目、置顶与归档 |
 | `test-thread-list-renderer.cjs` | 会话改名/删除/归档/置顶的排序与菜单、项目分组刷新；API 20 圆形按钮使用底色与轮廓，重绘时立即应用填充，避免绿色背景闪烁；保留显式主色填充及 API 26 材质动画 |
 | `test-message-actions-renderer.cjs` | 改写、重新生成、分支按钮的忙碌/保存失败禁用，以及仅回答展示的 AI 标记 |
-| `test-team-renderer.cjs` | 团队、工具详情与编排子调用更新回调 |
+| `test-tool-details-renderer.cjs` | 工具详情与编排子调用更新回调 |
 | `test-chat-disclosures.cjs` | 流式更新、过程重开、历史加载时的展开状态 |
 | `test-launch-actions-renderer.cjs` | 快捷入口保存草稿、创建独立会话、忙碌拒绝 |
 | `test-interactive-ui.cjs` / `test-interactive-ui-renderer.cjs` | 交互预览渲染与生命周期 |

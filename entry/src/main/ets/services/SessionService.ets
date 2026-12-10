@@ -31,7 +31,7 @@ import { ThreadReference, captureThreadReference, isCompactCommand, removeRefere
 import { ReferenceTools } from './ReferenceTools';
 import { saveSearchSettings } from './SearchSettings';
 import { SearchDraft } from '../model/WebSearch';
-import { TeamRun, teamCommand } from '../model/Team';
+import { teamCommand } from '../model/Team';
 import { hasLegacyTeamHistory, migrateTeamHistory } from '../model/TeamHistoryMigration';
 import { SharedTask, SubagentMode, changeSharedTask, newSharedTask, subagentName, taskConflicts, taskReady, validateSharedTasks, validateSubagentSessions } from '../model/Subagent';
 import { SubagentArgs, SubagentOperations, SubagentTools, SHARED_TASK_GUIDE, SUBAGENT_GUIDE } from './SubagentTools';
@@ -572,8 +572,7 @@ export class SessionService {
       this.data.threads = this.data.threads.concat(migration.archives);
     }, [id].concat(migration.archives.map((archive) => archive.id)));
     this.emit({ kind: 'thread-list', state: this.state, activeThreadId: this.active.id,
-      threadUpdates: [this.threadMetadata(thread)].concat(migration.archives.map((archive) => this.threadMetadata(archive))),
-      teams: JSON.parse(JSON.stringify(this.active.teams || [])) as TeamRun[] });
+      threadUpdates: [this.threadMetadata(thread)].concat(migration.archives.map((archive) => this.threadMetadata(archive))) });
     for (const archive of migration.archives) { this.publishTranscript(archive, 0); }
     return true;
   }
@@ -975,7 +974,7 @@ export class SessionService {
     }, 'state', 'navigation');
     if (updated.length > 0) {
       this.emit({ kind: 'thread-list', state: this.state, threadUpdates: updated.map((thread) => this.threadMetadata(thread)),
-        activeThreadId: this.active.id, teams: JSON.parse(JSON.stringify(this.active.teams || [])) as TeamRun[] });
+        activeThreadId: this.active.id });
     }
     return saved;
   }
@@ -1479,7 +1478,7 @@ export class SessionService {
         }, [caller.id, child.id], [{ threadId: caller.id }]);
       } catch (error) { this.subagentSlots.delete(child.id); throw error as Error; }
       this.emit({ kind: 'thread-list', state: this.state, threadUpdates: [this.threadMetadata(child), this.threadMetadata(caller)],
-        activeThreadId: this.active.id, teams: JSON.parse(JSON.stringify(this.active.teams || [])) as TeamRun[] });
+        activeThreadId: this.active.id });
       this.publishTranscript(child, 0);
       this.runAgentInbox(child);
       return JSON.stringify({ agent: name, sessionId: child.id });
@@ -2404,8 +2403,7 @@ export class SessionService {
     });
     const update: TranscriptUpdate = { start: start, messages: messages, moveToFront: moveToFront };
     this.emit({ kind: 'transcript', state: this.state, threadId: thread.id, thread: this.threadMetadata(thread),
-      transcript: JSON.parse(JSON.stringify(update)) as TranscriptUpdate,
-      teams: JSON.parse(JSON.stringify(thread.teams || [])) as TeamRun[] });
+      transcript: JSON.parse(JSON.stringify(update)) as TranscriptUpdate });
   }
   private threadMetadata(thread: ThreadData): ThreadData {
     const selection = this.selectedToolSelection(thread);
@@ -2441,9 +2439,7 @@ export class SessionService {
     const diagnosticMark = Diagnostics.begin();
     try {
       if (kind === 'selection') {
-        const thread = this.active;
-        this.emit({ kind: kind, state: this.state, threadId: thread.id,
-          teams: JSON.parse(JSON.stringify(thread.teams || [])) as TeamRun[] });
+        this.emit({ kind: kind, state: this.state, threadId: this.active.id });
         return;
       }
       const data = kind === 'snapshot' ? this.snapshot() : undefined;
