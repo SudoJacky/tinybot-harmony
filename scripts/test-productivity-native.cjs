@@ -610,9 +610,10 @@ async function test(name, run) {
     const {createBackupFile,readBackupFile}=load(path.join(source,'services/Backup'));
     const root='/sandbox/preview-backup';fs.mkdirSync(nativePath(root+'/attachments'),{recursive:true});fs.mkdirSync(nativePath(root+'/cache'));
     Attachments.configure(root);const bytes=Buffer.from('preview-jpeg');fs.writeFileSync(nativePath(root+'/attachments/shot.jpg'),bytes);
-    const shot={image:{id:'shot',name:'Preview.jpg',mime:'image/jpeg',path:'shot.jpg',size:bytes.length},width:100,height:80,viewportWidth:344};
+    // Old preview receipts can describe a snapshot larger than the resized JPEG.
+    const shot={image:{id:'shot',name:'Preview.jpg',mime:'image/jpeg',path:'shot.jpg',size:bytes.length},width:1204,height:1610,viewportWidth:344};
     const browserBytes=Buffer.from('browser-jpeg');fs.writeFileSync(nativePath(root+'/attachments/browser.jpg'),browserBytes);
-    const browserFrame={...shot,image:{id:'browser',name:'Browser.jpg',mime:'image/jpeg',path:'browser.jpg',size:browserBytes.length},elapsedMs:123,capturedAt:Date.now()};
+    const browserFrame={...shot,width:100,height:80,image:{id:'browser',name:'Browser.jpg',mime:'image/jpeg',path:'browser.jpg',size:browserBytes.length},elapsedMs:123,capturedAt:Date.now()};
     const data=model.emptyData();data.activeThreadId='preview-backup';data.threads=[{id:'preview-backup',title:'Preview',updatedAt:1,messages:[
       {id:'user',role:'user',content:'Create preview',status:'complete',error:''},
       {id:'assistant',role:'assistant',content:'',status:'complete',error:'',steps:[{content:'',tools:[{
@@ -626,6 +627,7 @@ async function test(name, run) {
     const backup=await createBackupFile(context,data);const envelope=legacyBackupFixture(fs.readFileSync(nativePath(backup)));
     assert.equal(envelope.attachments.length,2);
     const restored=await readBackupFile(context,backup,model.emptyData());const image=restored.threads[0].messages[1].steps[0].tools[0].previewScreenshot.image;
+    assert.equal(restored.threads[0].messages[1].steps[0].tools[0].previewScreenshot.height,1610);
     assert.notEqual(image.id,'shot');assert.deepEqual(fs.readFileSync(nativePath(Attachments.path(image))),bytes);
     const browserImage=restored.threads[0].messages[1].steps[0].tools[1].browserObservation.frames[0].image;
     assert.notEqual(browserImage.id,'browser');assert.deepEqual(fs.readFileSync(nativePath(Attachments.path(browserImage))),browserBytes);
