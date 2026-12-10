@@ -29,6 +29,11 @@ export struct DesktopCommandDialog {
     const threads = needle.startsWith('>') || !this.app.canNavigate ? [] : this.app.filteredThreads(needle, false);
     this.results = desktopCommandResults(this.commands, query, threads, this.app.projects, t('普通聊天'));
     this.scroller.scrollEdge(Edge.Top);
+    if (needle && !needle.startsWith('>') && this.app.canNavigate && this.app.hasDeferredHistories) {
+      this.app.loadHistoryForSearch().then(() => {
+        if (!this.accepted && this.query === query) { this.updateQuery(query); }
+      }).catch((error: Error) => { this.app.error = (error as Error).message; });
+    }
   }
 
   private choose(item?: DesktopCommandItem): void {
@@ -113,7 +118,11 @@ export struct DesktopCommandDialog {
           .borderRadius(Radius.sm).backgroundColor($r('app.color.surface_variant')).fontColor($r('app.color.text_secondary'))
           .accessibilityText(t('关闭')).onClick(() => this.controller?.close())
       }.width('100%').padding({ left: 10, right: 6 }).borderRadius(Radius.sm).backgroundColor($r('app.color.surface'))
-      if (this.results.length === 0) {
+      if (this.results.length === 0 && this.query.trim() && !this.query.trim().startsWith('>') && this.app.searchingHistories) {
+        Column() {
+          LoadingProgress().width(24).height(24).color(this.appearance.accent)
+        }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+      } else if (this.results.length === 0) {
         Text(t('没有匹配项')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
           .fontColor($r('app.color.text_secondary')).layoutWeight(1).width('100%').textAlign(TextAlign.Center)
       } else {

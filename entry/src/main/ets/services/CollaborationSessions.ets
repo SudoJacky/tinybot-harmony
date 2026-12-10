@@ -357,6 +357,11 @@ export class CollaborationSessions {
     viewer.sending = true;
     try {
       while (!viewer.admission.cancelled) {
+        if (viewer.thread && !this.feeds.has(viewer.thread) && this.catalog.some((item) => item.id === viewer.thread)) {
+          const id = viewer.thread;
+          await this.session!.loadHistory(id);
+          if (viewer.admission.cancelled || viewer.thread !== id) { continue; }
+        }
         const packet = this.next(viewer);
         if (!packet) { break; }
         if (packet.kind === 'output' && JSON.stringify(packet).length > MAX_PACKET_CHARS) {

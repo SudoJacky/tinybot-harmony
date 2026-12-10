@@ -72,9 +72,10 @@ export class UsageLedger {
     if (UsageLedger.database) {
       const db = await UsageLedger.database();
       const loaded: RequestUsage[] = [];
-      for (const id of await db.ids(USAGE_SCOPE)) {
-        const text = await db.read(USAGE_SCOPE, id);
-        if (id !== usageRecordId(loaded.length) || text === undefined) { throw new Error(t('用量记录格式损坏。')); }
+      const rows = await db.readScope(USAGE_SCOPE);
+      for (let position = 0; position < rows.size; position++) {
+        const text = rows.get(usageRecordId(position));
+        if (text === undefined) { throw new Error(t('用量记录格式损坏。')); }
         loaded.push(JSON.parse(text) as RequestUsage);
       }
       const index = new Map<string, number>();

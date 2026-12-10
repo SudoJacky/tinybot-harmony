@@ -129,7 +129,7 @@ function setup() {
       getBundleInfoForSelfSync: () => ({ installTime: 1, updateTime: 1 }) } },
     '@kit.ArkData': { preferences: { getPreferencesSync: () => ({ getSync: (key, fallback) => state.get(key) ?? fallback,
       putSync: (key, value) => state.set(key, value), flushSync() {} }) } },
-    '@kit.CoreFileKit': { fileIo }, '../model/Onboarding': { isOnboardingCandidate: () => true },
+    '@kit.CoreFileKit': { fileIo }, '../model/Onboarding': { ONBOARDING_STEP_KEY: 'onboardingStep' },
     './CloudBackup': exports
   };
   vm.runInNewContext(startupCode, { exports: startupExports, require: id => {
@@ -180,6 +180,7 @@ test('local file actions can run while cloud status is pending and require confi
   assert.equal(imported, 1); assert.equal(p.busy, false);
   queued = true;
   const pending = p.localBackup(true);
+  await tick();
   assert.equal(p.canCancelRestore, true); p.cancelLocalRestore(); resume(); await pending;
   assert.equal(p.canCancelRestore, false); assert.equal(p.busy, false);
   assert.equal(p.error, ''); assert.equal(imported, 1);
@@ -241,7 +242,7 @@ test('a cached failure is ignored; a new completion before start acknowledgement
 
 test('first-run discovery cannot mark an empty cloud as final before real synchronization', async () => {
   const h = setup(); const startup = new h.StartupBackup({ cloudFileDir: '/cloud' });
-  const pending = startup.find({ config: {} }); await tick();
+  const pending = startup.find(true); await tick();
   assert.equal(h.state.get('startupBackupState'), 'pending'); assert.equal(h.control.accesses, 0);
   h.emit(2); h.emit(4); await pending;
   assert.equal(h.state.get('startupBackupState'), 'done');
@@ -269,7 +270,7 @@ test('transient start failures retry, while unsupported capability fails immedia
 
 test('a missing completion times out and keeps first-run discovery pending', async () => {
   const h = setup(); const startup = new h.StartupBackup({ cloudFileDir: '/cloud' });
-  const pending = startup.find({ config: {} }); await tick(); await h.timer(30000); await pending;
+  const pending = startup.find(true); await tick(); await h.timer(30000); await pending;
   assert.equal(h.state.get('startupBackupState'), 'pending');
   assert.equal(h.timers.size, 0); assert.equal(h.instances.at(-1).callback, undefined);
 });

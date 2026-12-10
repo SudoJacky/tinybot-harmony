@@ -586,7 +586,7 @@ export struct WorkspacePanel {
       const absolute = await this.files.checkedPath(path);
       if (kind === 'export') {
         await exportFile(context, absolute, this.fileName(path),
-          aiAssistedFile(this.app.exportSnapshot(), this.ownerWorkspaceId, path));
+          aiAssistedFile(await this.app.exportSnapshot(), this.ownerWorkspaceId, path));
       }
       if (kind === 'share') { await shareFile(context, absolute, this.fileName(path)); }
     } catch (error) { if (this.previewing) { this.previewError = this.mutationError(error as Error); } else { this.error = this.mutationError(error as Error); } }

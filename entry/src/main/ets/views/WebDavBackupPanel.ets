@@ -150,7 +150,7 @@ export struct WebDavBackupPanel {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       if (restore) {
-        const restored = await WebDavBackup.restore(context, this.app.exportSnapshot(), saved.id, name, 'copy');
+        const restored = await WebDavBackup.restore(context, await this.app.exportSnapshot(), saved.id, name, 'copy');
         if (!await reviewBackupRestore(this.getUIContext(), restored)) { this.status = ''; return; }
         if (!await this.app.importSnapshot(restored)) { throw new Error(this.app.error || this.app.saveError); }
         this.status = t('备份已恢复，已保留本机已有数据。');

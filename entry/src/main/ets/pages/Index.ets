@@ -119,6 +119,13 @@ class SessionStreamFrame extends FrameCallback {
   onFrame(): void { this.flush(); }
 }
 
+class SessionStartupFrame extends FrameCallback {
+  private readonly flush: () => void;
+  constructor(flush: () => void) { super(); this.flush = flush; }
+  onFrame(): void {}
+  onIdle(): void { this.flush(); }
+}
+
 @Entry
 @Component
 struct Index {
@@ -279,7 +286,8 @@ struct Index {
       catch (error) { Diagnostics.log('warn', 'backup', 'startup_capture_failed', undefined, error as Error); }
       const ui = this.getUIContext();
       this.session = createNativeSessionService(context, this.approval, this.browser,
-        (flush) => ui.postFrameCallback(new SessionStreamFrame(flush)));
+        (flush) => ui.postFrameCallback(new SessionStreamFrame(flush)),
+        (flush) => ui.postFrameCallback(new SessionStartupFrame(flush)));
       this.session.subscribe((event) => {
         if (event.state.canNavigate && ShareInbox.peek()) { this.receiveShare(); }
         if (event.kind === 'task-complete' && event.threadId) { this.taskCompleted(event.threadId); }
@@ -288,9 +296,14 @@ struct Index {
     this.app.initialize(this.session, LaunchActions.peek() === 'continue-chat').then(() => {
       if (!this.privacy.allowed) { return; }
       this.deviceGroup.initialize(context); this.deviceGroup.sessions.attach(this.session!);
-      if (this.app.ready) { this.deviceGroup.restore(); this.refreshModelCatalogs(context); }
       const data = NativeData.forFilesDir(context.filesDir);
-      if (this.app.ready && data) { this.remoteChat.loadHistory(new CollaborationHistory(data)); }
+      if (this.app.ready) {
+        this.getUIContext().postFrameCallback(new SessionStartupFrame(() => {
+          if (this.reviewDisposed || !this.privacy.allowed) { return; }
+          this.deviceGroup.restore(); this.refreshModelCatalogs(context);
+          if (data) { this.remoteChat.loadHistory(new CollaborationHistory(data)); }
+        }));
+      }
       this.recoveryNeeded = !this.app.ready && data?.needsRecovery === true;
       if (this.recoveryNeeded && data) { this.findRecoverySources(context, data); }
       if (!this.panelUpdates) { this.panelUpdates = new PanelExpiryUpdates(new LifePanels(context.getApplicationContext().filesDir)); }
@@ -526,7 +539,7 @@ struct Index {
     if (this.receiving || this.launching || ShareInbox.peek() || this.paths.size() > 0) { return; }
     try {
       const preferences = this.onboardingPreferences();
-      const step = preferences.resumeStep(this.app.exportSnapshot());
+      const step = preferences.resumeStep(this.app.onboardingCandidate);
       if (step > 0) { preferences.begin(); this.openOnboarding(step); }
     } catch (error) { this.app.error = t('无法读取首次使用记录：{0}', [(error as Error).message]); }
   }
@@ -546,14 +559,14 @@ struct Index {
     return !this.reviewDisposed && this.privacy.allowed && this.foreground && this.app.ready && this.app.canNavigate &&
       !this.app.busy && !this.receiving && !this.launching && !ShareInbox.peek() && !this.providerEditorActive &&
       !this.announcementDialog && !this.reviewDialog && (this.paths.size() === 0 || this.onboardingActive) &&
-      this.startupBackup !== undefined && this.startupBackup.untouched(this.app.exportSnapshot());
+      this.startupBackup !== undefined && this.startupBackup.untouched(this.app.startupBackupCandidate);
   }
 
   private async offerStartupBackup(): Promise<void> {
     if (!this.startupBackup || this.startupBackupChecking || this.startupBackupDialog || !this.canOfferStartupBackup()) { return; }
     this.startupBackupChecking = true;
     try {
-      const item = await this.startupBackup.find(this.app.exportSnapshot());
+      const item = await this.startupBackup.find(this.app.startupBackupCandidate);
       if (!item || !this.canOfferStartupBackup()) { return; }
       const width = WorkbenchLayout.dialogWidth(this.windowWidth);
       this.startupBackupDialog = new CustomDialogController({
@@ -595,7 +608,7 @@ struct Index {
     this.startupBackupRestoring = true;
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const restored = await CloudBackup.restore(context, item.name, this.app.exportSnapshot());
+      const restored = await CloudBackup.restore(context, item.name, await this.app.exportSnapshot());
       if (!this.canOfferStartupBackup()) { throw new Error(t('当前已开始配置，请到设置中手动恢复备份。')); }
       if (!await this.app.importSnapshot(restored)) { throw new Error(this.app.error || this.app.saveError); }
       this.onboardingPreferences().complete();
@@ -1611,7 +1624,7 @@ struct Index {
     if (page === 'guide') {
       try {
         const preferences = this.onboardingPreferences();
-        const step = preferences.resumeStep(this.app.exportSnapshot());
+        const step = preferences.resumeStep(this.app.onboardingCandidate);
         if (step > 0) { preferences.begin(); }
         this.openOnboarding(step || 1);
       } catch (error) {
@@ -1698,7 +1711,7 @@ struct Index {
 
   private openConversationShare(): void {
     if (!this.app.ready || this.app.busy || !this.app.active.records.length) { return; }
-    const snapshot = this.app.exportSnapshot();
+    const snapshot = this.app.activeSnapshot();
     const data: ConversationShareData = {
       thread: snapshot.threads.find((thread) => thread.id === this.app.active.id)!,
       profiles: snapshot.providerProfiles || []

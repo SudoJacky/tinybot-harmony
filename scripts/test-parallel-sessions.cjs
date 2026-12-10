@@ -704,12 +704,19 @@ async function main() {
     await reopened.initialize(true);
     assert.equal(reopened.state.ready, true);
     assert.deepEqual(checked, ['shared-workspace', 'ordinary']);
-    f.resources.ensureWorkspace = async () => { throw Error('Missing shared workspace'); };
+    const batches = [];
+    f.resources.prepareWorkspaces = async (projects, standalone) => { batches.push([Array.from(projects), Array.from(standalone)]); };
+    const batched = f.createSession();
+    await batched.initialize(true);
+    assert.equal(batched.state.ready, true);
+    assert.deepEqual(batches, [[['shared-workspace'], ['ordinary']]]);
+    assert.deepEqual(checked, ['shared-workspace', 'ordinary'], 'Batch validation replaces per-workspace validation');
+    f.resources.prepareWorkspaces = async () => { throw Error('Missing shared workspace'); };
     const failed = f.createSession();
     await failed.initialize(true);
     assert.equal(failed.state.ready, false);
     assert.match(failed.state.error, /Missing shared workspace/);
-    console.log('PASS startup validates each distinct workspace once and reports missing workspaces');
+    console.log('PASS startup batches distinct workspace checks and reports missing workspaces');
   }
   {
     const f = await fixture(data => {

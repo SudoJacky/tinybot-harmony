@@ -113,6 +113,8 @@ export class ChatViewModel {
   providerProfiles: ProviderProfile[] = [];
   get providerPresets(): ProviderInfo[] { return builtinProviderInfos(); }
   private session?: SessionService;
+  private historySearch?: Promise<void>;
+  searchingHistories: boolean = false;
   private phase: SessionPhase = 'idle';
   setAgentMode(mode: AgentMode): Promise<boolean> { return this.requireSession().setAgentMode(mode); }
   setToolEnabled(name: string, enabled: boolean): Promise<boolean> { return this.requireSession().setToolEnabled(name, enabled); }
@@ -354,7 +356,20 @@ export class ChatViewModel {
     return this.requireSession().receiveFromDevice(apply);
   }
   configurationSnapshot(): AppData { return this.requireSession().configurationSnapshot(); }
-  exportSnapshot(): AppData { return this.requireSession().snapshot(); }
+  exportSnapshot(): Promise<AppData> { return this.requireSession().completeSnapshot(); }
+  activeSnapshot(): AppData { return this.requireSession().activeSnapshot(); }
+  get hasDeferredHistories(): boolean { return this.session?.hasDeferredHistories === true; }
+  loadHistoryForSearch(): Promise<void> {
+    if (!this.historySearch) {
+      this.searchingHistories = true;
+      this.historySearch = this.requireSession().loadAllHistories().finally(() => {
+        this.historySearch = undefined; this.searchingHistories = false;
+      });
+    }
+    return this.historySearch;
+  }
+  get onboardingCandidate(): boolean { return this.requireSession().onboardingCandidate; }
+  get startupBackupCandidate(): boolean { return this.requireSession().startupBackupCandidate; }
   attributeUsage(records: RequestUsage[]): RequestUsage[] { return this.requireSession().attributeUsage(records); }
   importSnapshot(data: AppData): Promise<boolean> { return this.requireSession().importSnapshot(data); }
   importDeepSeek(threads: ThreadData[], prepare: (added: ThreadData[]) => Promise<() => Promise<void>>): Promise<number> {

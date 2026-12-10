@@ -3132,7 +3132,8 @@ async function test(name, run) {
       { scope: 'thread', id: prior.id, text: JSON.stringify(prior) }]);
     let writes = [];
     const checkpointStore = () => new ArkDataConversationStore(async () => ({
-      read: (scope, id) => checkpointDb.read(scope, id), readScope: scope => checkpointDb.readScope(scope),
+      read: (scope, id) => checkpointDb.read(scope, id), readScope: (scope, ids) => checkpointDb.readScope(scope, ids),
+      readScopes: scopes => checkpointDb.readScopes(scopes),
       commit: async records => { writes = records; await checkpointDb.commit(records); }
     }));
     const store = checkpointStore(), data = await store.load(), chat = data.threads[0];
@@ -3185,12 +3186,103 @@ async function test(name, run) {
     const reads = [];
     const startupStore = new ArkDataConversationStore(async () => ({
       read: (scope, id) => { reads.push(scope); return startupDb.read(scope, id); },
-      readScope: (scope, ids) => { reads.push(scope); return startupDb.readScope(scope, ids); }
+      readScope: (scope, ids) => { reads.push(scope); return startupDb.readScope(scope, ids); },
+      readScopes: scopes => { reads.push(scopes); return startupDb.readScopes(scopes); },
+      commit: changes => startupDb.commit(changes)
     }));
     const startup = await startupStore.load();
     assert.deepEqual(Array.from(startup.threads, item => item.id), startupData.threads.map(item => item.id));
-    assert.equal(reads.length, 102, 'Read the index, one batch of manifests, and each message scope');
-    assert.equal(reads.filter(scope => scope === 'thread').length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(startup.threads.map(item => item.messages))), startupData.threads.map(item => item.messages));
+    assert.deepEqual(reads.slice(0, 2), ['app', 'thread']);
+    assert.deepEqual(reads.slice(2).map(scopes => scopes.length), [32, 32, 32, 4]);
+    const unread = await startupStore.loadStartup();
+    delete unread.threads[1].deferredHistory;
+    await assert.rejects(startupStore.save(unread, ['startup-1']), /Cannot overwrite unloaded conversation/);
+    assert.equal((await startupDb.readScope('thread-messages:startup-1')).size, 2);
+    reads.length = 0;
+    const { SessionService: LazySession } = loadSource('services/SessionService');
+    const lazyVault = { read: async () => '', write: async () => {}, remove: async () => {} };
+    const startupFrames = [];
+    let nextId = 0;
+    const lazySession = new LazySession(startupStore, idleRuntime(lazyVault), lazyVault, {
+      createId: () => 'lazy-generated-' + ++nextId, ensureWorkspace: async () => {},
+      configureProviders: () => {}, reportError: (_event, error) => { throw error; },
+      tools: () => ({ definitions: () => [] })
+    }, undefined, undefined, callback => { startupFrames.push(callback); });
+    await lazySession.initialize(true);
+    assert.equal(lazySession.state.ready, true, lazySession.state.error);
+    assert.deepEqual(reads, ['app', 'thread', 'thread-messages:startup-0']);
+    assert.equal(lazySession.snapshot().threads[1].deferredHistory.count, 2);
+    assert.equal(lazySession.state.contextTokens, 0);
+    assert.equal(startupFrames.length, 1);
+    startupFrames.shift()();
+    assert.ok(lazySession.state.contextTokens > 0);
+
+    assert.equal(await lazySession.renameThread('startup-1', 'Renamed before reading'), true, lazySession.state.error);
+    assert.equal((await startupDb.readScope('thread-messages:startup-1')).size, 2);
+    assert.deepEqual(reads, ['app', 'thread', 'thread-messages:startup-0'], 'Metadata edits must not load the transcript');
+    assert.equal(await lazySession.selectThread('startup-1'), true, lazySession.state.error);
+    assert.equal(reads.at(-1), 'thread-messages:startup-1');
+    assert.equal(lazySession.snapshot().threads[1].messages[1].content, 'Answer');
+    assert.equal(lazySession.snapshot().threads[1].title, 'Renamed before reading');
+    assert.equal(await lazySession.deleteThread('startup-2'), true, lazySession.state.error);
+    assert.equal((await startupDb.readScope('thread-messages:startup-2')).size, 0);
+    assert.ok(!reads.includes('thread-messages:startup-2'), 'Deletion uses the stored message IDs');
+
+    const share = lazySession.activeSnapshot();
+    assert.equal(share.threads.length, 1);
+    assert.equal(share.threads[0].id, 'startup-1');
+    const full = await lazySession.completeSnapshot();
+    assert.equal(full.threads.length, 99);
+    assert.ok(full.threads.every(thread => thread.deferredHistory === undefined && thread.messages.length === 2));
+    console.log('  100 chat manifests, one startup transcript; unopened history survives metadata edits and complete export');
+
+    // Old manifests have no migration hint. Discover a parked Team after the first frame
+    // without opening the chat, and mark a clean inspected history without making it resident.
+    const olderId = 'startup-3', cleanId = 'startup-4';
+    const olderManifest = JSON.parse(await startupDb.read('thread', olderId));
+    const cleanManifest = JSON.parse(await startupDb.read('thread', cleanId));
+    delete olderManifest.legacyTeams;
+    delete cleanManifest.legacyTeams;
+    const question = JSON.parse(await startupDb.read('thread-messages:' + olderId, 'q'));
+    const task = { id: 'check', title: 'Check', memberId: 'reviewer', instructions: 'Check', dependencies: [] };
+    const team = { id: 'old-team', ownerMessageId: 'parked-a', sequence: 1, goal: 'Check older records',
+      members: [{ id: 'reviewer', name: 'Reviewer', instructions: 'Review' }], concurrency: 1, revision: 1,
+      model: { providerId: 'openai', modelId: 'test' }, status: 'planned', error: '', createdAt: 1, finalTaskId: '',
+      tasks: [{ task, status: 'pending', attempts: [] }], planning: { content: 'Old plan', steps: [] } };
+    question.replyVersions = { selected: 0, others: [{
+      messages: [{ id: 'parked-a', role: 'assistant', content: 'Older answer', status: 'complete', error: '' }],
+      teams: [team]
+    }] };
+    await startupDb.commit([
+      { scope: 'thread', id: olderId, text: JSON.stringify(olderManifest) },
+      { scope: 'thread', id: cleanId, text: JSON.stringify(cleanManifest) },
+      { scope: 'thread-messages:' + olderId, id: 'q', text: JSON.stringify(question) }
+    ]);
+    const compatibilityFrames = [];
+    const compatibilityStore = new ArkDataConversationStore(async () => startupDb);
+    const compatibilitySession = new LazySession(compatibilityStore, idleRuntime(lazyVault), lazyVault, {
+      createId: () => 'legacy-migration-' + ++nextId, ensureWorkspace: async () => {},
+      configureProviders: () => {}, reportError: (_event, error) => { throw error; },
+      tools: () => ({ definitions: () => [] })
+    }, undefined, undefined, callback => { compatibilityFrames.push(callback); });
+    await compatibilitySession.initialize(true);
+    assert.equal(compatibilitySession.snapshot().threads.find(thread => thread.id === olderId).deferredHistory.count, 2);
+    compatibilityFrames.shift()();
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (JSON.parse(await startupDb.read('thread', cleanId)).legacyTeams === false) break;
+      await new Promise(resolve => setTimeout(resolve, 4));
+    }
+    assert.equal(JSON.parse(await startupDb.read('thread', cleanId)).legacyTeams, false);
+    const compatible = compatibilitySession.snapshot();
+    const historyArchive = compatible.threads.find(thread => thread.parentThreadId === olderId && thread.subagent?.mode === 'history');
+    assert.ok(historyArchive?.messages.some(message => message.content === 'Old plan'));
+    assert.equal(compatible.threads.find(thread => thread.id === cleanId).deferredHistory.count, 2);
+
+    const missingMessage = { scope: 'thread-messages:' + startupData.activeThreadId, id: 'a' };
+    await startupDb.commit([missingMessage]);
+    await assert.rejects(startupStore.load(), /message count does not match/);
+    await startupDb.commit([{ ...missingMessage, text: JSON.stringify(startupData.threads[0].messages[1]) }]);
     await startupDb.commit([{ scope: 'thread', id: startupData.activeThreadId }]);
     await assert.rejects(startupStore.load(), /ArkData conversation is missing/);
 

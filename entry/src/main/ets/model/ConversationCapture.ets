@@ -1,15 +1,16 @@
-import { AppData, MessageData, ThreadData, TurnVersions } from './Conversation';
+import { AppData, DeferredHistory, MessageData, ThreadData, TurnVersions } from './Conversation';
+import { hasLegacyTeamHistory } from './TurnVersions';
 import { ThreadCheckpoint } from '../services/SessionContracts';
 
 export interface CapturedConversation { header: string; threads: Map<string, string>; }
 export interface CapturedRecords { header: string; threads: Map<string, CapturedThread>; }
 
 // Encode metadata without walking the excluded message or thread collection.
-function metadataJson(record: Object, excluded: string): string {
+function metadataJson(record: Object, excluded: string, runtimeField: string = ''): string {
   const fields = record as Record<string, Object>;
   const parts: string[] = [];
   for (const key of Object.keys(fields)) {
-    if (key === excluded) { continue; }
+    if (key === excluded || key === runtimeField) { continue; }
     const text = JSON.stringify(fields[key]);
     if (text !== undefined) { parts.push(JSON.stringify(key) + ':' + text); }
   }
@@ -28,6 +29,8 @@ export interface CapturedMessageRow { id: string; text: string; }
 export class CapturedThread {
   readonly metadata: string;
   readonly messageIdsJson: string;
+  readonly deferredHistory?: DeferredHistory;
+  readonly legacyTeams?: boolean;
   private rows: Map<string, string>;
   private override?: CapturedMessageRow;
   private overrideSource?: MessageSource;
@@ -36,7 +39,9 @@ export class CapturedThread {
   private fullText?: string;
 
   constructor(thread: ThreadData, previous?: CapturedThread, checkpoint?: ThreadCheckpoint) {
-    this.metadata = metadataJson(thread, 'messages');
+    this.metadata = metadataJson(thread, 'messages', 'deferredHistory');
+    const deferred = thread.deferredHistory;
+    this.deferredHistory = deferred ? { count: deferred.count, legacyTeams: deferred.legacyTeams } : undefined;
     this.sourceMessages = thread.messages;
     if (previous && checkpoint?.threadId === thread.id && previous.sourceMessages === thread.messages &&
       previous.rows.size === thread.messages.length) {
@@ -44,6 +49,7 @@ export class CapturedThread {
       const source = id === undefined ? undefined : previous.messageSource(id);
       const message = source ? thread.messages[source.index] : undefined;
       if (id === undefined || (id === message?.id && (!previous.override || previous.override.id === id))) {
+        this.legacyTeams = deferred ? deferred.legacyTeams : previous.legacyTeams;
         this.rows = previous.rows;
         this.messageIdsJson = previous.messageIdsJson;
         this.sources = previous.sources;
@@ -56,6 +62,7 @@ export class CapturedThread {
         return;
       }
     }
+    this.legacyTeams = deferred ? deferred.legacyTeams : hasLegacyTeamHistory(thread);
     this.rows = new Map<string, string>();
     this.sources = new Map<string, MessageSource>();
     let index = 0;
@@ -90,6 +97,7 @@ export class CapturedThread {
 
   // Only the legacy JSON file store needs a contiguous transcript.
   json(): string {
+    if (this.deferredHistory) { throw new Error('Cannot serialize unloaded conversation history'); }
     if (this.fullText === undefined) {
       this.fullText = this.metadata.slice(0, -1) + ',"messages":[' + Array.from(this.messages.values()).join(',') + ']}';
     }
@@ -108,7 +116,8 @@ export class ConversationCapture {
     const threads = new Map<string, CapturedThread>();
     for (const thread of data.threads) {
       const previous = this.captured.get(thread.id);
-      threads.set(thread.id, previous && changed && !changed.has(thread.id) ? previous :
+      const loaded = previous?.deferredHistory !== undefined && thread.deferredHistory === undefined;
+      threads.set(thread.id, previous && changed && !changed.has(thread.id) && !loaded ? previous :
         new CapturedThread(thread, previous, byThread.get(thread.id)));
     }
     this.captured = threads;

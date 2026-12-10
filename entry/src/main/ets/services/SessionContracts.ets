@@ -16,6 +16,8 @@ import { FileAnnotation } from '../model/FileAnnotation';
 export interface ThreadCheckpoint { threadId: string; messageId?: string; }
 
 export interface SessionRepository {
+  loadStartup?(): Promise<AppData>;
+  loadHistory?(thread: ThreadData, retainRows?: boolean): Promise<MessageData[]>;
   load(): Promise<AppData>;
   // Capture call-time values synchronously. Omitted IDs mean a full save; otherwise unchanged threads are reused.
   // A checkpoint changes only metadata, or one message in addition to metadata.
@@ -30,6 +32,7 @@ export interface SessionResources {
   afterTask?(threadId: string, messageId: string, content: string, workspaceId?: string): Promise<void>;
   createId(): string;
   ensureWorkspace(threadId: string, workspaceId?: string): Promise<void>;
+  prepareWorkspaces?(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void>;
   prepareAttachments?(items: Attachment[], threadId: string, workspaceId?: string): Promise<Attachment[]>;
   verifyFileAnnotations?(threadId: string, items: FileAnnotation[], project?: ProjectData): Promise<void>;
   tools(threadId: string, extensions: ExtensionSettings, selected: string, productivity?: ProductivityData, attachments?: Attachment[], live?: LiveResources, workspaceId?: string, project?: ProjectData, resolvePreview?: (previewId: string) => BrowserPreview): AgentTools;

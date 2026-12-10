@@ -90,7 +90,14 @@ export function copyModelConfig(config: ModelConfig, configured: boolean = confi
 
 export interface ContextState { compaction?: CompactionData; }
 
+export interface DeferredHistory {
+  count: number;
+  legacyTeams?: boolean;
+}
+
 export interface ThreadData extends ContextState, ToolSelection {
+  // Runtime only. A deferred transcript remains in the conversation repository.
+  deferredHistory?: DeferredHistory;
   importSource?: string;
   annotations?: FileAnnotation[];
   toolApprovalMode?: string;
@@ -128,6 +135,10 @@ export interface ThreadData extends ContextState, ToolSelection {
   pendingInputs?: PendingInput[];
   queuePaused?: boolean;
   collaborationReceipts?: string[];
+}
+
+export function threadMessageCount(thread: ThreadData): number {
+  return thread.deferredHistory?.count ?? thread.messages.length;
 }
 
 export interface AppData {
@@ -311,8 +322,17 @@ function normalizeMessages(messages: MessageData[], messageIds: Set<string>, thr
   }
 }
 
+export function normalizeThreadHistory(thread: ThreadData): void {
+  if (thread.messages.length % 2 !== 0) { throw new Error('Invalid ArkData conversation history'); }
+  normalizeMessages(thread.messages, new Set<string>(), thread);
+  if (thread.compaction !== undefined) { validateCompaction(thread.compaction, thread); }
+  if (thread.memoryReviewedMessageId !== undefined && !thread.messages.some((message) => message.role === 'user' && message.id === thread.memoryReviewedMessageId)) {
+    throw new Error(t('本地记忆状态损坏，原文件已保留。'));
+  }
+}
+
 // The repository already owns its decoded records and can validate them in place.
-export function normalizeAppData(decoded: AppData): AppData {
+export function normalizeAppData(decoded: AppData, allowDeferredHistory: boolean = false): AppData {
   const data = decoded as ExperimentalAppData;
   if (!data || ![1, 2].includes(data.version) || !data.config || !Array.isArray(data.threads) ||
     typeof data.activeThreadId !== 'string' || typeof data.config.configured !== 'boolean' || typeof data.config.baseUrl !== 'string' ||
@@ -391,10 +411,10 @@ export function normalizeAppData(decoded: AppData): AppData {
       (thread.draft !== undefined && (typeof thread.draft !== 'string' || thread.draft.length > 24000))) {
       throw new Error(t("本地会话管理数据损坏，原文件已保留。"));
     }
-    normalizeMessages(thread.messages, new Set<string>(), thread);
-    if (thread.compaction !== undefined) { validateCompaction(thread.compaction, thread); }
-    if (thread.memoryReviewedMessageId !== undefined && !thread.messages.some((message) => message.role === 'user' && message.id === thread.memoryReviewedMessageId)) {
-      throw new Error(t('本地记忆状态损坏，原文件已保留。'));
+    if (thread.deferredHistory === undefined) { normalizeThreadHistory(thread); }
+    else if (!allowDeferredHistory || thread.messages.length !== 0 || !Number.isSafeInteger(thread.deferredHistory.count) ||
+      thread.deferredHistory.count < 0 || thread.deferredHistory.count % 2 !== 0) {
+      throw new Error('Invalid unloaded conversation history');
     }
   }
   if (data.activeThreadId.length > 0 && !threadIds.has(data.activeThreadId)) {
