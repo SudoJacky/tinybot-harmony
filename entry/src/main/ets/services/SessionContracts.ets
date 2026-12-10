@@ -17,6 +17,7 @@ export interface ThreadCheckpoint { threadId: string; messageId?: string; }
 
 export interface SessionRepository {
   loadStartup?(): Promise<AppData>;
+  promoteHistoryOrders?(): Promise<void>;
   loadHistory?(thread: ThreadData, retainRows?: boolean): Promise<MessageData[]>;
   load(): Promise<AppData>;
   // Capture call-time values synchronously. Omitted IDs mean a full save; otherwise unchanged threads are reused.

@@ -6,11 +6,27 @@ import { ArkDataRecords, StoredRecord } from './ArkDataRecords';
 import { ProviderProfile, migrateProfiles, validateProviderProfiles } from '../model/ProviderProfiles';
 
 export const MESSAGE_SCOPE_PREFIX = 'thread-messages:';
+export const MESSAGE_ORDER_SCOPE = 'thread-message-order';
 const TRANSCRIPT_BATCH_SIZE = 32;
-interface ThreadManifest { version: number; metadata: string; messageIds: string[]; legacyTeams?: boolean; }
-interface SavedThread { manifest: string; messages?: Map<string, string>; capture?: CapturedThread; legacy?: boolean; deferredIds?: string[]; }
+interface ThreadManifest {
+  version: number;
+  metadata: string;
+  messageCount?: number;
+  messageIds?: string[];
+  legacyTeams?: boolean;
+}
+interface SavedThread {
+  manifest: string;
+  hasOrder: boolean;
+  order?: string;
+  legacyIds?: string[];
+  unreadCount?: number;
+  messages?: Map<string, string>;
+  capture?: CapturedThread;
+  legacy?: boolean;
+}
 interface ConversationIndex { metadata: string; threadIds: string[]; }
-interface PendingTranscript { thread: ThreadData; manifest: string; messageIds: string[]; }
+interface PendingTranscript { thread: ThreadData; saved: SavedThread; count: number; }
 
 // Launcher requests need the saved provider settings, without loading conversations or starting a UI session.
 export async function savedProviderProfiles(db: ArkDataRecords): Promise<ProviderProfile[]> {
@@ -27,9 +43,20 @@ function appIndex(snapshot: CapturedRecords): string {
   return JSON.stringify(index);
 }
 
-function threadManifest(thread: CapturedThread, messageIdsJson: string = thread.messageIdsJson): string {
-  const legacyTeams = thread.legacyTeams === undefined ? '' : ',"legacyTeams":' + String(thread.legacyTeams);
-  return '{"version":2,"metadata":' + JSON.stringify(thread.metadata) + ',"messageIds":' + messageIdsJson + legacyTeams + '}';
+function threadManifest(metadata: string, count: number, legacyTeams?: boolean): string {
+  const manifest: ThreadManifest = { version: 3, metadata: metadata, messageCount: count, legacyTeams: legacyTeams };
+  return JSON.stringify(manifest);
+}
+
+function validateMessageIds(ids: string[], count: number): string[] {
+  if (!Array.isArray(ids) || ids.length !== count || ids.length % 2 !== 0 || new Set(ids).size !== ids.length ||
+    ids.some((id) => typeof id !== 'string' || !id)) { throw new Error('Invalid ArkData conversation message order'); }
+  return ids;
+}
+
+function parseMessageOrder(order: string | undefined, count: number): string[] {
+  if (order === undefined) { throw new Error('ArkData conversation message order is missing'); }
+  return validateMessageIds(JSON.parse(order) as string[], count);
 }
 
 function savedRow(thread: SavedThread | undefined, id: string): string | undefined {
@@ -39,16 +66,22 @@ function savedRow(thread: SavedThread | undefined, id: string): string | undefin
 function threadChanges(records: StoredRecord[], id: string, thread: CapturedThread, previous?: SavedThread): SavedThread {
   if (previous?.capture === thread) { return previous; }
   if (thread.deferredHistory !== undefined) {
-    if (!previous?.deferredIds || previous.deferredIds.length !== thread.deferredHistory.count || thread.messages.size !== 0) {
+    if (!previous || previous.unreadCount !== thread.deferredHistory.count || thread.messageCount !== 0) {
       throw new Error('Missing saved transcript for unloaded conversation: ' + id);
     }
-    const manifest = threadManifest(thread, JSON.stringify(previous.deferredIds));
+    const manifest = threadManifest(thread.metadata, thread.deferredHistory.count, thread.legacyTeams);
+    let order = previous.order;
+    if (!previous.hasOrder) {
+      if (!previous.legacyIds) { throw new Error('Missing saved message order'); }
+      order = JSON.stringify(previous.legacyIds);
+      records.push({ scope: MESSAGE_ORDER_SCOPE, id: id, text: order });
+    }
     if (manifest !== previous.manifest) { records.push({ scope: 'thread', id: id, text: manifest }); }
-    return { manifest: manifest, deferredIds: previous.deferredIds, messages: previous.messages, capture: thread };
+    return { manifest: manifest, hasOrder: true, order: order, unreadCount: previous.unreadCount,
+      messages: previous.messages, capture: thread };
   }
-  if (previous?.deferredIds && !previous.messages) { throw new Error('Cannot overwrite unloaded conversation: ' + id); }
-  const manifest = previous?.capture?.metadata === thread.metadata && previous.capture.messageIdsJson === thread.messageIdsJson &&
-    previous.capture.legacyTeams === thread.legacyTeams ? previous.manifest : threadManifest(thread);
+  if (previous?.unreadCount !== undefined && !previous.messages) { throw new Error('Cannot overwrite unloaded conversation: ' + id); }
+  const manifest = threadManifest(thread.metadata, thread.messageCount, thread.legacyTeams);
   const scope = MESSAGE_SCOPE_PREFIX + id;
   if (previous?.legacy) {
     // Convert an inline transcript atomically on its first change. An unrelated save can leave it in place.
@@ -62,6 +95,9 @@ function threadChanges(records: StoredRecord[], id: string, thread: CapturedThre
     previous = undefined;
   }
   if (manifest !== previous?.manifest) { records.push({ scope: 'thread', id: id, text: manifest }); }
+  if (!previous?.hasOrder || previous.order !== thread.messageIdsJson) {
+    records.push({ scope: MESSAGE_ORDER_SCOPE, id: id, text: thread.messageIdsJson });
+  }
   if (!thread.sameRows(previous?.capture)) {
     const row = thread.changedRow(previous?.capture);
     if (row) {
@@ -76,7 +112,7 @@ function threadChanges(records: StoredRecord[], id: string, thread: CapturedThre
       });
     }
   }
-  return { manifest: manifest, capture: thread };
+  return { manifest: manifest, hasOrder: true, order: thread.messageIdsJson, capture: thread };
 }
 
 function decodeHistory(ids: string[], rows: Map<string, string>): MessageData[] {
@@ -112,15 +148,41 @@ export class ArkDataConversationStore implements SessionRepository {
   async loadHistory(thread: ThreadData, retainRows: boolean = true): Promise<MessageData[]> {
     await this.pending;
     const saved = this.saved.get(thread.id);
-    if (!thread.deferredHistory || !saved?.deferredIds || saved.deferredIds.length !== thread.deferredHistory.count) {
+    if (!thread.deferredHistory || !saved || saved.unreadCount !== thread.deferredHistory.count) {
       throw new Error('Missing saved transcript for unloaded conversation: ' + thread.id);
     }
-    const messages = saved.messages ?? await (await this.database()).readScope(MESSAGE_SCOPE_PREFIX + thread.id);
+    const db = await this.database();
+    const order = saved.hasOrder ? saved.order ?? await db.read(MESSAGE_ORDER_SCOPE, thread.id) : undefined;
+    const ids = saved.legacyIds ?? parseMessageOrder(order, saved.unreadCount);
+    const messages = saved.messages ?? await db.readScope(MESSAGE_SCOPE_PREFIX + thread.id);
     const loaded = copyThreadForMetadataSave(thread);
-    loaded.messages = decodeHistory(saved.deferredIds, messages);
+    loaded.messages = decodeHistory(ids, messages);
     normalizeThreadHistory(loaded);
-    if (retainRows) { saved.messages = messages; }
+    if (retainRows) { saved.messages = messages; saved.order = order; }
     return loaded.messages;
+  }
+
+  // Upgrade inline ID lists after the chat is ready, with one atomic save.
+  promoteHistoryOrders(): Promise<void> {
+    if (!Array.from(this.saved.values()).some((thread) => !thread.hasOrder && thread.legacyIds !== undefined)) {
+      return Promise.resolve();
+    }
+    const result = this.pending.then(async () => {
+      const next = new Map(this.saved);
+      const changes: StoredRecord[] = [];
+      this.saved.forEach((saved, id) => {
+        if (saved.hasOrder || !saved.legacyIds) { return; }
+        const legacy = JSON.parse(saved.manifest) as ThreadManifest;
+        const manifest = threadManifest(legacy.metadata, saved.legacyIds.length, legacy.legacyTeams);
+        const order = JSON.stringify(saved.legacyIds);
+        changes.push({ scope: 'thread', id: id, text: manifest }, { scope: MESSAGE_ORDER_SCOPE, id: id, text: order });
+        next.set(id, { manifest: manifest, hasOrder: true, order: saved.messages ? order : undefined,
+          unreadCount: saved.unreadCount, messages: saved.messages, capture: saved.capture });
+      });
+      if (changes.length) { await (await this.database()).commit(changes); this.saved = next; }
+    });
+    this.pending = result.catch(() => { this.failed = true; });
+    return result;
   }
 
   private async readIndex(deferHistory: boolean): Promise<AppData> {
@@ -144,32 +206,42 @@ export class ArkDataConversationStore implements SessionRepository {
         let thread = value as ThreadData;
         if (Array.isArray(thread.messages)) {
           const inline = new CapturedThread(thread);
-          saved.set(id, { manifest: threadManifest(inline), messages: inline.messages, legacy: true });
+          saved.set(id, { manifest: threadManifest(inline.metadata, inline.messageCount, inline.legacyTeams),
+            hasOrder: false, messages: inline.messages, legacy: true });
         } else {
           const manifest = value as ThreadManifest;
-          if (manifest.version !== 2 || typeof manifest.metadata !== 'string' || !Array.isArray(manifest.messageIds) ||
-            manifest.messageIds.length % 2 !== 0 || new Set(manifest.messageIds).size !== manifest.messageIds.length ||
-            manifest.messageIds.some((key) => typeof key !== 'string' || !key) ||
+          const hasOrder = manifest.version === 3;
+          if ((manifest.version !== 2 && !hasOrder) || typeof manifest.metadata !== 'string' ||
             (manifest.legacyTeams !== undefined && typeof manifest.legacyTeams !== 'boolean')) {
             throw new Error('Invalid ArkData conversation manifest');
           }
+          const ids = hasOrder ? undefined : validateMessageIds(manifest.messageIds ?? [], manifest.messageIds?.length ?? -1);
+          const count = ids?.length ?? manifest.messageCount ?? -1;
+          if (!Number.isSafeInteger(count) || count < 0 || count % 2 !== 0) { throw new Error('Invalid ArkData conversation message count'); }
           thread = JSON.parse(manifest.metadata) as ThreadData;
           if (thread.deferredHistory !== undefined) { throw new Error('Unexpected unloaded history in stored conversation'); }
+          const savedThread: SavedThread = { manifest: text, hasOrder: hasOrder, legacyIds: ids };
           if (deferHistory) {
             thread.messages = [];
-            thread.deferredHistory = { count: manifest.messageIds.length, legacyTeams: manifest.legacyTeams };
-            saved.set(id, { manifest: text, deferredIds: manifest.messageIds });
-          } else { pending.push({ thread: thread, manifest: text, messageIds: manifest.messageIds }); }
+            thread.deferredHistory = { count: count, legacyTeams: manifest.legacyTeams };
+            savedThread.unreadCount = count;
+          } else { pending.push({ thread: thread, saved: savedThread, count: count }); }
+          saved.set(id, savedThread);
         }
         if (thread.id !== id) { throw new Error('ArkData conversation does not match its index'); }
         data.threads.push(thread);
       }
       if (pending.length === 0) { continue; }
+      const orderedIds = pending.filter((item) => item.saved.hasOrder).map((item) => item.thread.id);
+      const orders = orderedIds.length ? await db.readScope(MESSAGE_ORDER_SCOPE, orderedIds) : new Map<string, string>();
       const scopes = await db.readScopes(pending.map((item) => MESSAGE_SCOPE_PREFIX + item.thread.id));
       for (const item of pending) {
         const messages = scopes.get(MESSAGE_SCOPE_PREFIX + item.thread.id) ?? new Map<string, string>();
-        item.thread.messages = decodeHistory(item.messageIds, messages);
-        saved.set(item.thread.id, { manifest: item.manifest, messages: messages });
+        const order = orders.get(item.thread.id);
+        const ids = item.saved.legacyIds ?? parseMessageOrder(order, item.count);
+        item.thread.messages = decodeHistory(ids, messages);
+        item.saved.messages = messages;
+        item.saved.order = order;
       }
     }
     const loaded = normalizeAppData(data, deferHistory);
@@ -189,19 +261,22 @@ export class ArkDataConversationStore implements SessionRepository {
       if (index !== this.index) { changes.push({ scope: 'app', id: 'index', text: index }); }
       const next = new Map<string, SavedThread>();
       snapshot.threads.forEach((thread, id) => { next.set(id, threadChanges(changes, id, thread, this.saved.get(id))); });
-      this.saved.forEach((before, id) => {
-        if (next.has(id)) { return; }
+      for (const id of this.saved.keys()) {
+        if (next.has(id)) { continue; }
+        const before = this.saved.get(id)!;
         changes.push({ scope: 'thread', id: id });
+        if (before.hasOrder) { changes.push({ scope: MESSAGE_ORDER_SCOPE, id: id }); }
         if (!before.legacy) {
-          if (before.deferredIds) {
-            for (const key of before.deferredIds) { changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key }); }
+          if (before.unreadCount !== undefined) {
+            const ids = before.legacyIds ?? parseMessageOrder(before.order ?? await db.read(MESSAGE_ORDER_SCOPE, id), before.unreadCount);
+            for (const key of ids) { changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key }); }
           } else {
             (before.capture?.messages || before.messages)?.forEach((_text, key) => {
               changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key });
             });
           }
         }
-      });
+      }
       await db.commit(changes);
       this.index = index; this.saved = next;
     });

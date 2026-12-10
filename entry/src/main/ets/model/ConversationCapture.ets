@@ -29,6 +29,7 @@ export interface CapturedMessageRow { id: string; text: string; }
 export class CapturedThread {
   readonly metadata: string;
   readonly messageIdsJson: string;
+  readonly messageCount: number;
   readonly deferredHistory?: DeferredHistory;
   readonly legacyTeams?: boolean;
   private rows: Map<string, string>;
@@ -43,6 +44,7 @@ export class CapturedThread {
     const deferred = thread.deferredHistory;
     this.deferredHistory = deferred ? { count: deferred.count, legacyTeams: deferred.legacyTeams } : undefined;
     this.sourceMessages = thread.messages;
+    this.messageCount = thread.messages.length;
     if (previous && checkpoint?.threadId === thread.id && previous.sourceMessages === thread.messages &&
       previous.rows.size === thread.messages.length) {
       const id = checkpoint.messageId;

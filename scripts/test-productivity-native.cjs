@@ -3194,7 +3194,8 @@ async function test(name, run) {
     assert.deepEqual(Array.from(startup.threads, item => item.id), startupData.threads.map(item => item.id));
     assert.deepEqual(JSON.parse(JSON.stringify(startup.threads.map(item => item.messages))), startupData.threads.map(item => item.messages));
     assert.deepEqual(reads.slice(0, 2), ['app', 'thread']);
-    assert.deepEqual(reads.slice(2).map(scopes => scopes.length), [32, 32, 32, 4]);
+    assert.deepEqual(reads.slice(2).filter(Array.isArray).map(scopes => scopes.length), [32, 32, 32, 4]);
+    assert.equal(reads.filter(scope => scope === 'thread-message-order').length, 4);
     const unread = await startupStore.loadStartup();
     delete unread.threads[1].deferredHistory;
     await assert.rejects(startupStore.save(unread, ['startup-1']), /Cannot overwrite unloaded conversation/);
@@ -3211,7 +3212,10 @@ async function test(name, run) {
     }, undefined, undefined, callback => { startupFrames.push(callback); });
     await lazySession.initialize(true);
     assert.equal(lazySession.state.ready, true, lazySession.state.error);
-    assert.deepEqual(reads, ['app', 'thread', 'thread-messages:startup-0']);
+    assert.deepEqual(reads, ['app', 'thread', 'thread-message-order', 'thread-messages:startup-0']);
+    const summary = JSON.parse(await startupDb.read('thread', 'startup-1'));
+    assert.equal(summary.messageCount, 2);
+    assert.equal(summary.messageIds, undefined);
     assert.equal(lazySession.snapshot().threads[1].deferredHistory.count, 2);
     assert.equal(lazySession.state.contextTokens, 0);
     assert.equal(startupFrames.length, 1);
@@ -3219,19 +3223,22 @@ async function test(name, run) {
     assert.ok(lazySession.state.contextTokens > 0);
 
     assert.equal(await lazySession.renameThread('startup-1', 'First rename'), true, lazySession.state.error);
-    const untouchedIds = startupStore.saved.get('startup-2').deferredIds;
-    let untouchedSerializations = 0;
-    Object.defineProperty(untouchedIds, 'toJSON', { value() { untouchedSerializations++; return Array.from(this); } });
+    const untouched = startupStore.saved.get('startup-2');
+    const untouchedManifest = untouched.manifest;
+    let untouchedReads = 0;
+    Object.defineProperty(untouched, 'manifest', { get() { untouchedReads++; return untouchedManifest; } });
     assert.equal(await lazySession.renameThread('startup-1', 'Renamed before reading'), true, lazySession.state.error);
-    assert.equal(untouchedSerializations, 0, 'A metadata save reuses the captured index of other unopened chats');
+    assert.equal(untouchedReads, 0, 'A metadata save reuses the captured summary of other unopened chats');
     assert.equal((await startupDb.readScope('thread-messages:startup-1')).size, 2);
-    assert.deepEqual(reads, ['app', 'thread', 'thread-messages:startup-0'], 'Metadata edits must not load the transcript');
+    assert.deepEqual(reads, ['app', 'thread', 'thread-message-order', 'thread-messages:startup-0'],
+      'Metadata edits must not load the transcript or message order');
     assert.equal(await lazySession.selectThread('startup-1'), true, lazySession.state.error);
     assert.equal(reads.at(-1), 'thread-messages:startup-1');
     assert.equal(lazySession.snapshot().threads[1].messages[1].content, 'Answer');
     assert.equal(lazySession.snapshot().threads[1].title, 'Renamed before reading');
     assert.equal(await lazySession.deleteThread('startup-2'), true, lazySession.state.error);
     assert.equal((await startupDb.readScope('thread-messages:startup-2')).size, 0);
+    assert.equal(await startupDb.read('thread-message-order', 'startup-2'), undefined);
     assert.ok(!reads.includes('thread-messages:startup-2'), 'Deletion uses the stored message IDs');
 
     const share = lazySession.activeSnapshot();
@@ -3247,6 +3254,9 @@ async function test(name, run) {
     const olderId = 'startup-3', cleanId = 'startup-4';
     const olderManifest = JSON.parse(await startupDb.read('thread', olderId));
     const cleanManifest = JSON.parse(await startupDb.read('thread', cleanId));
+    olderManifest.version = 2;
+    olderManifest.messageIds = JSON.parse(await startupDb.read('thread-message-order', olderId));
+    delete olderManifest.messageCount;
     delete olderManifest.legacyTeams;
     delete cleanManifest.legacyTeams;
     const question = JSON.parse(await startupDb.read('thread-messages:' + olderId, 'q'));
@@ -3261,6 +3271,7 @@ async function test(name, run) {
     }] };
     await startupDb.commit([
       { scope: 'thread', id: olderId, text: JSON.stringify(olderManifest) },
+      { scope: 'thread-message-order', id: olderId },
       { scope: 'thread', id: cleanId, text: JSON.stringify(cleanManifest) },
       { scope: 'thread-messages:' + olderId, id: 'q', text: JSON.stringify(question) }
     ]);
@@ -3279,6 +3290,8 @@ async function test(name, run) {
       await new Promise(resolve => setTimeout(resolve, 4));
     }
     assert.equal(JSON.parse(await startupDb.read('thread', cleanId)).legacyTeams, false);
+    assert.equal(JSON.parse(await startupDb.read('thread', olderId)).version, 3);
+    assert.deepEqual(JSON.parse(await startupDb.read('thread-message-order', olderId)), olderManifest.messageIds);
     const compatible = compatibilitySession.snapshot();
     const historyArchive = compatible.threads.find(thread => thread.parentThreadId === olderId && thread.subagent?.mode === 'history');
     assert.ok(historyArchive?.messages.some(message => message.content === 'Old plan'));

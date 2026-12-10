@@ -626,6 +626,10 @@ export class SessionService {
           void this.resources.activateProjectFolders(projects).catch((error: Error) =>
             Diagnostics.log('warn', 'workspace', 'folder_startup_failed', undefined, error));
         }
+        if (this.repository.promoteHistoryOrders) {
+          void this.repository.promoteHistoryOrders().catch((error: Error) =>
+            Diagnostics.log('error', 'storage', 'history_order_upgrade_failed', undefined, error));
+        }
         this.scheduleTeamHistoryMigration(this.data.threads);
       });
     }
