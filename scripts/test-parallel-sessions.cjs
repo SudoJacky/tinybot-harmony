@@ -251,12 +251,14 @@ async function main() {
     const commit = gate();
     let persisting = false;
     f.repository.beforeSave = async () => { persisting = true; await commit.promise; };
-    const selection = f.app.selectThread('b');
+    let opened = '';
+    const selection = f.app.selectThread('b', () => { opened = f.app.active.id; });
     await until(() => persisting);
+    assert.equal(opened, 'b', 'The destination is shown while the selection write is pending');
     assert.equal(f.session.canNavigate, false, 'Selection owns the service write lock until it commits');
     assert.equal(f.app.canNavigateNow, false);
     assert.equal(await f.session.selectThread('a'), false);
-    assert.equal(f.app.active.id, 'a');
+    assert.equal(f.app.active.id, 'b');
     assert.equal(f.app.canNavigate, true, 'A pending selection does not disable the whole interface');
     assert.equal(f.app.busy, false);
     f.session.setDraft('Draft during selection', 'a');
@@ -266,7 +268,29 @@ async function main() {
     assert.equal(f.app.active.id, 'b');
     assert.equal(thread(f, 'a', true).draft, 'Draft during selection');
     assert.equal(f.app.canNavigateNow, true);
-    console.log('PASS selection keeps its live write lock without publishing a global saving state');
+    console.log('PASS selection shows the chat before storage and keeps the write lock without a global saving state');
+  }
+  {
+    const f = await fixture();
+    let inspections = 0;
+    const inspect = AgentRuntime.prototype.inspectContext;
+    AgentRuntime.prototype.inspectContext = function(...args) { inspections++; return inspect.apply(this, args); };
+    f.resources.ensureWorkspace = async () => { throw Error('Workspace is unavailable'); };
+    try {
+      assert.equal(await f.app.selectThread('b'), true);
+      assert.equal(await f.app.selectThread('a'), true);
+      assert.equal(await f.app.selectThread('b'), true);
+      assert.equal(inspections, 1, 'Revisiting a chat reuses a current estimate');
+      assert.equal(await f.session.setSettingsToggle('webEnabled', false), true);
+      const afterSettings = inspections;
+      assert.equal(await f.app.selectThread('a'), true);
+      assert.equal(inspections, afterSettings + 1, 'A changed tool catalog invalidates previous estimates');
+      f.session.setDraft('Try using the workspace');
+      await f.session.send();
+      assert.equal(f.requests.length, 0);
+      assert.match(thread(f, 'a').messages.at(-1).error, /Workspace is unavailable/);
+    } finally { AgentRuntime.prototype.inspectContext = inspect; }
+    console.log('PASS switching reuses current estimates and checks workspace availability when sending');
   }
   {
     const f = await fixture(data => {

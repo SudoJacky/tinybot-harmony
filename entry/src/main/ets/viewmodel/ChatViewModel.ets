@@ -72,17 +72,18 @@ export class ChatViewModel {
   searchQuery: string = '';
   searchMessageId: string = '';
   messageSearchRequest: number = 0;
-  async openMessage(threadId: string, messageId: string, query: string = ''): Promise<boolean> {
-    if (!await this.selectThread(threadId)) { return false; }
-    const length = this.active.records.length;
-    const index = this.active.records.findIndex((message) => message.id === messageId);
-    const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
-    this.historyWindowEnd = end < length ? end : 0;
-    this.visibleMessageCount = 60;
-    this.searchQuery = query;
-    this.searchMessageId = index >= 0 ? messageId : '';
-    this.messageSearchRequest++;
-    return true;
+  openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
+    return this.selectThread(threadId, () => {
+      const length = this.active.records.length;
+      const index = this.active.records.findIndex((message) => message.id === messageId);
+      const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
+      this.historyWindowEnd = end < length ? end : 0;
+      this.visibleMessageCount = 60;
+      this.searchQuery = query;
+      this.searchMessageId = index >= 0 ? messageId : '';
+      this.messageSearchRequest++;
+      onOpened?.();
+    });
   }
   loading: boolean = false;
   busy: boolean = false;
@@ -389,7 +390,7 @@ export class ChatViewModel {
     return this.requireSession().switchThreadWorkspace(threadId, projectId);
   }
   get canNavigateNow(): boolean { return this.session?.canNavigate ?? this.canNavigate; }
-  selectThread(id: string): Promise<boolean> { return this.requireSession().selectThread(id); }
+  selectThread(id: string, onOpened?: () => void): Promise<boolean> { return this.requireSession().selectThread(id, onOpened); }
   deleteThread(id: string): Promise<boolean> { return this.requireSession().deleteThread(id); }
   deleteThreads(ids: string[]): Promise<boolean> { return this.requireSession().deleteThreads(ids); }
   renameThread(id: string, value: string): Promise<boolean> { return this.requireSession().renameThread(id, value); }
