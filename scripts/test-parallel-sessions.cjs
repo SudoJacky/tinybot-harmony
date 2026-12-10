@@ -359,6 +359,13 @@ async function main() {
     f.app.setDraft('/team /skill:report summarize');
     const draft = f.app.contextDraft.find(row => row.id === 'draft-text');
     assert.equal(draft.tokens, estimateTextTokens(expandSkillCommand('/skill:report summarize', [skill])));
+    const draftItems = f.app.contextDraft;
+    assert.equal(f.app.contextUsed, f.app.contextTokens + draftItems.reduce((sum, item) => sum + item.tokens, 0));
+    assert.equal(f.app.contextDraft, draftItems, 'The meter and details reuse one estimate');
+    f.app.setPanelContext('Panel reference');
+    assert.notEqual(f.app.contextDraft, draftItems);
+    assert.ok(f.app.contextDraft.some(row => row.id === 'draft-references'));
+    f.app.setPanelContext('');
     const before = preview.messages.map(m => m.content);
     assert.ok(before.some(text => text.includes('<team>')));
     assert.ok(before.some(text => text.includes('shared task board')));
