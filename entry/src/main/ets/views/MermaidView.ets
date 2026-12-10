@@ -1,4 +1,4 @@
-import { webview } from '@kit.ArkWeb';
+import lazy { webview } from '@kit.ArkWeb';
 import { image } from '@kit.ImageKit';
 import { Motion, Space } from '../common/Theme';
 import { ShuffleLoader } from '../common/ShuffleLoader';

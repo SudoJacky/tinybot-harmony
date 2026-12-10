@@ -3,7 +3,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { ColorPalette } from '../common/ColorPalette';
 import { IS_PC } from '../common/DeviceForm';
 import { Font, Motion, Radius, Space, Styles } from '../common/Theme';
-import { webview } from '@kit.ArkWeb';
+import lazy { webview } from '@kit.ArkWeb';
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
