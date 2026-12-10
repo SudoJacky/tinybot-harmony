@@ -3284,12 +3284,24 @@ async function test(name, run) {
     assert.equal(shown.length, 60);
     assert.equal(shown[0].id, 'page-120');
     assert.equal(pagingSession.snapshot().threads[0].messages.length, 0, 'A displayed page is not a save candidate');
+
+    const { Cancellation: SearchCancellation } = loadSource('services/Cancellation');
+    const matches = await pagingSession.searchDeferredHistories('message 17', new SearchCancellation());
+    assert.equal(matches.get('long-chat').messageId, 'page-17');
+    assert.match(matches.get('long-chat').excerpt, /Message 17/);
+    assert.deepEqual(pageReads, [60, 64], 'Search stops after the first matching batch');
+    assert.equal(shown.length, 60, 'Search does not publish or retain the transcript');
+    assert.equal(pagingSession.snapshot().threads[0].deferredHistory.count, 180);
+    const cancelled = new SearchCancellation(); cancelled.cancel();
+    await assert.rejects(pagingSession.searchDeferredHistories('message', cancelled), error => error.code === 'CANCELLED');
+    assert.deepEqual(pageReads, [60, 64]);
+
     await pagingSession.loadEarlierHistory('long-chat');
-    assert.deepEqual(pageReads, [60, 60]);
+    assert.deepEqual(pageReads, [60, 64, 60]);
     assert.equal(shown.length, 120);
     assert.equal(shown[0].id, 'page-60');
     await pagingSession.loadContextStatistics('long-chat');
-    assert.deepEqual(pageReads, [60, 60, 'full']);
+    assert.deepEqual(pageReads, [60, 64, 60, 'full']);
     assert.equal(pagingSession.snapshot().threads[0].messages.length, 180);
     assert.ok(pagingSession.state.contextTokens > 0);
     console.log('  Long chats read one page at startup, prepend an older page and load the complete context on demand');

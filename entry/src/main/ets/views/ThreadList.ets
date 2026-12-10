@@ -371,8 +371,8 @@ export struct ThreadList {
   private updateQuery(query: string): void {
     if (this.query === query) { return; }
     this.query = query;
-    if (query.trim() && this.app.hasDeferredHistories) {
-      this.app.loadHistoryForSearch().catch((error: Error) => { this.app.error = (error as Error).message; });
+    if (this.app.hasDeferredHistories || this.app.searchingHistories) {
+      this.app.searchConversationHistory(query).catch((error: Error) => { this.app.error = error.message; });
     }
     this.visibleCounts = {};
     this.selectedIds = [];

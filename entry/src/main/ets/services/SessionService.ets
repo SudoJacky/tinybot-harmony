@@ -51,6 +51,7 @@ import { Cancellation } from './Cancellation';
 import { ToolSet } from './ToolSet';
 import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData, threadMessageCount } from '../model/Conversation';
 import { copyThreadForMetadataSave } from '../model/ConversationCapture';
+import { ThreadSearchMatch } from '../model/SessionManagement';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelReference, ProviderProfile, availableModels, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
@@ -335,14 +336,23 @@ export class SessionService {
     await this.exclusive(() => this.hydrateHistory(this.requireThread(id)));
   }
 
-  async loadAllHistories(): Promise<void> {
-    const pending = this.data.threads.filter((thread) => thread.deferredHistory !== undefined).map((thread) => thread.id);
+  async searchDeferredHistories(needle: string, cancellation: Cancellation): Promise<Map<string, ThreadSearchMatch>> {
+    const results = new Map<string, ThreadSearchMatch>();
+    const pending = this.data.threads.filter((thread) => thread.deferredHistory !== undefined &&
+      thread.sideChatContext === undefined && thread.subagent === undefined).map((thread) => thread.id);
     for (const id of pending) {
+      cancellation.check();
       await this.exclusive(async () => {
+        cancellation.check();
         const thread = this.data.threads.find((item) => item.id === id);
-        if (thread) { await this.hydrateHistory(thread); }
+        if (thread?.deferredHistory) {
+          if (!this.repository.searchHistory) { throw new Error('The conversation repository cannot search unloaded history'); }
+          const match = await this.repository.searchHistory(thread, needle, cancellation);
+          if (match) { results.set(id, match); }
+        }
       });
     }
+    return results;
   }
 
   async completeSnapshot(): Promise<AppData> {

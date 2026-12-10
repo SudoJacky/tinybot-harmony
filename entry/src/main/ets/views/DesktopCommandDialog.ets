@@ -22,17 +22,19 @@ export struct DesktopCommandDialog {
 
   aboutToAppear(): void { this.updateQuery(''); }
 
-  private updateQuery(query: string): void {
+  private updateQuery(query: string, requestHistory: boolean = true): void {
     this.query = query;
     this.selected = 0;
     const needle = query.trim();
     const threads = needle.startsWith('>') || !this.app.canNavigate ? [] : this.app.filteredThreads(needle, false);
-    this.results = desktopCommandResults(this.commands, query, threads, this.app.projects, t('普通聊天'));
+    this.results = desktopCommandResults(this.commands, query, threads, this.app.projects, t('普通聊天'),
+      (thread, text) => this.app.threadSearchMatch(thread, text));
     this.scroller.scrollEdge(Edge.Top);
-    if (needle && !needle.startsWith('>') && this.app.canNavigate && this.app.hasDeferredHistories) {
-      this.app.loadHistoryForSearch().then(() => {
-        if (!this.accepted && this.query === query) { this.updateQuery(query); }
-      }).catch((error: Error) => { this.app.error = (error as Error).message; });
+    if (requestHistory && this.app.canNavigate && (this.app.hasDeferredHistories || this.app.searchingHistories)) {
+      const text = needle.startsWith('>') ? '' : needle;
+      this.app.searchConversationHistory(text).then(() => {
+        if (text && !this.accepted && this.query === query) { this.updateQuery(query, false); }
+      }).catch((error: Error) => { this.app.error = error.message; });
     }
   }
 

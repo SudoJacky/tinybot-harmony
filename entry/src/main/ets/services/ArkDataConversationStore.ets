@@ -1,5 +1,7 @@
 import { AppData, MessageData, ThreadData, normalizeAppData, normalizeThreadHistory } from '../model/Conversation';
 import { ConversationCapture, CapturedRecords, CapturedThread, copyThreadForMetadataSave } from '../model/ConversationCapture';
+import { searchMessages, ThreadSearchMatch } from '../model/SessionManagement';
+import { Cancellation } from './Cancellation';
 import { SessionRepository, ThreadCheckpoint } from './SessionContracts';
 import { ArkDataRecords, StoredRecord } from './ArkDataRecords';
 
@@ -178,6 +180,30 @@ export class ArkDataConversationStore implements SessionRepository {
     normalizeThreadHistory(loaded, false);
     saved.order = order;
     return loaded.messages;
+  }
+
+  async searchHistory(thread: ThreadData, needle: string, cancellation: Cancellation): Promise<ThreadSearchMatch | undefined> {
+    await this.pending;
+    cancellation.check();
+    const saved = this.saved.get(thread.id);
+    if (!thread.deferredHistory || !saved || saved.unreadCount !== thread.deferredHistory.count) {
+      throw new Error('Missing saved transcript for search: ' + thread.id);
+    }
+    const db = await this.database();
+    const order = saved.hasOrder ? saved.order ?? await db.read(MESSAGE_ORDER_SCOPE, thread.id) : undefined;
+    const ids = saved.legacyIds ?? parseMessageOrder(order, saved.unreadCount);
+    let steering: ThreadSearchMatch | undefined = undefined;
+    const batchSize = 64;
+    for (let start = 0; start < ids.length; start += batchSize) {
+      cancellation.check();
+      const batch = ids.slice(start, start + batchSize);
+      const rows = await db.readScope(MESSAGE_SCOPE_PREFIX + thread.id, batch);
+      cancellation.check();
+      const match = searchMessages(decodeHistory(batch, rows), needle);
+      if (match?.messageId) { return match; }
+      if (match) { steering = match; }
+    }
+    return steering;
   }
 
   // Upgrade inline ID lists after the chat is ready, with one atomic save.

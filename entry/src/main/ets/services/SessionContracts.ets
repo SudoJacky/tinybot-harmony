@@ -5,6 +5,7 @@ import { AppData, MessageData, ModelConfig, ThreadData } from '../model/Conversa
 import { ProviderProfile } from '../model/ProviderProfiles';
 import { ExtensionSettings, SkillData } from '../model/Skills';
 import { LiveResources, McpRequest } from '../model/ResourceManagement';
+import { ThreadSearchMatch } from '../model/SessionManagement';
 import { Cancellation } from './Cancellation';
 import { AgentTools } from './AgentLoop';
 import { ContextTokenItem } from '../model/ContextBreakdown';
@@ -20,6 +21,7 @@ export interface SessionRepository {
   promoteHistoryOrders?(): Promise<void>;
   loadHistory?(thread: ThreadData, retainRows?: boolean): Promise<MessageData[]>;
   loadHistoryPage?(thread: ThreadData, end: number, limit: number): Promise<MessageData[]>;
+  searchHistory?(thread: ThreadData, needle: string, cancellation: Cancellation): Promise<ThreadSearchMatch | undefined>;
   load(): Promise<AppData>;
   // Capture call-time values synchronously. Omitted IDs mean a full save; otherwise unchanged threads are reused.
   // A checkpoint changes only metadata, or one message in addition to metadata.
