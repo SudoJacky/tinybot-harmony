@@ -1365,6 +1365,7 @@ async function test(name, run) {
     const old=model.emptyData();old.version=1;delete old.projects;
     old.threads=[{id:'legacy',title:'original',updatedAt:1,messages:[]}];old.activeThreadId='legacy';
     await repository.save(old);const session=create();await session.initialize();assert.equal(session.state.ready,true,session.state.error);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/legacy')).isDirectory(), 'Opening a legacy standalone chat provisions its workspace');
     const before=session.snapshot();failManifest=true;
     assert.equal(await session.saveProject('Failed','do not publish'),false);failManifest=false;
     assert.equal(JSON.stringify(session.snapshot()),JSON.stringify(before));
@@ -1395,9 +1396,14 @@ async function test(name, run) {
     const restart=create();await restart.initialize();assert.equal(restart.state.ready,true,restart.state.error);
     assert.equal(await restart.newThread(project.id),true);
     assert.equal(restart.workspaceId,project.workspaceId);assert.equal(restart.snapshot().projects[0].name,'Renamed');
-    await restart.selectThread('legacy');await restart.forkThread();
-    const ordinary=restart.snapshot().threads.find(t=>t.id===restart.snapshot().activeThreadId);
+    assert.equal(await restart.selectThread('legacy'),true,restart.state.error);
+    assert.equal(await restart.forkThread(),true,restart.state.error);
+    const ordinary=restart.active;
     assert.equal(ordinary.projectId,undefined);assert.equal(restart.workspaceId,ordinary.id);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/'+ordinary.id)).isDirectory(), 'A standalone fork gets its own workspace');
+    assert.equal(await restart.newThread(),true,restart.state.error);
+    assert.notEqual(restart.active.id,ordinary.id);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/'+restart.active.id)).isDirectory());
     await assert.rejects(Promise.resolve().then(()=>model.parseAppData(JSON.stringify({...data,projects:[],threads:[{...data.threads[0],projectId:project.id}]}))),/项目/);
     fs.renameSync(nativePath(root+'/workspace/'+project.workspaceId),nativePath(root+'/workspace/missing-project'));
     const missing=create();await missing.initialize();assert.equal(missing.state.ready,false);assert.match(missing.state.error,/项目工作区/);

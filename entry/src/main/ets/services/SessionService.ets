@@ -9,7 +9,7 @@ import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, MAX_FILE_ANN
 import { configurationIssues } from '../model/ConfigurationCompatibility';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
 import { AgentStep, RequestRetry, ToolExecution, toolReceipts } from '../model/Agent';
-import { projectFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
+import { projectFor, sharedWorkspaceIdFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
 import { cloudSharedFolder, SharedFolder } from '../model/SharedFolders';
 import { proposeSessionMemory, reviewSessionMemory, addMemoryDraft } from './SessionMemory';
 import { McpSettings, McpSettingsCommand, McpSettingsResult, McpSettingsHost } from './McpSettings';
@@ -640,7 +640,7 @@ export class SessionService {
     validateAttachments(items);
     if (!items.some((item) => item.original)) { return items; }
     if (!this.resources.prepareAttachments) { throw new Error('Workspace file attachment storage is unavailable.'); }
-    return this.resources.prepareAttachments(items, thread.id, workspaceIdFor(this.data, thread));
+    return this.resources.prepareAttachments(items, thread.id, sharedWorkspaceIdFor(this.data, thread));
   }
   async appendDraftAttachment(threadId: string, item: Attachment): Promise<void> {
     if (this.active.id !== threadId) { throw new Error(t('对话已切换，请在当前对话重新添加附件。')); }
@@ -812,7 +812,7 @@ export class SessionService {
   }
 
   private ensureThreadWorkspace(thread: ThreadData, data: AppData = this.data): Promise<void> {
-    return this.resources.ensureWorkspace(thread.id, workspaceIdFor(data, thread));
+    return this.resources.ensureWorkspace(thread.id, sharedWorkspaceIdFor(data, thread));
   }
 
   async saveProject(name: string, instructions: string, id?: string, folders?: SharedFolder[]): Promise<boolean> {
