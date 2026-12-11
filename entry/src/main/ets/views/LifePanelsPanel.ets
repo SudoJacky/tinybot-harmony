@@ -66,6 +66,11 @@ export struct LifePanelsPanel {
   @State private error: string = '';
   @State private pending: string[] = [];
   @State @Watch('detailChanged') private selected: string = '';
+  @State private cardTransitionKey: string = '';
+  private cardTransitionRevision: number = 0;
+  private detailOriginKey: string = '';
+  private detailOriginOffset: number = 0;
+  private returnListOffset: number = 0;
   @State private removed: boolean = false;
   @State private creating: boolean = false;
   @State private addingBuiltin: string = '';
@@ -375,6 +380,23 @@ export struct LifePanelsPanel {
       if (this.selected === key) { this.connectionStatus = connected ? t('已连接') : t('未连接'); }
     } catch (error) { if (this.selected === key) { this.connectionStatus = panelErrorText((error as Error).message); } }
   }
+
+  private setCardDetail(key: string): void {
+    if (key === this.selected) { return; }
+    const cardKey = key || this.selected;
+    const hasGridOrigin = key ? !this.selected : this.detailOriginKey === this.selected;
+    if (key && hasGridOrigin) { this.detailOriginOffset = Math.max(0, this.scrollOffset); }
+    if (!key) { this.returnListOffset = hasGridOrigin ? this.detailOriginOffset : 0; }
+    this.detailOriginKey = key && hasGridOrigin ? key : '';
+    const entry = this.entries.find((item: PanelEntry) => this.entryKey(item) === cardKey);
+    const strength = this.appearance.effectStrength;
+    const revision = ++this.cardTransitionRevision;
+    this.cardTransitionKey = entry && !entry.panel.definition.view && strength > 0.35 && hasGridOrigin ? cardKey : '';
+    if (!entry || entry.panel.definition.view || strength === 0) { this.selected = key; return; }
+    this.getUIContext().animateTo({ duration: this.cardTransitionKey ? Motion.medium : Motion.desktop, curve: Motion.standard,
+      onFinish: () => { if (this.cardTransitionRevision === revision) { this.cardTransitionKey = ''; } } },
+      () => { this.selected = key; });
+  }
   private async refresh(entry: PanelEntry, signal: Cancellation = this.cancellation): Promise<void> {
     if (!entry.panel.definition.source || entry.panel.archived || this.pending.includes(this.entryKey(entry))) { return; }
     this.pending = this.pending.concat(this.entryKey(entry));
@@ -488,6 +510,7 @@ export struct LifePanelsPanel {
   @Builder private cardSurface(key: string, detail: boolean) {
     LifePanelCard({ panel: this.entryFor(key).panel, cardSize: this.currentBoard() ? 'L' : 'M', onBoard: !!this.currentBoard(), busy: this.pending.includes(key) || this.entryFor(key).panel.runs?.[0]?.status === 'running' && this.panels().repository(this.entryFor(key).workspaceId).isRefreshing(this.entryFor(key).panel.id), detail: detail, timestamp: this.timestamp(this.entryFor(key)),
       editing: false, pageScroller: detail ? undefined : this.contentScroller,
+      sharedCardId: this.cardTransitionKey === key ? 'life-panel-card:' + key : '',
       frameHeight: !detail ? this.heightOnBoard(this.entryFor(key)) : 0, viewHeight: detail ? this.detailHeight : this.heightOnBoard(this.entryFor(key)),
       storage: this.panels().repository(this.entryFor(key).workspaceId).binding(this.entryFor(key).panel.id, this.entryFor(key).panel.configRevision),
       viewStorage: this.viewStorage(key),
@@ -500,7 +523,7 @@ export struct LifePanelsPanel {
       onMoveStart: (event: GestureEvent) => this.startMove(key, event), onMoveUpdate: (event: GestureEvent) => this.moveCard(event),
       onMoveEnd: (event: GestureEvent) => { this.dropCard(event); }, onMoveCancel: () => this.resetGesture(),
       onResize: (event: GestureEvent, finished: boolean, height: number) => { this.resizeCard(key, event, finished); },
-      onOpen: () => { this.selected = key; }, onRefresh: () => { this.refresh(this.entryFor(key)); },
+      onOpen: () => this.setCardDetail(key), onRefresh: () => { this.refresh(this.entryFor(key)); },
       onToggle: (node: string, item: string, done: boolean) => { this.change(this.entryFor(key), 'toggle', node, item, done); },
       onArchive: () => { this.change(this.entryFor(key), 'archive'); },
       onConnect: () => { this.connectionEntry = this.entryFor(key); this.openSheet('connection'); },
@@ -664,14 +687,14 @@ export struct LifePanelsPanel {
     }.height('100%').width('100%').align(Alignment.TopStart)
   }
   @Builder private task() { if (this.taskEntry) { PanelTaskPanel({ entry: this.taskEntry }) } }
-  @Builder private builtinGallery() {
-    BuiltinWidgetGallery({ adding: this.addingBuiltin, available: this.app.ready && !this.creating,
+  @Builder private builtinGallery(animateEntrance: boolean = false) {
+    BuiltinWidgetGallery({ adding: this.addingBuiltin, available: this.app.ready && !this.creating, animateEntrance: animateEntrance,
       balanceAvailable: ProviderBalanceSource.accounts().length > 0, onAdd: (id: string) => { this.addBuiltin(id); } })
   }
   @Builder private addPicker() {
     Scroll() {
       Column({ space: 16 }) {
-        this.builtinGallery()
+        this.builtinGallery(true)
         Divider().color($r('app.color.divider')).margin({ top: 4, bottom: 4 })
         Text(t('想要不一样的？')).fontSize(16).fontWeight(FontWeight.Medium).width('100%')
         Button(t('让 AI 创建')).attributeModifier(Btn.primary).width('100%').id('life-panel-create-ai')
@@ -769,7 +792,8 @@ export struct LifePanelsPanel {
         }
         }
       }.width('100%').padding({ bottom: 20 }).alignItems(HorizontalAlign.Start)
-    }.layoutWeight(1).width('100%').align(Alignment.TopStart).onAreaChange((_old: Area, area: Area) => { this.detailHeight = Math.max(200, Number(area.height) - 150); })
+    }.layoutWeight(1).width('100%').align(Alignment.TopStart).transition(TransitionEffect.OPACITY)
+      .onAreaChange((_old: Area, area: Area) => { this.detailHeight = Math.max(200, Number(area.height) - 150); })
   }
   build() {
     NavDestination() {
@@ -786,7 +810,7 @@ export struct LifePanelsPanel {
       if (this.error) { Banner({ text: this.error }) }
       if (this.removed) { Text(t('已移除')).fontSize(14).width('100%') }
       if (this.selected && this.visible().some((entry: PanelEntry) => this.entryKey(entry) === this.selected)) {
-        Button(t('返回卡片列表')).attributeModifier(Btn.textSmall).onClick(() => { this.selected = ''; })
+        Button(t('返回卡片列表')).attributeModifier(Btn.textSmall).onClick(() => this.setCardDetail(''))
         ForEach(this.visible().filter((entry: PanelEntry) => this.entryKey(entry) === this.selected), (entry: PanelEntry) => {
           this.detail(this.entryKey(entry))
         }, (entry: PanelEntry) => this.entryKey(entry))
@@ -832,6 +856,7 @@ export struct LifePanelsPanel {
               }.width('100%').height(this.boardHeight())
             }
           }.scrollable(ScrollDirection.Vertical).enableScrollInteraction(!this.dragging && !this.resizing)
+            .initialOffset({ xOffset: 0, yOffset: this.returnListOffset })
             // Web nested scrolling can bypass enableScrollInteraction(false).
             // Block its touch/fling frames during layout; edge scrollTo calls remain available.
             .onScrollFrameBegin((offset: number) => ({ offsetRemain: this.dragging || this.resizing ? 0 : offset }))
@@ -841,8 +866,11 @@ export struct LifePanelsPanel {
               this.scrollOffset = this.contentScroller.currentOffset().yOffset;
               if (this.dragging || this.resizing) { this.updateLayout(); }
             })
-            .onAreaChange((_old: Area, area: Area) => { this.viewportTop = Number(area.globalPosition.y); this.viewportHeight = Number(area.height); })
-        }.layoutWeight(1).width('100%')
+            .onAreaChange((_old: Area, area: Area) => {
+              this.returnListOffset = 0;
+              this.viewportTop = Number(area.globalPosition.y); this.viewportHeight = Number(area.height);
+            })
+        }.layoutWeight(1).width('100%').transition(TransitionEffect.OPACITY)
           // Refresh has its own gesture: block both its trigger and pull-follow during layout.
           .pullToRefresh(!this.dragging && !this.resizing)
           .pullDownRatio(this.dragging || this.resizing ? 0 : undefined)

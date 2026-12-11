@@ -157,6 +157,7 @@ export struct LifePanelCard {
   @Prop cardSize: string = '';
   @Prop detail: boolean = false;
   @Prop snapshotMode: boolean = false;
+  @Prop sharedCardId: string = '';
   desktopArtwork: boolean = false;
   widgetProbe: string = '';
   widgetActivation?: Promise<string>;
@@ -398,6 +399,7 @@ export struct LifePanelCard {
     }.width('100%').height(this.frameHeight > 0 ? this.frameHeight : undefined)
       .backgroundColor(this.panel.definition.view ? Color.Transparent : $r('app.color.surface'))
       .borderRadius(Radius.lg).border({ width: this.panel.definition.view ? 0 : 1, color: $r('app.color.divider') })
+      .geometryTransition(this.sharedCardId).transition(this.sharedCardId ? TransitionEffect.OPACITY : TransitionEffect.IDENTITY)
       .clip(this.frameHeight > 0 || !!this.panel.definition.view)
       .onAreaChange((_old: Area, area: Area) => { this.cardWidth = Number(area.width); this.cardHeight = Number(area.height); })
       // DOM overflow areas inside an iframe consume touch before Web.nestedScroll.

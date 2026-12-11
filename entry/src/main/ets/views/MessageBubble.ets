@@ -291,6 +291,8 @@ export struct MessageBubble {
   @State private selectingText: boolean = false;
   @State private previewPath: string = '';
   @State private previewing: boolean = false;
+  @State private previewAnchorId: string = '';
+  private previewZoomed: boolean = false;
   @State private branchInteracting: boolean = false;
 
   private timeline(): TimelineEntry[] { return this.message.timeline; }
@@ -392,7 +394,43 @@ export struct MessageBubble {
 
   private images(): Attachment[] { return this.message.attachments.filter((item) => item.mime === 'image/jpeg' && !item.browserAnnotation); }
   private files(): Attachment[] { return this.message.attachments.filter((item) => item.mime !== 'image/jpeg'); }
-  private preview(item: Attachment): void { this.previewPath = Attachments.path(item); this.previewing = true; }
+  private imageAnchor(item: Attachment, group: string): string {
+    return 'chat-image-' + this.message.id + ':' + group + ':' + item.id;
+  }
+
+  private sharedImageId(item: Attachment, group: string): string {
+    return this.previewAnchorId === this.imageAnchor(item, group) ? this.previewAnchorId : '';
+  }
+
+  private preview(item: Attachment, group: string = ''): void {
+    if (this.previewing) { return; }
+    const strength = this.appearance.effectStrength;
+    this.previewPath = Attachments.path(item);
+    this.previewZoomed = false;
+    this.previewAnchorId = strength > 0.35 && group ? this.imageAnchor(item, group) : '';
+    if (strength === 0) { this.previewing = true; return; }
+    this.getUIContext().animateTo({ duration: strength <= 0.35 ? Motion.desktop : Motion.medium, curve: Motion.standard },
+      () => { this.previewing = true; });
+  }
+
+  private previewAnchorVisible(): boolean {
+    if (!this.previewAnchorId || this.previewZoomed) { return false; }
+    const components = this.getUIContext().getComponentUtils();
+    const image = components.getRectangleById(this.previewAnchorId);
+    const list = components.getRectangleById('message-list');
+    return !!image && !!list && image.size.width > 0 && image.size.height > 0 && list.size.width > 0 && list.size.height > 0 &&
+      image.windowOffset.x < list.windowOffset.x + list.size.width && image.windowOffset.x + image.size.width > list.windowOffset.x &&
+      image.windowOffset.y < list.windowOffset.y + list.size.height && image.windowOffset.y + image.size.height > list.windowOffset.y;
+  }
+
+  private closePreview(): void {
+    if (!this.previewing) { return; }
+    const strength = this.appearance.effectStrength;
+    if (strength <= 0.35 || !this.previewAnchorVisible()) { this.previewAnchorId = ''; }
+    if (strength === 0) { this.previewing = false; return; }
+    this.getUIContext().animateTo({ duration: strength <= 0.35 ? Motion.desktop : Motion.fast, curve: Motion.standard,
+      onFinish: () => { if (!this.previewing) { this.previewAnchorId = ''; } } }, () => { this.previewing = false; });
+  }
   private selectText(): void {
     this.selectingText = true; this.documentName = t('消息文本'); this.documentText = this.message.content; this.documentOpen = true;
   }
@@ -435,7 +473,8 @@ export struct MessageBubble {
 
   @Builder
   viewer() {
-    ImageViewer({ source: 'file://' + this.previewPath, onClose: () => { this.previewing = false; } })
+    ImageViewer({ source: 'file://' + this.previewPath, sharedImageId: this.previewAnchorId, animateCover: true,
+      onZoomChanged: (zoomed: boolean) => { this.previewZoomed = zoomed; }, onClose: () => this.closePreview() })
   }
 
   @Builder
@@ -544,14 +583,19 @@ export struct MessageBubble {
       }, (item: Attachment) => item.id)
       if (this.images().length === 1) {
         Image('file://' + Attachments.path(this.images()[0])).width(200).constraintSize({ maxHeight: 260 })
+          .id(this.imageAnchor(this.images()[0], 'message'))
+          .geometryTransition(this.sharedImageId(this.images()[0], 'message'), { follow: true })
+          .transition(TransitionEffect.OPACITY)
           .objectFit(ImageFit.Contain).borderRadius(Radius.lg).backgroundColor($r('app.color.surface_variant'))
-          .accessibilityText(this.images()[0].name).onClick(() => this.preview(this.images()[0]))
+          .accessibilityText(this.images()[0].name).onClick(() => this.preview(this.images()[0], 'message'))
       } else if (this.images().length > 1) {
         Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
           ForEach(this.images(), (item: Attachment) => {
             Image('file://' + Attachments.path(item)).width(108).height(108).objectFit(ImageFit.Contain)
+              .id(this.imageAnchor(item, 'message')).geometryTransition(this.sharedImageId(item, 'message'), { follow: true })
+              .transition(TransitionEffect.OPACITY)
               .borderRadius(Radius.md).margin(2).backgroundColor($r('app.color.surface_variant'))
-              .accessibilityText(item.name).onClick(() => this.preview(item))
+              .accessibilityText(item.name).onClick(() => this.preview(item, 'message'))
           }, (item: Attachment) => item.id)
         }.width(224)
       }
@@ -601,7 +645,10 @@ export struct MessageBubble {
           BrowserAnnotationCard({ item: item, onPreview: () => this.preview(item) })
         } else if (item.mime === 'image/jpeg') {
           Image('file://' + Attachments.path(item)).width(200).constraintSize({ maxHeight: 260 }).objectFit(ImageFit.Contain)
-            .borderRadius(Radius.md).accessibilityText(item.name).onClick(() => this.preview(item))
+            .id(this.imageAnchor(item, 'steering-' + index))
+            .geometryTransition(this.sharedImageId(item, 'steering-' + index), { follow: true })
+            .transition(TransitionEffect.OPACITY)
+            .borderRadius(Radius.md).accessibilityText(item.name).onClick(() => this.preview(item, 'steering-' + index))
         } else { Text(item.name).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')) }
       }, (item: Attachment) => item.id)
       if (this.message.stepViews[index]?.steering?.annotations?.length) {
@@ -631,7 +678,9 @@ export struct MessageBubble {
     Column({ space: 6 }) {
       ForEach(this.images(), (item: Attachment) => {
         Image('file://' + Attachments.path(item)).width('100%').constraintSize({ maxHeight: 320 }).objectFit(ImageFit.Contain)
-          .borderRadius(Radius.md).onClick(() => this.preview(item))
+          .id(this.imageAnchor(item, 'reply')).geometryTransition(this.sharedImageId(item, 'reply'), { follow: true })
+          .transition(TransitionEffect.OPACITY)
+          .borderRadius(Radius.md).onClick(() => this.preview(item, 'reply'))
       }, (item: Attachment) => item.id)
       Row({ space: Space.sm }) {
         Image($r('app.media.tinybot')).width(22).height(22)
@@ -823,6 +872,7 @@ export struct MessageBubble {
     }.width('100%').onHover((hovered: boolean) => { if (this.desktop) { this.actionsHovered = hovered; } })
     .bindContextMenu(this.actions, ResponseType.RightClick, { systemMaterial: this.appearance.menu, mask: false })
     // A closed sheet on the cover's node can dismiss the image preview on API 26.
-    .bindContentCover($$this.previewing, this.viewer(), { modalTransition: ModalTransition.ALPHA })
+    .bindContentCover($$this.previewing, this.viewer(), { modalTransition: ModalTransition.NONE,
+      onWillDismiss: () => this.closePreview() })
   }
 }

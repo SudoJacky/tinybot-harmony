@@ -20,8 +20,23 @@ const attachmentPath = value => '/attachments/' + value.path;
 let painted;
 const uiImage = new Proxy({}, { get: (_, property) => value => { painted[property] = value; } });
 const scope = { exports: {}, Image: uiImage, ImageFit: { Cover: 'cover', Contain: 'contain' }, Radius: {},
-  Attachments: { path: attachmentPath } };
-vm.runInNewContext(compile(`exports.preview = function(item) ${bubble.method('preview').body.getText(bubble.tree)};`), scope);
+  Attachments: { path: attachmentPath }, TransitionEffect: { OPACITY: 'fade' },
+  Motion: { medium: 220, fast: 160, desktop: 120, standard: 'standard' } };
+const previewMethods = ['imageAnchor', 'sharedImageId', 'preview', 'previewAnchorVisible', 'closePreview'];
+vm.runInNewContext(compile(`exports.Preview = class { ${previewMethods.map(method => bubble.method(method).getText(bubble.tree)).join('\n')} };`), scope);
+const animations = [];
+let thumbnailY = 40;
+function imagePreview(strength) {
+  return Object.assign(new scope.exports.Preview(), {
+    message: { id: 'message-1' }, appearance: { effectStrength: strength }, previewing: false, previewAnchorId: '',
+    getUIContext: () => ({
+      animateTo(options, apply) { animations.push(options); apply(); },
+      getComponentUtils: () => ({ getRectangleById: id => id === 'message-list'
+        ? { size: { width: 300, height: 400 }, windowOffset: { x: 0, y: 20 } }
+        : thumbnailY === undefined ? undefined : { size: { width: 100, height: 100 }, windowOffset: { x: 10, y: thumbnailY } } })
+    })
+  });
+}
 function callbacks(comp, method, matches) {
   const result = [];
   function visit(node) {
@@ -46,13 +61,34 @@ assert.ok(sent.length >= 2, 'Exercise single and multiple sent images');
 const failures = [];
 for (const callback of sent) {
   painted = {};
-  const view = { images: () => [image], preview: scope.exports.preview, previewing: false };
+  const view = Object.assign(imagePreview(1), { images: () => [image] });
   replay(callback, view);
   assert.equal(painted.create, 'file://' + attachmentPath(image));
   painted.onClick();
   assert.equal(view.previewing, true, 'Sent attachment opens the preview');
   assert.equal(view.previewPath, attachmentPath(image));
+  assert.equal(view.previewAnchorId, painted.id, 'Only the pressed thumbnail is paired with the full-screen image');
+  assert.equal(view.sharedImageId({ id: 'another-image' }, 'message'), '');
+  replay(callback, view);
+  assert.equal(painted.geometryTransition, painted.id);
+  assert.equal(animations.pop().duration, 220);
+  view.closePreview();
+  const closing = animations.pop();
+  assert.equal(closing.duration, 160);
+  assert.equal(view.previewAnchorId, painted.id, 'Keep the geometry pair through the reverse animation');
+  closing.onFinish();
+  assert.equal(view.previewAnchorId, '');
   if (painted.objectFit !== 'contain') failures.push('Sent attachment crops ink with ' + painted.objectFit);
+}
+for (const [strength, zoomed, y] of [[1, false, undefined], [1, false, 600], [1, true, 40], [0.35, false, 40], [0, false, 40]]) {
+  thumbnailY = y;
+  const preview = imagePreview(strength);
+  preview.preview(image, 'message');
+  preview.previewZoomed = zoomed;
+  preview.closePreview();
+  assert.equal(preview.previewAnchorId, '', 'A missing anchor, zoomed image or reduced motion uses no geometry pair');
+  assert.deepEqual(animations.splice(0).map(options => options.duration),
+    strength === 0 ? [] : strength === 0.35 ? [120, 120] : [220, 160]);
 }
 const thumbnails = imageCallbacks(composer, 'attachmentThumbnail');
 assert.equal(thumbnails.length, 1, 'Exercise the shared draft thumbnail');
@@ -80,7 +116,7 @@ let owner = 0, cover, sheet;
 const overlayUi = new Proxy({}, { get: (_, name) => (...args) => {
   const binding = args[0];
   if (name === 'bindContentCover') {
-    if (binding.value) cover = { owner, binding };
+    if (binding.value) cover = { owner, binding, options: args[2] };
     else if (cover?.owner === owner) cover = undefined;
   }
   if (name === 'bindSheet') {
@@ -91,17 +127,17 @@ const overlayUi = new Proxy({}, { get: (_, name) => (...args) => {
 } });
 const overlays = { exports: {}, Radius: { sheet: {} }, Column: overlayUi, ModalTransition: {}, ResponseType: {}, IS_PC: false };
 vm.runInNewContext(compile(`exports.bind = function() { ${bindings} };`), overlays);
-const view = { previewing: true, documentOpen: false, appearance: {}, actions() {},
-  observeComponentCreation2(callback) { callback(++owner, false); } };
+const view = Object.assign(imagePreview(0), { previewing: true, documentOpen: false, actions() {},
+  observeComponentCreation2(callback) { callback(++owner, false); } });
 const render = () => { owner = 0; overlays.exports.bind.call(view); };
 render();
 if (!cover) failures.push('closed document sheet dismisses the image preview');
 else {
   render(); assert.ok(cover, 'State updates keep the image preview open');
-  cover.binding.changeEvent(false); render(); assert.equal(cover, undefined, 'Back dismisses preview');
+  cover.options.onWillDismiss(); render(); assert.equal(cover, undefined, 'Back dismisses preview through the same transition');
   view.documentOpen = true; render(); assert.ok(sheet, 'Document preview still opens');
   sheet.binding.changeEvent(false); render(); assert.equal(sheet, undefined, 'Document preview dismisses');
   view.previewing = true; render(); assert.ok(cover, 'Image preview reopens after a document');
 }
 assert.deepEqual(failures, []);
-console.log('PASS full sent images, cropped draft thumbnails, both draft preview buttons and document/image transitions');
+console.log('PASS shared image transitions, offscreen and reduced-motion closes, draft previews and modal ownership');

@@ -37,7 +37,8 @@ function renderer(name) {
     gradientColor: () => '#FFFFFF', getLocale: () => 'zh-CN', resolvePanelInputs: (_definition, inputs) => inputs,
     panelRunTrigger: () => '手动触发', panelErrorText: text => text,
     t: (text, args = []) => text.replace(/\{(\d+)\}/g, (_, i) => args[i]), relativeTime: time => String(time),
-    Motion:{rise:()=>({}),medium:180,fast:100,thumb:'spring',standard:'ease'},IconButton: class {}, ButtonType: {}, EdgeEffect: {}, Axis: {}, Color: {}, HitTestMode: {None:'none'},LineCapStyle:{Round:'round'},LineJoinStyle:{Round:'round'}, ScrollAlign: {}, Btn: {}, Radius: {}, TextOverflow: {}, VerticalAlign: {}, ViewPU: { create: noop }, ObservedObject: { GetRawObject: value => value }, referenceKey: item => item.workspaceId + '/' + item.panelId,
+    Motion:{rise:()=>({}),medium:220,fast:160,desktop:120,thumb:'spring',standard:'ease',enter:'enter'},IconButton: class {}, ButtonType: {}, EdgeEffect: {}, Axis: {}, Color: {}, HitTestMode: {None:'none'},LineCapStyle:{Round:'round'},LineJoinStyle:{Round:'round'}, ScrollAlign: {}, Btn: {}, Radius: {}, TextOverflow: {}, VerticalAlign: {}, ViewPU: { create: noop }, ObservedObject: { GetRawObject: value => value }, referenceKey: item => item.workspaceId + '/' + item.panelId,
+    TransitionEffect: { OPACITY: 'fade', IDENTITY: 'identity' }, SendFrame: class { constructor(run) { this.onIdle = run; } },
     LifePanelCard: class { constructor(parent, params, _storage, id) { children.set(id, { ...params }); } },
     WebUiView: class { constructor(parent, params, _storage, id) { children.set(id, { ...params }); } },
     Diagnostics: { log: noop }, systemInsets: async () => [0, 24],
@@ -89,6 +90,59 @@ const panelState={entries:[first],boards:[],boardSelection:'',selected:'',remove
   boardScroller:{scrollToIndex(){}},appearance:{},boardWidth:360,refreshing:false,cardHeights:{},dragging:'',resizing:'',previewRects:[],gestureItems:[],viewportHeight:500,scrollOffset:0,contentScroller:{},cardQuery:'',dragX:0,dragY:0,creating:false,app:{ready:true,busy:false},sheetOpen:false,sheetKind:'',
   rect:()=>({x:0,y:0,width:360,height:180}),boardHeight:()=>180,
   panels:()=>({repository:()=>({isRefreshing:()=>running,binding:()=>undefined})})};
+const animatedPanel = renderer('LifePanelsPanel');
+const cardAnimations = [];
+const panelMotion = Object.assign(animatedPanel.view, panelState, { appearance: { effectStrength: 1 },
+  cardTransitionRevision: 0, cardTransitionKey: '', scrollOffset: 144,
+  getUIContext: () => ({ animateTo(options, apply) { cardAnimations.push(options); apply(); } }) });
+const key = 'workspace/metric';
+animatedPanel.view.initialRender();
+[...animatedPanel.children.values()][0].onOpen();
+assert.equal(panelMotion.selected, key);
+assert.equal(panelMotion.cardTransitionKey, key);
+assert.equal(cardAnimations[0].duration, 220);
+panelMotion.scrollOffset = 0;
+panelMotion.setCardDetail('');
+assert.equal(panelMotion.returnListOffset, 144, 'Closing restores the position of the originating grid');
+cardAnimations[0].onFinish();
+assert.equal(panelMotion.cardTransitionKey, key, 'An interrupted opening cannot clear the closing pair');
+cardAnimations[1].onFinish();
+assert.equal(panelMotion.cardTransitionKey, '');
+panelMotion.appearance.effectStrength = 0.35;
+panelMotion.setCardDetail(key);
+assert.equal(panelMotion.cardTransitionKey, '');
+assert.equal(cardAnimations.at(-1).duration, 120);
+panelMotion.setCardDetail('');
+panelMotion.appearance.effectStrength = 1;
+panelMotion.entries = [{ ...first, panel: { ...first.panel, definition: { ...first.panel.definition, view: 'web' } } }];
+const animationCount = cardAnimations.length;
+panelMotion.setCardDetail(key);
+assert.equal(panelMotion.selected, key);
+assert.equal(panelMotion.cardTransitionKey, '');
+assert.equal(cardAnimations.length, animationCount, 'Web cards retain their existing presentation');
+
+const gallery = renderer('BuiltinWidgetGallery').view, galleryFrames = [];
+Object.assign(gallery, { animateEntrance: true, appearance: { effectStrength: 1 }, columns: 2,
+  getUIContext: () => ({ postFrameCallback: frame => galleryFrames.push(frame) }) });
+for (const columns of [2, 3]) {
+  gallery.columns = columns;
+  assert.equal(gallery.previewAnimation(columns - 1).delay, 0);
+  assert.equal(gallery.previewAnimation(columns).delay, 40);
+  assert.equal(gallery.previewAnimation(columns * 2).duration, 220);
+}
+gallery.aboutToAppear(); gallery.revealPreviews();
+assert.equal(gallery.previewsVisible, false);
+galleryFrames.shift().onIdle();
+assert.equal(gallery.previewsVisible, true);
+gallery.appearance.effectStrength = 0.35;
+assert.equal(gallery.previewAnimation(4).delay, 0);
+assert.equal(gallery.previewAnimation(4).duration, 120);
+gallery.animateEntrance = false; gallery.aboutToAppear(); gallery.revealPreviews();
+assert.equal(gallery.previewsVisible, true);
+assert.equal(galleryFrames.length, 0, 'Inline galleries appear immediately');
+assert.equal(gallery.previewAnimation(4), null);
+console.log('PASS native card detail geometry, scroll restoration, and picker-only stagger at both breakpoints');
+
 Object.assign(p,panelState);
 p.initialRender();
 assert.equal(h.children.size,1);
