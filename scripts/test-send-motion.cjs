@@ -59,6 +59,14 @@ function panel(messages = [], signedIn = true, canNavigateNow = true) {
     app: { canNavigateNow, send: cb => { update = cb; } } });
   value.send(); return { value, update: () => update() };
 }
+// SessionService publishes the user message and its pending reply in the same update.
+function publishTurn(probe, userId) {
+  probe.value.thread.records.push(
+    { id: userId, role: 'user' },
+    { id: userId + '-reply', role: 'assistant', status: 'generating' }
+  );
+  probe.update();
+}
 const first = panel(); first.update(); assert.equal(first.value.sendingMessageId, '', 'Validation failure/commands do not fly');
 const signedOut = panel([], false);
 assert.equal(signedOut.value.accountRequests, 1, 'Signed-out send opens account page before submitting or starting motion');
@@ -68,19 +76,19 @@ assert.equal(navigating.value.sendingMessageId, '', 'A navigation lock prevents 
 assert.equal(navigating.value.clearedFocus, 0);
 assert.equal(first.value.clearedFocus, 0, 'Rejected sends keep the keyboard and input focus');
 assert.equal(first.value.composerFocused, true);
-first.value.thread.records.push({ id: 'first', role: 'user' }); first.update();
+publishTurn(first, 'first');
 assert.equal(first.value.sendingMessageId, 'first', 'First message in an empty thread must fly');
 assert.equal(first.value.clearedFocus, 1, 'An accepted message dismisses the keyboard');
 assert.equal(first.value.composerFocused, false);
 assert.equal(first.value.keyboardFocusRequest, 1, 'Invalidate any pending composer focus request');
 first.value.finishSendFlight('first');
 first.value.composerFocused = true;
-first.value.thread.records.push({ id: 'queued', role: 'user' }); first.update();
+publishTurn(first, 'queued');
 assert.equal(first.value.sendingMessageId, '', 'Queue/output updates do not replay a completed send');
 assert.equal(first.value.clearedFocus, 1, 'Streaming and queued output do not dismiss a reopened keyboard');
 assert.equal(first.value.composerFocused, true);
 const switched = panel([{ id: 'old', role: 'user' }]); switched.value.thread.id = 'other';
-switched.value.thread.records.push({ id: 'elsewhere', role: 'user' }); switched.update();
+publishTurn(switched, 'elsewhere');
 assert.equal(switched.value.sendingMessageId, '', 'A different thread cannot inherit a pending send');
 assert.equal(switched.value.clearedFocus, 0, 'Late updates from another thread do not change keyboard focus');
 console.log('PASS send origin, landing, one-shot lifecycle, history, navigation, tall content, accepted-send keyboard dismissal, rejected send and queued output');
