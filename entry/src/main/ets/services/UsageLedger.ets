@@ -72,16 +72,18 @@ export class UsageLedger {
     if (UsageLedger.database) {
       const db = await UsageLedger.database();
       const loaded: RequestUsage[] = [];
-      const ids = await db.ids(USAGE_SCOPE);
+      const rows = await db.readScope(USAGE_SCOPE);
+      for (let position = 0; position < rows.size; position++) {
+        const text = rows.get(usageRecordId(position));
+        if (text === undefined) { throw new Error(t('用量记录格式损坏。')); }
+        loaded.push(JSON.parse(text) as RequestUsage);
+      }
       const index = new Map<string, number>();
-      await db.readEach(USAGE_SCOPE, ids, (id, text) => {
-        const item = JSON.parse(text) as RequestUsage;
-        if (id !== usageRecordId(loaded.length) || typeof item?.id !== 'string' || !item.id || index.has(item.id)) {
-          throw new Error(t('用量记录格式损坏。'));
-        }
-        index.set(item.id, loaded.length); loaded.push(item);
-      });
-      if (loaded.length !== ids.length) { throw new Error(t('用量记录格式损坏。')); }
+      for (let i = 0; i < loaded.length; i++) {
+        const id = loaded[i]?.id;
+        if (typeof id !== 'string' || !id || index.has(id)) { throw new Error(t('用量记录格式损坏。')); }
+        index.set(id, i);
+      }
       UsageLedger.dirty.clear();
       for (const current of UsageLedger.records) {
         const position = index.get(current.id) ?? loaded.length;

@@ -1,4 +1,4 @@
-import { webview } from '@kit.ArkWeb';
+import lazy { webview } from '@kit.ArkWeb';
 import { image } from '@kit.ImageKit';
 import { AnnotationPage } from '../model/BrowserAnnotation';
 import { validBrowserPropertyChanges } from '../model/BrowserAnnotationContent';

@@ -21,7 +21,7 @@ export interface RequestUsage {
 interface Details { cached_tokens?: number; reasoning_tokens?: number; }
 interface WireUsage {
   prompt_tokens?: number; completion_tokens?: number; input_tokens?: number; output_tokens?: number;
-  cache_read_input_tokens?: number; cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number; cache_creation_input_tokens?: number; prompt_cache_hit_tokens?: number;
   prompt_tokens_details?: Details; completion_tokens_details?: Details; input_tokens_details?: Details; output_tokens_details?: Details;
 }
 interface GeminiUsage { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; cachedContentTokenCount?: number; }
@@ -63,11 +63,11 @@ export class UsageStream {
     const usage = event?.usage || event?.message?.usage || event?.response?.usage;
     if (!usage) { return; }
     const input = count(usage.prompt_tokens ?? usage.input_tokens); const output = count(usage.completion_tokens ?? usage.output_tokens);
-    const cached = count(usage.cache_read_input_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.input_tokens_details?.cached_tokens);
+    const cacheRead = count(usage.cache_read_input_tokens);
+    const cached = cacheRead ?? count(usage.prompt_tokens_details?.cached_tokens) ??
+      count(usage.input_tokens_details?.cached_tokens) ?? count(usage.prompt_cache_hit_tokens);
     const written = count(usage.cache_creation_input_tokens);
-    if (input !== undefined) {
-      this.input = input + (usage.cache_read_input_tokens !== undefined ? cached || 0 : 0) + (written || 0);
-    }
+    if (input !== undefined) { this.input = input + (cacheRead || 0) + (written || 0); }
     if (output !== undefined) { this.output = output; }
     if (cached !== undefined) { this.cached = cached; }
     if (written !== undefined) { this.cacheWrite = written; }

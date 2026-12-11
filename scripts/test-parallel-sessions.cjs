@@ -21,7 +21,7 @@ const { modelConfig } = from('model/ProviderProfiles');
 const { ProviderRegistry } = from('services/providers/ProviderRegistry');
 const { AgentRuntime } = from('services/AgentRuntime');
 const { SessionService } = from('services/SessionService');
-const { ChatViewModel } = from('viewmodel/ChatViewModel');
+const { ChatViewModel, MessageViewModel } = from('viewmodel/ChatViewModel');
 const { Cancellation, RunCancelledError } = from('services/Cancellation');
 const { ToolApproval } = from('services/ToolApproval');
 const { BrowserSession } = from('services/BrowserSession');
@@ -41,10 +41,11 @@ async function fixture(configure = () => {}, approval, requestStreamFrame) {
     messages: [], draft: '', pendingInputs: [], modelRef: { providerId: 'test', modelId: 'model-a' } }));
   data.activeThreadId = 'a';
   configure(data);
-  let sequence = 0, pending = Promise.resolve(); const errors = [], requests = [], writeScopes = [];
+  let sequence = 0, pending = Promise.resolve(); const errors = [], requests = [], writeScopes = [], writeCheckpoints = [];
   const repository = { saved: JSON.stringify(data), beforeSave: async () => {}, load: async () => parseAppData(repository.saved),
-    save(value, threadIds) {
+    save(value, threadIds, checkpoints) {
       writeScopes.push(threadIds === undefined ? undefined : Array.from(threadIds));
+      writeCheckpoints.push(checkpoints === undefined ? undefined : copy(checkpoints));
       const captured = JSON.stringify(value);
       const result = pending.catch(() => {}).then(async () => { await repository.beforeSave(JSON.parse(captured)); repository.saved = captured; });
       pending = result; return result;
@@ -63,9 +64,10 @@ async function fixture(configure = () => {}, approval, requestStreamFrame) {
   const resources = { createId: () => 'id-' + ++sequence, ensureWorkspace: async () => {},
     configureProviders: () => {}, reportError: (event, error) => errors.push({ event, error }),
     tools: () => ({ definitions: () => [], execute: async () => 'ok' }) };
-  const session = new SessionService(repository, new AgentRuntime(providers, credentials), credentials, resources, approval, requestStreamFrame);
+  const createSession = () => new SessionService(repository, new AgentRuntime(providers, credentials), credentials, resources, approval, requestStreamFrame);
+  const session = createSession();
   const app = new ChatViewModel(); await app.initialize(session);
-  return { session, app, repository, requests, resources, errors, writeScopes };
+  return { session, app, repository, requests, resources, errors, writeScopes, writeCheckpoints, createSession };
 }
 function thread(f, id, saved = false) { return (saved ? JSON.parse(f.repository.saved) : f.session.snapshot()).threads.find(t => t.id === id); }
 async function start(f, id, prompt = id) {
@@ -73,7 +75,147 @@ async function start(f, id, prompt = id) {
   f.session.setDraft(prompt);
   return { done: f.session.send() };
 }
+function legacyTeam(id, ownerMessageId) {
+  const task = { id: 'analyse', title: 'Review files', memberId: 'reader', instructions: 'Review the report', dependencies: [] };
+  return { id, ownerMessageId, sequence: 1, goal: 'Older Team run', members: [{ id: 'reader', name: 'Reader', instructions: 'Review', toolProfile: 'review' }],
+    concurrency: 1, model: { providerId: 'test', modelId: 'model-a' }, revision: 4, status: 'completed', error: '', createdAt: 900,
+    finalTaskId: '', planning: { content: 'Original plan', steps: [] }, tasks: [{ task, status: 'succeeded', attempts: [
+      { id: 'try-1', status: 'failed', startedAt: 901, finishedAt: 902, error: 'Old error', turn: { content: 'Partial result', steps: [] } },
+      { id: 'try-2', status: 'succeeded', startedAt: 903, finishedAt: 904, error: '',
+        turn: { content: 'Final result', steps: [{ content: 'Read completed', tools: [{ call: { id: 'read-1', type: 'function',
+          function: { name: 'read_file', arguments: '{"path":"result.txt"}' } }, status: 'complete', output: 'Original report' }] }] },
+        handoff: { summary: 'Handoff summary', unresolved: ['Verify dates'], artifacts: [{ path: 'result.txt', content: 'Original snapshot' }], sequence: 1 } }
+    ] }] };
+}
 async function main() {
+  {
+    let projections = 0;
+    const update = MessageViewModel.prototype.update;
+    MessageViewModel.prototype.update = function(data) { projections++; return update.call(this, data); };
+    try {
+      const f = await fixture(data => {
+        data.threads = Array.from({ length: 100 }, (_, chat) => ({ ...data.threads[0], id: 'cold-' + chat,
+          messages: Array.from({ length: 50 }, (_, i) => ({ id: 'm-' + i, role: i % 2 ? 'assistant' : 'user',
+            content: 'History for chat #' + chat, status: 'complete', error: '' })) }));
+        data.activeThreadId = 'cold-0';
+      });
+      assert.equal(projections, 0);
+      assert.deepEqual(Array.from(f.app.filteredThreads('chat #99', false), row => row.id), ['cold-99']);
+      assert.equal(projections, 0, 'A full search does not allocate any message view models');
+      for (let index = 0; index < f.app.active.records.length; index++) { assert.ok(f.app.active.messageAt(index)); }
+      assert.equal(projections, 50);
+      assert.equal(f.app.active.messageAt(0), f.app.active.message('m-0'));
+      assert.equal(projections, 50, 'Accessing the same message reuses the projected row');
+    } finally { MessageViewModel.prototype.update = update; }
+    console.log('PASS 5,000 cold-start messages are searchable while only 50 requested rows are projected');
+  }
+  {
+    const f = await fixture(data => {
+      data.threads[0].messages = Array.from({ length: 2000 }, (_, i) => ({ id: 'm' + i,
+        role: i % 2 ? 'assistant' : 'user', content: 'history', status: 'complete', error: '' }));
+    });
+    assert.equal(await f.app.openMessage('a', 'm1980'), true);
+    assert.equal(f.app.visibleMessageCount, 60);
+    assert.equal(f.app.historyWindowEnd, 0);
+    assert.equal(await f.app.openMessage('a', 'm300'), true);
+    assert.equal(f.app.visibleMessageCount, 60);
+    assert.equal(f.app.historyWindowEnd, 331);
+    assert.equal(await f.app.selectThread('b'), true);
+    assert.equal(f.app.historyWindowEnd, 0);
+    console.log('PASS seeking recent and early search hits preserves a 60-message window');
+  }
+  {
+    const f = await fixture(data => {
+      for (const chat of data.threads) {
+        chat.messages = Array.from({ length: 1000 }, (_, i) => ({ id: chat.id + i, role: i % 2 ? 'assistant' : 'user',
+          content: 'history', status: 'complete', error: '' }));
+      }
+    });
+    const chats = f.app.threads.slice();
+    let updates = 0;
+    const update = MessageViewModel.prototype.update;
+    MessageViewModel.prototype.update = function(message) { updates++; return update.call(this, message); };
+    try {
+      const held = gate();
+      const failure = f.repository.beforeSave;
+      f.repository.beforeSave = async () => { await held.promise; throw Error('archive write failed'); };
+      const failed = f.session.archiveThreads(['a'], true);
+      held.open();
+      assert.equal(await failed, false);
+      assert.equal(f.app.active.id, 'a');
+      assert.equal(chats[0].archived, false);
+      f.repository.beforeSave = failure;
+      assert.equal(await f.session.archiveThreads(['a', 'b'], true), true);
+      assert.ok(!['a', 'b'].includes(f.app.active.id), 'Archiving all old chats creates and selects a usable replacement');
+      assert.ok(chats.every(chat => chat.archived));
+      assert.equal(await f.session.archiveThreads(['a'], false), true);
+      assert.equal(chats[0].archived, false);
+      assert.deepEqual(f.writeScopes.at(-1), ['a']);
+      assert.equal(updates, 0, 'Archiving and restoring do not reproject unchanged history');
+    } finally { MessageViewModel.prototype.update = update; }
+    console.log('PASS archive rollback, durable replacement selection and restore avoid projecting unchanged transcripts');
+  }
+  for (const action of ['stop', 'stopAll']) {
+    const f = await fixture();
+    const before = f.repository.saved;
+    const loading = gate();
+    f.repository.load = async () => { await loading.promise; return parseAppData(f.repository.saved); };
+    const session = f.createSession();
+    const started = session.initialize();
+    await session[action]();
+    assert.deepEqual(JSON.parse(f.repository.saved).threads.map(t => t.id), ['a', 'b'], action + ' during startup erased history');
+    assert.equal(f.repository.saved, before);
+    loading.open();
+    await started;
+    assert.equal(session.snapshot().activeThreadId, 'a');
+  }
+  console.log('PASS stopping during cold startup preserves the existing index and provider settings');
+  {
+    const f = await fixture(() => {}, undefined, () => {});
+    const networkFrames = []; f.session.subscribeDeviceStream(update => networkFrames.push(update));
+    const controls = f.session.collaborationControls();
+    assert.deepEqual(Array.from(controls.models, item => item.modelId), ['model-a', 'model-b']);
+    assert.deepEqual(Object.keys(controls.models[0]).sort(), ['modelId', 'providerId', 'providerName']);
+    assert.equal(controls.defaults.model.modelId, 'model-a');
+    f.session.setDraft('private local draft', 'a');
+    const id = await f.session.createCollaborationThread('remote-test', { model: { providerId: 'test', modelId: 'model-b' }, approval: 'full' });
+    assert.equal(await f.session.createCollaborationThread(id), id);
+    await f.session.renameThread(id, 'Remote execution');
+    assert.equal(f.session.snapshot().activeThreadId, 'a');
+    const restarted = f.createSession(); await restarted.initialize();
+    assert.equal(restarted.collaborationOutput(id).thread.model, 'model-b');
+    assert.equal(restarted.collaborationOutput(id).thread.approval, 'full');
+    assert.equal(restarted.collaborationControls().defaults.approval, 'ask');
+    assert.equal(thread(f, 'a').modelRef.modelId, 'model-a');
+    await assert.rejects(f.session.configureCollaborationThread(id, { model: { providerId: 'test', modelId: 'invalid' } }, new Cancellation()), /模型/);
+    f.repository.beforeSave = async () => { throw Error('disk full'); };
+    await assert.rejects(f.session.configureCollaborationThread(id, { approval: 'ask' }, new Cancellation()), /disk full/);
+    assert.equal(f.session.collaborationOutput(id).thread.approval, 'full');
+    await assert.rejects(f.session.submitCollaborationInput(id, 'first', 'ticket'), /disk full/);
+    assert.equal(thread(f, id).pendingInputs.length, 0);
+    assert.equal(f.requests.length, 0);
+    f.repository.beforeSave = async () => {};
+    await f.session.configureCollaborationThread(id, { approval: 'ask' }, new Cancellation());
+    assert.equal(thread(f, id, true).toolApprovalMode, 'ask');
+    await f.session.submitCollaborationInput(id, 'first', 'ticket');
+    await until(() => f.requests.length > 0 || f.session.collaborationOutput(id).thread.error);
+    assert.ok(f.requests.length, JSON.stringify({ errors: f.errors, thread: f.session.collaborationOutput(id) }));
+    await f.session.submitCollaborationInput(id, 'first', 'ticket');
+    f.requests[0].reasoning('thinking'); f.requests[0].text('streamed');
+    assert.ok(networkFrames.some(update => update.threadId === id && update.reasoningContent === 'thinking'));
+    assert.ok(networkFrames.some(update => update.threadId === id && update.content === 'streamed' && update.stepContent === 'streamed'));
+    f.requests[0].finish('streamed', [], 'thinking');
+    await until(() => f.session.collaborationOutput(id).thread.phase === 'idle');
+    assert.deepEqual(Array.from(thread(f, id, true).collaborationReceipts), ['ticket']);
+    const answer = f.session.collaborationOutput(id).messages.at(-1);
+    assert.equal(answer.content, 'streamed');
+    assert.equal(answer.steps[0].content, 'streamed');
+    assert.equal(answer.steps[0].reasoningContent, 'thinking');
+    assert.equal(answer.modelRef?.modelId, 'model-b');
+    assert.equal(thread(f, 'a').draft, 'private local draft');
+    assert.equal(f.requests.length, 1);
+    console.log('PASS remote admission persists before executing, preserves drafts and deduplicates retried commands');
+  }
   {
     const f = await fixture(data => {
       data.threads[0].messages = [
@@ -109,12 +251,14 @@ async function main() {
     const commit = gate();
     let persisting = false;
     f.repository.beforeSave = async () => { persisting = true; await commit.promise; };
-    const selection = f.app.selectThread('b');
+    let opened = '';
+    const selection = f.app.selectThread('b', () => { opened = f.app.active.id; });
     await until(() => persisting);
+    assert.equal(opened, 'b', 'The destination is shown while the selection write is pending');
     assert.equal(f.session.canNavigate, false, 'Selection owns the service write lock until it commits');
     assert.equal(f.app.canNavigateNow, false);
     assert.equal(await f.session.selectThread('a'), false);
-    assert.equal(f.app.active.id, 'a');
+    assert.equal(f.app.active.id, 'b');
     assert.equal(f.app.canNavigate, true, 'A pending selection does not disable the whole interface');
     assert.equal(f.app.busy, false);
     f.session.setDraft('Draft during selection', 'a');
@@ -124,7 +268,74 @@ async function main() {
     assert.equal(f.app.active.id, 'b');
     assert.equal(thread(f, 'a', true).draft, 'Draft during selection');
     assert.equal(f.app.canNavigateNow, true);
-    console.log('PASS selection keeps its live write lock without publishing a global saving state');
+    console.log('PASS selection shows the chat before storage and keeps the write lock without a global saving state');
+  }
+  {
+    const f = await fixture();
+    let inspections = 0;
+    const inspect = AgentRuntime.prototype.inspectContext;
+    AgentRuntime.prototype.inspectContext = function(...args) { inspections++; return inspect.apply(this, args); };
+    f.resources.ensureWorkspace = async () => { throw Error('Workspace is unavailable'); };
+    try {
+      assert.equal(await f.app.selectThread('b'), true);
+      assert.equal(await f.app.selectThread('a'), true);
+      assert.equal(await f.app.selectThread('b'), true);
+      assert.equal(inspections, 1, 'Revisiting a chat reuses a current estimate');
+      assert.equal(await f.session.setSettingsToggle('webEnabled', false), true);
+      const afterSettings = inspections;
+      assert.equal(await f.app.selectThread('a'), true);
+      assert.equal(inspections, afterSettings + 1, 'A changed tool catalog invalidates previous estimates');
+      f.session.setDraft('Try using the workspace');
+      await f.session.send();
+      assert.equal(f.requests.length, 0);
+      assert.match(thread(f, 'a').messages.at(-1).error, /Workspace is unavailable/);
+    } finally { AgentRuntime.prototype.inspectContext = inspect; }
+    console.log('PASS switching reuses current estimates and checks workspace availability when sending');
+  }
+  {
+    const f = await fixture();
+    const running = await start(f, 'a', 'Continue while settings are saving');
+    await until(() => f.requests.length === 1);
+    assert.equal(await f.app.selectThread('b'), true);
+    const events = [];
+    f.session.subscribe(event => events.push(event));
+    const held = gate();
+    let savingB = false;
+    f.repository.beforeSave = async data => {
+      if (data.threads.find(item => item.id === 'b')?.toolApprovalMode === 'full' && !savingB) {
+        savingB = true;
+        await held.promise;
+        throw Error('Approval write rejected');
+      }
+    };
+    const mode = f.app.setToolApprovalMode('full');
+    await until(() => savingB);
+    assert.equal(f.app.active.toolApprovalMode, 'ask');
+    f.session.setDraft('Typed while the approval was saving');
+    const beforeFinish = f.writeScopes.length;
+    f.requests[0].finish('Saved despite the unrelated settings failure');
+    await until(() => thread(f, 'a').messages.at(-1).status === 'complete');
+    assert.equal(f.writeScopes.length, beforeFinish, 'A live checkpoint waits through candidate publication');
+    held.open();
+    assert.equal(await mode, false);
+    await running.done;
+    assert.equal(thread(f, 'a', true).messages.at(-1).status, 'complete');
+    assert.equal(thread(f, 'b', true).draft, 'Typed while the approval was saving');
+    assert.ok(events.some(event => event.kind === 'task-complete' && event.threadId === 'a'));
+    assert.equal(f.app.active.toolApprovalMode, 'ask');
+    assert.equal(f.app.saveError, '');
+    assert.ok(events.every(event => event.kind !== 'snapshot' && !(event.kind === 'thread' && event.threadId === 'b')));
+    f.repository.beforeSave = async () => {};
+    assert.equal(await f.app.setToolApprovalMode('full'), true);
+    assert.equal(f.app.active.toolApprovalMode, 'full');
+    assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'b' }]);
+    assert.equal(events.at(-1).kind, 'thread');
+    assert.equal(events.at(-1).threadId, 'b');
+    assert.equal(await f.session.setThreadMcp('test-server', false), true);
+    assert.deepEqual(Array.from(f.app.active.disabledMcpIds), ['test-server']);
+    assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'b' }]);
+    assert.equal(events.at(-1).kind, 'thread');
+    console.log('PASS a rejected metadata write releases a waiting live checkpoint and preserves concurrent drafts');
   }
   {
     const f = await fixture(data => {
@@ -149,10 +360,18 @@ async function main() {
     assert.equal(f.app.filteredThreads('', false).some(item => item.id === id), false);
     assert.equal(await f.app.selectThread(id), false);
     f.app.setDraft('Why compact?', id);
+    const inspect = f.session.runtime.inspectContext.bind(f.session.runtime);
+    let sideEstimates = 0;
+    f.session.runtime.inspectContext = (source, ...args) => {
+      if (source.state.id === id) sideEstimates++;
+      return inspect(source, ...args);
+    };
     const sideRun = f.app.sendSideChat(id);
     await until(() => f.requests.length === 2);
     assert.equal(sideWorkspace, 'a');
-    assert.ok(f.requests[1].request.messages.some(item => item.content.includes('Keep the sidebar compact')));
+    assert.equal(sideEstimates, 0, 'Dispatch uses prepared request context without a side-chat preview pass');
+    assert.ok(f.requests[1].request.messages.some(item => item.runtimeContext && item.content.includes('Keep the sidebar compact')),
+      'The prepared side-chat request includes its parent in the dynamic context');
     assert.ok(f.requests[1].request.messages.some(item => item.content.includes('Why compact?')));
     assert.deepEqual(Array.from(f.requests[1].request.tools, tool => tool.function.name), ['read_file']);
     assert.equal(f.app.active.id, 'a');
@@ -171,6 +390,230 @@ async function main() {
     assert.equal(await f.app.deleteThread('a'), true);
     assert.equal(thread(f, id, true), undefined);
     console.log('PASS side chat shares read access, runs independently, stays hidden, and returns context only on request');
+  }
+  {
+    const { parseSkill, expandSkillCommand, defaultExtensions } = from('model/Skills');
+    const { estimateTextTokens } = from('model/ConversationContext');
+    const skill = parseSkill('---\nname: report\ndescription: Reports\n---\nUse the full report procedure.');
+    const f = await fixture(data => { data.extensions = defaultExtensions(); data.extensions.skills = [skill]; });
+    let preview;
+    const inspect = f.session.runtime.inspectContext.bind(f.session.runtime);
+    f.session.runtime.inspectContext = (...args) => { preview = inspect(...args); return preview; };
+    f.app.setDraft('/skill:rep');
+    assert.equal(preview, undefined, 'Typing a partial Skill name does not rebuild retained history');
+    f.app.setDraft('/team /skill:report summarize');
+    const draft = f.app.contextDraft.find(row => row.id === 'draft-text');
+    assert.equal(draft.tokens, estimateTextTokens(expandSkillCommand('/skill:report summarize', [skill])));
+    const draftItems = f.app.contextDraft;
+    assert.equal(f.app.contextUsed, f.app.contextTokens + draftItems.reduce((sum, item) => sum + item.tokens, 0));
+    assert.equal(f.app.contextDraft, draftItems, 'The meter and details reuse one estimate');
+    f.app.setPanelContext('Panel reference');
+    assert.notEqual(f.app.contextDraft, draftItems);
+    assert.ok(f.app.contextDraft.some(row => row.id === 'draft-references'));
+    f.app.setPanelContext('');
+    const before = preview.messages.map(m => m.content);
+    assert.ok(before.some(text => text.includes('<team>')));
+    assert.ok(before.some(text => text.includes('shared task board')));
+    const previewBeforeSend = preview;
+    const run = f.session.send(); await until(() => f.requests.length === 1);
+    assert.equal(preview, previewBeforeSend, 'Send does not rebuild the preview before the model request');
+    const step = thread(f, 'a').messages.at(-1).steps[0];
+    assert.equal(f.app.contextTokens, step.context.tokens, 'The composer uses the prepared request estimate');
+    assert.ok(f.app.contextItems.length > 0);
+    for (const content of before) assert.ok(f.requests[0].request.messages.some(m => m.content === content));
+    assert.ok(f.requests[0].request.messages.some(m => m.content.includes('Use the full report procedure.')));
+    f.requests[0].finish('done'); await run;
+    console.log('PASS team and explicit Skill drafts use the same prompt sections and Skill text as the request');
+  }
+  {
+    const f = await fixture(data => {
+      data.threads[0].messages = [
+        { id: 'prior-question', role: 'user', content: 'Prior approved plan', status: 'complete', error: '' },
+        { id: 'prior-answer', role: 'assistant', content: 'Check the inventory', status: 'complete', error: '' }
+      ];
+    });
+    const tool = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const main = await start(f, 'a', 'Delegate the inventory check');
+    await until(() => f.requests.length === 1);
+    const original = copy(f.requests[0].request);
+    const names = original.tools.map(entry => entry.function.name);
+    assert.ok(names.includes('subagent_fork') && names.includes('wait_agent'));
+    assert.ok(!names.includes('team_recruit') && names.includes('team_task_create'));
+    f.requests[0].finish('', [tool('spawn', 'subagent_fork', { name: 'reader', prompt: 'Verify inventory' })]);
+    await until(() => thread(f, 'a', true).subagentIds?.length === 1 && f.requests.length === 3);
+    const child = thread(f, 'a', true).subagentIds[0];
+    const childRequest = f.requests.find(entry => entry.request.usageOrigin.threadId === child);
+    const rootFollowup = f.requests.filter(entry => entry.request.usageOrigin.threadId === 'a').at(-1);
+    assert.ok(childRequest.request.messages.some(message => message.content === 'Prior approved plan'));
+    assert.ok(!childRequest.request.messages.some(message => message.content === 'Delegate the inventory check'));
+    const prefixEnd = original.messages.findIndex(message => message.content === 'Check the inventory') + 1;
+    assert.ok(prefixEnd > 0);
+    assert.deepEqual(copy(childRequest.request.messages.slice(0, prefixEnd)), original.messages.slice(0, prefixEnd),
+      'The stable system and inherited turns form an identical wire prefix');
+    assert.deepEqual(copy(childRequest.request.tools), original.tools, 'The fork inherits an identical authorized tool catalog');
+    assert.ok(!f.app.filteredThreads('', false).some(item => item.id === child), 'Children stay out of the root list');
+    const childView = f.app.threads.find(item => item.id === child);
+    assert.ok(childView?.records.some(message => message.content === 'Prior approved plan'), 'The live child view includes the fork seed');
+    assert.ok(f.app.active.subagentIds.includes(child));
+    rootFollowup.finish('', [tool('wait', 'wait_agent', { timeout_ms: 10000 })]);
+    childRequest.finish('Inventory verified');
+    await until(() => f.requests.length === 4);
+    assert.ok(f.requests[3].request.messages.some(message => message.content.includes('Inventory verified')));
+    f.requests[3].finish('Summary');
+    await main.done;
+    await f.session.waitForIdle();
+    assert.equal(parseAppData(f.repository.saved).threads.find(item => item.id === child).subagent.name, 'reader');
+
+    const followup = await start(f, child, 'Check the totals as well');
+    await until(() => f.requests.length === 5);
+    assert.ok(f.requests[4].request.messages.some(message => message.content === 'Inventory verified'));
+    f.requests[4].finish('Totals checked');
+    await followup.done;
+    await until(() => f.requests.length === 6);
+    assert.ok(f.requests[5].request.messages.some(message => message.content.includes('Totals checked')));
+    f.requests[5].finish('Final totals');
+    await f.session.waitForIdle();
+    assert.equal(await f.session.archiveThreads(['a'], true), true);
+    assert.equal(thread(f, child, true).archived, true);
+    assert.notEqual(f.session.active.id, child);
+    assert.equal(await f.session.archiveThreads(['a'], false), true);
+    assert.equal(thread(f, child, true).archived, false);
+    assert.equal(await f.session.deleteThread('a'), true);
+    assert.equal(thread(f, child, true), undefined);
+    console.log('PASS durable fork, ordinary delegation, result wakeup, independent continuation and root cleanup');
+  }
+  {
+    const f = await fixture(data => { data.productivity.options.maxActiveSubagents = 2; });
+    const run = await start(f, 'a', 'Run independent checks');
+    const tool = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const rootRequest = () => f.requests.filter(entry => entry.request.usageOrigin.threadId === 'a').at(-1);
+    await until(() => f.requests.length === 1);
+    rootRequest().finish('', ['first', 'second', 'overflow'].map(name => tool(name, 'subagent', { name, prompt: 'Check ' + name })));
+    await until(() => f.requests.length === 4);
+    const children = thread(f, 'a', true).subagentIds;
+    assert.equal(children.length, 2);
+    assert.ok(rootRequest().request.messages.some(message => message.role === 'tool' && message.content.includes('LIMIT_EXCEEDED')));
+    const first = f.requests.find(entry => entry.request.usageOrigin.threadId === children[0]);
+    const second = f.requests.find(entry => entry.request.usageOrigin.threadId === children[1]);
+    rootRequest().finish('', [tool('stop', 'interrupt_agent', { agent: 'first' })]);
+    await until(() => first.cancellation.cancelled && thread(f, children[0], true).messages.at(-1).status === 'stopped');
+    assert.equal(second.cancellation.cancelled, false);
+    second.finish('Second finished');
+    const hasSecondResult = () => rootRequest().request.messages.some(message => message.content.includes('Second finished'));
+    await until(() => f.requests.length >= 5 && (hasSecondResult() ||
+      thread(f, 'a', true).pendingInputs?.some(input => input.text.includes('Second finished'))));
+    if (!hasSecondResult()) {
+      rootRequest().finish('First result received');
+      await until(hasSecondResult);
+    }
+    rootRequest().finish('Checks finished');
+    await run.done;
+    await f.session.waitForIdle();
+    assert.equal(thread(f, children[1], true).messages.at(-1).status, 'complete');
+    assert.deepEqual(f.errors, [], 'Child registration and live projection emit no observer errors');
+    console.log('PASS concurrent child admission, explicit overflow and stopping one child in isolation');
+  }
+  {
+    const f = await fixture();
+    assert.equal(thread(f, 'a', true).sharedTasks, undefined, 'The board starts empty');
+    const run = await start(f, 'a', 'Plan some work');
+    const tool = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    await until(() => f.requests.length === 1);
+    assert.ok(f.requests[0].request.tools.some(entry => entry.function.name === 'team_task_create'));
+    f.requests[0].finish('', [tool('create', 'team_task_create', { title: 'Collect evidence', writeScopes: ['notes'] })]);
+    await until(() => f.requests.length === 2);
+    const taskId = thread(f, 'a', true).sharedTasks[0].id;
+    f.requests[1].finish('', [tool('claim', 'team_task_update', { task_id: taskId, action: 'claim', revision: 1 })]);
+    await until(() => f.requests.length === 3);
+    assert.equal(thread(f, 'a', true).sharedTasks[0].status, 'in_progress');
+    f.requests[2].finish('', [tool('stale', 'team_task_update', { task_id: taskId, action: 'complete', revision: 1 })]);
+    await until(() => f.requests.length === 4);
+    assert.equal(thread(f, 'a', true).sharedTasks[0].revision, 2, 'A stale update leaves the task untouched');
+    f.requests[3].finish('', [tool('complete', 'team_task_update', { task_id: taskId, action: 'complete', revision: 2 })]);
+    await until(() => f.requests.length === 5);
+    assert.equal(thread(f, 'a', true).sharedTasks[0].status, 'completed');
+    f.requests[4].finish('Board updated');
+    await run.done;
+    assert.equal(thread(f, 'a', true).sharedTasks[0].status, 'completed');
+    console.log('PASS on-demand task creation, shared task claims, stale revisions, and retained task history');
+  }
+  {
+    const held = gate();
+    const f = await fixture(data => {
+      const root = data.threads[0];
+      const message = (id, role) => ({ id, role, content: id, status: 'complete', error: '' });
+      root.messages = [message('question', 'user'), message('answer', 'assistant')];
+      const parkedRun = legacyTeam('parked-run', 'parked-answer');
+      parkedRun.status = 'paused'; parkedRun.tasks[0].status = 'pending';
+      root.messages[0].replyVersions = { selected: 0, others: [
+        { messages: [message('parked-answer', 'assistant')], teams: [parkedRun] }
+      ] };
+      root.teams = [legacyTeam('run', 'answer')];
+      root.sharedTasks = [{ id: 'new-task', title: 'Current task', details: '', dependencies: [], writeScopes: [], revision: 1, status: 'pending' }];
+    });
+    let migrating = false;
+    f.repository.beforeSave = async value => {
+      if (value.threads.some(item => item.subagent?.mode === 'history')) { migrating = true; await held.promise; }
+    };
+    await until(() => migrating);
+    assert.equal(thread(f, 'a', true).teams.length, 1);
+    assert.equal(thread(f, 'a').teams.length, 1, 'Keep the original records until their replacement is committed');
+    assert.equal(f.app.active.subagentIds.length, 0);
+    f.session.setDraft('Draft typed during migration');
+    held.open();
+    await until(() => f.app.active.subagentIds.length === 2);
+    const saved = parseAppData(f.repository.saved);
+    const root = saved.threads.find(item => item.id === 'a');
+    const archives = saved.threads.filter(item => item.subagent?.mode === 'history');
+    assert.deepEqual(copy(root.subagentIds), copy(archives.map(item => item.id)));
+    assert.equal(root.teams, undefined);
+    assert.equal(root.messages[0].replyVersions.others[0].teams, undefined);
+    assert.equal(root.messages[0].replyVersions.others[0].messages[0].content, 'parked-answer');
+    assert.equal(root.sharedTasks[0].id, 'new-task');
+    assert.equal(f.app.draft, 'Draft typed during migration');
+    assert.deepEqual(copy(archives.map(item => item.parentMessageId)), ['answer', 'parked-answer']);
+    const archive = archives[0];
+    assert.equal(archive.archived, true);
+    assert.ok(archives[1].messages.some(item => item.content.includes('"status": "pending"')));
+    assert.equal(archives[1].pendingInputs, undefined);
+    const history = JSON.stringify(archive.messages);
+    for (const text of ['Original plan', 'Old error', 'Handoff summary', 'Verify dates', 'Original snapshot', 'Original report', 'Final result']) {
+      assert.ok(history.includes(text), text + ' survives the migration');
+    }
+    assert.equal(await f.session.selectThread(archive.id), true);
+    assert.equal(f.app.active.records.length, archive.messages.length);
+    assert.equal(f.session.canQueueInput, false);
+    assert.equal(await f.session.forkThread(), false);
+    await assert.rejects(f.session.proposeMemory(archive.messages[1].id), /无法提炼记忆/);
+    assert.equal(await f.session.archiveThreads(['a'], true), true);
+    assert.equal(await f.session.archiveThreads(['a'], false), true);
+    assert.equal(thread(f, archive.id, true).archived, true);
+    const restarted = f.createSession(); await restarted.initialize(true);
+    assert.equal(restarted.snapshot().threads.filter(item => item.subagent?.mode === 'history').length, 2);
+    assert.equal(f.requests.length, 0);
+    assert.deepEqual(f.errors, []);
+    console.log('PASS old Team migration preserves parked replies, attempt history, draft changes, and permanent read-only subagent sessions');
+  }
+  {
+    const f = await fixture(data => { data.threads[0].teams = [legacyTeam('run', 'answer')]; });
+    f.repository.beforeSave = async value => {
+      if (value.threads.some(item => item.subagent?.mode === 'history')) { throw new Error('Injected storage error'); }
+    };
+    await until(() => f.errors.some(item => item.event === 'team_history_migration_failed'));
+    assert.equal(thread(f, 'a', true).teams.length, 1);
+    assert.equal(thread(f, 'a').teams.length, 1);
+    assert.match(f.app.error, /Injected storage error/);
+    assert.equal(f.app.active.subagentIds.length, 0);
+    f.repository.beforeSave = async () => {};
+    const restarted = f.createSession(); await restarted.initialize(true);
+    await until(() => !thread(f, 'a', true).teams);
+    assert.equal(restarted.snapshot().threads.filter(item => item.subagent?.mode === 'history').length, 1);
+    const backup = emptyData();
+    backup.threads = [{ id: 'restored', title: 'Restored Team', updatedAt: 50, messages: [], teams: [legacyTeam('earlier-run', 'answer')] }];
+    assert.equal(await restarted.importSnapshot(backup), true);
+    await until(() => !thread(f, 'restored', true)?.teams && thread(f, 'restored', true)?.subagentIds?.length === 1);
+    assert.equal(f.requests.length, 0);
+    console.log('PASS failed Team migration leaves its original data intact and old backups are migrated on import');
   }
   {
     const approval = new ToolApproval();
@@ -216,15 +659,14 @@ async function main() {
     f.requests[3].finish('Wrote the file');
     await full.done;
 
-    assert.equal(await f.session.setTeamEnabled(true), true);
-    f.session.setDraft('Write with team mode enabled');
+    f.session.setDraft('Write another file with approval');
     const team = f.session.send();
     await until(() => f.requests.length === 5);
     f.requests[4].finish('', [write]);
     await until(() => approval.title.includes('write_file'));
     approval.respond(true);
     await until(() => f.requests.length === 6);
-    assert.equal(writes.length, 2, 'Team mode still asks only once for the main agent');
+    assert.equal(writes.length, 2, 'Each main-agent write asks for approval once');
     f.requests[5].finish('Wrote with approval');
     await team;
     assert.equal(await f.session.newThread(), true);
@@ -238,9 +680,10 @@ async function main() {
     const unsubscribe = f.session.subscribe(event => updates.push(event));
     f.app.setPanelContext(context);
     unsubscribe();
-    assert.deepEqual(updates.map(event => event.kind), ['thread']);
+    assert.deepEqual(updates.map(event => event.kind), ['draft']);
     assert.equal(updates[0].data, undefined);
-    assert.equal(updates[0].thread.messages.length, 0);
+    assert.equal(updates[0].thread, undefined);
+    assert.equal(updates[0].panelContext, context);
     assert.equal(f.app.active.importSource, 'deepseek');
     assert.equal(f.app.active.panelContext, context);
     await f.app.flushDraft();
@@ -253,8 +696,154 @@ async function main() {
     assert.equal(thread(f,'a').panelContext,undefined,'Context is consumed by exactly one submitted message');
     f.requests[0].finish('Updated');await run;
     const saved=thread(f,'a',true);assert.equal(saved.messages[0].panelContext,context,'Replay retains the captured board context');
-    f.app.setDraft('Clear me');f.app.setPanelContext(context);f.app.setDraft('');assert.equal(f.session.active.panelContext,undefined);
+    const events = [];
+    f.session.subscribe(event => events.push(event));
+    const messages = f.app.active.messages;
+    f.app.setDraft('Clear me'); f.app.setPanelContext(context);
+    assert.equal(f.app.active.panelContext, context);
+    f.app.setDraft('');
+    assert.equal(f.app.active.panelContext, undefined, 'Clearing text also clears the panel context shown in the composer');
+    assert.equal(f.session.active.panelContext, undefined);
+    const attachment = { id: 'image', name: 'image.jpg', mime: 'image/jpeg', path: 'image.jpg', size: 1 };
+    assert.equal(await f.app.setAttachments([attachment]), true);
+    assert.equal(f.app.active.attachments[0]?.id, 'image');
+    assert.equal(await f.app.setAttachments([]), true);
+    assert.equal(f.app.active.attachments.length, 0);
+    assert.equal(f.app.active.messages, messages, 'Composer-only changes preserve the transcript array');
+    assert.ok(events.every(event => event.data === undefined), 'Composer changes do not publish the full conversation history');
     console.log('PASS board context draft persistence, thread isolation, clean composer text, model delivery, replay and explicit draft clearing');
+  }
+  {
+    const turns = 500;
+    const f = await fixture(data => {
+      data.providerProfiles[0].contextWindow = 131072;
+      for (const row of data.threads) {
+        row.messages = Array.from({ length: turns * 2 }, (_, index) => ({
+          id: row.id + '-' + index, role: index % 2 ? 'assistant' : 'user',
+          content: 'Historical message ' + index, status: 'complete', error: ''
+        }));
+      }
+    });
+    const other = f.app.threads.find(row => row.id === 'b');
+    const otherMessages = other.messages;
+    const retained = f.app.active.messages[0];
+    let historicUpdates = 0;
+    for (const row of f.app.threads) {
+      for (const message of row.messages) {
+        const update = message.update.bind(message);
+        message.update = data => { historicUpdates++; update(data); };
+      }
+    }
+    const events = [];
+    f.session.subscribe(event => events.push(event));
+    f.app.setDraft('Send after a long history');
+    const sent = f.app.send(() => {});
+    await until(() => f.requests.length === 1);
+    assert.equal(f.requests[0].request.usageOrigin?.purpose, 'conversation');
+    const admitted = events.filter(event => event.transcript);
+    assert.equal(admitted.length, 1);
+    assert.equal(admitted[0].transcript.start, turns * 2);
+    assert.equal(admitted[0].transcript.messages.length, 2);
+    assert.equal(admitted[0].thread.messages.length, 0);
+    const wait = f.app.active.messages.at(-1);
+    f.requests[0].text('Live answer');
+    assert.equal(wait.content, 'Live answer');
+    f.requests[0].finish('Live answer'); await sent;
+    assert.equal(wait.status, 'complete');
+    assert.equal(f.app.active.messages[0], retained);
+    assert.equal(other.messages, otherMessages);
+    assert.equal(historicUpdates, 0, 'Neither send nor completion reprojects loaded history');
+    assert.ok(events.every(event => event.data === undefined), 'Turn events never copy unrelated transcripts');
+    assert.equal(thread(f, 'a', true).messages.at(-1).content, 'Live answer');
+    console.log('PASS admission and completion preserve 2,000 historical rows and publish only the two new messages');
+
+    f.session.setDraft('other draft', 'b');
+    f.session.setDraft('queued draft', 'a');
+    await f.session.flushDraft();
+    assert.deepEqual(f.writeCheckpoints.at(-1).map(item => item.threadId).sort(), ['a', 'b']);
+    assert.ok(f.writeCheckpoints.at(-1).every(item => item.messageId === undefined));
+    assert.equal(thread(f, 'b', true).draft, 'other draft');
+    await f.session.enqueueInput('followUp');
+    assert.deepEqual(f.writeScopes.at(-1), ['a']);
+    assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'a' }]);
+    const queued = f.app.active.pendingInputs[0];
+    assert.equal(queued.text, 'queued draft');
+    assert.equal(thread(f, 'a', true).draft, '');
+    await f.session.removePendingInput(queued.id, true);
+    assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'a' }]);
+    assert.equal(thread(f, 'a', true).draft, 'queued draft');
+    assert.equal(f.app.active.pendingInputs.length, 0);
+    assert.equal(f.app.draft, 'queued draft');
+    assert.equal(historicUpdates, 0);
+    assert.ok(events.every(event => event.data === undefined));
+    console.log('PASS drafts and queue actions save metadata for the changed chats and preserve 2,000 historical rows');
+  }
+  {
+    const f = await fixture(data => {
+      data.projects = [{ id: 'project', workspaceId: 'shared-workspace', name: 'Shared',
+        instructions: '', createdAt: 1, updatedAt: 1 }];
+      data.threads[0].projectId = 'project';
+      data.threads[1].projectId = 'project';
+      const ordinary = { ...data.threads[0], id: 'ordinary', title: 'Ordinary', projectId: undefined };
+      data.threads.push(ordinary, { ...ordinary, id: 'side', parentThreadId: 'ordinary', sideChatContext: 'quoted content' });
+    });
+    const checked = [];
+    f.resources.ensureWorkspace = async (id, workspace) => checked.push(workspace || id);
+    const reopened = f.createSession();
+    await reopened.initialize(true);
+    assert.equal(reopened.state.ready, true);
+    assert.deepEqual(checked, ['shared-workspace', 'ordinary']);
+    const batches = [];
+    f.resources.prepareWorkspaces = async (projects, standalone) => { batches.push([Array.from(projects), Array.from(standalone)]); };
+    const batched = f.createSession();
+    await batched.initialize(true);
+    assert.equal(batched.state.ready, true);
+    assert.deepEqual(batches, [[['shared-workspace'], ['ordinary']]]);
+    assert.deepEqual(checked, ['shared-workspace', 'ordinary'], 'Batch validation replaces per-workspace validation');
+    f.resources.prepareWorkspaces = async () => { throw Error('Missing shared workspace'); };
+    const failed = f.createSession();
+    await failed.initialize(true);
+    assert.equal(failed.state.ready, false);
+    assert.match(failed.state.error, /Missing shared workspace/);
+    console.log('PASS startup batches distinct workspace checks and reports missing workspaces');
+  }
+  {
+    const f = await fixture(data => {
+      data.threads = Array.from({ length: 100 }, (_, thread) => ({
+        id: 'search-' + thread, title: 'Thread ' + thread, titleEdited: true, updatedAt: thread,
+        messages: Array.from({ length: 200 }, (_, index) => ({
+          id: 'history-' + index, role: index % 2 ? 'assistant' : 'user',
+          content: 'Ordinary history text ' + index, status: 'complete', error: ''
+        }))
+      }));
+      data.activeThreadId = data.threads[0].id;
+    });
+    let activeReads = 0, otherReads = 0;
+    for (const row of f.app.threads) {
+      for (const message of row.records) {
+        let content = message.content;
+        Object.defineProperty(message, 'content', {
+          get() { if (row === f.app.active) activeReads++; else otherReads++; return content; },
+          set(value) { content = value; }
+        });
+      }
+    }
+    for (const query of ['xyz1', 'xyz12', 'xyz123', 'xyz1234', 'xyz12345']) {
+      assert.equal(f.app.filteredThreads(query, false).length, 0);
+    }
+    assert.equal(activeReads + otherReads, 20_000, 'Extending a miss reuses all known misses');
+    activeReads = otherReads = 0;
+    const tail = f.app.active.records.at(-1);
+    f.app.project({ kind: 'stream', state: f.session.state,
+      stream: [{ threadId: f.app.active.id, messageId: tail.id, step: 0, content: 'Found xyz12345 in the reply' }] });
+    assert.equal(f.app.filteredThreads('xyz12345', false)[0], f.app.active);
+    assert.equal(otherReads, 0, 'Only the modified thread is searched again');
+    const match = f.app.threadSearchMatch(f.app.active, 'XYZ12345');
+    assert.equal(match.messageId, tail.id);
+    assert.equal(match.excerpt, 'Found xyz12345 in the reply');
+    assert.ok(activeReads <= 201, 'The result and row share one pass over the affected conversation');
+    assert.equal(f.app.filteredThreads('Thread 1', false).some(row => row.id === 'search-1'), true);
+    console.log('PASS search reads 20,000 rows once across extended misses and examines one thread after a stream update');
   }
   {
     const f = await fixture(); let updatesA = 0, updatesB = 0;
@@ -267,6 +856,13 @@ async function main() {
     f.requests[0].text('A streaming'); assert.equal(f.app.active.id, 'b'); assert.equal(f.app.busy, true);
     assert.equal(f.app.active.messages.at(-1).content, '');
     assert.equal(f.app.threads.find(t => t.id === 'a').messages.at(-1).content, 'A streaming');
+    const runningMessages = f.app.active.messages;
+    const photo = { id: 'photo', name: 'photo.jpg', mime: 'image/jpeg', path: 'photo.jpg', size: 1 };
+    assert.equal(await f.app.setAttachments([photo]), true);
+    assert.equal(f.app.active.attachments[0]?.id, 'photo');
+    assert.equal(f.app.active.messages, runningMessages);
+    assert.equal(thread(f, 'b', true).attachments[0]?.id, 'photo');
+    assert.equal(thread(f, 'a', true).attachments?.length || 0, 0);
     assert.equal(await f.session.deleteThread('a'), false); assert.equal(await f.session.archiveThread('a'), false);
     assert.equal(await f.session.selectThread('a'), true);
     f.session.setDraft('A queued'); await f.session.enqueueInput('followUp');
@@ -349,11 +945,15 @@ async function main() {
     f.repository.beforeSave = async value => { if (value.config.model === 'model-b' && !saving) { saving = true; await blocked.promise; } };
     const choose = f.session.selectModel('test', 'model-b'); await until(() => saving);
     f.requests[0].text('during metadata write'); f.requests[0].finish('A survives');
-    f.session.setDraft('new draft', id); blocked.open(); assert.equal(await choose, true); await a.done;
+    f.session.setDraft('new draft', id);
+    f.session.setPanelContext('Board context added during settings write');
+    blocked.open(); assert.equal(await choose, true); await a.done;
     assert.equal(thread(f, 'a').messages.at(-1).content, 'A survives');
     assert.equal(thread(f, 'a', true).messages.at(-1).content, 'A survives');
     assert.equal(thread(f, id, true).draft, 'new draft');
-    console.log('PASS new chat and delayed settings commit retain live background transcript and concurrent draft');
+    assert.equal(thread(f, id, true).panelContext, 'Board context added during settings write');
+    assert.equal(f.app.active.panelContext, 'Board context added during settings write');
+    console.log('PASS delayed settings commit retains the background transcript, draft and its panel context');
   }
   {
     const f = await fixture(), a = await start(f, 'a'); await until(() => f.requests.length === 1);

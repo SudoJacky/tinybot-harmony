@@ -28,6 +28,7 @@ function page() {
   });
   page.events = []; page.voiceRequest = ''; page.appearance = { surface: {} };
   page.privacy = { allowed: true };
+  page.remoteChat = { close() {} };
   page.app = { busy: false, canNavigate: true, saveError: '', error: '', active: { id: 'old', projectId: 'project' },
     flushDraft: async () => page.events.push('saved'),
     newThread: async project => { page.events.push(['new', project]); page.app.active.id = 'new'; return true; }

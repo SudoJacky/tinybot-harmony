@@ -375,9 +375,11 @@ function validatePreviewReceipt(tool: ToolExecution): void {
   }
   if (tool.previewScreenshot !== undefined) {
     const screenshot = tool.previewScreenshot;
+    // Older publishers stored the unscaled snapshot size alongside the resized JPEG.
+    // Attachment validation still bounds the JPEG byte size.
     if (!previewPublisher || tool.status !== 'complete' || !tool.previewContent ||
-      !screenshot || !Number.isSafeInteger(screenshot.width) || screenshot.width < 1 || screenshot.width > 1600 ||
-      !Number.isSafeInteger(screenshot.height) || screenshot.height < 1 || screenshot.height > 1600 ||
+      !screenshot || !Number.isSafeInteger(screenshot.width) || screenshot.width < 1 ||
+      !Number.isSafeInteger(screenshot.height) || screenshot.height < 1 ||
       !Number.isFinite(screenshot.viewportWidth) || screenshot.viewportWidth <= 0 || screenshot.image?.mime !== 'image/jpeg') {
       throw new Error('Invalid preview screenshot');
     }

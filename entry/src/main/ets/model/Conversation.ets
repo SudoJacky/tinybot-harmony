@@ -6,10 +6,12 @@ import { isConfigurationName } from './ConfigurationValue';
 import { mergeSavedConfiguration } from './SavedConfiguration';
 import { ThreadReference, referenceContext, validateThreadReferences } from './ThreadReferences';
 import { TeamRun, recoverTeams } from './Team';
+import { SharedTask, SubagentIdentity, validateSubagentSessions } from './Subagent';
 import { Attachment, ProductivityData, validateAttachments, validateProductivity } from './Productivity';
 import { AgentStep, ModelMessage, interruptTools, migrateWebIcons, stepMessages, stepInputs, validateSteps } from './Agent';
 import { builtinProviderInfos, DEFAULT_PROVIDER_ID, LEGACY_PROVIDER_ID } from './Provider';
 import { contextSettings } from './ContextSettings';
+import { ModelLimits } from './ModelMetadata';
 import { validateCompaction } from './ContextCheckpoint';
 import { ModelReference, ProviderProfile, validateProviderProfiles, validateReference } from './ProviderProfiles';
 import { ExtensionSettings, validateExtensions } from './Skills';
@@ -21,6 +23,7 @@ import { FileAnnotation, validateFileAnnotations } from './FileAnnotation';
 import { DEFAULT_SYSTEM_PROMPT, migrateUserDocument } from './SystemPrompt';
 
 export interface ModelConfig {
+  modelLimits?: ModelLimits;
   reasoning?: string;
   requestUsage?: boolean;
   images?: boolean;
@@ -37,7 +40,22 @@ export interface ModelConfig {
   newChatOnStartup?: boolean;
 }
 
+// The displayed continuation stays in ThreadData.messages. Each alternate owns only
+// the suffix starting at the edited question or regenerated answer.
+export interface TurnContinuation {
+  messages: MessageData[];
+  teams?: TeamRun[];
+}
+
+export interface TurnVersions {
+  selected: number;
+  others: TurnContinuation[];
+}
+
 export interface MessageData {
+  // The user message owns both selectors. Reply alternatives stay out of streaming answer updates.
+  versions?: TurnVersions;
+  replyVersions?: TurnVersions;
   annotations?: FileAnnotation[];
   // App-captured board context; kept separate from the editable/user-visible text.
   panelContext?: string;
@@ -72,10 +90,19 @@ export function copyModelConfig(config: ModelConfig, configured: boolean = confi
 
 export interface ContextState { compaction?: CompactionData; }
 
+export interface DeferredHistory {
+  count: number;
+  legacyTeams?: boolean;
+}
+
 export interface ThreadData extends ContextState, ToolSelection {
+  // Runtime only. A deferred transcript remains in the conversation repository.
+  deferredHistory?: DeferredHistory;
   importSource?: string;
   annotations?: FileAnnotation[];
   toolApprovalMode?: string;
+  // A model explicitly chosen for this conversation remains selected while it is empty.
+  modelPinned?: boolean;
   panelContext?: string;
   projectId?: string;
   memorySnapshot?: string;
@@ -84,8 +111,10 @@ export interface ThreadData extends ContextState, ToolSelection {
   // Absent means follow the selected model's assistant settings.
   reasoningEffort?: string;
   references?: ThreadReference[];
-  teamEnabled?: boolean;
   teams?: TeamRun[];
+  subagent?: SubagentIdentity;
+  subagentIds?: string[];
+  sharedTasks?: SharedTask[];
   id: string;
   title: string;
   updatedAt: number;
@@ -105,6 +134,11 @@ export interface ThreadData extends ContextState, ToolSelection {
   modelRef?: ModelReference;
   pendingInputs?: PendingInput[];
   queuePaused?: boolean;
+  collaborationReceipts?: string[];
+}
+
+export function threadMessageCount(thread: ThreadData): number {
+  return thread.deferredHistory?.count ?? thread.messages.length;
 }
 
 export interface AppData {
@@ -190,6 +224,7 @@ export function requestHistory(messages: MessageData[], systemPrompt: string): M
 }
 
 interface ExperimentalThreadData extends ThreadData {
+  teamEnabled?: boolean;
   peerOwner?: string;
   peerThreadId?: string;
   peerDraft?: string;
@@ -203,6 +238,7 @@ interface ExperimentalAppData extends AppData {
 }
 
 function restoreLocalThread(thread: ExperimentalThreadData): void {
+  thread.teamEnabled = undefined;
   if (thread.peerOwner !== undefined || thread.peerThreadId !== undefined) {
     // Keep conversation history and this installation's draft, without taking over the remote queue.
     thread.draft = thread.peerDraft;
@@ -226,8 +262,78 @@ export function parseAppData(text: string): AppData {
   return normalizeAppData(JSON.parse(text) as AppData);
 }
 
+function normalizeVersions(versions: TurnVersions, messageIds: Set<string>, thread: ThreadData, startsWithAnswer: boolean): void {
+  if (!versions || !Array.isArray(versions.others) || !versions.others.length ||
+    !Number.isInteger(versions.selected) || versions.selected < 0 || versions.selected > versions.others.length) {
+    throw new Error('Invalid saved message versions.');
+  }
+  const offset = startsWithAnswer ? 1 : 0;
+  for (const path of versions.others) {
+    if (!path || !Array.isArray(path.messages) || !path.messages.length || path.messages.length % 2 !== offset ||
+      path.messages[0]?.versions !== undefined) { throw new Error('Invalid saved message continuation.'); }
+    if (path.teams !== undefined) { recoverTeams(path.teams); }
+    normalizeMessages(path.messages, messageIds, thread, offset);
+  }
+}
+
+function normalizeMessages(messages: MessageData[], messageIds: Set<string>, thread: ThreadData, offset: number = 0): void {
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index];
+    if (!message || typeof message.id !== 'string' || message.id.length === 0 || messageIds.has(message.id) ||
+      message.role !== ((index + offset) % 2 === 0 ? 'user' : 'assistant') ||
+      (message.role === 'user' && message.status !== 'complete') ||
+      typeof message.content !== 'string' || typeof message.error !== 'string' ||
+      ['complete', 'generating', 'stopped', 'failed'].indexOf(message.status) < 0) {
+      throw new Error(t("本地消息数据损坏，原文件已保留。"));
+    }
+    messageIds.add(message.id);
+    if (message.versions !== undefined || message.replyVersions !== undefined) {
+      if (message.role !== 'user') { throw new Error('Invalid saved version owner.'); }
+      if (message.versions !== undefined) { normalizeVersions(message.versions, messageIds, thread, false); }
+      if (message.replyVersions !== undefined) { normalizeVersions(message.replyVersions, messageIds, thread, true); }
+    }
+    if (message.panelContext !== undefined && (message.role !== 'user' || typeof message.panelContext !== 'string' || message.panelContext.length > 32768)) { throw new Error('Invalid board message context'); }
+    if (message.skillPrompt !== undefined && (message.role !== 'user' || typeof message.skillPrompt !== 'string' ||
+      !message.skillPrompt.trim() || message.skillPrompt.length > 64000)) {
+      throw new Error('Invalid saved Skill expansion; original transcript preserved.');
+    }
+    if (message.uiStates !== undefined) { validateUiStates(message.uiStates); }
+    if (message.attachments) { validateAttachments(message.attachments); }
+    if (message.annotations !== undefined) { validateFileAnnotations(message.annotations); }
+    if (message.references !== undefined) { validateThreadReferences(message.references); }
+    if (message.modelRef !== undefined) { validateReference(message.modelRef); }
+    if (message.steps !== undefined) {
+      validateSteps(message.steps);
+      migrateWebIcons(message.steps);
+      if (message.role !== 'assistant' && message.steps.length > 0) {
+        throw new Error(t("本地工具记录损坏，原文件已保留。"));
+      }
+      interruptTools(message.steps);
+      for (const step of message.steps) {
+        if (step.steering && (thread.pendingInputs || []).some((input: PendingInput) => input.id === step.steering?.id)) {
+          throw new Error(t("追加指令同时出现在历史和待发送队列中。"));
+        }
+      }
+    }
+    if (message.status === 'generating') {
+      message.status = 'stopped';
+      message.error = '应用退出时执行尚未完成。已完成的文件操作会保留；可继续发送指令。';
+    }
+  }
+}
+
+export function normalizeThreadHistory(thread: ThreadData, complete: boolean = true): void {
+  if (thread.messages.length % 2 !== 0) { throw new Error('Invalid ArkData conversation history'); }
+  normalizeMessages(thread.messages, new Set<string>(), thread);
+  if (!complete) { return; }
+  if (thread.compaction !== undefined) { validateCompaction(thread.compaction, thread); }
+  if (thread.memoryReviewedMessageId !== undefined && !thread.messages.some((message) => message.role === 'user' && message.id === thread.memoryReviewedMessageId)) {
+    throw new Error(t('本地记忆状态损坏，原文件已保留。'));
+  }
+}
+
 // The repository already owns its decoded records and can validate them in place.
-export function normalizeAppData(decoded: AppData): AppData {
+export function normalizeAppData(decoded: AppData, allowDeferredHistory: boolean = false): AppData {
   const data = decoded as ExperimentalAppData;
   if (!data || ![1, 2].includes(data.version) || !data.config || !Array.isArray(data.threads) ||
     typeof data.activeThreadId !== 'string' || typeof data.config.configured !== 'boolean' || typeof data.config.baseUrl !== 'string' ||
@@ -284,10 +390,13 @@ export function normalizeAppData(decoded: AppData): AppData {
     }
     validateToolSelection(thread, true);
     if (thread.disabledTools !== undefined) { thread.disabledTools = normalizeDisabledTools(thread.disabledTools); }
-    if (thread.teamEnabled !== undefined && typeof thread.teamEnabled !== 'boolean') { throw new Error(t("团队模式设置损坏。")); }
     if (thread.teams !== undefined) { recoverTeams(thread.teams); }
     if (thread.attachments) { validateAttachments(thread.attachments); }
     if (thread.annotations !== undefined) { validateFileAnnotations(thread.annotations); }
+    if (thread.collaborationReceipts !== undefined && (!Array.isArray(thread.collaborationReceipts) ||
+      thread.collaborationReceipts.length > 512 || thread.collaborationReceipts.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(id)))) {
+      throw new Error('Invalid device command receipts');
+    }
     if (thread.pendingInputs !== undefined) { validatePendingInputs(thread.pendingInputs); }
     if (thread.panelContext !== undefined && (typeof thread.panelContext !== 'string' || thread.panelContext.length > 32768)) { throw new Error('Invalid board context'); }
     if (thread.references !== undefined) { validateThreadReferences(thread.references); }
@@ -303,54 +412,17 @@ export function normalizeAppData(decoded: AppData): AppData {
       (thread.draft !== undefined && (typeof thread.draft !== 'string' || thread.draft.length > 24000))) {
       throw new Error(t("本地会话管理数据损坏，原文件已保留。"));
     }
-    const messageIds = new Set<string>();
-    for (let index = 0; index < thread.messages.length; index++) {
-      const message = thread.messages[index];
-      if (!message || typeof message.id !== 'string' || message.id.length === 0 || messageIds.has(message.id) ||
-        message.role !== (index % 2 === 0 ? 'user' : 'assistant') ||
-        (message.role === 'user' && message.status !== 'complete') ||
-        typeof message.content !== 'string' || typeof message.error !== 'string' ||
-        ['complete', 'generating', 'stopped', 'failed'].indexOf(message.status) < 0) {
-        throw new Error(t("本地消息数据损坏，原文件已保留。"));
-      }
-      messageIds.add(message.id);
-      if (message.panelContext !== undefined && (message.role !== 'user' || typeof message.panelContext !== 'string' || message.panelContext.length > 32768)) { throw new Error('Invalid board message context'); }
-      if (message.skillPrompt !== undefined && (message.role !== 'user' || typeof message.skillPrompt !== 'string' ||
-        !message.skillPrompt.trim() || message.skillPrompt.length > 64000)) {
-        throw new Error('Invalid saved Skill expansion; original transcript preserved.');
-      }
-      if (message.uiStates !== undefined) { validateUiStates(message.uiStates); }
-      if (message.attachments) { validateAttachments(message.attachments); }
-      if (message.annotations !== undefined) { validateFileAnnotations(message.annotations); }
-      if (message.references !== undefined) { validateThreadReferences(message.references); }
-      if (message.modelRef !== undefined) { validateReference(message.modelRef); }
-      if (message.steps !== undefined) {
-        validateSteps(message.steps);
-        migrateWebIcons(message.steps);
-        if (message.role !== 'assistant' && message.steps.length > 0) {
-          throw new Error(t("本地工具记录损坏，原文件已保留。"));
-        }
-        interruptTools(message.steps);
-        for (const step of message.steps) {
-          if (step.steering && (thread.pendingInputs || []).some((input: PendingInput) => input.id === step.steering?.id)) {
-            throw new Error(t("追加指令同时出现在历史和待发送队列中。"));
-          }
-        }
-      }
-      if (message.status === 'generating') {
-        message.status = 'stopped';
-        message.error = '应用退出时执行尚未完成。已完成的文件操作会保留；可继续发送指令。';
-      }
-    }
-    if (thread.compaction !== undefined) { validateCompaction(thread.compaction, thread); }
-    if (thread.memoryReviewedMessageId !== undefined && !thread.messages.some((message) => message.role === 'user' && message.id === thread.memoryReviewedMessageId)) {
-      throw new Error(t('本地记忆状态损坏，原文件已保留。'));
+    if (thread.deferredHistory === undefined) { normalizeThreadHistory(thread); }
+    else if (!allowDeferredHistory || thread.messages.length !== 0 || !Number.isSafeInteger(thread.deferredHistory.count) ||
+      thread.deferredHistory.count < 0 || thread.deferredHistory.count % 2 !== 0) {
+      throw new Error('Invalid unloaded conversation history');
     }
   }
   if (data.activeThreadId.length > 0 && !threadIds.has(data.activeThreadId)) {
     throw new Error(t("找不到上次打开的会话，原文件已保留。"));
   }
   validateProjects(data);
+  validateSubagentSessions(data.threads);
   data.projects = data.projects || [];
   data.version = 2;
   return data;

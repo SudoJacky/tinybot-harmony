@@ -70,7 +70,7 @@ export struct MemoryDraftPanel {
       } else {
         Scroll() {
           Column({ space: Space.md }) {
-            if ((this.app.active.messages.find((item) => item.id === this.messageId)?.content.length || 0) > 12000) {
+            if ((this.app.active.records.find((item) => item.id === this.messageId)?.content.length || 0) > 12000) {
               Banner({ text: t("消息较长，仅提炼了前 12000 字符，可手动补充遗漏。"), danger: false })
             }
             if (this.items.length === 0 && !this.error) {

@@ -1,4 +1,5 @@
 import { ProjectData } from './Project';
+import { ThreadSearchMatch } from './SessionManagement';
 import { ThreadViewModel } from '../viewmodel/SessionViewModels';
 
 export type DesktopCommand = 'new-chat' | 'standalone' | 'history' | 'files' | 'browser' | 'linux-console' | 'detail' |
@@ -27,7 +28,8 @@ export class DesktopCommandItem {
 const RESULT_LIMIT: number = 24;
 
 export function desktopCommandResults(commands: DesktopCommandItem[], query: string,
-  threads: ThreadViewModel[], projects: ProjectData[], ordinaryLabel: string): DesktopCommandItem[] {
+  threads: ThreadViewModel[], projects: ProjectData[], ordinaryLabel: string,
+  resolveMatch?: (thread: ThreadViewModel, needle: string) => ThreadSearchMatch | undefined): DesktopCommandItem[] {
   const commandsOnly = query.trimStart().startsWith('>');
   const needle = (commandsOnly ? query.trimStart().slice(1) : query).trim().toLocaleLowerCase();
   const shortcutNeedle = needle.replace(/\s+/g, '');
@@ -43,11 +45,14 @@ export function desktopCommandResults(commands: DesktopCommandItem[], query: str
   const candidates = needle.length === 0 ? threads.slice().sort((left, right) => right.updatedAt - left.updatedAt).slice(0, 6) : threads;
   for (const thread of candidates) {
     const titleMatch = thread.displayTitle.toLocaleLowerCase().includes(needle);
-    const message = needle.length === 0 || titleMatch ? undefined :
+    const match = needle.length > 0 && !titleMatch ? resolveMatch?.(thread, needle) : undefined;
+    const message = needle.length === 0 || titleMatch || resolveMatch !== undefined ? undefined :
       thread.messages.find((item) => item.content.toLocaleLowerCase().includes(needle));
     const project = projectsById.get(thread.projectId || '') || ordinaryLabel;
-    const item = new DesktopCommandItem('thread', thread.displayTitle, project, thread.id, message?.id || '', message ? needle : '');
-    if (message) {
+    const messageId = match?.messageId || message?.id || '';
+    const item = new DesktopCommandItem('thread', thread.displayTitle, project, thread.id, messageId, messageId ? needle : '');
+    if (match) { item.excerpt = match.excerpt; }
+    else if (message) {
       const match = message.content.toLocaleLowerCase().indexOf(needle);
       const start = Math.max(0, match - 24);
       const end = Math.min(message.content.length, match + Math.max(needle.length, 56));

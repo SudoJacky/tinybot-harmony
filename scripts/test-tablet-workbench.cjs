@@ -223,11 +223,11 @@ const page = Object.assign(new Page(), { app: { active }, session, browser, wind
   workspaceOpen: false, workspaceRequest: 0, workspaceCloseRequest: 0,
   detailTabs: [], activeDetailTab: '', detailPaneOpen: false, detailReveal: 0,
   detailClosing: false, detailClosingLauncher: false, detailAnim: 0, workspaceTabCloseRequest: 0,
-  previewId: '', previewThreadId: '', browserExpanded: false,
+  previewId: '', previewThreadId: '',
   drawerOpen: true, drawerDragging: true, drawerReveal: 0.6, drawerContentActive: true, drawerAnimation: 4,
   getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }),
     animateTo(_options, update) { update(); if (_options.onFinish) { _options.onFinish(); } } }),
-  setDrawer() {}, setBrowserExpanded(value) { this.browserExpanded = value; } });
+  setDrawer() {} });
 const imageRoutes = [];
 page.paths = { pushPath(route) { imageRoutes.push({ ...route }); } };
 page.openImageFile('generated-images/preview.png');
@@ -325,6 +325,14 @@ desktopPage.toggleDetailMaximized();
 assert.equal(desktopPage.workbench().docked, true);
 assert.equal(desktopPage.workbench().detailWidth, 400);
 assert.equal(desktopPage.workspaceRequest, 1, 'Maximizing and restoring keep the editor mounted');
+desktopPage.deviceGroupVisible = true;
+desktopPage.windowChanged(730);
+assert.equal(desktopPage.detailOpen(), false, 'The device group stays above the workspace overlay');
+assert.equal(desktopPage.onBackPress(), false, 'The device group receives system Back before the retained workspace');
+assert.equal(desktopPage.workspaceRequest, 1);
+desktopPage.deviceGroupVisible = false;
+assert.equal(desktopPage.detailOpen(), true);
+assert.equal(desktopPage.detailTabVisible('files'), true);
 const restoredPage = Object.assign(new Page(), page, { desktop: true, windowWidth: 1080, detailPaneOpen: false,
   detailTabs: [], activeDetailTab: '', workspaceOpen: false, workspaceRequest: 0, appearance: { effectStrength: 0 },
   desktopLayoutPreferences: desktopPrefs, paths: { size: () => 0 } });
@@ -428,30 +436,48 @@ const chatSource = fs.readFileSync(chatSourcePath, 'utf8');
 const modelButtonAttributes = {};
 const modelButton = new Proxy({}, { get: (_, name) => (...values) => { modelButtonAttributes[name] = values; } });
 const modelControls = [];
+const modelAnimations = [];
+const modelTransition = scale => ({
+  combine(effect) { return modelTransition(effect.scale); },
+  animation(options) { return { scale, ...options }; }
+});
+const modelTransitionEffect = {
+  IDENTITY: {}, OPACITY: modelTransition(),
+  scale: scale => ({ scale }), asymmetric: (enter, exit) => ({ enter, exit })
+};
 class EffortStub { constructor(_, params) { modelControls.push({ type: 'effort', ...params }); } }
 class ModelListStub { constructor(_, params) { modelControls.push({ type: 'models', ...params }); } }
 const { reasoningEfforts } = sourceModule('entry/src/main/ets/model/ReasoningEffort.ets');
 const Picker = probe('views/ChatPanel', 'ChatPanel', ['modelButton', 'composerFooterTouchRegion', 'toggleModelMenu',
-  'modelMenu', 'modelMenuHeight', 'popupHeightLimit', 'selectedProvider'], {
+  'modelMenu', 'modelMenuMotion', 'setModelMenuPage', 'modelMenuPageMotion', 'modelMenuHeight', 'popupHeightLimit', 'selectedProvider'], {
   Button: modelButton, Row: gesture, Text: gesture, SymbolGlyph: gesture, Column: gesture, If: gesture, __Common__: gesture,
   ViewPU: { create() {} }, Context: { animation() {} }, Motion: {}, HoverEffect, ButtonType: {}, TextOverflow: {}, Color: {}, BlurStyle: {},
-  Placement: { TopRight: 'top-right' }, $r: value => value, t: value => value, reasoningEfforts,
+  Placement: { TopRight: 'top-right' }, RenderFit: { BOTTOM: 'bottom' }, TransitionEffect: modelTransitionEffect,
+  curves: { springMotion: (...params) => params }, $r: value => value, t: value => value, reasoningEfforts,
   Chevron: class {}, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
-}, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE']);
-const picker = Object.assign(new Picker(), { showModelMenu: false, appearance: {}, panelWidth: 360, panelTop: 0, modelButtonTop: 420,
+}, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE', 'MODEL_MENU_EXPAND_SPRING', 'MODEL_MENU_COLLAPSE_SPRING']);
+const picker = Object.assign(new Picker(), { showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
   thread: { id: 'chat', modelRef: { providerId: 'openai', modelId: 'gpt-5.4' }, reasoningEffort: 'high' },
   app: { ready: true, configured: true, error: '', saveError: '', modelChoices: [], providerProfiles: [
     { id: 'openai', protocol: 'responses', presetId: 'openai' },
     { id: 'anthropic', protocol: 'anthropic-messages', presetId: 'anthropic' }
   ] },
-  observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); }
+  observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); },
+  getUIContext: () => ({ animateTo(options, update) { modelAnimations.push(options); update(); } })
 });
+picker.modelButton();
+modelButtonAttributes.onAreaChange[0](undefined, { globalPosition: { x: 240, y: 420 }, width: 108 });
 picker.modelButton();
 const [showPopup, popup] = modelButtonAttributes.bindPopup;
 assert.equal(showPopup, false);
 assert.deepEqual(modelButtonAttributes.focusOnTouch, [false]);
 assert.equal(popup.focusable, false);
 assert.equal(popup.placement, 'top-right'); assert.equal(popup.targetSpace, 4);
+for (const phase of [popup.transition.enter, popup.transition.exit]) {
+  assert.equal(phase.scale.centerX, 294); assert.equal(phase.scale.centerY, 438);
+  assert.ok(phase.scale.x < 1 && phase.scale.y < 1);
+  assert.ok(phase.curve[1] < 1, 'Both directions use a lightly damped spring');
+}
 modelButtonAttributes.onClick[0]();
 assert.equal(picker.showModelMenu, true);
 const renderPicker = () => { popup.builder.builder(); return modelControls.at(-1); };
@@ -463,12 +489,18 @@ picker.thread.modelRef = { providerId: 'anthropic', modelId: 'claude-sonnet-4-6'
 picker.thread.reasoningEffort = 'default';
 list.onSelected();
 assert.equal(picker.showModelMenu, true, 'Selection returns within the existing popup');
+assert.deepEqual(modelAnimations.map(({ curve }) => curve), [popup.transition.enter.curve, popup.transition.exit.curve]);
 const nextEffort = renderPicker();
 assert.equal(nextEffort.modelName, 'claude-sonnet-4-6'); assert.equal(nextEffort.providerPreset, 'anthropic');
 assert.equal(nextEffort.value, 'default'); assert.ok(nextEffort.efforts.includes('max'));
 popup.onStateChange({ isVisible: false }); picker.app.configured = false;
 modelButtonAttributes.onClick[0](); assert.equal(renderPicker().type, 'models', 'Without a configured model the popup goes straight to the catalog');
-console.log('PASS model footer popup keeps focus, anchors above the trigger, and returns to the new model’s effort controls');
+picker.appearance.effectStrength = 0;
+renderPicker().onSelected(); assert.equal(renderPicker().type, 'effort');
+assert.equal(modelAnimations.length, 2);
+assert.equal(picker.modelMenuMotion(), modelTransitionEffect.IDENTITY);
+assert.equal(picker.modelMenuPageMotion(), modelTransitionEffect.IDENTITY);
+console.log('PASS model popup springs around the trigger, animates catalog navigation, keeps focus, and respects disabled effects');
 
 const headerControls = [];
 class HeaderIcon { constructor(_, params) { headerControls.push(params.compId); } }
@@ -478,14 +510,15 @@ const Header = probe('pages/Index', 'Index', ['phoneHeader'], {
   IconButton: HeaderIcon, ViewPU: { create() {} }, CHAT_HEADER_HEIGHT: 56, HoverEffect, Motion: {}, HitTestMode: {}, ButtonType: {},
   systemMaterialAttribute() {}, t: value => value
 });
-const header = Object.assign(new Header(), { appearance: {}, moreMenu() {}, drawerReveal: 0,
-  app: { ready: true, active: { messages: [] } }, browser: { permissionSaving: false },
+const header = Object.assign(new Header(), { appearance: {}, moreMenu() {}, executionButton() {}, drawerReveal: 0,
+  remoteChat: { device: undefined },
+  app: { ready: true, active: { records: [] } }, browser: { permissionSaving: false },
   observeComponentCreation2(callback) { callback(1, true); }, ifElseBranchUpdateFunction(_, builder) { builder(); }
 });
-header.phoneHeader(); assert.deepEqual(headerControls.splice(0), ['open-history', 'empty-open-browser']);
-header.app.active.messages.push({ role: 'user' });
+header.phoneHeader(); assert.deepEqual(headerControls.splice(0), ['open-history', 'chat-more', 'empty-open-browser']);
+header.app.active.records.push({ role: 'user' });
 header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-more', 'new-chat']);
-console.log('PASS empty phone header shows history and browser, then switches to conversation actions');
+console.log('PASS phone header keeps the actions menu available before the first message');
 
 async function testUtilityMenu() {
   const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'openLinuxConsole', 'desktopCommands', 'runDesktopCommand'], {
@@ -699,14 +732,27 @@ const frames = [];
 const SearchProbe = probe('views/ChatPanel', 'ChatPanel', ['messageSearchChanged'], {
   ChatLayoutFrame: class { constructor(action) { this.onFrame = action; } }
 });
-const chatSearch = Object.assign(new SearchProbe(), { composerMounted: true, messageSearchRequest: 0,
+const chatSearch = Object.assign(new SearchProbe(), { composerMounted: true, messageSearchRequest: 0, windowUpdates: 0,
   app: { active: { id: 'current' }, searchMessageId: '' },
   getUIContext: () => ({ postFrameCallback: frame => frames.push(frame) }),
+  syncMessages() { this.windowUpdates++; },
   locate() { this.located = this.app.searchMessageId; } });
 chatSearch.app.searchMessageId = 'first'; chatSearch.messageSearchRequest++; chatSearch.messageSearchChanged();
 chatSearch.app.searchMessageId = 'second'; chatSearch.messageSearchRequest++; chatSearch.messageSearchChanged();
 frames[0].onFrame(); assert.equal(chatSearch.located, undefined);
 frames[1].onFrame(); assert.equal(chatSearch.located, 'second');
+assert.equal(chatSearch.windowUpdates, 2, 'Each jump prepares its transcript window before positioning');
+const unopened = {
+  id: 'unopened', displayTitle: 'Older conversation', updatedAt: 1,
+  get messages() { throw Error('Command results must not materialize history'); }
+};
+const storedResult = desktopCommandResults([], 'database', [unopened], [], 'Standalone', (thread, needle) => {
+  assert.equal(thread.id, 'unopened');
+  assert.equal(needle, 'database');
+  return { messageId: 'stored-message', excerpt: 'database results' };
+})[0];
+assert.equal(storedResult.messageId, 'stored-message');
+assert.equal(storedResult.excerpt, 'database results');
 console.log('PASS desktop command filtering, message targets and same-conversation jumps');
 
 const dialogs = [], toasts = [];
@@ -975,7 +1021,8 @@ function load(file) {
     output: JSON.stringify({ path: 'demo.html', title: 'Demo', previewId: 'pv_final', reference: '[[tinybot-preview:pv_final]]' }),
     previewContent: 'published snapshot' }] };
   const side = Object.assign(new SidePreview(), { messageId: 'answer', previewId: 'answer:publish',
-    app: { active: { messages: [{ id: 'answer', stepViews: [publishedStep] }], latestPreviewIds: ['answer:publish'] } } });
+    app: { active: { records: [{ id: 'answer', steps: [publishedStep], stepViews: [publishedStep] }],
+      latestPreviewIds: ['answer:publish'], message(id) { return this.records.find(row => row.id === id); } } } });
   assert.equal(stepPreviews('answer', publishedStep, 0, []).length, 0, 'Referenced previews stay out of legacy cards');
   assert.equal(side.previews().length, 1); assert.equal(side.previews()[0].content, 'published snapshot');
   side.previewId = 'foreign-preview'; assert.equal(side.previews().length, 0);

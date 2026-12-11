@@ -1,6 +1,6 @@
 import { t, getLocale } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
-import { ColorMetrics, curves, window } from '@kit.ArkUI';
+import { ColorMetrics, curves, LengthMetrics, window } from '@kit.ArkUI';
 import { SwitchSize } from './SwitchSize';
 import { AppearanceStyle, currentAppearanceStyle } from './AppearanceStyle';
 import { loadingTransition } from './LoadingTransition';
@@ -60,6 +60,7 @@ export class Space {
 }
 
 export const PROCESS_ROW_HEIGHT: number = 38;
+export const WORKBENCH_HEADER_HEIGHT: number = 48;
 
 export class Radius {
   // Give bindSheet a typed radius; API 26 logs an error for an omitted value.
@@ -155,6 +156,30 @@ export class AreaStyle implements AttributeModifier<TextAreaAttribute> {
   }
 }
 
+class GhostControlStyle implements AttributeModifier<ButtonAttribute> {
+  private active: boolean;
+
+  constructor(active: boolean = false) {
+    this.active = active;
+  }
+
+  applyNormalAttribute(instance: ButtonAttribute): void {
+    instance.type(ButtonType.Normal).borderRadius(Radius.sm)
+      .backgroundColor(this.active ? $r('app.color.surface_variant') : Color.Transparent).opacity(1)
+      .hoverEffect(HoverEffect.Highlight).clickEffect(null)
+      .focusBox({ strokeWidth: LengthMetrics.vp(2), margin: LengthMetrics.vp(1),
+        strokeColor: ColorMetrics.resourceColor(currentAppearanceStyle().accent) });
+  }
+
+  applyPressedAttribute(instance: ButtonAttribute): void {
+    instance.backgroundColor($r('app.color.surface_variant'));
+  }
+
+  applyDisabledAttribute(instance: ButtonAttribute): void {
+    instance.opacity(0.45).hoverEffect(HoverEffect.None);
+  }
+}
+
 export class SwitchStyle implements AttributeModifier<ToggleAttribute> {
   applyNormalAttribute(instance: ToggleAttribute): void {
     const verticalInset = (SwitchSize.touchHeight - SwitchSize.nativeHeight) / 2;
@@ -169,6 +194,8 @@ export class Styles {
   static readonly input: InputStyle = new InputStyle();
   static readonly area: AreaStyle = new AreaStyle();
   static readonly toggle: SwitchStyle = new SwitchStyle();
+  static readonly ghost: AttributeModifier<ButtonAttribute> = new GhostControlStyle();
+  static readonly ghostActive: AttributeModifier<ButtonAttribute> = new GhostControlStyle(true);
 }
 
 const PROTOCOL_NAMES: Record<string, string> = {

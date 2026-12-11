@@ -1,55 +1,136 @@
-import { AppData, MessageData, ThreadData } from './Conversation';
+import { AppData, DeferredHistory, MessageData, ThreadData, TurnVersions } from './Conversation';
+import { hasLegacyTeamHistory } from './TurnVersions';
 import { ThreadCheckpoint } from '../services/SessionContracts';
 
-interface CapturedMessage { source: MessageData; text: string; }
-interface CapturedThread { text: string; messages: Map<string, CapturedMessage>; }
 export interface CapturedConversation { header: string; threads: Map<string, string>; }
+export interface CapturedRecords { header: string; threads: Map<string, CapturedThread>; }
 
-// Preserve every metadata field without walking the transcript. Values are JSON
-// data; composing already encoded messages avoids escaping old tool output again.
-function threadJson(thread: ThreadData, messages: string[]): string {
-  const fields = thread as Object as Record<string, Object>;
+// Encode metadata without walking the excluded message or thread collection.
+function metadataJson(record: Object, excluded: string, runtimeField: string = ''): string {
+  const fields = record as Record<string, Object>;
   const parts: string[] = [];
-  for (const key of Object.keys(thread)) {
-    const text = key === 'messages' ? '[' + messages.join(',') + ']' : JSON.stringify(fields[key]);
+  for (const key of Object.keys(fields)) {
+    if (key === excluded || key === runtimeField) { continue; }
+    const text = JSON.stringify(fields[key]);
     if (text !== undefined) { parts.push(JSON.stringify(key) + ':' + text); }
   }
   return '{' + parts.join(',') + '}';
+}
+
+export function copyThreadForMetadataSave(thread: ThreadData): ThreadData {
+  const copy = JSON.parse(metadataJson(thread, 'messages')) as ThreadData;
+  copy.messages = thread.messages;
+  return copy;
+}
+
+interface MessageSource { message: MessageData; index: number; replyVersions?: TurnVersions; }
+export interface CapturedMessageRow { id: string; text: string; }
+
+export class CapturedThread {
+  readonly metadata: string;
+  readonly messageIdsJson: string;
+  readonly messageCount: number;
+  readonly deferredHistory?: DeferredHistory;
+  readonly legacyTeams?: boolean;
+  private rows: Map<string, string>;
+  private override?: CapturedMessageRow;
+  private overrideSource?: MessageSource;
+  private sources: Map<string, MessageSource>;
+  private sourceMessages: MessageData[];
+  private fullText?: string;
+
+  constructor(thread: ThreadData, previous?: CapturedThread, checkpoint?: ThreadCheckpoint) {
+    this.metadata = metadataJson(thread, 'messages', 'deferredHistory');
+    const deferred = thread.deferredHistory;
+    this.deferredHistory = deferred ? { count: deferred.count, legacyTeams: deferred.legacyTeams } : undefined;
+    this.sourceMessages = thread.messages;
+    this.messageCount = thread.messages.length;
+    if (previous && checkpoint?.threadId === thread.id && previous.sourceMessages === thread.messages &&
+      previous.rows.size === thread.messages.length) {
+      const id = checkpoint.messageId;
+      const source = id === undefined ? undefined : previous.messageSource(id);
+      const message = source ? thread.messages[source.index] : undefined;
+      if (id === undefined || (id === message?.id && (!previous.override || previous.override.id === id))) {
+        this.legacyTeams = deferred ? deferred.legacyTeams : previous.legacyTeams;
+        this.rows = previous.rows;
+        this.messageIdsJson = previous.messageIdsJson;
+        this.sources = previous.sources;
+        this.override = previous.override;
+        this.overrideSource = previous.overrideSource;
+        if (id !== undefined && message && source) {
+          this.override = { id: id, text: JSON.stringify(message) };
+          this.overrideSource = { message: message, index: source.index, replyVersions: message.replyVersions };
+        }
+        return;
+      }
+    }
+    this.legacyTeams = deferred ? deferred.legacyTeams : hasLegacyTeamHistory(thread);
+    this.rows = new Map<string, string>();
+    this.sources = new Map<string, MessageSource>();
+    let index = 0;
+    for (const message of thread.messages) {
+      if (this.rows.has(message.id)) { throw new Error('Duplicate message ID in conversation'); }
+      const source = previous?.messageSource(message.id);
+      const cached = checkpoint?.threadId === thread.id && checkpoint.messageId !== message.id &&
+        source?.message === message && source.replyVersions === message.replyVersions ? previous?.row(message.id) : undefined;
+      this.rows.set(message.id, cached ?? JSON.stringify(message));
+      this.sources.set(message.id, { message: message, index: index++, replyVersions: message.replyVersions });
+    }
+    this.messageIdsJson = JSON.stringify(Array.from(this.rows.keys()));
+  }
+
+  private messageSource(id: string): MessageSource | undefined {
+    return this.override?.id === id ? this.overrideSource : this.sources.get(id);
+  }
+  row(id: string): string | undefined { return this.override?.id === id ? this.override.text : this.rows.get(id); }
+  get messages(): Map<string, string> {
+    if (!this.override) { return this.rows; }
+    const materialized = new Map(this.rows);
+    materialized.set(this.override.id, this.override.text);
+    return materialized;
+  }
+  sameRows(previous?: CapturedThread): boolean { return this.rows === previous?.rows && this.override === previous?.override; }
+  changedRow(previous?: CapturedThread): CapturedMessageRow | undefined {
+    if (this.rows !== previous?.rows || !this.override || (previous.override && previous.override.id !== this.override.id)) {
+      return undefined;
+    }
+    return this.override;
+  }
+
+  // Only the legacy JSON file store needs a contiguous transcript.
+  json(): string {
+    if (this.deferredHistory) { throw new Error('Cannot serialize unloaded conversation history'); }
+    if (this.fullText === undefined) {
+      this.fullText = this.metadata.slice(0, -1) + ',"messages":[' + Array.from(this.messages.values()).join(',') + ']}';
+    }
+    return this.fullText;
+  }
 }
 
 export class ConversationCapture {
   private captured: Map<string, CapturedThread> = new Map<string, CapturedThread>();
   clear(): void { this.captured.clear(); }
 
-  capture(data: AppData, changedThreadIds?: string[], checkpoint?: ThreadCheckpoint): CapturedConversation {
+  captureRecords(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): CapturedRecords {
     const changed = changedThreadIds === undefined ? undefined : new Set(changedThreadIds);
-    const next = new Map<string, CapturedThread>(); const threads = new Map<string, string>();
+    const byThread = new Map<string, ThreadCheckpoint>();
+    for (const checkpoint of checkpoints || []) { byThread.set(checkpoint.threadId, checkpoint); }
+    const threads = new Map<string, CapturedThread>();
     for (const thread of data.threads) {
       const previous = this.captured.get(thread.id);
-      if (previous && changed !== undefined && !changed.has(thread.id)) {
-        next.set(thread.id, previous); threads.set(thread.id, previous.text); continue;
-      }
-      const messages = new Map<string, CapturedMessage>(); const texts: string[] = [];
-      for (const item of thread.messages) {
-        const cached = previous?.messages.get(item.id);
-        // A checkpoint explicitly identifies the only changed message, if any.
-        // Other writes recapture the whole changed thread.
-        const snapshot: CapturedMessage = checkpoint?.threadId === thread.id && checkpoint.messageId !== item.id && cached?.source === item ?
-          cached : { source: item, text: JSON.stringify(item) };
-        messages.set(item.id, snapshot); texts.push(snapshot.text);
-      }
-      const text = threadJson(thread, texts);
-      next.set(thread.id, { text: text, messages: messages }); threads.set(thread.id, text);
+      const loaded = previous?.deferredHistory !== undefined && thread.deferredHistory === undefined;
+      threads.set(thread.id, previous && changed && !changed.has(thread.id) && !loaded ? previous :
+        new CapturedThread(thread, previous, byThread.get(thread.id)));
     }
-    // Serialize root metadata generically too: a newer build may own more fields.
-    // Do not deep-clone data here; that would walk all transcripts on every checkpoint.
-    const fields = data as Object as Record<string, Object>; const parts: string[] = [];
-    for (const key of Object.keys(data)) {
-      const text = key === 'threads' ? '[]' : JSON.stringify(fields[key]);
-      if (text !== undefined) { parts.push(JSON.stringify(key) + ':' + text); }
-    }
-    const header = '{' + parts.join(',') + '}';
-    this.captured = next;
+    this.captured = threads;
+    const header = metadataJson(data, 'threads').slice(0, -1) + ',"threads":[]}';
     return { header: header, threads: threads };
+  }
+
+  capture(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): CapturedConversation {
+    const snapshot = this.captureRecords(data, changedThreadIds, checkpoints);
+    const threads = new Map<string, string>();
+    snapshot.threads.forEach((thread, id) => { threads.set(id, thread.json()); });
+    return { header: snapshot.header, threads: threads };
   }
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { copyModelConfig, defaultConfig, emptyData, parseAppData } from '../main/ets/model/Conversation';
 import { defaultExtensions, parseSkill } from '../main/ets/model/Skills';
-import { DEFAULT_SYSTEM_PROMPT, teamWorkerInstructions } from '../main/ets/model/SystemPrompt';
+import { DEFAULT_SYSTEM_PROMPT } from '../main/ets/model/SystemPrompt';
+import { subagentDefinitions } from '../main/ets/services/SubagentTools';
 import { sessionPromptSections } from '../main/ets/services/SessionContext';
 import { renderPrompt } from '../main/ets/model/ContextProjection';
 import { CONTENT_GUARD_PROMPT } from '../main/ets/model/ContentGuard';
@@ -67,10 +68,11 @@ export default function systemPromptTests(): void {
       config.userDocument = ' \n ';
       expect(renderPrompt(sessionPromptSections(config, extensions)).includes('# USER.md')).assertFalse();
     });
-    it('requiresChatHandoffOnlyForWorkersWithTheCompletionTool', 0, () => {
-      expect(teamWorkerInstructions(true).includes('team_complete_task')).assertTrue();
-      expect(teamWorkerInstructions(false).includes('team_complete_task')).assertFalse();
-      expect(teamWorkerInstructions(true).includes('<team_coordinator>')).assertFalse();
+    it('provides_task_board_and_delegation_in_the_same_catalog', 0, () => {
+      const tools = subagentDefinitions().map((tool) => tool.function.name);
+      expect(tools.includes('subagent')).assertTrue();
+      expect(tools.includes('team_task_create')).assertTrue();
+      expect(tools.includes('team_complete_task')).assertFalse();
     });
   });
 }

@@ -1,7 +1,7 @@
 import { Chevron } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
-import { MessageUsageSummary, summarizeUsage } from '../model/MessageUsage';
+import { cacheHitRateLabel, MessageUsageSummary, summarizeUsage } from '../model/MessageUsage';
 import { MessageViewModel } from '../viewmodel/SessionViewModels';
 import { compactNumber, Motion, Radius } from '../common/Theme';
 import { LengthMetrics } from '@kit.ArkUI';
@@ -12,19 +12,12 @@ export struct MessageUsage {
   @ObjectLink message: MessageViewModel;
 
   private usage(): MessageUsageSummary { return summarizeUsage(this.message.steps.map(step => step.usage)); }
-  private rate(): string {
-    const usage = this.usage();
-    const rate = usage.cacheHitRate;
-    if (rate !== undefined) { return rate.toFixed(1) + '%'; }
-    if (usage.cacheReports === usage.requests && usage.input === 0) { return t('不适用'); }
-    return usage.cacheReports > 0 ? t('未完整报告') : t('未报告');
-  }
   private summary(): string {
     const usage = this.usage();
     return t('模型用时 {0}s', [(usage.durationMs / 1000).toFixed(1)]) +
       (usage.latestOutputTokensPerSecond !== undefined ? ' · ' + t('输出速度') + ' ' + this.speed() : '') +
       (usage.reported > 0 ? t(' · 输入 {0} · 输出 {1}', [compactNumber(usage.input), compactNumber(usage.output)]) : '') +
-      t(' · 缓存命中 {0}', [this.rate()]) +
+      t(' · 缓存命中 {0}', [cacheHitRateLabel(usage)]) +
       (usage.reported < usage.requests ? t(' · {0} 次用量未报告', [usage.requests - usage.reported]) : '');
   }
   private tokens(value: number, reports: number): string {
@@ -34,9 +27,9 @@ export struct MessageUsage {
   private speed(): string { return this.usage().latestOutputTokensPerSecond!.toFixed(1) + ' tok/s'; }
 
   @Builder
-  metric(icon: Resource | undefined, value: () => string) {
+  metric(icon: Resource, value: () => string) {
     Row({ space: 3 }) {
-      if (icon) { SymbolGlyph(icon).fontSize(12).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no') }
+      SymbolGlyph(icon).fontSize(12).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
       Text(value()).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary'))
         .maxLines(1)
     }
@@ -62,10 +55,10 @@ export struct MessageUsage {
                 this.metric($r('sys.symbol.gauge_with_dots_needle_33percent'), () => this.speed())
               }
               if (this.usage().reported > 0) {
-                this.metric(undefined, () => t('输入 {0}', [compactNumber(this.usage().input)]))
-                this.metric(undefined, () => t('输出 {0}', [compactNumber(this.usage().output)]))
+                this.metric($r('sys.symbol.arrow_down'), () => t('输入 {0}', [compactNumber(this.usage().input)]))
+                this.metric($r('sys.symbol.arrow_up'), () => t('输出 {0}', [compactNumber(this.usage().output)]))
               }
-              this.metric(undefined, () => t('缓存命中 {0}', [this.rate()]))
+              this.metric($r('sys.symbol.rectangle_stack'), () => t('缓存命中 {0}', [cacheHitRateLabel(this.usage())]))
               if (this.usage().reported < this.usage().requests) {
                 Text(t(' · {0} 次用量未报告', [this.usage().requests - this.usage().reported]))
                   .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary'))
@@ -91,7 +84,7 @@ export struct MessageUsage {
             this.detail(t('总 Token'), () => this.tokens(this.usage().input + this.usage().output, this.usage().reported))
             this.detail(t('输入 Token'), () => this.tokens(this.usage().input, this.usage().reported))
             this.detail(t('输出 Token'), () => this.tokens(this.usage().output, this.usage().reported))
-            this.detail(t('缓存命中率'), () => this.rate())
+            this.detail(t('缓存命中率'), () => cacheHitRateLabel(this.usage()))
             this.detail(t('缓存读取 Token'), () => this.tokens(this.usage().cached, this.usage().cacheReports))
             this.detail(t('缓存写入 Token'), () => this.tokens(this.usage().cacheWrite, this.usage().writeReports))
             this.detail(t('推理 Token'), () => this.tokens(this.usage().reasoning, this.usage().reasoningReports))

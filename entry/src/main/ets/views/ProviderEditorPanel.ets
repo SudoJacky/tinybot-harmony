@@ -7,11 +7,13 @@ import { FrameCallback } from '@kit.ArkUI';
 import { Diagnostics } from '../model/Diagnostics';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { discoverModels } from '../services/ModelDiscovery';
+import { DiscoveredModelRow } from './DiscoveredModelRow';
+import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCatalogRefresh';
 import { ProviderEditorViewModel } from '../viewmodel/ProviderEditorViewModel';
 import { ProviderBalanceCard } from './ProviderBalanceCard';
 import { Btn, Motion, Radius, Space, Styles, protocolName } from '../common/Theme';
 import { IMAGE_PROTOCOLS, isImageProtocol } from '../model/ProviderEndpoint';
-import { Banner, BottomBar, GroupCard, IconButton, NavRow, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
+import { Banner, BottomBar, FieldError, GroupCard, IconButton, NavRow, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
 
 class ProviderFocusFrame extends FrameCallback {
   private action: () => void;
@@ -78,12 +80,23 @@ export struct ProviderEditorPanel {
     const draft = this.editor.snapshot();
     this.discovering = true; this.editor.error = '';
     try {
+      const localCatalog = initializeModelCatalog(this.getUIContext().getHostContext() as common.UIAbilityContext);
+      this.refreshCatalog(draft.protocol, draft.baseUrl);
       const models = await discoverModels(draft, this.app.providerProfiles);
-      if (!this.alive) { return; }
-      this.getUIContext().getFocusController().clearFocus(); this.onDiscovered(models);
+      await localCatalog;
+      if (!this.alive || !this.editor.recordDiscoveredModels(draft, models)) { return; }
+      this.getUIContext().getFocusController().clearFocus();
+      this.onDiscovered(models.map((model) => model.id));
     } catch (error) { if (this.alive) { this.editor.error = (error as Error).message; } }
     finally { if (this.alive) { this.discovering = false; } }
   }
+  private refreshCatalog(protocol: string, baseUrl: string): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    refreshModelCatalog(context, protocol, baseUrl).then((changed) => {
+      if (changed) { this.app.refreshModelMetadata(); }
+    });
+  }
+
   private async save(): Promise<void> {
     if (this.locked()) { return; }
     if (this.editor.modelInput.trim()) { this.addManual(); if (this.modelError) { this.onModels(this.modelError); return; } }
@@ -97,7 +110,9 @@ export struct ProviderEditorPanel {
       return;
     }
     this.getUIContext().getFocusController().clearFocus();
-    if (await this.app.saveProvider()) { this.onSaved(); }
+    const protocol = this.editor.protocol;
+    const baseUrl = this.editor.baseUrl;
+    if (await this.app.saveProvider()) { this.refreshCatalog(protocol, baseUrl); this.onSaved(); }
   }
   private addManual(): void {
     try { this.editor.addModels(this.editor.modelInput); this.editor.modelInput = ''; this.modelError = ''; }
@@ -108,16 +123,34 @@ export struct ProviderEditorPanel {
   }
   private matches(): string[] { return this.foundModels.filter((id) => id.toLowerCase().includes(this.modelQuery.trim().toLowerCase())); }
 
+  private matchingUnaddedModels(): string[] {
+    const added = new Set(this.editor.modelList);
+    return this.matches().filter((id) => !added.has(id));
+  }
+  private allMatchingModelsSelected(models: string[]): boolean {
+    return models.length > 0 && models.every((id) => this.selectedModels.includes(id));
+  }
+  private toggleAllMatchingModels(): void {
+    const models = this.matchingUnaddedModels();
+    if (this.allMatchingModelsSelected(models)) {
+      const matching = new Set(models);
+      this.selectedModels = this.selectedModels.filter((id) => !matching.has(id));
+    } else {
+      this.selectedModels = Array.from(new Set(this.selectedModels.concat(models)));
+    }
+  }
+
   @Builder
   label(text: string) {
     Text(text).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').margin({ bottom: 6 })
   }
+  private validationMessage(field: string): string {
+    return this.attempted ? this.editor.fieldError(field) : '';
+  }
+
   @Builder
   fieldError(field: string) {
-    if (this.attempted && this.editor.fieldError(field)) {
-      Text(this.editor.fieldError(field)).fontFamily(this.appearance.fontFamily).id('provider-field-error-' + field).fontSize(12).lineHeight(18)
-        .fontColor($r('app.color.danger')).width('100%').margin({ top: 6 })
-    }
+    FieldError({ text: this.validationMessage(field), compId: 'provider-field-error-' + field })
   }
   private protocolHint(protocol: string): string {
     if (isImageProtocol(protocol)) { return t('用于图片生成和编辑'); }
@@ -183,6 +216,7 @@ export struct ProviderEditorPanel {
     }
   }
 
+
   @Builder
   modelRow(id: string) {
     Row({ space: 8 }) {
@@ -220,30 +254,38 @@ export struct ProviderEditorPanel {
   }
   @Builder
   discoveryPage() {
-    Column({ space: Space.md }) {
-      Search({ value: this.modelQuery, placeholder: t('搜索模型 ID') }).textFont({ family: this.appearance.fontFamily })
-        .placeholderFont({ family: this.appearance.fontFamily }).id('discovered-model-search').height(44)
-        .margin({ left: Space.page, right: Space.page }).onChange((value: string) => { this.modelQuery = value; })
-      if (this.matches().length === 0) { Text(t('没有匹配的模型')).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary')).padding(16) }
-      List() {
-        ForEach(this.matches(), (id: string) => {
-          ListItem() {
-            Row({ space: 8 }) {
-              Checkbox({ name: id }).select(this.editor.modelList.includes(id) || this.selectedModels.includes(id))
-                .enabled(!this.editor.modelList.includes(id)).selectedColor(this.appearance.accent)
-                .onChange((value: boolean) => this.toggleFound(id, value)).accessibilityText(id)
-              Text(id).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              if (this.editor.modelList.includes(id)) { Text(t('已添加')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')) }
-            }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 16 })
-            .onClick(() => { if (!this.editor.modelList.includes(id)) { this.toggleFound(id, !this.selectedModels.includes(id)); } })
-          }
-        }, (id: string) => id)
-      }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+    Column() {
+      Column() {
+        Search({ value: this.modelQuery, placeholder: t('搜索模型 ID') }).textFont({ family: this.appearance.fontFamily })
+          .placeholderFont({ family: this.appearance.fontFamily }).id('discovered-model-search').height(44)
+          .borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
+          .onChange((value: string) => { this.modelQuery = value; })
+        Row() {
+          Text(this.modelQuery.trim() ? t('匹配 {0} 个模型', [this.matches().length]) : t('发现 {0} 个模型', [this.foundModels.length]))
+            .fontSize(13).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary')).layoutWeight(1)
+          Button(this.allMatchingModelsSelected(this.matchingUnaddedModels()) ? t('取消全选') : t('全选'))
+            .fontFamily(this.appearance.fontFamily).id('select-all-discovered-models').attributeModifier(Btn.text)
+            .height(44).padding({ left: 8, right: 4 }).enabled(this.matchingUnaddedModels().length > 0)
+            .onClick(() => this.toggleAllMatchingModels())
+        }.width('100%').padding({ left: 4 }).margin({ top: 6 })
+        if (this.matches().length === 0) { Text(t('没有匹配的模型')).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary')).padding(16) }
+        List() {
+          ListItemGroup() {
+            ForEach(this.matches(), (id: string) => {
+              ListItem() {
+                DiscoveredModelRow({ modelId: id, spec: this.editor.modelSpec(id), added: this.editor.modelList.includes(id),
+                  selected: this.selectedModels.includes(id), onToggle: () => this.toggleFound(id, !this.selectedModels.includes(id)) })
+              }
+            }, (id: string) => id)
+          }.backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).clip(true)
+            .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 16, endMargin: 16 })
+        }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+      }.layoutWeight(1).width('100%').padding({ left: Space.page, right: Space.page })
       BottomBar() {
         Column({ space: 8 }) {
           if (this.modelError) { Banner({ text: this.modelError }) }
-          Button(t('添加所选模型（{0}）', [this.selectedModels.length])).fontFamily(this.appearance.fontFamily).id('add-discovered-models')
+          Button(this.selectedModels.length ? t('添加 {0} 个模型', [this.selectedModels.length]) : t('添加所选模型'))
+            .fontFamily(this.appearance.fontFamily).id('add-discovered-models')
             .attributeModifier(Btn.primary).width('100%').enabled(this.selectedModels.length > 0)
             .onClick(() => {
               try { this.editor.addModels(this.selectedModels.join('\n')); this.onSaved(); }
@@ -280,6 +322,8 @@ export struct ProviderEditorPanel {
                 this.label(t('服务名称'))
                 TextInput({ text: this.editor.name, placeholder: t('例如：我的 DeepSeek、公司代理') }).fontFamily(this.appearance.fontFamily).id('provider-name')
                   .attributeModifier(Styles.input).maxLength(80).enterKeyType(EnterKeyType.Next)
+                  .border({ width: 1, color: this.validationMessage('name') ? $r('app.color.danger') : Color.Transparent })
+                  .accessibilityDescription(this.validationMessage('name'))
                   .onSubmit(() => this.focusField('url'))
                   .onChange((value: string) => { this.editor.name = value; })
                 this.fieldError('name')
@@ -288,6 +332,8 @@ export struct ProviderEditorPanel {
                 this.label(t('服务地址'))
                 TextInput({ text: this.editor.baseUrl, placeholder: this.endpointPlaceholder() }).fontFamily(this.appearance.fontFamily).id('provider-url')
                   .attributeModifier(Styles.input).type(InputType.URL).maxLength(1024)
+                  .border({ width: 1, color: this.validationMessage('url') ? $r('app.color.danger') : Color.Transparent })
+                  .accessibilityDescription(this.validationMessage('url'))
                   .onChange((value: string) => { this.editor.baseUrl = value; })
                 this.fieldError('url')
                 if (this.editor.baseUrl.startsWith('http://')) {
@@ -301,7 +347,7 @@ export struct ProviderEditorPanel {
           GroupCard() {
             Column() {
               SwitchRow({ title: t('使用 API Key'), subtitle: t('本地模型或内网代理可关闭'), compId: 'provider-no-key',
-                isOn: !this.editor.noApiKey, onChange: (value: boolean) => { this.editor.noApiKey = !value; } })
+                isOn: !this.editor.noApiKey, onChange: (value: boolean) => { this.editor.noApiKey = !value; this.editor.clearDiscoveredModels(); } })
               if (!this.editor.noApiKey) {
                 RowDivider()
                 if (this.editor.canKeepKey && !this.replacingKey) {
@@ -315,7 +361,9 @@ export struct ProviderEditorPanel {
                   Column() {
                     TextInput({ text: this.editor.apiKey, placeholder: this.editor.canKeepKey ? t('留空保留原密钥') : t('填写 API Key') }).fontFamily(this.appearance.fontFamily)
                       .id('provider-key').attributeModifier(Styles.input).type(InputType.Password).showPasswordIcon(true)
-                      .copyOption(CopyOptions.None).maxLength(512).onChange((value: string) => { this.editor.apiKey = value; })
+                      .border({ width: 1, color: this.validationMessage('key') ? $r('app.color.danger') : Color.Transparent })
+                      .accessibilityDescription(this.validationMessage('key'))
+                      .copyOption(CopyOptions.None).maxLength(512).onChange((value: string) => { this.editor.apiKey = value; this.editor.clearDiscoveredModels(); })
                     this.fieldError('key')
                     if (this.editor.hasSavedKey && !this.editor.canKeepKey && !this.attempted) {
                       Text(t('服务基础地址已改变，请重新填写密钥。')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').margin({ top: 6 })
@@ -378,6 +426,8 @@ export struct ProviderEditorPanel {
                       Column() {
                         this.label(t('上下文窗口（Token）'))
                         TextInput({ text: this.editor.contextWindow, placeholder: t('留空使用模型默认值') }).fontFamily(this.appearance.fontFamily).id('context-window').attributeModifier(Styles.input)
+                          .border({ width: 1, color: this.validationMessage('context') ? $r('app.color.danger') : Color.Transparent })
+                          .accessibilityDescription(this.validationMessage('context'))
                           .type(InputType.Number).maxLength(7).onChange((value: string) => { this.editor.contextWindow = value; })
                         this.fieldError('context')
                         Text(t('单模型设置优先于此处。')).fontFamily(this.appearance.fontFamily).fontSize(12).lineHeight(18)

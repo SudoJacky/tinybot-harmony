@@ -15,6 +15,7 @@ let serial = 0;
 let activeView;
 const errors = [];
 const clipboard = { values: [], failure: false };
+const SliderChangeMode = { Begin: 0, Moving: 1, End: 2, Click: 3 };
 class Property {
   constructor(value, owner, name) { this.value = value; this.owner = owner; this.name = name; }
   get() { return this.value; }
@@ -59,7 +60,7 @@ const globals = { exports: {}, ViewPU, SynchedPropertySimpleOneWayPU: Property, 
   Column: noUi, Row: noUi, Text: nativeControl('Text'), Button: nativeControl('Button'), Checkbox: nativeControl('Checkbox'),
   Flex: nativeControl('Flex'), Scroll: noUi, Progress: noUi, __Common__: noUi, If: noUi, ForEach: noUi, LoadingProgress: noUi,
   HorizontalAlign: {}, FontWeight: {}, Color: {}, FlexWrap: {}, TextAlign: {}, TextDecorationType: {}, ScrollDirection: {}, BarState: {},
-  $r: () => '', setTimeout, clearTimeout,
+  $r: () => '', setTimeout, clearTimeout, SliderChangeMode,
   require: id => {
     if (id.includes('InteractiveUi&')) return model(path.join(root, 'model/InteractiveUi'));
     if (id.includes('Diagnostics&')) return { Diagnostics: { log: (...args) => errors.push(args), acceptsLog: () => false, recording: false, begin: () => 0 } };
@@ -74,6 +75,7 @@ const globals = { exports: {}, ViewPU, SynchedPropertySimpleOneWayPU: Property, 
     if (id.includes('WebUiView&')) return {};
     if (id.includes('Cancellation&')) return model(path.join(root, 'services/Cancellation'));
     if (id.includes('Widgets&')) return { Segmented: MarkdownView };
+    if (id.includes('NumericSlider&')) return { NumericSlider: MarkdownView };
     if (id === '@ohos:arkui.node') return { LengthMetrics: {vp:value=>value} };
     if (id === '@ohos:pasteboard') return {default:{MIMETYPE_TEXT_PLAIN:'text/plain',createData:(_type,value)=>value,getSystemPasteboard:()=>({setData:async value=>{if(clipboard.failure)throw Error('Clipboard denied');clipboard.values.push(value);}})}};
     if (id === '@ohos:hilog') return { default: { error: (...args) => errors.push(args) } };
@@ -179,6 +181,23 @@ test('native stepper buttons commit bounded values and disable at endpoints',()=
   button('increase').onClick();button('decrease').onClick();assert.deepEqual(edits,[{value:3,commit:true},{value:1,commit:true}]);
   view.updateStateVars({node,nodes:[node],values:{guests:3},interactive:true});view.flush();assert.equal(button('increase').enabled,false);assert.equal(button('decrease').enabled,true);
   view.updateStateVars({node,nodes:[node],values:{guests:1},interactive:false});view.flush();assert.equal(button('increase').enabled,false);assert.equal(button('decrease').enabled,false);
+});
+test('numeric slider previews while moving and commits on release or click', () => {
+  const edits = [];
+  const node = { id: 'volume', kind: 'slider', text: 'Volume', bind: 'level', min: 5, max: 15, step: 0.5 };
+  const view = new UiNodeView(null, { node, nodes: [node], values: { level: 10 }, interactive: true,
+    onEdit: (_, value, commit) => edits.push({ value, commit }) });
+  view.initialRender();
+  const slider = [...view.childViews.values()][0];
+  assert.deepEqual([slider.value, slider.min, slider.max, slider.step, slider.label], [10, 5, 15, 0.5, 'Volume']);
+  slider.onChange(10.5, SliderChangeMode.Moving);
+  slider.onChange(11, SliderChangeMode.End);
+  slider.onChange(13, SliderChangeMode.Click);
+  assert.deepEqual(edits, [{ value: 10.5, commit: false }, { value: 11, commit: true }, { value: 13, commit: true }]);
+  view.updateStateVars({ node, nodes: [node], values: { level: 13 }, interactive: false });
+  view.flush();
+  assert.equal(slider.value, 13);
+  assert.equal(slider.interactive, false);
 });
 test('native checkbox commits booleans and receives restored selection',()=>{
   const edits=[],node={id:'task',kind:'checkbox',text:'Prepare',bind:'done'};

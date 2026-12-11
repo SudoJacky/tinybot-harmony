@@ -61,7 +61,33 @@ const restore = thread => {
   return parseAppData(JSON.stringify(data)).threads[0];
 };
 
+function answerVersionCheckpoint() {
+  const { ConversationCapture } = from('model/ConversationCapture');
+  const { replaceTurnPath } = from('model/TurnVersions');
+  const data = emptyData(), thread = fixture(), capture = new ConversationCapture();
+  data.threads.push(thread); thread.messages[1].status = 'complete';
+  capture.capture(data);
+  const fresh = { ...thread.messages[1], id: 'alternate' };
+  replaceTurnPath(thread, thread.messages[1], [fresh]);
+  const saved = capture.capture(data, [thread.id], [{ threadId: thread.id, messageId: fresh.id }]);
+  const restored = restore(JSON.parse(saved.threads.get(thread.id)));
+  assert.equal(restored.messages[0].replyVersions.selected, 1);
+  const { ThreadViewModel } = from('viewmodel/SessionViewModels');
+  const view = new ThreadViewModel(restored);
+  assert.equal(view.messages[0].versionCount, 1);
+  assert.equal(view.messages[1].versionCount, 2);
+  view.messages[1].update(fresh);
+  assert.equal(view.messages[1].versionIndex, 1, 'Streaming an answer keeps its selector on the answer row');
+  replaceTurnPath(restored, restored.messages[1], 0);
+  assert.deepEqual(Array.from(restored.messages, message => message.id), ['u1', 'a1']);
+  view.update(restored);
+  assert.equal(view.messages[1].versionIndex, 0);
+  assert.equal(view.messages[1].versionCount, 2);
+  console.log('PASS answer-only checkpoints preserve both versions and the selector follows the displayed answer');
+}
+
 async function main() {
+  answerVersionCheckpoint();
   const cacheProfile = { id: 'claude', name: 'Claude', presetId: 'anthropic', protocol: 'anthropic-messages',
     baseUrl: 'https://api.anthropic.com/v1', credentialAlias: 'key', noApiKey: false, enabled: true, models: ['claude'] };
   const cacheEffects = { hydrate: async messages => messages, recordUsage() {} };

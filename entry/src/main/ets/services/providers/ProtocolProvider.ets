@@ -45,7 +45,7 @@ export class ProtocolProvider implements ModelProvider {
     cancellation.check();
     const root = this.endpoint(input.baseUrl);
     const endpoint = this.info.protocol === 'gemini' ? geminiStreamUrl(root, input.model) : root;
-    const messages = await this.effects.hydrate(input.messages);
+    const messages = await this.effects.hydrate(input.messages, cancellation);
     cancellation.check();
     const usage = new UsageStream(); let firstToken: number | undefined = undefined;
     const diagnosticId = Diagnostics.nextId(); const networkMark = Diagnostics.begin(diagnosticId); let textChunks = 0; let textChars = 0;
@@ -186,10 +186,12 @@ export class ProtocolProvider implements ModelProvider {
             finish();
           });
           const headers = protocolHeaders(this.info.protocol, input.apiKey);
+          const extraData = JSON.stringify(body);
+          input.onDispatch?.();
           request.requestInStream(endpoint, {
             method: http.RequestMethod.POST,
             header: headers,
-            extraData: JSON.stringify(body),
+            extraData: extraData,
             usingCache: false,
             connectTimeout: 15000,
             // SDK 0 disables its deadline; the resettable idle timer above owns reads.

@@ -1,3 +1,4 @@
+import { storedContinuations } from './TurnVersions';
 import { AppData } from './Conversation';
 import { ModelReference, ProviderProfile } from './ProviderProfiles';
 import { McpServer } from './Productivity';
@@ -35,8 +36,10 @@ export function prepareBackupServices(local: AppData, restored: AppData, createI
   if (restored.productivity) { restored.productivity.servers = serverAdditions; }
   for (const thread of restored.threads) {
     remapModel(thread.modelRef, providers);
-    for (const message of thread.messages) { remapModel(message.modelRef, providers); }
-    for (const run of thread.teams || []) { remapModel(run.model, providers); }
+    for (const path of storedContinuations(thread)) {
+      for (const message of path.messages) { remapModel(message.modelRef, providers); }
+      for (const run of path.teams || []) { remapModel(run.model, providers); }
+    }
     thread.disabledMcpIds = (thread.disabledMcpIds || []).map((id) => servers.get(id) || id);
   }
   const options = restored.productivity?.options;

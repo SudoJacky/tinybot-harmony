@@ -24,7 +24,8 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     if (key === 'onChange' || key === 'onTextSelectionChange') editorEvents.at(-1)[key] = args[0];
   } });
   const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'updateScrollState',
-    'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages']), {
+    'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
+    'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
     TextArea: editor, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
     ATTACHMENT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
     PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, Space: { sm: 8 }, LengthMetrics: { vp: value => value },
@@ -32,7 +33,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   });
   let building = false, changes = 0, selectionWrites = 0;
   const panel = Object.assign(new Panel(), { composerMounted: true, composerEditRevision: 0, composerSelectionRevision: 0,
-    thread: { id: 'a' }, speech: { phase: 'idle' },
+    thread: { id: 'a', records: [] }, speech: { phase: 'idle' },
     app: { ready: true, active: { id: 'a' }, draft: 'saved', setDraft(value) {
       assert.equal(building, false, 'No model writes inside a render callback'); this.draft = value; changes++;
     } } });
@@ -79,7 +80,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     cancelPlusAction() { assert.equal(building, false); }, cancelAttachmentDrop() { assert.equal(building, false); },
     reading: { stop() { assert.equal(building, false); } },
     messageSource: { update() { assert.equal(building, false); }, totalCount() { return 0; } } });
-  panel.thread.id = panel.app.active.id = 'c'; panel.thread.messages = [];
+  panel.thread.id = panel.app.active.id = 'c'; panel.thread.records = [];
   building = true; panel.speechThreadChanged(); panel.syncMessages();
   assert.equal(panel.composerSelectionStart, 5, 'Prop watches cannot synchronously reset selection during a render');
   building = false; await drain(); assert.equal(panel.composerSelectionStart, -1);
@@ -93,30 +94,44 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   Object.assign(panel, { positionedThreadId: '', transcriptAttached: false, followOutput: true,
     getUIContext: () => ({ postFrameCallback: frame => frames.push(frame) }),
     topInset: 60, panelHeight: 500,
-    messageSource: { update(_id, rows, limit) { assert.equal(building, false); sourceReady = true; currentRows = rows.slice(rows.length - Math.min(rows.length, limit)); },
+    messageSource: { update(_id, rows, limit, _replace, end = rows.length) { assert.equal(building, false); sourceReady = true; currentRows = rows.slice(Math.max(0, end - limit), end); },
       getData(index) { return currentRows[index]; }, totalCount() { return currentRows.length; },
       indexOf(id) { return currentRows.findIndex(row => row.id === id); } },
     scroller: { getItemRect() { return itemRect; }, scrollToIndex(...args) {
       assert.ok(sourceReady && layoutReady, 'Position after the data source is ready'); jumps.push(args);
     } } });
   const render = () => { layoutReady = true; frames.splice(0).forEach(frame => frame.onIdle()); };
-  panel.thread.messages = Array.from({ length: 120 }, (_, id) => ({ id }));
-  Object.assign(panel.app, { visibleMessageCount: 60, teams: [], searchMessageId: '' });
+  panel.thread.records = Array.from({ length: 120 }, (_, id) => ({ id }));
+  Object.assign(panel.app, { visibleMessageCount: 60, searchMessageId: '' });
   building = true; panel.syncMessages(); panel.syncMessages(); building = false;
   await drain(); assert.equal(jumps.length, 0); assert.equal(frames.length, 1);
   render(); assert.deepEqual(jumps.pop(), [60, false, 'end'], 'Cold start targets the unmounted tail, accounting for the earlier-messages row');
   assert.equal(panel.followOutput, true);
+  panel.app.historyWindowEnd = 65;
+  panel.app.searchMessageId = 'match';
+  panel.syncMessages(); await drain();
+  assert.equal(currentRows.at(-1).id, 64);
+  panel.loadNewerMessages(); await drain();
+  assert.equal(currentRows[0].id, 5);
+  assert.equal(currentRows.at(-1).id, 119);
+  panel.app.visibleMessageCount = 60; panel.app.searchMessageId = '';
+  panel.syncMessages(); await drain();
   panel.loadEarlierMessages();
   assert.equal(panel.app.visibleMessageCount, 120); assert.equal(panel.followOutput, false);
+  itemRect = { y: 400, height: 50 }; // The original row moved down when the earlier page was inserted.
   panel.syncMessages(); await drain(); render();
   const restored = jumps.pop();
   assert.deepEqual(restored.slice(0, 3), [60, false, 'start'], 'Last page restores the original message without the removed header');
   assert.equal(restored[3].extraOffset, -44, 'History insertion preserves the old message position');
+  panel.app.visibleMessageCount = 60;
+  panel.syncMessages(); await drain(); render();
+  panel.loadEarlierMessages();
+  panel.syncMessages(); await drain(); render();
+  assert.equal(jumps.length, 0, 'History insertion skips the jump when the row remains at its original position');
   const open = async id => { panel.thread.id = panel.app.active.id = id; panel.syncMessages(); await drain(); };
-  panel.app.teams = [{ ownerMessageId: '' }];
   panel.transcriptAttached = true;
-  await open('with-team'); assert.equal(frames.length, 0);
-  assert.deepEqual(jumps.pop(), [120, false, 'end'], 'An attached List targets the new tail before laying out the previous offset, including a trailing team card');
+  await open('already-attached'); assert.equal(frames.length, 0);
+  assert.deepEqual(jumps.pop(), [119, false, 'end'], 'An attached List targets the new tail before laying out the previous offset');
   panel.transcriptAttached = false;
   await open('touched'); panel.followOutput = false; render(); assert.equal(jumps.length, 0, 'Touch cancels pending initial positioning');
   panel.app.searchMessageId = 'match'; await open('search'); render(); assert.equal(jumps.length, 0, 'Search owns its initial position');
@@ -124,9 +139,9 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   render(); assert.equal(jumps.length, 0);
   panel.app.searchMessageId = ''; await open('stale'); panel.thread.id = 'different'; render(); assert.equal(jumps.length, 0);
   await open('disposed'); panel.lifecycle++; render(); assert.equal(jumps.length, 0, 'Disposal cancels pending positioning');
-  panel.thread.messages = []; panel.app.teams = [];
+  panel.thread.records = [];
   await open('empty'); assert.equal(frames.length, 0);
-  panel.thread.messages = [{ id: 'first' }];
+  panel.thread.records = [{ id: 'first' }];
   panel.syncMessages(); await drain(); assert.equal(frames.length, 0, 'First send remains owned by send motion');
   await open('short'); render(); assert.deepEqual(jumps.pop(), [0, false, 'end']);
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, true, 'end']); assert.equal(panel.followOutput, false);
@@ -134,7 +149,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end']); assert.equal(panel.followOutput, true);
   itemRect = { y: 0, height: 0 };
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'An offscreen tail does not animate through intervening rows');
-  console.log('PASS emitted chat positioning: cold start, lazy tail, history, team card, touch, search, stale callbacks, empty chat and manual jump');
+  console.log('PASS emitted chat positioning: cold start, lazy tail, history, touch, search, stale callbacks, empty chat and manual jump');
 
   const ResponsiveIcon = compile(methods('common/Widgets', ['updateStateVars'], 'IconButton'));
   let diameter = 44, animatedIcon, chevron;
@@ -143,7 +158,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     __chevron: { reset(value) { chevron = value; } },
     __animatedIcon: { reset(value) { animatedIcon = value; } }
   });
-  for (const key of ['icon', 'tint', 'fill', 'disabled', 'label', 'animatedSelected']) { icon['__' + key] = { reset() {} }; }
+  for (const key of ['icon', 'tint', 'fill', 'ghost', 'disabled', 'label', 'animatedSelected']) { icon['__' + key] = { reset() {} }; }
   for (const [nextDiameter, nextIcon, nextChevron] of [[36, 'plus'], [44, undefined, 'right'], [36, 'newChat'], [36, 'browser']]) {
     icon.updateStateVars({ diameter: nextDiameter, animatedIcon: nextIcon, chevron: nextChevron });
     assert.equal(diameter, nextDiameter, 'A retained icon button must follow phone/tablet sizing updates');
@@ -163,7 +178,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
         this.__diameter = { reset: value => { this.diameter = value; } };
         this.__animatedIcon = { reset: value => { this.animatedIcon = value; } };
         this.__animatedSelected = { reset: value => { this.animatedSelected = value; } };
-        for (const key of ['icon', 'chevron', 'tint', 'fill', 'disabled', 'label']) { this['__' + key] = { reset() {} }; }
+        for (const key of ['icon', 'chevron', 'tint', 'fill', 'ghost', 'disabled', 'label']) { this['__' + key] = { reset() {} }; }
       }
     },
     __Common__: { create() {}, bindPopup() {}, pop() {} }, ViewPU: { create() {} },

@@ -12,7 +12,7 @@ function load(file) {
   return exports;
 }
 const { RequestContext } = load(root + '/services/RequestContext');
-const { draftBreakdown } = load(root + '/model/ContextBreakdown');
+const { contextBreakdown, draftBreakdown } = load(root + '/model/ContextBreakdown');
 const { threadEntries, projectedHistory } = load(root + '/model/ContextProjection');
 const { sessionContextSource } = load(root + '/services/SessionContext');
 const { estimateTextTokens, estimateContextTokens, planContextCompaction } = load(root + '/model/ConversationContext');
@@ -58,14 +58,20 @@ async function main() {
       assert.equal(plan.firstKeptStep, expected.step);
     }
   }
-  const schemas = Array.from({ length: 40 }, (_, i) => ({ type: 'function',
-    function: { name: 't' + i, description: 'A猫🙂'.repeat(i % 7), parameters: { type: 'object', properties: {} } } }));
-  const rows = new RequestContext(source(fixture()), config()).inspect(schemas).breakdown.filter(r => r.kind === 'definitions');
+  const schemaTools = Array.from({ length: 48 }, (_, i) => ({
+    type: 'function', function: { name: 'fixture_' + i, description: '混合 ABC 😀 '.repeat(i % 9) + '\n"x"',
+      parameters: { type: 'object', properties: {}, additionalProperties: false } }
+  }));
   let previous = 0;
-  schemas.forEach((schema, i) => {
-    const prefix = '[' + schemas.slice(0, i + 1).map(tool => JSON.stringify(tool)).join(',') + (i + 1 === schemas.length ? ']' : '');
-    const total = estimateTextTokens(prefix); assert.equal(rows[i].tokens, total - previous); previous = total;
+  const definitions = contextBreakdown([], schemaTools, [], [], false).filter(row => row.kind === 'definitions');
+  schemaTools.forEach((_tool, index) => {
+    const complete = JSON.stringify(schemaTools.slice(0, index + 1));
+    const total = estimateTextTokens(index === schemaTools.length - 1 ? complete : complete.slice(0, -1));
+    assert.equal(definitions[index].tokens, total - previous);
+    previous = total;
   });
+  assert.equal(previous, estimateContextTokens([], schemaTools) - 3);
+  console.log('PASS single-pass tool estimates preserve every marginal prefix and the total');
   const retained = fixture();
   const earlier = { id: 'u0', role: 'user', content: 'old and expensive', status: 'complete', error: '' };
   retained.messages.unshift(earlier, { id: 'a0', role: 'assistant', content: 'historical answer', status: 'complete', error: '' });

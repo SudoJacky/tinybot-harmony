@@ -1,4 +1,3 @@
-import { common } from '@kit.AbilityKit';
 import { ColorMetrics, FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Diagnostics } from '../model/Diagnostics';
@@ -33,6 +32,7 @@ export struct MathView {
   @Prop bold: boolean = false;
   @Prop @Watch('refresh') color: ResourceColor = $r('app.color.text_primary');
   @Prop selectable: boolean = true;
+  onOpenLink?: (url: string) => void;
   inlineSpans: (source: string) => MarkdownSpan[] = () => [];
   @State private rows: MathRow[] = [];
   @State private availableWidth: number = 0;
@@ -181,13 +181,7 @@ export struct MathView {
     };
   }
 
-  private async open(url: string): Promise<void> {
-    if (!/^https?:\/\//.test(url)) { return; }
-    try { await (this.getUIContext().getHostContext() as common.UIAbilityContext).startAbility({ action: 'ohos.want.action.viewData', uri: url }); }
-    catch (_) {
-      if (this.mounted) { this.getUIContext().getPromptAction().showToast({ message: t('无法打开链接，可复制后在浏览器中打开。') }); }
-    }
-  }
+
 
   @Builder
   blockImage(index: number) {
@@ -238,7 +232,7 @@ export struct MathView {
             .fontColor(span.failed ? $r('app.color.danger') : span.kind === 'link' ? this.appearance.accent : this.color)
             .decoration({ type: span.kind === 'link' ? TextDecorationType.Underline :
               span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None })
-            .onClick(() => { if (span.url) { this.open(span.url); } })
+            .onClick(() => { if (span.url && this.onOpenLink) { this.onOpenLink(span.url); } })
         }
       }, (span: MathSpan, offset: number) => JSON.stringify([offset, span.kind, span.text, span.url, span.image?.id, span.failed]))
     }.fontFamily(this.appearance.fontFamily).fontSize(this.fontSize).fontColor(this.color)

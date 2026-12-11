@@ -15,7 +15,7 @@ function evaluate(file, dependencies = {}, globals = {}) {
   } });
   return exports;
 }
-const { DiagnosticsCollector, DeveloperGate, TIMED_DIAGNOSTICS_FILE } = evaluate('model/Diagnostics');
+const { DiagnosticsCollector, DeveloperGate, TIMED_DIAGNOSTICS_FILE, TIMED_DIAGNOSTICS_JOURNAL } = evaluate('model/Diagnostics');
 const plain = value => JSON.parse(JSON.stringify(value));
 let now = 100, clocks = 0;
 const p = new DiagnosticsCollector(); p.configureClock(() => { clocks++; return now; });
@@ -78,17 +78,22 @@ const collector = new DiagnosticsCollector(); collector.configureClock(() => now
 const io = {
   OpenMode: { CREATE: 1, APPEND: 2, WRITE_ONLY: 4, TRUNC: 8 },
   access: async name => files.has(name), unlink: async name => { files.delete(name); },
-  rename: async (a, b) => { files.set(b, files.get(a)); files.delete(a); }, readText: async name => files.get(name),
-  open: async (name, mode) => { if (mode & 8 || !files.has(name)) files.set(name, ''); const fd = ++next; handles.set(fd, name); return { fd }; },
-  close: async file => { handles.delete(file.fd ?? file); },
-  write: async (fd, buffer) => {
+  renameSync: (a, b) => {
+    files.set(b, files.get(a)); files.delete(a);
+    for (const [fd, name] of handles) { if (name === a) handles.set(fd, b); }
+  },
+  readText: async name => files.get(name),
+  openSync: (name, mode) => { if (mode & 8 || !files.has(name)) files.set(name, ''); const fd = ++next; handles.set(fd, name); return { fd }; },
+  closeSync: file => { handles.delete(file.fd ?? file); },
+  writeSync: (fd, buffer) => {
     if (flushFailure) throw Object.assign(Error('disk'), { code: 28 });
     const bytes = Buffer.from(buffer), count = Math.min(bytes.length, 211); // Force partial writes.
     const name = handles.get(fd); files.set(name, files.get(name) + bytes.subarray(0, count).toString('utf8')); return count;
   }
 };
+for (const method of ['open', 'write', 'close', 'rename']) io[method] = async (...args) => io[method + 'Sync'](...args);
 const probe = { pss: 350000, rss: 450000, vss: 5000000, cpu: 3, privateDirty: 100, sharedDirty: 10, threads: [{ id: 17, cpu: 2 }], error: 0 };
-const { DeveloperDiagnostics: d } = evaluate('services/DeveloperDiagnostics', {
+const dependencies = {
   '@kit.AbilityKit': {}, '@kit.ArkData': { preferences: { getPreferencesSync: () => ({ getSync: (k, v) => settings.get(k) ?? v,
     putSync: (k, v) => settings.set(k, v), flushSync() {} }) } }, '@kit.CoreFileKit': { fileIo: io },
   '@kit.BasicServicesKit': { systemDateTime: { TimeType: { STARTUP: 0 }, getUptime: () => now * 1e6 } },
@@ -98,13 +103,20 @@ const { DeveloperDiagnostics: d } = evaluate('services/DeveloperDiagnostics', {
     startJsCpuProfiling() { cpuStarts++; }, stopJsCpuProfiling() { cpuStops++; files.set('/application-files/tinybot-cpu.json', '{}'); } },
     hiAppEvent: { domain: { OS: 'OS' }, event: { MAIN_THREAD_JANK: 'MAIN_THREAD_JANK', APP_FREEZE: 'APP_FREEZE', APP_CRASH: 'APP_CRASH', RESOURCE_OVERLIMIT: 'RESOURCE_OVERLIMIT' },
       addWatcher() { watches++; return {}; }, removeWatcher() { watches--; } } },
-  '../model/Diagnostics': { Diagnostics: collector, TIMED_DIAGNOSTICS_FILE }, '../model/I18n': { t: key => key },
+  '../model/I18n': { t: key => key },
   './PerformanceProbe': { collectPerformanceResources() {} }, './NativeDiagnosticLog': { configureNativeDiagnosticLog() {}, clearRecentDiagnosticLogs() {} },
   './AppInformation': { readAppInformation: () => ({ bundleName: 'test', versionName: '0.1.6', versionCode: 10006 }) }
-}, { AppStorage: { setOrCreate: (k, v) => storage.set(k, v), get: k => storage.get(k) }, setInterval: fn => { const id = ++next; timers.set(id, fn); return id; },
+};
+const globals = { AppStorage: { setOrCreate: (k, v) => storage.set(k, v), get: k => storage.get(k) }, setInterval: fn => { const id = ++next; timers.set(id, fn); return id; },
   clearInterval: id => timers.delete(id), setTimeout: (fn, ms) => {
     const id = ++next; timers.set(id, fn); timeouts.set(id, ms); return id;
-  }, clearTimeout: id => { timers.delete(id); timeouts.delete(id); } });
+  }, clearTimeout: id => { timers.delete(id); timeouts.delete(id); } };
+function diagnosticsProcess(instance) {
+  const modules = { ...dependencies, '../model/Diagnostics': { Diagnostics: instance, TIMED_DIAGNOSTICS_FILE, TIMED_DIAGNOSTICS_JOURNAL } };
+  modules['./TimedDiagnosticJournal'] = evaluate('services/TimedDiagnosticJournal', modules);
+  return evaluate('services/DeveloperDiagnostics', modules, globals).DeveloperDiagnostics;
+}
+const d = diagnosticsProcess(collector);
 const settle = async () => { for (let i = 0; i < 2000; i++) await Promise.resolve(); await d.writing; };
 (async () => {
   d.initialize({ filesDir: '/files', cacheDir: '/cache', getApplicationContext: () => ({ filesDir: '/application-files' }) }); d.setForeground(true);
@@ -157,7 +169,9 @@ const settle = async () => { for (let i = 0; i < 2000; i++) await Promise.resolv
   collector.log('debug', 'web', 'navigation_blocked', { url: 'https://PRIVATE_URL', threadId: 'PRIVATE_CHAT' });
   collector.event('test.manual');
   d.flush(); d.setForeground(false); await settle();
-  assert.equal(files.size, 0, 'About data stays separate from Developer Mode journals');
+  const journalPath = '/files/' + TIMED_DIAGNOSTICS_JOURNAL;
+  assert.deepEqual([...files.keys()], [journalPath], 'Only the opt-in About journal is written');
+  assert.ok(files.get(journalPath).includes('test.manual'));
   assert.deepEqual([...timeouts.values()], [300000], 'Backgrounding leaves the timeout armed');
   d.setForeground(true); d.setTimedRecording(false);
   assert.equal(storage.get('tinybot.diagnostics.recording'), false);
@@ -165,6 +179,7 @@ const settle = async () => { for (let i = 0; i < 2000; i++) await Promise.resolv
   const savedPath = await d.timedCapturePath();
   assert.equal(savedPath, '/files/' + TIMED_DIAGNOSTICS_FILE);
   const manual = JSON.parse(files.get(savedPath));
+  assert.ok(!files.has(journalPath));
   assert.equal(manual.capture.recording, false);
   assert.equal(manual.capture.detailed, true); assert.equal(manual.capture.logging.minimumLevel, 'debug');
   assert.ok(manual.capture.events.some(event => event.name === 'test.manual'));
@@ -201,7 +216,40 @@ const settle = async () => { for (let i = 0; i < 2000; i++) await Promise.resolv
   assert.throws(() => d.setTimedRecording(true), /开发者模式/);
   d.disable(); await d.clear();
   assert.equal(storage.get('tinybot.diagnostics.available'), false); assert.ok(!files.has(savedPath));
-  console.log('PASS About diagnostic logs support manual stop, five-minute timeout, background expiry, sanitized export, failed-write retry and restart retention');
+  // Simulate process death without calling stop, ticking a timer or delivering a lifecycle callback.
+  d.setTimedRecording(true);
+  collector.log('warn', 'web', 'navigation_blocked', { url: 'PRIVATE_URL', threadId: 'PRIVATE_CHAT' });
+  collector.measure('before.freeze', 15);
+  d.flush();
+  collector.log('error', 'diagnostics', 'failed', { code: 311 });
+  collector.event('test.beforeFreeze');
+  assert.ok(files.get(journalPath).includes('test.beforeFreeze'));
+  assert.ok(!files.get(journalPath).includes('PRIVATE_'));
+  files.set(journalPath, files.get(journalPath) + '{"event":{"seq":'); // Killed during the next write.
+  handles.clear(); timers.clear(); timeouts.clear(); storage.clear();
+  const freshCollector = new DiagnosticsCollector();
+  const restarted = diagnosticsProcess(freshCollector);
+  restarted.initialize({ filesDir: '/files', cacheDir: '/cache', getApplicationContext: () => ({ filesDir: '/application-files' }) });
+  await settle();
+  assert.equal(storage.get('tinybot.diagnostics.available'), true);
+  assert.equal(freshCollector.recording, false); assert.equal(timers.size, 0);
+  files.set(savedPath, manualBytes); // An older completed capture must never take precedence.
+  const recovered = JSON.parse(files.get(await restarted.timedCapturePath()));
+  assert.equal(recovered.interrupted, true); assert.equal(recovered.capture.recording, false);
+  assert.equal(recovered.capture.events.at(-1).name, 'test.beforeFreeze');
+  assert.equal(recovered.capture.logging.records.at(-1).log.fields.code, 311);
+  assert.equal(recovered.capture.logging.counts.error, 1);
+  assert.equal(recovered.capture.metrics.find(m => m.name === 'before.freeze').last, 15);
+  assert.ok(!JSON.stringify(recovered).includes('PRIVATE_'));
+  flushFailure = true;
+  assert.throws(() => restarted.setTimedRecording(true), /disk/);
+  assert.equal(freshCollector.recording, false);
+  flushFailure = false;
+  assert.deepEqual(JSON.parse(files.get(await restarted.timedCapturePath())), recovered);
+  await restarted.clear();
+  await assert.rejects(() => restarted.timedCapturePath(), /暂无可导出/);
+  assert.ok(!files.has(journalPath));
+  console.log('PASS About logs persist at emission, recover the last complete record on cold start, preserve redaction, and support timeout, failed-write retry and clearing');
   const cache = new Map(), wire = new TextEncoder();
   const source = 'PRIVATE_RESPONSE_请勿记录';
   const nativeHttp = { RequestMethod: { POST: 1 }, createHttp: () => {

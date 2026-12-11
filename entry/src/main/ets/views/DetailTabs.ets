@@ -3,7 +3,7 @@ import { ColorMetrics, LengthMetrics } from '@kit.ArkUI';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
-import { Motion, Radius, Space } from '../common/Theme';
+import { Font, Motion, Radius, Space, Styles, WORKBENCH_HEADER_HEIGHT } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { AnimatedIconName } from '../common/IconArtwork';
@@ -70,7 +70,7 @@ export struct DetailTabs {
         MenuItem(() => materialMenuContent.bind(this)({ label: t('新建旁聊'), icon: $r('sys.symbol.text_bubble_left_2') }))
           .id('detail-add-side-chat').onClick(() => this.onAddSideChat())
       }
-    }
+    }.radius(Radius.md)
   }
 
   @Builder
@@ -95,8 +95,8 @@ export struct DetailTabs {
       if (this.active === tab.id) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.xmark')).fontSize(16).fontColor([$r('app.color.text_secondary')])
-        }.id('detail-tab-close-' + tab.id).width(this.touch ? 40 : 26).height(this.touch ? 40 : 26).padding(0).backgroundColor(Color.Transparent)
-          .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        }.id('detail-tab-close-' + tab.id).width(this.touch ? 40 : 26).height(this.touch ? 40 : 26).padding(0)
+          .attributeModifier(Styles.ghost)
           .accessibilityText(t('关闭') + ' · ' + tab.label)
           .bindTips(t('关闭') + ' · ' + tab.label, { appearingTime: 550 })
           .onClick(() => this.onClose(tab.id))
@@ -117,10 +117,10 @@ export struct DetailTabs {
   switchMenu() {
     Menu() {
       ForEach(this.tabs, (tab: DetailTabItem) => {
-        MenuItem(() => materialMenuContent.bind(this)({ label: tab.label, selected: this.active === tab.id }))
+        MenuItem({ content: tab.label }).selected(this.active === tab.id).selectIcon(true)
           .id('detail-switch-' + tab.id).onClick(() => this.onSelect(tab.id))
       }, (tab: DetailTabItem) => tab.id + ':' + tab.label)
-    }
+    }.width(248).radius(Radius.md).font({ size: Font.small })
   }
 
   @Builder
@@ -132,39 +132,36 @@ export struct DetailTabs {
             .fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary')).layoutWeight(1)
           if (this.tabs.length > 1) {
-            Chevron({ pointing: 'down', tint: $r('app.color.text_secondary') })
+            Chevron({ subtle: true, tint: $r('app.color.text_secondary') }).scale({ x: 0.8, y: 0.8 })
           }
         }.width('100%')
-      }.id('detail-switch-tab').height(40).layoutWeight(1).borderRadius(Radius.sm)
-        .backgroundColor(Color.Transparent).enabled(this.tabs.length > 1)
-        .hoverEffect(this.tabs.length > 1 ? HoverEffect.Highlight : HoverEffect.None)
-        .clickEffect(this.tabs.length > 1 && this.appearance.effectStrength > 0 ? Motion.press : null)
+      }.id('detail-switch-tab').height(40).layoutWeight(1).attributeModifier(Styles.ghost)
+        .enabled(this.tabs.length > 1)
         .accessibilityText(t('切换侧栏页签') + ' · ' + (this.tabs.find(tab => tab.id === this.active)?.label || t('详情')))
         .bindTips(t('切换侧栏页签'), { appearingTime: 550 })
         .bindMenu(this.switchMenu, { systemMaterial: this.appearance.menu, mask: false })
       IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭') + ' · ' +
         (this.tabs.find((tab: DetailTabItem) => tab.id === this.active)?.label || t('详情')), compId: 'detail-close-active',
-        diameter: this.touch ? 44 : 32, iconSize: 15, onTap: () => this.onClose(this.active) })
+        diameter: this.touch ? 44 : 32, iconSize: 15, ghost: true, onTap: () => this.onClose(this.active) })
       this.trailingControls()
-    }.width('100%').height(44).padding({ left: Space.sm, right: Space.sm })
+    }.width('100%').layoutWeight(1).padding({ left: Space.sm, right: Space.sm })
   }
 
   @Builder
   trailingControls() {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph($r('sys.symbol.plus')).fontSize(16).fontColor([$r('app.color.text_secondary')])
-    }.id('detail-add-tab').width(this.touch ? 44 : 32).height(this.touch ? 44 : 32).padding(0).backgroundColor(Color.Transparent)
-      .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+    }.id('detail-add-tab').width(this.touch ? 44 : 32).height(this.touch ? 44 : 32).padding(0).attributeModifier(Styles.ghost)
       .accessibilityText(t('添加侧栏面板'))
       .bindTips(t('添加侧栏面板'), { appearingTime: 550 })
       .bindMenu(this.addMenu, { systemMaterial: this.appearance.menu, mask: false })
     if (this.showMaximize) {
       IconButton({ icon: this.maximized ? $r('sys.symbol.arrow_down_right_and_arrow_up_left') : $r('sys.symbol.arrow_up_left_and_arrow_down_right'),
         label: this.maximized ? t('恢复并排显示') : t('最大化侧栏'), compId: 'detail-toggle-maximized',
-        diameter: this.touch ? 44 : 32, iconSize: 16, onTap: this.onMaximize })
+        diameter: this.touch ? 44 : 32, iconSize: 16, ghost: true, onTap: this.onMaximize })
     }
     if (this.showCollapse) { IconButton({ animatedIcon: 'panelRight', label: t('关闭侧栏'), compId: 'detail-collapse',
-      diameter: this.touch ? 44 : 32, iconSize: 17, onTap: this.onCollapse }) }
+      diameter: this.touch ? 44 : 32, iconSize: 17, ghost: true, onTap: this.onCollapse }) }
   }
 
   @Builder
@@ -177,15 +174,16 @@ export struct DetailTabs {
         }.padding({ left: Space.sm })
       }.layoutWeight(1).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).align(Alignment.Start)
       this.trailingControls()
-    }.width('100%').height(this.touch ? 48 : 42).padding({ right: 4 })
+    }.width('100%').layoutWeight(1).padding({ right: 4 })
   }
 
   build() {
     Column() {
       if (this.useTabPicker()) { this.compactBar() }
       else { this.dockedBar() }
-      Divider().strokeWidth(0.5).color($r('app.color.divider'))
-    }.width('100%').backgroundColor($r('app.color.page_background'))
+    }.width('100%').height(this.touch && this.useTabPicker() ? 44 : WORKBENCH_HEADER_HEIGHT)
+      .backgroundColor($r('app.color.page_background'))
+      .border({ width: { bottom: 0.5 }, color: $r('app.color.divider') })
       .onAreaChange((_old: Area, area: Area) => { this.stripWidth = Number(area.width); })
   }
 }

@@ -1,4 +1,4 @@
-import { EN_MESSAGES, ZH_MESSAGES } from './LocaleCatalog';
+import lazy { EN_MESSAGES, ZH_MESSAGES } from './LocaleCatalog';
 
 export type AppLanguage = 'system' | 'zh-CN' | 'en';
 let currentLocale: string = 'zh-CN';

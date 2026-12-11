@@ -1,6 +1,3 @@
-import { StorageCatalog } from '../model/StorageCatalog';
-import { FirstUseStatus } from '../model/Onboarding';
-import { ConversationShareData } from '../model/ConversationShare';
 import { Diagnostics } from '../model/Diagnostics';
 import { ProjectData } from '../model/Project';
 import { SharedFolder } from '../model/SharedFolders';
@@ -13,19 +10,19 @@ import { SearchDraft } from '../model/WebSearch';
 import { UiValues } from '../model/InteractiveUi';
 import { RequestUsage } from '../model/Usage';
 import { ContextTokenItem, draftBreakdown } from '../model/ContextBreakdown';
-import { referenceContext } from '../model/ThreadReferences';
-import { FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
-import { TeamRun } from '../model/Team';
+import { ThreadReference, referenceContext } from '../model/ThreadReferences';
+import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
 import { Attachment, ProductivityData, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
 import { contextSettings } from '../model/ContextSettings';
-import { ImageGenerationConfig, ModelChoice, ProviderProfile, availableModels } from '../model/ProviderProfiles';
+import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
-import { ExtensionSettings, SkillData, defaultExtensions } from '../model/Skills';
+import { ExtensionSettings, SkillData, defaultExtensions, expandSkillCommand } from '../model/Skills';
 import { SkillQuery, skillDraft } from '../model/SkillCompletion';
+import { chatTurnInput } from '../services/SessionContext';
 import { InputMode } from '../model/PendingInput';
-import { matchingThreads } from '../model/SessionManagement';
-import { SessionEvent, SessionPhase, SessionState, SettingsToggle } from '../services/SessionContracts';
+import { compareThreadOrder, searchMessages, searchThread, ThreadSearchMatch } from '../model/SessionManagement';
+import { SessionEvent, SessionPhase, SessionState, SettingsToggle, TranscriptUpdate } from '../services/SessionContracts';
 import { SessionService } from '../services/SessionService';
 import { ProviderEditorViewModel } from './ProviderEditorViewModel';
 import { SkillEditorViewModel } from './SkillEditorViewModel';
@@ -33,11 +30,30 @@ import { MessageViewModel, ThreadViewModel } from './SessionViewModels';
 
 export { AgentStepViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
-interface ThreadSearchCache {
+interface HistorySearch { query: string; cancellation: Cancellation; result: Promise<void>; }
+
+interface ThreadListCache {
+  lists: Map<boolean, ThreadViewModel[]>;
   query: string;
   archived: boolean;
+  revision: number;
+  matches: Map<string, ThreadSearchMatch | null>;
   results?: ThreadViewModel[];
 }
+
+interface DraftContextEstimate {
+  draft: string;
+  sideChat: boolean;
+  skills: SkillData[];
+  references: ThreadReference[];
+  panelContext?: string;
+  annotations: FileAnnotation[];
+  attachments: Attachment[];
+  items: ContextTokenItem[];
+  tokens: number;
+}
+
+interface DraftContextCache { estimate?: DraftContextEstimate; }
 
 @Observed
 export class SettingsViewModel {
@@ -63,10 +79,8 @@ export class ChatViewModel {
     return this.requireSession().saveProject(name, instructions, id, folders);
   }
   openProject(projectId: string): Promise<boolean> {
-    let thread: ThreadViewModel | undefined = undefined;
-    for (const item of this.threads) {
-      if (item.projectId === projectId && !item.archived && (!thread || item.updatedAt > thread.updatedAt)) { thread = item; }
-    }
+    const thread = this.threads.filter((item) => item.projectId === projectId && !item.archived)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     return thread ? this.selectThread(thread.id) : this.newThread(projectId);
   }
   productivity: ProductivityData = defaultProductivity();
@@ -74,12 +88,21 @@ export class ChatViewModel {
   searchQuery: string = '';
   searchMessageId: string = '';
   messageSearchRequest: number = 0;
-  async openMessage(threadId: string, messageId: string, query: string = ''): Promise<boolean> {
+  async openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
     if (!await this.selectThread(threadId)) { return false; }
-    this.visibleMessageCount = this.active.messages.length;
+    if (this.active.historySize !== undefined && !this.active.records.some((message) => message.id === messageId)) {
+      await this.requireSession().loadHistory(threadId);
+      if (this.active.id !== threadId) { return false; }
+    }
+    const length = this.active.records.length;
+    const index = this.active.records.findIndex((message) => message.id === messageId);
+    const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
+    this.historyWindowEnd = end < length ? end : 0;
+    this.visibleMessageCount = 60;
     this.searchQuery = query;
-    this.searchMessageId = messageId;
+    this.searchMessageId = index >= 0 ? messageId : '';
     this.messageSearchRequest++;
+    onOpened?.();
     return true;
   }
   loading: boolean = false;
@@ -95,13 +118,15 @@ export class ChatViewModel {
   draft: string = '';
   contextTokens: number = 0;
   contextItems: ContextTokenItem[] = [];
+  private readonly draftContextCache: DraftContextCache = {};
   contextSource: string = 'estimate';
   contextStatus: string = '';
   visibleMessageCount: number = 60;
+  historyWindowEnd: number = 0;
   config: ModelConfig = defaultConfig();
   threads: ThreadViewModel[] = [];
-  private readonly threadSearch: ThreadSearchCache = { query: '', archived: false };
-  private readonly threadLists: Map<boolean, ThreadViewModel[]> = new Map();
+  private threadListCache: ThreadListCache = { query: '', archived: false, revision: 0, lists: new Map(), matches: new Map() };
+  private searchRevision: number = 0;
   active: ThreadViewModel = new ThreadViewModel({ id: '', title: '新对话', updatedAt: 0, messages: [] });
   settings: SettingsViewModel = new SettingsViewModel();
   providerEditor: ProviderEditorViewModel = new ProviderEditorViewModel();
@@ -110,9 +135,10 @@ export class ChatViewModel {
   providerProfiles: ProviderProfile[] = [];
   get providerPresets(): ProviderInfo[] { return builtinProviderInfos(); }
   private session?: SessionService;
+  private historySearch?: HistorySearch;
+  private historyMatches: Map<string, Map<string, ThreadSearchMatch>> = new Map();
+  searchingHistories: boolean = false;
   private phase: SessionPhase = 'idle';
-  teams: TeamRun[] = [];
-  setTeamEnabled(enabled: boolean): Promise<boolean> { return this.requireSession().setTeamEnabled(enabled); }
   setAgentMode(mode: AgentMode): Promise<boolean> { return this.requireSession().setAgentMode(mode); }
   setToolEnabled(name: string, enabled: boolean): Promise<boolean> { return this.requireSession().setToolEnabled(name, enabled); }
   setDisabledTools(names: string[]): Promise<boolean> { return this.requireSession().setDisabledTools(names); }
@@ -130,13 +156,25 @@ export class ChatViewModel {
   private project(event: SessionEvent): void {
     const diagnosticMark = Diagnostics.begin();
     try {
-      if (event.data || event.kind === 'thread') { this.threadLists.clear(); }
-      if (event.data || event.kind === 'thread' || event.kind === 'message' || event.stream?.some((update) => update.content !== undefined)) {
-        this.threadSearch.results = undefined;
+      if (event.data) {
+        this.threadListCache.lists.clear();
+        this.invalidateSearch();
+      } else if (event.transcript || event.kind === 'message') {
+        this.invalidateSearch(event.threadId);
       }
       this.projectState(event.state);
       if (event.data) { this.projectData(event.data); }
-      if (event.kind === 'selection' && event.threadId) { this.projectSelection(event.threadId, event.teams || []); }
+      if (event.threadUpdates && event.activeThreadId) {
+        for (const data of event.threadUpdates) {
+          if (this.threads.some((thread) => thread.id === data.id)) { this.projectThread(data); }
+          else {
+            this.threads = [new ThreadViewModel(data)].concat(this.threads);
+            this.threadListCache.lists.clear(); this.threadListCache.results = undefined;
+          }
+        }
+        this.projectSelection(event.activeThreadId);
+      }
+      if (event.kind === 'selection' && event.threadId) { this.projectSelection(event.threadId); }
       if (event.preferences) {
         this.config = event.preferences.config; this.extensions = event.preferences.extensions;
         this.productivity = event.preferences.productivity; this.selectedConfig = this.requireSession().currentConfig;
@@ -150,49 +188,60 @@ export class ChatViewModel {
         if (selection.config) { this.config = selection.config; }
         this.selectedConfig = this.requireSession().currentConfig;
       }
-      if (event.kind === 'teams') {
-        const teams = event.teams || [];
-        this.threads.find((thread) => thread.id === event.threadId)?.syncLinuxTeams(teams);
-        if (event.threadId === this.active.id) { this.teams = teams; }
-      }
-      if (event.kind === 'thread' && event.thread) {
-        this.threads.find((thread) => thread.id === event.threadId)?.updateMetadata(event.thread);
-        if (event.threadId === this.active.id) { this.draft = event.thread.draft || ''; }
-      }
+      if (event.thread) { this.projectThread(event.thread, event.transcript); }
       if (event.kind === 'draft') {
         const draft = event.content || '';
         const thread = this.threads.find((item) => item.id === event.threadId);
-        if (thread) { thread.draft = draft; }
-        if (event.threadId === this.active.id) { this.draft = draft; this.active.draft = draft; }
+        if (thread) { thread.draft = draft; thread.panelContext = event.panelContext; }
+        if (thread === this.active) { this.draft = draft; }
       }
       let activeStreamChanged = false;
       for (const update of event.stream || []) {
         const isActive = update.threadId === this.active.id;
         const thread = isActive ? this.active : this.threads.find((item) => item.id === update.threadId);
         if (!thread) { continue; }
-        const tail = thread.messages[thread.messages.length - 1];
-        const message = tail?.id === update.messageId ? tail : thread.messages.find((item) => item.id === update.messageId);
-        if (!message) { continue; }
-        message.updateStream(update.step, update.content, update.stepContent, update.reasoningContent);
+        if (thread.updateStream(update.messageId, update.step, update.content, update.stepContent, update.reasoningContent)) {
+          this.invalidateSearch(thread.id);
+        }
         if (isActive) { activeStreamChanged = true; }
       }
       if (event.kind === 'message' && event.message) {
         const thread = this.threads.find((thread) => thread.id === event.threadId);
-        thread?.messages.find((message) => message.id === event.message?.id)?.update(event.message);
-        thread?.syncLinuxTurn(event.message.id, event.message.steps || [], event.message.status === 'generating');
-        thread?.refreshPreviews();
+        thread?.updateMessage(event.message);
       }
       if (event.kind === 'tool' && event.tool) {
         const thread = this.threads.find((item) => item.id === event.threadId);
-        thread?.messages.find((item) => item.id === event.messageId)?.updateTool(event.step || 0, event.tool, event.parentToolCallId);
-        if (event.messageId) { thread?.updateLinux(event.messageId, event.tool); }
-        if (event.tool.status === 'complete' && (event.tool.call.function.name === 'publish_preview' ||
-          (event.tool.children || []).some((child) => child.call.function.name === 'publish_preview'))) { thread?.refreshPreviews(); }
+        thread?.updateMessageTool(event.messageId, event.step || 0, event.tool, event.parentToolCallId);
       }
       const activeOutputChanged = (!event.threadId || event.threadId === this.active.id) &&
-        ['message', 'tool', 'snapshot', 'selection', 'thread', 'teams'].includes(event.kind);
+        ['message', 'tool', 'snapshot', 'selection', 'thread', 'thread-list', 'transcript'].includes(event.kind);
       if (activeStreamChanged || activeOutputChanged) { this.outputs.get(this.active.id)?.(); }
     } finally { if (Diagnostics.recording) { Diagnostics.end('viewmodel.project', diagnosticMark); } }
+  }
+  private projectThread(data: ThreadData, transcript?: TranscriptUpdate): void {
+    const position = this.threads.findIndex((item) => item.id === data.id);
+    if (position < 0) { throw new Error('Thread update has no matching conversation: ' + data.id); }
+    const view = this.threads[position];
+    const moveToFront = transcript?.moveToFront === true && position > 0;
+    if (moveToFront || view.title !== data.title || view.pinned !== (data.pinned === true) ||
+      view.archived !== (data.archived === true) || view.updatedAt !== data.updatedAt ||
+      view.projectId !== data.projectId || view.sideChat !== (data.sideChatContext !== undefined)) {
+      this.threadListCache.lists.clear();
+      this.threadListCache.results = undefined;
+      if (this.threadListCache.query) { this.searchRevision++; }
+    }
+    const queue = data.pendingInputs || [];
+    if (view.title !== data.title || queue.length !== view.pendingInputs.length ||
+      queue.some((input, index) => input.text !== view.pendingInputs[index].text)) {
+      this.invalidateSearch(data.id);
+    }
+    view.updateMetadata(data);
+    if (transcript) { view.updateTranscript(transcript); }
+    if (moveToFront) { this.threads = [view].concat(this.threads.filter((item) => item !== view)); }
+    if (view === this.active) {
+      this.draft = view.draft;
+      if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
+    }
   }
   private projectState(state: SessionState): void {
     this.canNavigate = state.canNavigate === true;
@@ -225,46 +274,118 @@ export class ChatViewModel {
       if (view) { view.update(thread); return view; }
       return new ThreadViewModel(thread);
     });
-    this.projectSelection(data.activeThreadId, data.threads.find((thread) => thread.id === data.activeThreadId)?.teams || []);
+    this.projectSelection(data.activeThreadId);
   }
-  private projectSelection(id: string, teams: TeamRun[]): void {
-    this.teams = teams;
+  private projectSelection(id: string): void {
     const active = this.threads.find((thread) => thread.id === id);
     if (active) {
-      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.searchQuery = ''; this.searchMessageId = ''; }
+      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.searchQuery = ''; this.searchMessageId = ''; }
       this.active = active; this.draft = active.draft;
       this.selectedConfig = this.requireSession().currentConfig;
     }
   }
 
+  refreshModelMetadata(): void {
+    if (this.ready) { this.selectedConfig = this.requireSession().currentConfig; }
+  }
+
   get currentConfig(): ModelConfig { return this.ready ? this.selectedConfig : copyModelConfig(this.config, false); }
   get configured(): boolean { return this.currentConfig.configured; }
   get modelChoices(): ModelChoice[] { return availableModels(this.providerProfiles); }
+  get defaultChatModel(): ModelReference | undefined {
+    return this.config.configured ? { providerId: this.config.providerId, modelId: this.config.model } : undefined;
+  }
+  get chatControlsAvailable(): boolean { return true; }
   get currentModelLabel(): string {
     const ref = this.active.modelRef;
     if (!ref) { return t('选择模型'); }
     const name = this.providerProfiles.find((item) => item.id === ref.providerId)?.name || t('已删除服务');
     return name + ' · ' + ref.modelId + (this.configured ? '' : t(' · 不可用'));
   }
-  get contextDraft(): ContextTokenItem[] { return draftBreakdown(this.draft,
-    referenceContext(this.active.references) + (this.active.panelContext || '') + fileAnnotationContext(this.active.annotations), this.active.attachments); }
+  private draftContextEstimate(): DraftContextEstimate {
+    const draft = this.draft;
+    const sideChat = this.active.sideChat;
+    const references = this.active.references;
+    const panelContext = this.active.panelContext;
+    const annotations = this.active.annotations;
+    const attachments = this.active.attachments;
+    const skills = this.extensions.skills;
+    const cached = this.draftContextCache.estimate;
+    if (cached && cached.draft === draft && cached.sideChat === sideChat && cached.skills === skills &&
+      cached.references === references && cached.panelContext === panelContext && cached.annotations === annotations &&
+      cached.attachments === attachments) {
+      return cached;
+    }
+    const input = chatTurnInput(draft, sideChat, skills);
+    const text = input.skill ? expandSkillCommand(input.text, skills)! : input.text;
+    const items = draftBreakdown(text, referenceContext(references) + (panelContext || '') + fileAnnotationContext(annotations), attachments);
+    const estimate: DraftContextEstimate = { draft: draft, sideChat: sideChat, skills: skills, references: references,
+      panelContext: panelContext, annotations: annotations, attachments: attachments,
+      items: items, tokens: items.reduce((sum, item) => sum + item.tokens, 0) };
+    this.draftContextCache.estimate = estimate;
+    return estimate;
+  }
+  get contextDraft(): ContextTokenItem[] { return this.draftContextEstimate().items; }
   get contextDetails(): ContextTokenItem[] { return this.contextItems.concat(this.contextDraft); }
-  get contextUsed(): number { return this.contextTokens + this.contextDraft.reduce((sum, item) => sum + item.tokens, 0); }
+  get contextUsed(): number { return this.contextTokens + this.draftContextEstimate().tokens; }
   get contextWindow(): number { return contextSettings(this.currentConfig).window; }
   get contextLabel(): string { return t('上下文约 {0} / {1} tokens', [this.contextUsed, this.contextWindow]); }
   get canQueueInput(): boolean {
     return this.canNavigate && !this.active.archived && (this.phase === 'idle' || this.phase === 'running');
   }
   filteredThreads(query: string, archived: boolean): ThreadViewModel[] {
-    const search = query.trim();
-    const cache = this.threadSearch;
-    const existing = search ? (cache.query === search && cache.archived === archived ? cache.results : undefined) :
-      this.threadLists.get(archived);
+    const search = query.trim().toLocaleLowerCase();
+    const cache = search ? this.prepareSearch(search) : this.threadListCache;
+    const existing = search ? (cache.archived === archived && cache.revision === this.searchRevision ? cache.results : undefined) :
+      cache.lists.get(archived);
     if (existing) { return existing; }
-    const results = matchingThreads(this.threads.filter((thread) => !thread.sideChat), search, archived) as ThreadViewModel[];
-    if (search) { cache.query = search; cache.archived = archived; cache.results = results; }
-    else { this.threadLists.set(archived, results); }
+    const results = this.threads.filter((thread) => !thread.sideChat && !thread.subagent && thread.archived === archived &&
+      (!search || this.searchHit(thread, cache) !== null))
+      .sort((a, b) => compareThreadOrder(a.pinned, a.updatedAt, b.pinned, b.updatedAt));
+    if (search) { cache.archived = archived; cache.revision = this.searchRevision; cache.results = results; }
+    else { cache.lists.set(archived, results); }
     return results;
+  }
+  threadSearchMatch(thread: ThreadViewModel, query: string): ThreadSearchMatch | undefined {
+    const needle = query.trim().toLocaleLowerCase();
+    if (!needle) { return undefined; }
+    const cache = this.prepareSearch(needle);
+    if (cache.revision !== this.searchRevision) { cache.results = undefined; }
+    const hit = this.searchHit(thread, cache);
+    if (!hit) { return undefined; }
+    if (!hit.titleOnly) { return hit; }
+    const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(needle)?.get(thread.id);
+    const match = fromStorage || searchMessages(thread.records, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
+    cache.matches.set(thread.id, match);
+    return match;
+  }
+  private prepareSearch(needle: string): ThreadListCache {
+    const cache = this.threadListCache;
+    if (needle === cache.query) { return cache; }
+    if (cache.query && needle.startsWith(cache.query)) {
+      // A thread that missed the shorter substring cannot match its extension.
+      cache.matches.forEach((hit, id) => { if (hit) { cache.matches.delete(id); } });
+    } else { cache.matches.clear(); }
+    cache.query = needle;
+    cache.results = undefined;
+    return cache;
+  }
+  private searchHit(thread: ThreadViewModel, cache: ThreadListCache): ThreadSearchMatch | null {
+    const cached = cache.matches.get(thread.id);
+    if (cached !== undefined) { return cached; }
+    const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(cache.query)?.get(thread.id);
+    const match = searchThread(thread.title, [], [], cache.query) || fromStorage ||
+      searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || null;
+    cache.matches.set(thread.id, match);
+    return match;
+  }
+  private invalidateSearch(threadId?: string): void {
+    const cache = this.threadListCache;
+    if (!cache.query) { return; }
+    if (threadId === undefined) { cache.matches.clear(); }
+    else if (!cache.matches.delete(threadId)) { return; }
+    cache.results = undefined;
+    this.searchRevision++;
   }
 
   changeMcp(request: McpSettingsCommand, cancellation: Cancellation): Promise<McpSettingsResult> { return this.requireSession().changeMcp(request, cancellation); }
@@ -279,11 +400,43 @@ export class ChatViewModel {
     return this.requireSession().receiveFromDevice(apply);
   }
   configurationSnapshot(): AppData { return this.requireSession().configurationSnapshot(); }
-  firstUse(): FirstUseStatus { return this.requireSession().firstUse(); }
-  storageCatalog(): StorageCatalog { return this.requireSession().storageCatalog(); }
-  isAiAssistedFile(owner: string, path: string): boolean { return this.requireSession().isAiAssistedFile(owner, path); }
-  shareConversation(): ConversationShareData { return this.requireSession().shareConversation(); }
-  exportSnapshot(): AppData { return this.requireSession().snapshot(); }
+  exportSnapshot(): Promise<AppData> { return this.requireSession().completeSnapshot(); }
+  async activeSnapshot(): Promise<AppData> {
+    const id = this.active.id;
+    const session = this.requireSession();
+    await session.loadHistory(id);
+    if (this.active.id !== id) { throw new Error(t('对话不存在：') + id); }
+    return session.activeSnapshot();
+  }
+  loadConversationHistory(id: string): Promise<void> { return this.requireSession().loadHistory(id); }
+  loadEarlierHistory(id: string): Promise<void> { return this.requireSession().loadEarlierHistory(id); }
+  loadContextStatistics(id: string): Promise<void> { return this.requireSession().loadContextStatistics(id); }
+  get hasDeferredHistories(): boolean { return this.session?.hasDeferredHistories === true; }
+  searchConversationHistory(query: string): Promise<void> {
+    const needle = query.trim().toLocaleLowerCase();
+    if (needle && this.historySearch?.query === needle) { return this.historySearch.result; }
+    this.historySearch?.cancellation.cancel();
+    if (!needle || !this.hasDeferredHistories || this.historyMatches.has(needle)) { return Promise.resolve(); }
+    const cancellation = new Cancellation();
+    this.searchingHistories = true;
+    const result = this.requireSession().searchDeferredHistories(needle, cancellation).then((matches) => {
+      if (cancellation.cancelled) { return; }
+      if (this.historyMatches.size >= 8) {
+        const oldest = this.historyMatches.keys().next();
+        if (!oldest.done) { this.historyMatches.delete(oldest.value); }
+      }
+      this.historyMatches.set(needle, matches);
+      this.invalidateSearch();
+    }).catch((error: Error) => {
+      if (!cancellation.cancelled) { throw error; }
+    }).finally(() => {
+      if (this.historySearch?.cancellation === cancellation) { this.historySearch = undefined; this.searchingHistories = false; }
+    });
+    this.historySearch = { query: needle, cancellation: cancellation, result: result };
+    return result;
+  }
+  get onboardingCandidate(): boolean { return this.requireSession().onboardingCandidate; }
+  get startupBackupCandidate(): boolean { return this.requireSession().startupBackupCandidate; }
   attributeUsage(records: RequestUsage[]): RequestUsage[] { return this.requireSession().attributeUsage(records); }
   importSnapshot(data: AppData): Promise<boolean> { return this.requireSession().importSnapshot(data); }
   importDeepSeek(threads: ThreadData[], prepare: (added: ThreadData[]) => Promise<() => Promise<void>>): Promise<number> {
@@ -301,6 +454,9 @@ export class ChatViewModel {
   addFileAnnotation(threadId: string, path: string, version: string, target: FileAnnotationTarget, comment: string): Promise<void> {
     return this.requireSession().addFileAnnotation(threadId, path, version, target, comment);
   }
+  addFileAnnotations(threadId: string, path: string, version: string, inputs: FileAnnotationInput[]): Promise<void> {
+    return this.requireSession().addFileAnnotations(threadId, path, version, inputs);
+  }
   referenceThread(id: string): Promise<boolean> { return this.requireSession().referenceThread(id); }
   sideChats(): ThreadViewModel[] { return this.threads.filter((thread) => thread.sideChat && thread.parentThreadId === this.active.id); }
   createSideChat(parentId: string): Promise<string> { return this.requireSession().createSideChat(parentId); }
@@ -315,7 +471,7 @@ export class ChatViewModel {
     return this.requireSession().switchThreadWorkspace(threadId, projectId);
   }
   get canNavigateNow(): boolean { return this.session?.canNavigate ?? this.canNavigate; }
-  selectThread(id: string): Promise<boolean> { return this.requireSession().selectThread(id); }
+  selectThread(id: string, onOpened?: () => void): Promise<boolean> { return this.requireSession().selectThread(id, onOpened); }
   deleteThread(id: string): Promise<boolean> { return this.requireSession().deleteThread(id); }
   deleteThreads(ids: string[]): Promise<boolean> { return this.requireSession().deleteThreads(ids); }
   renameThread(id: string, value: string): Promise<boolean> { return this.requireSession().renameThread(id, value); }
@@ -348,6 +504,16 @@ export class ChatViewModel {
     const threadId = this.active.id; this.outputs.set(threadId, onUpdate);
     try { await this.requireSession().send(); } finally { if (this.outputs.get(threadId) === onUpdate) { this.outputs.delete(threadId); } }
   }
+  async resendEditedTurn(threadId: string, id: string, text: string, started: (userMessageId: string) => void, onUpdate: () => void): Promise<void> {
+    try {
+      await this.requireSession().resendEditedTurn(threadId, id, text, (userMessageId: string) => {
+        this.outputs.set(threadId, onUpdate); started(userMessageId);
+      });
+    } finally { if (this.outputs.get(threadId) === onUpdate) { this.outputs.delete(threadId); } }
+  }
+  selectTurnVersion(threadId: string, id: string, version: number): Promise<boolean> {
+    return this.requireSession().selectTurnVersion(threadId, id, version);
+  }
   async regenerateReply(id: string, onUpdate: () => void): Promise<boolean> {
     let threadId = '';
     try {
@@ -364,7 +530,7 @@ export class ChatViewModel {
   async stop(): Promise<void> { if (this.session) { await this.session.stop(); } }
   retryPrompt(): void {
     if (!this.requireSession().canMutate) { return; }
-    if (this.active.messages.length >= 2) { this.requireSession().restoreMessageDraft(this.active.messages[this.active.messages.length - 2].id); }
+    if (this.active.records.length >= 2) { this.requireSession().restoreMessageDraft(this.active.records[this.active.records.length - 2].id); }
   }
 
   openSettings(): void { this.settings.reset(this.config, this.extensions.webEnabled); }

@@ -6,9 +6,10 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { t } from '../model/I18n';
 import { UiCompiler, UiNode, UiPart, UiSavedState, UiValue, UiValues,
-  copyUiValues, uiNodeText, uiNodeVisible, uiStepValue, uiText, uiParts, validateUiState } from '../model/InteractiveUi';
+  copyUiValues, uiNodeText, uiNodeVisible, uiStepValue, uiText, UiPartParser, validateUiState } from '../model/InteractiveUi';
 import { Motion, Btn, Radius, Space, Styles } from '../common/Theme';
 import { Segmented } from '../common/Widgets';
+import { NumericSlider } from '../common/NumericSlider';
 import { MarkdownView } from './MarkdownView';
 import { DataViewCard } from './DataViewCard';
 import { UiSceneView } from './UiSceneView';
@@ -135,10 +136,11 @@ struct UiNodeView {
           }.width('100%')
         } else if (this.node.kind === 'slider') {
           Text(this.label() + ': ' + String(this.value())).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
-          Slider({ value: Number(this.value()), min: this.node.min, max: this.node.max, step: this.node.step || 1 })
-            .enabled(this.interactive).accessibilityText(this.label())
-            .attributeModifier(systemMaterialAttribute<SliderAttribute>(this.appearance.control))
-            .onChange((value: number, mode: SliderChangeMode) => this.onEdit(this.node, value, mode === SliderChangeMode.End || mode === SliderChangeMode.Click))
+          NumericSlider({ value: Number(this.value()), min: this.node.min ?? 0, max: this.node.max ?? 100,
+            step: this.node.step || 1, interactive: this.interactive, accent: this.appearance.accent, label: this.label(),
+            onChange: (value: number, mode: SliderChangeMode) => {
+              this.onEdit(this.node, value, mode === SliderChangeMode.End || mode === SliderChangeMode.Click);
+            } })
         } else if (this.node.kind === 'progress') {
           Text(this.label()).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
           Progress({ value: Number(this.value()) - (this.node.min || 0), total: (this.node.max || 100) - (this.node.min || 0) })
@@ -293,6 +295,7 @@ struct UiSurface {
 
 @Component
 export struct InteractiveAnswer {
+  onGuideLink?: (id: string) => void;
   @Prop viewportHeight: number = 0;
   @Prop frameless: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
@@ -311,14 +314,15 @@ export struct InteractiveAnswer {
   saved: UiSavedState[] = [];
   onInteract: (key: string, values: UiValues, action: string) => Promise<UiValues> = async () => { throw new Error('Interactive UI handler is not connected'); };
   @State private parts: UiPart[] = [];
+  private parser: UiPartParser = new UiPartParser();
   aboutToAppear(): void { this.refresh(); }
-  private refresh(): void { this.parts = uiParts(this.content, this.streaming); }
+  private refresh(): void { this.parts = this.parser.update(this.content, this.streaming); }
   build() {
     Column({ space: Space.md }) {
       // ForEach retains keyed item closures. Read the current state by index so reused children receive new chunks.
       ForEach(this.parts, (part: UiPart, index: number) => {
         if (part.kind === 'text') {
-          MarkdownView({ content: this.parts[index].content, streaming: this.streaming, selectable: this.selectable,
+          MarkdownView({ onGuideLink: this.onGuideLink, content: this.parts[index].content, streaming: this.streaming, selectable: this.selectable,
             chatSpacing: this.chatSpacing })
         }
         else if (!this.allowSurface) {

@@ -25,11 +25,12 @@ export const TOOL_GROUPS: ToolGroup[] = [
   { id: 'mcp-execution', readOnly: false, tools: ['mcp_call'] },
   { id: 'extension-management', readOnly: false, tools: ['skill_manage', 'mcp_manage'] },
   { id: 'memory', readOnly: false, tools: ['memory'] },
-  { id: 'team-coordination', readOnly: true, tools: ['team_recruit', 'team_wait', 'team_inspect', 'team_read_result', 'team_control', 'team_resume'] },
-  { id: 'team-handoff', readOnly: true, tools: ['team_complete_task', 'team_list_messages', 'team_read_message'] }
+  { id: 'subagents', readOnly: true, tools: ['subagent', 'subagent_fork', 'list_agents', 'send_message', 'interrupt_agent', 'wait_agent'] },
+  { id: 'shared-tasks', readOnly: true, tools: ['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update'] }
 ];
 // App help and assistant-managed tools are independent of conversation switches.
-export const MANAGED_TOOL_NAMES: string[] = ['search_user_guide', 'memory', 'read_skill', 'list_skills', 'skill_manage'];
+export const MANAGED_TOOL_NAMES: string[] = ['search_user_guide', 'memory', 'read_skill', 'list_skills', 'skill_manage']
+  .concat(groupTools(['subagents']));
 
 // User-facing capabilities are independent of the read-only permission groups above.
 export interface ToolCapability { id: string; section: string; tools: string[]; }
@@ -46,7 +47,7 @@ export const TOOL_CAPABILITIES: ToolCapability[] = [
   { id: 'orchestration', section: 'execution', tools: groupTools(['orchestration']) },
   { id: 'user-input', section: 'execution', tools: ['request_user_input'] },
   { id: 'plan', section: 'execution', tools: ['update_plan'] },
-  { id: 'team', section: 'execution', tools: groupTools(['team-coordination', 'team-handoff']) },
+  { id: 'team', section: 'execution', tools: groupTools(['shared-tasks']) },
   { id: 'preview', section: 'delivery', tools: ['publish_preview', 'get_life_panel_catalog', 'list_life_panels', 'get_life_panel', 'publish_life_panel', 'validate_life_panel', 'list_life_boards', 'get_life_board', 'manage_life_board', 'manage_life_panel_task'] },
   { id: 'file-delivery', section: 'delivery', tools: ['present_files'] },
   { id: 'image-generation', section: 'delivery', tools: groupTools(['image-generation']) },

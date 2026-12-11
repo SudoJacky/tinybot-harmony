@@ -16,25 +16,56 @@ import { Cancellation } from '../services/Cancellation';
 import { writeBytes } from '../services/Attachments';
 import { isDocumentPath } from '../services/DocumentFiles';
 import { exportFile, shareFile } from '../services/NativeActions';
+import { aiAssistedFile } from '../model/ConversationExport';
 import { MarkdownView } from './MarkdownView';
 import { DataTable } from './DataTable';
-import { OfficePreview, OfficePreviewSource } from './OfficePreview';
+import { OfficeFileVersion, OfficePreview, OfficePreviewSource, OfficeSlideAssetRequest } from './OfficePreview';
+import { MAX_PRESENTATION_BYTES } from '../services/OfficeLayoutReview';
+import { FileAnnotationInput, FileAnnotationTarget } from '../model/FileAnnotation';
+import { generatePresentationImage, pickPresentationImage, PresentationImage, presentationImage } from '../services/PresentationImage';
+import { MAX_IMAGE_BYTES } from '../services/ImageGenerationTools';
 import { filePreviewIcon } from '../common/FileArtwork';
 import { HtmlFilePreview } from './HtmlFilePreview';
 import { WebUiSpec, htmlPreviewLibrary } from '../model/WebUi';
 import { parseDelimited } from '../model/RichArtifacts';
-import { FileBaseline, WorkspaceEntry } from '../services/WorkspaceFiles';
+import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, sortWorkspaceEntries } from '../services/WorkspaceFiles';
 import { ToolFailure } from '../model/ToolFailure';
 import { Diagnostics } from '../model/Diagnostics';
-import { Btn, Font, Motion, Radius, Space, systemInsets } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, Styles, systemInsets } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, IconButton } from '../common/Widgets';
 
 const IMAGE_FILE: RegExp = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const MARKDOWN_FILE: RegExp = /\.(md|markdown)$/i;
 const OFFICE_FILE: RegExp = /\.(docx|xlsx|pptx)$/i;
 const HTML_FILE: RegExp = /\.html?$/i;
+const SORT_FIELDS: WorkspaceSortField[] = ['name', 'modifiedAt', 'bytes'];
+
+interface PresentationImageChoice { path?: string; gallery?: boolean; }
 
 function pad(value: number): string { return value < 10 ? '0' + value : value.toString(); }
+async function binaryDigest(bytes: Uint8Array): Promise<string> {
+  const hash = cryptoFramework.createMd('SHA256');
+  await hash.update({ data: bytes });
+  return new util.Base64Helper().encodeToStringSync((await hash.digest()).data);
+}
+
+class WorkspaceEntrySource implements IDataSource {
+  private entries: WorkspaceEntry[] = [];
+  private listeners: Set<DataChangeListener> = new Set();
+
+  replace(entries: WorkspaceEntry[]): void {
+    this.entries = entries;
+    if (this.listeners.size > 0) {
+      const operations: DataOperation[] = [{ type: DataOperationType.RELOAD }];
+      this.listeners.forEach((listener) => listener.onDatasetChange(operations));
+    }
+  }
+  totalCount(): number { return this.entries.length; }
+  get items(): WorkspaceEntry[] { return this.entries; }
+  getData(index: number): WorkspaceEntry { return this.entries[index]; }
+  registerDataChangeListener(listener: DataChangeListener): void { this.listeners.add(listener); }
+  unregisterDataChangeListener(listener: DataChangeListener): void { this.listeners.delete(listener); }
+}
 
 @Component
 export struct WorkspacePanel {
@@ -57,7 +88,10 @@ export struct WorkspacePanel {
   @ObjectLink app: ChatViewModel;
   @State private directory: string = '';
   @State private swipeRow: string = '';
-  @State private entries: WorkspaceEntry[] = [];
+  @State private entryCount: number = 0;
+  private entrySource: WorkspaceEntrySource = new WorkspaceEntrySource();
+  @State private sort: WorkspaceSort = { field: 'name', descending: false };
+  @State private sortMenuOpen: boolean = false;
   @State private selected: string = '';
   @State private content: string = '';
   @State private original: string = '';
@@ -66,6 +100,8 @@ export struct WorkspacePanel {
   @State private imagePath: string = '';
   @State private imageDecoded: boolean = false;
   @State private officeSource: OfficePreviewSource | undefined = undefined;
+  @State private officeDirty: boolean = false;
+  private officeVersion: string = '';
   @State private previewError: string = '';
   @State private previewing: boolean = false;
   @State private previewPresent: boolean = false;
@@ -79,14 +115,29 @@ export struct WorkspacePanel {
   @State private csv: string[][] = [];
   @State private selection: string = '';
   @State private selectedStart: number = 0;
-  @State private truncated: boolean = false;
   @State private insetTop: number = 0;
   @State private insetBottom: number = 0;
+  @State private showImagePicker: boolean = false;
+  @State private imagePickerPath: string = '';
+  @State private imageEntries: WorkspaceEntry[] = [];
+  @State private imageListingPending: boolean = false;
+  @State private imagePickerError: string = '';
+  @State private imageNextOffset: number = -1;
+  private imageListing?: Cancellation;
+  private imageChoice?: PresentationImageChoice;
+  private completeImageChoice?: (choice: PresentationImageChoice | undefined) => void;
+  private cancelImageChoice?: () => void;
   private files?: NativeWorkspaceFiles;
   private listingRequest?: Cancellation;
+  private directoryEntries: WorkspaceEntry[] = [];
   aboutToAppear(): void {
     this.bindWorkspace();
     systemInsets(this.getUIContext()).then((insets: number[]) => { this.insetTop = insets[0]; this.insetBottom = insets[1]; });
+  }
+
+  aboutToDisappear(): void {
+    this.listingRequest?.cancel();
+    this.listingRequest = undefined;
   }
 
   private bindWorkspace(): void {
@@ -97,8 +148,8 @@ export struct WorkspacePanel {
     const owner = this.ownerWorkspaceId;
     this.files = new NativeWorkspaceFiles(new WorkspaceStore(context.getApplicationContext().filesDir).pathFor(owner),
       this.app.activeProject?.sharedFolders || [], () => this.app.projects.find((project) => project.workspaceId === owner)?.sharedFolders || []);
-    this.directory = ''; this.previewing = false; this.editing = false; this.error = '';
-    this.entries = []; this.truncated = false;
+    this.directory = ''; this.previewing = false; this.editing = false; this.officeDirty = false; this.error = '';
+    this.clearListing();
     if (this.initialPath) {
       const slash = this.initialPath.lastIndexOf('/');
       this.directory = slash < 0 ? '' : this.initialPath.slice(0, slash);
@@ -125,11 +176,12 @@ export struct WorkspacePanel {
   }
 
   private locked(): boolean { return this.busy || this.app.busy; }
+  private localPresentation(): boolean { return this.officeSource?.format === 'pptx' && !this.files?.isCloudPath(this.selected); }
   private join(name: string): string { return (this.directory ? this.directory + '/' : '') + name; }
   private fileName(path: string): string { return path.split('/').pop() || t("文件.txt"); }
   private toast(message: string): void { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
   private crumbs(): string[] { return this.directory ? this.directory.split('/') : []; }
-  private dirty(): boolean { return this.editing && this.content !== this.original; }
+  private dirty(): boolean { return this.officeDirty || (this.editing && this.content !== this.original); }
 
   private mutationError(error: Error): string {
     Diagnostics.log('warn', 'workspace', 'mutation_failed', undefined, error);
@@ -146,21 +198,56 @@ export struct WorkspacePanel {
     this.listingPending = true;
     this.listingError = '';
     try {
-      const list = await files.list(directory || '.', request);
+      const entries = await files.directoryEntries(directory || '.', request);
       if (this.listingRequest !== request) { return; }
-      // Folders first, then files, each alphabetical.
-      this.entries = list.entries.sort((a, b) => (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1) || a.name.localeCompare(b.name));
-      this.truncated = list.truncated;
+      this.directoryEntries = entries;
+      this.projectListing();
     } catch (error) {
-      if (this.listingRequest === request) { this.listingError = (error as Error).message; }
+      if (this.listingRequest === request) {
+        this.listingError = (error as Error).message;
+        Diagnostics.log('warn', 'workspace', 'listing_failed', undefined, error as Error);
+      }
     } finally {
-      if (this.listingRequest === request) { this.listingPending = false; this.refreshing = false; }
+      if (this.listingRequest === request) {
+        this.listingRequest = undefined;
+        this.listingPending = false;
+        this.refreshing = false;
+      }
     }
   }
+
+  private clearListing(): void {
+    this.directoryEntries = [];
+    this.entrySource.replace([]);
+    this.entryCount = 0;
+    this.swipeRow = '';
+  }
+
+  private projectListing(): void {
+    this.entrySource.replace(sortWorkspaceEntries(this.directoryEntries, this.sort));
+    this.entryCount = this.directoryEntries.length;
+  }
+
+  private changeSort(field: WorkspaceSortField, descending: boolean): void {
+    if (this.sort.field === field && this.sort.descending === descending) { return; }
+    this.sort = { field: field, descending: descending };
+    this.swipeRow = '';
+    if (this.listingError) { this.refresh(); }
+    else { this.projectListing(); }
+  }
+
+  private sortLabel(field: WorkspaceSortField): string {
+    switch (field) {
+      case 'name': return t('名称');
+      case 'modifiedAt': return t('修改时间');
+      case 'bytes': return t('大小');
+    }
+  }
+
   private go(directory: string): void {
     if (this.busy || this.directory === directory) { return; }
     this.directory = directory;
-    this.entries = []; this.truncated = false; this.error = '';
+    this.clearListing(); this.error = '';
     this.refresh();
   }
 
@@ -175,16 +262,16 @@ export struct WorkspacePanel {
     this.imageDecoded = false;
     this.selected = path; this.editing = false; this.content = ''; this.original = ''; this.version = ''; this.imagePath = ''; this.previewError = '';
     this.baseline = undefined; this.csv = []; this.selection = ''; this.officeSource = undefined;
+    this.officeDirty = false; this.officeVersion = '';
     try {
       this.baseline = await this.files.baseline(path);
       if (this.directImage || IMAGE_FILE.test(path)) { this.imagePath = await this.files.checkedPath(path); }
       else if (office) {
-        const bytes = await this.files.readJobInput(path, 20 * 1024 * 1024, new Cancellation());
-        const hash = cryptoFramework.createMd('SHA256');
-        await hash.update({ data: bytes });
+        const bytes = await this.files.readJobInput(path, MAX_PRESENTATION_BYTES, new Cancellation());
         const base64 = new util.Base64Helper();
+        this.officeVersion = await binaryDigest(bytes);
         this.officeSource = { path: path, threadId: threadId, format: path.slice(-4).toLowerCase(), encoded: base64.encodeToStringSync(bytes),
-          version: base64.encodeToStringSync((await hash.digest()).data) };
+          version: this.officeVersion };
       }
       else {
         const read = await this.files.read(path, new Cancellation());
@@ -203,9 +290,175 @@ export struct WorkspacePanel {
     return JSON.stringify(spec);
   }
 
+  private async savePresentation(bytes: Uint8Array): Promise<OfficeFileVersion> {
+    const files = this.files;
+    if (!files || this.busy || this.officeSource?.format !== 'pptx' || bytes.length > MAX_PRESENTATION_BYTES ||
+      bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4) {
+      throw new Error(t('当前无法保存演示稿。'));
+    }
+    const source = this.selected;
+    const version = this.officeVersion;
+    const overwrite = files.canReplacePresentation(source);
+    const target = overwrite ? source : this.fileName(source).slice(0, -5).slice(0, 72) + '-' +
+      util.generateRandomUUID().slice(0, 8) + '.pptx';
+    this.busy = true;
+    try {
+      const updated = await binaryDigest(bytes);
+      if (!overwrite && await files.binaryVersion(source) !== version) { throw new Error(t('文件已变化，请重新打开并检查。')); }
+      await files.createJobOutput(target, bytes, new Cancellation(), overwrite ? version : undefined);
+      this.selected = target;
+      this.officeVersion = updated;
+      return { path: target, version: updated };
+    } catch (error) { throw new Error(this.mutationError(error as Error)); }
+    finally { this.busy = false; }
+  }
 
-  private uniqueName(name: string): string {
-    const taken = new Set<string>(this.entries.map((entry) => entry.name));
+  private async presentationAsset(request: OfficeSlideAssetRequest, cancellation: Cancellation): Promise<PresentationImage | undefined> {
+    if (request.kind === 'pick' && this.files) {
+      const files = this.files;
+      const choice = await this.choosePresentationImage(cancellation);
+      cancellation.check();
+      if (!choice) { return undefined; }
+      if (choice.gallery) { return await pickPresentationImage(cancellation); }
+      if (choice.path) {
+        return await presentationImage(await files.readJobInput(choice.path, MAX_IMAGE_BYTES, cancellation), cancellation);
+      }
+    }
+    if (request.kind === 'generate') {
+      return await generatePresentationImage(this.app.providerProfiles, this.app.productivity.options?.imageGeneration,
+        request.prompt ?? '', request.aspect ?? 0, cancellation);
+    }
+    throw new Error(t('图片加载失败'));
+  }
+
+  private choosePresentationImage(cancellation: Cancellation): Promise<PresentationImageChoice | undefined> {
+    cancellation.check();
+    return new Promise<PresentationImageChoice | undefined>((resolve) => {
+      this.imageChoice = undefined;
+      this.completeImageChoice = resolve;
+      this.cancelImageChoice = cancellation.onCancel(() => {
+        this.imageChoice = undefined;
+        this.showImagePicker = false;
+        this.imagePickerClosed();
+      });
+      this.showImagePicker = true;
+      this.listPresentationImages('');
+    });
+  }
+
+  private imagePickerClosed(): void {
+    const complete = this.completeImageChoice;
+    this.completeImageChoice = undefined;
+    this.cancelImageChoice?.();
+    this.cancelImageChoice = undefined;
+    this.imageListing?.cancel();
+    this.imageListing = undefined;
+    complete?.(this.imageChoice);
+    this.imageChoice = undefined;
+  }
+
+  private async listPresentationImages(directory: string, offset: number = 0): Promise<void> {
+    const files = this.files;
+    if (!files) { return; }
+    this.imageListing?.cancel();
+    const request = new Cancellation();
+    this.imageListing = request;
+    this.imagePickerPath = directory;
+    if (!offset) { this.imageEntries = []; }
+    this.imageListingPending = true;
+    this.imagePickerError = '';
+    this.imageNextOffset = -1;
+    try {
+      const listed = await files.list(directory || '.', request, offset);
+      if (this.imageListing !== request) { return; }
+      const entries = listed.entries.filter((entry: WorkspaceEntry) => {
+        const path = directory ? directory + '/' + entry.name : entry.name;
+        return !files.isShared(path) && (entry.kind === 'directory' || entry.kind === 'file' && IMAGE_FILE.test(entry.name));
+      });
+      this.imageEntries = this.imageEntries.concat(entries).sort((a, b) =>
+        (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1) || a.name.localeCompare(b.name));
+      this.imageNextOffset = listed.nextOffset ?? -1;
+    } catch (error) {
+      if (this.imageListing === request) {
+        Diagnostics.log('warn', 'workspace', 'mutation_failed', undefined, error as Error);
+        this.imagePickerError = (error as Error).message;
+      }
+    } finally {
+      if (this.imageListing === request) { this.imageListingPending = false; }
+    }
+  }
+
+  private usePresentationImage(choice: PresentationImageChoice): void {
+    this.imageChoice = choice;
+    this.showImagePicker = false;
+  }
+
+  @Builder
+  private presentationImagePicker() {
+    Column({ space: Space.sm }) {
+      Row({ space: Space.sm }) {
+        if (this.imagePickerPath) {
+          Button(t('上一级')).attributeModifier(Btn.textSmall).onClick(() =>
+            this.listPresentationImages(this.imagePickerPath.split('/').slice(0, -1).join('/')))
+        }
+        Text(this.imagePickerPath || t('工作区')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        Button(t('从系统相册选择')).attributeModifier(Btn.textSmall).onClick(() => this.usePresentationImage({ gallery: true }))
+      }.width('100%')
+      if (this.imagePickerError) { Banner({ text: this.imagePickerError }) }
+      List() {
+        ForEach(this.imageEntries, (entry: WorkspaceEntry) => {
+          ListItem() {
+            Button() {
+              Row({ space: Space.sm }) {
+                SymbolGlyph(entry.kind === 'directory' ? $r('sys.symbol.folder') : $r('sys.symbol.picture'))
+                  .fontSize(19).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
+                Text(entry.name).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              }.width('100%').padding({ left: Space.sm, right: Space.sm })
+            }.width('100%').height(48).backgroundColor(Color.Transparent)
+              .onClick(() => {
+                const path = this.imagePickerPath ? this.imagePickerPath + '/' + entry.name : entry.name;
+                if (entry.kind === 'directory') { this.listPresentationImages(path); }
+                else { this.usePresentationImage({ path: path }); }
+              })
+          }
+        }, (entry: WorkspaceEntry) => this.imagePickerPath + '/' + entry.name)
+        if (this.imageListingPending) {
+          ListItem() { ShuffleLoader({ diameter: 28, label: t('等待中') }).width('100%').padding(Space.sm) }
+        } else if (this.imageNextOffset >= 0) {
+          ListItem() {
+            Button(t('加载更多')).attributeModifier(Btn.textSmall)
+              .onClick(() => this.listPresentationImages(this.imagePickerPath, this.imageNextOffset))
+          }
+        } else if (!this.imageEntries.length && !this.imagePickerError) {
+          ListItem() { Text(t('此文件夹没有可选图片')).fontSize(Font.small).padding(Space.sm) }
+        }
+      }.width('100%').layoutWeight(1)
+    }.width('100%').height('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.page })
+  }
+
+  private async annotateOffice(source: OfficePreviewSource, target: FileAnnotationTarget, comment: string): Promise<void> {
+    if (source.format === 'pptx') {
+      if (this.officeDirty) { throw new Error(t('请先保存演示稿。')); }
+      await this.queuePresentationComments(source.threadId, [{ target: target, comment: comment }]);
+      return;
+    }
+    await this.app.addFileAnnotation(source.threadId, source.path, source.version, target, comment);
+  }
+
+  private async queuePresentationComments(threadId: string, items: FileAnnotationInput[]): Promise<void> {
+    if (!this.files || !items.length) { throw new Error(t('当前无法保存批注。')); }
+    const path = this.selected;
+    const version = this.officeVersion;
+    if (await this.files.binaryVersion(path) !== version || this.selected !== path || this.officeVersion !== version) {
+      throw new Error(t('文件已变化，请重新打开并检查。'));
+    }
+    await this.app.addFileAnnotations(threadId, path, version, items);
+  }
+
+
+  private uniqueName(name: string, taken: Set<string>): string {
     if (!taken.has(name)) { return name; }
     const dot = name.lastIndexOf('.'); const stem = dot > 0 ? name.slice(0, dot) : name; const ext = dot > 0 ? name.slice(dot) : '';
     let index = 2;
@@ -218,15 +471,18 @@ export struct WorkspacePanel {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.busy = true; this.error = '';
     try {
-      const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 5, fileSuffixFilters: [t("资料|.txt,.md,.csv,.tsv,.json,.log,.pdf,.docx,.xlsx,.pptx")] });
+      const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 5 });
       if (!uris.length) { return; }
+      const taken = new Set<string>(this.directoryEntries.map((entry) => entry.name));
       let count = 0;
       for (const uri of uris) {
         let name = uri.slice(uri.lastIndexOf('/') + 1).split('?')[0];
         try { name = decodeURIComponent(name); } catch (_) { /* Keep literal URI name. */ }
         name = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-80) || t("导入-") + Date.now() + '.txt';
-        await this.files.importFile(uri, this.join(this.uniqueName(name)));
-        count++; await this.refresh();
+        const destination = this.uniqueName(name, taken);
+        await this.files.importFile(uri, this.join(destination));
+        taken.add(destination);
+        count++;
       }
       this.toast(t("已导入 ") + count + t(" 个文件"));
     } catch (error) { this.error = this.mutationError(error as Error); }
@@ -236,7 +492,8 @@ export struct WorkspacePanel {
   private async newNote(): Promise<void> {
     if (!this.files || this.locked()) { return; }
     const now = new Date();
-    const path = this.join(this.uniqueName(t("笔记-") + (now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.md'));
+    const name = t("笔记-") + (now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.md';
+    const path = this.join(this.uniqueName(name, new Set<string>(this.directoryEntries.map((entry) => entry.name))));
     this.busy = true; this.error = '';
     try {
       const saved = await this.files.write(path, '', new Cancellation(), { version: null }); await this.refresh();
@@ -310,6 +567,10 @@ export struct WorkspacePanel {
 
   private async fileAction(kind: string, path: string, version: string = ''): Promise<void> {
     if (!this.files || this.locked()) { return; }
+    if (this.officeDirty && path === this.selected && (kind === 'export' || kind === 'share')) {
+      this.toast(t('请先保存演示稿。'));
+      return;
+    }
     this.busy = true; this.error = '';
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     try {
@@ -325,7 +586,7 @@ export struct WorkspacePanel {
       const absolute = await this.files.checkedPath(path);
       if (kind === 'export') {
         await exportFile(context, absolute, this.fileName(path),
-          this.app.isAiAssistedFile(this.ownerWorkspaceId, path));
+          aiAssistedFile(await this.app.exportSnapshot(), this.ownerWorkspaceId, path));
       }
       if (kind === 'share') { await shareFile(context, absolute, this.fileName(path)); }
     } catch (error) { if (this.previewing) { this.previewError = this.mutationError(error as Error); } else { this.error = this.mutationError(error as Error); } }
@@ -353,7 +614,7 @@ export struct WorkspacePanel {
     this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t("放弃未保存的修改？"), message: this.fileName(this.selected),
       primaryButton: { value: t("继续编辑"), action: () => {} },
       secondaryButton: { value: t("放弃"), fontColor: $r('app.color.danger'),
-        action: () => { this.content = this.original; this.editing = false; this.previewing = false; } } });
+        action: () => { this.content = this.original; this.editing = false; this.officeDirty = false; this.previewing = false; } } });
   }
 
   private icon(entry: WorkspaceEntry): Resource {
@@ -413,8 +674,20 @@ export struct WorkspacePanel {
             .onClick(() => { this.go(this.crumbs().slice(0, index + 1).join('/')); })
         }, (part: string, index: number) => index + part)
       }
-    }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-    .padding({ left: Space.sm, right: Space.page })
+    }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).layoutWeight(1).align(Alignment.Start)
+  }
+
+  @Builder
+  sortMenu() {
+    Menu() {
+      ForEach(SORT_FIELDS, (field: WorkspaceSortField) => {
+        MenuItem({ content: this.sortLabel(field) })
+          .id('workspace-sort-field-' + field)
+          .selected(this.sort.field === field)
+          .selectIcon(true)
+          .onClick(() => this.changeSort(field, this.sort.descending))
+      }, (field: WorkspaceSortField) => field)
+    }.width(176).radius(Radius.md).font({ size: Font.small })
   }
 
   @Builder
@@ -430,12 +703,24 @@ export struct WorkspacePanel {
   }
 
   @Builder
-  backupMenu() {
+  fileMenu() {
     Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('导出修改前备份') })).id('workspace-export-backup')
-        .enabled(!this.locked()).onClick(() => this.exportBaseline())
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('恢复原版') })).id('workspace-restore')
-        .enabled(!this.locked() && this.previewError.length === 0).onClick(() => this.confirmRestore())
+      if (this.localPresentation()) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('分享'), icon: $r('sys.symbol.share') })).id('workspace-share')
+          .onClick(() => this.fileAction('share', this.selected))
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('导出'), icon: $r('sys.symbol.square_and_arrow_down') })).id('workspace-export')
+          .onClick(() => this.fileAction('export', this.selected))
+      }
+      if (this.baseline?.existed) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('导出修改前备份') })).id('workspace-export-backup')
+          .enabled(!this.locked()).onClick(() => this.exportBaseline())
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('恢复原版') })).id('workspace-restore')
+          .enabled(!this.locked() && this.previewError.length === 0).onClick(() => this.confirmRestore())
+      }
+      if (this.localPresentation()) {
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('删除'), icon: $r('sys.symbol.trash'), danger: true })).id('workspace-delete')
+          .onClick(() => this.confirmDelete(this.selected))
+      }
     }
   }
 
@@ -451,7 +736,7 @@ export struct WorkspacePanel {
         Column({ space: 1 }) {
           Text(this.fileName(this.selected)).fontFamily(this.appearance.fontFamily).fontSize(16).fontWeight(FontWeight.Medium).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-          Text(this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
+          Text(this.officeDirty ? t('有未保存的修改') : this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
             this.files?.isCloudPath(this.selected) ? t('WebDAV · {0}', [this.directory]) :
             this.embedded ? this.workspaceTitle : this.directory || t("工作区")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
             .fontColor(this.dirty() ? this.appearance.accent : $r('app.color.text_tertiary'))
@@ -464,15 +749,15 @@ export struct WorkspacePanel {
           Button(t("编辑")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.tonalSmall).enabled(!this.locked())
             .onClick(() => { this.editing = true; })
         }
-        if (!this.editing && this.baseline?.existed) {
+        if (!this.editing && (this.baseline?.existed || this.localPresentation())) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(22).fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
-          }.fontFamily(this.appearance.fontFamily).id('workspace-backup-menu').width(40).height(40)
+          }.fontFamily(this.appearance.fontFamily).id('workspace-backup-menu').width(44).height(44)
             .backgroundColor(Color.Transparent).accessibilityText(t('文件操作')).bindTips(t('文件操作'), { appearingTime: 550 })
             .hoverEffect(this.locked() ? HoverEffect.None : HoverEffect.Highlight)
             .clickEffect(!this.locked() && this.appearance.effectStrength > 0 ? Motion.press : null)
             .enabled(!this.locked())
-            .bindMenu(this.backupMenu, { systemMaterial: this.appearance.menu, mask: false })
+            .bindMenu(this.fileMenu, { systemMaterial: this.appearance.menu, mask: false })
         }
         if (this.embedded && !this.tabbed) {
           IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-file-preview',
@@ -506,9 +791,19 @@ export struct WorkspacePanel {
         ForEach([this.officeSource], (source: OfficePreviewSource) => {
           Column() {
             OfficePreview({ source: source, annotations: this.app.active.annotations,
-              onAnnotation: (target, comment) => this.app.addFileAnnotation(source.threadId, source.path, source.version, target, comment) })
+              imagePaths: this.entrySource.items.filter((entry: WorkspaceEntry) => entry.kind === 'file' && IMAGE_FILE.test(entry.name))
+                .map((entry: WorkspaceEntry) => this.join(entry.name)),
+              onAnnotation: (target, comment) => this.annotateOffice(source, target, comment),
+              slideCopy: !this.files?.canReplacePresentation(source.path),
+              onSlideSave: (bytes) => this.savePresentation(bytes),
+              onSlideDirty: (dirty) => { this.officeDirty = dirty; },
+              onSlideAsset: (request, cancellation) => this.presentationAsset(request, cancellation),
+              onSlideComments: (items) => this.queuePresentationComments(source.threadId, items) })
           }.width('100%').layoutWeight(1)
-        }, (source: OfficePreviewSource) => this.selected + ':' + source.version)
+            .bindSheet($$this.showImagePicker, this.presentationImagePicker(), { radius: Radius.sheet, title: { title: t('选图') },
+              height: SheetSize.LARGE, showClose: true, systemMaterial: this.appearance.surface,
+              onDisappear: () => this.imagePickerClosed() })
+        }, (source: OfficePreviewSource) => source.path + ':' + source.version)
       } else if (HTML_FILE.test(this.selected) && !this.previewError) {
         ForEach([this.selected], (path: string) => {
           Column() {
@@ -534,7 +829,7 @@ export struct WorkspacePanel {
           }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
         }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
       }
-      if (!this.editing) {
+      if (!this.editing && this.officeSource?.format !== 'pptx') {
         Row() {
           if (!this.imagePath && !this.officeSource && !HTML_FILE.test(this.selected) && !this.previewError) {
             this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference())
@@ -553,10 +848,53 @@ export struct WorkspacePanel {
   }
 
   @Builder
+  sortControls() {
+    Row({ space: Space.xs }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: Space.xs }) {
+          Text(this.sortLabel(this.sort.field)).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).maxLines(1)
+          Chevron({ subtle: true, tint: $r('app.color.text_secondary') })
+            .scale({ x: 0.8, y: 0.8 }).rotate({ angle: this.sortMenuOpen ? 180 : 0 })
+        }
+      }.id('workspace-sort').height(44).padding({ left: Space.sm, right: Space.sm })
+        .attributeModifier(this.sortMenuOpen ? Styles.ghostActive : Styles.ghost)
+        .accessibilityText(t('按{0}排序', [this.sortLabel(this.sort.field)]))
+        .bindMenu(this.sortMenu, {
+          placement: Placement.BottomRight, systemMaterial: this.appearance.menu, mask: false,
+          onWillAppear: () => { this.sortMenuOpen = true; },
+          onWillDisappear: () => { this.sortMenuOpen = false; }
+        })
+      Button({ type: ButtonType.Normal }) {
+        Stack() {
+          Chevron({ pointing: 'up', subtle: this.sort.descending,
+            tint: this.sort.descending ? $r('app.color.text_tertiary') : this.appearance.accent })
+            .translate({ y: -6 })
+          Chevron({ pointing: 'down', subtle: !this.sort.descending,
+            tint: this.sort.descending ? this.appearance.accent : $r('app.color.text_tertiary') })
+            .translate({ y: 6 })
+        }.width(20).height(28).scale({ x: 0.8, y: 0.8 }).accessibilityLevel('no-hide-descendants')
+      }.id('workspace-sort-direction').width(44).height(44).padding(0).attributeModifier(Styles.ghost)
+        .accessibilityText(this.sort.descending ? t('降序') : t('升序')).accessibilityDescription(t('切换排序方向'))
+        .bindTips(this.sort.descending ? t('降序') : t('升序'), { appearingTime: 550 })
+        .onClick(() => this.changeSort(this.sort.field, !this.sort.descending))
+    }.flexShrink(0)
+  }
+
+  @Builder
   listing() {
       Column() {
-        if (this.directory) {
-          this.breadcrumbs()
+        if (this.directory || !this.embedded || this.tabbed) {
+          Row({ space: Space.sm }) {
+            if (this.directory) {
+              this.breadcrumbs()
+            } else {
+              Blank().layoutWeight(1)
+            }
+            if (!this.embedded || this.tabbed) {
+              this.sortControls()
+            }
+          }.width('100%').padding({ left: Space.sm, right: Space.page })
         }
         if (this.error || this.listingError) {
           Banner({ text: this.error || this.listingError, actionLabel: t("关闭"),
@@ -566,14 +904,14 @@ export struct WorkspacePanel {
         Refresh({ refreshing: $$this.refreshing }) {
           Stack({ alignContent: Alignment.Top }) {
             List() {
-              if (!this.listingPending && this.entries.length === 0 && !this.error && !this.listingError) {
+              if (!this.listingPending && this.entryCount === 0 && !this.error && !this.listingError) {
                 ListItem() {
                   EmptyState({ icon: $r('sys.symbol.folder'), title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
                     caption: this.files?.isCloudPath(this.directory) ? t('在此新建的笔记会保存到 WebDAV。') :
                       t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
                 }
               }
-              ForEach(this.entries, (entry: WorkspaceEntry) => {
+              LazyForEach(this.entrySource, (entry: WorkspaceEntry) => {
                 ListItem() {
                   if (entry.kind === 'file' && !this.files?.isCloudPath(this.join(entry.name))) {
                     SwipeRow({ rowKey: this.join(entry.name), label: entry.name, radius: 0,
@@ -587,17 +925,11 @@ export struct WorkspacePanel {
                     this.entryRow(entry)
                   }
                 }
-              }, (entry: WorkspaceEntry) => this.directory + '/' + entry.name)
-              if (this.truncated) {
-                ListItem() {
-                  Text(t("仅显示前 200 项")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%')
-                    .textAlign(TextAlign.Center).padding(Space.md)
-                }
-              }
+              }, (entry: WorkspaceEntry) => JSON.stringify([this.directory, entry.name, entry.kind, entry.modifiedAt, entry.bytes]))
             }.width('100%').height('100%')
             .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68, endMargin: 0 })
             .scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.lg)
-            if (this.listingPending && this.entries.length === 0) {
+            if (this.listingPending && this.entryCount === 0) {
               Column() {
                 Row({ space: Space.sm }) {
                   ShuffleLoader({ diameter: 20, label: t('等待中') })
@@ -636,11 +968,12 @@ export struct WorkspacePanel {
       Stack() {
       Column() {
         if (!this.tabbed) {
-          Row() {
+          Row({ space: Space.xs }) {
             Text(this.workspaceTitle).fontSize(16).fontWeight(FontWeight.Medium).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).fontColor($r('app.color.text_primary'))
+            this.sortControls()
             IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-files',
-              disabled: this.busy, onTap: () => this.requestClose() })
+              ghost: true, disabled: this.busy, onTap: () => this.requestClose() })
           }.height(56).width('100%').padding({ left: 16, right: 6 })
             .border({ width: { bottom: 0.5 }, color: $r('app.color.divider') })
         }

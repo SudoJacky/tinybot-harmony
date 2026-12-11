@@ -190,7 +190,7 @@ documentView.content = (paragraph + '\n\n').repeat(400); documentView.refresh();
 assert.ok(documentView.renderTimer !== -1);
 documentView.content = 'replacement while queued'; documentView.refresh(); drainDocument();
 assert.equal(documentView.chunks.length, 1); assert.equal(documentView.chunks[0].blocks[0].text, documentView.content);
-const layout = Object.assign(new sandbox.exports.ChatLayout(), { thread: { messages: [{ id: 'old' }, { id: 'new' }] }, follow: () => follows++ });
+const layout = Object.assign(new sandbox.exports.ChatLayout(), { thread: { records: [{ id: 'old' }, { id: 'new' }] }, follow: () => follows++ });
 let follows = 0;
 layout.messageAreaChanged('old', { height: 10 }, { height: 20 });
 layout.messageAreaChanged('new', { height: 10 }, { height: 10 });

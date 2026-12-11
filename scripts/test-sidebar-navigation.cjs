@@ -11,7 +11,7 @@ if (file !== original) assert.ok(fs.statSync(file).mtimeMs >= fs.statSync(origin
 const source = fs.readFileSync(file, 'utf8').replace('struct Index {', 'class Index {');
 const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 const cls = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'Index');
-const methods = ['openTools', 'openSettings', 'createChat', 'revealChat',
+const methods = ['openGuideLink', 'openTools', 'openSettings', 'createChat', 'revealChat',
   'openFiles', 'openDetailTab', 'openHistorySearch', 'toggleHistory', 'setHistoryCollapsed',
   'confirmProviderDiscard', 'confirmRootNavigation', 'returnFromSettings', 'selectSettingsSection', 'settingsPageChanged',
   'settingsPageScrolled', 'settingsPageScrollState',
@@ -29,12 +29,23 @@ globals.SETTINGS_CATEGORIES = globals.exports.SETTINGS_CATEGORIES;
 vm.runInNewContext(ts.transpileModule(`class Page { ${body} } exports.Page = Page;`, {
   compilerOptions: { target: ts.ScriptTarget.ES2021 }
 }).outputText, globals);
+// Load the shipped settings entries so a changed destination also changes these route checks.
+const settingsSource = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/model/SettingsSearch.ets'), 'utf8');
+const settingsTree = ts.createSourceFile('SettingsSearch.ts', settingsSource, ts.ScriptTarget.Latest, true);
+const settingsCatalog = settingsTree.statements.filter(ts.isVariableStatement)
+  .filter(node => ['ITEMS', 'GUIDE_SETTINGS'].includes(node.declarationList.declarations[0].name.getText(settingsTree)))
+  .map(node => node.getText(settingsTree)).join('\n');
+vm.runInNewContext(ts.transpileModule(settingsCatalog, {
+  compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS }
+}).outputText, globals);
+globals.GUIDE_SETTINGS = globals.exports.GUIDE_SETTINGS;
 function fixture() {
   const routes = [], toasts = [], dialogs = [], focus = [];
   let resets = 0;
   const page = Object.assign(new globals.exports.Page(), {
     app: { canNavigate: true, active: { id: 'chat' }, error: '', saveError: '', busy: false, providerEditor: { hasChanges: false },
       openSettings() { resets++; }, async newThread() { return true; } },
+    remoteChat: { device: undefined, close() {} },
     paths: {
       getAllPathName: () => routes.map(route => route.name), size: () => routes.length,
       pushPath(route, options) {
@@ -287,4 +298,29 @@ test('tablet settings categories and return-to-chat protect unsaved provider con
 test('tools opened from settings retain the settings navigation; sidebar tools keep their own selection', () => {
  const {page}=fixture();page.openSettings();page.openTools('mcp');assert.equal(page.rootSection,'settings');
  page.rootSection='';page.openTools('memory');assert.equal(page.rootSection,'productivity');
+});
+
+test('guide links return directly to chat and respect editor and side-chat restrictions', () => {
+  const { page, routes, toasts, resets } = fixture();
+  page.app.ready = true;
+  page.openGuideLink('read-only');
+  assert.equal(page.settingsSearchTarget, 'read-only');
+  assert.equal(page.settingsSection, 'tools');
+  assert.equal(page.paths.pop().name, 'settings');
+  for (const [id, route] of [['open-mail-settings', 'mail-settings'], ['webdav-backup-settings', 'webdav-backup'],
+    ['appearance-mode', 'appearance-choice']]) {
+    page.openGuideLink(id);
+    assert.equal(routes.length, 1);
+    assert.equal(page.paths.pop().name, route);
+  }
+  assert.equal(resets(), 4);
+  page.app.sharedBusy = true;
+  page.openGuideLink('webdav-backup-settings');
+  assert.equal(routes.length, 0);
+  assert.equal(toasts.at(-1), '有任务正在进行，完成后可修改设置。');
+  page.openGuideLink('tool-scope', true);
+  assert.equal(toasts.at(-1), '请在主对话中打开此入口。');
+  assert.equal(page.showToolScope, undefined);
+  page.openGuideLink('open-developer');
+  assert.equal(routes.length, 0);
 });

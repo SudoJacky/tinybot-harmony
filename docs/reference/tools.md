@@ -43,7 +43,7 @@
 | 工具 | 用途 | 参数 | 约束与回执 |
 | --- | --- | --- | --- |
 | `list_files` | 列目录 | `path` string 必填（根目录为 `.`）；`offset` integer 默认 0 | 每页 200 项，`truncated`/`nextOffset` 续页；过滤 `.tinybot-` 内部项；符号链接只报告类型，不跟随。回执 `{path, entries[{name,kind}], truncated, nextOffset}` |
-| `read_file` | 按行读 UTF-8 文本，或按需提取 PDF/Office 文字 | `path` 必填；`offset` integer 默认 1；`limit` integer 默认 2000（上限 2000）；`column` integer 默认 1；`maxBytes` 默认 51200 | 单页最多 2000 行或 50 KiB，长行可按 UTF-16 列续读；返回 `content/startLine/totalLines/truncated/nextOffset/nextColumn`，内容去掉 BOM。文档读取时提取文字、不做 OCR；HarmonyOS 6 缺少 PDFKit 时读取 PDF 明确报错。成功读取才授权本轮后续覆盖 |
+| `read_file` | 按行读 UTF-8 文本，或按需提取 PDF/Office 文字 | `path` 必填；`offset` integer 默认 1；`limit` integer 默认 2000（上限 2000）；`column` integer 默认 1；`maxBytes` 默认 51200；`forceOcr` boolean 默认 `false` | 单页最多 2000 行或 50 KiB，长行可按 UTF-16 列续读；返回 `content/startLine/totalLines/truncated/nextOffset/nextColumn`，内容去掉 BOM。PDF 优先读取文字层，没有文字的页面在设备上进行 OCR。图文混排时可用 `forceOcr: true` 对每页整页识别，按页返回 OCR 结果；分页续读须沿用该选项。HarmonyOS 6 缺少 PDFKit 时读取 PDF 明确报错。成功读取才授权本轮后续覆盖 |
 | `write_file` | 创建或完整覆盖 | `path`、`content` 均必填 | 自动建父目录；私有工作区原子替换，共享目录保存修改前备份后直接写入；目标已存在时必须本轮读过或成功写过，否则 `FS_NOT_OBSERVED`；含 NUL 直接拒绝。回执 `{path, bytes, written}` |
 | `edit_file` | 按原文批量替换 | `path` 必填；`edits` 数组必填，1–32 项 `{oldText, newText}`；顶层 `oldText`/`newText` 为兼容入口，与 `edits` 互斥 | 所有 `oldText` 匹配同一份原文，须唯一且不重叠，全部校验后一次写入；只兼容 CRLF/LF 差异，不做模糊匹配；保留 BOM 与文件末尾换行。失败不改文件 |
 | `find_files` | 按名称或 glob 查找 | `path` 必填；`glob` string 默认 `*`；`limit` integer 默认 100（1–100）；`cursor` string 可选 | 支持 `*`、`**`、`?`，不含正则；跳过隐藏条目和符号链接；每页最多检查 200 个文件、100 个目录。回执 `{paths, checkedFiles, truncated, nextCursor}` |
@@ -101,7 +101,7 @@
 | 工具 | 用途 | 参数 | 约束与回执 |
 | --- | --- | --- | --- |
 | `image_gen` | 生成或编辑图片 | `prompt` 必填（1–32000 字符）；`reference_images` 最多 4 个工作区相对路径或本对话照片引用；`aspect_ratio` 为 `1:1`/`3:2`/`2:3`；`transparent_background` 仅在 OpenAI Images 协议下可用 | 参考图须为 PNG/JPEG/WebP，合计不超过 16 MiB，重复路径直接拒绝；每次调用生成一张，写入 `generated-images/<uuid>.<ext>`；保存前在右下角绘制“AI生成”标记并写入 XMP AIGC 元数据，回执 `{path, mime, bytes, files:[{path}]}` 中的 `bytes` 是标记后的文件大小；标记失败报 `EXECUTION_FAILED`，不保存半成品；调用前单独确认服务、地址、提示词与参考图 |
-| `view_image` | 把本地图片交给视觉模型检查 | `path` 必填，工作区相对路径或本对话照片引用 | 只接受 PNG/JPEG/WebP；另存最长边 1600 px 的 JPEG 副本并作为额外用户消息发送；文字回执 `{path, mime}`；不修改源文件，也不能确认透明通道 |
+| `view_image` | 把本地图片或指定的 PowerPoint 页面交给视觉模型检查 | `path` 必填，工作区相对路径或本对话照片引用。检查工作区 `.pptx` 时传入 `slide`（从 1 开始的页码） | 图片路径接受 PNG/JPEG/WebP，生成最长边 1600 px 的 JPEG 检查副本。传入 `slide` 时使用 Tinybot 的 PowerPoint 预览渲染指定页面。图像单独传给当前支持图片输入的聊天模型。文字回执包含 `path` 和 `mime`，检查幻灯片时还包含 `slide` |
 
 图片请求与响应格式由图片协议决定，失败码与恢复建议见[回执与错误](/reference/receipts)。配置与图片模型选择见[图片生成服务](/guide/models#图片生成服务)。
 

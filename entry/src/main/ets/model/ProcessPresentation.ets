@@ -116,7 +116,16 @@ export function durationLabel(ms: number): string {
 
 // The latest line of streaming thought, trimmed from the left so the newest words stay visible.
 export function thoughtTail(content: string, max: number = 48): string {
-  const lines = content.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
-  const last = lines.length ? lines[lines.length - 1] : '';
-  return last.length > max ? '…' + last.slice(last.length - max) : last;
+  const whitespace = /\s/;
+  let end = content.length;
+  while (end > 0 && whitespace.test(content.charAt(end - 1))) { end--; }
+  if (end === 0) { return ''; }
+
+  let start = end;
+  while (start > 0 && end - start < max && content.charAt(start - 1) !== '\n') { start--; }
+  let prefix = start;
+  // A gap before the visible characters might be indentation, or part of a longer line.
+  while (prefix > 0 && content.charAt(prefix - 1) !== '\n' && whitespace.test(content.charAt(prefix - 1))) { prefix--; }
+  const tail = content.slice(start, end);
+  return prefix > 0 && content.charAt(prefix - 1) !== '\n' ? '…' + tail : tail.trimStart();
 }

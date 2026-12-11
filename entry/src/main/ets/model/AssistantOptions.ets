@@ -9,6 +9,8 @@ export interface AssistantOptions {
   memory?: ModelReference;
   title?: ModelReference;
   teamWorker?: ModelReference;
+  subagentDepth?: number;
+  maxActiveSubagents?: number;
   imageGeneration?: ImageGenerationConfig;
   capabilities: ModelCapability[];
 }
@@ -19,6 +21,10 @@ export function validateAssistantOptions(value: AssistantOptions): void {
   if (value?.search !== undefined) { validateSearchConfig(value.search, true); }
   if (!value || [value.autoMemory, value.saveSummary, value.readOnly].some((item) => typeof item !== 'boolean') ||
     !Array.isArray(value.capabilities) || value.capabilities.length > 200) { throw new Error(t("助手选项无效。")); }
+  if ((value.subagentDepth !== undefined && (!Number.isInteger(value.subagentDepth) || value.subagentDepth < 0 || value.subagentDepth > 4)) ||
+    (value.maxActiveSubagents !== undefined && (!Number.isInteger(value.maxActiveSubagents) || value.maxActiveSubagents < 1 || value.maxActiveSubagents > 16))) {
+    throw new Error(t('子智能体限制无效。'));
+  }
   if (value.memory) { validateReference(value.memory); }
   for (const reference of [value.title, value.teamWorker]) {
     if (reference !== undefined) { validateReference(reference); }

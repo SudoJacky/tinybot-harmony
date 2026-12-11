@@ -1,5 +1,5 @@
 import { bundleManager, common } from '@kit.AbilityKit';
-import { commentManager } from '@kit.AppGalleryKit';
+import lazy { commentManager } from '@kit.AppGalleryKit';
 
 export interface AppInformation {
   bundleName: string;

@@ -35,7 +35,7 @@ function controller(name, names, globals = {}) {
   } exports.Page = Page;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
   return sandbox.exports.Page;
 }
-const ui = { getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
+const ui = { getHostContext: () => ({}), getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
 const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast'],
   { validateProductivity, util: { generateRandomUUID: () => 'new-record' } });
 function form(app, tab, entryId = '') {
@@ -177,8 +177,9 @@ function form(app, tab, entryId = '') {
   assert.equal(mcp.value.token, ''); assert.equal(mcp.value.cancellation.cancelled, true);
   console.log('PASS MCP saved-credential retention, warning return and raw-token disposal');
 
-  const Provider = controller('ProviderEditorPanel', ['aboutToAppear', 'aboutToDisappear', 'locked', 'discover'],
-    { discoverModels: async () => ['discovered-model'] });
+  const Provider = controller('ProviderEditorPanel', ['aboutToAppear', 'aboutToDisappear', 'locked', 'discover', 'refreshCatalog',
+    'matches', 'toggleFound', 'matchingUnaddedModels', 'allMatchingModelsSelected', 'toggleAllMatchingModels'],
+    { discoverModels: async () => [{ id: 'discovered-model' }], initializeModelCatalog: async () => {}, refreshModelCatalog: async () => false });
   const editor = new ProviderEditorViewModel(); editor.reset();
   editor.baseUrl = 'https://example.com/v1'; editor.apiKey = 'test-only-key'; editor.balanceApiKey = 'test-balance-key';
   let discoveries = 0;
@@ -196,6 +197,76 @@ function form(app, tab, entryId = '') {
   assert.ok(editor.modelList.includes('manual-model'));
   provider.aboutToDisappear(); assert.equal(editor.apiKey, ''); assert.equal(editor.balanceApiKey, '');
   console.log('PASS model subpages share the draft and clear its raw key only when leaving the service');
+
+  const discovery = Object.assign(new Provider(), { editor, modelQuery: '', selectedModels: [],
+    foundModels: ['manual-model', 'new-small', 'new-large', 'extra-model'] });
+  const allMatchingSelected = () => discovery.allMatchingModelsSelected(discovery.matchingUnaddedModels());
+  const selected = () => Array.from(discovery.selectedModels);
+  discovery.toggleAllMatchingModels();
+  assert.equal(allMatchingSelected(), true);
+  assert.deepEqual(selected(), ['new-small', 'new-large', 'extra-model']);
+  discovery.modelQuery = ' NEW- ';
+  discovery.toggleAllMatchingModels();
+  assert.deepEqual(selected(), ['extra-model'], 'Deselecting matches preserves selections outside the search');
+  discovery.toggleAllMatchingModels();
+  assert.equal(allMatchingSelected(), true);
+  discovery.toggleFound('new-small', false);
+  assert.equal(allMatchingSelected(), false);
+  discovery.toggleAllMatchingModels();
+  assert.deepEqual(selected(), ['extra-model', 'new-large', 'new-small'], 'Selecting matches keeps each model once');
+  discovery.modelQuery = 'manual';
+  assert.equal(discovery.matchingUnaddedModels().length, 0);
+  assert.equal(allMatchingSelected(), false);
+  discovery.modelQuery = '';
+  discovery.toggleAllMatchingModels();
+  assert.deepEqual(selected(), []);
+  assert.deepEqual(Array.from(editor.modelList), ['manual-model'], 'Selection alone does not add models to the service draft');
+  console.log('PASS bulk model selection follows search, excludes existing models and preserves other selections');
+
+  const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia'], model('model/ProviderProfiles'));
+  const providerProfile = { id: 'hinted', protocol: 'chat-completions', baseUrl: 'https://fixture.invalid',
+    modelSpecs: [{ id: 'vision', media: { textInput: true, imageInput: true, textOutput: true } },
+      { id: 'art', media: { textInput: true, imageOutput: true } }] };
+  const picker = Object.assign(new ModelPicker(), { app: { providerProfiles: [providerProfile],
+    defaultChatModel: { providerId: 'hinted', modelId: 'vision' } } });
+  assert.equal(picker.isDefault({ providerId: 'hinted', modelId: 'vision' }), true);
+  assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' }).imageInput, true);
+  assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'unknown' }), undefined);
+
+  const glyphs = [];
+  const picture = 'picture glyph';
+  let pictureId;
+  const glyphNode = create => new Proxy({ create }, { get: (target, key) => target[key] || (() => {}) });
+  const Glyphs = controller('ModelMediaGlyphs', ['side', 'framedSide', 'initialRender'], {
+    ...model('model/ModelMetadata'), Row: glyphNode(() => {}), If: glyphNode(() => {}),
+    Text: glyphNode(value => glyphs.push(value)), Stack: glyphNode(() => {}),
+    SymbolGlyph: glyphNode(resource => {
+      // The compact picker renders the picture first. ArkUI resolves system symbols to SDK resource IDs at build time.
+      pictureId ??= resource.id;
+      glyphs.push(resource.id === pictureId ? picture : '→');
+    }),
+    $r: name => name, FontWeight: { Medium: 500, Lighter: 300 }, TextAlign: { Center: 1 },
+  });
+  const badge = Object.assign(new Glyphs(), { appearance: {}, media: undefined,
+    observeComponentCreation2(render) { render(1, true); },
+    ifElseBranchUpdateFunction(_branch, render) { render(); },
+  });
+  const display = media => {
+    glyphs.length = 0;
+    badge.media = media;
+    badge.initialRender();
+    return glyphs.slice();
+  };
+  assert.deepEqual(display({ textInput: true, textOutput: true }), ['T', '→', 'T']);
+  assert.deepEqual(display(picker.modelMedia({ providerId: 'hinted', modelId: 'art' })), ['T', '→', picture]);
+  assert.deepEqual(display(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' })), [picture, 'T', '→', 'T']);
+  assert.deepEqual(display({ imageInput: true }), [picture, '→', '?']);
+  assert.deepEqual(display(undefined), []);
+  badge.framed = true;
+  assert.deepEqual(display({ imageInput: true, textInput: true, textOutput: true }), ['T', picture, '→', 'T']);
+  assert.deepEqual(display({ imageOutput: true }), ['?', '→', picture]);
+  assert.deepEqual(display(undefined), []);
+  console.log('PASS chat picker keeps the default marker and renders input and output glyphs in order');
 
   const Image = controller('ImageGenerationPanel', ['aboutToAppear', 'providers', 'locked', 'knownModels', 'applySelection',
     'chooseProvider', 'addProvider', 'save'], { ...model('model/ProviderEndpoint'), ...model('model/ProviderProfiles') });

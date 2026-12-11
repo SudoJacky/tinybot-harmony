@@ -7,7 +7,6 @@ import reasoningEffortTests from './ReasoningEffort.test';
 import threadReferenceTests from './ThreadReferences.test';
 import systemPromptTests from './SystemPrompt.test';
 import i18nTests from './I18n.test';
-import chatTeamTests from './ChatTeam.test';
 import coreTests from './Core.test';
 import advancedTests from './Advanced.test';
 import productivityTests from './Productivity.test';
@@ -34,7 +33,6 @@ export default function tests(): void {
   i18nTests();
   teamTests();
   toolParallelismTests();
-  chatTeamTests();
   advancedTests();
   productivityTests();
   coreTests();

@@ -10,25 +10,30 @@ const colors = [], failures = []; let dark = false, pc = false;
 const storage = new Map(), notificationForeground = [], transferForeground = [];
 const windowEvents = { SHOWN: 1, HIDDEN: 4 };
 const noOp = () => {};
+let onPrivacyChanged;
+const hostedPrivacy = { allowed: false, initialize: (_context, changed) => { onPrivacyChanged = changed; } };
 const kits = {
   '../common/DeviceForm': { get IS_PC() { return pc; } },
   '../common/ApiLevel': { ApiLevel: { sdk: 26 } },
   '../model/Diagnostics': require('./load-diagnostics.cjs'),
-  '../services/AppearancePreferences': { AppearancePreferences: { refresh: config => { dark = config.colorMode === 0; }, activate: () => { dark = ability.context.config.colorMode === 0; } } },
+  '../services/AppearancePreferences': { AppearancePreferences: { initialize: noOp, refresh: config => { dark = config.colorMode === 0; }, activate: () => { dark = ability.context.config.colorMode === 0; } } },
   '@kit.AbilityKit': {
     UIAbility: class {},
     ConfigurationConstant: { ColorMode: { COLOR_MODE_DARK: 0, COLOR_MODE_LIGHT: 1 } }
   },
   '@kit.PerformanceAnalysisKit': { hilog: { info() {}, error: (...args) => failures.push(args) } },
   '@kit.ArkUI': { window: { WindowStageLifecycleEventType: windowEvents, PixelUnit: { VP: 1 } } },
-  '../services/LanguagePreferences': { LanguagePreferences: { refresh: noOp } },
+  '../services/LanguagePreferences': { LanguagePreferences: { initialize: noOp, refresh: noOp } },
+  '../services/NativeDiagnosticLog': { configureNativeDiagnosticLog: noOp },
+  '../services/BackupDeviceState': { configureBackupPreferenceRefresh: noOp },
+  '../services/DeveloperDiagnostics': { DeveloperDiagnostics: { initialize: noOp, setForeground: noOp } },
   '../services/AutoCloudBackup': { autoCloudBackup: { setForeground: noOp } },
   '../services/BackgroundGeneration': { backgroundGeneration: { setForeground: value => transferForeground.push(value) } },
   '../services/CompletionNotifications': { completionNotifications: { setForeground: value => notificationForeground.push(value) } },
-  '../services/HostedPrivacy': { hostedPrivacy: { allowed: false } },
+  '../services/HostedPrivacy': { hostedPrivacy },
   '../services/WebUiPreflight': { WebUiPreflight: { setForeground: noOp } },
   '../services/PreviewCapture': { PreviewCapture: { setForeground: noOp } },
-  '../services/LaunchActions': { LaunchActions: { setForeground: noOp } }
+  '../services/LaunchActions': { LaunchActions: { receive: noOp, setForeground: noOp } }
 };
 const exportsObject = {};
 const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
@@ -75,8 +80,12 @@ async function checkPcWindow() {
       async setWindowLimits(value) { limits = { ...value }; return value; }
     })
   };
+  ability.onCreate({}, {});
   ability.onWindowStageCreate(pcStage);
   ability.onForeground();
+  assert.deepEqual(notificationForeground, [], 'Foreground notifications wait for privacy consent');
+  hostedPrivacy.allowed = true;
+  onPrivacyChanged(true);
   await Promise.resolve();
   assert.deepEqual(limits, { minWidth: 360, minHeight: 360, pixelUnit: 1 });
   assert.equal(storage.get('tinybot.freeWindow'), true);

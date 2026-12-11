@@ -1,9 +1,11 @@
+import { storedContinuations } from '../model/TurnVersions';
 import { BackupKeyPayload, attachBackupKeys } from './BackupKeyRestore';
 import { CredentialStore } from './CredentialStore';
 import { huaweiAccount } from './HuaweiAccount';
 import { CredentialVault } from './ProfileSettings';
 import { EncryptedBackupKeys, encryptBackupKeys, decryptBackupKeys } from './BackupKeys';
 import { Diagnostics } from '../model/Diagnostics';
+import { LogError } from '../model/DiagnosticLog';
 import { ProjectData, validateProjects, workspaceIdFor } from '../model/Project';
 import { t } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
@@ -18,11 +20,11 @@ import { workspaceRelativePath } from './WorkspaceTools';
 import { Attachments, writeBytes } from './Attachments';
 import { copyFileBytes } from './FileBytes';
 import { readUtf8File } from './TextFiles';
-import { BackupBlob, OpenBackupArchive, openBackupArchive, writeBackupArchive, cleanupBackupArchive } from './BackupArchive';
+import { BackupBlob, OpenBackupArchive, openBackupArchive, writeBackupArchive } from './BackupArchive';
 import { NativeWorkspaceFiles } from './NativeWorkspaceFiles';
 import { ArkDataWorkspace, isManagedWorkspaceRecord } from './ArkDataWorkspace';
 import { parseLifeBoard } from '../model/LifeBoard';
-import { Cancellation } from './Cancellation';
+import { Cancellation, RunCancelledError } from './Cancellation';
 import { WorkspaceRetention } from './WorkspaceRetention';
 import { parsePanelRecord } from '../model/LifePanel';
 import { BackupDeviceState, captureBackupDeviceState, validateBackupDeviceState, mergeBackupDeviceState } from './BackupDeviceState';
@@ -30,9 +32,17 @@ import { captureBackupConnections, prepareBackupConnections, RestoredPanelFile }
 import { attachBackupImport, BackupImportActions, rollbackBackupActions, rollbackBackupFailure } from '../model/BackupImport';
 import { SessionImportCandidate } from './SessionCandidates';
 import { BackupConnections, backupSearchConfig } from '../model/BackupConnections';
+import { validateSubagentSessions } from '../model/Subagent';
 import { BackupRestoreReport, attachBackupRestoreReport } from '../model/BackupRestoreReport';
 import { contentVersion } from './TextDigest';
 export type BackupConflictMode = 'skip' | 'copy';
+type BackupRestoreApproval = (report: BackupRestoreReport) => Promise<boolean>;
+
+async function approveRestore(report: BackupRestoreReport, cancellation: Cancellation, approve?: BackupRestoreApproval): Promise<void> {
+  cancellation.check();
+  if (approve && !await approve(report)) { throw new RunCancelledError(); }
+  cancellation.check();
+}
 
 function backupThreadText(thread: ThreadData): string {
   const copy = JSON.parse(JSON.stringify(thread)) as ThreadData;
@@ -42,6 +52,32 @@ function backupThreadText(thread: ThreadData): string {
   copy.toolApprovalMode = undefined;
   return JSON.stringify(copy);
 }
+
+function equalBackupJson(left: Object | null, right: Object | null): boolean {
+  if (left === right) { return true; }
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') { return false; }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value: Object | null, index: number) => equalBackupJson(value, right[index]));
+  }
+  const leftRecord = left as Record<string, Object | null>;
+  const rightRecord = right as Record<string, Object | null>;
+  const keys = Object.keys(leftRecord);
+  const rightKeys = new Set<string>(Object.keys(rightRecord));
+  return keys.length === rightKeys.size && keys.every((key: string) =>
+    rightKeys.has(key) && equalBackupJson(leftRecord[key], rightRecord[key]));
+}
+
+function sameBackupThread(leftText: string, rightText: string): boolean {
+  if (leftText === rightText) { return true; }
+  const left = JSON.parse(leftText) as ThreadData;
+  const right = JSON.parse(rightText) as ThreadData;
+  // The importer stores an empty list even when an older backup omits this setting.
+  left.disabledMcpIds = left.disabledMcpIds ?? [];
+  right.disabledMcpIds = right.disabledMcpIds ?? [];
+  return equalBackupJson(left, right);
+}
+
 interface BackupFile { threadId?: string; workspaceId?: string; path: string; bytes: string; }
 interface BackupAttachment { id: string; bytes: string; }
 interface BackupEnvelope { protectedKeys?: EncryptedBackupKeys; deviceState?: BackupDeviceState; orphanWorkspaceIds?: string[]; format: string; data: AppData; attachments: BackupAttachment[]; files: BackupFile[]; miniAppWorkspaceIds?: string[]; lifePanelWorkspaceIds?: string[]; lifeBoardWorkspaceIds?: string[]; lifePanelSourceWorkspaceIds?: string[]; }
@@ -80,7 +116,7 @@ class NativeBackupImport implements BackupImportActions {
 // v3 bytes fields are canonical decimal blob indices; v1/v2 fields contain Base64.
 function blobIndex(value: string, archive: OpenBackupArchive): number {
   const index = Number(value);
-  if (!Number.isSafeInteger(index) || index < 0 || index >= archive.files.length || String(index) !== value) {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= archive.sizes.length || String(index) !== value) {
     throw new Error(t('备份文件无效。'));
   }
   return index;
@@ -90,7 +126,7 @@ function payloadSize(value: string, archive?: OpenBackupArchive): number {
   return new util.Base64Helper().decodeSync(value).byteLength;
 }
 async function writePayload(value: string, path: string, archive?: OpenBackupArchive): Promise<void> {
-  if (archive) { await copyFileBytes(archive.files[blobIndex(value, archive)], path); }
+  if (archive) { await copyFileBytes(await archive.extract(blobIndex(value, archive)), path); }
   else { await writeBytes(path, new util.Base64Helper().decodeSync(value).buffer as ArrayBuffer); }
 }
 function allAttachments(data: AppData): Attachment[] {
@@ -250,11 +286,15 @@ export async function exportBackup(context: common.UIAbilityContext, data: AppDa
   }
   finally { await fs.unlink(path); }
 }
-export async function readBackup(context: common.UIAbilityContext, local: AppData): Promise<AppData | undefined> {
+export async function readBackup(context: common.UIAbilityContext, local: AppData, cancellation?: Cancellation,
+  approve?: BackupRestoreApproval): Promise<AppData | undefined> {
+  cancellation?.check();
   const openID = await huaweiAccount.backupOpenID(context);
+  cancellation?.check();
   const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 1, fileSuffixFilters: ['Tinybot 备份|.tinybot,.json'] });
+  cancellation?.check();
   if (!uris.length) { return undefined; }
-  return readBackupFile(context, uris[0], local, openID, 'copy');
+  return readBackupFile(context, uris[0], local, openID, 'copy', cancellation, approve);
 }
 async function readBackupKeys(envelope: BackupEnvelope, openID: string): Promise<BackupKeyPayload | undefined> {
   if (envelope?.protectedKeys === undefined) { return undefined; }
@@ -278,11 +318,12 @@ export async function verifyConfigurationBackup(context: common.UIAbilityContext
     readConfigurationData(envelope, fileCount, await readBackupKeys(envelope, openID));
   });
   if (!archive) { throw new Error(t('备份格式无效。')); }
-  await cleanupBackupArchive(archive.directory);
+  await archive.close();
 }
 
 export async function readBackupFile(context: common.UIAbilityContext, path: string, local: AppData, authorizedOpenID?: string,
-  conflicts: BackupConflictMode = 'skip'): Promise<AppData> {
+  conflicts: BackupConflictMode = 'skip', cancellation: Cancellation = new Cancellation(), approve?: BackupRestoreApproval): Promise<AppData> {
+  cancellation.check();
   const openID = authorizedOpenID ?? await huaweiAccount.backupOpenID(context);
   const started = Date.now();
   let archive: OpenBackupArchive | undefined;
@@ -291,11 +332,11 @@ export async function readBackupFile(context: common.UIAbilityContext, path: str
     let keys: BackupKeyPayload | undefined;
     archive = await openBackupArchive(path, context.cacheDir, async (metadata: string) => {
       keys = await readBackupKeys(JSON.parse(metadata) as BackupEnvelope, openID);
-    });
+    }, cancellation);
     let text = archive?.metadata || '';
     if (!archive) {
       const file = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-      try { text = await readUtf8File(file.fd); }
+      try { text = await readUtf8File(file.fd, cancellation); }
       finally { await fs.close(file); }
     }
     const envelope = JSON.parse(text) as BackupEnvelope;
@@ -307,25 +348,30 @@ export async function readBackupFile(context: common.UIAbilityContext, path: str
     const report: BackupRestoreReport = { added: 0, skipped: 0, copied: 0 };
     let result: AppData;
     if (envelope.format === 'tinybot-harmony.config.v1') {
-      result = readConfigurationData(envelope, archive?.files.length ?? 0, keys);
+      result = readConfigurationData(envelope, archive?.sizes.length ?? 0, keys);
       report.configurationOnly = true;
+      await approveRestore(report, cancellation, approve);
     } else {
-      result = await restoreEnvelope(context, local, envelope, archive, importedPanels, importedWorkspaces, preparedFiles, conflicts, report);
+      result = await restoreEnvelope(context, local, envelope, archive, importedPanels, importedWorkspaces, preparedFiles, conflicts, report, cancellation, approve);
     }
+    cancellation.check();
     attachBackupRestoreReport(result, report);
     if (keys) { attachBackupKeys(result, keys); }
     attachBackupImport(result, new NativeBackupImport(context, local, keys?.connections, importedPanels, importedWorkspaces, envelope.deviceState, preparedFiles));
     Diagnostics.log('info', 'backup', 'restore_completed', { durationMs: Date.now() - started, newChats: result.threads.length });
     return result;
   } catch (error) {
-    Diagnostics.log('error', 'backup', 'restore_failed', { durationMs: Date.now() - started }, error as Error);
+    if ((error as LogError).code !== 'CANCELLED') {
+      Diagnostics.log('error', 'backup', 'restore_failed', { durationMs: Date.now() - started }, error as Error);
+    }
     await rollbackBackupFailure(error as Error, () => rollbackPreparedFiles(preparedFiles));
     throw error as Error;
-  } finally { if (archive) { await cleanupBackupArchive(archive.directory); } }
+  } finally { await archive?.close(); }
 }
 async function restoreEnvelope(context: common.UIAbilityContext, local: AppData, envelope: BackupEnvelope,
-  archive?: OpenBackupArchive, importedPanels: RestoredPanelFile[] = [], importedWorkspaces: Map<string, string> = new Map<string, string>(),
-  preparedFiles: PreparedFile[] = [], conflicts: BackupConflictMode = 'skip', report?: BackupRestoreReport): Promise<AppData> {
+  archive: OpenBackupArchive | undefined, importedPanels: RestoredPanelFile[], importedWorkspaces: Map<string, string>,
+  preparedFiles: PreparedFile[], conflicts: BackupConflictMode, report: BackupRestoreReport,
+  cancellation: Cancellation, approve?: BackupRestoreApproval): Promise<AppData> {
   const restored = JSON.parse(JSON.stringify(envelope.data)) as AppData;
   const data = parseAppData(JSON.stringify(restored));
   // Keep record identities across devices and repeated restores. Local records win.
@@ -360,7 +406,9 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
   sourceRoots.forEach((id: string) => workspaceIds.add(id));
   const referencedSources = new Set<string>();
   for (const item of envelope.files.filter((item) => /^life-panels\/[^/]+\/panel\.json$/.test(item.path))) {
-    const text = archive ? await fs.readText(archive.files[blobIndex(item.bytes, archive)]) : new util.TextDecoder('utf-8').decodeToString(new util.Base64Helper().decodeSync(item.bytes));
+    cancellation.check();
+    const text = archive ? await archive.readText(blobIndex(item.bytes, archive)) :
+      new util.TextDecoder('utf-8').decodeToString(new util.Base64Helper().decodeSync(item.bytes));
     const source = parsePanelRecord(text, item.path.split('/')[1]).definition.source;
     if (source?.type === 'workspace-json' && source.workspaceId !== undefined) {
       if (!workspaceIds.has(source.workspaceId)) { throw new Error(t('备份文件无效。')); } referencedSources.add(source.workspaceId);
@@ -389,17 +437,27 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
   }
   if (archive) {
     const references = envelope.attachments.map((item) => item.bytes).concat(envelope.files.map((item) => item.bytes));
-    if (references.length !== archive.files.length || new Set(references).size !== references.length) { throw new Error(t('备份文件无效。')); }
+    if (references.length !== archive.sizes.length || new Set(references).size !== references.length) { throw new Error(t('备份文件无效。')); }
   }
   const totalThreads = data.threads.length;
   const copiedThreads = new Map<string, string>(), copiedProjects = new Map<string, string>();
   if (conflicts === 'copy') {
+    const copiedTrees = new Set<string>();
     for (const thread of data.threads) {
+      if (!thread.subagent && !thread.subagentIds?.length) { continue; }
       const current = local.threads.find((item) => item.id === thread.id);
-      if (!current) { continue; }
+      if (current && !sameBackupThread(backupThreadText(current), backupThreadText(thread))) {
+        copiedTrees.add(thread.subagent?.rootId ?? thread.id);
+      }
+    }
+    for (const thread of data.threads) {
+      cancellation.check();
+      const current = local.threads.find((item) => item.id === thread.id);
       const savedThread = backupThreadText(thread);
-      if (backupThreadText(current) === savedThread) { continue; }
+      if (!copiedTrees.has(thread.subagent?.rootId ?? thread.id) &&
+        (!current || sameBackupThread(backupThreadText(current), savedThread))) { continue; }
       const previous = thread.id;
+      // Existing conflict copies use the fingerprint of the archived representation.
       const digest = (await contentVersion(savedThread)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
       thread.id = 'restore-' + digest;
       copiedThreads.set(previous, thread.id);
@@ -419,12 +477,18 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     for (const thread of data.threads) {
       if (thread.projectId) { thread.projectId = copiedProjects.get(thread.projectId) || thread.projectId; }
       if (thread.parentThreadId) { thread.parentThreadId = copiedThreads.get(thread.parentThreadId) || thread.parentThreadId; }
+      if (thread.subagent) { thread.subagent.rootId = copiedThreads.get(thread.subagent.rootId) ?? thread.subagent.rootId; }
+      if (thread.subagentIds) { thread.subagentIds = thread.subagentIds.map((id) => copiedThreads.get(id) ?? id); }
+      for (const task of thread.sharedTasks || []) {
+        if (task.ownerId) { task.ownerId = copiedThreads.get(task.ownerId) ?? task.ownerId; }
+      }
       const references = (thread.references || []).concat(
-        ...(thread.messages || []).map((message) => message.references || []),
+        ...storedContinuations(thread).flatMap((path) => path.messages.map((message) => message.references || [])),
         ...(thread.pendingInputs || []).map((input) => input.references || []));
       for (const reference of references) { reference.threadId = copiedThreads.get(reference.threadId) || reference.threadId; }
     }
     for (const memory of data.productivity?.memories || []) {
+      cancellation.check();
       const scope = memory.threadId ? copiedThreads.get(memory.threadId) : undefined;
       const source = memory.sourceThreadId ? copiedThreads.get(memory.sourceThreadId) : undefined;
       if (scope || source) {
@@ -435,11 +499,12 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     data.activeThreadId = copiedThreads.get(data.activeThreadId) || data.activeThreadId;
     data.threads = parseAppData(JSON.stringify(data)).threads;
   }
-  data.threads = data.threads.filter((thread) => !known.has(thread.id));
-  if (report) {
-    report.copied = data.threads.filter((thread) => Array.from(copiedThreads.values()).includes(thread.id)).length;
-    report.added = data.threads.length - report.copied; report.skipped = totalThreads - data.threads.length;
-  }
+  const existingTrees = new Set(data.threads.filter((thread) => known.has(thread.id) &&
+    (thread.subagent !== undefined || !!thread.subagentIds?.length)).map((thread) => thread.subagent?.rootId ?? thread.id));
+  data.threads = data.threads.filter((thread) => !known.has(thread.id) && !existingTrees.has(thread.subagent?.rootId ?? thread.id));
+  const copyIds = new Set(Array.from(copiedThreads.values()));
+  report.copied = data.threads.filter((thread) => copyIds.has(thread.id)).length;
+  report.added = data.threads.length - report.copied; report.skipped = totalThreads - data.threads.length;
   const additions = new Set(data.threads.map((thread) => thread.id));
   if (!additions.has(data.activeThreadId)) { data.activeThreadId = ''; }
   if (Diagnostics.acceptsLog('info')) { Diagnostics.log('info', 'backup', 'restore_prepared', { newChats: data.threads.length, skippedChats: totalThreads - data.threads.length }); };
@@ -467,20 +532,25 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     threads: local.threads.concat(data.threads), projects: (local.projects || []).concat((data.projects || [])
       .filter((project) => !(local.projects || []).some((item) => item.id === project.id))) };
   validateProjects(merged);
+  validateSubagentSessions(merged.threads);
   for (const project of data.projects || []) {
+    cancellation.check();
     if ((local.projects || []).some((item) => item.id === project.id)) { await workspace.requireWorkspace(project.workspaceId); }
   }
+  await approveRestore(report, cancellation, approve);
   const attachmentRoot = context.getApplicationContext().filesDir + '/attachments'; if (!await fs.access(attachmentRoot)) { await fs.mkdir(attachmentRoot); }
   const attachmentFiles = new NativeWorkspaceFiles(attachmentRoot);
   for (const item of allAttachments(data).filter((item) => !item.original)) {
+    cancellation.check();
     const id = attachmentIds.get(item.id) as string;
     const path = id + (item.mime === 'image/jpeg' ? '.jpg' : '.txt');
     await writePayload(binaries.get(item.id) as string, attachmentRoot + '/' + path, archive);
     preparedFiles.push({ files: attachmentFiles, path: path, version: await attachmentFiles.removalVersion(path) });
   }
-  for (const id of Array.from(destinations.values())) { await workspace.ensureThread(id); }
+  for (const id of Array.from(destinations.values())) { cancellation.check(); await workspace.ensureThread(id); }
   const importedFiles = new Map<string, PreparedFile>();
   for (let index = 0; index < envelope.files.length; index++) {
+    cancellation.check();
     const item = envelope.files[index];
     const target = destinations.get((legacy ? item.threadId : item.workspaceId) as string);
     if (!target) { continue; }
@@ -489,11 +559,10 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     const managed = isManagedWorkspaceRecord(item.path) ? ArkDataWorkspace.forRoot(root) : undefined;
     if (managed) {
       if (await managed.read(item.path) !== undefined) { continue; }
-      const text = archive ? await fs.readText(archive.files[blobIndex(item.bytes, archive)]) :
+      const text = archive ? await archive.readText(blobIndex(item.bytes, archive)) :
         new util.TextDecoder('utf-8', { fatal: true }).decodeToString(new util.Base64Helper().decodeSync(item.bytes));
-      const signal = new Cancellation();
-      const write = parts[0] === 'life-boards' ? await files.writeLifeBoard(item.path, text, signal, { version: null }) :
-        await files.writeLifePanel(item.path, text, signal, { version: null });
+      const write = parts[0] === 'life-boards' ? await files.writeLifeBoard(item.path, text, cancellation, { version: null }) :
+        await files.writeLifePanel(item.path, text, cancellation, { version: null });
       const prepared: PreparedFile = { files: files, path: item.path, version: write.version };
       preparedFiles.push(prepared); importedFiles.set(target + '/' + item.path, prepared);
       continue;
@@ -510,7 +579,7 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
       continue;
     }
     if (archive) {
-      await files.importFile(archive.files[blobIndex(item.bytes, archive)], item.path, true);
+      await files.importFile(await archive.extract(blobIndex(item.bytes, archive)), item.path, true);
     } else {
       const temporary = attachmentRoot + '/restore-' + util.generateRandomUUID() + '.bin';
       try {
@@ -523,40 +592,44 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
   }
   // Keep service IDs until SessionService can match them against this device's settings.
   for (const item of envelope.files.filter((item) => /^life-boards\/[^/]+\/board\.json$/.test(item.path))) {
+    cancellation.check();
     const destination = destinations.get(item.workspaceId || ''); if (!destination) { continue; }
     const prepared = importedFiles.get(destination + '/' + item.path); if (!prepared) { continue; }
-    const files = prepared.files, signal = new Cancellation(), file = await files.read(item.path, signal);
+    const files = prepared.files, file = await files.read(item.path, cancellation);
     const board = parseLifeBoard(file.content, item.path.split('/')[1]);
     board.items.forEach((reference) => { reference.workspaceId = boardWorkspaceMap.get(reference.workspaceId) || reference.workspaceId; });
     if (JSON.stringify(board) !== file.content) {
-      const write = await files.writeLifeBoard(item.path, JSON.stringify(board), signal, { version: file.version });
+      const write = await files.writeLifeBoard(item.path, JSON.stringify(board), cancellation, { version: file.version });
       prepared.version = write.version;
     }
   }
   for (const item of envelope.files.filter((item) => /^life-panels\/[^/]+\/panel\.json$/.test(item.path))) {
+    cancellation.check();
     const destination = destinations.get(item.workspaceId || ''); if (!destination) { continue; }
     const prepared = importedFiles.get(destination + '/' + item.path); if (!prepared) { continue; }
-    const files = prepared.files, signal = new Cancellation(), file = await files.read(item.path, signal);
+    const files = prepared.files, file = await files.read(item.path, cancellation);
     const panel = parsePanelRecord(file.content, item.path.split('/')[1]), source = panel.definition.source;
     if (source?.type === 'workspace-json' && source.workspaceId !== undefined) { source.workspaceId = boardWorkspaceMap.get(source.workspaceId) || source.workspaceId; }
     if (JSON.stringify(panel) !== file.content) {
-      const write = await files.writeLifePanel(item.path, JSON.stringify(panel), signal, { version: file.version });
+      const write = await files.writeLifePanel(item.path, JSON.stringify(panel), cancellation, { version: file.version });
       prepared.version = write.version;
     }
     importedPanels.push({ workspaceId: destination, path: item.path });
   }
   for (const profile of data.providerProfiles || []) { profile.enabled = false; profile.noApiKey = true; profile.credentialAlias = ''; profile.balanceCredentialAlias = undefined; }
   for (const thread of data.threads) {
+    cancellation.check();
     // Preserve unsent instructions and their attachments without replaying them on a new device.
     thread.queuePaused = true;
     for (const item of threadAttachments(thread)) {
+      cancellation.check();
       if (item.original) {
         const workspaceId = workspaceIdFor(data, thread);
         await workspace.ensureThread(workspaceId);
         const value = binaries.get(item.id) as string;
         const files = new NativeWorkspaceFiles(workspace.pathFor(workspaceId));
         const existed = await fs.access(workspace.pathFor(workspaceId) + '/' + item.path);
-        if (archive) { await files.importFile(archive.files[blobIndex(value, archive)], item.path, true); }
+        if (archive) { await files.importFile(await archive.extract(blobIndex(value, archive)), item.path, true); }
         else {
           const temporary = attachmentRoot + '/restore-' + util.generateRandomUUID() + '.bin';
           try {

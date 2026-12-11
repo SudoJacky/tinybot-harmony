@@ -30,7 +30,7 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '长期记忆模型 memory model', requiresEditable: true },
   { id: 'model-title', section: 'models', group: '模型分工与能力', title: '会话起名', route: 'model-settings',
     keywords: '会话命名 对话命名 自动标题 title model conversation naming', requiresEditable: true },
-  { id: 'model-team-worker', section: 'models', group: '模型分工与能力', title: '团队执行', route: 'model-settings',
+  { id: 'model-team-worker', section: 'models', group: '模型分工与能力', title: '子智能体默认模型', route: 'model-settings',
     keywords: '子 Agent 团队模型 worker model', requiresEditable: true },
   { id: 'capability-images', section: 'models', group: '模型分工与能力', title: '支持图片输入', route: 'model-settings',
     keywords: '识图 视觉 多模态 vision image input', requiresEditable: true },
@@ -114,6 +114,10 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '许可证 软件许可 third party licenses OSS' },
   { id: 'open-developer', section: 'help', title: '开发者模式', route: 'support', param: 'developer', keywords: '诊断日志 性能 diagnostics performance' }
 ];
+
+// Only stable navigation entries belong in saved replies. Rating and onboarding start system flows.
+export const GUIDE_SETTINGS: SettingsSearchItem[] = ITEMS.filter((item: SettingsSearchItem) =>
+  item.id !== 'open-developer' && item.id !== 'open-rating' && item.id !== 'open-startup-guide');
 
 interface SearchMatch { item: SettingsSearchItem; rank: number; }
 

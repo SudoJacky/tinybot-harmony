@@ -119,7 +119,16 @@ assert.equal(linuxThread.activeLinux, undefined);
 linuxThread.updateLinux('removed-message', linux('live'));
 linuxThread.update({ ...data, messages: [] });
 assert.equal(linuxThread.activeLinux, undefined);
-console.log('PASS Linux composer activity, scoped receipts, team retries and open-sheet identity');
+const live = { id: 'live-turn', role: 'assistant', status: 'generating', content: '', error: '', steps: stepWith(linux('ready')) };
+linuxThread.updateTranscript({ start: 0, messages: [{ data: live, selected: 0, count: 1 }] });
+const projectedSheet = linuxThread.activeLinux;
+assert.equal(projectedSheet.linuxTranscript, 'ready');
+linuxThread.updateMessageTool(live.id, 0, linux('streamed'), 'parent');
+assert.equal(projectedSheet.linuxTranscript, 'streamed');
+linuxThread.updateMessage({ ...live, status: 'complete', steps: stepWith(linux('streamed', 'complete')) });
+assert.equal(projectedSheet.status, 'complete');
+assert.equal(linuxThread.activeLinux, undefined);
+console.log('PASS Linux composer activity, scoped receipts, team retries and lazy transcript updates keep the open sheet live');
 
 const { summarizeUsage } = load(path.join(root, 'model/MessageUsage'));
 const { UsageStream } = load(path.join(root, 'model/Usage'));

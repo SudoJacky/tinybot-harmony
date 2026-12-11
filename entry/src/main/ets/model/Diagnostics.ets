@@ -1,5 +1,6 @@
 import { LogData, LogFields, LogLevel, LogSanitizer, knownLogEvent, logRank, LOG_LEVELS } from './DiagnosticLog';
 export const TIMED_DIAGNOSTICS_FILE: string = 'tinybot-diagnostics.json';
+export const TIMED_DIAGNOSTICS_JOURNAL: string = 'tinybot-diagnostics.jsonl';
 
 export interface PerfValues {
   batchSize?: number;
@@ -61,6 +62,7 @@ export interface PerfValues {
   tid?: number;
   happen_time?: number;
   threads?: number;
+  workspaces?: number;
   changed?: number;
   metadataChars?: number;
 }
@@ -118,6 +120,7 @@ export class DiagnosticsCollector {
   private logs: EventRing = new EventRing(1000);
   private sanitizer: LogSanitizer = new LogSanitizer();
   private sink?: (data: LogData) => void;
+  captureEventSink?: (event: PerfEvent) => void;
   private counts: Record<string, number> = this.emptyCounts();
   private filtered: number = 0;
   private rejected: number = 0;
@@ -137,8 +140,10 @@ export class DiagnosticsCollector {
     const data: LogData = { level: level, module: module, event: event, fields: this.sanitizer.sanitize(fields, error, capture) };
     if (capture) {
       this.counts[level]++;
-      this.logs.push({ seq: ++this.sequence, time: Math.max(0, this.now() - this.origin), name: 'log.' + module + '.' + event,
-        duration: 0, id: 0, values: {}, log: data });
+      const entry: PerfEvent = { seq: ++this.sequence, time: Math.max(0, this.now() - this.origin), name: 'log.' + module + '.' + event,
+        duration: 0, id: 0, values: {}, log: data };
+      this.logs.push(entry);
+      this.captureEventSink?.(entry);
     }
     if (this.sink) {
       try { this.sink(data); }
@@ -205,7 +210,9 @@ export class DiagnosticsCollector {
     const safe: Record<string, number> = {};
     const raw = values as Record<string, number>;
     Object.keys(raw).slice(0, 16).forEach((key: string) => { if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) { safe[key] = raw[key]; } });
-    this.events.push({ seq: ++this.sequence, time: Math.max(0, time - this.origin), name: name, duration: duration, id: id, values: safe });
+    const entry: PerfEvent = { seq: ++this.sequence, time: Math.max(0, time - this.origin), name: name, duration: duration, id: id, values: safe };
+    this.events.push(entry);
+    this.captureEventSink?.(entry);
   }
   eventsSince(sequence: number): PerfEvent[] {
     return this.events.read().concat(this.logs.read()).filter((event: PerfEvent) => event.seq > sequence).sort((a: PerfEvent, b: PerfEvent) => a.seq - b.seq);

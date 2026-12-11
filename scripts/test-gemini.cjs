@@ -201,7 +201,7 @@ async function main() {
   };
   CredentialStore.prototype.read = async alias => { assert.equal(alias, 'saved-key'); return 'fixture-secret'; };
   const profiles = [{ id: draft.id, protocol: 'gemini', baseUrl: draft.baseUrl, credentialAlias: 'saved-key' }];
-  assert.deepEqual(plain(await discoverModels({ ...draft, apiKey: '' }, profiles)), ['gemini-a', 'gemini-b']);
+  assert.deepEqual(Array.from(await discoverModels({ ...draft, apiKey: '' }, profiles), model => model.id), ['gemini-a', 'gemini-b']);
   assert.equal(pages, 2);
   await assert.rejects(discoverModels({ ...draft, apiKey: '', baseUrl: 'https://other.invalid/v1beta' }, profiles), /API Key/);
   jsonScript = async () => ({ responseCode: 200, result: JSON.stringify({ models: [], nextPageToken: 'repeated' }) });

@@ -4,11 +4,12 @@ import { AnimatedIcon } from '../common/AnimatedIcon';
 import { Diagnostics } from '../model/Diagnostics';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { AppMaterials } from '../common/AppMaterials';
+import { HsvPalette } from '../common/HsvPalette';
 import { AppearanceOptions, AppearanceMode, AccentName, LightEffect, APPEARANCE_MODES, ACCENT_NAMES,
-  FONT_SCALES, LIGHT_EFFECTS, accentPalette, defaultAppearance, copyAppearance, colorHsv, hsvColor } from '../model/Appearance';
+  FONT_SCALES, LIGHT_EFFECTS, accentPalette, defaultAppearance, copyAppearance } from '../model/Appearance';
 import { AppearancePreferences } from '../services/AppearancePreferences';
 import { t } from '../model/I18n';
-import { Motion, Btn, Font, Radius, Space, Styles } from '../common/Theme';
+import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
 import { Banner, GroupCard, NavRow, RowDivider, SectionHeader, Segmented } from '../common/Widgets';
 import { text } from '@kit.ArkGraphics2D';
 
@@ -30,18 +31,10 @@ export struct AppearancePanel {
   @State private error: string = '';
   @State private fonts: string[] = [''];
   @State private customColor: string = '#216451';
-  @State private hue: number = 0;
-  @State private saturation: number = 0;
-  @State private colorValue: number = 0;
-  @State private paletteWidth: number = 0;
+  @State private previewColor: string = '#216451';
   @State private fontLoading: boolean = false;
   @State private saving: boolean = false;
   private mounted: boolean = false;
-  private readonly hueGradient: LinearGradient = new LinearGradient([
-    { color: '#FF0000', offset: 0 }, { color: '#FFFF00', offset: 1 / 6 },
-    { color: '#00FF00', offset: 2 / 6 }, { color: '#00FFFF', offset: 3 / 6 },
-    { color: '#0000FF', offset: 4 / 6 }, { color: '#FF00FF', offset: 5 / 6 }, { color: '#FF0000', offset: 1 }
-  ]);
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -121,65 +114,29 @@ export struct AppearancePanel {
   private validColor(): boolean { return /^#[0-9A-Fa-f]{6}$/.test(this.customColor); }
   private updateColor(value: string): void {
     this.customColor = value.toUpperCase();
-    if (this.validColor()) {
-      const hsv = colorHsv(value, this.hue);
-      this.hue = hsv.hue; this.saturation = hsv.saturation; this.colorValue = hsv.value;
-    }
-  }
-  private selectHue(hue: number): void {
-    this.hue = hue;
-    this.customColor = hsvColor(this.hue, this.saturation, this.colorValue);
-  }
-  private selectPalette(event: GestureEvent): void {
-    const finger = event.fingerList.find((point: FingerInfo) => !!point);
-    if (!finger) { return; } // Keyboard gestures have no pointer position; HEX input remains available.
-    this.saturation = Math.max(0, Math.min(1, finger.localX / this.paletteWidth));
-    this.colorValue = 1 - Math.max(0, Math.min(1, finger.localY / 160));
-    this.customColor = hsvColor(this.hue, this.saturation, this.colorValue);
-  }
-
-  @Builder
-  colorPalette() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack() {
-        Column().width('100%').height('100%').backgroundColor(hsvColor(this.hue, 1, 1))
-          .linearGradient({ direction: GradientDirection.Right, colors: [['#FFFFFFFF', 0], ['#00FFFFFF', 1]] })
-        Column().width('100%').height('100%')
-          .linearGradient({ direction: GradientDirection.Bottom, colors: [['#00000000', 0], ['#FF000000', 1]] })
-      }.width('100%').height('100%').borderRadius(Radius.md).clip(true).hitTestBehavior(HitTestMode.None)
-      Circle().width(24).height(24).fill(hsvColor(this.hue, this.saturation, this.colorValue))
-        .stroke(Color.White).strokeWidth(3).shadow({ radius: 3, color: '#66000000' })
-        .position({ x: this.paletteWidth * this.saturation - 12, y: 160 * (1 - this.colorValue) - 12 })
-        .hitTestBehavior(HitTestMode.None)
-    }.id('appearance-color-palette').width('100%').height(240).accessibilityLevel('no-hide-descendants')
-    .onAreaChange((_old: Area, area: Area) => { this.paletteWidth = Number(area.width); })
-    .priorityGesture(GestureGroup(GestureMode.Exclusive,
-      PanGesture({ fingers: 1, isFingerCountLimited: true, direction: PanDirection.All, distance: 0 })
-        .onActionStart((event: GestureEvent) => this.selectPalette(event))
-        .onActionUpdate((event: GestureEvent) => this.selectPalette(event))
-        .onActionEnd((event: GestureEvent) => this.selectPalette(event)),
-      TapGesture().onAction((event: GestureEvent) => this.selectPalette(event))))
-    Slider({ value: this.hue, min: 0, max: 360, step: 1 }).id('appearance-color-hue').width('100%').height(44)
-      .trackColor(this.hueGradient).selectedColor(Color.Transparent).trackThickness(18).blockSize({ width: 26, height: 26 })
-      .blockColor(hsvColor(this.hue, 1, 1)).blockBorderColor(Color.White).blockBorderWidth(3)
-      .accessibilityText(t('色相')).onChange((value: number) => this.selectHue(value))
+    if (this.validColor()) { this.previewColor = this.customColor; }
   }
 
   @Builder
   colorEditor() {
-    Column({ space: Space.md }) {
-      this.colorPalette()
-      Row({ space: Space.md }) {
-        Circle().width(36).height(36).fill(hsvColor(this.hue, this.saturation, this.colorValue))
-          .stroke($r('app.color.divider')).strokeWidth(0.5).accessibilityLevel('no')
+    Column({ space: Space.sm }) {
+      Row({ space: 10 }) {
+        Text(t('主题色')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+          .fontColor($r('app.color.text_primary')).layoutWeight(1)
         TextInput({ text: this.customColor, placeholder: '#216451' }).fontFamily(this.appearance.fontFamily)
-          .id('appearance-color-hex').attributeModifier(Styles.input).layoutWeight(1).maxLength(7)
+          .id('appearance-color-hex').width(104).height(40).padding(0).backgroundColor(Color.Transparent)
+          .fontColor($r('app.color.text_secondary')).fontSize(Font.small).textAlign(TextAlign.End).maxLength(7)
           .accessibilityText(t('颜色代码')).onChange((value: string) => this.updateColor(value))
-      }.width('100%')
+        Circle().width(20).height(20).fill(this.previewColor)
+          .stroke($r('app.color.divider')).strokeWidth(0.5).accessibilityLevel('no')
+      }.width('100%').height(42).padding({ left: 12, right: 12 }).borderRadius(14)
+        .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+        .shadow({ radius: 4, color: '#12000000', offsetY: 2 })
+      HsvPalette({ color: this.customColor, idPrefix: 'appearance-color', onColor: (value: string) => this.updateColor(value) })
       if (!this.validColor()) { Banner({ text: t('请输入 #RRGGBB 格式的颜色代码。') }) }
       Button(t('应用颜色')).fontFamily(this.appearance.fontFamily).id('appearance-color-apply').attributeModifier(Btn.primary).width('100%')
         .enabled(this.validColor() && !this.saving).onClick(() => this.applyColor())
-    }.width('100%')
+    }.width('100%').constraintSize({ maxWidth: 270 })
   }
 
   @Builder

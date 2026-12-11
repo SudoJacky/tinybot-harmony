@@ -10,7 +10,7 @@ function load(name) {
   const exports = {}; cache.set(file, exports);
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
     target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: c => c, DataOperationType: { ADD: 'add', RELOAD: 'reload' },
+  } }).outputText, { exports, Observed: c => c, DataOperationType: { ADD: 'add', DELETE: 'delete', RELOAD: 'reload' },
     require: id => load(path.resolve(path.dirname(file), id)) });
   return exports;
 }
@@ -62,6 +62,31 @@ assert.equal(revisions.flatMap(m => stepPreviews(m.id, m.steps[0], 0, latestPrev
 assert.equal(stepPreviews('c', messages[2].steps[0], 0, latest).length, 0);
 console.log('PASS repeated and failed publications, distinct artifacts, immutable history and original multi-surface state keys');
 
+{
+  const view = new ThreadViewModel({ id: 'published', title: 'Published', updatedAt: 0, messages: structuredClone(messages).map(m =>
+    ({ ...m, role: 'assistant', content: '', status: 'complete', error: '' })) });
+  const oldReceipt = view.messages[0].steps[0].tools[0];
+  const output = oldReceipt.output;
+  let historicalReads = 0;
+  Object.defineProperty(oldReceipt, 'output', { get() { historicalReads++; return output; } });
+  const latest = view.latestPreviewIds;
+  const call = { id: 'script', type: 'function', function: { name: 'execute_code', arguments: '{}' } };
+  const container = { call, status: 'running', output: '' };
+  const data = { id: 'd', role: 'assistant', content: '', error: '', status: 'generating', steps: [{ content: '', tools: [container] }] };
+  view.updateTranscript({ start: 3, moveToFront: false, messages: [{ data, selected: 0, count: 1 }] });
+  for (let index = 0; index < 50; index++) view.updateMessage({ ...data, content: 'Narration ' + index });
+  assert.equal(view.latestPreviewIds, latest);
+  const nested = { call: { ...call, id: 'nested' }, status: 'complete', output: '',
+    children: [publication('v4', 'art.svg', surface('Nested'))] };
+  view.updateMessageTool('d', 0, nested, 'script');
+  assert.deepEqual(Array.from(view.latestPreviewIds), ['d:v4', 'a:other']);
+  assert.ok(view.messages.at(-1).timeline.some(entry => entry.kind === 'text'), 'A nested publication adds its preview timeline entry');
+  view.updateTranscript({ start: 3, moveToFront: false, messages: [] });
+  assert.deepEqual(Array.from(view.latestPreviewIds), ['b:v2', 'a:other'], 'Removing the suffix restores the last visible revision');
+  assert.equal(historicalReads, 0, 'Current-row updates never parse retained publication receipts again');
+  console.log('PASS preview revisions follow nested tool completion and suffix changes without rereading historical receipts');
+}
+
 const data = { id: 'thread', title: 'Test', updatedAt: 0, messages: messages.map(m => ({ ...m, role: 'assistant', content: '', status: 'complete', error: '' })) };
 const thread = new ThreadViewModel(data), source = new MessageListSource();
 let reloads = 0;
@@ -88,6 +113,52 @@ assert.deepEqual(additions, [[0, 1], [previous.length, 1]]);
 source.update('other-thread', thread.messages); assert.equal(reloads, 3);
 source.unregisterDataChangeListener(listener); source.update('third-thread', []); assert.equal(reloads, 3);
 console.log('PASS lazy row identity, retained disclosure/height state, thread switch and listener cleanup');
+
+{
+  const source = new MessageListSource();
+  const batches = [];
+  source.registerDataChangeListener({ onDatasetChange(operations) {
+    batches.push(Array.from(operations, ({ type, index, count }) => [type, index, count]));
+  } });
+  const message = id => ({ id, role: 'assistant', content: id, status: 'complete', error: '' });
+  const thread = new ThreadViewModel({ ...data, messages: ['hidden', 'shared', 'original'].map(message) });
+  const shared = thread.messages[1];
+  shared.processOpen = true;
+  source.update(thread.id, thread.messages, 2);
+  thread.updateMetadata({ ...data, updatedAt: 2, queuePaused: true });
+  thread.updateTranscript({ start: 2, moveToFront: false, messages: [
+    { data: message('revision'), selected: 1, count: 2 }, { data: message('followup'), selected: 0, count: 1 }
+  ] });
+  source.update(thread.id, thread.messages, 3, true);
+  assert.deepEqual(batches.at(-1), [['delete', 1, 1], ['add', 2, 2]]);
+  assert.equal(source.getData(0), shared);
+  assert.equal(shared.processOpen, true);
+  assert.equal(source.getData(1).id, 'revision');
+  assert.equal(source.getData(1).versionIndex, 1);
+  assert.equal(source.getData(1).versionCount, 2);
+  assert.equal(thread.queuePaused, true);
+  thread.updateMetadata({ ...data, updatedAt: 3, queuePaused: true });
+  thread.updateTranscript({ start: 2, moveToFront: false, messages: [
+    { data: message('original'), selected: 0, count: 2 }
+  ] });
+  source.update(thread.id, thread.messages, 2, true);
+  assert.deepEqual(batches.at(-1), [['delete', 1, 2], ['add', 3, 1]]);
+  assert.equal(source.getData(0), shared);
+  assert.equal(source.getData(1).id, 'original');
+  console.log('PASS version changes replace only the displayed suffix, including longer and shorter continuations');
+}
+
+{
+  const row = id => ({ id, role: 'assistant', content: id, status: 'complete', error: '' });
+  const thread = new ThreadViewModel({ ...data, messages: [row('before')] });
+  const source = new MessageListSource();
+  const project = (index, record) => thread.messageAt(index, record);
+  source.update(thread.id, thread.records, 1, false, 1, project);
+  thread.updateTranscript({ start: 0, messages: [{ data: row('after'), selected: 0, count: 1 }] });
+  assert.equal(source.getData(0).id, 'before', 'An outgoing source never projects the replacement under the old row');
+  source.update(thread.id, thread.records, 1, true, 1, project);
+  assert.equal(source.getData(0).id, 'after');
+}
 
 {
   let rowReads = 0;

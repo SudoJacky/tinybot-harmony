@@ -3,11 +3,11 @@ import { PageStyles } from '../common/PageStyles';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
-import { defaultContextWindow } from '../model/ContextSettings';
+import { resolveContextWindow } from '../model/ContextSettings';
 import { reasoningEfforts, reasoningEffortName } from '../model/ReasoningEffort';
 import { AssistantOptions, ModelCapability, defaultAssistantOptions } from '../model/AssistantOptions';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
-import { ModelReference } from '../model/ProviderProfiles';
+import { ModelReference, providerModelLimits } from '../model/ProviderProfiles';
 import { ProductivityData } from '../model/Productivity';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Btn, Font, Space } from '../common/Theme';
@@ -49,8 +49,11 @@ export struct ModelSettingsPanel {
   }
   private contextPlaceholder(): string {
     const reference = this.reference(this.capabilityIndex + 1);
-    const window = this.app.providerProfiles.find((item) => item.id === reference?.providerId)?.contextWindow;
-    return t('自动（{0}）', [window === undefined ? defaultContextWindow(reference?.modelId || '') : window]);
+    const profile = this.app.providerProfiles.find((item) => item.id === reference?.providerId);
+    const id = reference?.modelId || '';
+    const limits = profile ? providerModelLimits(profile.protocol, profile.baseUrl, id, profile.modelSpecs) : undefined;
+    const context = resolveContextWindow(id, profile?.contextWindow, limits);
+    return context.estimated ? t('自动估算（{0}）', [context.window]) : t('自动（{0}）', [context.window]);
   }
   private async save(): Promise<void> {
     this.error = ''; const extras = JSON.parse(JSON.stringify(this.app.productivity)) as ProductivityData;
@@ -90,9 +93,22 @@ export struct ModelSettingsPanel {
               ModelChoiceRow({ title: t('会话起名'), options: this.choices(), selected: this.chosen(this.options.title),
                 onSelect: (index: number) => this.setDedicatedModel('title', index) })
               RowDivider()
-              ModelChoiceRow({ title: t('团队执行'), subtitle: t('用于执行团队任务的子 Agent。'),
+              ModelChoiceRow({ title: t('子智能体默认模型'), subtitle: t('新建子会话可使用此模型，继承父会话上下文时沿用父会话模型。'),
                 options: this.choices(), selected: this.chosen(this.options.teamWorker),
                 onSelect: (index: number) => this.setDedicatedModel('teamWorker', index) })
+            }
+          }
+          SectionHeader({ title: t('子智能体') })
+          GroupCard() {
+            Column() {
+              ModelChoiceRow({ title: t('最大委派深度'), options: ['0', '1', '2', '3', '4'], selected: this.options.subagentDepth ?? 1,
+                onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
+                  this.options.subagentDepth = index; } })
+              RowDivider()
+              ModelChoiceRow({ title: t('子智能体并发上限'), options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16'],
+                selected: (this.options.maxActiveSubagents ?? 8) - 1,
+                onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
+                  this.options.maxActiveSubagents = index + 1; } })
             }
           }
           SectionHeader({ title: t("模型能力") })

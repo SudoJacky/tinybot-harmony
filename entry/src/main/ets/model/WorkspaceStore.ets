@@ -27,6 +27,23 @@ export class WorkspaceStore {
     await this.checkDirectory(path, false);
   }
 
+  async prepareWorkspaces(projectIds: string[], threadIds: string[]): Promise<void> {
+    if (projectIds.length === 0 && threadIds.length === 0) { return; }
+    const projects = projectIds.map((id) => this.pathFor(id));
+    const threads = threadIds.map((id) => this.pathFor(id));
+    // Project directories can hold shared work and must already exist.
+    await this.checkDirectory(this.rootDir, projects.length === 0);
+    await this.prepareDirectories(projects, false);
+    await this.prepareDirectories(threads, true);
+  }
+
+  private async prepareDirectories(paths: string[], create: boolean): Promise<void> {
+    const batchSize = 8;
+    for (let start = 0; start < paths.length; start += batchSize) {
+      await Promise.all(paths.slice(start, start + batchSize).map((path) => this.checkDirectory(path, create)));
+    }
+  }
+
   private async checkDirectory(path: string, create: boolean): Promise<void> {
     let stat: fs.Stat;
     try { stat = await fs.lstat(path); }
@@ -38,6 +55,7 @@ export class WorkspaceStore {
       stat = await fs.lstat(path);
     }
     if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      if (!create) { throw new Error(t('工作区路径必须是目录，不能是符号链接。')); }
       throw new Error(t("工作区路径必须是目录，不能是文件或符号链接：") + path);
     }
   }
