@@ -121,28 +121,30 @@ const zero = fixture(false, true); zero.show(); zero.frames.shift().onIdle(); ze
 assert.equal(zero.page.present, false); assert.equal(zero.page.renderContent, false);
 console.log('PASS hidden retained editors/Web hosts survive, disposed callbacks are inert, synchronous completion releases correctly');
 
-const Browser = probe('pages/Index', 'Index', ['closeBrowser', 'browserPresenceChanged', 'setBrowserExpanded',
+const Browser = probe('pages/Index', 'Index', ['closeBrowser', 'browserPresenceChanged', 'revealBrowserTab', 'openDetailTab',
   'removeDetailTab', 'detailTabPresent', 'detailTabsAvailable', 'setDetailPane', 'compactDetailLauncher', 'hideBrowserTab', 'saveDetailSelection'],
   { Motion: { medium: 220, fast: 160 } });
 const calls = [];
-const browser = Object.assign(new Browser(), { browserExpanded: true, browserPresent: true, browserClosing: false,
+const browser = Object.assign(new Browser(), { browserPresent: true, browserClosing: false,
   appearance: { effectStrength: 1 },
   detailTabs: ['browser'], activeDetailTab: 'browser', detailPaneOpen: true, detailReveal: 1,
   detailClosing: false, detailClosingLauncher: false, detailAnim: 0,
-  browser: { open: true, takeOver: () => calls.push('pause'), close: () => calls.push('close') },
+  browser: { open: true, takeOver: () => calls.push('pause'), close() { this.open = false; calls.push('close'); } },
+  offerAnnouncement() {}, setDrawer() {},
   getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }),
     animateTo(_options, update) { update(); if (_options.onFinish) { _options.onFinish(); } } }) });
-browser.closeBrowser(); assert.deepEqual(calls, ['pause']); assert.equal(browser.browserExpanded, false);
+browser.closeBrowser(); assert.deepEqual(calls, ['pause']); assert.equal(browser.detailTabs.includes('browser'), false);
 browser.browserPresenceChanged(false); assert.deepEqual(calls, ['pause', 'close']);
-browser.browserExpanded = true; browser.closeBrowser(); browser.setBrowserExpanded(true); browser.browserPresenceChanged(false);
+browser.browser.open = true; browser.revealBrowserTab(); browser.browserPresenceChanged(true);
+browser.closeBrowser(); browser.revealBrowserTab(); browser.browserPresenceChanged(false);
 assert.deepEqual(calls, ['pause', 'close', 'pause'], 'Reopening cancels a pending close');
 console.log('PASS browser pauses immediately, closes after exit, and keeps a reopened session alive');
 
-browser.browser.open = false; browser.browserExpanded = true; browser.browserPresenceChanged(false);
-assert.equal(browser.browserExpanded, false, 'Agent/policy closure also releases the visible inspector');
+browser.browser.open = false; browser.browserPresenceChanged(false);
+assert.equal(browser.detailTabs.includes('browser'), false, 'Agent/policy closure also releases the visible inspector');
 console.log('PASS external browser closure cannot leave an empty inspector reserved');
 
-Object.assign(browser, { largeScreen: true, windowWidth: 1400, browserPresent: true, browserExpanded: true,
+Object.assign(browser, { largeScreen: true, windowWidth: 1400, browserPresent: true,
   detailTabs: ['browser'], detailPaneOpen: true, activeDetailTab: 'browser' });
 browser.browser.open = true;
 browser.hideBrowserTab();
@@ -152,3 +154,13 @@ assert.equal(browser.compactDetailLauncher(), true, 'The compact launcher is ava
 assert.equal(browser.browser.open, true);
 assert.deepEqual(calls, ['pause', 'close', 'pause'], 'Collapse does not close the browser session');
 console.log('PASS a wide browser keeps its geometry through collapse without closing the session');
+
+Object.assign(browser, { detailTabs: ['files', 'browser'], activeDetailTab: 'files', detailPaneOpen: true, workspaceOpen: true });
+browser.closeBrowser();
+assert.equal(browser.browser.open, false, 'Closing an inactive browser cannot wait for another exit callback');
+assert.equal(browser.detailTabs.includes('browser'), false);
+assert.equal(browser.detailPaneOpen, true);
+assert.equal(browser.activeDetailTab, 'files');
+browser.browserPresenceChanged(false);
+assert.deepEqual(calls.slice(3), ['pause', 'close'], 'No second close is issued');
+console.log('PASS closing the inactive browser tab releases the session and leaves the selected file editor open');

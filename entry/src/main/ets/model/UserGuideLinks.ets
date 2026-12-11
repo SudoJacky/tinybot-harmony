@@ -24,7 +24,7 @@ export const GUIDE_SECTIONS: Record<string, string> = {
   'guide/chat.md#分享会话': 'share-chat',
   'guide/chat.md#自动标题': 'model-title',
   'guide/chat.md#上下文压缩': 'auto-compact capability-context',
-  'guide/chat.md#团队模式': 'model-team-worker tool-scope',
+  'guide/chat.md#团队协作': 'model-team-worker tool-scope',
   'guide/files.md': 'workspace',
   'guide/files.md#写入规则': 'read-only workspace',
   'guide/files.md#已下线的小程序': '',

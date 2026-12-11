@@ -50,7 +50,8 @@ const cases = [
   ['chat-completions', [
     [1100, chat({ role: 'assistant', content: '' })],
     [2000, chat({ reasoning_content: 'Thinking' })], [4000, chat({ content: 'Done' })],
-    [4900, { choices: [{ index: 0, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 60 } }], [4900, '[DONE]']
+    [4900, { choices: [{ index: 0, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 60,
+      prompt_cache_hit_tokens: 7, prompt_cache_miss_tokens: 3 } }], [4900, '[DONE]']
   ]],
   ['chat-completions', [
     [1100, chat({ role: 'assistant' })],
@@ -106,6 +107,11 @@ const cases = [
       messages: [{ role: 'user', content: 'Test' }], tools: [] }, new Cancellation(), () => {});
     assert.equal(result.usage.firstTokenMs, 1000, protocol + ': thinking/tools start the clock; metadata does not');
     assert.equal(result.usage.durationMs, 4000);
+    if (events.at(-1)[1].usage?.prompt_cache_hit_tokens !== undefined) {
+      assert.equal(result.usage.tokens.input, 10, 'DeepSeek prompt_tokens already includes cache hits');
+      assert.equal(result.usage.tokens.cached, 7);
+      assert.equal(summarizeUsage([result.usage]).cacheHitRate.toFixed(1), '70.0');
+    }
     assert.equal(outputTokensPerSecond(result.usage), 20);
     assert.equal(logs.at(-1).fields.firstTokenMs, 1000);
     assert.equal(logs.at(-1).fields.outputTokens, 60);

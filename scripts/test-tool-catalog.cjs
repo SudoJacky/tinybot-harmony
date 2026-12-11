@@ -45,7 +45,7 @@ const { defaultConfig } = from('model/Conversation');
 const { defaultExtensions } = from('model/Skills');
 const { toolSchemas } = from('model/Agent');
 const { runAgentLoop } = from('services/AgentLoop');
-const { Fixture } = load(root + '/test/SessionService.test');
+const { Fixture, seed } = load(root + '/test/SessionService.test');
 const plain = value => JSON.parse(JSON.stringify(value));
 const names = tools => Array.from(tools.definitions(), item => item.function.name);
 let sequence = 0;
@@ -105,7 +105,10 @@ async function main() {
   assert.ok(finished);
   console.log('PASS custom/readonly policy, mandatory files, independent delivery, live revocation and completion guards');
 
-  const f=new Fixture();
+  // Leave room for the full tool catalog and session prompt during dispatch.
+  const data = seed();
+  data.providerProfiles[0].contextWindow = 65536;
+  const f = new Fixture(data);
   f.resources.agentTools={definitions:()=>base.definitions().filter(t=>!['skill_manage','mcp_manage','memory'].includes(t.function.name)),
     execute:(incoming,cancellation,context)=>base.execute(incoming,cancellation,context)};
   const registry=new ProviderRegistry();registry.register(f.provider);
@@ -113,7 +116,8 @@ async function main() {
   await f.session.initialize();
   f.provider.respond=async index=>index===0?reply(call('execute_code',{code:'return input;',input:{values:[1,2]}})):reply();
   f.session.setDraft('Compute directly');await f.session.send();
-  assert.equal(f.session.active.messages.at(-1).status,'complete');
+  const firstAnswer = f.session.active.messages.at(-1);
+  assert.equal(firstAnswer.status, 'complete', firstAnswer.error);
   const first=f.provider.requests[0];assert.ok(first.tools.some(t=>t.function.name==='execute_code'));
   assert.ok(first.tools.some(t=>t.function.name==='read_web'));assert.ok(!first.tools.some(t=>t.function.name==='tool_search'));
   assert.deepEqual(plain(first.tools),plain(f.provider.requests[1].tools));

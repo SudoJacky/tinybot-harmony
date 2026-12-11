@@ -20,6 +20,8 @@ function load(file) {
   return exports;
 }
 const ui = load(path.join(root, 'main/ets/model/InteractiveUi'));
+const { answerReferenceParts, AnswerReferenceParser } = load(path.join(root, 'main/ets/model/AnswerReferences'));
+const { StreamingLines } = load(path.join(root, 'main/ets/model/StreamingLines'));
 const { parseAppData, requestHistory } = load(path.join(root, 'main/ets/model/Conversation'));
 const { parseUiScene } = load(path.join(root, 'main/ets/model/UiScene'));
 const { Fixture, seed } = load(path.join(root, 'test/SessionService.test'));
@@ -42,6 +44,26 @@ const clone = x => JSON.parse(JSON.stringify(x));
 const doc = new ui.UiCompiler().update(wire, true);
 let checks = 0;
 function test(name, fn) { fn(); checks++; console.log('PASS ' + name); }
+test('streaming display retains complete lines and reparses only replacements and unfinished lines', () => {
+  const sources = [answer, 'Before\n````js\n[[tinybot-preview:pv_demo]]\n```\n````\n' +
+    '[[tinybot-preview:pv_demo]]\n[[tinybot-panel:team/not closed\n[[\nAfter', 'A replacement\n~~~\n```tinybot-ui\n~~~'];
+  const refs = new AnswerReferenceParser(), surfaces = new ui.UiPartParser();
+  for (const source of sources) {
+    for (let end = 0; end <= source.length; end++) {
+      const text = source.slice(0, end);
+      assert.deepEqual(clone(refs.update(text, true)), clone(answerReferenceParts(text, true)));
+      assert.deepEqual(clone(surfaces.update(text, true)), clone(ui.uiParts(text, true)));
+    }
+    assert.deepEqual(clone(refs.update(source, false)), clone(answerReferenceParts(source, false)));
+    assert.deepEqual(clone(surfaces.update(source, false)), clone(ui.uiParts(source, false)));
+  }
+  const lines = new StreamingLines(); let processed = 0, resets = 0;
+  const text = 'a complete line\n'.repeat(2000);
+  for (let end = 1; end <= text.length; end += 11) { lines.update(text.slice(0, end), () => resets++, () => processed++); }
+  lines.update(text, () => resets++, () => processed++);
+  assert.equal(processed, 2000);
+  assert.equal(resets, 0);
+});
 async function asyncTest(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 function broken(change) { const rs = clone(records); change(rs); return jsonl(rs); }
 function fixture(source = answer) {

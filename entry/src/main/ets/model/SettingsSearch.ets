@@ -30,7 +30,7 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '长期记忆模型 memory model', requiresEditable: true },
   { id: 'model-title', section: 'models', group: '模型分工与能力', title: '会话起名', route: 'model-settings',
     keywords: '会话命名 对话命名 自动标题 title model conversation naming', requiresEditable: true },
-  { id: 'model-team-worker', section: 'models', group: '模型分工与能力', title: '团队执行', route: 'model-settings',
+  { id: 'model-team-worker', section: 'models', group: '模型分工与能力', title: '子智能体默认模型', route: 'model-settings',
     keywords: '子 Agent 团队模型 worker model', requiresEditable: true },
   { id: 'capability-images', section: 'models', group: '模型分工与能力', title: '支持图片输入', route: 'model-settings',
     keywords: '识图 视觉 多模态 vision image input', requiresEditable: true },

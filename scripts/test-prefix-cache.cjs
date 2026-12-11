@@ -12,7 +12,6 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
   let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('Team.test.ets')) source += '\nexport { Fixture };';
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
   } }).outputText, { exports, Error, console, Observed: cls => cls, setTimeout, clearTimeout, require: id => {
@@ -169,16 +168,6 @@ async function main() {
   assert.equal(retained.runtimeContext, undefined, 'Re-admitted state survives compaction and reopening');
   console.log('PASS real compaction preserves its routed prefix and restores current context after shadowing');
 
-  const { Fixture } = load(path.join(root, 'test/Team.test'));
-  const team = new Fixture(); team.options.contextSections = [{ name: 'workspace', content: 'Shared project' }];
-  await team.execute(); assert.equal(team.run.status, 'completed');
-  const [first, second] = team.provider.requests;
-  assert.equal(first.messages[0].content, second.messages[0].content);
-  assert.deepEqual(plain(first.messages[1]), plain(second.messages[1]));
-  assert.ok(first.messages[1].content.includes('Shared project'));
-  assert.ok(first.messages[2].content.includes('Researcher') && second.messages[2].content.includes('Analyst'));
-  console.log('PASS parallel teammates share system and project context while retaining distinct assignments');
-
   const anthropic = builtinProviderInfos().find(info => info.id === 'anthropic');
   assert.equal(anthropic.promptCaching, true);
   const cached = anthropicRequest('test', prefixMessages, prefixTools, 4096, true);
@@ -194,11 +183,11 @@ async function main() {
   assert.equal(tracker.observe(prefixMessages, prefixTools).change, 'system');
   assert.equal(tracker.observe(prefixMessages.slice(0, 2), prefixTools).change, 'history');
   console.log('PASS provider-scoped Anthropic cache boundaries, clean wire encoding and explicit prefix-change classification');
-  for (const name of ['Team', 'ChatTeam', 'ContextManagement', 'SessionService']) load(path.join(root, 'test', name + '.test')).default();
+  for (const name of ['Team', 'ContextManagement', 'SessionService']) load(path.join(root, 'test', name + '.test')).default();
   for (const test of unitCases) {
     try { await test.body(); }
     catch (error) { error.message = test.name + ': ' + error.message; throw error; }
   }
-  console.log(`PASS ${unitCases.length} existing Team, ChatTeam, ContextManagement and SessionService unit cases on the host`);
+  console.log(`PASS ${unitCases.length} Team data, ContextManagement and SessionService unit cases on the host`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

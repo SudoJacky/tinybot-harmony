@@ -1,11 +1,11 @@
 import { BrowserPreview } from '../model/BrowserPreview';
 import { LogFields } from '../model/DiagnosticLog';
-import { TeamRun } from '../model/Team';
 import { ProductivityData, Attachment, McpServer } from '../model/Productivity';
 import { AppData, MessageData, ModelConfig, ThreadData } from '../model/Conversation';
 import { ProviderProfile } from '../model/ProviderProfiles';
 import { ExtensionSettings, SkillData } from '../model/Skills';
 import { LiveResources, McpRequest } from '../model/ResourceManagement';
+import { ThreadSearchMatch } from '../model/SessionManagement';
 import { Cancellation } from './Cancellation';
 import { AgentTools } from './AgentLoop';
 import { ContextTokenItem } from '../model/ContextBreakdown';
@@ -17,10 +17,16 @@ import { FileAnnotation } from '../model/FileAnnotation';
 export interface ThreadCheckpoint { threadId: string; messageId?: string; }
 
 export interface SessionRepository {
+  loadStartup?(): Promise<AppData>;
+  promoteHistoryOrders?(): Promise<void>;
+  loadHistory?(thread: ThreadData, retainRows?: boolean): Promise<MessageData[]>;
+  loadHistoryPage?(thread: ThreadData, end: number, limit: number): Promise<MessageData[]>;
+  searchHistory?(thread: ThreadData, needle: string, cancellation: Cancellation): Promise<ThreadSearchMatch | undefined>;
   load(): Promise<AppData>;
   // Capture call-time values synchronously. Omitted IDs mean a full save; otherwise unchanged threads are reused.
-  // A checkpoint can change only metadata, or one message in addition to metadata.
-  save(data: AppData, changedThreadIds?: string[], checkpoint?: ThreadCheckpoint): Promise<void>;
+  // A checkpoint changes only metadata, or one message in addition to metadata.
+  // A changed thread without a checkpoint can contain arbitrary transcript edits.
+  save(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): Promise<void>;
 }
 
 export interface SessionResources {
@@ -29,8 +35,10 @@ export interface SessionResources {
   recoverUi?(threadId: string, content: string, error: Error, cancellation: Cancellation, workspaceId?: string): Promise<string>;
   afterTask?(threadId: string, messageId: string, content: string, workspaceId?: string): Promise<void>;
   createId(): string;
-  ensureWorkspace(threadId: string, workspaceId?: string): Promise<void>;
-  prepareAttachments?(items: Attachment[], threadId: string, workspaceId?: string): Promise<Attachment[]>;
+  // Provision the conversation's workspace, or require its existing shared workspace.
+  ensureWorkspace(threadId: string, sharedWorkspaceId?: string): Promise<void>;
+  prepareWorkspaces?(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void>;
+  prepareAttachments?(items: Attachment[], threadId: string, sharedWorkspaceId?: string): Promise<Attachment[]>;
   verifyFileAnnotations?(threadId: string, items: FileAnnotation[], project?: ProjectData): Promise<void>;
   tools(threadId: string, extensions: ExtensionSettings, selected: string, productivity?: ProductivityData, attachments?: Attachment[], live?: LiveResources, workspaceId?: string, project?: ProjectData, resolvePreview?: (previewId: string) => BrowserPreview): AgentTools;
   persistProjectFolders?(folders: SharedFolder[]): Promise<void>;
@@ -86,35 +94,36 @@ export interface SessionStreamUpdate {
   reasoningContent?: string;
 }
 
-export interface TurnVersionMessage {
+export interface TranscriptMessage {
   data: MessageData;
   selected: number;
   count: number;
 }
 
-export interface TurnVersionUpdate {
+export interface TranscriptUpdate {
   start: number;
-  messages: TurnVersionMessage[];
-  updatedAt: number;
-  queuePaused: boolean;
+  messages: TranscriptMessage[];
+  moveToFront: boolean;
 }
 
-// Structural changes carry detached snapshots. Selection and preference events omit transcripts.
+// Structural application changes carry snapshots. A transcript update replaces one thread's suffix.
 export interface SessionEvent {
-  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'teams' | 'task-complete' | 'turn-version';
+  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'thread-list' | 'task-complete' | 'transcript';
   state: SessionState;
   stream?: SessionStreamUpdate[];
   preferences?: SessionPreferences;
   reasoningSelection?: ReasoningSelection;
   data?: AppData;
   thread?: ThreadData;
-  turnVersion?: TurnVersionUpdate;
-  teams?: TeamRun[];
+  threadUpdates?: ThreadData[];
+  activeThreadId?: string;
+  transcript?: TranscriptUpdate;
   threadId?: string;
   message?: MessageData;
   messageId?: string;
   tool?: ToolExecution;
   parentToolCallId?: string;
   content?: string;
+  panelContext?: string;
   step?: number;
 }

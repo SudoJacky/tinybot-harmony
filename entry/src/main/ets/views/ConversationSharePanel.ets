@@ -14,6 +14,7 @@ import { exportMetadata, stampMarkdown } from '../model/ExportMetadata';
 import { t } from '../model/I18n';
 import { writeBytes } from '../services/Attachments';
 import { conversationImage } from '../services/ConversationImageExport';
+import { Cancellation } from '../services/Cancellation';
 import { hostedPrivacy } from '../services/HostedPrivacy';
 import { exportFile, shareFile } from '../services/NativeActions';
 import { CONVERSATION_EXPORT_WIDTH, ConversationExportSection, loadEditorialTitleFonts } from './ConversationExportSection';
@@ -22,12 +23,24 @@ import { MarkdownView } from './MarkdownView';
 const STYLE_EXAMPLE_DURATION = 3200;
 const STYLE_EXAMPLE_SCALE = 0.72;
 
+class ShareMessageSource implements IDataSource {
+  private readonly messages: MessageData[];
+  constructor(messages: MessageData[]) { this.messages = messages; }
+  totalCount(): number { return this.messages.length; }
+  getData(index: number): MessageData { return this.messages[index]; }
+  registerDataChangeListener(_listener: DataChangeListener): void {}
+  unregisterDataChangeListener(_listener: DataChangeListener): void {}
+}
+
 @Component
 export struct ConversationSharePanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   data: ConversationShareData = { thread: { id: '', title: '', updatedAt: 0, messages: [] }, profiles: [] };
-  @State private selectedIds: string[] = [];
+  @State private selectedIds: Set<string> = new Set<string>();
   @State private busy: boolean = false;
+  @State private imageCompleted: number = 0;
+  @State private imageTotal: number = 0;
+  @State private imageCancelling: boolean = false;
   @State private error: string = '';
   @State private previewPath: string = '';
   @State private previewRatio: number = 1;
@@ -36,14 +49,18 @@ export struct ConversationSharePanel {
   @State private styleExampleHeight: number = 250;
   private styleExampleTimer: number = -1;
   private mounted: boolean = false;
+  private imageRequest?: Cancellation;
+  private messageSource = new ShareMessageSource([]);
 
   aboutToAppear(): void {
     loadEditorialTitleFonts();
     this.mounted = true;
-    this.selectedIds = this.data.thread.messages.map((message) => message.id);
+    this.messageSource = new ShareMessageSource(this.data.thread.messages);
+    this.selectedIds = new Set(this.data.thread.messages.map((message) => message.id));
   }
   aboutToDisappear(): void {
     this.mounted = false;
+    this.imageRequest?.cancel();
     this.hideStyleExample();
     const path = this.previewPath;
     this.previewPath = '';
@@ -58,12 +75,15 @@ export struct ConversationSharePanel {
     }
   }
   private select(id: string, checked: boolean): void {
-    if (this.busy || this.selectedIds.includes(id) === checked) { return; }
-    this.selectedIds = checked ? this.selectedIds.concat(id) : this.selectedIds.filter((item) => item !== id);
+    if (this.busy || this.selectedIds.has(id) === checked) { return; }
+    const selected = new Set(this.selectedIds);
+    if (checked) { selected.add(id); } else { selected.delete(id); }
+    this.selectedIds = selected;
   }
   private selectAll(): void {
     if (this.busy) { return; }
-    this.selectedIds = this.selectedIds.length === this.data.thread.messages.length ? [] : this.data.thread.messages.map((message) => message.id);
+    this.selectedIds = this.selectedIds.size === this.data.thread.messages.length ? new Set<string>() :
+      new Set(this.data.thread.messages.map((message) => message.id));
   }
   private selectImageStyle(style: ConversationImageStyle): void {
     if (this.busy) { return; }
@@ -115,13 +135,16 @@ export struct ConversationSharePanel {
   }
 
   private async generateImage(): Promise<void> {
-    if (this.busy || !this.selectedIds.length) { return; }
+    if (this.busy || !this.selectedIds.size) { return; }
     this.hideStyleExample();
     this.busy = true; this.error = '';
+    const request = new Cancellation();
+    this.imageRequest = request;
+    this.imageTotal = 1;
     let temporary = '';
     try {
       this.ensureActive();
-      const thread = selectedConversation(this.data.thread, this.selectedIds);
+      const thread = selectedConversation(this.data.thread, Array.from(this.selectedIds));
       const context = this.context();
       const ui = this.getUIContext();
       const style = this.imageStyle;
@@ -129,22 +152,39 @@ export struct ConversationSharePanel {
         this.ensureActive();
         return ui.getComponentSnapshot().createFromBuilder(() => { this.imageSection(section, style); }, 0, true,
           { scale: 720 / ui.vp2px(CONVERSATION_EXPORT_WIDTH), waitUntilRenderFinished: true });
-      }, conversationImageTheme(style).page);
+      }, conversationImageTheme(style).page, { cancellation: request, onProgress: (completed: number, total: number) => {
+        this.imageCompleted = completed;
+        this.imageTotal = total;
+      } });
       temporary = result.path;
+      request.check();
       this.ensureActive();
       this.previewRatio = result.width / result.height;
       this.previewPath = temporary; temporary = '';
     } catch (error) {
-      if ((error as LogError).code !== 'CANCELLED') { Diagnostics.log('error', 'export', 'preview_failed', undefined, error as Error); }
-      if (this.mounted) { this.error = t('导出图片失败：{0}', [(error as Error).message || String(error)]); }
+      if ((error as LogError).code !== 'CANCELLED') {
+        Diagnostics.log('error', 'export', 'preview_failed', undefined, error as Error);
+        if (this.mounted) { this.error = t('导出图片失败：{0}', [(error as Error).message || String(error)]); }
+      }
     } finally {
       try { await this.removeTemporary(temporary); }
       catch (error) {
         Diagnostics.log('warn', 'export', 'cleanup_failed', undefined, error as Error);
         if (this.mounted) { this.error = (error as Error).message; }
       }
-      finally { this.busy = false; }
+      finally {
+        this.imageRequest = undefined;
+        this.imageTotal = 0;
+        this.imageCompleted = 0;
+        this.imageCancelling = false;
+        this.busy = false;
+      }
     }
+  }
+  private cancelImage(): void {
+    if (!this.imageRequest || this.imageCancelling) { return; }
+    this.imageCancelling = true;
+    this.imageRequest.cancel();
   }
   private async reselect(): Promise<void> {
     if (this.busy) { return; }
@@ -173,13 +213,13 @@ export struct ConversationSharePanel {
     finally { this.busy = false; }
   }
   private async outputMarkdown(share: boolean): Promise<void> {
-    if (this.busy || !this.selectedIds.length) { return; }
+    if (this.busy || !this.selectedIds.size) { return; }
     this.hideStyleExample();
     this.busy = true; this.error = '';
     let temporary = '';
     try {
       this.ensureActive();
-      const thread = selectedConversation(this.data.thread, this.selectedIds);
+      const thread = selectedConversation(this.data.thread, Array.from(this.selectedIds));
       const context = this.context();
       const id = util.generateRandomUUID();
       const text = stampMarkdown(conversationMarkdown(thread), exportMetadata(id));
@@ -214,7 +254,7 @@ export struct ConversationSharePanel {
   @Builder
   messageRow(message: MessageData) {
     Row({ space: 10 }) {
-      Checkbox().select(this.selectedIds.includes(message.id)).selectedColor($r('app.color.accent'))
+      Checkbox().select(this.selectedIds.has(message.id)).selectedColor($r('app.color.accent'))
         .width(24).height(24).margin({ left: Space.xs, right: Space.xs, top: Space.md })
         .enabled(!this.busy).id('share-message-' + message.id)
         .accessibilityText(t('选择消息：{0}', [
@@ -232,7 +272,7 @@ export struct ConversationSharePanel {
         }
       }.alignItems(HorizontalAlign.Start).layoutWeight(1).padding(16).borderRadius(18)
         .backgroundColor(message.role === 'user' ? this.appearance.userBubble : $r('app.color.surface'))
-        .onClick(() => this.select(message.id, !this.selectedIds.includes(message.id)))
+        .onClick(() => this.select(message.id, !this.selectedIds.has(message.id)))
     }.width('100%').alignItems(VerticalAlign.Top)
   }
   build() {
@@ -246,18 +286,18 @@ export struct ConversationSharePanel {
         } else {
           Column({ space: 8 }) {
             Row({ space: 10 }) {
-              Checkbox().select(this.selectedIds.length === this.data.thread.messages.length)
+              Checkbox().select(this.selectedIds.size === this.data.thread.messages.length)
                 .width(24).height(24).margin({ left: Space.xs, right: Space.xs, top: 0, bottom: 0 })
                 .selectedColor($r('app.color.accent')).enabled(!this.busy).id('share-select-all')
                 .accessibilityText(t('全选')).onClick(() => this.selectAll())
               Text(t('全选')).fontSize(15).fontColor($r('app.color.text_primary')).height(44).align(Alignment.Start)
                 .enabled(!this.busy).accessibilityLevel('no').onClick(() => this.selectAll())
               Blank()
-              Text(t('已选 {0} 条消息', [String(this.selectedIds.length)])).fontSize(13).fontColor($r('app.color.text_secondary'))
+              Text(t('已选 {0} 条消息', [String(this.selectedIds.size)])).fontSize(13).fontColor($r('app.color.text_secondary'))
             }.width('100%')
             Stack({ alignContent: Alignment.Bottom }) {
               List({ space: 16 }) {
-                ForEach(this.data.thread.messages, (message: MessageData) => {
+                LazyForEach(this.messageSource, (message: MessageData) => {
                   ListItem() { this.messageRow(message) }
                 }, (message: MessageData) => message.id)
               }.width('100%').height('100%').id('share-message-list')
@@ -293,12 +333,17 @@ export struct ConversationSharePanel {
                 .fontColor($r('app.color.accent')).enabled(!this.busy).id('share-preview-image').onClick(() => this.outputImage(true))
               Button(t('保存图片')).layoutWeight(2).attributeModifier(Btn.primary)
                 .enabled(!this.busy).id('save-preview-image').onClick(() => this.outputImage(false))
+            } else if (this.imageTotal > 0) {
+              Progress({ value: this.imageCompleted, total: this.imageTotal }).layoutWeight(2)
+                .accessibilityText(t('正在生成图片…')).id('share-image-progress')
+              Button(t('取消')).layoutWeight(1).height(48).backgroundColor($r('app.color.surface'))
+                .fontColor($r('app.color.accent')).enabled(!this.imageCancelling).id('cancel-share-image').onClick(() => this.cancelImage())
             } else {
               Button('Markdown').layoutWeight(1).height(48).backgroundColor($r('app.color.surface'))
-                .fontColor($r('app.color.accent')).enabled(!this.busy && this.selectedIds.length > 0)
+                .fontColor($r('app.color.accent')).enabled(!this.busy && this.selectedIds.size > 0)
                 .bindMenu(this.markdownMenu).id('share-markdown')
               Button(this.busy ? t('处理中…') : t('生成图片')).layoutWeight(2).attributeModifier(Btn.primary)
-                .enabled(!this.busy && this.selectedIds.length > 0).id('generate-share-image').onClick(() => this.generateImage())
+                .enabled(!this.busy && this.selectedIds.size > 0).id('generate-share-image').onClick(() => this.generateImage())
             }
           }.width('100%')
         }
@@ -306,6 +351,7 @@ export struct ConversationSharePanel {
     }.title(t('分享会话'), { systemMaterial: this.appearance.control })
       .backgroundColor($r('app.color.page_background'))
       .onBackPressed(() => {
+        if (this.imageRequest) { this.cancelImage(); return true; }
         if (this.busy) { return true; }
         if (this.previewPath && !this.busy) { this.reselect(); return true; }
         return false;

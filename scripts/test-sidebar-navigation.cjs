@@ -45,6 +45,7 @@ function fixture() {
   const page = Object.assign(new globals.exports.Page(), {
     app: { canNavigate: true, active: { id: 'chat' }, error: '', saveError: '', busy: false, providerEditor: { hasChanges: false },
       openSettings() { resets++; }, async newThread() { return true; } },
+    remoteChat: { device: undefined, close() {} },
     paths: {
       getAllPathName: () => routes.map(route => route.name), size: () => routes.length,
       pushPath(route, options) {

@@ -65,7 +65,7 @@ async function main() {
   const { WebTools } = from('services/WebTools');
   const { ToolSet } = from('services/ToolSet');
   const { RuleTools } = from('services/RuleTools');
-  const { TeamTools, TeamToolLane } = from('services/TeamCoordinator');
+  const { TeamTools, TeamToolLane } = from('services/TeamToolLane');
   const { AgentStepViewModel, MessageViewModel } = from('viewmodel/SessionViewModels');
   const web = new WebTools({ resolve: (reference, base) => new URL(reference, base).href,
     get: async () => ({url:'https://example.com/page',contentType:'text/html',body:

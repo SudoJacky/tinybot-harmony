@@ -4,8 +4,10 @@ import { getLocale, t } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
 import { discardBackupImport } from '../model/BackupImport';
 import { Diagnostics } from '../model/Diagnostics';
+import { LogError } from '../model/DiagnosticLog';
 import { CloudBackup, CloudBackupItem, cloudBackupError, latestCloudBackup } from '../services/CloudBackup';
-import { reviewBackupRestore } from './BackupRestoreReview';
+import { confirmBackupRestore, reviewBackupRestore } from './BackupRestoreReview';
+import { BackupRestoreReport } from '../model/BackupRestoreReport';
 import { AutoCloudBackup, autoCloudBackup } from '../services/AutoCloudBackup';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Motion, Btn, Space } from '../common/Theme';
@@ -15,6 +17,7 @@ import { NativeData } from '../services/NativeData';
 import { DeviceSyncStore, SyncDevice, trustedDevices } from '../services/DeviceSyncStore';
 import { sendDeviceData, receiveDeviceData } from '../services/DeviceTransfer';
 import { exportBackup, readBackup, withBackupOperation } from '../services/Backup';
+import { Cancellation } from '../services/Cancellation';
 
 @Component
 export struct BackupPanel {
@@ -25,6 +28,7 @@ export struct BackupPanel {
   @StorageProp('tinybot.foreground') @Watch('foregroundChanged') private foreground: boolean = true;
   @State private automatic: AutoCloudBackup = autoCloudBackup;
   @State private busy: boolean = false;
+  @State private canCancelRestore: boolean = false;
   @State private error: string = '';
   @State private status: string = '';
   @State private backupDate: string = '';
@@ -38,6 +42,7 @@ export struct BackupPanel {
   private deviceStore?: DeviceSyncStore;
   private transferring: boolean = false;
   private reading?: Promise<void>;
+  private restoreRequest?: Cancellation;
   private statusError: boolean = false;
 
   aboutToAppear(): void {
@@ -47,6 +52,7 @@ export struct BackupPanel {
   }
   aboutToDisappear(): void {
     this.visible = false;
+    this.restoreRequest?.cancel();
     if (!this.transferring) { this.closeDeviceStore(); }
   }
   private async closeDeviceStore(): Promise<void> {
@@ -103,8 +109,8 @@ export struct BackupPanel {
       this.error = ''; this.statusError = false;
       const context = this.context();
       if (restore) {
-        const data = name ? await CloudBackup.restore(context, name, this.app.exportSnapshot(), 'copy') :
-          await CloudBackup.restoreLatest(context, this.app.exportSnapshot());
+        const data = name ? await CloudBackup.restore(context, name, await this.app.exportSnapshot(), 'copy') :
+          await CloudBackup.restoreLatest(context, await this.app.exportSnapshot());
         if (!await reviewBackupRestore(this.getUIContext(), data)) { this.status = ''; return; }
         if (!await this.app.importSnapshot(data)) { throw new Error(this.app.error); }
         NativeData.forFilesDir(context.filesDir)?.allowAutoBackup();
@@ -133,14 +139,24 @@ export struct BackupPanel {
     if (this.locked()) { return; }
     this.busy = true; this.error = ''; this.statusError = false; this.needsLogin = false;
     this.status = restore ? t('正在读取备份文件…') : t('正在准备完整备份…');
+    const request = restore ? new Cancellation() : undefined;
+    this.restoreRequest = request;
+    this.canCancelRestore = request !== undefined;
     try {
       await withBackupOperation(async () => {
         const context = this.context();
-        if (restore) {
-          const data = await readBackup(context, this.app.exportSnapshot());
+        if (request) {
+          const data = await readBackup(context, await this.app.exportSnapshot(), request, async (report: BackupRestoreReport) => {
+            this.canCancelRestore = false;
+            if (!this.visible) { return false; }
+            const accepted = await confirmBackupRestore(this.getUIContext(), report, request);
+            this.canCancelRestore = accepted && !request.cancelled;
+            return accepted;
+          });
+          this.canCancelRestore = false;
           if (!data) { this.status = ''; return; }
-          if (!this.visible) { this.status = ''; await discardBackupImport(data); return; }
-          if (!await reviewBackupRestore(this.getUIContext(), data)) { this.status = ''; return; }
+          if (!this.visible || request.cancelled) { this.status = ''; await discardBackupImport(data); return; }
+          this.restoreRequest = undefined;
           if (!await this.app.importSnapshot(data)) {
             throw new Error(this.app.error || this.app.saveError || t('当前无法导入数据。'));
           }
@@ -148,14 +164,23 @@ export struct BackupPanel {
           this.recoveryPending = false;
           this.status = t('备份已恢复，已保留本机已有数据。');
         } else {
-          this.status = await exportBackup(context, this.app.exportSnapshot()) ? t('完整备份已保存。') : '';
+          this.status = await exportBackup(context, await this.app.exportSnapshot()) ? t('完整备份已保存。') : '';
         }
       });
     } catch (error) {
       this.status = ''; this.needsLogin = error instanceof BackupLoginRequired;
+      if ((error as LogError).code === 'CANCELLED') { return; }
       this.error = (error as Error).message;
       if (!this.needsLogin) { Diagnostics.log('error', 'backup', restore ? 'local_import_failed' : 'local_export_failed', undefined, error as Error); }
-    } finally { this.busy = false; }
+    } finally {
+      this.restoreRequest = undefined;
+      this.canCancelRestore = false;
+      this.busy = false;
+    }
+  }
+  private cancelLocalRestore(): void {
+    this.restoreRequest?.cancel();
+    this.canCancelRestore = false;
   }
 
   private async discover(sending: boolean): Promise<void> {
@@ -181,7 +206,7 @@ export struct BackupPanel {
         const context = this.context(), store = this.deviceStore;
         if (!store) { throw new Error('Device transfer session is closed'); }
         if (this.sending) {
-          await sendDeviceData(context, store, device.id, this.app.exportSnapshot());
+          await sendDeviceData(context, store, device.id, await this.app.exportSnapshot());
           this.status = t('数据已发送。请在对方设备选择从本机接收。');
         } else {
           let summary = '';
@@ -265,6 +290,10 @@ export struct BackupPanel {
           Row({ space: Space.sm }) {
             LoadingProgress().width(20).height(20).color(this.appearance.accent)
             Text(this.status).fontSize(13).fontColor($r('app.color.text_secondary'))
+            if (this.canCancelRestore) {
+              Button(t('取消')).attributeModifier(Btn.tonal).id('cancel-local-backup-restore')
+                .onClick(() => this.cancelLocalRestore())
+            }
           }.width('100%').transition(Motion.loadingExit)
         } else if (this.status) {
           Banner({ text: this.status, danger: false, compId: 'cloud-backup-status' }).transition(Motion.contentEnter)

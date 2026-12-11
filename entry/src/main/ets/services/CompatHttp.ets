@@ -1,5 +1,5 @@
-import { http } from '@kit.NetworkKit';
-import { rcp } from '@kit.RemoteCommunicationKit';
+import lazy { http } from '@kit.NetworkKit';
+import lazy { rcp } from '@kit.RemoteCommunicationKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ApiLevel } from '../common/ApiLevel';

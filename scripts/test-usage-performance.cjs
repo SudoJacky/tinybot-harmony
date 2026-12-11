@@ -73,10 +73,21 @@ function record(i) {
   assert.equal((await inserted.page(filter, first.next)).records[0].id, ids[USAGE_PAGE_SIZE], 'cursor is stable after inserting unrelated older records');
   const cancelled = new UsageQuery(small); const pending = cancelled.summary(filter); cancelled.cancel();
   await assert.rejects(pending, /superseded/);
-  const records = Array.from({ length: 100000 }, (_, i) => record(i));
+  let timestampReads = 0;
+  const records = Array.from({ length: 100000 }, (_, i) => {
+    const item = record(i), time = item.startedAt;
+    return { ...item, get startedAt() { timestampReads++; return time; } };
+  });
   const large = new UsageQuery(records); let ticks = 0; let maxGap = 0; let last = performance.now();
   const heartbeat = setInterval(() => { const next = performance.now(); maxGap = Math.max(maxGap, next - last); last = next; ticks++; }, 5);
   try {
+    const indexBegin = performance.now();
+    const options = await large.options('');
+    const indexMs = performance.now() - indexBegin;
+    assert.equal(options.sessions.length, 5000);
+    timestampReads = 0;
+    assert.equal((await large.options('provider-1')).models.length, 5);
+    assert.equal(timestampReads, 0, 'Changing provider reuses the option index');
     const begin = performance.now();
     const summary = await large.summary(filter); const summaryMs = performance.now() - begin;
     assert.equal(summary.totals.calls, 100000); assert.equal(summary.totals.total, 12000000);
@@ -87,8 +98,21 @@ function record(i) {
     const turns = await large.turns(filter, 'thread-10');
     assert.equal(turns.reduce((sum, item) => sum + item.calls, 0), 20);
     assert.ok(turns.every(item => item.records.length === 0));
-    console.log(JSON.stringify({ records: records.length, sessions: summary.sessions.length, summaryMs: Math.round(summaryMs),
-      pageAndTurnsMs: Math.round(performance.now() - pageBegin), eventLoopTicks: ticks, maxEventLoopGapMs: Math.round(maxGap), retainedPageRecords: page.records.length }));
+    const pageAndTurnsMs = performance.now() - pageBegin;
+    timestampReads = 0;
+    const next = await large.page(filter, page.next);
+    assert.equal(next.records.length, USAGE_PAGE_SIZE);
+    assert.ok(timestampReads < 200, 'The next page seeks to its cursor and reads only nearby requests');
+    timestampReads = 0;
+    const scopedTurns = await large.turns(filter, 'thread-10');
+    assert.equal(scopedTurns.length, turns.length);
+    assert.ok(timestampReads < 200, 'Turn aggregation reads only its own session');
+    const acrossYear = new UsageQuery(history);
+    assert.deepEqual(Array.from((await acrossYear.page({ ...filter, now: calendarNow })).records, item => item.id),
+      Array.from(calendarStats.records, item => item.id));
+    console.log(JSON.stringify({ records: records.length, sessions: summary.sessions.length, indexMs: Math.round(indexMs),
+      summaryMs: Math.round(summaryMs), pageAndTurnsMs: Math.round(pageAndTurnsMs), eventLoopTicks: ticks,
+      maxEventLoopGapMs: Math.round(maxGap), retainedPageRecords: page.records.length }));
     console.log('PASS bounded pages, exact totals, tied timestamps, filters, lazy turns and cancellation; timing is informational');
   } finally {
     clearInterval(heartbeat);

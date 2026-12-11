@@ -106,7 +106,9 @@ const startupScope = { exports: {}, Date, AppStorage: { setOrCreate() {} }, requ
     return { [names.PropertyCache.configureBackupPreferenceRefresh || 'configureBackupPreferenceRefresh']:
       callback => { refreshRestoredPreferences = callback; } };
   }
-  const symbol = { NativeActions: 'ShareInbox', HostedPrivacy: 'hostedPrivacy', HuaweiAccount: 'huaweiAccount', AutoCloudBackup: 'autoCloudBackup' }[moduleName] || moduleName;
+  const symbol = { NativeActions: 'ShareInbox', HostedPrivacy: 'hostedPrivacy', HuaweiAccount: 'huaweiAccount',
+    AutoCloudBackup: 'autoCloudBackup', BackgroundGeneration: 'backgroundGeneration',
+    CompletionNotifications: 'completionNotifications' }[moduleName] || moduleName;
   if (symbol === 'hostedPrivacy') {
     return { [names.PropertyCache[symbol] || symbol]: {
       initialize(_context, onChange) { privacyChanged = onChange; }
@@ -125,11 +127,14 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(abilityFile, 'utf8'), {
 const ability = new startupScope.exports.default();
 ability.context = { getApplicationContext: () => ({ filesDir: '/test/files' }) };
 ability.onCreate({}, {});
-assert.equal(typeof refreshRestoredPreferences, 'function', 'Restore preference refresh is registered through the emitted function export');
+assert.equal(refreshRestoredPreferences, undefined, 'Restore preference hooks wait for consent');
 assert.equal(startupScope._brushEngineContext, ability.context, 'Pen Kit receives the real global context');
 assert.deepEqual(initialized, ['LanguagePreferences', 'AppearancePreferences']);
 privacyChanged(true);
 assert.deepEqual(initialized, ['LanguagePreferences', 'AppearancePreferences', 'DeveloperDiagnostics']);
+assert.equal(typeof refreshRestoredPreferences, 'function', 'Restore preference refresh is registered through the emitted function export');
+refreshRestoredPreferences();
+assert.deepEqual(initialized.slice(-2), ['AppearancePreferences', 'LanguagePreferences']);
 privacyChanged(true);
 assert.equal(initialized.filter(item => item === 'web').length, 0);
 console.log('PASS obfuscated release initializes global Pen Kit context and preferences, defers business until consent, and leaves Web initialization to its first view');

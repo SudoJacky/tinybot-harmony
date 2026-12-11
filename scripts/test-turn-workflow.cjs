@@ -25,8 +25,8 @@ function load(file) {
   return exports;
 }
 
-const { buildTimeline, turnPhase, workflowEntryState } = load(path.join(root, 'model/ProcessPresentation'));
-const { MessageViewModel } = load(path.join(root, 'viewmodel/SessionViewModels'));
+const { buildTimeline, thoughtTail, turnPhase, workflowEntryState } = load(path.join(root, 'model/ProcessPresentation'));
+const { MessageViewModel, ThreadViewModel } = load(path.join(root, 'viewmodel/SessionViewModels'));
 const { ChatViewModel } = load(path.join(root, 'viewmodel/ChatViewModel'));
 const chat = new ChatViewModel();
 const state = { phase: 'running', ready: true, acceptingSteering: true, error: '', saveError: '',
@@ -75,9 +75,10 @@ for (const status of ['stopped', 'failed', 'complete']) assert.equal(turnPhase(s
 
 // Exercise the real stream projection methods, including first deltas that change
 // grouping, long later thoughts, whitespace removal and a completed publication.
-const streaming = new MessageViewModel({ id: 'stream', role: 'assistant', content: '', error: '', status: 'generating',
-  steps: [step('', [], '')] });
-chat.threads = [{ id: 'thinking-thread', messages: [streaming], refreshPreviews() {} }];
+const thinkingThread = new ThreadViewModel({ id: 'thinking-thread', title: 'Thinking', updatedAt: 0,
+  messages: [{ id: 'stream', role: 'assistant', content: '', error: '', status: 'generating', steps: [step('', [], '')] }] });
+const streaming = thinkingThread.messages[0];
+chat.threads = [thinkingThread];
 const thoughtDelta = { threadId: 'thinking-thread', messageId: streaming.id, step: 0, reasoningContent: 'First thought' };
 chat.project({ kind: 'stream', state, stream: [thoughtDelta] });
 assert.equal(turnPhase(streaming.status, streaming.stepViews), 'thinking');
@@ -109,6 +110,16 @@ const publication = { ...tool('published', 'complete'), previewContent: '```tiny
 streaming.update({ id: 'stream', role: 'assistant', content: '', error: '', status: 'generating', steps: [step('', [publication])] });
 assert.equal(streaming.timeline.map(e => e.kind).join(','), 'text,process', 'Publication creates a text entry without narration');
 console.log('PASS actual message projection caches streaming structure and refreshes first text/thought, removals and publication');
+
+const referenceTail = (text, max) => {
+  const last = text.split('\n').map(line => line.trim()).filter(Boolean).at(-1) || '';
+  return last.length > max ? '…' + last.slice(last.length - max) : last;
+};
+for (const text of ['\r\n \t\n', 'earlier\n    indented\r\n \t', 'left     right', ' spaces\u3000', '😀汉字\n😀 emoji',
+  'past\n'.repeat(50_000) + 'current words', 'long '.repeat(70_000) + 'end']) {
+  for (const limit of [0, 1, 4, 48, 160]) { assert.equal(thoughtTail(text, limit), referenceTail(text, limit)); }
+}
+console.log('PASS reasoning ticker returns the same tail for long lines, long multiline streams, indentation and Unicode whitespace');
 
 // Exercise the actual compiled view methods, including stale keyed-group callbacks and live completion.
 const source = path.join(root, 'views/MessageBubble.ets');

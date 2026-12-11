@@ -18,6 +18,13 @@ const panelCode = compile('export class Probe {\n' + panelSource.slice(
 const tick = () => new Promise(setImmediate);
 const t = (key, args = []) => key.replace(/\{(\d+)\}/g, (_, i) => args[i]);
 class BackupLoginRequired extends Error {}
+const cancellation = {};
+vm.runInNewContext(compile(fs.readFileSync(path.join(root, 'services/Cancellation.ets'), 'utf8')), {
+  exports: cancellation, require: id => {
+    assert.equal(id, '../model/ToolFailure');
+    return { ToolFailure: class extends Error { constructor(code, message) { super(message); this.code = code; } } };
+  }
+});
 const deviceId = '11111111-1111-4111-8111-111111111111';
 const otherDevice = '22222222-2222-4222-8222-222222222222';
 const configName = (timestamp, owner = deviceId) => `tinybot-config-${owner}-${timestamp}-${deviceId}.tinybot`;
@@ -122,7 +129,7 @@ function setup() {
       getBundleInfoForSelfSync: () => ({ installTime: 1, updateTime: 1 }) } },
     '@kit.ArkData': { preferences: { getPreferencesSync: () => ({ getSync: (key, fallback) => state.get(key) ?? fallback,
       putSync: (key, value) => state.set(key, value), flushSync() {} }) } },
-    '@kit.CoreFileKit': { fileIo }, '../model/Onboarding': { isOnboardingCandidate: () => true },
+    '@kit.CoreFileKit': { fileIo }, '../model/Onboarding': { ONBOARDING_STEP_KEY: 'onboardingStep' },
     './CloudBackup': exports
   };
   vm.runInNewContext(startupCode, { exports: startupExports, require: id => {
@@ -143,17 +150,24 @@ function panel(cloud, local = {}) {
     latestCloudBackup: items => items.find(item => item.location === 2 || item.location === 3), getLocale: () => 'en-US',
     Diagnostics: { log() {} }, BackupLoginRequired, t, reviewBackupRestore: async () => true,
     huaweiAccount: account, NativeData: { forFilesDir: () => ({ allowAutoBackup() {} }) },
-    withBackupOperation: action => action(), ...local });
+    withBackupOperation: action => action(), ...cancellation, ...local });
   return Object.assign(new exports.Probe(), { visible: true, foreground: true, busy: false,
     error: '', status: '', statusError: false, backupDate: '', account,
     app: { busy: false, get sharedBusy(){return this.busy;}, configurationSnapshot: () => ({}), exportSnapshot: () => ({}) }, automatic: { confirmUploaded() {} }, context: () => ({}), getUIContext: () => ({}) });
 }
 
 test('local file actions can run while cloud status is pending and require confirmation before importing', async () => {
-  let finishCloudRead, imported = 0, confirm = false;
+  let finishCloudRead, resume, imported = 0, confirm = false, queued = false;
   const restored = { source: 'file' };
   const p = panel({ list: () => new Promise(resolve => { finishCloudRead = resolve; }) }, {
-    exportBackup: async () => true, readBackup: async () => restored, reviewBackupRestore: async () => confirm
+    exportBackup: async () => true,
+    readBackup: async (_context, _snapshot, signal, approve) => {
+      if (queued) await new Promise(resolve => { resume = resolve; });
+      signal.check();
+      if (!await approve({ added: 1, skipped: 0, copied: 0 })) throw new cancellation.RunCancelledError();
+      return restored;
+    },
+    confirmBackupRestore: async (_context, report) => { assert.equal(report.added, 1); return confirm; }
   });
   p.app.importSnapshot = async data => { assert.equal(data, restored); imported++; return true; };
   const reading = p.refreshStatus();
@@ -164,6 +178,12 @@ test('local file actions can run while cloud status is pending and require confi
   assert.equal(imported, 0); assert.equal(p.status, '');
   confirm = true; await p.localBackup(true);
   assert.equal(imported, 1); assert.equal(p.busy, false);
+  queued = true;
+  const pending = p.localBackup(true);
+  await tick();
+  assert.equal(p.canCancelRestore, true); p.cancelLocalRestore(); resume(); await pending;
+  assert.equal(p.canCancelRestore, false); assert.equal(p.busy, false);
+  assert.equal(p.error, ''); assert.equal(imported, 1);
 });
 
 test('version selection requires login, excludes pending snapshots, and never reuses a stale listing',async()=>{
@@ -222,7 +242,7 @@ test('a cached failure is ignored; a new completion before start acknowledgement
 
 test('first-run discovery cannot mark an empty cloud as final before real synchronization', async () => {
   const h = setup(); const startup = new h.StartupBackup({ cloudFileDir: '/cloud' });
-  const pending = startup.find({ config: {} }); await tick();
+  const pending = startup.find(true); await tick();
   assert.equal(h.state.get('startupBackupState'), 'pending'); assert.equal(h.control.accesses, 0);
   h.emit(2); h.emit(4); await pending;
   assert.equal(h.state.get('startupBackupState'), 'done');
@@ -250,7 +270,7 @@ test('transient start failures retry, while unsupported capability fails immedia
 
 test('a missing completion times out and keeps first-run discovery pending', async () => {
   const h = setup(); const startup = new h.StartupBackup({ cloudFileDir: '/cloud' });
-  const pending = startup.find({ config: {} }); await tick(); await h.timer(30000); await pending;
+  const pending = startup.find(true); await tick(); await h.timer(30000); await pending;
   assert.equal(h.state.get('startupBackupState'), 'pending');
   assert.equal(h.timers.size, 0); assert.equal(h.instances.at(-1).callback, undefined);
 });

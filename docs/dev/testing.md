@@ -86,7 +86,7 @@ hdc rport tcp:18770 tcp:18770
 | `test-window-viewport.cjs` | 窗口与视口尺寸 | 是 |
 | `test-answer-speech-native.cjs` | 回答朗读分段、取消、后台释放 | 是 |
 | `test-launch-actions-renderer.cjs` | 桌面快捷入口与服务卡片的编译后路由、草稿保留、忙碌和隐私门禁、语音一次性消费，以及两种尺寸的 FormLink | 是 |
-| `test-team-toggle.cjs` | 团队开关与继承 | 否 |
+| `test-team-board.cjs` | 共享任务按需创建、旧记录回显、删除与保存失败 | 否 |
 | `test-custom-tools.cjs` | 完整版/自定义选择、14 项能力覆盖、旧配置迁移、目录与执行限制 | 否 |
 | `test-custom-tools-renderer.cjs` | 能力行回调、联动开关、忙碌/归档时禁用 | 是 |
 | `test-help-demo.cjs` | 帮助演示动画生命周期 | 是 |
@@ -121,7 +121,7 @@ Debug 和 Release 组要求已有相应构建产物；浏览器组不属于默�
 | `test-project-tree.cjs` | 侧栏项目分组、普通聊天、空项目、同名项目、置顶与归档 |
 | `test-thread-list-renderer.cjs` | 会话改名/删除/归档/置顶的排序与菜单、项目分组刷新；API 20 圆形按钮使用底色与轮廓，重绘时立即应用填充，避免绿色背景闪烁；保留显式主色填充及 API 26 材质动画 |
 | `test-message-actions-renderer.cjs` | 改写、重新生成、分支按钮的忙碌/保存失败禁用，以及仅回答展示的 AI 标记 |
-| `test-team-renderer.cjs` | 团队、工具详情与编排子调用更新回调 |
+| `test-tool-details-renderer.cjs` | 工具详情与编排子调用更新回调 |
 | `test-chat-disclosures.cjs` | 流式更新、过程重开、历史加载时的展开状态 |
 | `test-launch-actions-renderer.cjs` | 快捷入口保存草稿、创建独立会话、忙碌拒绝 |
 | `test-interactive-ui.cjs` / `test-interactive-ui-renderer.cjs` | 交互预览渲染与生命周期 |
@@ -185,7 +185,11 @@ Debug 和 Release 组要求已有相应构建产物；浏览器组不属于默�
 6. 覆盖升级后会话、草稿、工作区与凭据仍在。
 7. 在大屏（平板或 2in1）上检查命令面板、会话详情、旁聊与拖动自动收起；2in1 另检查 360 × 420 vp 最小窗口、720 / 796 vp 断点、右键菜单与分栏记忆。
 
+重复恢复回归可使用包含大文件的测试备份。首次恢复后核对文件数和 SHA-256，再导入同一份备份。确认页应跳过已有会话，确认后文件的内容和修改时间应保持一致。修改测试会话的消息或工具设置后再次导入，应提示另存冲突副本。
+
 ## 历史验证记录
+
+2026-12-08，`release/1.3.9`（`1003009`）的干净 Debug 构建、111 项 Debug 回归脚本和 318 项 Hypium 测试通过。Mate 90 Pro 模拟器（HarmonyOS 7、API 26）通过 1.3.8 → 1.3.9 覆盖升级和本地备份重复恢复。大数据样本、实测范围和发布前待测项见 `docs/distribution/CLOUD-TEST.txt`。
 
 2026-10-02 阶段：154 项 Hypium、16 项原生适配测试通过，81 个 ArkTS 源文件检查无错误；Mate 70 Pro+ 真机验证表单提交续跑、计划更新、原生图表、文件创建/唯一替换/搜索/按行读取、差异预览与恢复。OAuth、图片接口和模型发现使用模拟服务验证协议、取消/确认及凭据边界，尚未完成实际 OAuth 服务与图片模型的端到端联调。
 

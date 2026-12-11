@@ -30,7 +30,7 @@ vm.runInNewContext(ts.transpileModule(`${layoutFrame.getText(tree)}; exports.Cha
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS }
 }).outputText, scope);
 scope.ChatLayoutFrame = scope.exports.ChatLayoutFrame;
-const names = ['aboutToAppear', 'messageSearchChanged', 'afterRender', 'speechActive', 'voiceOverlayVisible', 'canRecordSpeech', 'enterVoiceMode',
+const names = ['aboutToAppear', 'messageSearchChanged', 'historyEnd', 'updateMessageSource', 'afterRender', 'speechActive', 'voiceOverlayVisible', 'canRecordSpeech', 'enterVoiceMode',
   'showSpeechKeyboard', 'queueComposerFocus', 'composerActionCurrent', 'startSpeech', 'voiceTargetRect', 'moveSpeech',
   'cancelSpeechHold', 'releaseSpeech', 'applySpeechDraft', 'completeSpeech', 'endSpeech'];
 const methods = names.map(name => component.members.find(n => n.name?.getText(tree) === name).getText(tree)).join('\n');
@@ -44,9 +44,9 @@ function panel() {
   const value = new scope.exports.Panel();
   Object.assign(value, { speechEnabled: true, importing: false, speechHolding: false, voiceMode: false, speechTarget: 'send',
     keyboardFocusRequest: 0, foreground: true, lifecycle: 0, composerMounted: false,
-    thread: { id: 'chat', messages: [], archived: false }, appearance: {}, viewport: { observe() {} },
+    thread: { id: 'chat', records: [], archived: false }, appearance: {}, viewport: { observe() {} },
     messageSource: { update(id, messages, limit) {
-      assert.equal(id, value.thread.id); assert.equal(messages, value.thread.messages); assert.equal(limit, 60);
+      assert.equal(id, value.thread.id); assert.equal(messages, value.thread.records); assert.equal(limit, 60);
     } },
     reading: { stop() {} }, syncMessages() {}, receiveVoiceShortcut() {}, follow() {},
     app: { active: { id: 'chat' }, visibleMessageCount: 60, draft: '原草稿', ready: true, busy: false, canQueueInput: false,

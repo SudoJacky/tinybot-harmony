@@ -62,8 +62,8 @@ async function testWorkspacePicker() {
 
   const data = seed();
   data.projects = ['alpha', 'beta'].map(id => ({ id, name: id, instructions: '', workspaceId: 'project-' + id, createdAt: 1, updatedAt: 1 }));
+  data.threads[0].toolApprovalMode = 'full';
   const f = new Fixture(data), app = new ChatViewModel(); await app.initialize(f.session);
-  await app.setTeamEnabled(true);
   const picker = Object.assign(new renderer.exports.Picker(), { app, thread: app.active, appearance: { surface: {} },
     projectMenuHeader() {}, observeComponentCreation2(render) { render(0, true); },
     forEachUpdateFunction(_, items, render) { items.forEach(render); },
@@ -82,7 +82,7 @@ async function testWorkspacePicker() {
   }
   assert.equal(app.threads.length, 1, 'Repeated workspace selections must keep a single blank conversation');
   assert.equal(app.active.id, data.activeThreadId);
-  assert.equal(app.active.teamEnabled, true, 'Switching workspaces preserves conversation settings');
+  assert.equal(app.active.toolApprovalMode, 'full', 'Switching workspaces preserves conversation settings');
   assert.equal(JSON.parse(f.repository.saved).threads[0].projectId, 'beta');
   const writes = f.repository.writes.length;
   await click(2);
@@ -176,6 +176,7 @@ async function testWorkspacePicker() {
   const headerFixture = new Fixture(empty), headerApp = new ChatViewModel(); await headerApp.initialize(headerFixture.session);
   const toasts = [];
   const header = Object.assign(new globals.exports.Header(), { app: headerApp, appearance: { surface: {} },
+    remoteChat: { device: undefined, close() {} },
     paths: {clear(){}, size: () => 0},setDrawer(){},workbench:()=>({docked:true}),
     getUIContext: () => ({ getPromptAction: () => ({ showToast: value => toasts.push(value.message) }) }) });
   const initialWrites = headerFixture.repository.writes.length;

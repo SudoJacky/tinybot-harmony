@@ -93,9 +93,22 @@ export struct ModelSettingsPanel {
               ModelChoiceRow({ title: t('会话起名'), options: this.choices(), selected: this.chosen(this.options.title),
                 onSelect: (index: number) => this.setDedicatedModel('title', index) })
               RowDivider()
-              ModelChoiceRow({ title: t('团队执行'), subtitle: t('用于执行团队任务的子 Agent。'),
+              ModelChoiceRow({ title: t('子智能体默认模型'), subtitle: t('新建子会话可使用此模型，继承父会话上下文时沿用父会话模型。'),
                 options: this.choices(), selected: this.chosen(this.options.teamWorker),
                 onSelect: (index: number) => this.setDedicatedModel('teamWorker', index) })
+            }
+          }
+          SectionHeader({ title: t('子智能体') })
+          GroupCard() {
+            Column() {
+              ModelChoiceRow({ title: t('最大委派深度'), options: ['0', '1', '2', '3', '4'], selected: this.options.subagentDepth ?? 1,
+                onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
+                  this.options.subagentDepth = index; } })
+              RowDivider()
+              ModelChoiceRow({ title: t('子智能体并发上限'), options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16'],
+                selected: (this.options.maxActiveSubagents ?? 8) - 1,
+                onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
+                  this.options.maxActiveSubagents = index + 1; } })
             }
           }
           SectionHeader({ title: t("模型能力") })

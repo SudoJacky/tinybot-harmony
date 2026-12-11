@@ -13,7 +13,7 @@ function load(file) {
   } }).outputText, { exports, Observed: cls => cls, require: id => load(path.resolve(path.dirname(file), id)) }, { filename: file });
   return exports;
 }
-const { summarizeUsage } = load(path.join(sourceRoot, 'model/MessageUsage'));
+const { cacheHitRateLabel, summarizeUsage } = load(path.join(sourceRoot, 'model/MessageUsage'));
 const { ThreadViewModel } = load(path.join(sourceRoot, 'viewmodel/SessionViewModels'));
 function probe(name, members) {
   const source = path.join(sourceRoot, 'views', `${name}.ets`);
@@ -45,6 +45,7 @@ let total = panel.usage();
 assert.equal(total.requests, 3); assert.equal(total.reported, 3);
 assert.equal(total.input, 700); assert.equal(total.output, 100);
 assert.equal(total.cached, 480); assert.equal(total.cacheWrite, 10); assert.equal(total.reasoning, 15);
+assert.equal(cacheHitRateLabel(total), '68.6%', 'Weight cache hits by input tokens across saved requests');
 assert.equal(total.input + total.output, 800, 'Cache and reasoning are subsets, not additional tokens');
 const singleTurn = summarizeUsage(app.active.messages.at(-1).steps.map(item => item.usage));
 assert.equal(singleTurn.requests, 1); assert.equal(singleTurn.input, 400, 'Per-message usage keeps its single-turn scope');
@@ -63,6 +64,7 @@ assert.equal(total.requests, 6); assert.equal(total.reported, 4);
 assert.equal(total.input, 710); assert.equal(total.output, 100);
 assert.equal(panel.counted(total.input, total.reported), '710（部分）');
 assert.equal(panel.counted(total.cached, total.cacheReports), '480（部分）');
+assert.equal(cacheHitRateLabel(total), '未完整报告');
 assert.equal(total.requests - total.reported, 2, 'Missing report differs from a reported zero');
 app.active = new ThreadViewModel({ id: 'other', title: 'Other', updatedAt: 2, messages: [
   message('user', 'user', [step(record('not-an-assistant-request', { input: 999, output: 999 }))]),
@@ -70,8 +72,11 @@ app.active = new ThreadViewModel({ id: 'other', title: 'Other', updatedAt: 2, me
 ] });
 assert.equal(panel.usage().requests, 1); assert.equal(panel.usage().input, 0);
 assert.equal(panel.counted(0, 1), '0');
+assert.equal(cacheHitRateLabel(panel.usage()), '不适用');
 app.active = new ThreadViewModel({ id: 'empty', title: 'Empty', updatedAt: 3, messages: [] });
 assert.equal(panel.usage().requests, 0); assert.equal(panel.counted(0, 0), '未报告');
+assert.equal(cacheHitRateLabel(panel.usage()), '未报告');
+assert.equal(cacheHitRateLabel(summarizeUsage([record('miss', { input: 10, output: 0, cached: 0 })])), '0.0%');
 console.log('PASS live updates, failed/cancelled/missing reports, partial markers, real zero values, active conversation isolation and empty history');
 
 // Calibration can be higher or lower than the local breakdown. Segment widths

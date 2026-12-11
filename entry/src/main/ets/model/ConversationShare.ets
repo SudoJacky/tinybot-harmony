@@ -5,6 +5,7 @@ import { AgentStep } from './Agent';
 import { previewReference, previewReferenceParts, previewReferenceTargets } from './PreviewReferences';
 import { answerReferenceParts } from './AnswerReferences';
 import { publishedPanels } from './PublishedPanel';
+import { copyThreadForMetadataSave } from './ConversationCapture';
 
 export interface ConversationShareData {
   thread: ThreadData;
@@ -46,9 +47,11 @@ export function sharingMessages(messages: MessageData[]): MessageData[] {
 
 // Both formats use the same selection in original conversation order.
 export function selectedConversation(thread: ThreadData, ids: string[]): ThreadData {
-  const selected = JSON.parse(JSON.stringify(thread)) as ThreadData;
-  selected.messages = sharingMessages(selected.messages.filter((message) => ids.includes(message.id)));
-  if (selected.messages.length === 0) { throw new Error(t('请至少选择一条消息')); }
+  const wanted = new Set(ids);
+  const messages = sharingMessages(thread.messages.filter((message) => wanted.has(message.id)));
+  if (messages.length === 0) { throw new Error(t('请至少选择一条消息')); }
+  const selected = copyThreadForMetadataSave(thread);
+  selected.messages = JSON.parse(JSON.stringify(messages)) as MessageData[];
   return selected;
 }
 

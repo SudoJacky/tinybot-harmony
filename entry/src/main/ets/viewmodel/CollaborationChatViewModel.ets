@@ -157,13 +157,21 @@ export class CollaborationChatViewModel extends ChatViewModel {
     if (changed || from !== undefined) {
       const start = changed ? 0 : from ?? 0;
       const existing = changed ? [] : this.active.messages;
-      const next = existing.slice(0, start);
-      (connected ? this.sessions.messages : []).slice(start).forEach((message, index) => {
-        const previous = existing[start + index];
-        if (previous?.id === message.id) { previous.update(messageData(message)); next.push(previous); }
-        else { next.push(new MessageViewModel(messageData(message))); }
-      });
-      this.active.messages = next;
+      const messages = connected ? this.sessions.messages : [];
+      // The shared chat observes each row. Replace the list only when its membership changes.
+      let next = changed || existing.length !== messages.length ? existing.slice(0, start) : undefined;
+      for (let index = start; index < messages.length; index++) {
+        const data = messageData(messages[index]);
+        const previous = existing[index];
+        if (previous?.id === data.id) {
+          previous.update(data);
+          next?.push(previous);
+        } else {
+          if (!next) { next = existing.slice(0, index); }
+          next.push(new MessageViewModel(data));
+        }
+      }
+      if (next) { this.active.messages = next; }
     }
     if (current && history && (current.title !== history.title || this.device.name !== history.deviceName || this.device.form !== history.form)) {
       this.saveHistory({ id: history.id, device: history.device, deviceName: this.device.name,

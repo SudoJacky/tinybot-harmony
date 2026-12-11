@@ -1,12 +1,12 @@
-Tinybot v1.3.7 · 发布准备说明
-更新日期 2026-12-01
+Tinybot v1.3.9 · 发布准备说明
+更新日期 2026-12-08
 
 一、版本与产物
 
-候选标签为 v1.3.7-rc.1。标签对应的提交和 APP 的 SHA-256 见该标签的 GitHub 预发布说明，交付文件的校验值见 SHA256SUMS.txt。
+当前发布分支为 release/1.3.9。完成 Release 构建后，为候选包记录提交、RC 标签、APP 的 SHA-256 和交付文件的 SHA256SUMS.txt。
 
 包名：com.sudojacky.tinybot
-版本：1.3.7，versionCode=1003007
+版本：1.3.9，versionCode=1003009
 设备：phone、tablet、2in1，最低 HarmonyOS 6.0.0（API 20），目标 API 26
 发布包：release，app.debug=false，仅 arm64-v8a
 模拟器：使用单独构建的调试包，包含 x86_64；不随正式发布包分发。
@@ -16,11 +16,11 @@ Tinybot v1.3.7 · 发布准备说明
 - PDF 文字提取依赖系统 PDFKit；API 20 未提供该模块，仍可保留 PDF 原件，读取时明确提示不支持文字提取，不生成空白文本。
 - 携带凭据的网络请求在 API 20 上同样不跟随重定向。
 
-本版支持会话改写与回答版本切换、PPT 可视化改稿、扫描件 OCR 和应用内使用指南，并改进了会话与诊断日志的保存。版本变更见 RELEASE-NOTES.txt，验证记录和提交前待办见 CLOUD-TEST.txt、RELEASE-GAPS.txt。
+本版改进长对话、历史搜索、工作区、长图分享、用量统计和备份恢复。版本变更见 RELEASE-NOTES.txt，验证记录和提交前待办见 CLOUD-TEST.txt、RELEASE-GAPS.txt。
 
 运行 scripts/prepare-distribution.ps1 后生成独立目录及 ZIP：
-packages/Tinybot-1.3.7-1003007-release-UNSIGNED.app：待云签名的完整发布包。
-packages/Tinybot-1.3.7-1003007-release-UNSIGNED.hap：同一 APP 内的 entry 模块。
+packages/Tinybot-1.3.9-1003009-release-UNSIGNED.app：待云签名的完整发布包。
+packages/Tinybot-1.3.9-1003009-release-UNSIGNED.hap：同一 APP 内的 entry 模块。
 symbols/app-symbol.zip：ArkTS 符号表。
 symbols/native/arm64-v8a/：与发布包 Build ID 一致的未裁剪原生沙箱库。
 assets/tinybot-icon.png：工程使用的图标。
@@ -46,7 +46,7 @@ pwsh -ExecutionPolicy Bypass -File scripts\prepare-distribution.ps1 -StudioRoot 
 
 在 DevEco Studio 的 Build > Upload Product 中选择工程原始产物：
 build\outputs\default\tinybot-harmony-default-unsigned.app
-关联现有包名 com.sudojacky.tinybot，核对 1.3.7 / 1003007，使用对应发布证书或云管理签名，附带本版符号表。最终签名包的哈希会变化，以最终文件重新记录。
+关联现有包名 com.sudojacky.tinybot，核对 1.3.9 / 1003009，使用对应发布证书或云管理签名，附带本版符号表。最终签名包的哈希会变化，以最终文件重新记录。
 
 此步骤需在实际平台完成；本地准备不包含创建应用、申请证书、上传、云测试或审核结果。控制台字段以当前平台为准。如版本号已使用，增加 versionCode 后重新构建。
 

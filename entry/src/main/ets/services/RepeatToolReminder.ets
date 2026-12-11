@@ -16,7 +16,7 @@ export class RepeatToolReminder {
     for (const parent of step.tools) {
       for (const tool of parent.children || [parent]) {
         const name = tool.call.function.name;
-        if (['team_wait', 'request_user_input'].includes(name) || !['complete', 'failed'].includes(tool.status)) { continue; }
+        if (['team_wait', 'wait_agent', 'request_user_input'].includes(name) || !['complete', 'failed'].includes(tool.status)) { continue; }
         let args: string;
         try { args = canonical(JSON.parse(tool.call.function.arguments) as Object); }
         catch (_) { args = tool.call.function.arguments; }

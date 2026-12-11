@@ -120,7 +120,7 @@ scripts/               构建辅助、自动化测试与冒烟服务
 | `services/HuaweiAccount.ets` | 华为账号登录、状态校验与 `requireLogin()` |
 | `services/Backup.ets` / `CloudBackup.ets` | 本机导出与华为云备份 |
 | `services/StorageUsage.ets` | Ability/Application 双私有目录扫描、分类计数、孤儿附件与残留工作区识别、读取失败标记、部分删除按实际字节统计 |
-| `services/BackupArchive.ets` | v3 二进制归档、256 KiB 分块、整包 SHA-256 与临时解包 |
+| `services/BackupArchive.ets` | v3 二进制归档、256 KiB 分块、整包 SHA-256 与按需暂存 |
 | `services/BackupKeys.ets` / `BackupKeyRestore.ets` | OpenID 派生密钥、API Key 认证加密与安全存储恢复 |
 | `services/StartupBackup.ets` | 新安装识别、云端最新备份查询与一次性提示记录 |
 | `services/MiniApps.ets` / `MiniAppTools.ets` | 小程序发布、数据版本、归档与工具入口 |

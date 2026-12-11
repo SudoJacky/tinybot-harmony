@@ -5,10 +5,10 @@ import { AppData } from '../model/Conversation';
 import { BackupChanges } from '../model/BackupChanges';
 import { Diagnostics } from '../model/Diagnostics';
 import { getLocale, t } from '../model/I18n';
-import { CloudBackup, CloudBackupItem, cloudBackupError, latestCloudConfiguration } from './CloudBackup';
+import lazy { CloudBackup, CloudBackupItem, cloudBackupError, latestCloudConfiguration } from './CloudBackup';
 import { Cancellation } from './Cancellation';
 import { hostedPrivacy } from './HostedPrivacy';
-import { BackupLoginRequired, huaweiAccount } from './HuaweiAccount';
+import lazy { BackupLoginRequired, huaweiAccount } from './HuaweiAccount';
 
 interface BackupTask { requestId: number; generation: number; cancellation: Cancellation; running: boolean; }
 

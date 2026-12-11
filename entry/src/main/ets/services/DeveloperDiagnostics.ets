@@ -5,12 +5,12 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { taskpool, util } from '@kit.ArkTS';
 import { displaySync } from '@kit.ArkGraphics2D';
-import { hidebug, hiAppEvent } from '@kit.PerformanceAnalysisKit';
+import lazy { hidebug, hiAppEvent } from '@kit.PerformanceAnalysisKit';
 import { Diagnostics, PerfEvent, PerfSnapshot, TIMED_DIAGNOSTICS_FILE, TIMED_DIAGNOSTICS_JOURNAL } from '../model/Diagnostics';
 import { LogLevel } from '../model/DiagnosticLog';
 import { t } from '../model/I18n';
-import { collectPerformanceResources, ResourceProbe } from './PerformanceProbe';
-import { readAppInformation, AppInformation } from './AppInformation';
+import lazy { collectPerformanceResources, ResourceProbe } from './PerformanceProbe';
+import lazy { readAppInformation, AppInformation } from './AppInformation';
 import { clearRecentDiagnosticLogs } from './NativeDiagnosticLog';
 import { TimedDiagnosticExport, TimedDiagnosticJournal } from './TimedDiagnosticJournal';
 

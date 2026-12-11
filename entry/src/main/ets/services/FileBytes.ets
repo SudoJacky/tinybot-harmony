@@ -1,16 +1,30 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { t } from '../model/I18n';
+import { Cancellation } from './Cancellation';
 
-export async function readBounded(fd: number, maximum: number): Promise<ArrayBuffer> {
+const READ_CHUNK_BYTES = 256 * 1024;
+
+export async function readBounded(fd: number, maximum: number, cancellation?: Cancellation): Promise<ArrayBuffer> {
+  cancellation?.check();
   const stat = await fs.stat(fd);
   if (!stat.isFile() || stat.size > maximum) { throw new Error(t('文件超出读取上限。')); }
-  const bytes = new Uint8Array(maximum + 1); let length = 0;
-  while (length < bytes.length) {
-    const buffer = new ArrayBuffer(bytes.length - length); const count = await fs.read(fd, buffer);
-    if (count === 0) { break; } bytes.set(new Uint8Array(buffer, 0, count), length); length += count;
+  let bytes = new Uint8Array(stat.size + 1);
+  let length = 0;
+  while (length <= maximum) {
+    cancellation?.check();
+    if (length === bytes.length) {
+      const grown = new Uint8Array(Math.min(maximum + 1, Math.max(bytes.length * 2, READ_CHUNK_BYTES)));
+      grown.set(bytes);
+      bytes = grown;
+    }
+    const buffer = new ArrayBuffer(Math.min(READ_CHUNK_BYTES, bytes.length - length));
+    const count = await fs.read(fd, buffer);
+    cancellation?.check();
+    if (count === 0) { return bytes.buffer.slice(0, length); }
+    bytes.set(new Uint8Array(buffer, 0, count), length);
+    length += count;
   }
-  if (length > maximum) { throw new Error(t('文件超出读取上限。')); }
-  return bytes.buffer.slice(0, length);
+  throw new Error(t('文件超出读取上限。'));
 }
 
 export async function writeBytes(path: string, bytes: ArrayBuffer): Promise<void> {

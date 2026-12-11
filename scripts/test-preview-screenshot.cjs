@@ -11,6 +11,7 @@ const from=name=>load(path.join(root,name));
 const {PreviewCapture}=from('services/PreviewCapture'),{PreviewTools}=from('services/PreviewTools');
 const {Cancellation}=from('services/Cancellation'),{runAgentLoop}=from('services/AgentLoop');
 const {WebUiPreflight}=from('services/WebUiPreflight');
+const {UiDiagnosticError}=from('model/UiRepair');
 const {stepMessages,validateSteps}=from('model/Agent'),{ProviderRegistry}=from('services/providers/ProviderRegistry');
 const {chatRequest}=from('services/providers/ChatCompletionsProtocol'),{responsesRequest,anthropicRequest}=from('services/providers/WireProtocols');
 const snapshot={image:{id:'preview-image',name:'Preview screenshot.jpg',mime:'image/jpeg',path:'preview-image.jpg',size:128},width:1100,height:840,viewportWidth:344};
@@ -60,7 +61,8 @@ const tools=new PreviewTools(files,async()=>{},(content,signal)=>PreviewCapture.
  const written=[];
  const pngCall={...call,function:{...call.function,arguments:JSON.stringify({path:'chart.html',imagePath:'chart.png'})}};
  const pngTool=new PreviewTools({read:async()=>({content:'<meta name="tinybot-library" content="charts"><canvas></canvas>',version:'chart-v1'})},
-  async content=>assert.match(content,/charts/),async (_content,_signal,png)=>{
+  async ()=>assert.fail('capture already validates startup'),async (content,_signal,png)=>{
+   assert.match(content,/charts/);
    assert.equal(png,true);return {...snapshot,png:new Uint8Array([137,80,78,71])};
   },async (path,bytes)=>written.push({path,bytes:[...bytes]}));
  const pngExecution={call:pngCall,status:'running',output:''};
@@ -91,21 +93,24 @@ const tools=new PreviewTools(files,async()=>{},(content,signal)=>PreviewCapture.
  const publication=nativeTools.execute(call,new Cancellation(),{execution}).finally(()=>{settled=true;});
  await flush();await advance(60000);
  assert.equal(settled,false);assert.equal(probes.length,0);assert.equal(images.length,0);assert.equal(timers.size,0);
- foreground(true);const oldProbe=probes[0];await advance(5000);
+ foreground(true);const oldStartup=images[0];assert.equal(probes.length,0);await advance(5000);
  foreground(false);await advance(60000);assert.equal(settled,false);assert.equal(probes.length,0);
- WebUiPreflight.complete(oldProbe.id,'Background renderer timed out');assert.equal(settled,false);
- foreground(true);assert.notEqual(probes[0].id,oldProbe.id);assert.equal(probes[0].content,oldProbe.content);
- WebUiPreflight.complete(oldProbe.id,'Late callback from the previous renderer');assert.equal(probes.length,1);
- WebUiPreflight.complete(probes[0].id);await flush();const oldImage=images[0];
+ PreviewCapture.complete(oldStartup.id,undefined,new UiDiagnosticError('WEB_STARTUP_FAILED','Background renderer timed out'));
+ assert.equal(settled,false);
+ foreground(true);const oldImage=images[0];assert.notEqual(oldImage.id,oldStartup.id);assert.equal(oldImage.content,oldStartup.content);
+ PreviewCapture.complete(oldStartup.id,undefined,new UiDiagnosticError('WEB_STARTUP_FAILED','Late startup callback'));
+ PreviewCapture.webReady(oldStartup.id);assert.equal(images.length,1);
+ PreviewCapture.webReady(oldImage.id);
  foreground(false);await advance(60000);assert.equal(settled,false);assert.equal(images.length,0);assert.equal(timers.size,0);
  assert.equal(PreviewCapture.isCurrent(oldImage.id),false);
  foreground(true);assert.notEqual(images[0].id,oldImage.id);assert.equal(images[0].content,oldImage.content);
  PreviewCapture.complete(oldImage.id,snapshot);assert.equal(images.length,1);
  assert.equal(PreviewCapture.isCurrent(images[0].id),true);
+ PreviewCapture.webReady(images[0].id);
  PreviewCapture.complete(images[0].id,snapshot);const published=JSON.parse(await publication);
  assert.equal(published.published,true);assert.equal(reads,1);assert.equal(execution.previewScreenshot,snapshot);
  assert.equal(probes.length,0);assert.equal(images.length,0);assert.equal(timers.size,0);
- console.log('PASS actual publication waits in background, resumes the immutable source once, and rejects stale preflight/capture callbacks');
+ console.log('PASS publication uses one host for startup and capture, pauses in background and ignores stale callbacks');
 
  foreground(false);const cancelledSignal=new Cancellation();
  const cancelledPublication=nativeTools.execute(call,cancelledSignal,{execution:{call,status:'running',output:''}});
@@ -117,10 +122,12 @@ const tools=new PreviewTools(files,async()=>{},(content,signal)=>PreviewCapture.
  await flush();await advance(30000);await timeoutCheck;
  const failedPublication=nativeTools.execute(call,new Cancellation(),{execution:{call,status:'running',output:''}});
  const failureCheck=assert.rejects(failedPublication,e=>e.details?.category==='WEB_STARTUP_FAILED'&&/SyntaxError/.test(e.message));
- await flush();WebUiPreflight.complete(probes[0].id,'SyntaxError: invalid preview');await failureCheck;
+ await flush();PreviewCapture.complete(images[0].id,undefined,new UiDiagnosticError('WEB_STARTUP_FAILED','SyntaxError: invalid preview'));await failureCheck;
  const captureTimeout=nativeTools.execute(call,new Cancellation(),{execution:{call,status:'running',output:''}});
  const captureTimeoutCheck=assert.rejects(captureTimeout,e=>e.details?.category==='SCREENSHOT_FAILED'&&/timed out/.test(e.message));
- await flush();WebUiPreflight.complete(probes[0].id);await flush();await advance(30000);await captureTimeoutCheck;
+ await flush();await advance(29000);PreviewCapture.webReady(images[0].id);
+ await advance(29000);assert.equal(images.length,1,'the snapshot has a separate deadline');
+ PreviewCapture.webReady(images[0].id);await advance(1000);await captureTimeoutCheck;
  probeStop();captureStop();clock=undefined;
  console.log('PASS background cancellation releases waits; foreground startup failures and both render deadlines still reject publication');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -24,13 +24,15 @@ class BoundModel implements ModelSession {
   private origin?: UsageOrigin;
   private authorize?: () => Promise<void>;
   private outputWords?: () => Promise<OutputWordMatcher>;
+  private onDispatch?: () => void;
 
   constructor(provider: ModelProvider, config: ModelConfig, credentials: CredentialReader, origin?: UsageOrigin,
-    authorize?: () => Promise<void>, outputWords?: () => Promise<OutputWordMatcher>) {
+    authorize?: () => Promise<void>, outputWords?: () => Promise<OutputWordMatcher>, onDispatch?: () => void) {
     this.provider = provider;
     this.credentials = credentials;
     this.authorize = authorize;
     this.outputWords = outputWords;
+    this.onDispatch = onDispatch;
     this.origin = origin ? JSON.parse(JSON.stringify(origin)) as UsageOrigin : undefined;
     this.baseUrl = config.baseUrl;
     this.model = config.model;
@@ -84,7 +86,7 @@ class BoundModel implements ModelSession {
         maxOutput = this.maxOutputTokens;
       }
     }
-    const response = await this.provider.stream({ baseUrl: this.baseUrl, model: this.model, apiKey: key,
+    const response = await this.provider.stream({ baseUrl: this.baseUrl, model: this.model, apiKey: key, onDispatch: this.onDispatch,
       usageOrigin: origin,
       messages: messages, tools: tools, maxOutputTokens: maxOutput,
       reasoning: this.reasoning, requestUsage: this.requestUsage }, cancellation,
@@ -149,13 +151,13 @@ export class ProviderRegistry {
     return provider.endpoint(previous.baseUrl) === provider.endpoint(baseUrl);
   }
 
-  bind(config: ModelConfig, credentials: CredentialReader, origin?: UsageOrigin): ModelSession {
+  bind(config: ModelConfig, credentials: CredentialReader, origin?: UsageOrigin, onDispatch?: () => void): ModelSession {
     const provider = this.require(config.providerId);
     provider.endpoint(config.baseUrl);
     if (config.model.trim().length === 0) {
       throw new Error(t("请填写模型名称。"));
     }
     // Registry edits affect future runs only; the active run keeps this provider instance.
-    return new BoundModel(provider, config, credentials, origin, this.authorize, this.outputWords);
+    return new BoundModel(provider, config, credentials, origin, this.authorize, this.outputWords, onDispatch);
   }
 }

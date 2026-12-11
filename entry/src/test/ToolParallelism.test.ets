@@ -5,7 +5,7 @@ import { emptyData, parseAppData, requestHistory } from '../main/ets/model/Conve
 import { AgentTools, LoopObserver, runAgentLoop } from '../main/ets/services/AgentLoop';
 import { Cancellation } from '../main/ets/services/Cancellation';
 import { ModelSession } from '../main/ets/services/providers/Provider';
-import { TeamToolLane, TeamTools } from '../main/ets/services/TeamCoordinator';
+import { TeamToolLane, TeamTools } from '../main/ets/services/TeamToolLane';
 import { WorkspaceTools } from '../main/ets/services/WorkspaceTools';
 import { ToolSet } from '../main/ets/services/ToolSet';
 import { RuleTools } from '../main/ets/services/RuleTools';

@@ -118,7 +118,7 @@ async function main() {
   assert.ok(!JSON.stringify(logs).includes(failure.message), 'diagnostics do not retain arbitrary native error text');
   console.log('PASS native failures preserve their cause and emit sanitized diagnostics without leaking listeners');
 
-  const { TeamToolLane } = load('TeamCoordinator');
+  const { TeamToolLane } = load('TeamToolLane');
   const lane = new TeamToolLane();
   const nativeTools = new CodeExecutionTools(executor);
   const firstSignal = new Cancellation();

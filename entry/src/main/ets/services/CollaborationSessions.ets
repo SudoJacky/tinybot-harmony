@@ -1,6 +1,5 @@
 import { applyCollaborationUpdate, collaborationUpdate, CollaborationAction, CollaborationControls, CollaborationOptions, CollaborationPacket, CollaborationOutput,
-  CollaborationMessage, CollaborationStepUpdate, CollaborationThread, CollaborationMessageState,
-  MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
+  CollaborationMessage, CollaborationStepUpdate, CollaborationThread, MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
 import { AgentStep } from '../model/Agent';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
@@ -27,7 +26,7 @@ export class CollaborationSessions {
   threadId: string = '';
   threads: CollaborationThread[] = [];
   controls?: CollaborationControls;
-  messages: CollaborationMessageState[] = [];
+  messages: CollaborationMessage[] = [];
   current?: CollaborationThread;
   draft: string = '';
   busy: boolean = false;
@@ -182,14 +181,9 @@ export class CollaborationSessions {
         const value = applyCollaborationUpdate(packet.snapshot ? undefined : this.remote?.output, packet);
         this.remote = { epoch: packet.epoch, seq: packet.seq!, output: value };
         this.current = value.thread;
-        const start = packet.snapshot ? 0 : packet.from || 0;
-        const rows = this.messages.slice(0, start);
-        value.messages.slice(start).forEach((message, index) => {
-          const previous = this.messages[start + index];
-          if (previous?.id === message.id) { previous.update(message); rows.push(previous); }
-          else { rows.push(new CollaborationMessageState(message)); }
-        });
-        this.messages = rows; this.onViewChanged(start); break;
+        this.messages = value.messages;
+        this.onViewChanged(packet.snapshot ? 0 : packet.from ?? 0);
+        break;
       default: throw new Error('Unexpected collaboration packet');
     }
   }
@@ -201,7 +195,7 @@ export class CollaborationSessions {
       if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) { throw new Error('Invalid command ID'); }
       const session = this.session!;
       if (packet.action === 'create') { reply.threadId = await session.createCollaborationThread('remote-' + id, packet.options); }
-      else if (!session.collaborationThreads().some(item => item.id === packet.threadId)) { throw new Error(t('协同会话已不存在。')); }
+      else if (!session.hasCollaborationThread(packet.threadId)) { throw new Error(t('协同会话已不存在。')); }
       else if (packet.action === 'configure' && packet.options && (packet.options.model || packet.options.approval !== undefined)) {
         await session.configureCollaborationThread(packet.threadId!, packet.options, viewer.admission);
       }
@@ -215,10 +209,25 @@ export class CollaborationSessions {
     }
     if (!viewer.admission.cancelled) { viewer.link.send(reply).catch((error: Error) => viewer.link.close(error)); }
   }
-  private refreshCatalog(): void {
-    const threads = this.session!.collaborationThreads();
+  private refreshCatalog(event?: SessionEvent): void {
+    let threads = this.catalog;
+    const id = event?.threadId;
+    if (id) {
+      const item = this.session!.collaborationThread(id);
+      const index = threads.findIndex((entry) => entry.id === id);
+      const first = event?.transcript?.moveToFront === true;
+      if (!item && index >= 0) { threads = threads.filter((entry) => entry.id !== id); }
+      else if (item && (index < 0 || (first && index > 0))) {
+        threads = [item].concat(threads.filter((entry) => entry.id !== id));
+      } else if (item && JSON.stringify(item) !== JSON.stringify(threads[index])) {
+        threads = threads.slice(); threads[index] = item;
+      }
+    } else {
+      const next = this.session!.collaborationThreads();
+      if (JSON.stringify(next) !== JSON.stringify(threads)) { threads = next; }
+    }
     const controls = this.session!.collaborationControls();
-    if (JSON.stringify(threads) !== JSON.stringify(this.catalog) || JSON.stringify(controls) !== JSON.stringify(this.localControls)) {
+    if (threads !== this.catalog || JSON.stringify(controls) !== JSON.stringify(this.localControls)) {
       this.catalog = threads; this.localControls = controls; this.revision++;
     }
   }
@@ -226,18 +235,38 @@ export class CollaborationSessions {
     if (!this.viewers.size) { return; }
     if (event.kind === 'stream') { return; }
     this.flushStreams();
-    if (!['stream', 'preferences', 'draft', 'selection', 'reasoning-effort'].includes(event.kind)) {
-      this.refreshCatalog();
+    if (!['preferences', 'draft', 'selection', 'reasoning-effort'].includes(event.kind)) {
+      this.refreshCatalog(event);
       for (const id of this.feeds.keys()) {
         const feed = this.feeds.get(id)!;
         if (event.threadId && event.threadId !== id) { continue; }
-        if (!this.catalog.some(item => item.id === id)) { this.feeds.delete(id); continue; }
-        const value = this.session!.collaborationOutput(id);
-        const change = collaborationUpdate(feed.value, value);
-        if (change) { feed.value = value; this.record(feed, change); }
+        const summary = this.catalog.find((item) => item.id === id);
+        if (!summary) { this.feeds.delete(id); continue; }
+        this.updateFeed(id, feed, summary, event);
       }
     }
     this.publish();
+  }
+  private updateFeed(id: string, feed: OutputFeed, summary: CollaborationThread, event: SessionEvent): void {
+    const messages = feed.value.messages;
+    const length = messages.length;
+    let from = length;
+    if (event.kind === 'snapshot') { from = 0; }
+    else if (event.transcript) { from = event.transcript.start; }
+    else if (event.kind === 'message' || event.kind === 'tool') {
+      const messageId = event.message?.id ?? event.messageId;
+      from = messages[length - 1]?.id === messageId ? length - 1 : messages.findIndex((message) => message.id === messageId);
+      if (from < 0) { throw new Error('Collaboration event has no matching message'); }
+    }
+    const value: CollaborationOutput = from === length && !event.transcript && event.kind !== 'snapshot' ?
+      { thread: summary, messages: [] } : this.session!.collaborationOutput(id, from);
+    const change = collaborationUpdate(feed.value, value, from);
+    if (!change) { return; }
+    feed.value.thread = value.thread;
+    let position = from;
+    for (const message of value.messages) { messages[position++] = message; }
+    messages.length = position;
+    this.record(feed, change);
   }
   private queue(update: SessionStreamUpdate): void {
     if (!this.feeds.has(update.threadId)) { return; }
@@ -320,13 +349,19 @@ export class CollaborationSessions {
     viewer.epoch = feed.epoch; viewer.seq = change?.seq ?? feed.seq;
     if (change) { return { version: 2, kind: 'output', watchId: viewer.watch, epoch: change.epoch, seq: change.seq, from: change.from, output: change.output }; }
     Diagnostics.log('debug', 'collaboration', 'snapshot_sent', { revision: feed.seq });
-    return { kind: 'output', version: 2, epoch: feed.epoch, seq: feed.seq, snapshot: true, watchId: viewer.watch, output: feed.value };
+    return { kind: 'output', version: 2, epoch: feed.epoch, seq: feed.seq, snapshot: true, watchId: viewer.watch,
+      output: { thread: feed.value.thread, messages: feed.value.messages.slice() } };
   }
   private async pump(viewer: Viewer): Promise<void> {
     if (viewer.sending) { return; }
     viewer.sending = true;
     try {
       while (!viewer.admission.cancelled) {
+        if (viewer.thread && !this.feeds.has(viewer.thread) && this.catalog.some((item) => item.id === viewer.thread)) {
+          const id = viewer.thread;
+          await this.session!.loadHistory(id);
+          if (viewer.admission.cancelled || viewer.thread !== id) { continue; }
+        }
         const packet = this.next(viewer);
         if (!packet) { break; }
         if (packet.kind === 'output' && JSON.stringify(packet).length > MAX_PACKET_CHARS) {

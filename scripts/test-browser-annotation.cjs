@@ -113,10 +113,12 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
   const attachmentTree = ts.createSourceFile('Attachments.ets', fs.readFileSync(path.join(root, 'main/ets/services/Attachments.ets'), 'utf8'), ts.ScriptTarget.Latest, true);
   const hydrate = attachmentTree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'Attachments')
     .members.find(node => node.name?.getText(attachmentTree) === 'hydrate');
+  const imageLimit = attachmentTree.statements.find(node => ts.isVariableStatement(node) &&
+    node.declarationList.declarations.some(declaration => declaration.name.getText(attachmentTree) === 'MODEL_IMAGE_BYTES'));
   const hydration = { exports: {}, attachmentContext, Attachments: { path: item => item.path },
     fs: { OpenMode: {}, open: async () => ({ fd: 1 }), close: async () => {} },
     util: { Base64Helper: class { encodeToStringSync() { return 'AQ=='; } } }, readBounded: async () => new Uint8Array([1]) };
-  vm.runInNewContext(compile('export class Probe {' + hydrate.getText(attachmentTree) + '}'), hydration);
+  vm.runInNewContext(compile(imageLimit.getText(attachmentTree) + '\nexport class Probe {' + hydrate.getText(attachmentTree) + '}'), hydration);
   const prompt = { role: 'user', content: '', attachments: [annotationPhoto('hydrate')] };
   const [hydrated] = await hydration.exports.Probe.hydrate([prompt]);
   assert.equal(hydrated.content, '\n\n' + text);

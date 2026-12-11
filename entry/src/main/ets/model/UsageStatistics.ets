@@ -135,6 +135,10 @@ export class UsageAccumulator {
   private details: boolean;
   private turnThread: string;
   private start: number;
+  private calendarStart: number = Number.NaN;
+  private calendarEnd: number = Number.NaN;
+  private calendarDay: string = '';
+  private calendarWeek: string = '';
   constructor(filter: UsageFilter, details: boolean = false, turnThread: string = '') {
     this.filter = filter; this.details = details; this.turnThread = turnThread; this.start = usageStart(filter);
     const count = filter.range === 0 ? 1 : filter.range === 1 ? 7 : filter.range === 3 ? 365 : 30;
@@ -150,7 +154,19 @@ export class UsageAccumulator {
     const result = this.result;
     if (this.details) { result.records.push(item); }
     add(result.totals, item);
-    const day = this.days.get(usageDate(item.startedAt)); if (day) { add(day, item); }
+    if (!(item.startedAt >= this.calendarStart && item.startedAt < this.calendarEnd)) {
+      const boundary = new Date(item.startedAt);
+      boundary.setHours(0, 0, 0, 0);
+      this.calendarStart = boundary.getTime();
+      this.calendarDay = usageDate(item.startedAt);
+      this.calendarWeek = usageWeek(item.startedAt);
+      // Advancing the local calendar date also handles days shortened or
+      // lengthened by a clock change.
+      boundary.setDate(boundary.getDate() + 1);
+      boundary.setHours(0, 0, 0, 0);
+      this.calendarEnd = boundary.getTime();
+    }
+    const day = this.days.get(this.calendarDay); if (day) { add(day, item); }
     const key = JSON.stringify([item.provider, item.model]);
     let model = this.models.get(key);
     if (!model) { model = new UsageModel(); model.key = key; model.provider = item.provider; model.model = item.model; this.models.set(key, model); result.models.push(model); }
@@ -167,7 +183,7 @@ export class UsageAccumulator {
       const turnKey = origin?.turnId || 'unassigned';
       group(session.turns, this.groups, JSON.stringify(['turn', sessionKey, turnKey]), turnKey, origin?.turnLabel || '', item, this.details);
     }
-    const week = usageWeek(item.startedAt);
+    const week = this.calendarWeek;
     let period = this.weeks.get(week);
     if (!period) { period = new UsagePeriod(); period.key = week; this.weeks.set(week, period); result.weeks.push(period); }
     add(period, item); group(period.purposes, this.groups, JSON.stringify(['week', week, purpose]), purpose, purpose, item, this.details);

@@ -6,6 +6,7 @@ import { isConfigurationName } from './ConfigurationValue';
 import { mergeSavedConfiguration } from './SavedConfiguration';
 import { ThreadReference, referenceContext, validateThreadReferences } from './ThreadReferences';
 import { TeamRun, recoverTeams } from './Team';
+import { SharedTask, SubagentIdentity, validateSubagentSessions } from './Subagent';
 import { Attachment, ProductivityData, validateAttachments, validateProductivity } from './Productivity';
 import { AgentStep, ModelMessage, interruptTools, migrateWebIcons, stepMessages, stepInputs, validateSteps } from './Agent';
 import { builtinProviderInfos, DEFAULT_PROVIDER_ID, LEGACY_PROVIDER_ID } from './Provider';
@@ -89,7 +90,14 @@ export function copyModelConfig(config: ModelConfig, configured: boolean = confi
 
 export interface ContextState { compaction?: CompactionData; }
 
+export interface DeferredHistory {
+  count: number;
+  legacyTeams?: boolean;
+}
+
 export interface ThreadData extends ContextState, ToolSelection {
+  // Runtime only. A deferred transcript remains in the conversation repository.
+  deferredHistory?: DeferredHistory;
   importSource?: string;
   annotations?: FileAnnotation[];
   toolApprovalMode?: string;
@@ -103,8 +111,10 @@ export interface ThreadData extends ContextState, ToolSelection {
   // Absent means follow the selected model's assistant settings.
   reasoningEffort?: string;
   references?: ThreadReference[];
-  teamEnabled?: boolean;
   teams?: TeamRun[];
+  subagent?: SubagentIdentity;
+  subagentIds?: string[];
+  sharedTasks?: SharedTask[];
   id: string;
   title: string;
   updatedAt: number;
@@ -125,6 +135,10 @@ export interface ThreadData extends ContextState, ToolSelection {
   pendingInputs?: PendingInput[];
   queuePaused?: boolean;
   collaborationReceipts?: string[];
+}
+
+export function threadMessageCount(thread: ThreadData): number {
+  return thread.deferredHistory?.count ?? thread.messages.length;
 }
 
 export interface AppData {
@@ -210,6 +224,7 @@ export function requestHistory(messages: MessageData[], systemPrompt: string): M
 }
 
 interface ExperimentalThreadData extends ThreadData {
+  teamEnabled?: boolean;
   peerOwner?: string;
   peerThreadId?: string;
   peerDraft?: string;
@@ -223,6 +238,7 @@ interface ExperimentalAppData extends AppData {
 }
 
 function restoreLocalThread(thread: ExperimentalThreadData): void {
+  thread.teamEnabled = undefined;
   if (thread.peerOwner !== undefined || thread.peerThreadId !== undefined) {
     // Keep conversation history and this installation's draft, without taking over the remote queue.
     thread.draft = thread.peerDraft;
@@ -306,8 +322,18 @@ function normalizeMessages(messages: MessageData[], messageIds: Set<string>, thr
   }
 }
 
+export function normalizeThreadHistory(thread: ThreadData, complete: boolean = true): void {
+  if (thread.messages.length % 2 !== 0) { throw new Error('Invalid ArkData conversation history'); }
+  normalizeMessages(thread.messages, new Set<string>(), thread);
+  if (!complete) { return; }
+  if (thread.compaction !== undefined) { validateCompaction(thread.compaction, thread); }
+  if (thread.memoryReviewedMessageId !== undefined && !thread.messages.some((message) => message.role === 'user' && message.id === thread.memoryReviewedMessageId)) {
+    throw new Error(t('本地记忆状态损坏，原文件已保留。'));
+  }
+}
+
 // The repository already owns its decoded records and can validate them in place.
-export function normalizeAppData(decoded: AppData): AppData {
+export function normalizeAppData(decoded: AppData, allowDeferredHistory: boolean = false): AppData {
   const data = decoded as ExperimentalAppData;
   if (!data || ![1, 2].includes(data.version) || !data.config || !Array.isArray(data.threads) ||
     typeof data.activeThreadId !== 'string' || typeof data.config.configured !== 'boolean' || typeof data.config.baseUrl !== 'string' ||
@@ -364,7 +390,6 @@ export function normalizeAppData(decoded: AppData): AppData {
     }
     validateToolSelection(thread, true);
     if (thread.disabledTools !== undefined) { thread.disabledTools = normalizeDisabledTools(thread.disabledTools); }
-    if (thread.teamEnabled !== undefined && typeof thread.teamEnabled !== 'boolean') { throw new Error(t("团队模式设置损坏。")); }
     if (thread.teams !== undefined) { recoverTeams(thread.teams); }
     if (thread.attachments) { validateAttachments(thread.attachments); }
     if (thread.annotations !== undefined) { validateFileAnnotations(thread.annotations); }
@@ -387,16 +412,17 @@ export function normalizeAppData(decoded: AppData): AppData {
       (thread.draft !== undefined && (typeof thread.draft !== 'string' || thread.draft.length > 24000))) {
       throw new Error(t("本地会话管理数据损坏，原文件已保留。"));
     }
-    normalizeMessages(thread.messages, new Set<string>(), thread);
-    if (thread.compaction !== undefined) { validateCompaction(thread.compaction, thread); }
-    if (thread.memoryReviewedMessageId !== undefined && !thread.messages.some((message) => message.role === 'user' && message.id === thread.memoryReviewedMessageId)) {
-      throw new Error(t('本地记忆状态损坏，原文件已保留。'));
+    if (thread.deferredHistory === undefined) { normalizeThreadHistory(thread); }
+    else if (!allowDeferredHistory || thread.messages.length !== 0 || !Number.isSafeInteger(thread.deferredHistory.count) ||
+      thread.deferredHistory.count < 0 || thread.deferredHistory.count % 2 !== 0) {
+      throw new Error('Invalid unloaded conversation history');
     }
   }
   if (data.activeThreadId.length > 0 && !threadIds.has(data.activeThreadId)) {
     throw new Error(t("找不到上次打开的会话，原文件已保留。"));
   }
   validateProjects(data);
+  validateSubagentSessions(data.threads);
   data.projects = data.projects || [];
   data.version = 2;
   return data;

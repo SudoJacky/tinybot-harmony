@@ -25,11 +25,12 @@ try {
         }
     }
     foreach ($required in @('libs/arm64-v8a/libtinybot_sandbox.so', 'libs/arm64-v8a/libc++_shared.so',
-        'ets/modules.abc', 'resources/base/media/team_employee_portraits.webp')) {
+        'ets/modules.abc')) {
         $entry = $package.GetEntry($required)
         if (-not $entry -or $entry.Length -eq 0) { throw "Missing release content: $required" }
     }
-    $legacyNames = @('background.png', 'foreground.png', 'layered_image.json', 'startIcon.png', 'team_employee_portraits.png')
+    $legacyNames = @('background.png', 'foreground.png', 'layered_image.json', 'startIcon.png',
+        'team_employee_portraits.png', 'team_employee_portraits.webp')
     foreach ($entry in $package.Entries) {
         if ($entry.FullName -match '(?i)source.?maps?\.(map|json)$' -or
             $entry.FullName -match '^resources/rawfile/interactive-web/example(-2d)?\.json$' -or
