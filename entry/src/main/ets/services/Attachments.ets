@@ -10,6 +10,27 @@ import { WorkspaceStore } from '../model/WorkspaceStore';
 import { NativeWorkspaceFiles } from './NativeWorkspaceFiles';
 import { attachmentContext } from '../model/AttachmentContext';
 import { createEmptyPixel } from './EmptyPixel';
+import { Cancellation } from './Cancellation';
+
+const IMAGE_CACHE_BYTES = 8 * 1024 * 1024;
+const MODEL_IMAGE_BYTES = 4 * 1024 * 1024;
+
+class EncodedImages {
+  private entries: Map<string, string> = new Map();
+  private bytes: number = 0;
+  get(path: string): string | undefined { return this.entries.get(path); }
+  store(path: string, encoded: string): void {
+    const weight = encoded.length * 2;
+    if (weight > IMAGE_CACHE_BYTES || this.entries.has(path)) { return; }
+    for (const oldPath of this.entries.keys()) {
+      if (this.bytes + weight <= IMAGE_CACHE_BYTES) { break; }
+      this.bytes -= this.entries.get(oldPath)!.length * 2;
+      this.entries.delete(oldPath);
+    }
+    this.entries.set(path, encoded);
+    this.bytes += weight;
+  }
+}
 
 function safeAttachmentName(value: string): string {
   const name = value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').slice(-200);
@@ -26,6 +47,8 @@ function documentMime(name: string): string {
 export class Attachments {
   private static root: string = '';
   private static filesDir: string = '';
+  // The runtime shares one cancellation signal across all model steps and retries.
+  private static encodedByRun: WeakMap<Cancellation, EncodedImages> = new WeakMap();
   static configure(filesDir: string): void { Attachments.filesDir = filesDir; Attachments.root = filesDir + '/attachments'; }
   static path(item: Attachment): string {
     validateAttachments([item]);
@@ -152,21 +175,42 @@ export class Attachments {
       await writeBytes(Attachments.path(item), bytes); return item;
     } finally { await fs.close(file); }
   }
-  static async hydrate(messages: ModelMessage[]): Promise<ModelMessage[]> {
+  static async hydrate(messages: ModelMessage[], cancellation?: Cancellation): Promise<ModelMessage[]> {
+    cancellation?.check();
+    let cache: EncodedImages | undefined;
+    if (cancellation) {
+      cache = Attachments.encodedByRun.get(cancellation);
+      if (!cache) {
+        cache = new EncodedImages();
+        Attachments.encodedByRun.set(cancellation, cache);
+      }
+    }
     const result: ModelMessage[] = [];
     for (const original of messages) {
+      cancellation?.check();
       const message = JSON.parse(JSON.stringify(original)) as ModelMessage;
       message.images = [];
       for (const item of message.attachments || []) {
+        cancellation?.check();
         if (item.original || item.mime === 'text/plain' || item.browserAnnotation) { message.content += attachmentContext(item); }
         if (!item.original && item.mime === 'image/jpeg') {
-          const file = await fs.open(Attachments.path(item), fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-          try { message.images.push('data:image/jpeg;base64,' + new util.Base64Helper().encodeToStringSync(new Uint8Array(await readBounded(file.fd, 4 * 1024 * 1024)))); }
-          finally { await fs.close(file); }
+          const path = Attachments.path(item);
+          let encoded = cache?.get(path);
+          if (encoded === undefined) {
+            const file = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
+            try {
+              const bytes = await readBounded(file.fd, MODEL_IMAGE_BYTES, cancellation);
+              encoded = 'data:image/jpeg;base64,' + new util.Base64Helper().encodeToStringSync(new Uint8Array(bytes));
+              cancellation?.check();
+              cache?.store(path, encoded);
+            } finally { await fs.close(file); }
+          }
+          message.images.push(encoded);
         }
       }
       result.push(message);
     }
+    cancellation?.check();
     return result;
   }
 }

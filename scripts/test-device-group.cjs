@@ -180,10 +180,14 @@ async function device(name, address, form) {
   const models = [{ providerId: name, providerName: 'Host models', modelId: 'host-a' },
     { providerId: name, providerName: 'Host models', modelId: 'host-b' }];
   const defaults = { model: { providerId: name, modelId: 'host-a' }, approval: 'ask' };
-  const session = { subscribeDeviceStream(callback) { streamUpdate = callback; return () => {}; }, subscribe(callback) { notify = callback; return () => {}; },
+  const session = { async loadHistory() {}, subscribeDeviceStream(callback) { streamUpdate = callback; return () => {}; }, subscribe(callback) { notify = callback; return () => {}; },
     collaborationThreads: () => Array.from(threads.values(), entry => ({ ...entry.thread })),
+    collaborationThread: id => threads.has(id) ? { ...threads.get(id).thread } : undefined,
+    hasCollaborationThread: id => threads.has(id),
     collaborationControls: () => ({ models, defaults }),
-    collaborationOutput: id => structuredClone(threads.get(id)),
+    collaborationOutput: (id, from = 0) => structuredClone({
+      thread: threads.get(id).thread, messages: threads.get(id).messages.slice(from)
+    }),
     async createCollaborationThread(id, options) {
       if (!threads.has(id)) {
         const modelRef = options?.model || defaults.model;
@@ -202,6 +206,7 @@ async function device(name, address, form) {
     async submitCollaborationInput(id, text) {
       const target = threads.get(id);
       assert.ok(target);
+      const start = target.messages.length;
       if (id !== name) {
         target.thread.title = text;
         target.messages.push({ id: 'input-' + target.messages.length, role: 'user', content: text,
@@ -209,7 +214,7 @@ async function device(name, address, form) {
       }
       target.messages.push({ id: id === name ? 'answer' : 'answer-' + target.messages.length, role: 'assistant',
         content: '', status: 'generating', thinking: false, tools: [], steps: [], error: '' });
-      target.thread.phase = 'running'; notify({ kind: 'snapshot' });
+      target.thread.phase = 'running'; notify({ kind: 'transcript', threadId: id, transcript: { start } });
     } };
   group.initialize(context); group.sessions.attach(session);
   const f = { group, context, session, thread, threads, messages, notify: event => notify(event), stream: update => streamUpdate(update) }; fixtures.push(f);
@@ -225,6 +230,61 @@ async function requestJoin(host, guest, code) {
   return key;
 }
 async function main() {
+  const { CollaborationSessions } = from('services/CollaborationSessions');
+  const { applyCollaborationUpdate } = from('model/DeviceCollaboration');
+  const scoped = new CollaborationSessions(() => 'scoped-epoch');
+  let changed, historicalReads = 0;
+  const summary = { id: 'scoped', title: 'Long chat', phase: 'idle', updatedAt: 1, queued: 0, error: '', model: '' };
+  const message = id => ({ id, role: 'assistant', content: id, status: 'complete', error: '', tools: [], thinking: false });
+  const history = Array.from({ length: 1000 }, (_, index) => {
+    const id = 'm-' + index;
+    return { ...message(id), get content() { historicalReads++; return id; } };
+  });
+  const starts = [], packets = [];
+  scoped.attach({
+    subscribe(listener) { changed = listener; return () => {}; },
+    subscribeDeviceStream() { return () => {}; },
+    collaborationThreads() { return [{ ...summary }]; },
+    collaborationThread() { return { ...summary }; },
+    collaborationControls() { return { models: [], defaults: {} }; },
+    async loadHistory() {},
+    collaborationOutput(_id, from = 0) {
+      starts.push(from);
+      return { thread: { ...summary }, messages: history.slice(from).map(item => ({ ...item })) };
+    }
+  });
+  scoped.connect('watcher', { send: async packet => packets.push(packet), close: error => assert.fail(error || 'Closed') });
+  scoped.receive('watcher', { version: 2, kind: 'watch', threadId: summary.id, watchId: 'watch' });
+  await until(() => packets.some(packet => packet.snapshot));
+  const initialOutput = packets.find(packet => packet.snapshot);
+  assert.equal(initialOutput.output.messages.length, 1000);
+  historicalReads = 0;
+  history.push(message('new'));
+  changed({ kind: 'transcript', threadId: summary.id, transcript: { start: 1000 } });
+  await until(() => packets.some(packet => packet.from === 1000));
+  const append = packets.find(packet => packet.from === 1000);
+  assert.equal(append.output.messages.length, 1);
+  assert.deepEqual(starts, [0, 1000]);
+  assert.equal(historicalReads, 0);
+  assert.equal(initialOutput.output.messages.length, 1000, 'Later writes retain an already queued snapshot');
+  let received = applyCollaborationUpdate(undefined, structuredClone(initialOutput));
+  received = applyCollaborationUpdate(received, append);
+  summary.queued = 1;
+  changed({ kind: 'thread', threadId: summary.id });
+  await until(() => packets.some(packet => packet.from === 1001));
+  received = applyCollaborationUpdate(received, packets.find(packet => packet.from === 1001));
+  assert.equal(received.thread.queued, 1);
+  assert.equal(starts.length, 2, 'Metadata changes do not project any messages');
+  history.splice(998, 3, message('revised'));
+  changed({ kind: 'transcript', threadId: summary.id, transcript: { start: 998 } });
+  await until(() => packets.some(packet => packet.from === 998));
+  received = applyCollaborationUpdate(received, packets.find(packet => packet.from === 998));
+  assert.equal(received.messages.length, 999);
+  assert.equal(received.messages.at(-1).id, 'revised');
+  assert.equal(historicalReads, 0);
+  scoped.disconnect('watcher');
+  console.log('PASS collaboration sends scoped appends, metadata and version replacements without rereading 1,000 historical rows');
+
   const phone = await device('phone', '192.168.1.2', 'phone'), pad = await device('pad', '192.168.1.3', 'tablet'), pc = await device('pc', '192.168.1.4', '2in1');
   const dismissed = phone.group.invite();
   phone.group.clearInvitation();
@@ -305,7 +365,7 @@ async function main() {
   phone.group.disable();
   await until(() => pc.group.online.length === 1 && pad.group.online.length === 1);
   stream(' third'); pc.messages[0].tools.push({ id: 'tool', name: 'read_file', status: 'complete' });
-  pc.notify({ kind: 'tool', threadId: 'pc' });
+  pc.notify({ kind: 'tool', threadId: 'pc', messageId: 'answer' });
   pc.thread.phase = 'idle'; pc.messages[0].status = 'complete'; pc.notify({ kind: 'snapshot' });
   await until(() => pad.group.sessions.current.phase === 'idle' && pad.group.sessions.messages[0].tools.length === 1);
   assert.equal(pad.group.sessions.messages[0].content, 'first second resumed third');
@@ -387,7 +447,9 @@ async function testChatHistory(controller, executor) {
   assert.equal(row.form, 'phone');
   assert.equal(row.thread, thread);
 
-  const bubble = chat.active.messages[1];
+  const transcript = chat.active.messages;
+  const received = controller.group.sessions.messages;
+  const bubble = transcript[1];
   const answer = host.messages[1];
   const update = { threadId: thread, messageId: answer.id, step: 0 };
   answer.steps.push({ content: '', reasoningContent: '思考', tools: [] });
@@ -399,6 +461,8 @@ async function testChatHistory(controller, executor) {
   executor.stream({ ...update, reasoningContent: answer.steps[0].reasoningContent });
   await until(() => bubble.content === '正文' && bubble.steps[0]?.reasoningContent === '思考完成');
   assert.equal(bubble.steps[0].content, '正文');
+  assert.equal(chat.active.messages, transcript, 'A streamed tail leaves the observed list in place');
+  assert.equal(controller.group.sessions.messages, received, 'A delta leaves the protocol transcript in place');
   answer.steps[0].tools.push({ call: { id: 'tool', type: 'function', function: { name: 'respond', arguments: '{}' } }, status: 'complete', output: '' });
   answer.status = 'complete'; host.thread.phase = 'idle'; executor.notify({ kind: 'snapshot' });
   await until(() => bubble.status === 'complete' && bubble.steps[0].tools.length === 1);
@@ -425,9 +489,23 @@ async function testChatHistory(controller, executor) {
   await chat.send(() => {});
   await until(() => chat.active.messages.length === 4);
   assert.equal(host.messages[2].content, 'Continue the same remote thread');
+  const extended = chat.active.messages;
+  const retained = extended[1];
+  host.messages[2] = { ...host.messages[2], id: 'edited', content: 'Revised remote turn' };
+  executor.notify({ kind: 'snapshot' });
+  await until(() => chat.active.messages[2]?.id === 'edited');
+  const revised = chat.active.messages;
+  assert.notEqual(revised, extended, 'A replacement publishes a new list even at the same length');
+  assert.equal(chat.active.messages[1], retained);
+  assert.equal(chat.active.messages[2].content, 'Revised remote turn');
+  host.messages.length = 3;
+  executor.notify({ kind: 'snapshot' });
+  await until(() => chat.active.messages.length === 3);
+  assert.notEqual(chat.active.messages, revised, 'A truncation publishes a new list even without replacements');
+  assert.equal(chat.active.messages[1], retained);
   await chat.removeHistory(row.id);
   assert.equal(records.size, 0);
-  assert.equal(host.messages.length, 4);
+  assert.equal(host.messages.length, 3);
   console.log('PASS shared chat projection, structured live steps, history-only persistence and continuation after reconnect');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fixtures.forEach(f => f.group.disable()));

@@ -1,6 +1,6 @@
 import { Chevron } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { SymbolGlyphModifier } from '@kit.ArkUI';
+import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { BrowserActionFeedback, BrowserSession } from '../services/BrowserSession';
 import { NativeBrowserDriver, NativeBrowserCapture } from '../services/NativeBrowserDriver';
 import { BrowserAnnotation, AnnotationPage } from '../model/BrowserAnnotation';
@@ -11,7 +11,7 @@ import { captureBrowserDraft } from '../services/BrowserAnnotationImage';
 import { image } from '@kit.ImageKit';
 import { validateWebAddress } from '../services/WebTools';
 import { browserAddress, BrowserStartPreview } from '../model/BrowserAddress';
-import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, Styles } from '../common/Theme';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { IconButton } from '../common/Widgets';
@@ -289,26 +289,33 @@ export struct BrowserPanel {
   @Builder
   browserMenu() {
     Menu() {
-      MenuItem({ content: t('下一页') }).enabled(this.browser.canGoForward).onClick(() => this.driver?.userForward())
-      MenuItem({ content: t('复制链接') }).enabled(this.hasWebAddress()).onClick(() => this.useLink(false))
-      MenuItem({ content: t('在系统浏览器中打开') }).enabled(this.hasWebAddress()).onClick(() => this.useLink(true))
-      MenuItem({ content: t('截图到消息'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.camera')) })
-        .id('browser-screenshot').enabled(this.canCapturePage()).onClick(() => this.annotate(true))
-      MenuItem({ content: t('选择网页元素'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.viewfinder_square')) })
-        .id('browser-pick-element').enabled(this.canCapturePage()).onClick(() => this.startElementPicking())
-      if (this.recent.length) { MenuItem({ content: t('最近访问'), builder: this.recentMenu }) }
-      MenuItem({ content: t('设置') }).onClick(this.onSettings)
-    }
+      MenuItemGroup() {
+        MenuItem({ content: t('下一页') }).enabled(this.browser.canGoForward).onClick(() => this.driver?.userForward())
+        MenuItem({ content: t('复制链接') }).enabled(this.hasWebAddress()).onClick(() => this.useLink(false))
+        MenuItem({ content: t('在系统浏览器中打开') }).enabled(this.hasWebAddress()).onClick(() => this.useLink(true))
+      }
+      MenuItemGroup() {
+        MenuItem({ content: t('截图到消息'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.camera')) })
+          .id('browser-screenshot').enabled(this.canCapturePage()).onClick(() => this.annotate(true))
+        MenuItem({ content: t('选择网页元素'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.viewfinder_square')) })
+          .id('browser-pick-element').enabled(this.canCapturePage()).onClick(() => this.startElementPicking())
+      }
+      MenuItemGroup() {
+        if (this.recent.length) { MenuItem({ content: t('最近访问'), builder: this.recentMenu }) }
+        MenuItem({ content: t('设置') }).onClick(this.onSettings)
+      }
+    }.width(248).radius(Radius.md).font({ size: Font.small })
+      .menuItemGroupDivider({ strokeWidth: LengthMetrics.vp(0.5), color: $r('app.color.divider'),
+        startMargin: LengthMetrics.vp(Space.sm), endMargin: LengthMetrics.vp(Space.sm) })
   }
 
   @Builder
   moreButton(size: number) {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_primary')])
-    }.id('browser-more').width(size).height(size).padding(0).backgroundColor(Color.Transparent)
-      .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+    }.id('browser-more').width(size).height(size).padding(0).attributeModifier(Styles.ghost)
       .accessibilityText(t('浏览器操作')).bindTips(t('浏览器操作'), { appearingTime: 550 })
-      .bindMenu(this.browserMenu, { systemMaterial: this.appearance.menu, mask: false })
+      .bindMenu(this.browserMenu, { placement: Placement.BottomRight, systemMaterial: this.appearance.menu, mask: false })
   }
 
   @Builder
@@ -327,7 +334,7 @@ export struct BrowserPanel {
   phoneHeader() {
     Row({ space: 4 }) {
       IconButton({ chevron: 'down', label: t('收起浏览器'), compId: 'browser-collapse',
-        fill: '#00000000', onTap: this.onDismiss })
+        ghost: true, onTap: this.onDismiss })
       Column({ space: 1 }) {
         Text(this.browser.url && this.browser.title ? this.browser.title : t('应用内浏览器'))
           .fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
@@ -341,7 +348,7 @@ export struct BrowserPanel {
       this.controlButton()
       this.moreButton(44)
       IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭浏览器'), compId: 'browser-close',
-        iconSize: 18, fill: '#00000000', onTap: this.onClose })
+        iconSize: 18, ghost: true, onTap: this.onClose })
     }.width('100%').height(48).padding({ left: 4, right: 4 }).enabled(!this.capturing)
   }
 
@@ -364,7 +371,7 @@ export struct BrowserPanel {
         .onSubmit(() => this.navigate())
       if (this.addressDirty && this.address.trim().length > 0) {
         IconButton({ chevron: 'right', label: t('打开'), compId: 'browser-go', diameter: 36,
-          fill: '#00000000', tint: this.appearance.accent, onTap: () => this.navigate() })
+          ghost: true, tint: this.appearance.accent, onTap: () => this.navigate() })
       }
     }.layoutWeight(1).backgroundColor($r('app.color.surface_variant')).borderRadius(Radius.lg)
   }
@@ -373,16 +380,16 @@ export struct BrowserPanel {
   navigationToolbar() {
     Row({ space: 2 }) {
       IconButton({ chevron: 'left', label: t('上一页'), compId: 'browser-back',
-        diameter: this.tabbed ? 36 : 44, fill: '#00000000', disabled: !this.browser.canGoBack,
+        diameter: this.tabbed ? 36 : 44, ghost: true, disabled: !this.browser.canGoBack,
         onTap: () => this.driver?.userBack() })
       if (this.tabbed && this.webWidth >= 360) {
         IconButton({ chevron: 'right', label: t('下一页'), compId: 'browser-forward',
-          diameter: 36, fill: '#00000000', disabled: !this.browser.canGoForward,
+          diameter: 36, ghost: true, disabled: !this.browser.canGoForward,
           onTap: () => this.driver?.userForward() })
       }
       IconButton({ icon: this.browser.loading ? $r('sys.symbol.stop_circle') : $r('sys.symbol.arrow_clockwise'),
         label: this.browser.loading ? t('停止加载') : t('重新加载'), compId: 'browser-reload',
-        diameter: this.tabbed ? 36 : 44, iconSize: 18, fill: '#00000000',
+        diameter: this.tabbed ? 36 : 44, iconSize: 18, ghost: true,
         disabled: !this.browser.loading && !this.browser.url && !this.browser.loadFailed,
         onTap: () => {
           if (this.browser.loading) { this.driver?.userStop(); } else { this.driver?.userReload(); }
@@ -390,7 +397,7 @@ export struct BrowserPanel {
       this.addressField()
       IconButton({ icon: $r('sys.symbol.xmark'), animatedIcon: this.pickingElement ? undefined : 'elementPicker',
         label: this.pickingElement ? t('取消选择') : t('选择网页元素'), compId: 'browser-annotate',
-        diameter: this.tabbed ? 36 : 44, iconSize: 18, fill: '#00000000',
+        diameter: this.tabbed ? 36 : 44, iconSize: 18, ghost: true,
         disabled: !this.pickingElement && !this.canCapturePage(),
         onTap: () => { if (this.pickingElement) { this.cancelElementPicking(); } else { this.annotate(); } } })
       if (this.tabbed) { this.moreButton(36) }

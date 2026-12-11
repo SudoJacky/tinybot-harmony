@@ -82,7 +82,7 @@ import { backgroundGeneration } from './BackgroundGeneration';
 import { completionNotifications } from './CompletionNotifications';
 
 class NativeProviderEffects implements ProviderEffects {
-  hydrate(messages: ModelMessage[]): Promise<ModelMessage[]> { return Attachments.hydrate(messages); }
+  hydrate(messages: ModelMessage[], cancellation: Cancellation): Promise<ModelMessage[]> { return Attachments.hydrate(messages, cancellation); }
   recordUsage(record: RequestUsage): void { UsageLedger.record(record); }
 }
 
@@ -96,7 +96,10 @@ class NativeUsageRecorder implements UsageRecorder {
 export class NativeSessionResources implements SessionResources {
   authorizeGeneration(): Promise<void> { return huaweiAccount.requireLogin(); }
   async prepareGeneration(): Promise<void> {
-    if (this.context) { await completionNotifications.prepare(); await backgroundGeneration.beginTurn(); }
+    if (!this.context) { return; }
+    await backgroundGeneration.beginTurn();
+    completionNotifications.prepare().catch((error: Error) =>
+      Diagnostics.log('error', 'notification', 'authorization_failed', undefined, error));
   }
   private workspaces: WorkspaceStore;
   private lifePanels: LifePanels;
@@ -119,12 +122,15 @@ export class NativeSessionResources implements SessionResources {
     return savePreviewRepair(new NativeWorkspaceFiles(this.workspaces.pathFor(workspaceId || threadId)),
       this.createId(), content, error, cancellation);
   }
-  ensureWorkspace(id: string, workspaceId?: string): Promise<void> {
-    return workspaceId ? this.workspaces.requireWorkspace(workspaceId) : this.workspaces.ensureThread(id);
+  ensureWorkspace(id: string, sharedWorkspaceId?: string): Promise<void> {
+    return sharedWorkspaceId === undefined ? this.workspaces.ensureThread(id) : this.workspaces.requireWorkspace(sharedWorkspaceId);
   }
-  async prepareAttachments(items: Attachment[], threadId: string, workspaceId?: string): Promise<Attachment[]> {
-    await this.ensureWorkspace(threadId, workspaceId);
-    return Attachments.inWorkspace(items, workspaceId || threadId);
+  prepareWorkspaces(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void> {
+    return this.workspaces.prepareWorkspaces(projectWorkspaceIds, threadWorkspaceIds);
+  }
+  async prepareAttachments(items: Attachment[], threadId: string, sharedWorkspaceId?: string): Promise<Attachment[]> {
+    await this.ensureWorkspace(threadId, sharedWorkspaceId);
+    return Attachments.inWorkspace(items, sharedWorkspaceId ?? threadId);
   }
   async verifyFileAnnotations(threadId: string, items: FileAnnotation[], project?: ProjectData): Promise<void> {
     const files = new NativeWorkspaceFiles(this.workspaces.pathFor(project?.workspaceId || threadId), project?.sharedFolders || []);
@@ -232,11 +238,10 @@ export class NativeSessionResources implements SessionResources {
 
 // Native composition root. The session service can also run with an in-memory repository/model.
 export function createNativeSessionService(context: common.UIAbilityContext, approval: ToolApproval, browser: BrowserSession | undefined,
-  requestStreamFrame: (flush: () => void) => void): SessionService {
+  requestStreamFrame: (flush: () => void) => void, requestStartupFrame: (flush: () => void) => void): SessionService {
   const workspaceFilesDir = context.getApplicationContext().filesDir;
   const data = NativeData.forFilesDir(context.filesDir) ?? new NativeData(context, workspaceFilesDir);
   Attachments.configure(workspaceFilesDir);
-  UsageLedger.configure(context.filesDir, () => data.open()).catch((error: Error) => { UsageLedger.error = error.message; });
   // Packaged snapshot: konsheng/Sensitive-lexicon@68a595fb24d31bd9f882c081b4252443a69ac57b.
   let outputWords: Promise<OutputWordMatcher> | undefined;
   const loadOutputWords = async (): Promise<OutputWordMatcher> => {
@@ -247,8 +252,16 @@ export function createNativeSessionService(context: common.UIAbilityContext, app
   const credentials = new CredentialStore();
   const session = new SessionService(new ArkDataConversationStore(() => data.open()), new AgentRuntime(providers, credentials, new NativeUsageRecorder(),
     (content, cancellation) => WebUiPreflight.validate(content, cancellation), new NativeOrchestrationExecutor(), browser), credentials,
-    new NativeSessionResources(workspaceFilesDir, providers, approval, context, browser), approval, requestStreamFrame);
-  installNativePanelAgent(workspaceFilesDir, providers, credentials, () => session.snapshot());
+    new NativeSessionResources(workspaceFilesDir, providers, approval, context, browser), approval, requestStreamFrame, requestStartupFrame);
+  const unsubscribeUsageStartup = session.subscribe((event) => {
+    if (!event.state.ready) { return; }
+    unsubscribeUsageStartup();
+    if (!UsageLedger.isReady) {
+      UsageLedger.configure(context.filesDir, () => data.open()).catch((error: Error) =>
+        Diagnostics.log('error', 'storage', 'usage_load_failed', undefined, error));
+    }
+  });
+  installNativePanelAgent(workspaceFilesDir, providers, credentials, () => session.runtimeSettings());
   backgroundGeneration.attach(session, context); completionNotifications.attach(session, context);
   if (browser) {
     browser.configure((policy) => session.setBrowserPolicy(policy), (event, fields, error) => Diagnostics.log(error === undefined ? 'info' : 'error', 'browser', event, fields, error));

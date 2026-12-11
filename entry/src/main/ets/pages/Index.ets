@@ -4,15 +4,16 @@ import { deviceFormIcon, localDeviceIcon } from '../common/DeviceForm';
 import { CollaborationHistory } from '../services/CollaborationHistory';
 import { CollaborationChatViewModel } from '../viewmodel/CollaborationChatViewModel';
 import { Chevron } from '../common/Chevron';
-import { DeviceGroupPanel } from '../views/DeviceGroupPanel';
+import lazy { DeviceGroupPanel } from '../views/DeviceGroupPanel';
 import { ShuffleLoader } from '../common/ShuffleLoader';
+import { AppData } from '../model/Conversation';
 import { ConversationShareData, sharingMessages } from '../model/ConversationShare';
-import { ConversationSharePanel } from '../views/ConversationSharePanel';
+import lazy { ConversationSharePanel } from '../views/ConversationSharePanel';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { SearchPill } from '../common/SearchPill';
 import { chatShortcuts, NavigationShortcut } from '../common/KeyboardShortcuts';
 import { KeyboardShortcutsDialog } from '../views/KeyboardShortcutsDialog';
-import { DesktopCommandDialog } from '../views/DesktopCommandDialog';
+import lazy { DesktopCommandDialog } from '../views/DesktopCommandDialog';
 import { DesktopCommandItem } from '../model/DesktopCommandPalette';
 import { SideChatPanel } from '../views/SideChatPanel';
 import { ThreadViewModel } from '../viewmodel/SessionViewModels';
@@ -33,29 +34,29 @@ import { Attachments } from '../services/Attachments';
 import { MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
 import { getLocale, t } from '../model/I18n';
 import { agentModeName } from '../model/AgentMode';
-import { ToolScopePanel } from '../views/ToolScopePanel';
-import { ProductivityPanel, ProductivityEditorRoute, productivityEditorTitle } from '../views/ProductivityPanel';
-import { ModelSettingsPanel } from '../views/AssistantPanel';
-import { ImageGenerationPanel } from '../views/ImageGenerationPanel';
+import lazy { ToolScopePanel } from '../views/ToolScopePanel';
+import lazy { ProductivityPanel, ProductivityEditorRoute, productivityEditorTitle } from '../views/ProductivityPanel';
+import lazy { ModelSettingsPanel } from '../views/AssistantPanel';
+import lazy { ImageGenerationPanel } from '../views/ImageGenerationPanel';
 import { ProviderProfile } from '../model/ProviderProfiles';
-import { BackupPanel } from '../views/BackupPanel';
-import { WebDavBackupPanel } from '../views/WebDavBackupPanel';
-import { UsagePanel } from '../views/UsagePanel';
-import { StorageCategoryPanel, StoragePanel } from '../views/StoragePanel';
+import lazy { BackupPanel } from '../views/BackupPanel';
+import lazy { WebDavBackupPanel } from '../views/WebDavBackupPanel';
+import lazy { UsagePanel } from '../views/UsagePanel';
+import lazy { StorageCategoryPanel, StoragePanel } from '../views/StoragePanel';
 import { storageCategoryKey } from '../model/StoragePlan';
-import { BranchesPanel } from '../views/BranchesPanel';
-import { WorkspacePanel } from '../views/WorkspacePanel';
-import { LifePanelsPanel } from '../views/LifePanelsPanel';
+import lazy { BranchesPanel } from '../views/BranchesPanel';
+import lazy { WorkspacePanel } from '../views/WorkspacePanel';
+import lazy { LifePanelsPanel } from '../views/LifePanelsPanel';
 import { parsePanelTarget } from '../model/LifeBoard';
 import { LifePanels } from '../services/LifePanels';
 import { PanelExpiryUpdates } from '../services/PanelExpiryUpdates';
-import { SearchSettingsPanel } from '../views/SearchSettingsPanel';
-import { MailSettingsPanel } from '../views/MailSettingsPanel';
-import { ImaSettingsPanel } from '../views/ImaSettingsPanel';
-import { KnowledgeBaseSettingsPanel } from '../views/KnowledgeBaseSettingsPanel';
+import lazy { SearchSettingsPanel } from '../views/SearchSettingsPanel';
+import lazy { MailSettingsPanel } from '../views/MailSettingsPanel';
+import lazy { ImaSettingsPanel } from '../views/ImaSettingsPanel';
+import lazy { KnowledgeBaseSettingsPanel } from '../views/KnowledgeBaseSettingsPanel';
 import { imaClient } from '../services/ImaClient';
 import { knowledgeBaseAccess } from '../services/KnowledgeBaseAccess';
-import { SearchProviderPanel } from '../views/SearchProviderPanel';
+import lazy { SearchProviderPanel } from '../views/SearchProviderPanel';
 import { SearchEditorDraft, SearchProviderRoute, searchProviderName } from '../model/SearchEditor';
 import { ToolApproval } from '../services/ToolApproval';
 import { common } from '@kit.AbilityKit';
@@ -76,9 +77,9 @@ import { AppearancePanel, appearanceChoiceTitle } from '../views/AppearancePanel
 import { LanguagePanel } from '../views/LanguagePanel';
 import { SupportPanel, supportTitle } from '../views/SupportPanel';
 import { ThreadList } from '../views/ThreadList';
-import { ProviderEditorPanel } from '../views/ProviderEditorPanel';
-import { SkillsPanel } from '../views/SkillsPanel';
-import { SkillEditorPanel } from '../views/SkillEditorPanel';
+import lazy { ProviderEditorPanel } from '../views/ProviderEditorPanel';
+import lazy { SkillsPanel } from '../views/SkillsPanel';
+import lazy { SkillEditorPanel } from '../views/SkillEditorPanel';
 import { SessionService } from '../services/SessionService';
 import { createNativeSessionService } from '../services/NativeSessionService';
 import { LegacyRecoverySource, NativeData } from '../services/NativeData';
@@ -117,6 +118,13 @@ class SessionStreamFrame extends FrameCallback {
   private readonly flush: () => void;
   constructor(flush: () => void) { super(); this.flush = flush; }
   onFrame(): void { this.flush(); }
+}
+
+class SessionStartupFrame extends FrameCallback {
+  private readonly flush: () => void;
+  constructor(flush: () => void) { super(); this.flush = flush; }
+  onFrame(): void {}
+  onIdle(): void { this.flush(); }
 }
 
 @Entry
@@ -197,7 +205,6 @@ struct Index {
   @State private recoveryCloudStatus: string = '';
   @State private approval: ToolApproval = new ToolApproval();
   @State private browser: BrowserSession = new BrowserSession();
-  @State @Watch('offerAnnouncement') private browserExpanded: boolean = false;
   @State @Watch('offerAnnouncement') private showToolScope: boolean = false;
   @State private keyboardShortcutsOpen: boolean = false;
   private keyboardShortcutsDialog?: CustomDialogController;
@@ -268,7 +275,6 @@ struct Index {
   private startBusiness(): void {
     if (!this.privacy.allowed) { return; }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    announcements.checkOnStartup(context).then(() => this.offerAnnouncement());
     this.account.initialize(context).then(() => this.account.refresh());
     const starting = !this.session;
     if (!this.session) {
@@ -280,7 +286,8 @@ struct Index {
       catch (error) { Diagnostics.log('warn', 'backup', 'startup_capture_failed', undefined, error as Error); }
       const ui = this.getUIContext();
       this.session = createNativeSessionService(context, this.approval, this.browser,
-        (flush) => ui.postFrameCallback(new SessionStreamFrame(flush)));
+        (flush) => ui.postFrameCallback(new SessionStreamFrame(flush)),
+        (flush) => ui.postFrameCallback(new SessionStartupFrame(flush)));
       this.session.subscribe((event) => {
         if (event.state.canNavigate && ShareInbox.peek()) { this.receiveShare(); }
         if (event.kind === 'task-complete' && event.threadId) { this.taskCompleted(event.threadId); }
@@ -288,10 +295,16 @@ struct Index {
     }
     this.app.initialize(this.session, LaunchActions.peek() === 'continue-chat').then(() => {
       if (!this.privacy.allowed) { return; }
+      announcements.checkOnStartup(context).then(() => this.offerAnnouncement());
       this.deviceGroup.initialize(context); this.deviceGroup.sessions.attach(this.session!);
-      if (this.app.ready) { this.deviceGroup.restore(); this.refreshModelCatalogs(context); }
       const data = NativeData.forFilesDir(context.filesDir);
-      if (this.app.ready && data) { this.remoteChat.loadHistory(new CollaborationHistory(data)); }
+      if (this.app.ready) {
+        this.getUIContext().postFrameCallback(new SessionStartupFrame(() => {
+          if (this.reviewDisposed || !this.privacy.allowed) { return; }
+          this.deviceGroup.restore(); this.refreshModelCatalogs(context);
+          if (data) { this.remoteChat.loadHistory(new CollaborationHistory(data)); }
+        }));
+      }
       this.recoveryNeeded = !this.app.ready && data?.needsRecovery === true;
       if (this.recoveryNeeded && data) { this.findRecoverySources(context, data); }
       if (!this.panelUpdates) { this.panelUpdates = new PanelExpiryUpdates(new LifePanels(context.getApplicationContext().filesDir)); }
@@ -355,7 +368,7 @@ struct Index {
 
   private offerAnnouncement(): void {
     if (!this.privacy.allowed || !this.foreground || !this.app.ready || !this.onboardingChecked || this.startupBackupChecking || this.startupBackupDialog ||
-      this.paths.size() > 0 || this.browserExpanded || this.showToolScope || this.desktopCommandsOpen || this.ratingOpen ||
+      this.paths.size() > 0 || this.detailTabs.includes('browser') || this.showToolScope || this.desktopCommandsOpen || this.ratingOpen ||
       this.reviewDialog || this.announcementDialog) { return; }
     const item = announcements.pending();
     if (!item) { return; }
@@ -421,7 +434,7 @@ struct Index {
       this.app.active.attachments.length === 0 && this.app.active.references.length === 0 &&
       this.app.active.pendingInputs.length === 0 && this.paths.size() === 0 && this.chatVisible &&
       !this.onboardingActive && !this.startupBackupDialog && !this.startupBackupRestoring && !this.receiving && !this.launching && !ShareInbox.peek() &&
-      !this.drawerOpen && !this.drawerDragging && !this.detailPaneOpen && !this.browserExpanded && !this.showToolScope && !this.desktopCommandsOpen &&
+      !this.drawerOpen && !this.drawerDragging && !this.detailPaneOpen && !this.detailTabs.includes('browser') && !this.showToolScope && !this.desktopCommandsOpen &&
       !this.voiceRequest && !this.approval.title && !this.approval.form && !this.ratingOpen &&
       !this.announcementDialog && !announcements.loading && !announcements.pending();
   }
@@ -511,7 +524,7 @@ struct Index {
       this.chosenDesktopCommand = undefined;
       this.desktopCommandsDialog?.close();
       this.closeReviewInvitation(); this.startupBackupDialog?.close();
-      this.app.stop(); this.browser.close(); this.browserExpanded = false; this.showToolScope = false;
+      this.app.stop(); this.browser.close(); this.showToolScope = false;
       this.voiceRequest = ''; this.paths.clear(); this.rootSection = ''; this.setDrawer(false);
       this.workspaceOpen = false; this.previewVisible = false; this.previewId = '';
       this.detailAnim++; this.detailPaneOpen = false; this.detailReveal = 0; this.detailClosing = false;
@@ -527,7 +540,7 @@ struct Index {
     if (this.receiving || this.launching || ShareInbox.peek() || this.paths.size() > 0) { return; }
     try {
       const preferences = this.onboardingPreferences();
-      const step = preferences.resumeStep(this.app.exportSnapshot());
+      const step = preferences.resumeStep(this.app.onboardingCandidate);
       if (step > 0) { preferences.begin(); this.openOnboarding(step); }
     } catch (error) { this.app.error = t('无法读取首次使用记录：{0}', [(error as Error).message]); }
   }
@@ -547,14 +560,14 @@ struct Index {
     return !this.reviewDisposed && this.privacy.allowed && this.foreground && this.app.ready && this.app.canNavigate &&
       !this.app.busy && !this.receiving && !this.launching && !ShareInbox.peek() && !this.providerEditorActive &&
       !this.announcementDialog && !this.reviewDialog && (this.paths.size() === 0 || this.onboardingActive) &&
-      this.startupBackup !== undefined && this.startupBackup.untouched(this.app.exportSnapshot());
+      this.startupBackup !== undefined && this.startupBackup.untouched(this.app.startupBackupCandidate);
   }
 
   private async offerStartupBackup(): Promise<void> {
     if (!this.startupBackup || this.startupBackupChecking || this.startupBackupDialog || !this.canOfferStartupBackup()) { return; }
     this.startupBackupChecking = true;
     try {
-      const item = await this.startupBackup.find(this.app.exportSnapshot());
+      const item = await this.startupBackup.find(this.app.startupBackupCandidate);
       if (!item || !this.canOfferStartupBackup()) { return; }
       const width = WorkbenchLayout.dialogWidth(this.windowWidth);
       this.startupBackupDialog = new CustomDialogController({
@@ -596,7 +609,7 @@ struct Index {
     this.startupBackupRestoring = true;
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const restored = await CloudBackup.restore(context, item.name, this.app.exportSnapshot());
+      const restored = await CloudBackup.restore(context, item.name, await this.app.exportSnapshot());
       if (!this.canOfferStartupBackup()) { throw new Error(t('当前已开始配置，请到设置中手动恢复备份。')); }
       if (!await this.app.importSnapshot(restored)) { throw new Error(this.app.error || this.app.saveError); }
       this.onboardingPreferences().complete();
@@ -762,7 +775,7 @@ struct Index {
 
   private recentPreviews(): BrowserStartPreview[] {
     const thread = this.app.active;
-    return thread.messages.slice(-12).flatMap((message) => message.stepViews.flatMap((step, index) =>
+    return thread.records.slice(-12).flatMap((message) => (message.steps || []).flatMap((step, index) =>
       stepPreviews(message.id, step, index, thread.latestPreviewIds, true).filter((preview) => !preview.superseded)
         .map((preview): BrowserStartPreview => ({ id: preview.id, title: preview.title, messageId: message.id }))))
       .slice(-3).reverse();
@@ -808,7 +821,7 @@ struct Index {
   private detailTabPresent(tab: string): boolean {
     if (tab === 'files') { return this.workspaceOpen; }
     if (tab === 'preview') { return this.previewVisible && this.hasPreview(); }
-    if (tab === 'browser') { return this.browserExpanded && this.browser.open; }
+    if (tab === 'browser') { return this.browser.open; }
     if (tab.startsWith('side:')) { return this.app.sideChats().some((thread) => 'side:' + thread.id === tab); }
     return false;
   }
@@ -841,7 +854,7 @@ struct Index {
           'browser'));
       } else if (tab.startsWith('side:')) {
         const thread = this.app.sideChats().find((item) => 'side:' + item.id === tab);
-        if (thread) { items.push(new DetailTabItem(tab, thread.messages.length ? thread.displayTitle : t('旁聊'), 'sideChat')); }
+        if (thread) { items.push(new DetailTabItem(tab, thread.records.length ? thread.displayTitle : t('旁聊'), 'sideChat')); }
       }
     }
     return items;
@@ -874,7 +887,7 @@ struct Index {
   private closeDetailTab(tab: string): void {
     if (tab.startsWith('side:')) {
       const thread = this.app.sideChats().find((item) => 'side:' + item.id === tab);
-      if (thread && !thread.messages.length && !thread.draft.trim() && !this.app.runningThreadIds.includes(thread.id)) {
+      if (thread && !thread.records.length && !thread.draft.trim() && !this.app.runningThreadIds.includes(thread.id)) {
         this.app.deleteThread(thread.id).then((deleted: boolean) => { if (deleted) { this.removeDetailTab(tab); } });
       } else { this.removeDetailTab(tab); }
       return;
@@ -885,7 +898,7 @@ struct Index {
   }
 
   private canCreateSideChat(): boolean {
-    return this.largeScreen && this.app.canNavigate && !this.app.active.archived && this.app.active.messages.length > 0;
+    return this.largeScreen && this.app.canNavigate && !this.app.active.archived && this.app.active.records.length > 0;
   }
 
   private async createSideChat(): Promise<void> {
@@ -904,7 +917,7 @@ struct Index {
   }
 
   private recentDetailFiles(): PresentedFile[] {
-    return this.app.active.messages.slice(-12).reverse().flatMap((message) => deliveredFiles(message.steps || []))
+    return this.app.active.records.slice(-12).reverse().flatMap((message) => deliveredFiles(message.steps || []))
       .filter((file, index, items) => items.findIndex((item) => item.path === file.path) === index).slice(0, 4);
   }
 
@@ -917,7 +930,7 @@ struct Index {
   }
 
   private compactDetailHeight(): number {
-    const hasContent = this.app.active.messages.length > 0 || this.app.sideChats().length > 0;
+    const hasContent = this.app.active.records.length > 0 || this.app.sideChats().length > 0;
     return Math.min(Math.max(160, this.windowHeight - 72), hasContent ? 424 : 208);
   }
 
@@ -926,7 +939,7 @@ struct Index {
     if (this.app.sideChats().length) {
       Text(t('旁聊')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
       ForEach(this.app.sideChats(), (thread: ThreadViewModel) => {
-        Button(thread.messages.length ? thread.displayTitle : t('旁聊')).attributeModifier(Btn.textSmall)
+        Button(thread.records.length ? thread.displayTitle : t('旁聊')).attributeModifier(Btn.textSmall)
           .id('reopen-side-chat-' + thread.id).width('100%').onClick(() => this.openDetailTab('side:' + thread.id))
       }, (thread: ThreadViewModel) => thread.id)
     }
@@ -962,11 +975,6 @@ struct Index {
     this.openFiles();
   }
 
-  private addBrowserTab(): void {
-    if (this.detailTabPresent('browser')) { this.openDetailTab('browser'); return; }
-    this.openBrowser();
-  }
-
   private toggleDetailPane(): void {
     this.getUIContext().getFocusController().clearFocus();
     if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || this.detailTabsAvailable().length === 0); return; }
@@ -983,23 +991,28 @@ struct Index {
 
   private browserPresenceChanged(present: boolean): void {
     this.browserPresent = present;
-    if (!present && !this.browser.open) {
-      this.browserExpanded = false;
-      this.removeDetailTab('browser');
+    if (present) { return; }
+    if (this.browserClosing) {
+      this.browserClosing = false;
+      if (this.browser.open) { this.browser.close(); }
     }
-    if (!present && this.browserClosing && !this.browserExpanded) { this.browserClosing = false; this.browser.close(); }
+    if (!this.browser.open) { this.hideBrowserTab(); }
   }
 
   private closeBrowser(): void {
-    this.browser.takeOver(); this.browserClosing = true; this.setBrowserExpanded(false);
-    this.removeDetailTab('browser');
+    this.getUIContext().getFocusController().clearFocus();
+    this.browser.takeOver();
+    this.browserClosing = this.browserPresent;
+    this.hideBrowserTab();
+    if (!this.browserClosing && this.browser.open) { this.browser.close(); }
   }
 
   // Collapsing the phone header hides the tab without closing the browser
   // session; the chat's browser status card can bring it back as a tab.
   private hideBrowserTab(): void {
-    this.browserExpanded = false;
+    if (!this.detailTabs.includes('browser')) { return; }
     this.removeDetailTab('browser');
+    this.offerAnnouncement();
   }
   private workbench(): WorkbenchLayout {
     return new WorkbenchLayout(this.onboardingActive ? 0 : this.windowWidth,
@@ -1058,14 +1071,20 @@ struct Index {
     } catch (error) { Diagnostics.log('error', 'navigation', 'desktop_layout_save_failed', undefined, error as Error); }
   }
 
-  private restoreDetailSelection(): void {
+  private async restoreDetailSelection(): Promise<void> {
     try {
       const selection = this.desktopLayoutPreferences?.panelSelection();
       if (!selection || selection.threadId !== this.app.active.id || this.detailPaneOpen) { return; }
       if (selection.tab === 'files') { this.addFilesTab(); }
       else if (selection.tab === 'preview' && selection.messageId && selection.previewId) {
-        const message = this.app.active.messages.find(item => item.id === selection.messageId);
-        if (message && message.stepViews.some((step, index) => stepPreviews(message.id, step, index,
+        let message = this.app.active.records.find(item => item.id === selection.messageId);
+        if (!message && this.app.active.historySize !== undefined) {
+          await this.app.loadConversationHistory(selection.threadId);
+          if (selection.threadId !== this.app.active.id || this.detailPaneOpen) { return; }
+          message = this.app.active.records.find(item => item.id === selection.messageId);
+        }
+        const previewMessage = message;
+        if (previewMessage && (previewMessage.steps || []).some((step, index) => stepPreviews(previewMessage.id, step, index,
           this.app.active.latestPreviewIds, true).some(preview => preview.id === selection.previewId))) {
           this.openPreview(selection.messageId, selection.previewId);
         }
@@ -1218,7 +1237,7 @@ struct Index {
         }
         break;
       case 'files': if (!this.app.busy) { this.addFilesTab(); } break;
-      case 'browser': if (!this.browser.permissionSaving && !this.app.saveError) { this.addBrowserTab(); } break;
+      case 'browser': if (!this.app.saveError) { this.openBrowser(); } break;
       case 'detail': this.toggleDetailPane(); break;
       case 'side-chat': await this.createSideChat(); break;
       case 'tools': this.openTools('memory'); break;
@@ -1324,10 +1343,9 @@ struct Index {
     return false;
   }
 
-  private setBrowserExpanded(expanded: boolean): void {
-    this.getUIContext().getFocusController().clearFocus();
-    if (expanded) { this.browserClosing = false; }
-    this.browserExpanded = expanded;
+  private revealBrowserTab(): void {
+    this.browserClosing = false;
+    this.openDetailTab('browser');
   }
 
   private openBrowser(): void {
@@ -1339,7 +1357,7 @@ struct Index {
         secondaryButton: { value: t('允许并启用'), action: () => this.enableAndOpenBrowser() } });
       return;
     }
-    try { this.browser.openForUser(); this.setBrowserExpanded(true); this.openDetailTab('browser'); }
+    try { this.browser.openForUser(); this.revealBrowserTab(); }
     catch (error) {
       this.browser.report((error as Error).message);
       this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message });
@@ -1613,7 +1631,7 @@ struct Index {
     if (page === 'guide') {
       try {
         const preferences = this.onboardingPreferences();
-        const step = preferences.resumeStep(this.app.exportSnapshot());
+        const step = preferences.resumeStep(this.app.onboardingCandidate);
         if (step > 0) { preferences.begin(); }
         this.openOnboarding(step || 1);
       } catch (error) {
@@ -1698,9 +1716,11 @@ struct Index {
     }
   }
 
-  private openConversationShare(): void {
-    if (!this.app.ready || this.app.busy || !this.app.active.messages.length) { return; }
-    const snapshot = this.app.exportSnapshot();
+  private async openConversationShare(): Promise<void> {
+    if (!this.app.ready || this.app.busy || !this.app.active.records.length) { return; }
+    let snapshot: AppData;
+    try { snapshot = await this.app.activeSnapshot(); }
+    catch (error) { this.app.error = (error as Error).message; return; }
     const data: ConversationShareData = {
       thread: snapshot.threads.find((thread) => thread.id === this.app.active.id)!,
       profiles: snapshot.providerProfiles || []
@@ -1754,10 +1774,10 @@ struct Index {
         MenuItem(() => this.moreMenuContent($r('app.media.message_branch'), t('分支关系'), true))
           .enabled(!this.app.busy).onClick(() => this.paths.pushPath({ name: 'branches' }))
         MenuItem(() => this.moreMenuContent($r('app.media.message_branch'), t('创建分支'), true))
-          .enabled(!this.app.busy && this.app.saveError.length === 0 && this.app.active.messages.length > 0)
+          .enabled(!this.app.busy && this.app.saveError.length === 0 && this.app.active.records.length > 0)
           .onClick(() => this.fork())
         MenuItem(() => this.moreMenuContent($r('sys.symbol.share'), t('分享会话')))
-          .id('share-conversation').enabled(this.app.ready && !this.app.busy && this.app.active.messages.length > 0)
+          .id('share-conversation').enabled(this.app.ready && !this.app.busy && this.app.active.records.length > 0)
           .onClick(() => this.openConversationShare())
       }
       } else if (this.deviceGroup.online.length === 0) {
@@ -2061,7 +2081,7 @@ struct Index {
           icon: deviceFormIcon(peer.form), selected: this.remoteChat.device?.key === peer.key
         })).id('execute-on-peer-' + peer.key).enabled(this.deviceGroup.online.includes(peer.key)).onClick(() => {
           if (this.remoteChat.device?.key !== peer.key) {
-            const draft = !this.remoteChat.device && this.app.active.messages.length === 0 ? this.app.draft : undefined;
+            const draft = !this.remoteChat.device && this.app.active.records.length === 0 ? this.app.draft : undefined;
             this.openRemoteChat(peer, '', draft);
           }
         })
@@ -2106,7 +2126,7 @@ struct Index {
           fill: $r('app.color.surface_variant'), disabled: !this.app.ready, onTap: () => this.toggleHistory() })
         this.executionButton()
         Blank().layoutWeight(1)
-        if (this.remoteChat.device || this.app.active.messages.length > 0) {
+        if (this.remoteChat.device || this.app.active.records.length > 0) {
           Button({ type: ButtonType.Circle, stateEffect: true }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_secondary')])
           }.id('workbench-chat-more').width(44).height(44).borderRadius(22)
@@ -2201,7 +2221,7 @@ struct Index {
         .attributeModifier(systemMaterialAttribute<ButtonAttribute>(this.appearance.control)).accessibilityText(t('会话操作'))
         .bindTips(t('会话操作'), { appearingTime: 550 })
         .enabled(this.app.ready).bindMenu(this.moreMenu, { systemMaterial: this.appearance.menu, mask: false })
-      if (this.remoteChat?.device || this.app.active.messages.length > 0) {
+      if (this.remoteChat?.device || this.app.active.records.length > 0) {
         IconButton({ label: t('新建对话'), compId: 'new-chat', animatedIcon: 'newChat',
           material: this.appearance.control, tint: $r('sys.color.font_primary'),
           disabled: !this.app.canNavigate, onTap: () => { this.createChat(); } })
@@ -2339,7 +2359,7 @@ struct Index {
                 onNavigationShortcut: (action: NavigationShortcut) => this.runNavigationShortcut(action),
                 onToolScope: () => { this.showToolScope = true; }, approval: this.approval, browser: this.browser, account: this.account,
                 onAccount: () => { this.paths.pushPath({ name: 'account' }); },
-                onBrowser: () => { this.setBrowserExpanded(true); this.openDetailTab('browser'); },
+                onBrowser: () => this.revealBrowserTab(),
                 onSettings: () => this.openSettings(),
                 topInset: this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
                 voiceRequest: this.voiceRequest, onVoiceShortcutConsumed: () => { this.voiceRequest = ''; },
@@ -2457,7 +2477,7 @@ struct Index {
               onSelect: (id: string) => this.selectDetailTab(id),
               onClose: (id: string) => this.closeDetailTab(id),
               onAddFiles: () => this.addFilesTab(),
-              onAddBrowser: () => this.addBrowserTab(),
+              onAddBrowser: () => this.openBrowser(),
               onAddSideChat: () => this.createSideChat(),
               onCollapse: () => { this.setDetailPane(false); } })
           }
@@ -2481,7 +2501,7 @@ struct Index {
               vertical: this.desktop ? !this.workbench().docked : this.windowWidth < 840,
               onPresenceChanged: (present: boolean) => this.browserPresenceChanged(present) }) {
               BrowserPanel({ browser: this.browser, expanded: this.detailTabVisible('browser'), presented: this.browserPresent,
-                onPresent: () => { this.setBrowserExpanded(true); this.openDetailTab('browser'); },
+                onPresent: () => this.revealBrowserTab(),
                 tabbed: this.largeScreen || this.workbench().docked, threadId: this.app.active.id,
                 startPreviews: this.browserStartPreviews(), onOpenPreview: (messageId, previewId) => this.openPreview(messageId, previewId),
                 canAnnotate: this.app.canQueueInput && this.app.active.attachments.length < MAX_MESSAGE_ATTACHMENTS,

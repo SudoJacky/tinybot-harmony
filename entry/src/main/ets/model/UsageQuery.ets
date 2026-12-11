@@ -12,38 +12,72 @@ export class UsageOptions {
   models: string[] = [];
   sessions: UsageSession[] = [];
 }
+interface UsageIndex {
+  threads: Map<string, RequestUsage[]>;
+  models: Map<string, Set<string>>;
+  providers: string[];
+  allModels: string[];
+  sessions: UsageSession[];
+}
 
 // Yield between bounded batches so navigation and incoming stream updates can run.
 export async function usageYield(): Promise<void> { await new Promise<void>((resolve) => setTimeout(resolve, 0)); }
 export class UsageQuery {
   private records: RequestUsage[];
   private alive: boolean = true;
+  private lookup?: Promise<UsageIndex>;
+  private ordered: Map<string, Promise<RequestUsage[]>> = new Map();
   constructor(records: RequestUsage[]) { this.records = records; }
   cancel(): void { this.alive = false; }
   private check(current?: () => boolean): void { if (!this.alive || (current && !current())) { throw new Error('Usage query superseded'); } }
   async summary(filter: UsageFilter, turnThread: string = '', current?: () => boolean): Promise<UsageStatistics> {
+    const records = await this.recordsFor(filter.threadId);
+    this.check(current);
     const builder = new UsageAccumulator(filter, false, turnThread);
     let batchStarted = Date.now();
-    for (let index = 0; index < this.records.length; index++) {
-      if (index % 64 === 0 && (index % 1024 === 0 || Date.now() - batchStarted >= 4)) { await usageYield(); this.check(current); batchStarted = Date.now(); }
-      builder.push(this.records[index]);
+    for (let index = 0; index < records.length; index++) {
+      if (index % 64 === 0 && (index === 0 || Date.now() - batchStarted >= 4)) { await usageYield(); this.check(current); batchStarted = Date.now(); }
+      builder.push(records[index]);
     }
     this.check(current); return builder.finish();
   }
-  async options(provider: string): Promise<UsageOptions> {
-    const providers = new Set<string>(); const models = new Set<string>(); const sessions = new Map<string, UsageSession>();
+  async options(provider: string, current?: () => boolean): Promise<UsageOptions> {
+    const index = await this.index();
+    this.check(current);
+    const options = new UsageOptions();
+    options.providers = index.providers;
+    options.models = provider ? Array.from(index.models.get(provider) || []).sort() : index.allModels;
+    options.sessions = index.sessions;
+    return options;
+  }
+  private index(): Promise<UsageIndex> {
+    if (!this.lookup) { this.lookup = this.buildIndex(); }
+    return this.lookup;
+  }
+  private async recordsFor(thread: string): Promise<RequestUsage[]> {
+    return thread ? (await this.index()).threads.get(thread) || [] : this.records;
+  }
+  private async buildIndex(): Promise<UsageIndex> {
+    const allModels = new Set<string>(); const models = new Map<string, Set<string>>();
+    const threads = new Map<string, RequestUsage[]>(); const sessions = new Map<string, UsageSession>();
     let batchStarted = Date.now();
     for (let index = 0; index < this.records.length; index++) {
-      if (index % 64 === 0 && (index % 1024 === 0 || Date.now() - batchStarted >= 4)) { await usageYield(); this.check(); batchStarted = Date.now(); }
-      const item = this.records[index]; providers.add(item.provider);
-      if (!provider || item.provider === provider) { models.add(item.model); }
-      const key = item.origin?.threadId || 'unassigned'; let session = sessions.get(key);
+      if (index % 64 === 0 && (index === 0 || Date.now() - batchStarted >= 4)) { await usageYield(); this.check(); batchStarted = Date.now(); }
+      const item = this.records[index];
+      allModels.add(item.model);
+      let providerModels = models.get(item.provider);
+      if (!providerModels) { providerModels = new Set<string>(); models.set(item.provider, providerModels); }
+      providerModels.add(item.model);
+      const key = item.origin?.threadId || 'unassigned';
+      let entries = threads.get(key);
+      if (!entries) { entries = []; threads.set(key, entries); }
+      entries.push(item);
+      let session = sessions.get(key);
       if (!session) { session = new UsageSession(); session.key = key; sessions.set(key, session); }
       if (item.startedAt >= session.startedAt) { session.label = item.origin?.threadTitle || session.label; session.startedAt = item.startedAt; }
     }
-    const result = new UsageOptions(); result.providers = Array.from(providers).sort(); result.models = Array.from(models).sort();
-    result.sessions = Array.from(sessions.values()).sort((a, b) => b.startedAt - a.startedAt || a.key.localeCompare(b.key));
-    return result;
+    return { threads: threads, models: models, providers: Array.from(models.keys()).sort(), allModels: Array.from(allModels).sort(),
+      sessions: Array.from(sessions.values()).sort((a, b) => b.startedAt - a.startedAt || a.key.localeCompare(b.key)) };
   }
   async turns(filter: UsageFilter, thread: string, current?: () => boolean): Promise<UsageGroup[]> {
     const scoped: UsageFilter = { range: filter.range, now: filter.now, provider: filter.provider, model: filter.model, threadId: thread };
@@ -51,23 +85,65 @@ export class UsageQuery {
   }
   async page(filter: UsageFilter, cursor?: UsageCursor, thread: string = '', turn: string = '', current?: () => boolean): Promise<UsageRequestPage> {
     const result = new UsageRequestPage();
+    const scope = thread || filter.threadId;
+    let order = this.ordered.get(scope);
+    if (!order) { order = this.recordsFor(scope).then((records) => this.sortRequests(records)); this.ordered.set(scope, order); }
+    const records = await order;
+    this.check(current);
     const start = usageStart(filter);
-    let batchStarted = Date.now();
-    for (let index = 0; index < this.records.length; index++) {
-      if (index % 64 === 0 && (index % 1024 === 0 || Date.now() - batchStarted >= 4)) { await usageYield(); this.check(); batchStarted = Date.now(); }
-      this.check(current); const item = this.records[index];
-      if (!matchesUsage(item, filter, start) || (thread && (item.origin?.threadId || 'unassigned') !== thread) ||
-        (turn && (item.origin?.turnId || 'unassigned') !== turn)) { continue; }
-      if (cursor && (item.startedAt > cursor.startedAt || (item.startedAt === cursor.startedAt && item.id.localeCompare(cursor.id) <= 0))) { continue; }
-      // Keep just one page plus a look-ahead, even on deep pages. The ID tie-breaker
-      // makes pagination deterministic when many calls share a millisecond.
-      let low = 0; let high = result.records.length;
-      while (low < high) { const middle = Math.floor((low + high) / 2); if (compareUsage(result.records[middle], item) <= 0) { low = middle + 1; } else { high = middle; } }
-      if (low <= USAGE_PAGE_SIZE) { result.records.splice(low, 0, item); if (result.records.length > USAGE_PAGE_SIZE + 1) { result.records.pop(); } }
+    let low = 0; let high = records.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      const item = records[middle];
+      if (item.startedAt > filter.now || (cursor && (item.startedAt > cursor.startedAt ||
+        (item.startedAt === cursor.startedAt && item.id.localeCompare(cursor.id) <= 0)))) { low = middle + 1; }
+      else { high = middle; }
     }
-    if (result.records.length > USAGE_PAGE_SIZE) {
-      result.records.pop(); const last = result.records[result.records.length - 1]; result.next = { id: last.id, startedAt: last.startedAt };
+    let batchStarted = Date.now();
+    for (let index = low; index < records.length; index++) {
+      if (index % 64 === 0 && Date.now() - batchStarted >= 4) { await usageYield(); batchStarted = Date.now(); }
+      this.check(current); const item = records[index];
+      if (filter.range !== 3 && item.startedAt < start) { break; }
+      if (!matchesUsage(item, filter, start) ||
+        (turn && (item.origin?.turnId || 'unassigned') !== turn)) { continue; }
+      if (result.records.length === USAGE_PAGE_SIZE) {
+        const last = result.records[USAGE_PAGE_SIZE - 1];
+        result.next = { id: last.id, startedAt: last.startedAt };
+        break;
+      }
+      result.records.push(item);
     }
     this.check(current); return result;
+  }
+  private async sortRequests(records: RequestUsage[]): Promise<RequestUsage[]> {
+    const batch = 2048;
+    let runs: RequestUsage[][] = [];
+    let since = Date.now();
+    for (let start = 0; start < records.length; start += batch) {
+      if (Date.now() - since >= 4) { await usageYield(); this.check(); since = Date.now(); }
+      runs.push(records.slice(start, start + batch).filter((item) => Number.isFinite(item.startedAt)).sort(compareUsage));
+    }
+    // Sort bounded runs and merge cooperatively. This index is built once per
+    // selected scope, independently of which page or filters requested it.
+    while (runs.length > 1) {
+      const merged: RequestUsage[][] = [];
+      for (let i = 0; i < runs.length; i += 2) {
+        const left = runs[i]; const right = runs[i + 1];
+        if (!right) { merged.push(left); continue; }
+        const ordered: RequestUsage[] = [];
+        let a = 0, b = 0;
+        while (a < left.length || b < right.length) {
+          if (ordered.length % batch === 0 && Date.now() - since >= 4) {
+            await usageYield(); this.check(); since = Date.now();
+          }
+          if (a < left.length && (b === right.length || compareUsage(left[a], right[b]) <= 0)) { ordered.push(left[a++]); }
+          else { ordered.push(right[b++]); }
+        }
+        merged.push(ordered);
+      }
+      runs = merged;
+    }
+    this.check();
+    return runs[0] || [];
   }
 }

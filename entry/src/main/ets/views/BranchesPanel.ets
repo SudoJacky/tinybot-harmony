@@ -56,7 +56,7 @@ export struct BranchesPanel {
           Row({ space: 6 }) {
             if (thread.id === this.app.active.id) { Tag({ text: t("当前"), strong: true }) }
             if (thread.archived) { Tag({ text: t("已归档") }) }
-            Text(thread.messages.length + t(" 条消息 · ") + shortTime(thread.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
+            Text(thread.records.length + t(" 条消息 · ") + shortTime(thread.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
               .fontColor($r('app.color.text_tertiary'))
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)

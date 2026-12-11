@@ -1,7 +1,7 @@
 import { PanelInputs, PanelProbeOptions } from '../model/PanelContract';
 import { Diagnostics } from '../model/Diagnostics';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { webview } from '@kit.ArkWeb';
+import lazy { webview } from '@kit.ArkWeb';
 import { image } from '@kit.ImageKit';
 import { common } from '@kit.AbilityKit';
 import { t } from '../model/I18n';

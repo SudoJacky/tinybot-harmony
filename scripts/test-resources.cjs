@@ -133,7 +133,7 @@ async function main() {
   help.session.setDraft(question); await help.session.send();
   assert.ok(help.requests[0].messages.some(message => message.content.includes(helpName)));
   assert.ok(help.requests[0].messages.every(message => !message.content.includes('## 本地完整备份')));
-  assert.ok(help.requests.at(-1).messages.some(message => message.role === 'tool' && message.content.includes('导出完整备份')));
+  assert.ok(receipts(help).some(content => content.includes('导出完整备份')));
   const expandedHelp = from('model/Skills').expandSkillCommand('/skill:tinybot-help 怎么做一张卡片？', [installedHelp]);
   assert.ok(expandedHelp.includes('guide/life-boards.md') && !expandedHelp.includes('## 做第一张卡片'));
   console.log('PASS normal chat and explicit help discover version-matched, paged user docs without web access or persisted chapter bodies');
@@ -361,19 +361,21 @@ async function main() {
   assert.equal((await racing.repo.load()).threads[0].draft,'typing during resource save');
   console.log('PASS concurrent draft persistence cannot overwrite a committed resource snapshot');
 
-  const team = await fixture(); let parent = 0;
+  const team = await fixture();
+  let parent = 0;
   team.provider.respond = async request => {
-    if (request.tools.some(t => t.function.name === 'team_complete_task')) {
-      assert.ok(!request.tools.some(t => ['skill_manage','mcp_manage'].includes(t.function.name)));
-      return request.messages.some(m => m.role === 'tool') ? reply('internal draft') : reply('',[call('team_complete_task',{summary:'verified evidence',unresolved:[],artifacts:[]})]);
+    if (request.usageOrigin?.threadId !== 'chat') {
+      if (!request.messages.some(m => m.role === 'tool')) return reply('',[create]);
+      assert.ok(request.messages.some(m => m.role === 'tool' && m.content.includes('Resource changes are unavailable')));
+      return reply('verified evidence');
     }
-    if (++parent === 1) return reply('',[call('team_recruit',{goal:'Research',members:[{id:'researcher',instructions:'Research'}],tasks:[{id:'facts',title:'Facts',memberId:'researcher',instructions:'Return evidence',dependencies:[]}]})]);
-    if (parent === 2) return reply('premature final');
-    assert.ok(JSON.stringify(request.messages).includes('verified evidence')); return reply('integrated final');
+    if (++parent === 1) return reply('',[call('subagent',{name:'researcher',prompt:'Return evidence'})]);
+    if (!request.messages.some(m => m.content.includes('verified evidence'))) return reply('',[call('wait_agent', { timeout_ms: 10000 })]);
+    return reply('integrated final');
   };
-  team.session.setDraft('/team research'); await team.session.send();
-  assert.ok(team.session.snapshot().threads[0].messages.at(-1).content.includes('integrated final'));
-  console.log('PASS resource wrappers preserve team completion guards; workers cannot change app resources');
+  team.session.setDraft('research'); await team.session.send(); await team.session.waitForIdle();
+  assert.ok(team.session.snapshot().threads.find(t => t.id === 'chat').messages.at(-1).content.includes('integrated final'));
+  console.log('PASS subagent result delivery through resource wrappers; worker cannot change app resources');
 
   const m = await fixture(); let serverId;
   m.provider.respond = async r => {

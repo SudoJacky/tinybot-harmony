@@ -27,7 +27,7 @@ const CONNECTION_GROUP = 'tinybot.webdav.connections';
 const CONNECTION_PREFIX = CONNECTION_GROUP + '.';
 const vault = new CredentialStore();
 
-function directoryUrl(value: string): string {
+export function webDavDirectoryUrl(value: string): string {
   const address = value.trim();
   if (!/^https:\/\/[^/]/i.test(address) || /[?#\\\u0000-\u001f\u007f]/.test(address)) {
     throw new Error(t('请输入 HTTPS WebDAV 目录地址，地址中不要包含账号、密码、查询参数或片段。'));
@@ -61,7 +61,7 @@ async function store(id: string, saved: WebDavConnection, replace: boolean): Pro
 export async function requireWebDavConnection(id: string): Promise<WebDavConnection> {
   const saved = await connection(id);
   if (!saved) { throw new Error(t('请先保存 WebDAV 连接设置。')); }
-  saved.directory = directoryUrl(saved.directory);
+  saved.directory = webDavDirectoryUrl(saved.directory);
   return saved;
 }
 
@@ -101,7 +101,7 @@ export async function saveWebDavConnection(id: string, name: string, directory: 
   if (!label || label.length > 64 || /[\u0000-\u001f\u007f]/.test(label)) {
     throw new Error(t('WebDAV 连接名称需要 1 至 64 个字符。'));
   }
-  const address = directoryUrl(directory);
+  const address = webDavDirectoryUrl(directory);
   const user = username.trim();
   if (!user || /[:\u0000-\u001f\u007f]/.test(user) || /[\u0000-\u001f\u007f]/.test(password)) {
     throw new Error(t('请输入有效的 WebDAV 账号和密码。'));
@@ -140,7 +140,7 @@ async function checkedShare(id: string, directory: string): Promise<WebDavConnec
   // Existing projects stored a single UUID before multiple connections were supported.
   const separator = id.indexOf('_');
   const saved = await connection(separator < 0 ? LEGACY_ID : id.slice(0, separator));
-  if (!saved || saved.id !== id || directoryUrl(directory) !== directory || !directory.startsWith(directoryUrl(saved.directory))) {
+  if (!saved || saved.id !== id || webDavDirectoryUrl(directory) !== directory || !directory.startsWith(webDavDirectoryUrl(saved.directory))) {
     throw new ToolFailure('SHARED_FOLDER_AUTH_REQUIRED', t('WebDAV 连接已变更，请在项目设置中重新添加云端文件夹。'), 'reselect_shared_folder');
   }
   return saved;

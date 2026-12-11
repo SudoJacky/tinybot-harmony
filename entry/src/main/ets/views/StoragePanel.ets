@@ -5,6 +5,7 @@ import { t } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { StorageUsage } from '../services/StorageUsage';
+import { Cancellation } from '../services/Cancellation';
 import { StorageCategorySummary, StorageEntry, StorageEntryResult, StorageReport, emptyStorageEntryResult,
   emptyStorageReport, storageCategoryKey, storageSize } from '../model/StoragePlan';
 import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
@@ -33,23 +34,27 @@ export struct StoragePanel {
   @State private status: string = '';
   @State private busy: boolean = false;
   private mounted: boolean = false;
-  private revision: number = 0;
+  private scanRequest?: Cancellation;
 
   aboutToAppear(): void { this.mounted = true; this.scan(); }
-  aboutToDisappear(): void { this.mounted = false; this.revision++; }
+  aboutToDisappear(): void { this.mounted = false; this.scanRequest?.cancel(); this.scanRequest = undefined; }
   private context(): common.UIAbilityContext { return this.getUIContext().getHostContext() as common.UIAbilityContext; }
   private locked(): boolean { return this.app.busy || this.busy; }
   // A category page deletes an item; refresh the overview underneath it right away.
   private storageChanged(): void { if (this.mounted) { this.scan(); } }
 
   private async scan(): Promise<void> {
-    const revision = ++this.revision;
+    this.scanRequest?.cancel();
+    const request = new Cancellation();
+    this.scanRequest = request;
     this.loading = true; this.error = '';
     try {
-      const report = await StorageUsage.scan(this.context(), this.app.exportSnapshot());
-      if (this.mounted && revision === this.revision) { this.report = report; this.loading = false; }
+      const report = await StorageUsage.scan(this.context(), await this.app.exportSnapshot(), request);
+      if (this.scanRequest === request) { this.report = report; }
     } catch (error) {
-      if (this.mounted && revision === this.revision) { this.error = (error as Error).message; this.loading = false; }
+      if (this.scanRequest === request) { this.error = (error as Error).message; }
+    } finally {
+      if (this.scanRequest === request) { this.scanRequest = undefined; this.loading = false; }
     }
   }
 
@@ -65,12 +70,12 @@ export struct StoragePanel {
     if (this.locked()) { return; }
     this.busy = true; this.status = ''; this.error = '';
     try {
-      const result = await StorageUsage.cleanSafe(this.context(), this.app.exportSnapshot());
+      const result = await StorageUsage.cleanSafe(this.context(), await this.app.exportSnapshot());
       let message = result.failed > 0 ? t('已释放 {0}，有 {1} 项未能删除。', [storageSize(result.freedBytes), result.failed])
         : t('已释放 {0}。', [storageSize(result.freedBytes)]);
       if (result.incomplete) { message = t('部分目录无法读取，清理可能不完整。') + ' ' + message; }
       this.status = message;
-      await this.scan();
+      if (this.mounted) { await this.scan(); }
     } catch (error) { this.error = (error as Error).message; }
     finally { if (this.mounted) { this.busy = false; } }
   }
@@ -216,10 +221,10 @@ export struct StorageCategoryPanel {
   @State private status: string = '';
   @State private busy: boolean = false;
   private mounted: boolean = false;
-  private revision: number = 0;
+  private loadRequest?: Cancellation;
 
   aboutToAppear(): void { this.mounted = true; this.load(); }
-  aboutToDisappear(): void { this.mounted = false; this.revision++; }
+  aboutToDisappear(): void { this.mounted = false; this.loadRequest?.cancel(); this.loadRequest = undefined; }
   private context(): common.UIAbilityContext { return this.getUIContext().getHostContext() as common.UIAbilityContext; }
   private locked(): boolean { return this.app.busy || this.busy; }
 
@@ -241,13 +246,17 @@ export struct StorageCategoryPanel {
   }
 
   private async load(): Promise<void> {
-    const revision = ++this.revision;
+    this.loadRequest?.cancel();
+    const request = new Cancellation();
+    this.loadRequest = request;
     this.loading = true; this.error = '';
     try {
-      const result = await StorageUsage.entries(this.context(), this.app.exportSnapshot(), this.category);
-      if (this.mounted && revision === this.revision) { this.result = result; this.loading = false; }
+      const result = await StorageUsage.entries(this.context(), await this.app.exportSnapshot(), this.category, request);
+      if (this.loadRequest === request) { this.result = result; }
     } catch (error) {
-      if (this.mounted && revision === this.revision) { this.error = (error as Error).message; this.loading = false; }
+      if (this.loadRequest === request) { this.error = (error as Error).message; }
+    } finally {
+      if (this.loadRequest === request) { this.loadRequest = undefined; this.loading = false; }
     }
   }
 
@@ -274,14 +283,14 @@ export struct StorageCategoryPanel {
     if (this.locked()) { return; }
     this.busy = true; this.error = ''; this.status = '';
     try {
-      const result = await StorageUsage.remove(this.context(), [entry], this.app.exportSnapshot());
+      const result = await StorageUsage.remove(this.context(), [entry], await this.app.exportSnapshot());
       if (result.removed > 0 || result.freedBytes > 0) {
         this.status = result.failed > 0
           ? t('已释放 {0}，有 {1} 项未能删除。', [storageSize(result.freedBytes), result.failed])
           : t('已释放 {0}。', [storageSize(result.freedBytes)]);
         AppStorage.setOrCreate('tinybot.storage.revision', Date.now());
       } else { this.error = t('未能删除，请稍后重试。'); }
-      await this.load();
+      if (this.mounted) { await this.load(); }
     } catch (error) { this.error = (error as Error).message; }
     finally { if (this.mounted) { this.busy = false; } }
   }

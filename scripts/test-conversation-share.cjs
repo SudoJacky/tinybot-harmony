@@ -22,8 +22,9 @@ const source = path.join(root, 'entry/src/main/ets/views/ConversationSharePanel.
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build ConversationSharePanel before testing');
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'ConversationSharePanel');
+const dataSource = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'ShareMessageSource');
 const names = ['aboutToAppear', 'aboutToDisappear', 'removeTemporary', 'ensureActive', 'select', 'selectAll', 'context',
-  'selectImageStyle', 'hideStyleExample', 'generateImage', 'reselect', 'outputImage', 'outputMarkdown'];
+  'selectImageStyle', 'hideStyleExample', 'generateImage', 'cancelImage', 'reselect', 'outputImage', 'outputMarkdown'];
 const methods = names.map(name => component.members.find(node => node.name?.getText(tree) === name).getText(tree)).join('\n');
 const files = new Map(), outputs = [], privacy = { allowed: true };
 const exampleTimers = new Map();
@@ -34,6 +35,7 @@ Diagnostics.configureLogSink(data => diagnosticLogs.push(data));
 let imageCalls = 0, imageBackground, resolveImage, deferImage = false, failOutput = false, failCleanup = false;
 const globals = { exports: {}, console, t, Diagnostics, $r: () => ({ id: 1 }), hostedPrivacy: privacy,
   ...load('ConversationShare'), ...load('ConversationExport'), ...load('ExportMetadata'),
+  ...load('../services/Cancellation'),
   conversationImageTheme, CONVERSATION_EXPORT_WIDTH: 360, STYLE_EXAMPLE_DURATION: 3200,
   loadEditorialTitleFonts: () => {},
   setTimeout: callback => { const id = ++nextExampleTimer; exampleTimers.set(id, callback); return id; },
@@ -44,9 +46,11 @@ const globals = { exports: {}, console, t, Diagnostics, $r: () => ({ id: 1 }), h
   } },
   util: { generateRandomUUID: () => 'test', TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value); } } },
   writeBytes: async (p, bytes) => files.set(p, Buffer.from(bytes)),
-  conversationImage: async (_ctx, sections, capture, background) => {
+  conversationImage: async (_ctx, sections, capture, background, job) => {
     imageCalls++;
+    job.onProgress(1, sections.length * 2 + 1);
     if (deferImage) await new Promise(resolve => { resolveImage = resolve; });
+    job.cancellation.check();
     for (const section of sections) await capture(section);
     imageBackground = background;
     files.set('preview.png', sections.map(s => s.text).join('\n'));
@@ -55,7 +59,7 @@ const globals = { exports: {}, console, t, Diagnostics, $r: () => ({ id: 1 }), h
   exportFile: async (_ctx, p, name) => { if (failOutput) throw Object.assign(Error('disk full'), { code: 28 }); outputs.push({ kind: 'save', name, value: files.get(p) }); },
   shareFile: async (_ctx, p, name) => { outputs.push({ kind: 'share', name, value: files.get(p) }); }
 };
-vm.runInNewContext(ts.transpileModule(`class Probe { ${methods} } exports.Probe = Probe;`, {
+vm.runInNewContext(ts.transpileModule(`${dataSource.getText(tree)} class Probe { ${methods} } exports.Probe = Probe;`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
 }).outputText, globals);
 function panel() {
@@ -88,7 +92,9 @@ function panel() {
   assert.equal(exampleTimers.size, 0, 'leaving clears the example timer');
 
   const view = panel(); view.select('u', false);
-  assert.equal(view.selectedIds.join(), 'a', 'deselecting one retains the other');
+  assert.equal([...view.selectedIds].join(), 'a', 'deselecting one retains the other');
+  assert.equal(view.messageSource.totalCount(), 2);
+  assert.equal(view.messageSource.getData(1).id, 'a');
   await view.generateImage();
   assert.equal(view.previewPath, 'preview.png'); assert.equal(view.previewRatio, .5);
   assert.ok(view.capturedStyles.length > 0);
@@ -127,8 +133,8 @@ function panel() {
     assert.ok(text.includes('tinybot-export-aigc') && text.includes('AI生成内容可能有误'));
   }
   assert.equal(files.size, 0, 'temporary Markdown removed');
-  view.selectAll(); assert.equal(view.selectedIds.length, 2);
-  view.selectAll(); assert.equal(view.selectedIds.length, 0);
+  view.selectAll(); assert.equal(view.selectedIds.size, 2);
+  view.selectAll(); assert.equal(view.selectedIds.size, 0);
   const count = imageCalls; await view.generateImage(); assert.equal(imageCalls, count);
   view.selectAll(); deferImage = true;
   const work = view.generateImage(); await view.generateImage();
@@ -136,6 +142,13 @@ function panel() {
   view.aboutToDisappear(); resolveImage(); await work;
   assert.equal(files.size, 0, 'leaving during rendering removes late output');
   assert.equal(view.previewPath, ''); deferImage = false;
+  const cancellable = panel(); deferImage = true;
+  const rendering = cancellable.generateImage();
+  assert.ok(cancellable.imageTotal > 1); assert.equal(cancellable.imageCompleted, 1);
+  cancellable.cancelImage(); assert.equal(cancellable.imageCancelling, true);
+  resolveImage(); await rendering; deferImage = false;
+  assert.equal(cancellable.imageTotal, 0); assert.equal(cancellable.busy, false);
+  assert.equal(cancellable.error, ''); assert.equal(files.size, 0);
   const beforeCancellation = diagnosticLogs.length;
   const revoked = panel(); privacy.allowed = false; await revoked.outputMarkdown(true);
   assert.equal(revoked.error, '分享已取消'); assert.equal(files.size, 0);

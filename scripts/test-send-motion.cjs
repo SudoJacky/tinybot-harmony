@@ -18,7 +18,7 @@ class SendFrame { constructor(action) { this.action = action; } onFrame() { this
 const globals = { exports: {}, SendFrame, Set, clearTimeout, Edge: { Bottom: 'bottom' }, curves: { springMotion: (...args) => args } };
 vm.runInNewContext(ts.transpileModule(`
 class Bubble { ${methods('common/SendBubbleMotion', 'SendBubbleMotion', ['aboutToAppear', 'aboutToDisappear', 'launch'])} }
-class Panel { ${methods('views/ChatPanel', 'ChatPanel', ['send', 'finishSendFlight'])} }
+class Panel { ${methods('views/ChatPanel', 'ChatPanel', ['send', 'finishSendFlight', 'historyEnd', 'hasNewerMessages'])} }
 exports.Bubble = Bubble; exports.Panel = Panel;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
 function bubble(origin) {
   const frames = [], animations = [];
@@ -49,9 +49,9 @@ assert.deepEqual(tall.animations[0].start, [0, 20, 1, 0.72], 'Oversized content 
 
 function panel(messages = [], signedIn = true, canNavigateNow = true) {
   let update;
-  const value = Object.assign(new globals.exports.Panel(), { thread: { id: 'thread', messages }, sendingMessageId: '',
+  const value = Object.assign(new globals.exports.Panel(), { thread: { id: 'thread', records: messages }, sendingMessageId: '',
     account: { signedIn }, accountRequests: 0, onAccount() { this.accountRequests++; },
-    keyboardFocusRequest: 0, composerFocused: true, clearedFocus: 0,
+    keyboardFocusRequest: 0, composerFocused: true, composerMounted: true, clearedFocus: 0,
     speechActive: () => false, centeredWelcome: () => false, scroller: { scrollEdge() {} }, follow() {},
     getUIContext: () => ({ px2vp: x => x, postFrameCallback() {},
       getFocusController: () => ({ clearFocus() { value.clearedFocus++; } }), getComponentUtils: () => ({
@@ -68,19 +68,19 @@ assert.equal(navigating.value.sendingMessageId, '', 'A navigation lock prevents 
 assert.equal(navigating.value.clearedFocus, 0);
 assert.equal(first.value.clearedFocus, 0, 'Rejected sends keep the keyboard and input focus');
 assert.equal(first.value.composerFocused, true);
-first.value.thread.messages.push({ id: 'first', role: 'user' }); first.update();
+first.value.thread.records.push({ id: 'first', role: 'user' }); first.update();
 assert.equal(first.value.sendingMessageId, 'first', 'First message in an empty thread must fly');
 assert.equal(first.value.clearedFocus, 1, 'An accepted message dismisses the keyboard');
 assert.equal(first.value.composerFocused, false);
 assert.equal(first.value.keyboardFocusRequest, 1, 'Invalidate any pending composer focus request');
 first.value.finishSendFlight('first');
 first.value.composerFocused = true;
-first.value.thread.messages.push({ id: 'queued', role: 'user' }); first.update();
+first.value.thread.records.push({ id: 'queued', role: 'user' }); first.update();
 assert.equal(first.value.sendingMessageId, '', 'Queue/output updates do not replay a completed send');
 assert.equal(first.value.clearedFocus, 1, 'Streaming and queued output do not dismiss a reopened keyboard');
 assert.equal(first.value.composerFocused, true);
 const switched = panel([{ id: 'old', role: 'user' }]); switched.value.thread.id = 'other';
-switched.value.thread.messages.push({ id: 'elsewhere', role: 'user' }); switched.update();
+switched.value.thread.records.push({ id: 'elsewhere', role: 'user' }); switched.update();
 assert.equal(switched.value.sendingMessageId, '', 'A different thread cannot inherit a pending send');
 assert.equal(switched.value.clearedFocus, 0, 'Late updates from another thread do not change keyboard focus');
 console.log('PASS send origin, landing, one-shot lifecycle, history, navigation, tall content, accepted-send keyboard dismissal, rejected send and queued output');

@@ -130,7 +130,7 @@ export struct UsagePanel {
     this.mounted = true; this.refresh();
     this.unsubscribe = UsageLedger.subscribe(() => {
       this.error = UsageLedger.error;
-      if (this.refreshTimer < 0 && this.queryRevision !== UsageLedger.revision) {
+      if (this.refreshTimer < 0 && (this.queryRevision !== UsageLedger.revision || (!this.legacyResolved && UsageLedger.isReady))) {
         this.refreshTimer = setTimeout(() => {
           this.refreshTimer = -1;
           if (this.loading) { this.pendingRefresh = true; } else { this.refresh(); }
@@ -142,10 +142,11 @@ export struct UsagePanel {
     this.pendingFilter = '';
     this.mounted = false; this.generation++; this.detailGeneration++;
     this.unsubscribe?.(); clearTimeout(this.refreshTimer); this.query?.cancel();
+    this.query = undefined; this.refreshTimer = -1;
   }
-  private async refresh(): Promise<void> {
-    const generation = ++this.generation; this.detailGeneration++; this.query?.cancel(); this.loading = true; this.pageLoading = false;
-    const revision = UsageLedger.revision;
+  private queryFor(revision: number): UsageQuery {
+    if (this.query && this.queryRevision === revision && (this.legacyResolved || !UsageLedger.isReady)) { return this.query; }
+    this.query?.cancel();
     let records = UsageLedger.list();
     if (!this.legacyResolved && UsageLedger.isReady) {
       const originals = records;
@@ -165,17 +166,29 @@ export struct UsagePanel {
         return item;
       });
     }
-    const query = new UsageQuery(records); this.query = query;
+    const query = new UsageQuery(records);
+    this.query = query; this.queryRevision = revision;
+    return query;
+  }
+  private async refresh(): Promise<void> {
+    const generation = ++this.generation; this.detailGeneration++; this.loading = true; this.pageLoading = false;
     const filter: UsageFilter = { range: this.range, provider: this.provider, model: this.model, threadId: this.threadFilter, now: Date.now() };
     this.currentFilter = filter;
+    const current = (): boolean => this.mounted && generation === this.generation;
     try {
-      const options = await query.options(this.provider);
-      const summary = await query.summary(filter);
-      if (!this.mounted || generation !== this.generation) { return; }
+      const query = this.queryFor(UsageLedger.revision);
+      const options = await query.options(filter.provider, current);
+      const summary = await query.summary(filter, '', current);
+      if (!current()) { return; }
       this.providers = options.providers; this.models = options.models; this.sessionOptions = options.sessions;
-      this.fullStats = summary; this.queryRevision = revision; this.turnCacheKey = ''; this.applyPages();
+      this.fullStats = summary; this.turnCacheKey = ''; this.applyPages();
       this.error = UsageLedger.error; this.loading = false; await this.loadDetails();
-    } catch (error) { if (this.mounted && generation === this.generation) { this.error = (error as Error).message; this.loading = false; } }
+    } catch (error) {
+      if (current()) {
+        this.query?.cancel(); this.query = undefined;
+        this.error = (error as Error).message; this.loading = false;
+      }
+    }
     finally {
       if (this.mounted && generation === this.generation && this.pendingRefresh) {
         this.pendingRefresh = false;

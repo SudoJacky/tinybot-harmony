@@ -4,8 +4,8 @@ import { ChatViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { ModelChoice, providerModelSpec } from '../model/ProviderProfiles';
 import { ModelMedia } from '../model/ModelMetadata';
 import { ModelMediaGlyphs } from './ModelMediaGlyphs';
-import { Btn, Radius, Space } from '../common/Theme';
-import { Banner } from '../common/Widgets';
+import { Font, Radius, Space, Styles } from '../common/Theme';
+import { Banner, EmptyState } from '../common/Widgets';
 
 class ProviderGroup {
   providerId: string;
@@ -59,64 +59,76 @@ export struct ModelPickerPanel {
 
   @Builder
   groupHeader(name: string) {
-    Text(name).fontFamily(this.appearance.fontFamily).fontSize(12).fontWeight(FontWeight.Medium)
+    Text(name).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
       .fontColor($r('app.color.text_secondary')).width('100%')
-      .padding({ left: 4, top: 8, bottom: 2 })
+      .backgroundColor($r('app.color.surface'))
+      .padding({ left: Space.sm, top: Space.md, bottom: Space.xs })
   }
 
   @Builder
   choiceRow(choice: ModelChoice, media: ModelMedia | undefined) {
-    Row({ space: Space.md }) {
-      Column({ space: 3 }) {
-        Row({ space: 6 }) {
-          Text(choice.modelId).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
-            .flexShrink(1).constraintSize({ minWidth: 0 }).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontWeight(this.isCurrent(choice) ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.isCurrent(choice) ? this.appearance.accent : $r('app.color.text_primary'))
-          if (media) { ModelMediaGlyphs({ media: media }) }
-        }.width('100%')
-        if (this.isDefault(choice)) {
-          Text(t('新对话默认')).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary'))
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Space.sm }) {
+        Column({ space: 2 }) {
+          Row({ space: Space.xs }) {
+            Text(choice.modelId).fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(1)
+              .flexShrink(1).constraintSize({ minWidth: 0 }).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontWeight(this.isCurrent(choice) ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor($r('app.color.text_primary'))
+            if (media) { ModelMediaGlyphs({ media: media }) }
+          }.width('100%')
+          if (this.isDefault(choice)) {
+            Text(t('新对话默认')).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary'))
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (this.isCurrent(choice)) {
+          SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.appearance.accent])
+            .accessibilityLevel('no')
         }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).width(20)
-        .fontColor([this.isCurrent(choice) ? this.appearance.accent : Color.Transparent])
-    }
-    .id('choose-model-' + choice.providerId + '-' + choice.modelId)
-    .width('100%').height(46).padding({ left: 8, right: 4 }).borderRadius(Radius.sm)
-    .hoverEffect(this.app.busy || this.thread.archived || this.app.saveError ? HoverEffect.None : HoverEffect.Highlight)
-    .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) },
-      normal: { .backgroundColor(Color.Transparent) } })
+      }.width('100%')
+    }.id('choose-model-' + choice.providerId + '-' + choice.modelId)
+    .width('100%').constraintSize({ minHeight: 44 }).padding(Space.sm)
+    .attributeModifier(this.isCurrent(choice) ? Styles.ghostActive : Styles.ghost)
+    .accessibilitySelected(this.isCurrent(choice))
     .focusOnTouch(false).enabled(!this.app.busy && !this.thread.archived && !this.app.saveError)
     .onClick(async () => { if (await this.app.selectModel(choice.providerId, choice.modelId)) { this.onSelected(); } })
+  }
+
+  @Builder
+  choices() {
+    if (this.groups().length === 0) {
+      Column() {
+        EmptyState({ icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的模型'), compact: true })
+      }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+    } else {
+      List({ space: Space.xs }) {
+        ForEach(this.groups(), (group: ProviderGroup) => {
+          ListItemGroup({ header: this.groupHeader(group.name), space: Space.xs }) {
+            ForEach(group.choices, (choice: ModelChoice) => {
+              ListItem() { this.choiceRow(choice, this.modelMedia(choice)) }
+            }, (choice: ModelChoice) => choice.providerId + '/' + choice.modelId)
+          }
+        }, (group: ProviderGroup) => group.providerId + ':' +
+          JSON.stringify(group.choices.map((choice: ModelChoice) => choice.modelId)))
+      }.layoutWeight(1).width('100%').scrollBar(BarState.Off).sticky(StickyStyle.Header).edgeEffect(EdgeEffect.Spring)
+    }
   }
 
   build() {
     Column({ space: Space.sm }) {
       Search({ value: this.query, placeholder: t("搜索服务或模型") }).textFont({ family: this.appearance.fontFamily })
-        .placeholderFont({ family: this.appearance.fontFamily }).id('model-search').height(36).enableKeyboardOnFocus(false)
+        .placeholderFont({ family: this.appearance.fontFamily }).id('model-search').height(44).borderRadius(Radius.sm)
+        .enableKeyboardOnFocus(false)
         .backgroundColor($r('app.color.surface_variant')).placeholderColor($r('app.color.text_tertiary'))
         .onChange((value: string) => { this.query = value; })
       if (this.app.modelChoices.length === 0) {
-        Column({ space: Space.md }) {
-          SymbolGlyph($r('sys.symbol.cloud')).fontSize(36).fontColor([$r('app.color.text_tertiary')])
-          Text(this.remote ? t('请先在执行设备配置可用模型。') : t("尚无已启用的模型服务"))
-            .fontFamily(this.appearance.fontFamily).fontSize(15).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
-          if (!this.remote) {
-            Button(t("添加模型服务")).fontFamily(this.appearance.fontFamily).id('picker-add-provider').attributeModifier(Btn.primary).onClick(() => this.onSettings())
-          }
+        Column() {
+          EmptyState({ icon: $r('sys.symbol.cloud'), title: t('尚无已启用的模型服务'), compact: true,
+            caption: this.remote ? t('请先在执行设备配置可用模型。') : '',
+            actionLabel: this.remote ? '' : t('添加模型服务'), actionId: 'picker-add-provider', onAction: () => this.onSettings() })
         }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
       } else {
-        List() {
-          ForEach(this.groups(), (group: ProviderGroup) => {
-            ListItemGroup({ header: this.groupHeader(group.name) }) {
-              ForEach(group.choices, (choice: ModelChoice) => {
-                ListItem() { this.choiceRow(choice, this.modelMedia(choice)) }
-              }, (choice: ModelChoice) => choice.providerId + '/' + choice.modelId)
-            }.borderRadius(Radius.sm).clip(true)
-            .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 8 })
-          }, (group: ProviderGroup) => group.providerId + ':' + group.choices.length)
-        }.layoutWeight(1).width('100%').scrollBar(BarState.Off).sticky(StickyStyle.None).edgeEffect(EdgeEffect.Spring)
+        this.choices()
       }
       if (this.app.error.length > 0) { Banner({ text: this.app.error, compId: 'model-picker-error' }) }
     }.padding(Space.sm).width('100%').height('100%')
