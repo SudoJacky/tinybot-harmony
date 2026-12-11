@@ -1,12 +1,13 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { Chevron } from '../common/Chevron';
+import { systemMaterialAttribute } from '../common/MaterialAttributes';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { SearchPill } from '../common/SearchPill';
 import { t } from '../model/I18n';
 import { CollaborationHistoryEntry } from '../model/DeviceCollaboration';
-import { deviceFormIcon } from '../common/DeviceForm';
+import { deviceFormIcon, IS_PC } from '../common/DeviceForm';
 import { ColorMetrics, FrameCallback, LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { Diagnostics } from '../model/Diagnostics';
@@ -980,6 +981,10 @@ export struct ThreadList {
             .backgroundColor(this.archived || this.projectFilter !== null ? this.appearance.accentContainer : Color.Transparent)
             .accessibilityText(t('筛选对话')).enabled(!this.locked())
             .bindMenu(this.scopeMenu, { systemMaterial: this.appearance.menu, mask: false })
+          if (IS_PC) {
+            IconButton({ animatedIcon: 'newChat', label: t('新建对话'), compId: 'workbench-new-chat',
+              diameter: this.searchHeight(), iconSize: 19, disabled: this.locked(), onTap: () => this.createNewChat() })
+          }
         }.width('100%').height(this.searchHeight()).enabled(!this.searchOpen)
           .accessibilityLevel(this.searchOpen ? 'no-hide-descendants' : 'auto')
         this.searchControl()
@@ -1099,7 +1104,12 @@ export struct ThreadList {
       })
   }
 
-  private showNewChat(): boolean { return !this.selecting && !this.searchOpen; }
+  private showFloatingNewChat(): boolean { return !IS_PC && !this.selecting && !this.searchOpen; }
+
+  private createNewChat(): void {
+    this.onNewChat(this.projectFilter === null && this.workbench ? this.app.activeProject?.id :
+      this.projectFilter === DEEPSEEK_IMPORT_GROUP ? undefined : this.projectFilter || undefined);
+  }
 
   private updateHistoryTopFade(): void {
     const offset = this.historyScroller.currentOffset().yOffset;
@@ -1107,19 +1117,34 @@ export struct ThreadList {
   }
 
   @Builder
+  newChatButtonContent(color: ResourceColor) {
+    Row({ space: Space.sm }) {
+      AnimatedIcon({ iconName: 'newChat', iconSize: 22, tint: color })
+      Text(t('新建')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+        .fontColor(color)
+    }.padding({ left: Space.lg, right: Space.lg })
+  }
+
+  @Builder
   newChatButton() {
-    Button({ type: ButtonType.Capsule }) {
-      Row({ space: Space.sm }) {
-        AnimatedIcon({ iconName: 'newChat', iconSize: 22, tint: $r('app.color.text_primary') })
-        Text(t('新建')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-      }.padding({ left: Space.lg, right: Space.lg })
-    }.id('workbench-new-chat').height(52).constraintSize({ minWidth: 140 }).margin({ bottom: Space.sm })
-      .backgroundColor($r('app.color.surface'))
-      .shadow({ radius: 20, offsetY: 6, color: '#1A000000' }).enabled(!this.locked()).accessibilityText(t('新建对话'))
-      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-      .onClick(() => this.onNewChat(this.projectFilter === null && this.workbench ? this.app.activeProject?.id :
-        this.projectFilter === DEEPSEEK_IMPORT_GROUP ? undefined : this.projectFilter || undefined))
+    if (this.appearance.materialEnabled && this.appearance.control !== undefined) {
+      // Toggle supports native material in the drawer and exposes this action as a button.
+      Toggle({ type: ToggleType.Button, isOn: false }) {
+        this.newChatButtonContent($r('sys.color.font_primary'))
+      }.id('workbench-new-chat-material').height(52).constraintSize({ minWidth: 140 }).margin({ bottom: Space.sm })
+        .padding(0).borderRadius(26).backgroundColor(Color.Transparent).selectedColor(Color.Transparent)
+        .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.appearance.control))
+        .enabled(!this.locked()).accessibilityText(t('新建对话')).accessibilityRole(AccessibilityRoleType.BUTTON)
+        .onClick(() => this.createNewChat())
+    } else {
+      Button({ type: ButtonType.Capsule }) {
+        this.newChatButtonContent($r('app.color.text_primary'))
+      }.id('workbench-new-chat').height(52).constraintSize({ minWidth: 140 }).margin({ bottom: Space.sm })
+        .backgroundColor($r('app.color.surface'))
+        .shadow({ radius: 20, offsetY: 6, color: '#1A000000' }).enabled(!this.locked()).accessibilityText(t('新建对话'))
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .onClick(() => this.createNewChat())
+    }
   }
 
   @Builder
@@ -1192,12 +1217,12 @@ export struct ThreadList {
             }, (id: string) => id || 'ordinary')
         }.id('project-thread-tree').height('100%').width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
           .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
-          .contentEndOffset(this.showNewChat() ? NEW_CHAT_FOOTER_HEIGHT : 0)
-          .onDidScroll(() => this.updateHistoryTopFade())
+          .contentEndOffset(this.showFloatingNewChat() ? NEW_CHAT_FOOTER_HEIGHT : 0)
+          .onDidScroll(() => { if (!IS_PC) { this.updateHistoryTopFade(); } })
           .onReachStart(() => { this.historyTopFade = 0; })
           .onDisAppear(() => { this.historyTopFade = 0; })
       }
-      if (this.showNewChat()) {
+      if (this.showFloatingNewChat()) {
         if (this.historyTopFade > 0) { this.historyFade(GradientDirection.Top, HISTORY_TOP_FADE_HEIGHT); }
         this.historyFade(GradientDirection.Bottom, NEW_CHAT_FOOTER_HEIGHT)
         this.newChatButton()

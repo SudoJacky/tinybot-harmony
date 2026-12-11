@@ -66,11 +66,12 @@ console.log('PASS inactive history skips its content while preserving search and
 
 // Run the emitted toolbar through its collapsed, expanded and multiselect states.
 const icons = new Map(), buttonActions = new Map(), widths = new Map(), labels = [], menuChoices = [];
+let toggleId, toggleAction, toggleMaterial, toggleRole;
 let buttonId, rowId, inputChanged, requestFrame;
 const uiGlobals = {
   t: (value, args = []) => value.replace(/\{(\d+)\}/g, (_, index) => args[index]),
   gradientColor: (color, opacity) => ({ color, opacity }),
-  ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_LARGE_SCREEN: true, Diagnostics: { log() {} },
+  ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_LARGE_SCREEN: true, IS_PC: false, Diagnostics: { log() {} },
   ThreadSearchFrame: class { constructor(action) { this.action = action; } },
   IconButton: class { constructor(_parent, props) { icons.set(props.compId, props); } },
   AnimatedIcon: class {},
@@ -79,6 +80,13 @@ const uiGlobals = {
     key === 'width' ? width => { if (rowId) widths.set(rowId, width); } : () => {} }),
   Button: new Proxy({}, { get: (_, key) => key === 'id' ? id => { buttonId = id; } :
     key === 'onClick' ? action => { buttonActions.set(buttonId, action); } : () => {} }),
+  Toggle: new Proxy({
+    id: id => { toggleId = id; },
+    onClick: action => { toggleAction = action; },
+    attributeModifier: material => { toggleMaterial = material; },
+    accessibilityRole: role => { toggleRole = role; }
+  }, { get: (attrs, key) => attrs[key] || (() => {}) }),
+  ToggleType: { Button: 'button' }, AccessibilityRoleType: { BUTTON: 'button' }, systemMaterialAttribute: material => material,
   TextInput: new Proxy({}, { get: (_, key) => key === 'onChange' ? handler => { inputChanged = handler; } : () => {} }),
   Text: new Proxy({}, { get: (_, key) => key === 'create' ? value => labels.push(value) : () => {} }),
   MenuItem: new Proxy({}, { get: (_, key) => key === 'create' ? item => { if (typeof item === 'function') item(); } : () => {} }),
@@ -108,10 +116,15 @@ uiGlobals.SearchPill = class extends Pill {
   }
 };
 uiGlobals.ViewPU.create = component => { if (component instanceof Pill) component.initialRender(); };
-const Toolbar = probe('views/ThreadList', 'ThreadList', ['historyToolbar','scopeMenu','searchControl','searchRequested','closeSearch',
-  'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',
-  'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','historyFade','updateHistoryTopFade','showNewChat','newChatButton'],
-  { ...uiGlobals, NEW_CHAT_FOOTER_HEIGHT: 84, HISTORY_TOP_FADE_HEIGHT: 36, DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
+function loadToolbar(isPc) {
+  return probe('views/ThreadList', 'ThreadList', ['historyToolbar','scopeMenu','searchControl','searchRequested','closeSearch',
+    'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',
+    'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','historyFade','updateHistoryTopFade',
+    'showFloatingNewChat','createNewChat','newChatButton','newChatButtonContent'],
+    { ...uiGlobals, IS_PC: isPc, NEW_CHAT_FOOTER_HEIGHT: 84, HISTORY_TOP_FADE_HEIGHT: 36,
+      DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
+}
+const Toolbar = loadToolbar(false);
 const focus = [], newChats = [];
 let boardOpens = 0;
 let historyOffset = 0;
@@ -220,6 +233,37 @@ toolbar.endSelection();
 icons.get('thread-selection-cancel').onTap();
 assert.equal(toolbar.selecting, false);
 console.log('PASS search morph, focus and close, project scope, scoped new chat and multiselect');
+
+const material = {};
+for (const workbench of [false, true]) {
+  const target = Object.assign(new Toolbar(), toolbar, {
+    workbench, projectFilter: null, appearance: { materialEnabled: true, control: material }
+  });
+  target.newChatButton();
+  assert.equal(toggleId, 'workbench-new-chat-material');
+  assert.equal(toggleMaterial, material);
+  assert.equal(toggleRole, 'button');
+  toggleAction();
+  assert.equal(newChats.pop(), workbench ? 'current' : undefined);
+  toggleAction = undefined;
+  for (const appearance of [{ materialEnabled: true }, { materialEnabled: false, control: material }]) {
+    target.appearance = appearance;
+    buttonActions.clear();
+    target.newChatButton();
+    assert.equal(typeof buttonActions.get('workbench-new-chat'), 'function');
+    assert.equal(toggleAction, undefined, 'Use a plain capsule when material is unavailable or disabled');
+  }
+}
+const PcToolbar = loadToolbar(true);
+const pcToolbar = Object.assign(new PcToolbar(), toolbar, { desktop: true, projectFilter: null });
+icons.clear(); buttonActions.clear(); labels.length = 0;
+pcToolbar.historyToolbar();
+icons.get('workbench-new-chat').onTap();
+assert.equal(newChats.pop(), 'current');
+pcToolbar.historyItems();
+assert.equal(buttonActions.has('workbench-new-chat'), false);
+assert.equal(labels.includes('新建'), false);
+console.log('PASS phone and tablet use the floating button with supported material, and 2-in-1 uses the toolbar');
 
 // Exercise both initial and retained sidebar props emitted by ArkUI.
 const compiledPage = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/pages/Index.ts');
