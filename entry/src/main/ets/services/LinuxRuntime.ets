@@ -27,6 +27,7 @@ export interface LinuxRuntimeSettings {
   readonly enabled: boolean;
   readonly allowInput: boolean;
   readonly allowOutput: boolean;
+  readonly allowNetwork: boolean;
   readonly timeoutSeconds: number;
   readonly startup: LinuxStartup;
   readonly memoryMiB: number;
@@ -36,6 +37,7 @@ export interface LinuxRuntimeSettingsUpdate {
   enabled?: boolean;
   allowInput?: boolean;
   allowOutput?: boolean;
+  allowNetwork?: boolean;
   timeoutSeconds?: number;
   startup?: LinuxStartup;
   memoryMiB?: number;
@@ -82,13 +84,14 @@ export interface LinuxRuntimeSnapshot {
   history: LinuxJobStatus[];
   assetsReady: boolean;
   memoryInUse?: number;
+  networkInUse?: boolean;
   memoryLimit: number;
   settings: LinuxRuntimeSettings;
 }
 
 class LinuxRuntime {
   private settings: LinuxRuntimeSettings = {
-    enabled: true, allowInput: true, allowOutput: true, timeoutSeconds: 120, startup: 'on-demand', memoryMiB: 192
+    enabled: true, allowInput: true, allowOutput: true, allowNetwork: false, timeoutSeconds: 120, startup: 'on-demand', memoryMiB: 192
   };
   private store?: preferences.Preferences;
   private saving: boolean = false;
@@ -98,6 +101,8 @@ class LinuxRuntime {
   private history: LinuxJobStatus[] = [];
   private assetsReady: boolean = false;
   private memoryInUse?: number;
+  private networkAdapter: boolean = false;
+  private networkInUse?: boolean;
   private memoryLimit: number = 0;
   private diskBytes: number = 0;
   private boot?: Promise<void>;
@@ -134,6 +139,7 @@ class LinuxRuntime {
       if (!saved) { throw new Error(t('Linux 沙盒配置无效。')); }
       const settings: LinuxRuntimeSettings = {
         enabled: saved.enabled, allowInput: saved.allowInput, allowOutput: saved.allowOutput,
+        allowNetwork: saved.allowNetwork === undefined ? false : saved.allowNetwork,
         timeoutSeconds: saved.timeoutSeconds, startup: saved.startup ?? 'on-demand', memoryMiB: saved.memoryMiB ?? 192
       };
       this.validate(settings);
@@ -151,7 +157,7 @@ class LinuxRuntime {
   snapshot(): LinuxRuntimeSnapshot {
     return { available: this.available, ready: this.store !== undefined, saving: this.saving, separateProcess: this.separateProcess,
       terminalInUse: this.terminalInUse, active: this.active ?? (this.starting ? 'warm-up' : undefined), stopping: this.signal?.cancelled === true, fault: this.fault, settingsError: this.settingsError,
-      history: this.history, assetsReady: this.assetsReady, memoryInUse: this.memoryInUse,
+      history: this.history, assetsReady: this.assetsReady, memoryInUse: this.memoryInUse, networkInUse: this.networkInUse,
       memoryLimit: this.memoryLimit, settings: this.settings };
   }
 
@@ -164,7 +170,8 @@ class LinuxRuntime {
 
   private validate(settings: LinuxRuntimeSettings): void {
     if (!settings || typeof settings.enabled !== 'boolean' || typeof settings.allowInput !== 'boolean' ||
-      typeof settings.allowOutput !== 'boolean' || !LINUX_TIMEOUTS.includes(settings.timeoutSeconds) ||
+      typeof settings.allowOutput !== 'boolean' || typeof settings.allowNetwork !== 'boolean' ||
+      !LINUX_TIMEOUTS.includes(settings.timeoutSeconds) ||
       !Number.isSafeInteger(settings.memoryMiB) || settings.memoryMiB < MIN_LINUX_MEMORY ||
       (settings.startup !== 'on-demand' && settings.startup !== 'prewarm')) {
       throw new Error(t('Linux 沙盒配置无效。'));
@@ -184,6 +191,7 @@ class LinuxRuntime {
       enabled: update.enabled ?? this.settings.enabled,
       allowInput: update.allowInput ?? this.settings.allowInput,
       allowOutput: update.allowOutput ?? this.settings.allowOutput,
+      allowNetwork: update.allowNetwork ?? this.settings.allowNetwork,
       timeoutSeconds: update.timeoutSeconds ?? this.settings.timeoutSeconds,
       startup: update.startup ?? this.settings.startup,
       memoryMiB: update.memoryMiB ?? this.settings.memoryMiB
@@ -192,17 +200,28 @@ class LinuxRuntime {
     this.validate(settings);
     await this.editWorkspace(async () => {
       const changePower = settings.enabled !== this.settings.enabled && this.memoryInUse !== undefined && !this.fault;
-      if (changePower) { await this.control.setRunning(settings.enabled); }
+      const changeNetwork = this.networkAdapter && settings.allowNetwork !== this.networkInUse && !this.fault;
+      let linkChanged = false;
+      let powerChanged = false;
       try {
+        if (changeNetwork) { await this.control.setNetwork(settings.allowNetwork); linkChanged = true; }
+        if (changePower) { await this.control.setRunning(settings.enabled); powerChanged = true; }
         store.putSync(SETTINGS_KEY, JSON.stringify(settings));
         await store.flush();
       }
       catch (error) {
         try { store.putSync(SETTINGS_KEY, JSON.stringify(this.settings)); }
-        finally { if (changePower) { await this.control.setRunning(this.settings.enabled); } }
+        finally {
+          try { if (powerChanged) { await this.control.setRunning(this.settings.enabled); } }
+          finally { if (linkChanged) { await this.control.setNetwork(this.networkInUse === true); } }
+        }
         throw error as Error;
       }
       this.settings = settings;
+      if (linkChanged) {
+        this.networkInUse = settings.allowNetwork;
+        Diagnostics.log('info', 'linux-runtime', 'network_changed', { networkEnabled: settings.allowNetwork });
+      }
       if (!settings.enabled) { this.terminals.forEach((view) => view.failed(new Error(t('已停用')))); }
     });
   }
@@ -262,6 +281,7 @@ class LinuxRuntime {
     const started = Date.now();
     const dir = context.cacheDir + EMBEDDED_CACHE;
     const memory = this.settings.memoryMiB;
+    const network = this.settings.allowNetwork;
     let childId: string = '';
     let timer: number = -1;
     let engineStarted = false;
@@ -281,10 +301,10 @@ class LinuxRuntime {
       engineStarted = true;
       if (this.separateProcess) {
         childId = util.generateRandomUUID();
-        native.startLinuxChild(childId, dir, memory).then(() => {
+        native.startLinuxChild(childId, dir, memory, network).then(() => {
           this.fail(new Error('Linux child exited'));
         }, (error: Error) => this.fail(error));
-      } else { native.startEmbeddedLinux(dir, memory); }
+      } else { native.startEmbeddedLinux(dir, memory, network); }
       await this.control.connect(dir);
       await this.serial.connect(dir + '/tty', startup, () => !!this.fault);
       const ready = new Promise<void>((resolve, reject) => {
@@ -294,7 +314,9 @@ class LinuxRuntime {
       await Promise.all([ready, this.control.setRunning(true)]);
       if (this.fault) { throw new Error(this.fault); }
       this.memoryInUse = memory;
-      Diagnostics.log('info', 'linux-runtime', 'guest_ready', { elapsedMs: Date.now() - started });
+      this.networkAdapter = network;
+      this.networkInUse = network;
+      Diagnostics.log('info', 'linux-runtime', 'guest_ready', { elapsedMs: Date.now() - started, networkEnabled: network });
     } catch (error) {
       failure = (error as Error).message || String(error);
       if (engineStarted) {

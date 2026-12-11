@@ -18,6 +18,7 @@ namespace {
 struct Job {
     std::string id, dir, diagnostics, error;
     int32_t memoryMiB = 0;
+    bool network = false;
     int parent = -1, child = -1;
     napi_async_work work = nullptr;
     napi_deferred result = nullptr;
@@ -62,7 +63,7 @@ void Execute(napi_env, void *data)
     auto &job = *static_cast<Job *>(data);
     char name[] = "control";
     NativeChildProcess_Fd control{name, job.child, nullptr};
-    auto parameters = std::to_string(job.memoryMiB) + "\n" + job.dir;
+    auto parameters = std::to_string(job.memoryMiB) + (job.network ? "\n1\n" : "\n0\n") + job.dir;
     NativeChildProcess_Args args{parameters.data(), {&control}};
     int32_t pid = 0;
     int rc = OH_Ability_StartNativeChildProcess("libtinybot_linux_child.so:RunLinuxGuest", args, {}, &pid);
@@ -106,13 +107,13 @@ void Complete(napi_env env, napi_status status, void *data)
 
 napi_value StartChild(napi_env env, napi_callback_info info)
 {
-    size_t argc = 3;
-    napi_value argv[3], promise, label;
+    size_t argc = 4;
+    napi_value argv[4], promise, label;
     auto job = std::make_unique<Job>();
-    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc != 3 ||
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc != 4 ||
         !StringArg(env, argv[0], job->id) || !StringArg(env, argv[1], job->dir) ||
-        !MemoryArg(env, argv[2], job->memoryMiB)) {
-        napi_throw_type_error(env, nullptr, "Expected a guest ID, private directory and memory profile");
+        !MemoryArg(env, argv[2], job->memoryMiB) || napi_get_value_bool(env, argv[3], &job->network) != napi_ok) {
+        napi_throw_type_error(env, nullptr, "Expected a guest ID, private directory, memory profile and network flag");
         return nullptr;
     }
     std::lock_guard<std::mutex> lock(gate);
@@ -137,18 +138,20 @@ napi_value StartChild(napi_env env, napi_callback_info info)
 std::atomic<bool> embeddedStarted{false};
 napi_value StartEmbedded(napi_env env, napi_callback_info info)
 {
-    size_t argc = 2;
-    napi_value parameters[2], value;
+    size_t argc = 3;
+    napi_value parameters[3], value;
     std::string dir;
     int32_t memory = 0;
-    if (napi_get_cb_info(env, info, &argc, parameters, nullptr, nullptr) != napi_ok || argc != 2 ||
-        !StringArg(env, parameters[0], dir) || !MemoryArg(env, parameters[1], memory)) {
-        napi_throw_type_error(env, nullptr, "Expected a private VM directory and memory profile"); return nullptr;
+    bool network = false;
+    if (napi_get_cb_info(env, info, &argc, parameters, nullptr, nullptr) != napi_ok || argc != 3 ||
+        !StringArg(env, parameters[0], dir) || !MemoryArg(env, parameters[1], memory) ||
+        napi_get_value_bool(env, parameters[2], &network) != napi_ok) {
+        napi_throw_type_error(env, nullptr, "Expected a private VM directory, memory profile and network flag"); return nullptr;
     }
     if (embeddedStarted.exchange(true)) { napi_throw_error(env, nullptr, "Linux VM already started"); return nullptr; }
     try {
         auto entry = LoadLinuxEngine();
-        std::thread([entry, dir, memory]() { RunLinuxEngine(entry, dir, memory); }).detach();
+        std::thread([entry, dir, memory, network]() { RunLinuxEngine(entry, dir, memory, network); }).detach();
     } catch (const std::exception &error) {
         embeddedStarted = false;
         napi_throw_error(env, nullptr, error.what()); return nullptr;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build an offline, read-only aarch64 Alpine image on x86_64 Linux.
+# Build the read-only aarch64 Alpine image on x86_64 Linux.
 set -euo pipefail
 if (( EUID != 0 )); then
   echo 'Build the guest as root in a Linux build container or with sudo to preserve APK file ownership.' >&2
@@ -22,11 +22,13 @@ echo 'd78d2a9ebadc8179b3b9063c3316e948f594c833db51eaeabe67f1d044245527  apk.tar.
 2e4c85ae16cabeb53b4145006f883bf8e57d454bd3faff14d35ec7d8a0d05b1a  keys.tar.gz' | sha256sum -c -
 tar -xzf apk.tar.gz sbin/apk.static
 tar -xzf keys.tar.gz etc/apk/keys
-./sbin/apk.static --root "$b/root" --arch aarch64 --keys-dir "$b/etc/apk/keys" --repository "$main" --no-cache --no-scripts --initdb add alpine-baselayout-data musl busybox python3 sqlite e2fsprogs ncurses-terminfo-base
+./sbin/apk.static --root "$b/root" --arch aarch64 --keys-dir "$b/etc/apk/keys" --repository "$main" --no-cache --no-scripts --initdb add alpine-baselayout-data musl busybox python3 sqlite e2fsprogs ncurses-terminfo-base curl ca-certificates-bundle
 # Shell identity comes from the user namespace. Keep password login locked.
 sed -i 's/^root:[^:]*:/root:!:/' root/etc/shadow
 grep -q '^root:!:' root/etc/shadow
 mkdir -p root/{dev/pts,proc,sys,work,tmp,run}
+ln -sfn /run/tinybot/resolv.conf root/etc/resolv.conf
+test -s root/etc/ssl/certs/ca-certificates.crt
 while IFS= read -r applet; do
   mkdir -p "root/$(dirname "$applet")"
   if [[ ! -e "root/$applet" && ! -L "root/$applet" ]]; then ln -s /bin/busybox "root/$applet"; fi
@@ -56,5 +58,5 @@ if [[ ! -f "$out/kernel" ]] || ! echo "$kernel_sha  $out/kernel" | sha256sum --c
   echo "$kernel_sha  kernel" | sha256sum -c -
   install -m 0644 kernel "$out/kernel"
 fi
-install -m 0644 root.qcow2 "$out/root-v5-shell.qcow2"
-sha256sum "$out/root-v5-shell.qcow2" "$out/kernel"
+install -m 0644 root.qcow2 "$out/root-v6-network.qcow2"
+sha256sum "$out/root-v6-network.qcow2" "$out/kernel"

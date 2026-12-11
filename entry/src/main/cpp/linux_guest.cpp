@@ -17,10 +17,12 @@ extern "C" __attribute__((visibility("default"))) void RunLinuxGuest(NativeChild
     if (channel < 0 || !args.entryParams) return;
     const std::string params(args.entryParams);
     const auto divider = params.find('\n');
-    if (divider == std::string::npos) return;
+    if (divider == std::string::npos || params.size() <= divider + 3 || params[divider + 2] != '\n') return;
+    const auto networkFlag = params[divider + 1];
+    if (networkFlag != '0' && networkFlag != '1') return;
     const auto memory = std::atoi(params.c_str());
     if (!LinuxMemorySupported(memory)) return;
-    const auto directory = params.substr(divider + 1);
+    const auto directory = params.substr(divider + 3);
     std::thread([channel]() {
         char byte;
         while (read(channel, &byte, 1) < 0 && errno == EINTR) {}
@@ -29,7 +31,7 @@ extern "C" __attribute__((visibility("default"))) void RunLinuxGuest(NativeChild
 
     if (dup2(channel, STDERR_FILENO) < 0) return;
     try {
-        int status = RunLinuxEngine(LoadLinuxEngine(), directory, memory);
+        int status = RunLinuxEngine(LoadLinuxEngine(), directory, memory, networkFlag == '1');
         if (status) dprintf(channel, "QEMU exit %d", status);
         _exit(status);
     } catch (const std::exception &error) {

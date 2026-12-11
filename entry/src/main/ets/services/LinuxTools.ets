@@ -22,14 +22,17 @@ export class LinuxTools implements AgentTools {
 
   definitions(): ToolDefinition[] {
     if (!linuxRuntime.toolEnabled) { return []; }
-    const settings = linuxRuntime.snapshot().settings;
+    const runtime = linuxRuntime.snapshot();
+    const settings = runtime.settings;
     const properties: Record<string, ToolProperty> = {
       'language': { type: 'string', description: 'Interpreter.', enum: ['shell', 'python'] },
       'source': { type: 'string', description: 'Program source.' },
       'session': { type: 'string', enum: ['terminal', 'workspace'],
         description: 'Default terminal uses the user’s live interactive shell. Select workspace for project files and mounted folders.' }
     };
-    let description = 'Run shell or Python in the app’s single offline ARM64 Alpine Linux. By default shell source executes in the ' +
+    const network = (runtime.networkInUse ?? settings.allowNetwork) ? 'Sandbox network access is enabled. ' : 'The sandbox is offline. ';
+    let description = 'Run shell or Python in the app’s single ARM64 Alpine Linux. ' + network +
+      'By default shell source executes in the ' +
       'live terminal as sandbox root (UID 0 in its user namespace): cd, exported variables and shell PID are shared with the user and other chats. Python inherits that environment. ' +
       'If the user is typing or running a foreground command, wait. The workspace session runs a private task in /work in the same Linux; ' +
       'inputPath or outputPath automatically select workspace. Python sqlite3 and the sqlite3 CLI are installed. ';

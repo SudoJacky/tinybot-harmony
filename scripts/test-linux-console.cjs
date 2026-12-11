@@ -105,6 +105,12 @@ async function main() {
   sockets.at(-1).emit([0, 84, 66, 67, 49]);
   assert.match(events.at(-1), /Invalid Linux console startup response/);
   await broken.close();
+  const networkFailure = new LinuxSerial(observer);
+  await networkFailure.connect('/cache/tty', new Cancellation());
+  sockets.at(-1).emit([78]);
+  assert.match(events.at(-1), /guest network setup failed/);
+  assert.equal(networkFailure.ready, false);
+  await networkFailure.close();
 
   const { LinuxControl } = load(path.join(root, 'services/LinuxControl'));
   const failures = [];
@@ -125,6 +131,10 @@ async function main() {
   await tick();
   qmp.emit(Buffer.from('{"id":2,"return":{}}\n{"id":3,"error":{"desc":"denied"}}\n'));
   await assert.rejects(pause, /denied/);
+  const disconnect = control.setNetwork(false);
+  assert.deepEqual(JSON.parse(qmp.sent.at(-1)), { execute: 'set_link', id: 4, arguments: { name: 'tinybot-net', up: false } });
+  qmp.emit(Buffer.from('{"id":4,"return":{}}\n'));
+  await disconnect;
   const interruptedControl = control.setRunning(true);
   await tick(); await qmp.close();
   await assert.rejects(interruptedControl, /closed its control connection/);

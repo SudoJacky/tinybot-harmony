@@ -33,18 +33,19 @@ inline bool LinuxMemorySupported(int memoryMiB)
     return memoryMiB >= 192 && memoryMiB <= LinuxMemoryLimitMiB();
 }
 
-inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int memoryMiB)
+inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int memoryMiB, bool network)
 {
-    const auto assets = dir.substr(0, dir.rfind('/')) + "/tinybot-linux-assets-v5-shell";
+    const auto assets = dir.substr(0, dir.rfind('/')) + "/tinybot-linux-assets-v6-network";
     std::vector<std::string> options = {
         "tinybot-linux", "-no-user-config", "-nodefaults",
         "-machine", "virt,gic-version=2", "-accel", "tcg,thread=single,tb-size=32",
         "-cpu", "max,sve=off", "-m", std::to_string(memoryMiB), "-smp", "1", "-display", "none",
         "-chardev", "socket,id=terminal,path=" + dir + "/tty,server=on,wait=off",
         "-device", "virtio-serial-pci,id=ttybus,addr=7",
-        "-device", "virtserialport,bus=ttybus.0,nr=1,chardev=terminal,name=tinybot.terminal", "-monitor", "none", "-nic", "none",
-        "-kernel", assets + "/kernel", "-append", "root=/dev/vda ro rootwait console=tty0 init=/linux-init panic=1",
-        "-drive", "if=none,id=root,format=qcow2,readonly=on,file=" + assets + "/root-v5-shell.qcow2",
+        "-device", "virtserialport,bus=ttybus.0,nr=1,chardev=terminal,name=tinybot.terminal", "-monitor", "none",
+        "-kernel", assets + "/kernel", "-append",
+        std::string("root=/dev/vda ro rootwait console=tty0 init=/linux-init panic=1") + (network ? " tinybot.network=1" : ""),
+        "-drive", "if=none,id=root,format=qcow2,readonly=on,file=" + assets + "/root-v6-network.qcow2",
         "-device", "virtio-blk-pci,drive=root,addr=4",
         "-drive", "if=none,id=job,format=raw,file=" + dir + "/exchange",
         "-device", "virtio-blk-pci,drive=job,addr=5",
@@ -52,6 +53,12 @@ inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int me
         "-device", "virtio-blk-pci,drive=workspace,addr=6",
         "-S", "-no-reboot", "-no-shutdown", "-qmp", "unix:" + dir + "/qmp,server=on,wait=off"
     };
+    if (network) {
+        options.insert(options.end(), {"-netdev", "user,id=tinybot-net,ipv6=off",
+            "-device", "virtio-net-pci,netdev=tinybot-net,addr=8"});
+    } else {
+        options.insert(options.end(), {"-nic", "none"});
+    }
     std::vector<char *> argv;
     for (auto &option : options) argv.push_back(option.data());
     argv.push_back(nullptr);

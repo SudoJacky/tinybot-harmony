@@ -20,6 +20,7 @@ const boots = [];
 let serialEvents;
 let beforeGuestReady;
 const power = [];
+const links = [];
 const MIB = 1024 * 1024;
 const TREE_OFFSET = 4 * MIB;
 const LARGE_FILE = Buffer.alloc(5 * MIB + 42, 0x65);
@@ -92,9 +93,9 @@ function info(file) {
 const native = {
   linuxMemoryLimit: () => 2048,
   linuxStorageBytes: () => 24 * MIB,
-  startEmbeddedLinux(dir, memoryMiB) { boots.push({ mode: 'phone', memoryMiB, dir, bootHeader: files.get(dir + '/exchange').subarray(0, 4).toString('hex') }); },
-  startLinuxChild(id, dir, memoryMiB) {
-    boots.push({ mode: 'tablet', memoryMiB, dir, bootHeader: files.get(dir + '/exchange').subarray(0, 4).toString('ascii') });
+  startEmbeddedLinux(dir, memoryMiB, network) { boots.push({ mode: 'phone', memoryMiB, network, dir, bootHeader: files.get(dir + '/exchange').subarray(0, 4).toString('hex') }); },
+  startLinuxChild(id, dir, memoryMiB, network) {
+    boots.push({ mode: 'tablet', memoryMiB, network, dir, bootHeader: files.get(dir + '/exchange').subarray(0, 4).toString('ascii') });
     return new Promise(() => {});
   },
   async packLinuxDirectory(dir, name, fd, offset) {
@@ -177,6 +178,7 @@ const platform = {
   './LinuxControl': { LinuxControl: class {
     async connect(dir) { assert.ok(files.has(dir + '/exchange')); }
     async setRunning(running) { power.push(running); if (running) { if (beforeGuestReady) await beforeGuestReady(); serialEvents.ready(); } }
+    async setNetwork(online) { links.push(online); }
   } },
   './LinuxSerial': { LinuxSerial: class {
     constructor(events) { this.events = events; }
@@ -231,7 +233,7 @@ async function main() {
   const context = { cacheDir: '/cache', filesDir: '/entry/files', getApplicationContext: () => ({ filesDir: '/files' }), resourceManager: {
     getRawFdSync(name) {
       loading.push(name);
-      if (brokenImage && name === 'linux/root-v5-shell.qcow2') throw new Error('Image unavailable');
+      if (brokenImage && name === 'linux/root-v6-network.qcow2') throw new Error('Image unavailable');
       const data = Buffer.from(name);
       files.set('hap/' + name, Buffer.concat([Buffer.from('zip'), data, Buffer.from('end')]));
       return { fd: 'hap/' + name, offset: 3, length: data.length };
@@ -258,6 +260,7 @@ async function main() {
   saved = JSON.stringify({ enabled: true, allowInput: true, allowOutput: true, timeoutSeconds: 120 });
   linuxRuntime.initialize(context);
   assert.equal(linuxRuntime.snapshot().settings.memoryMiB, 192);
+  assert.equal(linuxRuntime.snapshot().settings.allowNetwork, false, 'Legacy settings remain offline');
   await linuxRuntime.prewarmOnStartup(context);
   assert.equal(jobs.length, 0);
   assert.deepEqual(properties(), ['language', 'source', 'session', 'inputPath', 'outputPath']);
@@ -266,7 +269,7 @@ async function main() {
   assert.equal(findSettings('Linux Runtime', [], false)[0].route, 'sandbox-management');
   assert.equal(findSettings('沙盒管理', [], false)[0].route, 'sandbox-management');
 
-  const settings = { enabled: true, allowInput: false, allowOutput: false, timeoutSeconds: 30, startup: 'on-demand', memoryMiB: 256 };
+  const settings = { enabled: true, allowInput: false, allowOutput: false, allowNetwork: false, timeoutSeconds: 30, startup: 'on-demand', memoryMiB: 256 };
   await linuxRuntime.save(settings);
   assert.deepEqual(JSON.parse(saved), settings);
   assert.deepEqual(properties(), ['language', 'source', 'session']);
@@ -351,9 +354,9 @@ async function main() {
   await linuxRuntime.warmUp(context);
   assert.equal(linuxRuntime.snapshot().memoryInUse, 256);
   assert.equal(boots.length, 1);
-  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v5-shell.qcow2', 'linux/root-v5-shell.qcow2']);
-  const image = '/cache/tinybot-linux-assets-v5-shell/root-v5-shell.qcow2';
-  assert.equal(files.get(image).toString(), 'linux/root-v5-shell.qcow2');
+  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v6-network.qcow2', 'linux/root-v6-network.qcow2']);
+  const image = '/cache/tinybot-linux-assets-v6-network/root-v6-network.qcow2';
+  assert.equal(files.get(image).toString(), 'linux/root-v6-network.qcow2');
 
   const started = new Promise(resolve => { nativeStarted = resolve; });
   const parent = new Cancellation();
@@ -419,14 +422,18 @@ async function main() {
   assert.equal(requests.at(-1).mounts, undefined);
   assert.deepEqual(requests.at(-1).project, []);
 
-  await linuxRuntime.save({ startup: 'prewarm' });
+  assert.equal(boots[0].network, false, 'The embedded guest started without a network adapter');
+  await linuxRuntime.save({ startup: 'prewarm', allowNetwork: true });
+  assert.equal(linuxRuntime.snapshot().networkInUse, false, 'An offline boot cannot attach an adapter until restart');
+  assert.match(catalog.definitions()[0].function.description, /sandbox is offline/);
+  assert.deepEqual(links, []);
   deviceInfo.deviceType = 'tablet';
   modules.delete(runtimeModule);
   const restored = load(runtimeModule).linuxRuntime;
   restored.initialize(context);
   assert.equal(restored.snapshot().ready, true);
   assert.deepEqual(JSON.parse(JSON.stringify(restored.snapshot().settings)), {
-    ...settings, timeoutSeconds: 60, allowInput: true, allowOutput: true, startup: 'prewarm', memoryMiB: customMemory
+    ...settings, timeoutSeconds: 60, allowInput: true, allowOutput: true, allowNetwork: true, startup: 'prewarm', memoryMiB: customMemory
   });
   const count = requests.length;
   const stop = new Cancellation();
@@ -438,6 +445,20 @@ async function main() {
   await Promise.all([attached, restored.prewarmOnStartup(context), restored.prewarmOnStartup(context)]);
   assert.equal(boots.length, 2);
   assert.equal(boots.at(-1).mode, 'tablet');
+  assert.equal(boots.at(-1).network, true);
+  assert.equal(restored.snapshot().networkInUse, true);
+  await restored.save({ allowNetwork: false });
+  assert.equal(restored.snapshot().networkInUse, false);
+  assert.deepEqual(links, [false]);
+  failFlush = true;
+  await assert.rejects(restored.save({ allowNetwork: true }), /flush failed/);
+  failFlush = false;
+  assert.deepEqual(links, [false, true, false], 'Rollback restores the existing guest link');
+  assert.equal(restored.snapshot().settings.allowNetwork, false);
+  assert.equal(restored.snapshot().networkInUse, false);
+  await restored.save({ allowNetwork: true });
+  assert.equal(restored.snapshot().networkInUse, true);
+  assert.equal(links.at(-1), true);
   assert.equal(boots.at(-1).bootHeader, 'TBW1');
   assert.equal(loading.length, 3, 'Restart reused the installed images');
   assert.equal(requests.length, count);
@@ -475,17 +496,17 @@ async function main() {
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v5-shell.qcow2'));
-  assert.equal(files.get(image).toString(), 'linux/root-v5-shell.qcow2');
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v6-network.qcow2'));
+  assert.equal(files.get(image).toString(), 'linux/root-v6-network.qcow2');
   installTime++;
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v5-shell.qcow2'));
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v6-network.qcow2'));
   await linuxRuntime.save({ enabled: false });
   assert.equal(catalog.definitions().length, 0);
   await assert.rejects(linuxRuntime.runConsole(context, {}, new Cancellation()), { code: 'TOOL_UNAVAILABLE' });
   await assert.rejects(tools.execute(call({}), new Cancellation()), { code: 'TOOL_UNAVAILABLE' });
   await assert.rejects(linuxRuntime.warmUp(context), { code: 'TOOL_UNAVAILABLE' });
   assert.equal(power.at(-1), false);
-  console.log('PASS Linux streaming exchange, large directory trees, project migration and rollback, custom memory, permissions and cancellation');
+  console.log('PASS Linux streaming exchange, directory trees, project migration, memory, network opt-in and live link rollback');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

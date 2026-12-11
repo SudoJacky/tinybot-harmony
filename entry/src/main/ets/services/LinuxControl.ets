@@ -4,7 +4,8 @@ import { socket } from '@kit.NetworkKit';
 
 interface QmpError { desc: string; }
 interface QmpMessage { QMP?: Object; event?: string; id?: number; error?: QmpError; }
-interface QmpCommand { execute: string; id: number; }
+interface QmpLinkArguments { name: string; up: boolean; }
+interface QmpCommand { execute: string; id: number; arguments?: QmpLinkArguments; }
 
 function pause(): Promise<void> { return new Promise<void>((resolve) => setTimeout(resolve, 30)); }
 
@@ -66,10 +67,10 @@ export class LinuxControl {
     return this.reply;
   }
 
-  private async command(name: string): Promise<void> {
+  private async command(name: string, args?: QmpLinkArguments): Promise<void> {
     if (!this.client || this.fault) { throw new Error(this.fault || 'Linux control socket is unavailable'); }
     this.reply = undefined;
-    const cmd: QmpCommand = { execute: name, id: ++this.sequence };
+    const cmd: QmpCommand = { execute: name, id: ++this.sequence, arguments: args };
     await this.client.send({ data: JSON.stringify(cmd) + '\n' });
     await this.until(() => this.reply !== undefined, 5000, name);
     const message = this.lastReply();
@@ -102,5 +103,9 @@ export class LinuxControl {
 
   async setRunning(running: boolean): Promise<void> {
     await this.command(running ? 'cont' : 'stop');
+  }
+
+  async setNetwork(online: boolean): Promise<void> {
+    await this.command('set_link', { name: 'tinybot-net', up: online });
   }
 }

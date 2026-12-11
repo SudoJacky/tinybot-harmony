@@ -188,7 +188,7 @@ export struct SandboxManagementPanel {
             Text(this.status()).id('linux-runtime-status').fontFamily(this.appearance.fontFamily)
               .fontSize(Font.body).fontColor($r('app.color.text_primary'))
             if (this.runtime.available) {
-              Text(t('Alpine Linux · ARM64 · 离线')).fontFamily(this.appearance.fontFamily)
+              Text(this.runtime.networkInUse ? t('Alpine Linux · ARM64 · 联网模式') : t('Alpine Linux · ARM64 · 离线')).fontFamily(this.appearance.fontFamily)
                 .fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
               Text((this.runtime.separateProcess ? t('独立进程') : t('应用内虚拟机')) + ' · 1 vCPU · ' +
                 (this.runtime.memoryInUse ?? this.runtime.settings.memoryMiB) + ' MiB')
@@ -228,6 +228,12 @@ export struct SandboxManagementPanel {
               SwitchRow({ title: t('打开应用后预热'), isOn: this.runtime.settings.startup === 'prewarm',
                 disabled: this.locked() || !this.runtime.settings.enabled, compId: 'linux-runtime-startup',
                 onChange: (value: boolean) => this.save({ startup: value ? 'prewarm' : 'on-demand' }) })
+              RowDivider()
+              SwitchRow({ title: t('允许沙盒联网'), isOn: this.runtime.settings.allowNetwork,
+                subtitle: this.runtime.networkInUse !== undefined && this.runtime.networkInUse !== this.runtime.settings.allowNetwork ?
+                  t('联网设置将在应用重启后生效。') : '',
+                disabled: this.locked() || !this.runtime.settings.enabled, compId: 'linux-runtime-network',
+                onChange: (value: boolean) => this.save({ allowNetwork: value }) })
               RowDivider()
               SwitchRow({ title: t('允许从工作区导入文件'), isOn: this.runtime.ready && this.runtime.settings.allowInput,
                 disabled: this.locked() || !this.runtime.settings.enabled, compId: 'linux-runtime-import',

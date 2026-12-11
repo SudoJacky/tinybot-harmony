@@ -88,12 +88,19 @@ fi
 if ! grep -q 'cxl_fmws_get_all_sorted' "$q/hw/cxl/cxl-host-stubs.c"; then
   printf '\nGSList *cxl_fmws_get_all_sorted(void) { return NULL; }\n' >> "$q/hw/cxl/cxl-host-stubs.c"
 fi
-printf 'CONFIG_ARM_VIRT=y\nCONFIG_VIRTIO_BLK=y\nCONFIG_VIRTIO_SERIAL=y\nCONFIG_VIRTIO_PCI=y\n' > "$q/configs/devices/aarch64-softmmu/tinybot.mak"
+printf 'CONFIG_ARM_VIRT=y\nCONFIG_VIRTIO_BLK=y\nCONFIG_VIRTIO_SERIAL=y\nCONFIG_VIRTIO_PCI=y\nCONFIG_VIRTIO_NET=y\n' > "$q/configs/devices/aarch64-softmmu/tinybot.mak"
 mkdir -p "$b/qemu"; cd "$b/qemu"
-extra="-fPIC -I$p/include -D_UAPI_LINUX_VIRTIO_VSOCK_H -D_UAPI_LINUX_VIRTIO_TYPES_H -D_UAPI_LINUX_VIRTIO_RING_H -D_UAPI_LINUX_VIRTIO_PMEM_H -D_UAPI_LINUX_VIRTIO_IOMMU_H -D_UAPI_LINUX_VIRTIO_FS_H -D_UAPI_LINUX_VIRTIO_CONSOLE_H -D_UAPI_LINUX_VIRTIO_CONFIG_H -D_LINUX_SYSINFO_H -D__user= -D__force="
-"$q/configure" --cc="$CC" --cxx="$CXX" --host-cc=cc --cpu="$arch" --cross-prefix="" --target-list=aarch64-softmmu --without-default-features --without-default-devices --with-devices-aarch64=tinybot --enable-tcg --enable-tcg-interpreter --enable-lto -Db_lto_mode=thin --enable-fdt=system --disable-docs --disable-werror --disable-rust --with-coroutine=sigaltstack --extra-cflags="$extra" --extra-ldflags="-L$p/lib"
+extra="-fPIC -I$p/include -D_UAPI_LINUX_VIRTIO_VSOCK_H -D_UAPI_LINUX_VIRTIO_TYPES_H -D_UAPI_LINUX_VIRTIO_RING_H -D_UAPI_LINUX_VIRTIO_PMEM_H -D_UAPI_LINUX_VIRTIO_NET_H -D_UAPI_LINUX_VIRTIO_IOMMU_H -D_UAPI_LINUX_VIRTIO_FS_H -D_UAPI_LINUX_VIRTIO_CONSOLE_H -D_UAPI_LINUX_VIRTIO_CONFIG_H -D_LINUX_SYSINFO_H -D__user= -D__force="
+# Use QEMU's pinned libslirp subproject as a static dependency of the TCI library.
+"$q/configure" --cc="$CC" --cxx="$CXX" --host-cc=cc --cpu="$arch" --cross-prefix="" --target-list=aarch64-softmmu --without-default-features --without-default-devices --with-devices-aarch64=tinybot --enable-tcg --enable-tcg-interpreter --enable-lto -Db_lto_mode=thin --enable-fdt=system --enable-slirp -Dslirp:default_library=static --disable-docs --disable-werror --disable-rust --with-coroutine=sigaltstack --extra-cflags="$extra" --extra-ldflags="-L$p/lib"
 ninja -j"$jobs" libqemu-system-aarch64.so
 grep -Eq '^#define CONFIG_TCG_INTERPRETER( 1)?$' config-host.h
+grep -Eq '^#define CONFIG_SLIRP( 1)?$' config-host.h
+dependencies=$(readelf -d libqemu-system-aarch64.so | grep NEEDED)
+if [[ $dependencies == *libslirp.so* ]]; then
+  echo 'The TCI engine must link libslirp statically.' >&2
+  exit 1
+fi
 out="$repo/entry/libs/$abi"
 mkdir -p "$out"
 llvm-strip -o "$out/libqemu-system-aarch64-tci.so" libqemu-system-aarch64.so
@@ -102,4 +109,4 @@ if [[ "$api" != qemu_system_entry ]]; then
   echo "Unexpected exported engine functions: $api" >&2
   exit 1
 fi
-readelf -d "$out/libqemu-system-aarch64-tci.so" | grep NEEDED
+printf '%s\n' "$dependencies"

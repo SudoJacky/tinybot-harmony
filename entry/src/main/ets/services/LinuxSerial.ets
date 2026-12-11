@@ -37,6 +37,10 @@ export class LinuxSerial {
     if (this.stopping) { return; }
     const bytes = new Uint8Array(buffer);
     let offset = 0;
+    if (this.marker === 0 && bytes[0] === 78) { // N: guest init could not configure the network.
+      this.fail(new Error('Linux guest network setup failed'));
+      return;
+    }
     while (this.marker < READY.length && offset < bytes.length) {
       if (bytes[offset++] !== READY[this.marker++]) {
         this.fail(new Error('Invalid Linux console startup response'));

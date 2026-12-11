@@ -17,7 +17,7 @@ export interface LogFields {
   round?: number; revision?: number; threads?: number; changedThreads?: number; selected?: number;
   requests?: number; panels?: number; boards?: number;
   enabled?: boolean; failed?: boolean; cancelled?: boolean; uncertain?: boolean; speaking?: boolean; preflight?: boolean; closed?: boolean;
-  streaming?: boolean; ready?: boolean; hasModel?: boolean; retryable?: boolean;
+  streaming?: boolean; ready?: boolean; hasModel?: boolean; retryable?: boolean; networkEnabled?: boolean;
   protocol?: string; phase?: string; action?: string; policy?: string; scheme?: string; library?: string; status?: string; balanceAdapter?: string;
   threadId?: string; messageId?: string; sessionId?: string; providerId?: string; previewId?: string; surfaceId?: string;
   channel?: string;
@@ -92,7 +92,7 @@ EVENTS.mermaid = ['startup_timeout', 'render_timeout', 'script_failed', 'diagram
 EVENTS.preview = ['failed', 'captured', 'thumbnail_failed', 'surface_moved', 'compare_reference_failed', 'cleanup_failed'];
 EVENTS.sandbox = ['execution_failed', 'orchestration_failed'];
 EVENTS['linux-console'] = ['session_failed', 'clipboard_failed', 'menu_failed', 'appearance_failed'];
-EVENTS['linux-runtime'] = ['settings_load_failed', 'settings_save_failed', 'job_failed', 'images_ready', 'prepare_failed', 'guest_ready', 'guest_failed', 'startup_prewarm_failed'];
+EVENTS['linux-runtime'] = ['settings_load_failed', 'settings_save_failed', 'job_failed', 'images_ready', 'prepare_failed', 'guest_ready', 'guest_failed', 'startup_prewarm_failed', 'network_changed'];
 EVENTS.tool = ['failed', 'partial'];
 EVENTS.workspace = ['mutation_failed', 'listing_failed', 'preview_failed', 'folder_support_failed', 'folder_picker_support_failed',
   'folder_persist_failed', 'folder_activate_failed', 'folder_revoke_failed', 'folder_startup_failed'];
@@ -118,7 +118,7 @@ const NUMBERS: string[] = ['sdk', 'line', 'operationId', 'instanceId', 'generati
   'commonMessages', 'sharedCharacters', 'systemHash', 'toolsHash', 'dataVersion',
   'messages', 'tools', 'nodes', 'keys', 'width', 'height', 'widthVp', 'request', 'chunk', 'eventCode', 'newChats', 'skippedChats', 'level', 'style',
   'tokens', 'budget', 'removed', 'retained', 'duplicates', 'characters', 'added', 'updated', 'round', 'revision', 'threads', 'changedThreads', 'selected', 'requests', 'panels', 'boards', 'timeoutSeconds'];
-const BOOLEANS: string[] = ['initialSupported', 'supported', 'available', 'pageSceneObserver', 'mounted', 'attached', 'visible', 'foreground', 'enabled', 'failed', 'cancelled', 'uncertain', 'speaking', 'preflight', 'closed', 'streaming', 'ready', 'hasModel', 'retryable', 'isolated', 'selfTest'];
+const BOOLEANS: string[] = ['initialSupported', 'supported', 'available', 'pageSceneObserver', 'mounted', 'attached', 'visible', 'foreground', 'enabled', 'failed', 'cancelled', 'uncertain', 'speaking', 'preflight', 'closed', 'streaming', 'ready', 'hasModel', 'retryable', 'isolated', 'selfTest', 'networkEnabled'];
 const REFERENCES: string[] = ['threadId', 'messageId', 'sessionId', 'providerId', 'previewId', 'surfaceId', 'serverId'];
 const STRINGS: Record<string, string[]> = {};
 STRINGS.channel = ['answer', 'reasoning'];

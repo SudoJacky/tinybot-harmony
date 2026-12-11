@@ -13,4 +13,14 @@ if [ "$#" -ne 1 ] || [ ! -c "$1" ]; then
   exit 1
 fi
 /bin/busybox chmod 600 "$1" /dev/vdb /dev/vdc
+: > /run/tinybot/resolv.conf
+if /bin/busybox grep -qw 'tinybot.network=1' /proc/cmdline; then
+  if ! /bin/busybox ip link set lo up || ! /bin/busybox ip link set eth0 up ||
+     ! /bin/busybox ip addr add 10.0.2.15/24 dev eth0 ||
+     ! /bin/busybox ip route add default via 10.0.2.2 dev eth0; then
+    printf 'N' > "$1" # Report startup failure on the VirtIO terminal before the handshake.
+    exit 1
+  fi
+  printf 'nameserver 10.0.2.3\n' > /run/tinybot/resolv.conf
+fi
 exec /usr/bin/python3 -I -S -B /linux-console.pyc "$1"
