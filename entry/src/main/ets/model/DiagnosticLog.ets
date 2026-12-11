@@ -60,7 +60,7 @@ EVENTS.backup = ['started', 'restored', 'restore_prepared', 'key_decrypt_failed'
   'restore_completed', 'restore_failed', 'local_export_failed', 'local_import_failed', 'startup_capture_failed', 'startup_marker_failed', 'startup_lookup_failed',
   'cloud_retry_finished', 'cloud_failed', 'cloud_retry', 'cloud_sync_progress', 'cloud_sync_finished', 'cloud_list_failed', 'cloud_settings_failed', 'auto_failed', 'auto_settings_failed', 'auto_task_failed', 'auto_expired', 'auto_release_failed',
   'webdav_failed', 'webdav_cleanup_failed', 'webdav_uploaded', 'webdav_settings_failed',
-  'deepseek_download_failed', 'deepseek_download_cleanup_failed'];
+  'deepseek_download_failed', 'deepseek_download_cleanup_failed', 'deepseek_session_invalid'];
 EVENTS.collaboration = ['peer_ready', 'link_failed', 'socket_close_failed', 'listener_failed', 'close_failed', 'enable_failed',
   'network_failed', 'resolve_failed', 'discovery_stop_failed', 'unregister_failed', 'listener_close_failed', 'invitation_failed', 'join_failed',
   'forget_failed', 'leave_failed', 'endpoint_failed', 'pair_failed', 'scan_failed', 'admitted', 'command_failed', 'snapshot_sent',
@@ -132,7 +132,10 @@ STRINGS.credentialScope = ['provider', 'search', 'mcp', 'backup'];
 STRINGS.rpcMethod = ['initialize', 'tools/list', 'tools/call', 'notifications/initialized', 'notifications/cancelled'];
 STRINGS.service = ['mcp', 'search', 'web', 'bing-browser', 'ima'];
 STRINGS.reason = ['api_level', 'device_unsupported', 'construction_failed', 'capability_changed', 'supported',
-  'user_control', 'idle_browser', 'user_handoff', 'task_acquired'];
+  'user_control', 'idle_browser', 'user_handoff', 'task_acquired',
+  'message_fields', 'fragment_type', 'message_content', 'reasoning_content', 'attachment_list', 'attachment_fields',
+  'attachment_path', 'reasoning_limit', 'session_fields', 'session_timestamp', 'message_links', 'current_message',
+  'branch_limit', 'branch_walk_limit', 'branch_cycle', 'missing_parent', 'role_order', 'unreachable_messages'];
 STRINGS.format = ['image', 'markdown', 'docx', 'xlsx', 'pptx', 'image/png', 'image/jpeg', 'image/webp'];
 STRINGS.scriptSource = ['generated', 'host', 'frame', 'blank', 'data', 'other', 'unknown'];
 STRINGS.setting = ['search.provider', 'providerProfiles.protocol', 'extensions.browserPolicy', 'config.reasoning',

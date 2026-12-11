@@ -188,10 +188,27 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
   await assert.rejects(() => tampered.read(tampered.entry(asset), 1024), /ZIP/);
   input = archive(entries.map(([name, bytes]) => [name, name === 'manifest.json' ? '{"export_format_version":4}' : bytes]));
   await assert.rejects(async () => readDeepSeekPlan(await ZipArchive.readDirectory(1)), /版本/);
+
+  const diagnosticEvents = [];
+  Diagnostics.configureLogSink(event => diagnosticEvents.push(event));
   const cycle = { ...session, messages: [session.messages[0], session.messages[1], { ...session.messages[2], parent_id: 3 }] };
-  input = archive(entries.map(([name, bytes]) => [name, name.endsWith(id + '.json') ? JSON.stringify(cycle) : bytes]));
-  await assert.rejects(async () => readDeepSeekPlan(await ZipArchive.readDirectory(1)), /格式/);
+  const missingParent = { ...session, messages: [session.messages[0], session.messages[1], { ...session.messages[2], parent_id: 99 }] };
+  const unsafeAttachment = { ...session, messages: [
+    message(1, null, 'USER', [fragment('REQUEST', 'private conversation text'), { type: 'FILE', files: [
+      { export_path: 'https://example.com/export?token=private', file_name: 'private.pdf', is_image: true }
+    ] }]), session.messages[1], session.messages[2]
+  ] };
+  for (const [invalid, reason] of [[cycle, 'branch_cycle'], [missingParent, 'missing_parent'], [unsafeAttachment, 'attachment_path']]) {
+    input = archive(entries.map(([name, bytes]) => [name, name.endsWith(id + '.json') ? JSON.stringify(invalid) : bytes]));
+    await assert.rejects(() => chooseDeepSeekArchive({}, commit), /格式/);
+    assert.equal(diagnosticEvents.length, 1, 'Each rejected session reports one warning');
+    assert.deepEqual(JSON.parse(JSON.stringify(diagnosticEvents.pop())), {
+      level: 'warn', module: 'backup', event: 'deepseek_session_invalid', fields: { reason }
+    });
+  }
+  assert.equal(storedFiles.size, 1, 'Validation failures must not stage attachments');
   console.log('PASS scoped DeepSeek import, message graph, reasoning and sources, attachment sharing, repeat import, rollback, cancellation and invalid archives');
+  console.log('PASS session validation reports distinct warning reasons with no archive data');
 
   const absolute = 'https://chat.deepseek.example/download?token=secret%2f%2B';
   const signedCdn = 'https://archive-cdn.example/file?signature=another%2bvalue';
@@ -220,8 +237,6 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
   await assert.rejects(() => rejectLink(absolute), /重定向异常/);
   await assert.rejects(() => rejectLink('https://127.0.0.1/export.zip'), /有效的 HTTPS/);
   await assert.rejects(() => rejectLink('https://user:password@archive-cdn.example/export.zip'), /有效的 HTTPS/);
-  const diagnosticEvents = [];
-  Diagnostics.configureLogSink(event => diagnosticEvents.push(event));
   respond = address => { throw Object.assign(Error('native error for ' + address), { code: 2300028 }); };
   await assert.rejects(() => rejectLink(absolute), error => /检查网络/.test(error.message) && !error.message.includes('secret'));
   assert.equal(diagnosticEvents.at(-1).fields.code, 2300028);
