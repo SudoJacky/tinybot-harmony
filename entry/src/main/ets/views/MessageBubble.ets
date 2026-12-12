@@ -555,21 +555,23 @@ export struct MessageBubble {
 
   @Builder
   actionButton(icon: Resource, label: string, compId: string, action: () => void,
-    enabled: () => boolean = () => true, iconKind: 'symbol' | 'branch' | 'reading' | 'copy' = 'symbol') {
+    enabled: () => boolean = () => true, iconKind: 'symbol' | 'branch' | 'reading' | 'copy' = 'symbol',
+    secondary: boolean = false) {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
       if (iconKind === 'branch') {
         AnimatedIcon({ iconName: 'branch', interacting: this.branchInteracting && enabled() })
       } else {
         SymbolGlyph(iconKind === 'copy' && this.copiedId === this.message.id ? $r('sys.symbol.checkmark_circle_fill') :
           iconKind === 'reading' && this.readingMessageId === this.message.id ? $r('sys.symbol.stop_circle_fill') : icon)
-          .fontSize(18).fontColor([iconKind === 'copy' && this.copiedId === this.message.id ?
+          .fontSize(this.desktop ? 16 : 18).fontColor([iconKind === 'copy' && this.copiedId === this.message.id ?
             this.appearance.accent : $r('app.color.text_secondary')])
       }
-    }.fontFamily(this.appearance.fontFamily).id(compId).width(36).height(this.desktop ? 34 : 44).padding(0).borderRadius(8).enabled(enabled())
+    }.fontFamily(this.appearance.fontFamily).id(compId).width(this.desktop ? 32 : 36).height(this.desktop ? 32 : 44).padding(0).borderRadius(8).enabled(enabled())
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
       .clickEffect(this.appearance.effectStrength > 0 && enabled() ? Motion.press : null)
-      .opacity(!this.desktop || this.actionsHovered || this.focusedAction === compId ? 1 : 0)
-      .hitTestBehavior(!this.desktop || this.actionsHovered ? HitTestMode.Default : HitTestMode.None)
+      .opacity(!secondary || this.actionsHovered || this.focusedAction || this.readingMessageId === this.message.id ? 1 : 0)
+      .hitTestBehavior(!secondary || this.actionsHovered || this.focusedAction || this.readingMessageId === this.message.id ?
+        HitTestMode.Default : HitTestMode.None)
       .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
       .onFocus(() => { this.focusedAction = compId; })
       .onBlur(() => { if (this.focusedAction === compId) { this.focusedAction = ''; } })
@@ -616,9 +618,11 @@ export struct MessageBubble {
         if (this.message.content.length > 0) {
           this.actionButton($r('sys.symbol.rectangle_on_rectangle'), t('复制'), 'copy-' + this.message.id, () => this.copy(true),
             () => true, 'copy')
-          this.actionButton($r('sys.symbol.rectangle_line_2_right_viewfinder'), t('选择文本'), 'select-text-' + this.message.id, () => this.selectText())
+          if (!this.desktop) {
+            this.actionButton($r('sys.symbol.rectangle_line_2_right_viewfinder'), t('选择文本'), 'select-text-' + this.message.id, () => this.selectText())
+          }
         }
-        if (this.message.role === 'assistant' && this.message.content.trim().length > 0) {
+        if (!this.desktop && this.message.role === 'assistant' && this.message.content.trim().length > 0) {
           this.actionButton($r('sys.symbol.speaker_wave_2'), t('朗读回答'), 'read-answer-' + this.message.id,
             () => this.onRead(this.message.id), () => true, 'reading')
         }
@@ -628,12 +632,14 @@ export struct MessageBubble {
         } else {
           this.actionButton($r('sys.symbol.arrow_clockwise'), t('重新生成（保留原回答）'), 'regenerate-' + this.message.id,
             () => this.onRegenerate(this.message.id), () => this.actionsEnabled && this.canEdit)
-          this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
-            () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch')
+          if (!this.desktop) {
+            this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
+              () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch')
+          }
         }
         if (this.savedMemoryCount > 0) {
           this.savedMemory()
-        } else if (this.message.role === 'assistant' && this.message.content.length > 0) {
+        } else if (!this.desktop && this.message.role === 'assistant' && this.message.content.length > 0) {
           this.actionButton($r('sys.symbol.lightbulb'), t('提炼为记忆…'), 'remember-' + this.message.id,
             () => this.onRemember(this.message.id, 'extract'), () => this.actionsEnabled)
         }
@@ -648,9 +654,23 @@ export struct MessageBubble {
         if (this.desktop) {
           Button({ type: ButtonType.Normal }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(16).fontColor([$r('app.color.text_secondary')])
-          }.id('message-actions-' + this.message.id).width(36).height(36).padding(0).borderRadius(8)
+          }.id('message-actions-' + this.message.id).width(32).height(32).padding(0).borderRadius(8)
             .backgroundColor(Color.Transparent).accessibilityText(t('更多操作')).bindTips(t('更多操作'), { appearingTime: 550 })
+            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
             .bindMenu(this.actions, { systemMaterial: this.appearance.menu, mask: false })
+          // Keep copy, edit/retry and the menu in the same place as the pointer crosses replies.
+          if (this.message.role === 'assistant') {
+            if (this.message.content.trim().length > 0) {
+              this.actionButton($r('sys.symbol.speaker_wave_2'), t('朗读回答'), 'read-answer-' + this.message.id,
+                () => this.onRead(this.message.id), () => true, 'reading', true)
+            }
+            this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
+              () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch', true)
+            if (this.savedMemoryCount === 0 && this.message.content.length > 0) {
+              this.actionButton($r('sys.symbol.lightbulb'), t('提炼为记忆…'), 'remember-' + this.message.id,
+                () => this.onRemember(this.message.id, 'extract'), () => this.actionsEnabled, 'symbol', true)
+            }
+          }
         }
       }.layoutWeight(1).margin({ left: this.message.role === 'user' ? 0 : -2 })
       if (this.message.role === 'assistant') {
@@ -731,7 +751,7 @@ export struct MessageBubble {
           .customProperty('conversation-text', this.findText && this.promptText ?
             new TextMatchLayout(this.promptText, this.message.content, this.findText, 10) : undefined)
           .fontFamily(this.appearance.fontFamily).fontSize(Font.body).lineHeight(24)
-          .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.None)
+          .fontColor($r('app.color.text_primary')).copyOption(this.desktop ? CopyOptions.LocalDevice : CopyOptions.None)
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
           .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
           .backgroundColor(this.appearance.userBubble)
@@ -867,7 +887,7 @@ export struct MessageBubble {
               } else if (entry.kind === 'text') {
                 ForEach(this.answerParts(entry.step), (part: PublishedAnswerPart, partIndex: number) => {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
-                InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
+                InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: this.desktop,
                   allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
@@ -909,7 +929,7 @@ export struct MessageBubble {
       } else if (this.message.content.length > 0) {
         InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
-          selectable: false, allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
+          selectable: this.desktop, allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
           onCodeLayout: this.onCodeLayout })
       }
       if (this.workspaceRoot) {
@@ -986,7 +1006,8 @@ export struct MessageBubble {
       }.width('100%').bindContextMenu(this.actions, ResponseType.LongPress, {
         systemMaterial: this.appearance.menu, mask: false })
       .bindSheet($$this.documentOpen, this.documentViewer(), { radius: Radius.sheet,
-        detents: this.selectingText && this.documentText.length < 120 ? [390, '90%'] : ['90%'], showClose: false, dragBar: true,
+        detents: this.selectingText && this.documentText.length < 120 ? [390, '90%'] : ['90%'], showClose: false,
+        preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM, dragBar: !this.desktop,
         onDisappear: () => this.finishSelection(), backgroundColor: $r('app.color.page_background') })
     }.width('100%').onHover((hovered: boolean) => { if (this.desktop) { this.actionsHovered = hovered; } })
     .bindContextMenu(this.actions, ResponseType.RightClick, { systemMaterial: this.appearance.menu, mask: false })

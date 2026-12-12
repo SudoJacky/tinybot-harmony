@@ -1,3 +1,5 @@
+import { KeyCode } from '@kit.InputKit';
+import { resultStep } from '../common/KeyboardShortcuts';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Chevron } from '../common/Chevron';
 import { Font, Motion, Radius, Space, gradientColor } from '../common/Theme';
@@ -17,6 +19,11 @@ export struct ConversationNavigator {
   @Prop @Watch('refreshMemories') saved: MemoryEntry[] = [];
   @Prop bottomInset: number = Space.lg;
   focusMessages: boolean = false;
+  desktop: boolean = false;
+  @State private selected: number = 0;
+  @State private searching: boolean = false;
+  private composing: boolean = false;
+  private visibleResults: number = 1;
   onPick: (id: string, query: string, memoryId: string) => void = () => {};
   onClose: () => void = () => {};
   @State private query: string = '';
@@ -76,8 +83,26 @@ export struct ConversationNavigator {
   }
 
   private resetPage(): void {
+    this.selected = 0;
     this.limit = PAGE_SIZE;
     if (this.entries.length) { this.scroller.scrollEdge(Edge.Top); }
+  }
+
+  private handleKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down || this.composing) { return false; }
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+      event.stopPropagation();
+      this.onClose();
+      return true;
+    }
+    const step = resultStep(event, this.visibleResults);
+    if (!step || !this.entries.length || this.loading || this.error) { return false; }
+    this.searching = true;
+    this.selected = Math.max(0, Math.min(this.entries.length - 1, this.selected + step));
+    if (this.selected >= this.limit) { this.limit += PAGE_SIZE; }
+    this.scroller.scrollToIndex(this.selected, false, ScrollAlign.AUTO);
+    event.stopPropagation();
+    return true;
   }
 
   private pick(item: ConversationEntry): void {
@@ -138,7 +163,7 @@ export struct ConversationNavigator {
   }
 
   @Builder
-  result(item: ConversationEntry) {
+  result(item: ConversationEntry, index: number) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: Space.md }) {
         Text(item.turn.toString().padStart(2, '0')).fontSize(13).fontWeight(FontWeight.Medium)
@@ -174,10 +199,13 @@ export struct ConversationNavigator {
         } else {
           Chevron({ pointing: 'right', subtle: true })
         }
-      }.padding({ left: Space.md, right: Space.md, top: 13, bottom: 13 }).width('100%')
+      }.padding({ left: Space.md, right: Space.md, top: this.desktop ? 9 : 13, bottom: this.desktop ? 9 : 13 }).width('100%')
     }.id(item.memory ? 'conversation-memory-' + item.memory.id : 'conversation-entry-' + item.id).width('100%').padding(0)
-      .backgroundColor(this.located(item) ? gradientColor(this.appearance.accent, 0.08) : Color.Transparent)
-      .accessibilitySelected(this.located(item))
+      .backgroundColor(this.searching && index === this.selected ? $r('app.color.selection') :
+        this.located(item) ? gradientColor(this.appearance.accent, 0.08) : Color.Transparent)
+      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+      .hoverEffect(HoverEffect.Highlight)
+      .accessibilitySelected(this.searching ? index === this.selected : this.located(item))
       .borderRadius(Radius.md).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .accessibilityText(t('第 {0} 轮', [item.turn]) + ' · ' + (item.question ? t('我的提问') : t('回答')) +
         ' · ' + item.before + item.match + item.after)
@@ -187,10 +215,16 @@ export struct ConversationNavigator {
   build() {
     Column() {
       Search({ value: this.query, placeholder: this.showMemories ? t('查找本对话保存的记忆') : t('查找提问和回答') }).id('conversation-search')
-        .textFont({ family: this.appearance.fontFamily, size: 15 }).height(44).width('100%')
-        .backgroundColor($r('app.color.surface')).borderRadius(22)
-        .onChange((value: string) => this.filter(value))
-        .onSubmit(() => { if (this.entries.length) { this.pick(this.entries[0]); } })
+        .textFont({ family: this.appearance.fontFamily, size: 15 }).height(this.desktop ? 38 : 44).width('100%')
+        .backgroundColor($r('app.color.surface')).borderRadius(this.desktop ? Radius.md : 22)
+        .onFocus(() => { this.searching = this.desktop; })
+        .onBlur(() => { this.searching = false; this.composing = false; })
+        .onKeyPreIme((event: KeyEvent) => this.handleKey(event))
+        .onChange((value: string, preview?: PreviewText) => {
+          this.composing = !!preview?.value;
+          if (!this.composing) { this.filter(value); }
+        })
+        .onSubmit(() => { if (!this.composing && this.entries[this.selected]) { this.pick(this.entries[this.selected]); } })
       if (this.loading) {
         LoadingProgress().width(30).height(30).color(this.appearance.accent).margin({ top: 60 })
       } else if (this.error) {
@@ -224,12 +258,13 @@ export struct ConversationNavigator {
         } else {
           Column() {
             List({ scroller: this.scroller }) {
-              ForEach(this.entries.slice(0, this.limit), (item: ConversationEntry) => {
-                ListItem() { this.result(item) }
-              }, (item: ConversationEntry) => (item.memory ? 'm:' + item.memory.id + ':' + item.memory.updatedAt : 'c:' + item.id) + ':' + this.query)
+              ForEach(this.entries.slice(0, this.limit), (item: ConversationEntry, index: number) => {
+                ListItem() { this.result(item, index) }
+              }, (item: ConversationEntry, index: number) => index + ':' + (item.memory ? 'm:' + item.memory.id + ':' + item.memory.updatedAt : 'c:' + item.id) + ':' + this.query)
             }.id('conversation-results').width('100%').constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Auto)
               .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 56, endMargin: Space.md })
               .backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).clip(true)
+              .onScrollIndex((first: number, last: number) => { this.visibleResults = Math.max(1, last - first + 1); })
               .onReachEnd(() => { if (this.limit < this.entries.length) { this.limit += PAGE_SIZE; } })
           }.width('100%').layoutWeight(1)
         }

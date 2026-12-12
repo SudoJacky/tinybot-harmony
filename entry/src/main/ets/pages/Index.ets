@@ -1,6 +1,6 @@
 import { DeviceGroup } from '../services/DeviceGroup';
 import { CollaborationHistoryEntry, GroupDevice } from '../model/DeviceCollaboration';
-import { deviceFormIcon, localDeviceIcon } from '../common/DeviceForm';
+import { deviceFormIcon, IS_PC, localDeviceIcon } from '../common/DeviceForm';
 import { CollaborationHistory } from '../services/CollaborationHistory';
 import { CollaborationChatViewModel } from '../viewmodel/CollaborationChatViewModel';
 import { Chevron } from '../common/Chevron';
@@ -137,14 +137,15 @@ struct Index {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @StorageProp('tinybot.locale') @Watch('syncNavigationLocale') private locale: string = 'zh-CN';
   @State private navigationLocale: string = getLocale();
-  @StorageProp('tinybot.freeWindow') @Watch('desktopModeChanged') private desktop: boolean = false;
+  // Window width drives layout. A floating tablet window still needs touch-sized controls.
+  private readonly desktop: boolean = IS_PC;
   @State private deviceGroup: DeviceGroup = new DeviceGroup();
   @State private remoteChat: CollaborationChatViewModel = new CollaborationChatViewModel(this.deviceGroup.sessions);
   @State private app: ChatViewModel = new ChatViewModel();
   @State private account: HuaweiAccount = huaweiAccount;
   @State private windowWidth: number = 0;
   @State private navigatorRequest: number = 0;
-  @State private largeScreen: boolean = false;
+  @State private largeScreen: boolean = IS_PC;
   @State private windowHeight: number = 0;
   @State private workspaceOpen: boolean = false;
   @State private workspacePresent: boolean = false;
@@ -1051,14 +1052,6 @@ struct Index {
     } catch (error) { Diagnostics.log('error', 'navigation', 'desktop_layout_load_failed', undefined, error as Error); }
   }
 
-  private desktopModeChanged(): void {
-    this.largeScreen = this.desktop || this.windowWidth >= WorkbenchLayout.WORKBENCH_MIN;
-    if (this.desktop && this.session && !this.desktopLayoutPreferences) {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.restoreDesktopLayout(context);
-    }
-  }
-
   private saveDetailSelection(): void {
     const preferences = this.desktopLayoutPreferences;
     if (!this.desktop || !preferences) { return; }
@@ -1166,6 +1159,10 @@ struct Index {
       if (project) { items.push(new DesktopCommandItem('standalone', t('新建普通对话'))); }
       items.push(new DesktopCommandItem('history', t('搜索对话')));
     }
+    if (!this.remoteChat.device && !this.detailCoversChat()) {
+      if (this.app.active.records.length) { items.push(new DesktopCommandItem('find', t('在对话中查找'))); }
+      if (!this.app.active.archived) { items.push(new DesktopCommandItem('focus', t('聚焦消息输入框'))); }
+    }
     if (!this.app.busy) { items.push(new DesktopCommandItem('files', t('工作区文件'))); }
     if (!this.browser.permissionSaving && !this.app.saveError) { items.push(new DesktopCommandItem('browser', t('应用内浏览器'))); }
     items.push(new DesktopCommandItem('detail', this.detailPaneOpen ? t('关闭侧栏') : t('打开侧栏')),
@@ -1175,8 +1172,8 @@ struct Index {
     if (this.canCreateSideChat()) { items.push(new DesktopCommandItem('side-chat', t('新建旁聊'))); }
     const shortcuts = chatShortcuts(true);
     for (const item of items) {
-      if (item.action === 'files' || item.action === 'new-chat' || item.action === 'settings' || item.action === 'help') {
-        const action = item.action === 'files' ? 'workspace' : item.action;
+      const action = item.action === 'files' ? 'workspace' : item.action;
+      if (action !== 'history') {
         item.shortcut = shortcuts.find(shortcut => shortcut.action === action)?.chord || '';
       }
     }
@@ -1237,6 +1234,8 @@ struct Index {
           this.openHistorySearch();
         }
         break;
+      case 'find': if (!this.remoteChat.device && !this.detailCoversChat()) { this.navigatorRequest++; } break;
+      case 'focus': if (!this.remoteChat.device && !this.detailCoversChat()) { this.focusDraftRequest++; } break;
       case 'files': if (!this.app.busy) { this.addFilesTab(); } break;
       case 'browser': if (!this.app.saveError) { this.openBrowser(); } break;
       case 'detail': this.toggleDetailPane(); break;
@@ -1458,11 +1457,11 @@ struct Index {
     return this.confirmProviderDiscard(onDiscard);
   }
 
-  private returnFromSettings(confirmed: boolean = false): void {
+  private returnFromSettings(confirmed: boolean = false, resume: () => void = () => this.revealChat()): void {
     if (this.paths.getAllPathName().includes('provider') && !confirmed &&
-      this.confirmProviderDiscard(() => this.returnFromSettings(true))) { return; }
+      this.confirmProviderDiscard(() => this.returnFromSettings(true, resume))) { return; }
     if (this.app.busy) { return; }
-    this.revealChat();
+    resume();
   }
 
   private selectSettingsSection(section: string, confirmed: boolean = false): void {
@@ -2121,32 +2120,6 @@ struct Index {
   header() {
     if (this.largeScreen) {
       this.desktopHeader()
-    } else if (this.windowWidth >= 840) {
-      // On the plain tablet title surface, API-26 light-sense material erases
-      // the control fill; keep an opaque tint and reserve material for phones.
-      Row({ space: 4 }) {
-        IconButton({ animatedIcon: 'panelLeft', animatedSelected: this.workbench().expanded || this.drawerOpen,
-          label: this.workbench().expanded || this.drawerOpen ? t('收起会话栏') : t('展开会话列表'), compId: 'open-history',
-          tint: this.workbench().expanded || this.drawerOpen ? this.appearance.accent : $r('app.color.text_primary'),
-          fill: $r('app.color.surface_variant'), disabled: !this.app.ready, onTap: () => this.toggleHistory() })
-        this.executionButton()
-        Blank().layoutWeight(1)
-        if (this.remoteChat.device || this.app.active.records.length > 0) {
-          Button({ type: ButtonType.Circle, stateEffect: true }) {
-            SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_secondary')])
-          }.id('workbench-chat-more').width(44).height(44).borderRadius(22)
-            .backgroundColor($r('app.color.surface_variant'))
-            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-            .accessibilityText(t('会话操作')).bindTips(t('会话操作'), { appearingTime: 550 })
-            .enabled(this.app.ready).bindMenu(this.moreMenu, { systemMaterial: this.appearance.menu, mask: false })
-          IconButton({ animatedIcon: 'panelRight', animatedSelected: this.detailPaneOpen,
-            label: this.detailPaneOpen ? t('关闭侧栏') : t('打开侧栏'), compId: 'workbench-toggle-detail',
-            tint: this.detailPaneOpen ? this.appearance.accent : $r('app.color.text_primary'),
-            fill: $r('app.color.surface_variant'),
-            disabled: !this.app.ready, onTap: () => this.toggleDetailPane() })
-        }
-      }.width('100%').height(CHAT_HEADER_HEIGHT).padding({ left: 12, right: 12 })
-        .hitTestBehavior(HitTestMode.Transparent)
     } else { this.phoneHeader() }
   }
 
@@ -2159,16 +2132,33 @@ struct Index {
         diameter: this.desktop ? 36 : 44, iconSize: 18, fill: $r('app.color.surface'),
         disabled: !this.app.ready, onTap: () => this.toggleHistory() })
       this.executionButton()
-      Row({ space: 6 }) {
-        if (!this.remoteChat?.device && this.app.ready && this.windowWidth >= 540) {
+      Row({ space: 2 }) {
+        if (this.desktop && !this.remoteChat?.device && this.app.ready && this.workbench().chatWidth >= 560) {
           Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
-            .fontColor($r('app.color.text_secondary')).maxLines(1).constraintSize({ maxWidth: 150 })
+            .fontColor($r('app.color.text_secondary')).maxLines(1).constraintSize({ maxWidth: 128 })
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text('/').fontSize(13).fontColor($r('app.color.text_tertiary')).accessibilityLevel('no')
+          Text('/').fontSize(13).fontColor($r('app.color.text_tertiary')).margin({ left: 4 }).accessibilityLevel('no')
         }
-        Text(this.app.ready ? (this.remoteChat?.device ? this.remoteChat.active.displayTitle : this.app.active.displayTitle) : 'Tinybot').id('pc-chat-title')
-          .fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.app.ready && !this.remoteChat?.device && this.app.active.records.length > 0) {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 6 }) {
+              Text(this.app.active.displayTitle).id('pc-chat-title').fontFamily(this.appearance.fontFamily)
+                .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+              Chevron({ pointing: 'down', subtle: true })
+            }.constraintSize({ maxWidth: '100%' })
+          }.id('workbench-conversation-title').height(this.desktop ? 34 : 44).flexShrink(1)
+            .padding({ left: 8, right: 8 }).borderRadius(Radius.sm).backgroundColor(Color.Transparent)
+            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+            .bindTips(this.desktop ? t('对话目录') + ' · Ctrl+F' : t('对话目录'), { appearingTime: 500 })
+            .accessibilityText(this.app.active.displayTitle + ' · ' + t('对话目录'))
+            .onClick(() => { this.navigatorRequest++; })
+        } else {
+          Text(this.app.ready ? (this.remoteChat?.device ? this.remoteChat.active.displayTitle : this.app.active.displayTitle) : 'Tinybot')
+            .id('pc-chat-title').fontFamily(this.appearance.fontFamily).margin({ left: 8 }).flexShrink(1)
+            .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
       }.layoutWeight(1)
       if (this.workbench().historyWidth === 0) {
         IconButton({ label: t('新建对话'), compId: 'new-chat',
@@ -2185,10 +2175,11 @@ struct Index {
           }.accessibilityLevel('no-hide-descendants')
         }.id('pc-open-commands').height(34).padding({ left: 10, right: 8 }).borderRadius(Radius.sm)
           .backgroundColor($r('app.color.surface_variant')).enabled(this.desktopCommandsAvailable())
+          .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
           .accessibilityText(t('搜索对话或命令') + ' · Ctrl+K').onClick(() => this.showDesktopCommands())
       } else {
-        IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: t('搜索对话或命令') + ' · Ctrl+K', compId: 'pc-open-commands',
-          diameter: this.desktop ? 36 : 44, iconSize: 17, fill: $r('app.color.surface'), disabled: !this.desktopCommandsAvailable(),
+        IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: this.desktop ? t('搜索对话或命令') + ' · Ctrl+K' : t('搜索对话或命令'),
+          compId: 'pc-open-commands', diameter: this.desktop ? 36 : 44, iconSize: 17, fill: $r('app.color.surface'), disabled: !this.desktopCommandsAvailable(),
           onTap: () => this.showDesktopCommands() })
       }
       Button({ type: ButtonType.Normal }) {
@@ -2347,9 +2338,14 @@ struct Index {
     Stack() {
     Row() {
     if (this.workbench().rail) {
-      HistoryRail({ active: this.app.ready,
-        onNewChat: () => { this.createChat(this.desktop && !this.remoteChat.device ? this.app.activeProject?.id : undefined); this.setDrawer(false); },
-        onSearch: () => this.openHistorySearch(),
+      HistoryRail({ active: this.app.ready, desktop: this.desktop, canOpenFiles: !this.app.busy && !this.remoteChat.device,
+        section: this.rootSection, filesSelected: this.detailOpen() && this.currentDetailTab() === 'files',
+        onFiles: () => this.returnFromSettings(false, () => { this.revealChat(); this.addFilesTab(); }),
+        onMemory: () => this.openTools('memory'),
+        onNewChat: () => this.returnFromSettings(false, () => {
+          this.createChat(this.desktop && !this.remoteChat.device ? this.app.activeProject?.id : undefined);
+        }),
+        onSearch: () => this.returnFromSettings(false, () => { this.revealChat(); this.openHistorySearch(); }),
         onSettings: () => this.openSettings() })
         .width(this.workbench().historyWidth).height('100%')
     } else {

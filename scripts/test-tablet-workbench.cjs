@@ -403,8 +403,7 @@ Object.assign(new Drawer(), { workbench: () => new WorkbenchLayout(900, true),
 assert.equal(drawerAttributes.width, '100%');
 console.log('PASS emitted drawer falls back to the overlay host beside the rail');
 
-// Rail composition: the six desktop actions, in top-to-bottom order, each wired
-// to the callback the page handed to the rail.
+// The tablet rail keeps its touch layout. A PC exposes workspace and memory directly.
 const railProps = [];
 class RailButtonStub { constructor(parent, params) { this.params = params; railProps.push(params); } }
 const railUi = new Proxy({}, { get: () => () => {} });
@@ -413,20 +412,30 @@ const railGlobals = {
   ViewPU: { create() {} }, ViewStackProcessor: { visualState() {} }, HorizontalAlign: { Center: 0 },
   SafeAreaType: { SYSTEM: 0 }, SafeAreaEdge: { TOP: 0, BOTTOM: 1 }, HitTestMode: { None: 0 },
   Color: { Transparent: 0 }, ButtonType: { Normal: 0 }, t: value => value, $r: value => value,
-  RailButton: RailButtonStub
+  RailButton: RailButtonStub, If: railUi, Divider: railUi
 };
 const Rail = probe('views/HistoryRail', 'HistoryRail', ['initialRender'], railGlobals);
 const actions = [];
 const rail = Object.assign(new Rail(), {
   active: true, onNewChat: () => actions.push('new'), onSearch: () => actions.push('search'),
   onSettings: () => actions.push('settings'),
+  onFiles: () => actions.push('files'), onMemory: () => actions.push('memory'),
+  ifElseBranchUpdateFunction(_id, build) { build(); },
   observeComponentCreation2(callback) { callback(1, true); }
 });
 rail.initialRender();
 assert.deepEqual(railProps.map((button) => button.compId), ['workbench-rail-new-chat', 'workbench-rail-search', 'workbench-rail-settings']);
 for (const button of railProps) { button.onTap(); }
 assert.deepEqual(actions, ['new', 'search', 'settings']);
-console.log('PASS the collapsed rail forwards new chat, search and settings');
+railProps.length = 0;
+actions.length = 0;
+Object.assign(rail, { desktop: true, canOpenFiles: false, section: 'productivity' });
+rail.initialRender();
+assert.equal(railProps.find(button => button.compId === 'workbench-rail-files').disabled, true);
+assert.equal(railProps.find(button => button.compId === 'workbench-rail-memory').selected, true);
+for (const button of railProps) button.onTap();
+assert.deepEqual(actions, ['new', 'search', 'files', 'memory', 'settings']);
+console.log('PASS touch and desktop history rails expose their own actions and selection');
 
 // Exercise the footer trigger and both pages of the same native popup.
 const chatSourcePath = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/ChatPanel.ts');
@@ -637,8 +646,34 @@ assert.equal(matches[2].query, 'workspace');
 assert.equal(matches[2].excerpt, 'Workspace notes');
 
 const paletteKey = { KEYCODE_ESCAPE: 1, KEYCODE_DPAD_UP: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_PAGE_UP: 4, KEYCODE_PAGE_DOWN: 5 };
+const { resultStep } = sourceModule('entry/src/main/ets/common/KeyboardShortcuts.ets', { require: () => ({ KeyCode: paletteKey }) });
 const Palette = probe('views/DesktopCommandDialog', 'DesktopCommandDialog', ['handleKey', 'choose'],
-  { KeyCode: paletteKey, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' } });
+  { KeyCode: paletteKey, resultStep, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' } });
+const Navigator = probe('views/ConversationNavigator', 'ConversationNavigator', ['handleKey', 'resetPage'],
+  { KeyCode: paletteKey, resultStep, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' }, Edge: { Top: 0 }, PAGE_SIZE: 36 });
+let navigatorClosed = 0;
+const moves = [];
+const navigator = Object.assign(new Navigator(), { selected: 0, entries: Array(65), limit: 36, visibleResults: 8,
+  scroller: { scrollToIndex(i) { moves.push(i); }, scrollEdge() {} }, onClose() { navigatorClosed++; } });
+const navigate = (keyCode, overrides = {}) => navigator.handleKey({ keyCode, type: 'down', stopPropagation() {}, ...overrides });
+navigator.composing = true;
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN), false);
+assert.equal(navigate(paletteKey.KEYCODE_ESCAPE), false);
+navigator.composing = false;
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN, { getModifierKeyState: keys => keys.includes('Shift') }), false);
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN, { type: 'up' }), false);
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN), true);
+assert.equal(navigate(paletteKey.KEYCODE_PAGE_DOWN), true);
+navigator.selected = 35;
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN), true);
+assert.equal(navigator.limit, 72);
+assert.deepEqual(moves, [1, 9, 36]);
+navigator.resetPage();
+assert.equal(navigator.selected, 0);
+assert.equal(navigator.limit, 36);
+assert.equal(navigate(paletteKey.KEYCODE_ESCAPE), true);
+assert.equal(navigatorClosed, 1);
+console.log('PASS conversation results respect IME, modifiers, paging, search resets and Escape');
 const chosen = [], scrolled = [];
 let paletteClosed = 0;
 const palette = Object.assign(new Palette(), { results: matches, selected: 0, visibleResults: 2, onChoose: item => chosen.push(item.id),
@@ -759,7 +794,7 @@ const toolbarButtons = new Map();
 const noopUi = new Proxy({}, { get: () => () => {} });
 const captureButton = (props) => Object.assign(toolbarButtons.get(buttonId), props);
 const modeRows = [];
-const cardGlobals = { Column: new Proxy({}, { get: (_, name) => ({
+const cardGlobals = { IS_PC: false, Column: new Proxy({}, { get: (_, name) => ({
     bindContentCover: (...args) => { fullscreenCover = args; }, padding: value => { previewPadding = value; }
   })[name] || (() => {}) }),
   Row: new Proxy({}, { get: (_, name) => value => {
@@ -874,6 +909,13 @@ for (const icon of ['code', 'preview']) {
 }
 console.log('PASS emitted icon segments select either mode, preserve viewport geometry, and honor disabled motion');
 
+let dockAction;
+const DesktopCard = probe('views/PublishedPreviewCard', 'PublishedPreviewCard', ['previewToolbar'], {
+  ...cardGlobals, IS_PC: true, IconButton: class { constructor(_, params) { dockAction = params; } }
+});
+new DesktopCard().previewToolbar.call(card);
+assert.equal(dockAction.compId, 'dock-preview-preview');
+assert.equal(dockAction.onTap, card.onInspect);
 card.inspected = true; surfaces = 0; card.initialRender(); assert.equal(surfaces, 0); assert.equal(label, '查看预览');
 card.inspected = false; card.inline = true; card.expanded = false; card.inspectable = false;
 card.initialRender(); assert.equal(surfaces, 1);

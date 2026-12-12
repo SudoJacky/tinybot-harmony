@@ -62,6 +62,19 @@ export function shortcutGroups(query: string, desktop: boolean = false): Shortcu
   return groups.filter((group) => group.shortcuts.length > 0);
 }
 
+// Keep selection in the result list separate from caret movement inside the search field.
+export function resultStep(event: KeyEvent, pageSize: number): number {
+  if (event.getModifierKeyState?.(['Shift']) || event.getModifierKeyState?.(['Ctrl']) ||
+    event.getModifierKeyState?.(['Alt']) || event.metaKey) { return 0; }
+  switch (event.keyCode) {
+    case KeyCode.KEYCODE_DPAD_UP: return -1;
+    case KeyCode.KEYCODE_DPAD_DOWN: return 1;
+    case KeyCode.KEYCODE_PAGE_UP: return -pageSize;
+    case KeyCode.KEYCODE_PAGE_DOWN: return pageSize;
+    default: return 0;
+  }
+}
+
 export function handleDraftEnter(event: KeyEvent, editor: TextAreaController, composing: boolean, send: () => void): boolean {
   if (event.type !== KeyType.Down || (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_NUMPAD_ENTER) ||
     composing || event.metaKey || event.getModifierKeyState?.(['Shift'])) { return false; }

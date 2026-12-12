@@ -557,7 +557,8 @@ export struct ChatPanel {
 
   @Builder
   navigatorSheet() {
-    ConversationNavigator({ app: this.app, saved: this.app.sourceMemories(this.thread.id), focusMessages: this.focusNavigatorSearch,
+    ConversationNavigator({ app: this.app, saved: this.app.sourceMemories(this.thread.id),
+      focusMessages: this.focusNavigatorSearch, desktop: this.desktop,
       bottomInset: this.viewport.keyboardHeight > 0 ? Space.sm : AdaptiveUi.bottomControlPadding(this.viewport.bottom, Space.md, true),
       onClose: () => { this.showNavigator = false; },
       onPick: (id: string, query: string, memoryId: string) => {
@@ -2815,9 +2816,11 @@ export struct ChatPanel {
             Visibility.Hidden : Visibility.Visible)
       }.id('chat-swipe-area').layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').zIndex(this.sendingMessageId ? 1 : 0)
       .bindSheet($$this.showNavigator, this.navigatorSheet(), { radius: Radius.sheet, title: { title: t('对话目录') },
-        preferType: this.workbench ? SheetType.CENTER : SheetType.BOTTOM, detents: [SheetSize.LARGE], dragBar: true,
+        preferType: this.workbench ? SheetType.CENTER : SheetType.BOTTOM, detents: [SheetSize.LARGE], dragBar: !this.desktop,
         onAppear: () => {
-          if (this.focusNavigatorSearch && this.showNavigator) { this.getUIContext().getFocusController().requestFocus('conversation-search'); }
+          if ((this.desktop || this.focusNavigatorSearch) && this.showNavigator) {
+            this.getUIContext().getFocusController().requestFocus('conversation-search');
+          }
         },
         keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY, backgroundColor: $r('app.color.page_background') })
       // Normal priority lets nested horizontal scrollers keep their gestures. The composer
@@ -2949,8 +2952,8 @@ export struct ChatPanel {
           this.memoryAction === 'manual' ? t('手动记下') : t('提炼并确认记忆') },
         detents: this.memoryAction === 'review' ? [this.compactMemory ? 360 : SheetSize.MEDIUM, SheetSize.LARGE] :
           this.memoryAction === 'manual' && this.viewport.keyboardHeight === 0 ? ['73%', SheetSize.LARGE] : [SheetSize.LARGE],
-        dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
-        backgroundColor: $r('app.color.page_background') })
+        preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM, dragBar: !this.desktop,
+        keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY, backgroundColor: $r('app.color.page_background') })
   }
 
   build() {

@@ -1,6 +1,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Font, Radius, Space } from '../common/Theme';
+import { resultStep } from '../common/KeyboardShortcuts';
+import { Font, Motion, Radius, Space } from '../common/Theme';
 import { DesktopCommandItem, desktopCommandResults } from '../model/DesktopCommandPalette';
 import { t } from '../model/I18n';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
@@ -52,28 +53,39 @@ export struct DesktopCommandDialog {
       this.controller?.close();
       return true;
     }
-    if (this.results.length === 0 || event.getModifierKeyState?.(['Shift']) || event.getModifierKeyState?.(['Ctrl']) ||
-      event.getModifierKeyState?.(['Alt']) || event.metaKey) { return false; }
-    let step = 0;
-    switch (event.keyCode) {
-      case KeyCode.KEYCODE_DPAD_UP: step = -1; break;
-      case KeyCode.KEYCODE_DPAD_DOWN: step = 1; break;
-      case KeyCode.KEYCODE_PAGE_UP: step = -this.visibleResults; break;
-      case KeyCode.KEYCODE_PAGE_DOWN: step = this.visibleResults; break;
-      default: return false;
-    }
+    const step = resultStep(event, this.visibleResults);
+    if (!step || !this.results.length) { return false; }
     this.selected = Math.max(0, Math.min(this.results.length - 1, this.selected + step));
     this.scroller.scrollToIndex(this.selected, false, ScrollAlign.AUTO);
     event.stopPropagation();
     return true;
   }
 
+  private commandIcon(item: DesktopCommandItem): Resource {
+    switch (item.action) {
+      case 'thread': return $r('sys.symbol.ellipsis_message');
+      case 'new-chat': case 'standalone': return $r('sys.symbol.square_and_pencil');
+      case 'history': return $r('sys.symbol.magnifyingglass');
+      case 'find': return $r('sys.symbol.text_alignleft');
+      case 'focus': return $r('sys.symbol.keyboard');
+      case 'files': return $r('sys.symbol.folder');
+      case 'tools': return $r('sys.symbol.lightbulb');
+      case 'settings': return $r('sys.symbol.gearshape');
+      case 'help': return $r('sys.symbol.questionmark_circle');
+      case 'side-chat': return $r('sys.symbol.text_bubble_left_2');
+      case 'life-panels': return $r('sys.symbol.square_grid_2x2');
+      case 'skills': return $r('sys.symbol.wand_and_stars');
+      case 'browser': return $r('sys.symbol.worldclock');
+      case 'detail': return $r('sys.symbol.grid');
+    }
+  }
+
   @Builder
   result(item: DesktopCommandItem, index: number) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: Space.sm }) {
-        SymbolGlyph(item.action === 'thread' ? $r('sys.symbol.ellipsis_message') : $r('sys.symbol.bolt'))
-          .fontSize(16).width(24).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
+        SymbolGlyph(this.commandIcon(item)).fontSize(16).width(24)
+          .fontColor([this.selected === index ? this.appearance.accent : $r('app.color.text_secondary')]).accessibilityLevel('no')
         Column({ space: 3 }) {
           Text(item.label).fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
@@ -96,6 +108,8 @@ export struct DesktopCommandDialog {
     }.id('desktop-command-' + item.action + '-' + item.id).width('100%').height(item.excerpt ? 52 : 40)
       .padding({ left: 8, right: 12 }).borderRadius(Radius.sm)
       .backgroundColor(this.selected === index ? $r('app.color.selection') : Color.Transparent)
+      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .accessibilitySelected(this.selected === index).focusOnTouch(false)
       .onHover((hover: boolean) => { if (hover) { this.selected = index; } })
       .onClick(() => this.choose(item))

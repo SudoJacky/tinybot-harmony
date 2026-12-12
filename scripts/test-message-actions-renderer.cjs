@@ -170,6 +170,28 @@ for (const role of ['user', 'assistant']) {
 }
 console.log('PASS compact message actions: unique assistant/user controls, empty content, live permissions, reading/stop icon, selection, callbacks and the answer-only AI mark');
 
+// Desktop keeps the core actions in place even when the pointer is on a different turn.
+for (const role of ['assistant', 'user']) {
+  effects.clear(); buttons.clear(); glyphs.clear(); texts.clear();
+  const view = Object.assign(new globals.exports.Probe(), { desktop: true, actionsEnabled: true, canEdit: true, actions() {},
+    savedMemoryCount: 0, appearance: { effectStrength: 0 }, message: { id: 'm', content: 'Body', role } });
+  view.messageActions();
+  const controls = [...buttons.values()].filter(item => item.id);
+  const expected = role === 'user' ? ['copy', 'edit', 'message-actions'] :
+    ['copy', 'regenerate', 'message-actions', 'read-answer', 'fork', 'remember'];
+  assert.deepEqual(controls.map(item => item.id), expected.map(name => name + '-m'));
+  assert.ok(controls.slice(0, 3).every(item => item.opacity !== 0 && item.hitTestBehavior !== 'none'));
+  assert.ok(controls.slice(3).every(item => item.opacity === 0 && item.hitTestBehavior === 'none'));
+  view.actionsHovered = true;
+  rerun(buttons.keys());
+  assert.ok(controls.every(item => item.opacity !== 0 && item.hitTestBehavior !== 'none'));
+  view.actionsHovered = false;
+  view.focusedAction = 'fork-m';
+  rerun(buttons.keys());
+  assert.ok(controls.every(item => item.opacity !== 0), 'Keyboard focus reveals the whole toolbar');
+}
+console.log('PASS desktop primary actions stay anchored and secondary actions reveal on pointer or keyboard focus');
+
 for (const role of ['assistant', 'user']) {
   effects.clear(); buttons.clear(); glyphs.clear(); texts.clear();
   const invoked = [];
