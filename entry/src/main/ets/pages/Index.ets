@@ -165,6 +165,7 @@ struct Index {
   private browserClosing: boolean = false;
   @State private workspacePath: string = '';
   @State private workspaceRequest: number = 0;
+  @State private workspaceSearchRequest: number = 0;
   @State private workspaceCloseRequest: number = 0;
   @State private workspaceTabCloseRequest: number = 0;
   // Docked detail panes are tabs. Presence flags above stay the source of truth
@@ -984,6 +985,7 @@ struct Index {
   }
 
   private workspaceClosed(): void {
+    this.workspaceSearchRequest = 0;
     this.workspaceOpen = false;
     this.removeDetailTab('files');
   }
@@ -995,9 +997,10 @@ struct Index {
 
   // The strip's add menu activates an existing tab instead of sending another
   // open request into a mounted editor.
-  private addFilesTab(): void {
-    if (this.detailTabPresent('files')) { this.openDetailTab('files'); return; }
-    this.openFiles();
+  private addFilesTab(find: boolean = false): void {
+    if (!this.detailTabPresent('files')) { this.openFiles(); }
+    else if (!this.detailTabVisible('files')) { this.openDetailTab('files'); }
+    if (find && this.desktop) { this.workspaceSearchRequest++; }
   }
 
   private toggleDetailPane(): void {
@@ -1150,7 +1153,7 @@ struct Index {
       case 'workspace':
         if (!this.app.busy) {
           if (this.drawerOpen) { this.setDrawer(false); }
-          this.addFilesTab();
+          this.addFilesTab(true);
         }
         break;
       case 'help':
@@ -1280,7 +1283,9 @@ struct Index {
       case 'find': if (!this.remoteChat.device && !this.detailCoversChat()) { this.navigatorRequest++; } break;
       case 'focus': if (!this.remoteChat.device && !this.detailCoversChat()) { this.focusDraftRequest++; } break;
       case 'model': if (this.desktop && !this.remoteChat.device && !this.detailCoversChat()) { this.modelPickerRequest++; } break;
-      case 'files': if (!this.app.busy) { this.addFilesTab(); } break;
+      case 'files':
+        if (!this.app.busy) { this.addFilesTab(true); }
+        break;
       case 'browser': if (!this.app.saveError) { this.openBrowser(); } break;
       case 'detail': this.toggleDetailPane(); break;
       case 'side-chat': await this.createSideChat(); break;
@@ -2072,9 +2077,9 @@ struct Index {
     } else if (name === 'share-conversation') {
       ConversationSharePanel({ data: param as ConversationShareData })
     } else if (name === 'files') {
-      WorkspacePanel({ app: this.app, initialPath: (param as string) || '' })
+      WorkspacePanel({ app: this.app, desktop: this.desktop, initialPath: (param as string) || '' })
     } else if (name === 'image-file') {
-      WorkspacePanel({ app: this.app, initialPath: param as string, directImage: true, onClose: () => { this.paths.pop(); } })
+      WorkspacePanel({ app: this.app, desktop: this.desktop, initialPath: param as string, directImage: true, onClose: () => { this.paths.pop(); } })
     } else if (name === 'account') {
       NavDestination() {
         HuaweiAccountPanel({ account: this.account, taskBusy: this.app.sharedBusy, onSupport: (page: string) => this.openSupport(page) })
@@ -2593,8 +2598,8 @@ struct Index {
           Stack() {
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('files'), retained: this.workspaceOpen,
               onPresenceChanged: (present: boolean) => { this.workspacePresent = present; } }) {
-              WorkspacePanel({ app: this.app, embedded: true, tabbed: this.largeScreen || this.workbench().docked,
-                initialPath: this.workspacePath, requestId: this.workspaceRequest,
+              WorkspacePanel({ app: this.app, desktop: this.desktop, embedded: true, tabbed: this.largeScreen || this.workbench().docked,
+                initialPath: this.workspacePath, requestId: this.workspaceRequest, searchRequest: this.workspaceSearchRequest,
                 closeRequest: this.workspaceCloseRequest, tabCloseRequest: this.workspaceTabCloseRequest,
                 onClose: () => this.workspaceClosed() })
             }

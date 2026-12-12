@@ -13,7 +13,7 @@ function probe(file, name, methods, globals = {}, extra = []) {
   const exports = {};
   vm.runInNewContext(ts.transpileModule(classes.filter(n => extra.includes(n.name.text)).map(n => n.getText(tree)).join('\n') +
     'class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
   }).outputText, { exports, ...globals });
   return exports.Probe;
 }

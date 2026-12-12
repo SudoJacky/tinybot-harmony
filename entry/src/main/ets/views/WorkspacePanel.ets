@@ -1,8 +1,10 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
-import { AnimatedPage } from '../common/AnimatedPage';
+import { AnimatedPage, PageEnterFrame } from '../common/AnimatedPage';
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { KeyCode } from '@kit.InputKit';
+import { resultStep } from '../common/KeyboardShortcuts';
 import { t } from '../model/I18n';
 import { SwipeRow } from '../common/SwipeRow';
 import { common } from '@kit.AbilityKit';
@@ -75,10 +77,12 @@ export struct WorkspacePanel {
   @Prop initialPath: string = '';
   @Prop directImage: boolean = false;
   @Prop embedded: boolean = false;
+  @Prop desktop: boolean = false;
   // The docked detail strip owns the title and close control; keep only the
   // file preview's own navigation inside the tab body.
   @Prop tabbed: boolean = false;
   @Prop @Watch('openRequested') requestId: number = 0;
+  @Prop @Watch('focusFileSearch') searchRequest: number = 0;
   @Prop @Watch('backRequested') closeRequest: number = 0;
   // The docked tab's own close control skips the breadcrumb navigation that
   // Back performs and still runs the unsaved-changes guard.
@@ -93,6 +97,15 @@ export struct WorkspacePanel {
   @State private entryCount: number = 0;
   @State private fileQuery: string = '';
   @State private fileSearchFocused: boolean = false;
+  @State private keyboardFile: string = '';
+  @State private modeShift: number = 0;
+  private fileCursor: number = -1;
+  private pageSize: number = 5;
+  private fileComposing: boolean = false;
+  private fileSearchVisible: boolean = false;
+  private handledSearch: number = 0;
+  private focusNewEditor: boolean = false;
+  @State private editorComposing: boolean = false;
   @State private folderShift: number = 0;
   private listScroller: Scroller = new Scroller();
   private crumbScroller: Scroller = new Scroller();
@@ -151,6 +164,7 @@ export struct WorkspacePanel {
   }
 
   aboutToDisappear(): void {
+    this.fileSearchVisible = false;
     this.listingRequest?.cancel();
     this.listingRequest = undefined;
   }
@@ -219,7 +233,8 @@ export struct WorkspacePanel {
       this.directoryEntries = sortWorkspaceEntries(entries, this.sort);
       this.projectListing();
       if (this.folderShift) {
-        this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.enter }, () => { this.folderShift = 0; });
+        this.getUIContext().animateTo({ duration: this.desktop ? Motion.desktop : Motion.medium,
+          curve: Motion.enter }, () => { this.folderShift = 0; });
       }
     } catch (error) {
       if (this.listingRequest === request) {
@@ -238,6 +253,7 @@ export struct WorkspacePanel {
 
   private clearListing(): void {
     this.fileQuery = '';
+    this.setFileCursor(-1);
     this.directoryEntries = [];
     this.entrySource.replace([]);
     this.entryCount = 0;
@@ -254,6 +270,93 @@ export struct WorkspacePanel {
     }) : this.directoryEntries;
     this.entrySource.replace(visible);
     this.entryCount = visible.length;
+    if (this.desktop) { this.setFileCursor(query ? visible.findIndex(entry => entry.kind !== 'symlink') : -1); }
+  }
+
+  private focusWorkspaceField(id: string): void {
+    try { this.getUIContext().getFocusController().requestFocus(id); }
+    catch (error) { Diagnostics.log('warn', 'focus', 'workspace_field_focus_failed', undefined, error as Error); }
+  }
+
+  private focusFileSearch(): void {
+    if (!this.desktop || !this.searchRequest || this.handledSearch === this.searchRequest) { return; }
+    if (this.previewing) {
+      // Never unmount an editor (including an embedded document) to satisfy a find request.
+      if (this.locked() || this.editing || this.officeSource || this.officeDirty || HTML_FILE.test(this.selected)) {
+        this.handledSearch = this.searchRequest;
+      } else {
+        this.closePreview();
+      }
+      return;
+    }
+    if (this.previewPresent || !this.fileSearchVisible) { return; }
+    this.handledSearch = this.searchRequest;
+    this.focusWorkspaceField('workspace-search');
+  }
+
+  private previewPresenceChanged(present: boolean): void {
+    this.previewPresent = present;
+    if (present || !this.searchRequest || this.handledSearch === this.searchRequest) { return; }
+    // The entry list stays disabled for the full exit transition. Wait for its first enabled layout.
+    const request = this.searchRequest;
+    this.getUIContext().postFrameCallback(new PageEnterFrame(() => {
+      if (!this.previewing && request === this.searchRequest) { this.focusFileSearch(); }
+    }));
+  }
+
+  private setFileCursor(index: number): void {
+    this.fileCursor = index;
+    this.keyboardFile = index < 0 ? '' : this.entrySource.getData(index).name;
+  }
+
+  private fileKey(event: KeyEvent): boolean {
+    if (this.fileComposing || event.type !== KeyType.Down) { return false; }
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+      event.stopPropagation();
+      if (this.fileQuery) { this.filterFiles(''); }
+      else { this.getUIContext().getFocusController().clearFocus(); }
+      return true;
+    }
+    const step = resultStep(event, this.pageSize);
+    if (!step || !this.entryCount || this.listingPending) { return false; }
+    const direction = step > 0 ? 1 : -1;
+    const start = this.fileCursor < 0 && step < 0 ? this.entryCount : this.fileCursor;
+    const target = Math.min(this.entryCount - 1, Math.max(0, start + step));
+    let next = this.fileCursor;
+    for (let i = start + direction; i >= 0 && i < this.entryCount; i += direction) {
+      if (this.entrySource.getData(i).kind === 'symlink') { continue; }
+      next = i;
+      if ((i - target) * direction >= 0) { break; }
+    }
+    if (next < 0) { return false; }
+    this.setFileCursor(next);
+    this.listScroller.scrollToIndex(next, false, ScrollAlign.AUTO);
+    event.stopPropagation();
+    return true;
+  }
+
+  private confirmFile(): void {
+    if (this.fileComposing || this.locked() || this.listingPending || this.fileCursor < 0 || this.fileCursor >= this.entryCount) { return; }
+    const entry = this.entrySource.getData(this.fileCursor);
+    if (entry.name === this.keyboardFile && entry.kind !== 'symlink') { this.open(entry); }
+  }
+
+  private editorKey(event: KeyEvent): boolean {
+    if (!this.desktop || !this.editing || !this.previewing || this.editorComposing || event.type !== KeyType.Down) { return false; }
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+      event.stopPropagation();
+      this.leave(() => {
+        this.content = this.original;
+        this.editing = false;
+        this.prepareTextPreview();
+      });
+      return true;
+    }
+    if (event.keyCode !== KeyCode.KEYCODE_S || !event.getModifierKeyState?.(['Ctrl']) || event.metaKey ||
+      event.getModifierKeyState?.(['Alt']) || event.getModifierKeyState?.(['Shift'])) { return false; }
+    event.stopPropagation();
+    if (!this.locked()) { this.save(); }
+    return true;
   }
 
   private filterFiles(value: string): void {
@@ -284,13 +387,14 @@ export struct WorkspacePanel {
   private go(directory: string): void {
     if (this.busy || this.directory === directory) { return; }
     this.folderShift = this.appearance.effectStrength > 0 ?
-      (directory.length > this.directory.length ? 14 : -14) * this.appearance.effectStrength : 0;
+      (directory.length > this.directory.length ? 1 : -1) * (this.desktop ? 5 : 14) * this.appearance.effectStrength : 0;
     this.directory = directory;
     this.clearListing(); this.error = '';
     this.refresh();
   }
 
   private resetPreview(path: string): void {
+    this.editorComposing = false;
     this.imageDecoded = false; this.imagePath = ''; this.previewError = '';
     this.selected = path; this.editing = false; this.content = ''; this.original = ''; this.version = '';
     this.baseline = undefined; this.csv = []; this.officeSource = undefined; this.fileThreadId = '';
@@ -330,7 +434,9 @@ export struct WorkspacePanel {
 
   private async open(entry: WorkspaceEntry): Promise<void> {
     if (!this.files || this.busy || entry.kind === 'symlink') { return; }
-    if (this.fileSearchFocused) { this.getUIContext().getFocusController().clearFocus(); }
+    if (this.fileSearchFocused && (!this.desktop || entry.kind !== 'directory')) {
+      this.getUIContext().getFocusController().clearFocus();
+    }
     const path = this.join(entry.name);
     if (entry.kind === 'directory') { this.go(path); return; }
     const office = OFFICE_FILE.test(path) && !this.files.isShared(path);
@@ -578,6 +684,7 @@ export struct WorkspacePanel {
       this.resetPreview(path);
       this.baseline = await this.files.baseline(path);
       this.version = saved.version;
+      this.focusNewEditor = this.desktop;
       this.editing = true; this.previewing = true;
     } catch (error) { this.error = this.mutationError(error as Error); }
     finally { this.busy = false; }
@@ -713,6 +820,10 @@ export struct WorkspacePanel {
     return dot > 0 ? entry.name.slice(dot + 1).toUpperCase() + t(" 文件") : t("文件");
   }
 
+  private highlighted(entry: WorkspaceEntry): boolean {
+    return this.desktop && this.fileSearchFocused && this.keyboardFile === entry.name;
+  }
+
   @Builder
   entryRow(entry: WorkspaceEntry) {
     Row({ space: Space.md }) {
@@ -723,8 +834,9 @@ export struct WorkspacePanel {
           cloud: entry.kind === 'directory' && !!this.files?.isCloudPath(this.join(entry.name)) })
       }
       Column({ space: 4 }) {
-        Text(entry.name).fontFamily(this.appearance.fontFamily).fontSize(15).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor($r('app.color.text_primary'))
+        Text(entry.name).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 14 : 15).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(this.desktop ? EllipsisMode.CENTER : EllipsisMode.END)
+          .fontColor(this.highlighted(entry) ? this.appearance.accent : $r('app.color.text_primary'))
         Text(this.entryDetail(entry)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -734,13 +846,16 @@ export struct WorkspacePanel {
         Text(fileSize(entry.bytes)).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).maxLines(1)
       }
     }
-    .width('100%').height(64).padding({ left: Space.page, right: Space.lg }).backgroundColor($r('app.color.surface'))
+    .width('100%').height(this.desktop ? 52 : 64).padding({ left: this.desktop ? 10 : Space.page, right: Space.lg })
+    .focusable(this.desktop && entry.kind !== 'symlink').focusOnTouch(false)
+    .accessibilitySelected(this.highlighted(entry))
     .opacity(entry.kind === 'symlink' ? 0.5 : 1)
     .hoverEffect(entry.kind === 'symlink' ? HoverEffect.None : HoverEffect.Highlight)
     .clickEffect(entry.kind !== 'symlink' && this.appearance.effectStrength > 0 ? Motion.press : null)
     .accessibilityGroup(true).accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilityLevel(entry.kind === 'symlink' ? 'auto' : 'yes')
-    .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor($r('app.color.surface')) } })
+    .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) },
+      normal: { .backgroundColor(this.highlighted(entry) ? $r('app.color.selection') : $r('app.color.surface')) } })
     .onClick(() => this.open(entry))
   }
 
@@ -795,10 +910,18 @@ export struct WorkspacePanel {
     .onClick(action)
   }
 
+  private menuFileActions(): boolean {
+    return this.localPresentation() || (this.desktop && !this.files?.isCloudPath(this.selected));
+  }
+
+  private canReference(): boolean {
+    return !this.imagePath && !this.officeSource && !HTML_FILE.test(this.selected) && !this.previewError;
+  }
+
   @Builder
   fileMenu() {
     Menu() {
-      if (this.localPresentation()) {
+      if (this.menuFileActions()) {
         MenuItem(() => materialMenuContent.bind(this)({ label: t('分享'), icon: $r('sys.symbol.share') })).id('workspace-share')
           .onClick(() => this.fileAction('share', this.selected))
         MenuItem(() => materialMenuContent.bind(this)({ label: t('导出'), icon: $r('sys.symbol.square_and_arrow_down') })).id('workspace-export')
@@ -810,7 +933,7 @@ export struct WorkspacePanel {
         MenuItem(() => materialMenuContent.bind(this)({ label: t('恢复原版') })).id('workspace-restore')
           .enabled(!this.locked() && this.previewError.length === 0).onClick(() => this.confirmRestore())
       }
-      if (this.localPresentation()) {
+      if (this.menuFileActions()) {
         MenuItem(() => materialMenuContent.bind(this)({ label: t('删除'), icon: $r('sys.symbol.trash'), danger: true })).id('workspace-delete')
           .onClick(() => this.confirmDelete(this.selected))
       }
@@ -822,6 +945,7 @@ export struct WorkspacePanel {
     this.selection = ''; this.selectedStart = 0;
     if (source) { this.sourceMounted = true; }
     this.showSource = source;
+    Motion.swap(this.getUIContext(), this.appearance.effectStrength, this.desktop, (value: number) => { this.modeShift = value; });
   }
 
   @Builder
@@ -876,7 +1000,9 @@ export struct WorkspacePanel {
           this.textSource()
         }
       }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
-    }.width('100%').height('100%').scrollBar(BarState.Auto).align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
+    }.width('100%').height('100%').scrollBar(BarState.Auto).align(Alignment.Top)
+      .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+      .opacity(1 - this.modeShift * 0.35).translate({ y: this.modeShift * (this.desktop ? 3 : 6) })
       // Move the segmented thumb, but never composite two layers of text.
       // Hidden keeps both layouts and their native scroll positions intact.
       .visibility(this.showSource === source ? Visibility.Visible : Visibility.Hidden)
@@ -889,30 +1015,41 @@ export struct WorkspacePanel {
       Row({ space: 4 }) {
         Button({ type: ButtonType.Circle }) {
           Chevron({ pointing: 'left', tint: $r('app.color.text_primary') }).accessibilityLevel('no')
-        }.id('workspace-preview-back').fontFamily(this.appearance.fontFamily).width(44).height(44).backgroundColor(Color.Transparent)
+        }.id('workspace-preview-back').fontFamily(this.appearance.fontFamily).width(this.desktop ? 32 : 44)
+          .height(this.desktop ? 32 : 44).backgroundColor(Color.Transparent)
           .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
           .accessibilityText(t('返回')).bindTips(t('返回'), { appearingTime: 550 }).onClick(() => this.closePreview())
         Column({ space: 1 }) {
-          Text(this.fileName(this.selected)).fontFamily(this.appearance.fontFamily).fontSize(16).fontWeight(FontWeight.Medium).maxLines(1)
+          Text(this.fileName(this.selected)).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 14 : 16)
+            .fontWeight(FontWeight.Medium).maxLines(1).ellipsisMode(this.desktop ? EllipsisMode.CENTER : EllipsisMode.END)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-          Text(this.officeDirty ? t('有未保存的修改') : this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
-            this.files?.isCloudPath(this.selected) ? t('WebDAV · {0}', [this.directory]) :
-            this.directory ? this.crumbs().slice(-2).join(' / ') : this.embedded ? this.workspaceTitle : t("工作区"))
-            .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(this.dirty() ? this.appearance.accent : $r('app.color.text_tertiary'))
+          if (!this.desktop || this.editing || this.officeDirty || this.directory || this.ownerProject) {
+            Text(this.officeDirty ? t('有未保存的修改') : this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
+              this.files?.isCloudPath(this.selected) ? t('WebDAV · {0}', [this.directory]) :
+              this.directory ? this.crumbs().slice(-2).join(' / ') : this.embedded ? this.workspaceTitle : t("工作区"))
+              .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontColor(this.dirty() ? this.appearance.accent : $r('app.color.text_tertiary'))
+          }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (this.desktop && !this.editing && this.canReference()) {
+          IconButton({ icon: $r('sys.symbol.quote'), label: this.selection ? t('引用选区') : t('引用'),
+            compId: 'workspace-reference', diameter: 32, iconSize: 17, ghost: true, disabled: this.locked(),
+            tint: this.selection ? this.appearance.accent : $r('app.color.text_primary'), onTap: () => this.reference() })
+        }
         if (this.editing) {
           Button(this.busy ? t("保存中…") : t("保存")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.primarySmall)
-            .enabled(!this.locked()).onClick(() => this.save())
+            .enabled(!this.locked() && !this.editorComposing)
+            .bindTips(this.desktop ? t('保存') + ' · Ctrl+S' : t('保存'), { appearingTime: 500 }).onClick(() => this.save())
         } else if (this.imagePath.length === 0 && this.previewError.length === 0 && !isDocumentPath(this.selected) && !this.selected.startsWith('attachments/') &&
           (!this.files?.isCloudPath(this.selected) || this.version.length > 0)) {
           Button(t("编辑")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.tonalSmall).enabled(!this.locked())
-            .onClick(() => { this.editing = true; })
+            .onClick(() => { this.focusNewEditor = this.desktop; this.editing = true; })
         }
-        if (!this.editing && (this.baseline?.existed || this.localPresentation())) {
+        if (!this.editing && (this.baseline?.existed || this.menuFileActions())) {
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(22).fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
-          }.fontFamily(this.appearance.fontFamily).id('workspace-backup-menu').width(44).height(44)
+            SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(this.desktop ? 18 : 22)
+              .fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
+          }.fontFamily(this.appearance.fontFamily).id('workspace-backup-menu').width(this.desktop ? 32 : 44).height(this.desktop ? 32 : 44)
             .backgroundColor(Color.Transparent).accessibilityText(t('文件操作')).bindTips(t('文件操作'), { appearingTime: 550 })
             .hoverEffect(this.locked() ? HoverEffect.None : HoverEffect.Highlight)
             .clickEffect(!this.locked() && this.appearance.effectStrength > 0 ? Motion.press : null)
@@ -923,7 +1060,7 @@ export struct WorkspacePanel {
           IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-file-preview',
             disabled: this.busy, onTap: () => this.requestClose() })
         }
-      }.width('100%').height(56).padding({ left: 4, right: Space.page })
+      }.width('100%').height(this.desktop ? 50 : 56).padding({ left: 4, right: this.desktop ? 8 : Space.page })
       if (this.previewError.length > 0) {
         Banner({ text: this.previewError }).padding({ left: Space.page, right: Space.page })
       } else if (!this.editing && this.files?.isCloudPath(this.selected) && !isDocumentPath(this.selected) && this.version.length === 0) {
@@ -935,7 +1072,18 @@ export struct WorkspacePanel {
           .fontSize(15).lineHeight(24).layoutWeight(1).width('100%').maxLength(32000).defaultFocus(true)
           .backgroundColor(Color.Transparent).borderRadius(0).padding({ left: Space.page, right: Space.page, top: Space.sm })
           .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_tertiary'))
-          .onChange((value) => { this.content = value; })
+          .onVisibleAreaChange([0], (visible: boolean) => {
+            if (visible && this.focusNewEditor && this.previewing && this.editing) {
+              this.focusNewEditor = false;
+              this.focusWorkspaceField('workspace-content');
+            }
+          })
+          .onKeyEvent((event: KeyEvent) => this.editorKey(event))
+          .onChange((value: string, preview?: PreviewText) => {
+            this.editorComposing = !!preview?.value;
+            if (!this.editorComposing) { this.content = value; }
+          })
+          .onBlur(() => { this.editorComposing = false; })
       } else if (this.imagePath.length > 0) {
         Stack() {
           Image('file://' + this.imagePath).width('100%').height('100%').objectFit(ImageFit.Contain)
@@ -983,9 +1131,9 @@ export struct WorkspacePanel {
           if (this.sourceMounted) { this.readingPane(true) }
         }.layoutWeight(1).width('100%').clip(true)
       }
-      if (!this.editing && this.officeSource?.format !== 'pptx') {
+      if (!this.desktop && !this.editing && this.officeSource?.format !== 'pptx') {
         Row() {
-          if (!this.imagePath && !this.officeSource && !HTML_FILE.test(this.selected) && !this.previewError) {
+          if (this.canReference()) {
             this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference(), true)
           }
           if (!this.files?.isCloudPath(this.selected)) {
@@ -1012,7 +1160,7 @@ export struct WorkspacePanel {
             .scale({ x: 0.8, y: 0.8 }).rotate({ angle: this.sortMenuOpen ? 180 : 0 })
             .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
         }
-      }.id('workspace-sort').height(44).padding({ left: Space.sm, right: Space.sm })
+      }.id('workspace-sort').height(this.desktop ? 32 : 44).padding({ left: Space.sm, right: Space.sm })
         .attributeModifier(this.sortMenuOpen ? Styles.ghostActive : Styles.ghost)
         .accessibilityText(t('按{0}排序', [this.sortLabel(this.sort.field)]))
         .bindMenu(this.sortMenu, {
@@ -1025,7 +1173,8 @@ export struct WorkspacePanel {
           .rotate({ angle: this.sort.descending ? 0 : 180 })
           .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
           .accessibilityLevel('no')
-      }.id('workspace-sort-direction').width(44).height(44).padding(0).attributeModifier(Styles.ghost)
+      }.id('workspace-sort-direction').width(this.desktop ? 32 : 44).height(this.desktop ? 32 : 44)
+        .padding(0).attributeModifier(Styles.ghost)
         .accessibilityText(this.sort.descending ? t('降序') : t('升序')).accessibilityDescription(t('切换排序方向'))
         .bindTips(this.sort.descending ? t('降序') : t('升序'), { appearingTime: 550 })
         .onClick(() => this.changeSort(this.sort.field, !this.sort.descending))
@@ -1033,39 +1182,89 @@ export struct WorkspacePanel {
   }
 
   @Builder
+  desktopActions() {
+    Row({ space: 4 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.plus')).fontSize(14).fontColor([this.appearance.onAccentContainer])
+            .accessibilityLevel('no')
+          Text(t('新建笔记')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(this.appearance.onAccentContainer)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+        }
+      }.id('workspace-new').height(32).padding({ left: 10, right: 10 }).borderRadius(Radius.sm).flexShrink(1)
+        .enabled(!this.locked() && !this.listingPending).backgroundColor(this.appearance.accentContainer)
+        .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .accessibilityText(t('新建笔记')).onClick(() => this.newNote())
+      if (!this.files?.isCloudPath(this.directory)) {
+        IconButton({ icon: $r('sys.symbol.square_and_arrow_down'), label: t('导入文件'),
+          compId: 'workspace-import', diameter: 32, iconSize: 17, ghost: true, disabled: this.locked() || this.listingPending,
+          onTap: () => this.importFiles() })
+      }
+      IconButton({ icon: $r('sys.symbol.arrow_clockwise'), label: t('刷新'), compId: 'workspace-refresh',
+        diameter: 32, iconSize: 16, ghost: true, disabled: this.locked() || this.listingPending,
+        onTap: () => { this.error = ''; this.refresh(); } })
+      Blank().layoutWeight(1)
+      this.sortControls()
+    }.padding({ left: 10, right: 8, top: 8, bottom: 4 }).width('100%')
+  }
+
+  @Builder
   fileSearch() {
     Row({ space: 6 }) {
-      Search({ value: this.fileQuery, placeholder: t('查找当前目录中的文件') }).id('workspace-search')
-        .textFont({ family: this.appearance.fontFamily, size: 14 }).height(40).layoutWeight(1)
-        .backgroundColor(Color.Transparent).onChange((value: string) => this.filterFiles(value))
-        .onSubmit(() => this.getUIContext().getFocusController().clearFocus())
-        .onFocus(() => { this.fileSearchFocused = true; this.swipeRow = ''; })
-        .onBlur(() => { this.fileSearchFocused = false; })
+      if (this.desktop) {
+        SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
+          .margin({ left: 11 }).accessibilityLevel('no')
+        TextInput({ text: this.fileQuery, placeholder: t('查找当前目录中的文件') }).id('workspace-search')
+          .fontFamily(this.appearance.fontFamily).fontSize(13).height(34).layoutWeight(1).padding(0)
+          .fontColor($r('app.color.text_primary')).backgroundColor(Color.Transparent).enterKeyType(EnterKeyType.Go)
+          .cancelButton({ style: CancelButtonStyle.INPUT }).accessibilityText(t('查找当前目录中的文件'))
+          .onChange((value: string, preview?: PreviewText) => {
+            this.fileComposing = !!preview?.value;
+            if (!this.fileComposing) { this.filterFiles(value); }
+          })
+          .onVisibleAreaChange([0], (visible: boolean) => {
+            this.fileSearchVisible = visible;
+            if (visible) { this.focusFileSearch(); }
+          })
+          .onKeyEvent((event: KeyEvent) => this.fileKey(event)).onSubmit(() => this.confirmFile())
+          .onFocus(() => { this.fileSearchFocused = true; this.swipeRow = ''; })
+          .onBlur(() => { this.fileSearchFocused = false; this.fileComposing = false; })
+      } else {
+        Search({ value: this.fileQuery, placeholder: t('查找当前目录中的文件') }).id('workspace-search')
+          .textFont({ family: this.appearance.fontFamily, size: 14 }).height(40).layoutWeight(1)
+          .backgroundColor(Color.Transparent).onChange((value: string) => this.filterFiles(value))
+          .onSubmit(() => this.getUIContext().getFocusController().clearFocus())
+          .onFocus(() => { this.fileSearchFocused = true; this.swipeRow = ''; })
+          .onBlur(() => { this.fileSearchFocused = false; })
+      }
       Text(this.entryCount === 1 ? t('1 项') : t('{0} 项', [this.entryCount])).fontSize(Font.caption).maxLines(1)
         .fontFamily(this.appearance.fontFamily).margin({ right: 14 })
         .fontColor(this.fileQuery.trim() ? this.appearance.accent : $r('app.color.text_secondary'))
-    }.height(42).width('100%').borderRadius(21).backgroundColor($r('app.color.surface_variant'))
-      .outline({ width: this.fileSearchFocused ? 1 : 0, color: this.appearance.accentOutline, radius: 21 })
+    }.height(this.desktop ? 34 : 42).width('100%').borderRadius(this.desktop ? Radius.sm : 21)
+      .backgroundColor($r('app.color.surface_variant'))
+      .outline({ width: this.fileSearchFocused ? 1 : 0, color: this.appearance.accentOutline, radius: this.desktop ? Radius.sm : 21 })
       .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
   }
 
   @Builder
   listing() {
       Column() {
-        if (this.directory || !this.embedded || this.tabbed) {
+        if (this.desktop) { this.desktopActions() }
+        if (this.directory || (!this.desktop && (!this.embedded || this.tabbed))) {
           Row({ space: Space.sm }) {
             if (this.directory) {
               this.breadcrumbs()
             } else {
               Blank().layoutWeight(1)
             }
-            if (!this.embedded || this.tabbed) {
+            if (!this.desktop && (!this.embedded || this.tabbed)) {
               this.sortControls()
             }
           }.width('100%').padding({ left: Space.sm, right: Space.page })
         }
-        if (this.entryCount > 0 || this.fileQuery || this.listingPending) {
-          Column() { this.fileSearch() }.width('100%').padding({ left: Space.page, right: Space.page, top: 4, bottom: 9 })
+        if (this.desktop || this.entryCount > 0 || this.fileQuery || this.listingPending) {
+          Column() { this.fileSearch() }.width('100%')
+            .padding({ left: this.desktop ? 10 : Space.page, right: this.desktop ? 10 : Space.page, top: 4, bottom: 9 })
         }
         if (this.error || this.listingError) {
           Banner({ text: this.error || this.listingError, actionLabel: this.error ? t("关闭") : t('重试'),
@@ -1090,7 +1289,7 @@ export struct WorkspacePanel {
               LazyForEach(this.entrySource, (entry: WorkspaceEntry) => {
                 ListItem() {
                   if (entry.kind === 'file' && !this.files?.isCloudPath(this.join(entry.name))) {
-                    SwipeRow({ rowKey: this.join(entry.name), label: entry.name, radius: 0,
+                    SwipeRow({ rowKey: this.join(entry.name), label: entry.name, radius: 0, highlighted: this.highlighted(entry),
                       activeRow: this.swipeRow, disabled: this.locked(), onOpen: (key: string) => { this.swipeRow = key; },
                       onShare: () => this.fileAction('share', this.join(entry.name)),
                       onExport: () => this.fileAction('export', this.join(entry.name)),
@@ -1104,8 +1303,9 @@ export struct WorkspacePanel {
               }, (entry: WorkspaceEntry) => JSON.stringify([this.directory, entry.name, entry.kind, entry.modifiedAt, entry.bytes]))
             }.width('100%').height('100%')
             .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68, endMargin: Space.page })
-            .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.lg)
-            .translate({ x: this.folderShift }).opacity(this.folderShift ? 0.4 : 1)
+            .scrollBar(BarState.Auto).edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring).contentEndOffset(Space.lg)
+            .onScrollIndex((first: number, last: number) => { this.pageSize = Math.max(1, last - first); })
+            .translate({ x: this.folderShift }).opacity(this.folderShift ? (this.desktop ? 0.74 : 0.4) : 1)
             if (this.listingPending && this.entryCount === 0) {
               Column() {
                 Row({ space: Space.sm }) {
@@ -1116,17 +1316,19 @@ export struct WorkspacePanel {
               }.width('100%').height('100%').backgroundColor($r('app.color.page_background')).transition(Motion.loadingExit)
             }
           }.width('100%').height('100%')
-        }.layoutWeight(1).onRefreshing(() => { this.error = ''; this.refresh(); })
-        BottomBar() {
-          Row({ space: Space.md }) {
-            if (!this.files?.isCloudPath(this.directory)) {
-              Button(this.busy ? t("处理中…") : t("导入文件")).fontFamily(this.appearance.fontFamily).id('workspace-import')
-                .attributeModifier(Btn.tonal).height(48).layoutWeight(1)
-                .enabled(!this.locked() && !this.listingPending).onClick(() => this.importFiles())
-            }
-            Button(t("新建笔记")).fontFamily(this.appearance.fontFamily).id('workspace-new').attributeModifier(Btn.primary).layoutWeight(1)
-              .enabled(!this.locked() && !this.listingPending).onClick(() => this.newNote())
-          }.width('100%')
+        }.layoutWeight(1).pullToRefresh(!this.desktop).onRefreshing(() => { this.error = ''; this.refresh(); })
+        if (!this.desktop) {
+          BottomBar() {
+            Row({ space: Space.md }) {
+              if (!this.files?.isCloudPath(this.directory)) {
+                Button(this.busy ? t("处理中…") : t("导入文件")).fontFamily(this.appearance.fontFamily).id('workspace-import')
+                  .attributeModifier(Btn.tonal).height(48).layoutWeight(1)
+                  .enabled(!this.locked() && !this.listingPending).onClick(() => this.importFiles())
+              }
+              Button(t("新建笔记")).fontFamily(this.appearance.fontFamily).id('workspace-new').attributeModifier(Btn.primary).layoutWeight(1)
+                .enabled(!this.locked() && !this.listingPending).onClick(() => this.newNote())
+            }.width('100%')
+          }
         }
       }.width('100%').height('100%')
 
@@ -1160,7 +1362,7 @@ export struct WorkspacePanel {
         .accessibilityLevel(this.previewing || this.previewPresent ? 'no-hide-descendants' : 'auto')
       Stack() {
       AnimatedPage({ visible: this.previewing,
-        onPresenceChanged: (present: boolean) => { this.previewPresent = present; } }) { this.preview() }
+        onPresenceChanged: (present: boolean) => this.previewPresenceChanged(present) }) { this.preview() }
       }.width('100%').height('100%').hitTestBehavior(this.previewing ? HitTestMode.Default : HitTestMode.None)
       }.width('100%').height('100%')
     } else {

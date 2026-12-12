@@ -228,7 +228,7 @@ assert.equal(typeof Page.prototype.detailTabsAvailable, 'function', 'Tab availab
 const draft = { text: 'unsent input', attachments: ['image'] }, active = { id: 'thread', draft, messages: [] };
 const session = {}, browser = {};
 const page = Object.assign(new Page(), { app: { active }, session, browser, windowWidth: 0, appearance: { effectStrength: 1 },
-  workspaceOpen: false, workspaceRequest: 0, workspaceCloseRequest: 0,
+  workspaceOpen: false, workspaceRequest: 0, workspaceSearchRequest: 0, workspaceCloseRequest: 0,
   detailTabs: [], activeDetailTab: '', detailPaneOpen: false, detailReveal: 0,
   detailClosing: false, detailClosingLauncher: false, detailAnim: 0, workspaceTabCloseRequest: 0,
   previewId: '', previewThreadId: '',
@@ -341,6 +341,14 @@ assert.equal(desktopPage.workspaceRequest, 1);
 desktopPage.deviceGroupVisible = false;
 assert.equal(desktopPage.detailOpen(), true);
 assert.equal(desktopPage.detailTabVisible('files'), true);
+const refocus = Object.assign(new Page(), desktopPage, {
+  getUIContext() { assert.fail('Reopening the active files tab would clear editor focus'); }
+});
+refocus.addFilesTab(true);
+assert.equal(refocus.workspaceSearchRequest, 1);
+assert.equal(refocus.workspaceRequest, desktopPage.workspaceRequest);
+assert.equal(refocus.detailTabVisible('files'), true);
+
 const restoredPage = Object.assign(new Page(), page, { desktop: true, windowWidth: 1080, detailPaneOpen: false,
   detailTabs: [], activeDetailTab: '', workspaceOpen: false, workspaceRequest: 0, appearance: { effectStrength: 0 },
   desktopLayoutPreferences: desktopPrefs, paths: { size: () => 0 } });

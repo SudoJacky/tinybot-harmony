@@ -27,10 +27,15 @@ class ViewPU {
   getUIContext() { return { getHostContext: () => context, getPromptAction: () => ({ showToast() {} }), showAlertDialog: d => dialogs.push(d) }; }
 }
 const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
-  Edge: { Top: 0 }, Scroller: class { scrollEdge(edge) { this.lastEdge = edge; } },
+  KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 1 },
+  Edge: { Top: 0 }, Scroller: class { scrollEdge(edge) { this.lastEdge = edge; } scrollToIndex(index) { this.index = index; } },
   SynchedPropertyNesedObjectPU: Property, SynchedPropertySimpleOneWayPU: Property,
   ObservedPropertySimplePU: Property, ObservedPropertyObjectPU: Property,
   require: id => {
+    if (id === '@ohos:multimodalInput.keyCode') return { KeyCode: { KEYCODE_ESCAPE: 27, KEYCODE_S: 83 } };
+    if (id.includes('AnimatedPage&')) return { PageEnterFrame: class { constructor(action) { this.fire = action; } } };
+    if (id.includes('KeyboardShortcuts&')) return { resultStep: (event, page) => event.page ? page : event.step };
+    if (id.includes('Theme&')) return { Motion: { swap(ui, strength, desktop, shift) { shift(1); shift(0); } } };
     if (id.includes('AppearanceStyle&')) return { AppearanceStyle: class {} };
     if (id.includes('I18n&')) return { t: s => s };
     if (id.includes('Cancellation&')) return { Cancellation: class { cancel() { this.cancelled = true; } } };
@@ -247,6 +252,70 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   assert.equal(panel.fileQuery, '');
   assert.equal(panel.entryCount, 0);
   console.log('PASS workspace sorting reuses the full listing, including while a refresh is pending');
+
+  const desk = new globals.exports.WorkspacePanel(undefined, { app: { busy: false }, desktop: true });
+  const operations = [];
+  const frames = [];
+  desk.getUIContext = () => ({ postFrameCallback: frame => frames.push(frame), getFocusController: () => ({
+    requestFocus: key => operations.push(key), clearFocus: () => operations.push('blur')
+  }) });
+  desk.searchRequest = 1; desk.focusFileSearch();
+  assert.equal(operations.length, 0, 'Do not focus an unmounted search field');
+  desk.fileSearchVisible = true;
+  desk.focusFileSearch(); desk.focusFileSearch();
+  assert.deepEqual(operations.splice(0), ['workspace-search']);
+  desk.directoryEntries = [{ name: 'a.txt', kind: 'file' }, { name: 'link.txt', kind: 'symlink' },
+    { name: 'b.txt', kind: 'file' }, { name: 'images', kind: 'directory' }];
+  desk.projectListing();
+  desk.open = item => operations.push(item.name);
+  const move = step => desk.fileKey({ type: 'down', step, stopPropagation() {} });
+  assert.equal(move(1), true); assert.equal(desk.keyboardFile, 'a.txt');
+  assert.equal(move(1), true); assert.equal(desk.keyboardFile, 'b.txt');
+  assert.equal(desk.listScroller.index, 2);
+  desk.confirmFile(); assert.deepEqual(operations.splice(0), ['b.txt']);
+  desk.filterFiles('TXT'); assert.equal(desk.keyboardFile, 'a.txt');
+  desk.fileComposing = true; assert.equal(move(1), false); desk.confirmFile();
+  desk.fileComposing = false; desk.listingPending = true; desk.confirmFile(); desk.listingPending = false;
+  assert.equal(operations.length, 0);
+  desk.filterFiles('link'); assert.equal(move(1), false); desk.confirmFile();
+  assert.equal(operations.length, 0);
+  desk.fileKey({ type: 'down', keyCode: 27, stopPropagation() {} });
+  assert.equal(desk.fileQuery, '');
+  assert.equal(move(-1), true); desk.confirmFile();
+  assert.deepEqual(operations.splice(0), ['images']);
+  console.log('PASS desktop file search waits for visibility, excludes symlinks and defers to the IME');
+
+  const saveKey = (...mods) => desk.editorKey({ keyCode: 83, type: 'down', stopPropagation() {},
+    getModifierKeyState: ([key]) => mods.includes(key) });
+  desk.previewing = true; desk.editing = true;
+  desk.save = () => operations.push('save');
+  desk.searchRequest = 2; desk.focusFileSearch();
+  desk.editorComposing = true; assert.equal(saveKey('Ctrl'), false);
+  desk.editorComposing = false; assert.equal(saveKey('Ctrl', 'Shift'), false);
+  desk.busy = true; assert.equal(saveKey('Ctrl'), true);
+  desk.busy = false; assert.equal(saveKey('Ctrl'), true);
+  assert.deepEqual(operations.splice(0), ['save']);
+  desk.original = 'saved'; desk.content = 'draft';
+  desk.leave = next => { operations.push(next); };
+  desk.prepareTextPreview = () => {};
+  desk.editorKey({ keyCode: 27, type: 'down', stopPropagation() {} });
+  assert.equal(desk.content, 'draft');
+  operations.pop()();
+  assert.equal(desk.content, 'saved'); assert.equal(desk.editing, false);
+  assert.equal(desk.previewing, true);
+  desk.previewPresent = true;
+  desk.officeSource = { format: 'pptx' };
+  desk.searchRequest++; desk.focusFileSearch();
+  assert.equal(desk.previewing, true);
+  desk.officeSource = undefined;
+  desk.searchRequest++; desk.focusFileSearch();
+  assert.equal(desk.previewing, false);
+  assert.deepEqual(operations, [], 'Wait for the outgoing file to release the search field');
+  desk.previewPresenceChanged(false);
+  assert.deepEqual(operations, []);
+  frames.shift().fire();
+  assert.deepEqual(operations, ['workspace-search']);
+  console.log('PASS workspace editing saves only for Ctrl+S and Escape honors the unsaved-content guard');
 
   let draft = '';
   const reader = new globals.exports.WorkspacePanel(undefined, { app: { busy: false, active: { draft: 'draft' },
