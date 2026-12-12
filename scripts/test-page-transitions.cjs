@@ -17,6 +17,38 @@ function probe(file, name, methods, globals = {}, extra = []) {
   }).outputText, { exports, ...globals });
   return exports.Probe;
 }
+const timing = { desktop: 120, enter: 'enter' };
+let strength = 0;
+const Transition = probe('common/Theme', 'Motion', ['swap', 'rise', 'pop'], {
+  Motion: timing, Curve: { Linear: 'linear' }, TransitionEffect: { IDENTITY: 'identity' },
+  currentAppearanceStyle: () => ({ effectStrength: strength })
+});
+assert.equal(Transition.rise(), 'identity');
+assert.equal(Transition.pop(), 'identity');
+for (const [level, desktop, expected] of [[1, true, 120], [1, false, 180], [0.35, false, 120], [0, false, 0]]) {
+  const shifts = [];
+  let duration = 0;
+  Transition.swap({ keyframeAnimateTo(_options, frames) {
+    duration = frames.at(-1).duration;
+    for (const entry of frames) entry.event();
+  } }, level, desktop, value => shifts.push(value));
+  assert.equal(duration, expected);
+  assert.deepEqual(shifts, level === 0 ? [0] : [level, 0]);
+}
+const Nav = probe('pages/Index', 'Index', ['navigationMotionChanged', 'settingsSectionChanged'], { Motion: Transition });
+const disabled = [], changes = [];
+const nav = Object.assign(new Nav(), { paths: { disableAnimation: value => disabled.push(value) },
+  getUIContext: () => ({ keyframeAnimateTo(_options, frames) { changes.push(frames.at(-1).duration); } }),
+  desktop: true, settingsActive: true, appearance: { effectStrength: 0 } });
+nav.navigationMotionChanged();
+nav.appearance.effectStrength = 1; nav.navigationMotionChanged();
+assert.deepEqual(disabled, [true, false]);
+nav.settingsSectionChanged();
+nav.settingsSearchOpen = true; nav.settingsSectionChanged();
+nav.settingsSearchOpen = false; nav.desktop = false; nav.settingsSectionChanged();
+assert.deepEqual(changes, [120], 'Touch swipes and hidden settings cannot trigger desktop content motion');
+console.log('PASS navigation observes live effect changes and limits replacement motion to visible content');
+
 const screenExports = {};
 let displayId = 7;
 const displays = new Map([[7, { width: 1019, height: 1360, xDPI: 200, yDPI: 200 }]]);
@@ -41,11 +73,12 @@ const ui = { getWindowName: () => 'main' };
 
 const Page = probe('common/AnimatedPage', 'AnimatedPage',
   ['aboutToAppear', 'aboutToDisappear', 'retentionChanged', 'visibilityChanged', 'animate'],
-  { FrameCallback: class {}, Motion: { medium: 220, fast: 160, enter: 'enter', standard: 'exit' },
+  { FrameCallback: class {}, IS_PC: false, Motion: { desktop: 120, medium: 220, fast: 160, enter: 'enter', standard: 'exit' },
     Curve: { EaseInOut: 'ease-in-out' }, fullscreenTransitionDuration }, ['PageEnterFrame']);
 function fixture(retained = false, immediate = false, fullScreen = false) {
   const frames = [], animations = [], presence = [];
   const page = Object.assign(new Page(), { visible: false, retained, fullScreen, renderContent: false, present: false, progress: 0, generation: 0,
+    appearance: { effectStrength: 1 },
     onPresenceChanged: value => presence.push(value),
     getUIContext: () => ({ ...ui, postFrameCallback: frame => frames.push(frame), animateTo(options, update) {
       update(); animations.push(options); if (immediate) options.onFinish();
@@ -54,6 +87,26 @@ function fixture(retained = false, immediate = false, fullScreen = false) {
   return { page, frames, animations, presence, show() { page.visible = true; page.visibilityChanged(); },
     hide() { page.visible = false; page.visibilityChanged(); } };
 }
+for (const retained of [true, false]) {
+  const quiet = fixture(retained, false, true);
+  quiet.page.appearance.effectStrength = 0;
+  quiet.show();
+  assert.equal(quiet.page.progress, 1);
+  assert.equal(quiet.page.renderContent, true);
+  assert.deepEqual(quiet.presence, [], 'Disabled animations still cannot write into a rendering parent');
+  quiet.hide(); quiet.show();
+  quiet.frames.splice(0).forEach(frame => frame.onIdle());
+  assert.deepEqual(quiet.presence, [true]);
+  quiet.hide(); assert.equal(quiet.page.present, false); assert.equal(quiet.page.progress, 0);
+  assert.equal(quiet.page.renderContent, retained);
+  quiet.frames.shift().onIdle(); assert.deepEqual(quiet.presence, [true, false]);
+  assert.equal(quiet.animations.length, 0);
+}
+const gentle = fixture();
+gentle.page.appearance.effectStrength = 0.35;
+gentle.show(); gentle.frames.shift().onIdle();
+assert.equal(gentle.animations.at(-1).duration, 120);
+console.log('PASS reduced-motion panes snap without hidden animations, stale callbacks or discarded editors');
 const f = fixture(); assert.equal(f.page.renderContent, false);
 f.show(); assert.equal(f.page.renderContent, true); assert.equal(f.page.present, true); assert.equal(f.page.progress, 0);
 assert.deepEqual(f.presence, [], 'A prop watch cannot write to the rendering parent');

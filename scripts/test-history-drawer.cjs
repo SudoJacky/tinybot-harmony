@@ -19,10 +19,10 @@ function probe(file, name, methods, globals = {}) {
   return context.exports.Probe;
 }
 const Page = probe('pages/Index', 'Index', ['setDrawer', 'startDrawerDrag', 'updateDrawerDrag', 'endDrawerDrag', 'cancelDrawerDrag'], {
-  Motion: { drawer: 260, drawerCurve: 'ease' }
+  Motion: { drawer: 260, fast: 160, drawerCurve: 'ease' }
 });
 const animations = [];
-const page = Object.assign(new Page(), { app: { ready: true }, drawerOpen: false, drawerDragging: false,
+const page = Object.assign(new Page(), { app: { ready: true }, appearance: { effectStrength: 1 }, drawerOpen: false, drawerDragging: false,
   workbench: () => ({ historyWidth: 0 }),
   drawerContentActive: false, drawerAnimation: 0, drawerReveal: 0, drawerWidth: 340,
   getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }),

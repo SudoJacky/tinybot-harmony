@@ -127,15 +127,16 @@ const emitted = path.resolve(__dirname, '../entry/build/default/cache/default/de
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build before testing');
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'MessageBubble');
-const methods = ['aboutToAppear', 'syncWorkflow', 'timeline', 'foldable', 'folded', 'entryVisible', 'traceState', 'workflowLabel', 'awaitingModel'];
+const methods = ['aboutToAppear', 'workflowDuration', 'syncWorkflow', 'timeline', 'foldable', 'folded', 'entryVisible', 'traceState', 'workflowLabel', 'awaitingModel'];
 const context = { exports: {}, ...load(path.join(root, 'model/ProcessPresentation')),
-  t: text => text, stepDisplayContent: s => s.content, Motion: { standard: 'ease' } };
+  t: text => text, stepDisplayContent: s => s.content, Motion: { standard: 'ease', medium: 220, fast: 160 } };
 vm.runInNewContext(ts.transpileModule(`class Probe { ${component.members.filter(n => methods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} } exports.Probe = Probe;`,
   { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, context);
 const messageData = { id: 'workflow', role: 'assistant', content: '', error: '', status: 'generating', steps: [step('', [tool('read')])] };
 const message = new MessageViewModel(messageData);
 const calls = [];
 const probe = Object.assign(new context.exports.Probe(), { message, turnStatus: 'generating', workflowCollapsed: false,
+  appearance: { effectStrength: 1 },
   getUIContext: () => ({ animateTo: (options, update) => { calls.push(options); update(); } }) });
 const firstStep = new MessageViewModel({ ...messageData, steps: [step()] });
 probe.message = firstStep;
@@ -157,7 +158,11 @@ assert.equal(probe.traceState(capturedGroup), 'active', 'Retained ForEach resolv
 messageData.steps[1].tools.push({ ...tool('preview', 'complete'), call: { id: 'preview', function: { name: 'publish_data_view', arguments: '{}' } } });
 messageData.steps.push(step('Final answer'));
 messageData.status = 'complete'; message.update(messageData); probe.turnStatus = 'complete'; probe.syncWorkflow();
-assert.equal(probe.folded(), true); assert.equal(calls[0].duration, 280);
+assert.equal(probe.folded(), true); assert.equal(calls[0].duration, 220);
+probe.desktop = true;
+assert.equal(probe.workflowDuration(), 160);
+probe.appearance.effectStrength = 0;
+assert.equal(probe.workflowDuration(), 0);
 assert.equal(probe.entryVisible(capturedGroup, 0, probe.timeline().length), true, 'Published preview survives folding even in a retained group');
 message.processOpen = true;
 assert.equal(probe.folded(), false, 'Explicit reading survives completion');

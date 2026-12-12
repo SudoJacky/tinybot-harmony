@@ -140,8 +140,8 @@ struct ToolRow {
     const previous = this.lastStatus;
     const next = this.execution.status;
     this.lastStatus = next;
-    if (previous === next || (previous !== 'running' && previous !== 'pending')) { return; }
-    this.glyphShift = 8; this.glyphOpacity = 0;
+    if (previous === next || (previous !== 'running' && previous !== 'pending') || this.appearance.effectStrength <= 0) { return; }
+    this.glyphShift = 6 * this.appearance.effectStrength; this.glyphOpacity = 0;
     this.getUIContext().animateTo({ duration: 180, curve: Motion.standard }, () => { this.glyphShift = 0; this.glyphOpacity = 1; });
   }
 
@@ -183,7 +183,8 @@ struct ToolRow {
       .accessibilityText((this.disclosure.open ? t('收起') : t('展开')) + ' ' + toolTitle(this.name()) + ' ' + toolStatusLabel(this.execution.status))
       .onClick(() => {
         this.onInspect();
-        this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.standard }, () => { this.disclosure.open = !this.disclosure.open; });
+        this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0,
+          curve: Motion.standard }, () => { this.disclosure.open = !this.disclosure.open; });
       })
       if (this.disclosure.open) {
         Column() {
@@ -342,8 +343,12 @@ export struct MessageBubble {
     const previous = latestImageDelivery(this.message.stepViews.slice(0, index + 1), false);
     return previous?.id === delivery.id ? previous.path : '';
   }
+  private workflowDuration(): number {
+    if (this.appearance.effectStrength <= 0) { return 0; }
+    return this.desktop || this.appearance.effectStrength <= 0.35 ? Motion.fast : Motion.medium;
+  }
   private syncWorkflow(): void {
-    this.getUIContext().animateTo({ duration: 280, curve: Motion.standard }, () => {
+    this.getUIContext().animateTo({ duration: this.workflowDuration(), curve: Motion.standard }, () => {
       this.settled = this.turnStatus === 'complete';
       // Interrupted work remains visible, including errors and pending questions.
       if (this.turnStatus !== 'generating') { this.workflowCollapsed = false; }
@@ -850,14 +855,14 @@ export struct MessageBubble {
             Stack({ alignContent: Alignment.Center }) {
               Chevron({ pointing: 'right', subtle: true })
             }.width(16).height(16).rotate({ angle: this.folded() ? 0 : 90 })
-              .animation({ duration: 280, curve: Motion.standard })
+              .animation({ duration: this.workflowDuration(), curve: Motion.standard })
           }
         }.id('process-' + this.message.id).height(32).width('100%')
         .accessibilityText((this.folded() ? t("查看执行过程，") : t("收起执行过程")) + this.workflowLabel())
         .onClick(() => {
           if (!this.timeline().length || (this.message.status !== 'generating' && !this.foldable())) { return; }
           this.onInspect();
-          this.getUIContext().animateTo({ duration: 280, curve: Motion.standard }, () => {
+          this.getUIContext().animateTo({ duration: this.workflowDuration(), curve: Motion.standard }, () => {
             if (this.message.status === 'generating') {
               this.workflowCollapsed = !this.workflowCollapsed;
               this.message.processOpen = !this.workflowCollapsed;
@@ -920,7 +925,7 @@ export struct MessageBubble {
             }.width('100%').alignItems(VerticalAlign.Top)
             .background(this.workflowRail(entry), { align: Alignment.TopStart })
             .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -4 }))
-              .animation({ duration: 280, curve: Motion.standard }))
+              .animation({ duration: this.workflowDuration(), curve: Motion.standard }))
           }
         }, (entry: TimelineEntry) => entry.key)
         if (this.retryStatus()) {

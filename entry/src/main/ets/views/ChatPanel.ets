@@ -246,6 +246,11 @@ export struct ChatPanel {
         this.showBrowserAnnotations = false;
       }
       if (this.positionedThreadId === this.thread.id) { return; }
+      if (this.positionedThreadId && this.foreground && !this.app.searchMessageId) {
+        Motion.swap(this.getUIContext(), this.appearance.effectStrength, this.desktop, (value: number) => {
+          this.transcriptShift = value;
+        });
+      }
       this.positionedThreadId = this.thread.id;
       this.inspectingOutput = false;
       this.followOutput = !this.app.searchMessageId;
@@ -391,6 +396,7 @@ export struct ChatPanel {
   // Scroll intent is consumed by layout callbacks. Only atBottom drives rendered controls.
   private followOutput: boolean = true;
   @State private atBottom: boolean = true;
+  @State private transcriptShift: number = 0;
   @State private showContext: boolean = false;
   @State private showQueue: boolean = false;
   @State private showSummary: boolean = false;
@@ -435,7 +441,8 @@ export struct ChatPanel {
     }
     if (message.id === this.sendingMessageId) { return TransitionEffect.IDENTITY; }
     if (!this.isLive(message.id)) { return TransitionEffect.IDENTITY; }
-    return message.role === 'user' ? Motion.rise(0, 16) : Motion.rise(2, 10);
+    if (this.desktop) { return Motion.rise(0, 5); }
+    return message.role === 'user' ? Motion.rise(0, 16) : Motion.rise(1, 10);
   }
   private pendingHit: string = '';
 
@@ -2840,6 +2847,8 @@ export struct ChatPanel {
             this.messageList()
           }
         }.width('100%').height(this.centeredWelcome() ? 'auto' : '100%').zIndex(this.sendingMessageId ? 1 : 0)
+          .opacity(1 - this.transcriptShift * (this.desktop ? 0.38 : 0.46))
+          .translate({ y: this.transcriptShift * (this.desktop ? 4 : 8) })
           .visibility(this.emptyConversation() && (this.voiceOverlayVisible() ||
             (!this.workbench && this.keyboardVisibleInLayout() && this.completionDismissed !== this.app.draft &&
               (this.skillSuggested() || this.referenceSuggested()))) ?

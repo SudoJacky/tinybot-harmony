@@ -127,6 +127,14 @@ class SessionStartupFrame extends FrameCallback {
   onIdle(): void { this.flush(); }
 }
 
+@Extend(NavDestination)
+function pageChrome(label: string, appearance: AppearanceStyle, editing: boolean = false) {
+  .title(label, { systemMaterial: appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
+  .backgroundColor($r('app.color.page_background'))
+  .systemTransition(IS_PC ? NavigationSystemTransitionType.FADE :
+    editing ? NavigationSystemTransitionType.SLIDE_BOTTOM : NavigationSystemTransitionType.DEFAULT)
+}
+
 @Entry
 @Component
 struct Index {
@@ -134,7 +142,7 @@ struct Index {
   @StorageProp('tinybot.privacy.allowed') @Watch('privacyChanged') private privacyAllowed: boolean = false;
   @StorageProp('tinybot.foreground') @Watch('foregroundChanged') private foreground: boolean = false;
   @StorageProp('tinybot.pcWindowVisible') @Watch('pcWindowVisibilityChanged') private pcWindowVisible: boolean = true;
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+  @StorageProp('tinybot.appearance.style') @Watch('navigationMotionChanged') private appearance: AppearanceStyle = new AppearanceStyle();
   @StorageProp('tinybot.locale') @Watch('syncNavigationLocale') private locale: string = 'zh-CN';
   @State private navigationLocale: string = getLocale();
   // Window width drives layout. A floating tablet window still needs touch-sized controls.
@@ -238,7 +246,8 @@ struct Index {
   @State private rootSection: string = '';
   private toolsOrigin: string = 'productivity';
   @State private focusDraftRequest: number = 0;
-  @State private settingsSection: string = 'models';
+  @State @Watch('settingsSectionChanged') private settingsSection: string = 'models';
+  @State private settingsShift: number = 0;
   @State private settingsPageProgress: number = -1;
   private settingsPagesScrolling: boolean = false;
   @State private settingsSearchTarget: string = '';
@@ -250,9 +259,13 @@ struct Index {
   @State private toolsTab: string = 'memory';
   @State private toolsTabRequest: number = 0;
 
+  private navigationMotionChanged(): void {
+    this.paths.disableAnimation(this.appearance.effectStrength <= 0);
+  }
+
   onPageShow(): void {
     this.reviewDisposed = false;
-    this.paths.disableAnimation(false);
+    this.navigationMotionChanged();
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE_WITH_CARET);
     const wasAllowed = this.privacy.allowed;
     this.privacy.onPageShow();
@@ -1402,7 +1415,9 @@ struct Index {
     this.drawerOpen = open;
     if (open) { this.drawerContentActive = true; }
     const animation = ++this.drawerAnimation;
-    this.getUIContext().animateTo({ duration: Motion.drawer, curve: Motion.drawerCurve, onFinish: () => {
+    const duration = this.appearance.effectStrength <= 0 ? 0 :
+      this.desktop || this.appearance.effectStrength <= 0.35 ? Motion.fast : Motion.drawer;
+    this.getUIContext().animateTo({ duration, curve: Motion.drawerCurve, onFinish: () => {
       if (animation === this.drawerAnimation && !this.drawerOpen && !this.drawerDragging) {
         this.drawerContentActive = false;
       }
@@ -1470,6 +1485,13 @@ struct Index {
     this.settingsSearchTarget = '';
     this.settingsSection = section;
     this.openSettings(true);
+  }
+
+  private settingsSectionChanged(): void {
+    if (!this.desktop || !this.settingsActive || this.settingsSearchOpen) { return; }
+    Motion.swap(this.getUIContext(), this.appearance.effectStrength, true, (value: number) => {
+      this.settingsShift = value;
+    });
   }
 
   private settingsPageChanged(index: number): void {
@@ -1857,10 +1879,11 @@ struct Index {
       }, (item: SettingsCategory) => item.key)
     }.id('settings-pages').width('100%').layoutWeight(1).clip(true)
       .index(settingsCategoryIndex(this.settingsSection)).loop(false).indicator(false).cachedCount(1)
-      .disableSwipe(!this.settingsActive || !this.foreground || this.settingsSearchOpen)
+      .disableSwipe(this.desktop || !this.settingsActive || !this.foreground || this.settingsSearchOpen)
+      .opacity(1 - 0.36 * this.settingsShift).translate({ y: 4 * this.settingsShift })
       .effectMode(this.appearance.effectStrength > 0 ? EdgeEffect.Spring : EdgeEffect.None)
-      .duration(this.appearance.effectStrength > 0 ? Motion.medium : 0)
-      .curve(this.appearance.effectStrength > 0 ? SETTINGS_PAGE_SPRING : Curve.Linear)
+      .duration(this.desktop || this.appearance.effectStrength <= 0 ? 0 : this.appearance.effectStrength <= 0.35 ? Motion.fast : Motion.medium)
+      .curve(!this.desktop && this.appearance.effectStrength > 0 ? SETTINGS_PAGE_SPRING : Curve.Linear)
       .onContentDidScroll((_selected: number, index: number, position: number) => this.settingsPageScrolled(index, position))
       .onScrollStateChanged((state: ScrollState) => this.settingsPageScrollState(state))
       .onChange((index: number) => this.settingsPageChanged(index))
@@ -1875,6 +1898,7 @@ struct Index {
           onOpenChat: (device: GroupDevice, thread: string, draft?: string) => this.openRemoteChat(device, thread, draft),
           onBack: () => { this.paths.pop(); } })
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
+        .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
         .onShown(() => { this.deviceGroupVisible = true; })
         .onHidden(() => { this.deviceGroupVisible = false; })
     } else if (name === 'onboarding') {
@@ -1885,6 +1909,7 @@ struct Index {
           onClose: (completed: boolean) => this.closeOnboarding(completed),
           onLegal: (page: string) => { this.openSupport(page); } })
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
+        .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
         .onBackPressed(() => { this.onboardingBackRequest++; return true; })
         .onShown(() => { this.onboardingActive = true; })
         .onHidden(() => { this.onboardingActive = false; })
@@ -1892,20 +1917,17 @@ struct Index {
     } else if (name === 'life-panels') {
       LifePanelsPanel({ app: this.app, onShown: () => { this.rootSection = 'life-panels'; }, onChat: () => this.revealChat(), requestedTarget: this.lifePanelTarget })
     } else if (name === 'branches') {
-      NavDestination() { BranchesPanel({ app: this.app, onSelected: () => this.paths.clear() }) }.title(t("会话分支"), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      NavDestination() { BranchesPanel({ app: this.app, onSelected: () => this.paths.clear() }) }.pageChrome(t("会话分支"), this.appearance)
     } else if (name === 'appearance') {
       NavDestination() { AppearancePanel({ onChoice: (choice: string) => { this.paths.pushPath({ name: 'appearance-choice', param: choice }); } }) }
-        .title(t('界面与外观'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+        .pageChrome(t('界面与外观'), this.appearance)
     } else if (name === 'appearance-choice') {
       NavDestination() { AppearancePanel({ choice: param as string, onDone: () => { this.paths.pop(); } }) }
-        .title(appearanceChoiceTitle(param as string), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+        .pageChrome(appearanceChoiceTitle(param as string), this.appearance)
     } else if (name === 'language') {
-      NavDestination() { LanguagePanel({ app: this.app }) }.title(t('语言'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      NavDestination() { LanguagePanel({ app: this.app }) }.pageChrome(t('语言'), this.appearance)
     } else if (name === 'model-settings') {
-      NavDestination() { ModelSettingsPanel({ app: this.app }) }.title(t('模型分工与能力'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      NavDestination() { ModelSettingsPanel({ app: this.app }) }.pageChrome(t('模型分工与能力'), this.appearance)
     } else if (name === 'image-generation') {
       NavDestination() {
         ImageGenerationPanel({ app: this.app, onSaved: () => { this.paths.pop(); },
@@ -1918,17 +1940,16 @@ struct Index {
               if (added?.enabled) { onReturn(added); }
             } });
           } })
-      }.title(t('图片生成'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('图片生成'), this.appearance)
     } else if (name === 'backup') {
       NavDestination() {
         BackupPanel({ app: this.app, onWebDav: () => this.paths.pushPath({ name: 'webdav-backup' }),
           onLogin: () => this.paths.pushPath({ name: 'account' }) })
-      }.title(t('备份与恢复'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('备份与恢复'), this.appearance)
     } else if (name === 'webdav-backup') {
       NavDestination() {
         WebDavBackupPanel({ app: this.app, onLogin: () => this.paths.pushPath({ name: 'account' }) })
-      }.title(t('WebDAV'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('WebDAV'), this.appearance)
         .onBackPressed(() => {
           if (param !== 'project') { return false; }
           // NavPathStack only calls onPop when a result is supplied.
@@ -1936,16 +1957,15 @@ struct Index {
           return true;
         })
     } else if (name === 'usage') {
-      NavDestination() { UsagePanel({ app: this.app }) }.title(t('Token 用量'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      NavDestination() { UsagePanel({ app: this.app }) }.pageChrome(t('Token 用量'), this.appearance)
     } else if (name === 'storage') {
       NavDestination() {
         StoragePanel({ app: this.app, onCategory: (id: string) => { this.paths.pushPath({ name: 'storage-category', param: id }); } })
-      }.title(t('存储空间'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('存储空间'), this.appearance)
     } else if (name === 'storage-category') {
       NavDestination() {
         StorageCategoryPanel({ app: this.app, category: param as string })
-      }.title(t(storageCategoryKey(param as string)), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t(storageCategoryKey(param as string)), this.appearance)
     } else if (name === 'productivity') {
       NavDestination() { ProductivityPanel({ app: this.app, tab: (param as string) || 'memory',
         requestedTab: this.toolsTab, tabRequest: this.toolsTabRequest, onUse: () => { this.paths.clear(); },
@@ -1955,40 +1975,36 @@ struct Index {
             onPop: (info: PopInfo) => { onReturn(typeof info.result === 'string' ? info.result : ''); } });
         } }) }
         .onShown(() => { this.rootSection = this.toolsOrigin; })
-        .title(t("记忆与工具"), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+        .pageChrome(t("记忆与工具"), this.appearance)
     } else if (name === 'productivity-editor') {
       NavDestination() {
         ProductivityPanel({ app: this.app, tab: (param as ProductivityEditorRoute).tab, entryId: (param as ProductivityEditorRoute).id,
           editorOnly: true, onClose: (warning: string) => { this.paths.pop(warning); } })
-      }.title(productivityEditorTitle((param as ProductivityEditorRoute).tab, (param as ProductivityEditorRoute).id), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background')).onBackPressed(() => this.app.busy)
+      }.pageChrome(productivityEditorTitle((param as ProductivityEditorRoute).tab, (param as ProductivityEditorRoute).id), this.appearance, true).onBackPressed(() => this.app.busy)
     } else if (name === 'mail-settings') {
       NavDestination() { MailSettingsPanel() }
-        .title(t('邮箱连接'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+        .pageChrome(t('邮箱连接'), this.appearance)
     } else if (name === 'knowledge-base-settings') {
       NavDestination() {
         KnowledgeBaseSettingsPanel({ onIma: (onReturn: () => void) => {
           if (knowledgeBaseAccess.enabled) { this.paths.pushPath({ name: 'ima-settings', onPop: (_info: PopInfo) => onReturn() }); }
         } })
-      }.title(t('知识库'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('知识库'), this.appearance)
     } else if (name === 'ima-settings') {
       NavDestination() { ImaSettingsPanel() }
-        .title(t('腾讯 ima 知识库'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+        .pageChrome(t('腾讯 ima 知识库'), this.appearance)
     } else if (name === 'search-settings') {
       NavDestination() {
         SearchSettingsPanel({ app: this.app, onEdit: (request: SearchProviderRoute, onReturn: (draft?: SearchEditorDraft) => void) => {
           this.paths.pushPath({ name: 'search-provider', param: request,
             onPop: (info: PopInfo) => { onReturn(info.result as SearchEditorDraft | undefined); } });
         } })
-      }.title(t('搜索服务'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('搜索服务'), this.appearance)
     } else if (name === 'search-provider') {
       NavDestination() {
         SearchProviderPanel({ app: this.app, request: param as SearchProviderRoute,
           onDone: (draft?: SearchEditorDraft) => { this.paths.pop(draft); } })
-      }.title(searchProviderName((param as SearchProviderRoute).provider), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(searchProviderName((param as SearchProviderRoute).provider), this.appearance)
     } else if (name === 'share-conversation') {
       ConversationSharePanel({ data: param as ConversationShareData })
     } else if (name === 'files') {
@@ -1998,7 +2014,7 @@ struct Index {
     } else if (name === 'account') {
       NavDestination() {
         HuaweiAccountPanel({ account: this.account, taskBusy: this.app.sharedBusy, onSupport: (page: string) => this.openSupport(page) })
-      }.title(t('华为账号'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('华为账号'), this.appearance)
     } else if (name === 'settings') {
       NavDestination() {
         Column() {
@@ -2019,6 +2035,7 @@ struct Index {
           }.width('100%').layoutWeight(1)
         }.width('100%').height('100%')
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
+        .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
         .onBackPressed(() => this.closeSettingsSearch())
         .onShown(() => { this.settingsActive = true; this.rootSection = 'settings'; })
         .onHidden(() => { this.settingsActive = false; this.settingsPageScrollState(ScrollState.Idle); })
@@ -2029,17 +2046,17 @@ struct Index {
           onEditProvider: (_id: string, preset: string) => {
             if (this.app.beginProvider(preset, '')) { this.paths.replacePath({ name: 'provider' }); }
           } })
-      }.title(t('添加模型服务'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('添加模型服务'), this.appearance)
     } else if (name === 'support') {
       NavDestination() {
         SupportPanel({ page: param as string,
           onOpen: (page: string) => this.openSupport(page), onClose: () => { this.paths.pop(); } })
-      }.title(supportTitle(param as string), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .hideTitleBar((param as string) === 'feedback').backgroundColor($r('app.color.page_background'))
+      }.pageChrome(supportTitle(param as string), this.appearance)
+        .hideTitleBar((param as string) === 'feedback')
     } else if (name === 'user-document') {
       NavDestination() {
         UserDocumentPanel({ app: this.app, settings: this.app.settings, onSaved: () => { this.paths.pop(); } })
-      }.title(t('称呼与回答偏好'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('称呼与回答偏好'), this.appearance)
         .onHidden(() => { this.app.settings.userDocument = this.app.config.userDocument || ''; })
     } else if (name === 'skills') {
       NavDestination() {
@@ -2047,17 +2064,17 @@ struct Index {
           this.app.beginSkill(skill);
           this.paths.pushPath({ name: 'skill-editor' });
         }, onUse: () => { this.paths.clear(); } })
-      }.title('Skills', { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome('Skills', this.appearance)
     } else if (name === 'skill-editor') {
       NavDestination() {
         SkillEditorPanel({ app: this.app, editor: this.app.skillEditor, onSaved: () => { this.paths.pop(); } })
-      }.title(this.app.skillEditor.originalName.length > 0 ? t("编辑 Skill") : t("添加 Skill"), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(this.app.skillEditor.originalName.length > 0 ? t("编辑 Skill") : t("添加 Skill"), this.appearance, true)
     } else if (name === 'provider') {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, active: this.providerEditorActive && this.foreground, onSaved: () => { this.paths.pop(); },
           onModels: (error: string) => { this.paths.pushPath({ name: 'provider-models', param: error }); },
           onDiscovered: (models: string[]) => { this.paths.pushPath({ name: 'provider-discovery', param: models }); } })
-      }.title(this.app.providerEditor.id.length > 0 ? t("编辑服务") : t("添加服务"), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(this.app.providerEditor.id.length > 0 ? t("编辑服务") : t("添加服务"), this.appearance, true)
         .onWillShow(() => { this.providerEditorActive = true; })
         .onWillHide(() => { this.providerEditorActive = false; })
         .onBackPressed(() => this.confirmProviderDiscard(() => { this.paths.pop(); }))
@@ -2065,12 +2082,12 @@ struct Index {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, page: 'models', initialModelError: (param as string) || '',
           onSaved: () => { this.paths.pop(); } })
-      }.title(t('管理模型'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('管理模型'), this.appearance)
     } else if (name === 'provider-discovery') {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, page: 'discovery', foundModels: param as string[],
           onSaved: () => { this.paths.pop(); } })
-      }.title(t('添加模型'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('添加模型'), this.appearance)
     }
   }
 
