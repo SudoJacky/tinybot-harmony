@@ -28,7 +28,7 @@ struct SideChatMessage {
           .backgroundColor(this.appearance.userBubble)
       } else if (this.message.content) {
         MarkdownView({ onGuideLink: this.onGuideLink, content: this.message.content, chatSpacing: true,
-          streaming: this.message.status === 'generating', fontSize: 15 })
+          streaming: this.message.status === 'generating', interrupted: this.message.status === 'stopped', fontSize: 15 })
       } else if (this.message.status === 'generating') {
         ShuffleLoader({ diameter: 20, label: t('正在执行') })
       }

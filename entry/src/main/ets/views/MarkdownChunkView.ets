@@ -57,6 +57,7 @@ export struct MarkdownChunkView {
   private perfId: number = Diagnostics.nextId();
   private previousBlocks?: MarkdownBlock[];
   @Prop @Watch('clearInk') streaming: boolean = false;
+  @Prop interrupted: boolean = false;
   private ink?: StreamInk;
   @State private inkTime: number = 0;
   private inkTimer: number = -1;
@@ -183,8 +184,15 @@ export struct MarkdownChunkView {
   private proseText(key: string): string {
     const cell = key.split(':'); const block = this.model.blocks[Number(cell[0])];
     if (cell.length === 3) { return block.rows[Number(cell[1])][Number(cell[2])]; }
-    return this.streaming && !this.findText && Number(cell[0]) === this.model.blocks.length - 1 ?
-      liveInline(block.text) : block.text;
+    if (this.findText || Number(cell[0]) !== this.model.blocks.length - 1) { return block.text; }
+    if (this.streaming) { return liveInline(block.text); }
+    // A stopped answer can end halfway through emphasis. Close it for display only, without
+    // restarting the ink timer, altering selection anchors or hiding a standalone marker.
+    if (this.interrupted) {
+      const closed = liveInline(block.text);
+      if (closed.length > block.text.length) { return closed; }
+    }
+    return block.text;
   }
   private inlineSpans(text: string): MarkdownSpan[] {
     const cached = this.inlineCache.get(text);

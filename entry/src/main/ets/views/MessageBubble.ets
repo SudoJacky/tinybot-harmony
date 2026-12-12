@@ -896,7 +896,9 @@ export struct MessageBubble {
                   allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
-                  streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1 })
+                  streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1,
+                  interrupted: this.message.status === 'stopped' && entry.step === this.message.stepViews.length - 1 &&
+                    partIndex === this.answerParts(entry.step).length - 1 })
                 } else if (this.answerParts(entry.step)[partIndex].kind === 'preview') {
                   PublishedPreviewCard({ preview: this.answerParts(entry.step)[partIndex].preview as PublishedPreview, inline: true,
                     inspectable: this.previewInspectable, inspected: this.inspectedPreviewId === this.answerParts(entry.step)[partIndex].preview?.id,
@@ -934,7 +936,8 @@ export struct MessageBubble {
       } else if (this.message.content.length > 0) {
         InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
-          selectable: this.desktop, allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
+          interrupted: this.message.status === 'stopped', selectable: this.desktop, allowSurface: false,
+          chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
           onCodeLayout: this.onCodeLayout })
       }
       if (this.workspaceRoot) {

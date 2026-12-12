@@ -249,6 +249,23 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   itemRect = { y: 0, height: 50 };
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'Disable animated jumps with effects off');
 
+  const inlineModule = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(debugArtifact('viewmodel/StreamInk'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
+  }).outputText, { exports: inlineModule });
+  const Prose = compile(methods('views/MarkdownChunkView', ['proseText']), { liveInline: inlineModule.liveInline });
+  const blocks = [{ text: 'prior **line', rows: [] }, { text: '沿着 **鸭', rows: [['**cell']] }];
+  const prose = Object.assign(new Prose(), { model: { blocks }, streaming: true, findText: '' });
+  assert.equal(prose.proseText('1'), '沿着 **鸭**');
+  prose.streaming = false; prose.interrupted = true;
+  assert.equal(prose.proseText('1'), '沿着 **鸭**', 'A stop keeps the in-progress emphasis without changing raw text');
+  assert.equal(prose.proseText('0'), 'prior **line');
+  assert.equal(prose.proseText('1:0:0'), '**cell');
+  prose.findText = '鸭'; assert.equal(prose.proseText('1'), '沿着 **鸭');
+  prose.findText = ''; prose.interrupted = false; assert.equal(prose.proseText('1'), '沿着 **鸭');
+  prose.interrupted = true; blocks[1].text = '**'; assert.equal(prose.proseText('1'), '**');
+  console.log('PASS interrupted inline prose keeps its formatting without altering history, tables or search offsets');
+
   const ScrollSource = { DRAG: 0, FLING: 1, EDGE_EFFECT: 2, OTHER_USER_INPUT: 3, SCROLL_BAR: 4, SCROLL_BAR_FLING: 5,
     SCROLLER: 6, SCROLLER_ANIMATION: 7 };
   const scheduled = new Map();

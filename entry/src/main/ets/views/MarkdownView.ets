@@ -9,6 +9,7 @@ export struct MarkdownView {
   onGuideLink?: (id: string) => void;
   @Prop @Watch('refresh') content: string = '';
   @Prop @Watch('refresh') streaming: boolean = false;
+  @Prop interrupted: boolean = false;
   @Prop fontSize: number = 16;
   @Prop selectable: boolean = true;
   @Prop chatSpacing: boolean = false;
@@ -81,6 +82,7 @@ export struct MarkdownView {
       ForEach(this.chunks, (chunk: MarkdownChunkModel, index: number) => {
         MarkdownChunkView({ onGuideLink: this.onGuideLink, model: chunk, blockOffset: index * MARKDOWN_CHUNK_BLOCKS,
           streaming: this.chatSpacing && this.streaming && index === this.chunks.length - 1,
+          interrupted: this.interrupted && index === this.chunks.length - 1,
           hitBlock: Math.floor(this.hitIndex / MARKDOWN_CHUNK_BLOCKS) === index ? this.hitIndex % MARKDOWN_CHUNK_BLOCKS : -1,
           fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing, findText: this.findText,
           hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout })

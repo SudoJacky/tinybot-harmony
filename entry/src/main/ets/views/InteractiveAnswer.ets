@@ -312,6 +312,7 @@ export struct InteractiveAnswer {
   @Prop validation: string = '';
   @Prop @Watch('refresh') content: string = '';
   @Prop @Watch('refresh') streaming: boolean = false;
+  @Prop interrupted: boolean = false;
   @Prop available: boolean = false;
   step: number = 0;
   saved: UiSavedState[] = [];
@@ -325,7 +326,8 @@ export struct InteractiveAnswer {
       // ForEach retains keyed item closures. Read the current state by index so reused children receive new chunks.
       ForEach(this.parts, (part: UiPart, index: number) => {
         if (part.kind === 'text') {
-          MarkdownView({ onGuideLink: this.onGuideLink, content: this.parts[index].content, streaming: this.streaming, selectable: this.selectable,
+          MarkdownView({ onGuideLink: this.onGuideLink, content: this.parts[index].content, streaming: this.streaming,
+            interrupted: this.interrupted && index === this.parts.length - 1, selectable: this.selectable,
             chatSpacing: this.chatSpacing, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout })
         }
         else if (!this.allowSurface) {
