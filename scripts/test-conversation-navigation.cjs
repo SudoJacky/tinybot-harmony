@@ -56,6 +56,12 @@ const saved = [
   { id: 'hidden', sourceMessageId: 's', updatedAt: 10, content: 'Hidden' },
   { id: 'old', sourceMessageId: 'alt', updatedAt: 10, content: 'Inactive' }
 ];
+const longNote = { id: 'long', content: '🌸'.repeat(230) + ' [C++] 🇨🇳' + '🎨'.repeat(106) };
+const match = logic.memoryExcerpt(longNote, ' [c++] ');
+assert.equal(match.match, '[C++]');
+assert.ok((match.before + match.after).isWellFormed() && match.before.startsWith('…') && match.after.endsWith('…'));
+assert.equal(logic.memoryExcerpt(longNote, '.*'), undefined);
+assert.equal(logic.memoryExcerpt(longNote, '  '), undefined);
 const sources = memorySources(records, saved);
 assert.deepEqual(Array.from(sources, item => [item.id, item.memory.id, item.question, item.turn]),
   [['q', 'user', true, 1], ['a', 'two', false, 1], ['a', 'one', false, 1]]);

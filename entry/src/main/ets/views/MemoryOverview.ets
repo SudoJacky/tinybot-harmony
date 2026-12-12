@@ -11,6 +11,7 @@ struct MemoryIllustration {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @State private open: boolean = false;
   @Prop reviewing: boolean = false;
+  @Prop desktop: boolean = false;
 
   build() {
     Stack() {
@@ -20,7 +21,7 @@ struct MemoryIllustration {
         .rotate({ angle: this.appearance.effectStrength === 0 ? 0 : this.reviewing ? 7 : this.open ? 0 : -12, centerY: '65%' })
         .opacity(this.open ? 1 : 0)
         .animation({ duration: this.appearance.effectStrength === 0 ? 0 : 480, curve: Motion.enter })
-    }.width(126).height(87).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
+    }.width(this.desktop ? 108 : 126).height(this.desktop ? 76 : 87).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
     .onAppear(() => { this.open = true; })
   }
 }
@@ -29,6 +30,7 @@ struct MemoryIllustration {
 export struct MemoryOverview {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink app: ChatViewModel;
+  @Prop desktop: boolean = false;
   @State private expanded: boolean = false;
 
   private reviewEnabled(): boolean {
@@ -65,7 +67,7 @@ export struct MemoryOverview {
         Text(t('{0} / {1} 字符', [memoryCharacters(this.app.productivity.memories), MEMORY_CHAR_LIMIT]))
           .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start).accessibilityGroup(true).id('memory-capacity')
-      MemoryIllustration({ reviewing: this.app.memoryReviewRunning })
+      MemoryIllustration({ reviewing: this.app.memoryReviewRunning, desktop: this.desktop })
     }.width('100%').padding({ left: 18, right: 12, top: 12, bottom: 10 })
   }
 
@@ -105,6 +107,7 @@ export struct MemoryOverview {
         Chevron({ pointing: 'down', tint: $r('app.color.text_secondary'), subtle: true })
           .rotate({ angle: this.expanded ? 180 : 0 })
       }.id('memory-review-details').width('100%').constraintSize({ minHeight: 44 }).accessibilityGroup(true)
+      .focusable(true).hoverEffect(this.desktop ? HoverEffect.Highlight : HoverEffect.None).borderRadius(Radius.sm)
       .onClick(() => this.toggleDetails())
       if (this.expanded) {
         Column({ space: 5 }) {

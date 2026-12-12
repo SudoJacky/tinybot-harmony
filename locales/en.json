@@ -3601,5 +3601,13 @@
   "按 Enter 发送": "Send with Enter",
   "按 Alt+Enter 发送": "Send with Alt+Enter",
   "选择": "Select",
-  "只看命令": "Commands only"
+  "只看命令": "Commands only",
+  "全部记忆": "All memories",
+  "适用于本对话": "Applies to this chat",
+  "全局记忆": "Global memories",
+  "项目记忆": "Project memories",
+  "对话记忆": "Chat memories",
+  "上轮已提供": "Sent last turn",
+  "添加你的偏好、身份背景或常用约定，也可以在对话中保存。": "Add a preference or useful detail here, or save one from a conversation.",
+  "修改尚未保存，确定放弃吗？": "Discard unsaved changes?"
 }

@@ -126,9 +126,18 @@ export function memorySources(messages: MessageData[], memories: MemoryEntry[]):
   return result;
 }
 
-export function memoryEntries(sources: ConversationMemory[], query: string): ConversationEntry[] {
+export function memoryPattern(query: string): RegExp | undefined {
   const needle = query.trim();
-  const pattern = needle ? literal(needle, 'iu') : undefined;
+  return needle ? literal(needle, 'iu') : undefined;
+}
+
+export function memoryExcerpt(memory: MemoryEntry, query: string): ConversationEntry | undefined {
+  const pattern = memoryPattern(query);
+  return pattern ? entry(memory.id, 0, true, memory.content, pattern) : undefined;
+}
+
+export function memoryEntries(sources: ConversationMemory[], query: string): ConversationEntry[] {
+  const pattern = memoryPattern(query);
   const rows: ConversationEntry[] = [];
   for (const source of sources) {
     const row = entry(source.id, source.turn, true, source.memory.content, pattern);

@@ -247,6 +247,7 @@ struct Index {
   @State private settingsActive: boolean = false;
   @State private rootSection: string = '';
   private toolsOrigin: string = 'productivity';
+  @State private libraryVisible: boolean = false;
   @State private focusDraftRequest: number = 0;
   @State @Watch('settingsSectionChanged') private settingsSection: string = 'models';
   @State private settingsShift: number = 0;
@@ -1986,13 +1987,15 @@ struct Index {
       }.pageChrome(t(storageCategoryKey(param as string)), this.appearance)
     } else if (name === 'productivity') {
       NavDestination() { ProductivityPanel({ app: this.app, tab: (param as string) || 'memory',
+        desktop: this.desktop, panelWidth: this.workbench().chatWidth, active: this.libraryVisible,
         requestedTab: this.toolsTab, tabRequest: this.toolsTabRequest, onUse: () => { this.paths.clear(); },
         onEdit: (tab: string, id: string, onReturn: (warning: string) => void) => {
           const request: ProductivityEditorRoute = { tab: tab, id: id };
           this.paths.pushPath({ name: 'productivity-editor', param: request,
             onPop: (info: PopInfo) => { onReturn(typeof info.result === 'string' ? info.result : ''); } });
         } }) }
-        .onShown(() => { this.rootSection = this.toolsOrigin; })
+        .onShown(() => { this.rootSection = this.toolsOrigin; this.libraryVisible = true; })
+        .onHidden(() => { this.libraryVisible = false; })
         .pageChrome(t("记忆与工具"), this.appearance)
     } else if (name === 'productivity-editor') {
       NavDestination() {

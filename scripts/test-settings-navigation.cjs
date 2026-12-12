@@ -36,8 +36,13 @@ function controller(name, names, globals = {}, className = name) {
   return sandbox.exports.Page;
 }
 const ui = { getHostContext: () => ({}), getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
-const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast', 'projectScope', 'memories'],
-  { validateProductivity, appliesToMemoryScope: model('model/Productivity').appliesToMemoryScope, util: { generateRandomUUID: () => 'new-record' } });
+const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast', 'projectScope', 'memories',
+  'matches', 'supplied', 'filtered', 'split', 'search', 'searchKey', 'selectFilter', 'memoryRows', 'memoryCard', 'requestClose', 'formState'],
+  { validateProductivity, memoryPattern: model('model/ConversationNavigation').memoryPattern,
+    SCOPE_WIDTH: 296, Space: { xl: 24, page: 16 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 27 },
+    If: { create() {}, pop() {} }, ForEach: { create() {}, pop() {} }, memoryExcerpt: model('model/ConversationNavigation').memoryExcerpt,
+    Edge: { Top: 'top' }, Motion: { swap: (ui, strength, desktop, shift) => { shift(strength); shift(0); } },
+    appliesToMemoryScope: model('model/Productivity').appliesToMemoryScope, util: { generateRandomUUID: () => 'new-record' } });
 function form(app, tab, entryId = '') {
   const closed = [];
   const value = Object.assign(new Forms(), { app, tab, entryId, editorOnly: true, busy: false,
@@ -166,11 +171,86 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(offsets, [47], 'A stale frame cannot scroll after leaving the result');
   console.log('PASS a switch result scrolls to its row after the settings page is shown');
 
+  const library = new Forms();
+  const scrolls = [];
+  Object.assign(library, { desktop: true, panelWidth: 800, appearance: { effectStrength: 1 }, memoryQuery: '',
+    results: { scrollEdge: edge => scrolls.push(edge) }, getUIContext: () => ui,
+    app: { active: { id: 'c', projectId: 'p', lastMemoryVersions: ['g:4', 'p:1', 'x:3', 'c:6'] },
+      productivity: { memories: [
+        { id: 'p', projectId: 'p', content: '旅程 C++', updatedAt: 2 },
+        { id: 'g', content: 'C++', updatedAt: 4 },
+        { id: 'x', threadId: 'x', content: '旅程 C++', updatedAt: 3 },
+        { id: 'c', threadId: 'c', content: 'Plan', updatedAt: 6 }
+      ] } } });
+  assert.equal(library.split(), true);
+  library.panelWidth = 620; assert.equal(library.split(), false);
+  library.panelWidth = 1280; library.desktop = false; assert.equal(library.split(), false, 'Wide tablets retain touch controls');
+  library.desktop = true;
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(i => library.filtered(i).length), [4, 3, 1, 1, 2, 2]);
+  library.selectFilter(4);
+  assert.deepEqual(library.memories().map(m => m.id), ['c', 'g'], 'Skip changed versions and foreign chats');
+  library.search(' c++ ');
+  assert.deepEqual(library.memories().map(m => m.id), ['g']);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(i => library.filtered(i).length), [3, 2, 1, 1, 1, 1]);
+  library.selectFilter(5); library.selectFilter(5);
+  assert.deepEqual(library.memories().map(m => m.id), ['x']);
+  assert.equal(library.searchKey({ type: 'down', keyCode: 27, stopPropagation() {} }), true);
+  assert.equal(library.memoryQuery, '');
+  assert.deepEqual(scrolls, Array(4).fill('top'));
+  assert.equal(library.resultShift, 0);
+  console.log('PASS responsive memory library scopes, current versions, filtered totals, Esc and scroll reset');
+
+  // Replay the compiled observers without reconstructing the builder, as on a retained screen.
+  let shown, empty, cardProps;
+  const observers = [];
+  Object.assign(library, {
+    observeComponentCreation2: update => observers.push(update),
+    ifElseBranchUpdateFunction: branch => { empty = branch === 0; },
+    forEachUpdateFunction: (id, rows, build, key) => { shown = Array.from(rows, key); }
+  });
+  library.memoryRows();
+  const refresh = () => observers.forEach((update, index) => update(index, false));
+  refresh(); assert.deepEqual(shown, ['c:6', 'x:3']);
+  library.search('旅程'); refresh(); assert.deepEqual(shown, ['x:3']); assert.equal(empty, false);
+  library.selectFilter(4); refresh(); assert.deepEqual(shown, []); assert.equal(empty, true);
+  library.search('++'); refresh(); assert.deepEqual(shown, ['g:4']); assert.equal(empty, false);
+  observers.length = 0;
+  library.ifElseBranchUpdateFunction = (branch, invoke) => invoke();
+  library.updateStateVarsOfChildByElmtId = (id, props) => { cardProps = props; };
+  library.memoryCard(library.memories()[0]);
+  observers.shift()(0, true);
+  refresh(); assert.equal(cardProps.hit.match, '++');
+  library.search('C++'); refresh(); assert.equal(cardProps.hit.match, 'C++');
+  library.search(''); refresh(); assert.equal(cardProps.hit, undefined);
+  console.log('PASS retained ArkUI observers update memory IDs, empty state and search highlights without rebuilding the screen');
+
   const app = { busy: false, active: { id: 'chat' }, productivity: defaultProductivity(), error: 'disk unavailable' };
   app.productivity.servers.push({ id: 'server', name: 'MCP', url: 'https://example.com/mcp', credentialAlias: 'saved-alias', enabled: true });
   let fail = true;
   app.saveProductivity = async data => { if (fail) return false; app.productivity = data; return true; };
   app.productivity.memories.push({ id: 'existing-memory', content: 'previous preference', threadId: '', updatedAt: 1 });
+  for (const tab of ['memory', 'mcp']) {
+    let close, confirmation;
+    const closed = [];
+    const form = Object.assign(new Forms(), { desktop: true, editorOnly: true, tab, app, busy: false,
+      entryId: tab === 'mcp' ? 'server' : 'existing-memory', appearance: {}, onReady: callback => { close = callback; },
+      getUIContext: () => ({ showAlertDialog: options => { confirmation = options; } }), onClose: x => closed.push(x) });
+    form.aboutToAppear();
+    if (tab === 'memory') { form.scope = 'thread'; }
+    else { form.token = 'test-input'; assert.ok(!form.formState().includes(form.token)); }
+    form.busy = true; close(); assert.ok(!confirmation);
+    form.busy = false; close(); assert.ok(confirmation);
+    confirmation.primaryButton.action();
+    assert.deepEqual(closed, []);
+    assert.equal(tab === 'mcp' ? form.token : form.scope, tab === 'mcp' ? 'test-input' : 'thread');
+    confirmation.secondaryButton.action();
+    assert.deepEqual(closed, ['']);
+    form.aboutToAppear();
+    confirmation = undefined; close();
+    assert.ok(!confirmation);
+    assert.deepEqual(closed, ['', '']);
+  }
+  console.log('PASS desktop editors retain unsaved content and scope, block dismissal while saving and skip prompts for clean forms');
   const memory = form(app, 'memory', 'existing-memory');
   memory.value.content = 'local preference'; memory.value.scope = 'thread';
   assert.equal(app.productivity.memories[0].content, 'previous preference', 'Opening and typing cannot mutate the saved record');

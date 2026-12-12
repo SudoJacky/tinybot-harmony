@@ -1,4 +1,3 @@
-import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
 import { t } from '../model/I18n';
@@ -8,13 +7,28 @@ import { McpOAuth } from '../services/McpOAuth';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { appliesToMemoryScope, ProductivityData, MemoryEntry, MemoryScope, McpServer, validateProductivity } from '../model/Productivity';
 import { MemoryScopePicker } from './MemoryScopePicker';
+import { AdaptiveUi } from '../model/AdaptiveUi';
+import { Diagnostics } from '../model/Diagnostics';
+import { memoryExcerpt, memoryPattern } from '../model/ConversationNavigation';
+import { Keycap } from '../common/Keycap';
+import { KeyCode } from '@kit.InputKit';
 import { MemoryCard, memoryLabel } from './MemoryCard';
 import { MemoryOverview } from './MemoryOverview';
 import { Cancellation } from '../services/Cancellation';
-import { Motion, Btn, Font, Radius, Space, Styles } from '../common/Theme';
+import { gradientColor, Motion, Btn, Font, Radius, Space, Styles } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, IconBadge, Segmented, Tag } from '../common/Widgets';
 
 const TABS: string[] = ['memory', 'mcp'];
+const SCOPE_WIDTH: number = 296;
+const LIBRARY_WIDTH: number = SCOPE_WIDTH + Space.xl + AdaptiveUi.formWidth + Space.page * 2;
+const LIBRARY_FILTERS: number[] = [0, 1, 2, 3, 5, 4];
+
+@Extend(TextInput)
+function editorField(desktop: boolean) {
+  .attributeModifier(Styles.input).height(desktop ? 42 : 48)
+  .backgroundColor($r('app.color.surface'))
+  .border({ width: desktop ? 1 : 0, color: $r('app.color.divider') })
+}
 
 @Extend(Text)
 function productivityCaption(family: string) {
@@ -35,9 +49,13 @@ export struct ProductivityPanel {
   @State tab: string = 'memory';
   @Prop requestedTab: string = 'memory';
   @Prop @Watch('applyRequestedTab') tabRequest: number = 0;
+  @Prop desktop: boolean = false;
+  @Prop panelWidth: number = 0;
+  @Prop active: boolean = false;
   @Prop editorOnly: boolean = false;
   @Prop inSheet: boolean = false;
   @Prop entryId: string = '';
+  onReady?: (dismiss: () => void) => void;
   onUse: () => void = () => {};
   onEdit: (tab: string, id: string, onReturn: (warning: string) => void) => void = () => {};
   onClose: (warning: string) => void = () => {};
@@ -50,6 +68,13 @@ export struct ProductivityPanel {
   @State private searching: boolean = false;
   @State private memoryQuery: string = '';
   @State private memoryFilter: number = 0;
+  @State private resultShift: number = 0;
+  @State private tabShift: number = 0;
+  @State private searchFocused: boolean = false;
+  private results: Scroller = new Scroller();
+  private initialForm: string = '';
+  private editorDialog?: CustomDialogController;
+  @State private dialogOpen: boolean = false;
   @State private url: string = '';
   @State private token: string = '';
   @State private noAuth: boolean = true;
@@ -84,8 +109,11 @@ export struct ProductivityPanel {
       const item = this.app.productivity.servers.find((item) => item.id === this.entryId);
       this.name = item?.name || ''; this.url = item?.url || ''; this.noAuth = !item?.credentialAlias;
     }
+    if (this.desktop) { this.initialForm = this.formState(); this.onReady?.(() => this.requestClose()); }
   }
-  aboutToDisappear(): void { this.cancellation.cancel(); this.token = ''; }
+  aboutToDisappear(): void {
+    this.cancellation.cancel(); this.token = ''; this.editorDialog?.close();
+  }
 
   private locked(): boolean { return this.busy || this.app.sharedBusy; }
   private currentIndex(): number { return Math.max(0, TABS.indexOf(this.tab)); }
@@ -95,12 +123,67 @@ export struct ProductivityPanel {
   private selectTab(index: number): void {
     if (this.tab === TABS[index]) { return; }
     this.swipeRow = ''; this.tab = TABS[index]; this.tabs.changeIndex(index);
+    if (this.desktop && this.active) {
+      Motion.swap(this.getUIContext(), this.appearance.effectStrength, true, (value: number) => { this.tabShift = value; });
+    }
   }
   private reset(): void {
     this.editingId = ''; this.name = ''; this.content = ''; this.url = ''; this.token = ''; this.scope = 'global'; this.noAuth = true; this.error = '';
   }
+  private formState(): string {
+    // Tokens always start blank and must not be retained in a second copy.
+    return this.tab === 'memory' ? JSON.stringify([this.content, this.scope]) :
+      JSON.stringify([this.name, this.url, this.noAuth]);
+  }
+
+  private requestClose(): void {
+    if (this.busy) { return; }
+    if (!this.token && this.formState() === this.initialForm) { this.onClose(''); return; }
+    try {
+      this.getUIContext().showAlertDialog({
+        systemMaterial: this.appearance.surface, message: t('修改尚未保存，确定放弃吗？'),
+        primaryButton: { value: t('继续编辑'), action: () => {} },
+        secondaryButton: { value: t('放弃修改'), fontColor: $r('app.color.danger'), action: () => this.onClose('') }
+      });
+    } catch (error) {
+      Diagnostics.log('error', 'navigation', 'editor_discard_prompt_failed', undefined, error as Error);
+      this.error = t('界面操作失败：') + (error as Error).message;
+    }
+  }
+
+  private editorKey(event: KeyEvent): boolean {
+    if (!this.desktop || event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
+    event.stopPropagation();
+    this.requestClose();
+    return true;
+  }
+
+  private openDialog(id: string): void {
+    if (this.editorDialog || this.locked()) { return; }
+    let requestClose: (() => void) | undefined;
+    try {
+      this.dialogOpen = true;
+      this.editorDialog = new CustomDialogController({
+        builder: ProductivityEditorDialog({ app: this.app, tab: this.tab, entryId: id,
+          onReady: (dismiss: () => void) => { requestClose = dismiss; },
+          onResult: (warning: string) => { this.error = warning; } }),
+        width: Math.min(560, Math.max(312, this.panelWidth - 32)), alignment: DialogAlignment.Center,
+        autoCancel: true, cornerRadius: Radius.xl, backgroundColor: $r('app.color.page_background'),
+        systemMaterial: this.appearance.noMaterial,
+        onWillDismiss: (action: DismissDialogAction) => { if (requestClose) { requestClose(); } else { action.dismiss(); } },
+        onDidDisappear: () => { this.editorDialog = undefined; this.dialogOpen = false; }
+      });
+      this.editorDialog.open();
+    } catch (error) {
+      this.editorDialog = undefined; this.dialogOpen = false;
+      Diagnostics.log('error', 'navigation', 'productivity_editor_open_failed', undefined, error as Error);
+      this.error = t('界面操作失败：') + (error as Error).message;
+    }
+  }
+
   private openEditor(id: string = ''): void {
     this.getUIContext().getFocusController().clearFocus(); this.error = '';
+    if (this.desktop) { this.openDialog(id); return; }
     this.onEdit(this.tab, id, (warning: string) => { this.error = warning; });
   }
   private createEntry(): void { this.openEditor(); }
@@ -111,18 +194,60 @@ export struct ProductivityPanel {
     this.openEditor(item.id);
   }
   private toast(message: string): void { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
-  private memories(): MemoryEntry[] {
-    const query = this.memoryQuery.trim().toLowerCase();
-    return this.app.productivity.memories.filter((item) => {
-      if (query && !item.content.toLowerCase().includes(query)) { return false; }
-      if (this.memoryFilter === 1) { return appliesToMemoryScope(item, this.app.active.id, this.app.active.projectId); }
-      if (this.memoryFilter === 2) { return !item.threadId && !item.projectId; }
-      if (this.memoryFilter === 3) { return !!item.projectId; }
-      if (this.memoryFilter === 4) { return appliesToMemoryScope(item, this.app.active.id, this.app.active.projectId) &&
-        this.app.active.lastMemoryVersions.includes(item.id + ':' + item.updatedAt); }
-      return true;
-    }).sort((a, b) => b.updatedAt - a.updatedAt);
+  private split(): boolean { return this.desktop && this.panelWidth >= SCOPE_WIDTH + Space.xl + Space.page * 2 + 420; }
+
+  private supplied(item: MemoryEntry): boolean {
+    return appliesToMemoryScope(item, this.app.active.id, this.app.active.projectId) &&
+      this.app.active.lastMemoryVersions.includes(item.id + ':' + item.updatedAt);
   }
+
+  private matches(item: MemoryEntry, filter: number): boolean {
+    switch (filter) {
+      case 1: return appliesToMemoryScope(item, this.app.active.id, this.app.active.projectId);
+      case 2: return !item.threadId && !item.projectId;
+      case 3: return !!item.projectId;
+      case 4: return this.supplied(item);
+      case 5: return !!item.threadId;
+      default: return true;
+    }
+  }
+
+  private filtered(filter: number): MemoryEntry[] {
+    const pattern = memoryPattern(this.memoryQuery);
+    return this.app.productivity.memories.filter((item) => this.matches(item, filter) && (!pattern || pattern.test(item.content)));
+  }
+
+  private memories(): MemoryEntry[] {
+    return this.filtered(this.memoryFilter).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  private selectFilter(index: number): void {
+    if (this.memoryFilter === index) { return; }
+    this.swipeRow = ''; this.memoryFilter = index;
+    if (this.desktop) { this.results.scrollEdge(Edge.Top); }
+    Motion.swap(this.getUIContext(), this.appearance.effectStrength, this.desktop, (value: number) => { this.resultShift = value; });
+  }
+
+  private search(value: string): void {
+    if (this.memoryQuery === value) { return; }
+    this.memoryQuery = value;
+    this.swipeRow = '';
+    this.results.scrollEdge(Edge.Top);
+  }
+
+  private focusSearch(): void {
+    try { this.getUIContext().getFocusController().requestFocus('memory-search'); }
+    catch (error) { Diagnostics.log('warn', 'focus', 'memory_search_focus_failed', undefined, error as Error); }
+  }
+
+  private searchKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
+    event.stopPropagation();
+    if (this.memoryQuery) { this.search(''); }
+    else { this.getUIContext().getFocusController().clearFocus(); }
+    return true;
+  }
+
   private projectScope(): string | undefined {
     return this.app.productivity.memories.find((item) => item.id === this.editingId)?.projectId || this.app.active.projectId;
   }
@@ -218,7 +343,7 @@ export struct ProductivityPanel {
                 .fontWeight(this.memoryFilter === index ? FontWeight.Bold : FontWeight.Regular)
                 .fontColor(this.memoryFilter === index ? this.appearance.accent : $r('app.color.text_secondary'))
                 .layoutWeight(1).height(42).textAlign(TextAlign.Center).accessibilitySelected(this.memoryFilter === index)
-                .onClick(() => { this.swipeRow = ''; this.memoryFilter = index; })
+                .onClick(() => this.selectFilter(index))
             }, (label: string) => label)
           }.width('100%')
           Row() {
@@ -238,52 +363,184 @@ export struct ProductivityPanel {
         Search({ value: this.memoryQuery, placeholder: t('搜索记忆') }).id('memory-search')
           .textFont({ family: this.appearance.fontFamily, size: 15 }).height(42).width('100%')
           .backgroundColor($r('app.color.surface')).margin({ top: 10 }).borderRadius(Radius.md)
-          .onChange((value: string) => { this.memoryQuery = value; this.swipeRow = ''; })
-          .onAppear(() => { this.getUIContext().getFocusController().requestFocus('memory-search'); })
+          .onChange((value: string) => this.search(value))
+          .onAppear(() => this.focusSearch())
           .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY : TransitionEffect.IDENTITY)
       }
-      if (this.memoryFilter === 4 || this.memoryFilter === 1) {
-        Text(this.memoryFilter === 4 ? t('本对话上轮完成时提供给模型且仍有效的记忆，不代表模型已采纳。') :
-          t('适用于当前对话的全局、项目和对话记忆。')).productivityCaption(this.appearance.fontFamily)
-      }
+      this.scopeNote()
     }.width('100%')
   }
 
   @Builder
+  scopeNote() {
+    if (this.memoryFilter === 4 || this.memoryFilter === 1) {
+      Text(this.memoryFilter === 4 ? t('本对话上轮完成时提供给模型且仍有效的记忆，不代表模型已采纳。') :
+        t('适用于当前对话的全局、项目和对话记忆。')).productivityCaption(this.appearance.fontFamily)
+    }
+  }
+
+  private scopeLabel(index: number): string {
+    return [t('全部记忆'), t('适用于本对话'), t('全局记忆'), t('项目记忆'), t('上轮已提供'), t('对话记忆')][index];
+  }
+
+  private scopeIcon(index: number): Resource {
+    return [$r('sys.symbol.bookmark_notepad'), $r('sys.symbol.checkmark_circle'), $r('sys.symbol.worldclock'),
+      $r('sys.symbol.folder'), $r('sys.symbol.clock'), $r('sys.symbol.text_bubble_left_2')][index];
+  }
+
+  @Builder
+  scopeButton(index: number) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 10 }) {
+        SymbolGlyph(this.scopeIcon(index)).fontSize(16)
+          .fontColor([this.memoryFilter === index ? this.appearance.accent : $r('app.color.text_secondary')])
+        Text(this.scopeLabel(index)).fontFamily(this.appearance.fontFamily).fontSize(14)
+          .fontColor(this.memoryFilter === index ? this.appearance.accent : $r('app.color.text_primary'))
+          .fontWeight(this.memoryFilter === index ? FontWeight.Medium : FontWeight.Regular)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        Text(String(this.filtered(index).length)).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
+          .fontColor(this.memoryFilter === index ? this.appearance.accent : $r('app.color.text_secondary'))
+      }.width('100%').accessibilityLevel('no-hide-descendants')
+    }.id('memory-filter-' + index).width('100%').height(40).padding({ left: 12, right: 12 }).borderRadius(Radius.md)
+      .accessibilitySelected(this.memoryFilter === index).accessibilityText(this.scopeLabel(index) + ' · ' + this.filtered(index).length)
+      .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .onClick(() => this.selectFilter(index))
+  }
+
+  @Builder
+  memorySidebar() {
+    Scroll() {
+      Column() {
+        MemoryOverview({ app: this.app, desktop: true })
+        Stack({ alignContent: Alignment.TopStart }) {
+          Column().width('100%').height(40).backgroundColor(gradientColor(this.appearance.accent, 0.10)).borderRadius(Radius.md)
+            .translate({ y: LIBRARY_FILTERS.indexOf(this.memoryFilter) * 44 })
+            .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.enter } : null)
+            .hitTestBehavior(HitTestMode.None)
+          Column({ space: 4 }) {
+            ForEach(LIBRARY_FILTERS, (index: number) => {
+              this.scopeButton(index)
+            }, (index: number) => String(index))
+          }.width('100%')
+        }.width('100%').margin({ top: Space.lg })
+        this.scopeNote()
+      }.width('100%').padding({ bottom: Space.lg })
+    }.id('memory-sidebar').width(SCOPE_WIDTH).height('100%').align(Alignment.Top).scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.None)
+  }
+
+  @Builder
+  compactScopes() {
+    Row({ space: 3 }) {
+      ForEach(LIBRARY_FILTERS, (index: number) => {
+        Button({ type: ButtonType.Normal }) {
+          Text([t('全部'), t('适用'), t('全局'), t('项目'), t('上轮'), t('对话')][index])
+            .fontFamily(this.appearance.fontFamily).fontSize(13).minFontSize(10).maxFontSize(13).maxLines(1)
+            .fontColor(this.memoryFilter === index ? this.appearance.accent : $r('app.color.text_secondary'))
+        }.borderRadius(Radius.sm).height(34).padding(0).layoutWeight(1)
+          .backgroundColor(this.memoryFilter === index ? gradientColor(this.appearance.accent, 0.10) : Color.Transparent)
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+          .id('memory-filter-' + index).accessibilityText(this.scopeLabel(index)).accessibilitySelected(this.memoryFilter === index)
+          .hoverEffect(HoverEffect.Highlight).onClick(() => this.selectFilter(index))
+      }, (index: number) => String(index))
+    }.width('100%')
+    this.scopeNote()
+  }
+
+  @Builder
+  desktopSearch() {
+    Row({ space: 8 }) {
+      SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
+      TextInput({ text: this.memoryQuery, placeholder: t('搜索记忆') }).id('memory-search')
+        .layoutWeight(1).height(34).padding(0).fontFamily(this.appearance.fontFamily).fontSize(14)
+        .backgroundColor(Color.Transparent).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_tertiary'))
+        .cancelButton({ style: CancelButtonStyle.INPUT }).accessibilityText(t('搜索记忆'))
+        .onKeyEvent((event: KeyEvent) => this.searchKey(event))
+        .onChange((value: string, preview?: PreviewText) => { if (!preview?.value) { this.search(value); } })
+        .onFocus(() => { this.searchFocused = true; }).onBlur(() => { this.searchFocused = false; })
+      if (!this.searchFocused && !this.memoryQuery) { Keycap({ chord: 'Ctrl+F' }) }
+      if (this.active && !this.dialogOpen) {
+        Column().width(0).height(0).accessibilityLevel('no')
+          .keyboardShortcut('f', [ModifierKey.CTRL], () => this.focusSearch())
+      }
+    }.layoutWeight(1).height(36).padding({ left: 12, right: 8 }).borderRadius(Radius.md)
+      .backgroundColor($r('app.color.surface'))
+      .border({ width: 1, color: this.searchFocused ? this.appearance.accentOutline : $r('app.color.divider') })
+      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+      .onClick(() => this.focusSearch())
+  }
+
+  @Builder
   memoryCard(item: MemoryEntry) {
-    SwipeRow({ rowKey: 'memory-' + item.id, label: t('这条记忆'), activeRow: this.swipeRow,
-      disabled: this.locked(), onOpen: (key: string) => { this.swipeRow = key; },
-      onDelete: () => this.remove(item.id, t('这条记忆')) }) {
-      MemoryCard({ app: this.app, item: item, disabledEdit: this.locked(), onUse: this.onUse,
+    if (this.desktop) {
+      MemoryCard({ app: this.app, item: item, desktop: true, hit: memoryExcerpt(item, this.memoryQuery), supplied: this.supplied(item),
+        disabledEdit: this.locked(), onUse: this.onUse, onDelete: () => this.remove(item.id, t('这条记忆')),
         onSourceError: (text: string) => { this.error = text; }, onEdit: () => this.editMemory(item) })
+    } else {
+      SwipeRow({ rowKey: 'memory-' + item.id, label: t('这条记忆'), activeRow: this.swipeRow,
+        disabled: this.locked(), onOpen: (key: string) => { this.swipeRow = key; },
+        onDelete: () => this.remove(item.id, t('这条记忆')) }) {
+        MemoryCard({ app: this.app, item: item, hit: memoryExcerpt(item, this.memoryQuery), supplied: this.supplied(item), disabledEdit: this.locked(),
+          onUse: this.onUse, onSourceError: (text: string) => { this.error = text; }, onEdit: () => this.editMemory(item) })
+      }
     }
   }
 
   @Builder
+  memoryRows() {
+    // Read the query and scope inside the observed nodes. Passing an array to a
+    // builder by value would freeze both the empty state and the initial rows.
+    if (this.filtered(this.memoryFilter).length === 0) {
+      ListItem() {
+        EmptyState({ icon: this.memoryQuery.trim() ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.bookmark_notepad'),
+          title: this.memoryQuery.trim() ? t('没有匹配的记忆') : this.memoryFilter === 0 ? t('还没有记忆') : t('此范围内暂无记忆'),
+          caption: this.memoryQuery.trim() || this.memoryFilter !== 0 ? '' : this.desktop ?
+            t('添加你的偏好、身份背景或常用约定，也可以在对话中保存。') : t('添加你的偏好、身份背景或常用约定；也可以长按聊天消息保存。') })
+      }.opacity(1 - this.resultShift * 0.35).translate({ y: this.resultShift * 5 })
+    }
+    ForEach(this.memories(), (item: MemoryEntry) => {
+      ListItem() { this.memoryCard(item) }
+        .opacity(1 - this.resultShift * 0.35).translate({ y: this.resultShift * (this.desktop ? 3 : 6) })
+    }, (item: MemoryEntry) => item.id + ':' + item.updatedAt)
+  }
+
+  @Builder
   memoryTab() {
-    List({ space: 10 }) {
-      if (!this.searching) {
-        ListItem() { MemoryOverview({ app: this.app }) }
-      }
-      ListItem() { this.memoryFilters() }
-      if (this.memories().length === 0) {
-        ListItem() {
-          EmptyState({ icon: this.memoryQuery.trim() ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.bookmark_notepad'),
-            title: this.memoryQuery.trim() ? t('没有匹配的记忆') : this.memoryFilter === 0 ? t('还没有记忆') : t('此范围内暂无记忆'),
-            caption: !this.memoryQuery.trim() && this.memoryFilter === 0 ? t('添加你的偏好、身份背景或常用约定；也可以长按聊天消息保存。') : '' })
+    if (this.desktop) {
+      Row({ space: Space.xl }) {
+        if (this.split()) { this.memorySidebar() }
+        Column({ space: 10 }) {
+          if (!this.split()) {
+            this.compactScopes()
+          }
+          List({ space: 10, scroller: this.results }) {
+            if (!this.split() && !this.memoryQuery) {
+              ListItem() { MemoryOverview({ app: this.app, desktop: true }) }
+            }
+            this.memoryRows()
+          }.id('memory-results').width('100%').layoutWeight(1).scrollBar(BarState.Auto)
+            .contentEndOffset(Space.lg).edgeEffect(EdgeEffect.None)
+        }.layoutWeight(1).height('100%')
+      }.width('100%').height('100%').padding({ left: Space.page, right: Space.page })
+    } else {
+      List({ space: 10, scroller: this.results }) {
+        if (!this.searching) {
+          ListItem() { MemoryOverview({ app: this.app }) }
         }
-      }
-      ForEach(this.memories(), (item: MemoryEntry) => {
-        ListItem() { this.memoryCard(item) }
-      }, (item: MemoryEntry) => item.id + ':' + item.updatedAt)
-    }.width('100%').height('100%').attributeModifier(PageStyles.form).padding({ left: Space.page, right: Space.page })
-    .scrollBar(BarState.Off).contentStartOffset(Space.sm).contentEndOffset(Space.lg).edgeEffect(EdgeEffect.Spring)
+        ListItem() { this.memoryFilters() }
+        this.memoryRows()
+      }.width('100%').height('100%').padding({ left: Space.page, right: Space.page })
+        .scrollBar(BarState.Off).contentStartOffset(Space.sm).contentEndOffset(Space.lg).edgeEffect(EdgeEffect.Spring)
+    }
   }
 
   @Builder
   serverTab() {
     List({ space: Space.md }) {
-      ListItem() { Text(t('远程工具每次调用前都需确认。')).productivityCaption(this.appearance.fontFamily) }
+      if (!this.desktop || this.app.productivity.servers.length) {
+        ListItem() { Text(t('远程工具每次调用前都需确认。')).productivityCaption(this.appearance.fontFamily) }
+      }
       if (this.busy) {
         ListItem() {
           Column({ space: Space.sm }) {
@@ -303,7 +560,10 @@ export struct ProductivityPanel {
         }.transition(Motion.loadingExit)
       }
       if (this.app.productivity.servers.length === 0) {
-        ListItem() { EmptyState({ icon: $r('sys.symbol.connection'), title: t("还没有 MCP 服务"), caption: t("添加远程 MCP 服务后，助手可以调用它提供的工具。") }) }
+        ListItem() {
+          EmptyState({ icon: $r('sys.symbol.connection'), title: t('还没有 MCP 服务'),
+            caption: this.desktop ? t('远程工具每次调用前都需确认。') : t('添加远程 MCP 服务后，助手可以调用它提供的工具。') })
+        }
       }
       ForEach(this.app.productivity.servers, (item: McpServer) => {
         ListItem() {
@@ -374,8 +634,9 @@ export struct ProductivityPanel {
           }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
         }
       }
-    }.width('100%').height('100%').attributeModifier(PageStyles.form).padding({ left: Space.page, right: Space.page }).scrollBar(BarState.Off)
-    .contentEndOffset(Space.lg).edgeEffect(EdgeEffect.Spring)
+    }.width('100%').height('100%').padding({ left: Space.page, right: Space.page })
+    .scrollBar(this.desktop ? BarState.Auto : BarState.Off)
+    .contentEndOffset(Space.lg).edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
   }
 
   @Builder
@@ -384,18 +645,70 @@ export struct ProductivityPanel {
   }
 
   @Builder
+  dialogTitle() {
+    Row({ space: Space.sm }) {
+      SymbolGlyph(this.tab === 'memory' ? $r('sys.symbol.lightbulb') : $r('sys.symbol.wrench_and_screwdriver'))
+        .fontSize(19).fontColor([this.appearance.accent])
+      Text(productivityEditorTitle(this.tab, this.entryId)).fontFamily(this.appearance.fontFamily).fontSize(18)
+        .fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark')).fontSize(14).fontColor([$r('app.color.text_secondary')])
+      }.id('close-productivity-editor').width(32).height(32).padding(0).backgroundColor(Color.Transparent)
+        .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .enabled(!this.busy).accessibilityText(t('关闭')).bindTips('Esc', { appearingTime: 450 }).onClick(() => this.requestClose())
+    }.width('100%').padding({ left: 20, right: 12, top: 12, bottom: 4 })
+  }
+
+  @Builder
+  dialogFooter() {
+    Row({ space: 10 }) {
+      if (this.editingId) {
+        Button(t('删除')).type(ButtonType.Normal).height(36).fontSize(14).fontFamily(this.appearance.fontFamily)
+          .borderRadius(Radius.md).fontColor($r('app.color.danger')).backgroundColor(Color.Transparent)
+          .enabled(!this.locked()).hoverEffect(HoverEffect.Highlight)
+          .onClick(() => this.remove(this.editingId, this.tab === 'memory' ? t('这条记忆') : t('这个 MCP 服务')))
+      }
+      Blank().layoutWeight(1)
+      Button(t('取消')).type(ButtonType.Normal).height(36).fontSize(14).fontFamily(this.appearance.fontFamily)
+        .borderRadius(Radius.md).fontColor($r('app.color.text_primary')).backgroundColor($r('app.color.surface_variant'))
+        .enabled(!this.busy).hoverEffect(HoverEffect.Highlight).onClick(() => this.requestClose())
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: Space.sm }) {
+          if (this.busy) {
+            LoadingProgress().width(15).height(15).color(this.appearance.onAccent)
+          }
+          Text(this.busy ? t('正在保存…') : t('保存')).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontFamily(this.appearance.fontFamily).fontColor(this.appearance.onAccent)
+          if (!this.busy) {
+            Text('Ctrl+S').fontSize(11).fontColor(this.appearance.onAccent).opacity(0.85)
+          }
+        }.accessibilityLevel('no-hide-descendants')
+      }.id('save-productivity').height(36).borderRadius(Radius.md).padding({ left: 14, right: 14 })
+        .backgroundColor(this.appearance.accent).hoverEffect(HoverEffect.Highlight)
+        .enabled(this.canSave()).accessibilityText(t('保存') + ' · Ctrl+S')
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .keyboardShortcut('s', [ModifierKey.CTRL], () => { if (this.canSave()) { this.save(); } })
+        .onClick(() => this.save())
+    }.width('100%').padding({ left: 12, right: Space.page, top: 12, bottom: Space.page })
+      .border({ width: { top: 0.5 }, color: $r('app.color.divider') })
+  }
+
+  @Builder
   editorPage() {
     Column() {
+      if (this.desktop) { this.dialogTitle() }
       Scroll() {
         Column({ space: Space.sm }) {
           if (this.tab === 'mcp') {
             this.fieldLabel(t("服务名称"), 0)
             TextInput({ text: this.name, placeholder: t("例如：公司知识库") }).fontFamily(this.appearance.fontFamily)
-              .id('productivity-name').attributeModifier(Styles.input).backgroundColor($r('app.color.surface'))
+              .id('productivity-name').defaultFocus(this.desktop).editorField(this.desktop)
+              .onKeyEvent((event: KeyEvent) => this.editorKey(event))
               .maxLength(40).onChange((value) => { this.name = value; })
             this.fieldLabel(t("服务地址"), Space.sm)
             TextInput({ text: this.url, placeholder: 'https://example.com/mcp' }).fontFamily(this.appearance.fontFamily).id('mcp-url').type(InputType.URL)
-              .attributeModifier(Styles.input).backgroundColor($r('app.color.surface'))
+              .editorField(this.desktop)
+              .onKeyEvent((event: KeyEvent) => this.editorKey(event))
               .onChange((value) => { this.url = value; })
             Row({ space: Space.md }) {
               Text(t("使用访问令牌")).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
@@ -408,19 +721,22 @@ export struct ProductivityPanel {
             .borderRadius(Radius.sm).backgroundColor($r('app.color.surface'))
             if (!this.noAuth) {
               TextInput({ text: this.token, placeholder: this.editingId ? t("留空则保留已有 Token") : 'Bearer Token' }).fontFamily(this.appearance.fontFamily)
-                .id('mcp-token').type(InputType.Password).attributeModifier(Styles.input).backgroundColor($r('app.color.surface'))
+                .id('mcp-token').type(InputType.Password).editorField(this.desktop)
+                .onKeyEvent((event: KeyEvent) => this.editorKey(event))
+                .transition(Motion.rise(0, 5))
                 .onChange((value) => { this.token = value; })
             }
           } else {
             TextArea({ text: this.content, placeholder: t("例如：回答优先使用中文，代码示例使用 ArkTS。") })
-              .fontFamily(this.appearance.fontFamily).id('productivity-content').attributeModifier(Styles.area)
+              .fontFamily(this.appearance.fontFamily).id('productivity-content').defaultFocus(this.desktop).attributeModifier(Styles.area)
               .backgroundColor($r('app.color.surface')).height(174).fontSize(16).lineHeight(24).showCounter(true)
               .borderRadius(Radius.lg).padding(16).border({ width: 1, color: this.writing ? this.appearance.accentOutline : $r('app.color.divider') })
               .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
+              .onKeyEvent((event: KeyEvent) => this.editorKey(event))
               .onFocus(() => { this.writing = true; }).onBlur(() => { this.writing = false; })
               .maxLength(2000).onChange((value) => { this.content = value; })
             this.fieldLabel(t('生效范围'), Space.lg)
-            MemoryScopePicker({ scope: this.scope, disabled: this.locked(), onSelect: (value: MemoryScope) => { this.scope = value; },
+            MemoryScopePicker({ scope: this.scope, desktop: this.desktop, disabled: this.locked(), onSelect: (value: MemoryScope) => { this.scope = value; },
               projectLabel: this.projectScope() ? memoryLabel(this.app, '', this.projectScope()) : '',
               threadLabel: memoryLabel(this.app, this.app.productivity.memories.find((item) => item.id === this.editingId)?.threadId || this.app.active.id) })
           }
@@ -428,44 +744,107 @@ export struct ProductivityPanel {
             Banner({ text: this.error, compId: 'productivity-error' }).margin({ top: Space.sm })
           }
         }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.lg })
-      }.layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top)
-      BottomBar({ sheet: this.inSheet }) {
-        Row({ space: Space.md }) {
-          if (this.editingId.length > 0) {
-            Button(t("删除")).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.danger).enabled(!this.locked())
-              .onClick(() => this.remove(this.editingId, this.tab === 'memory' ? t("这条记忆") : t("这个 MCP 服务")))
-          }
-          Button(this.busy ? t("正在保存…") : t("保存")).fontFamily(this.appearance.fontFamily).id('save-productivity').attributeModifier(Btn.primary).layoutWeight(1)
-            .enabled(this.canSave()).onClick(() => this.save())
-        }.width('100%')
+      }.layoutWeight(1).scrollBar(this.desktop ? BarState.Auto : BarState.Off).align(Alignment.Top)
+      if (this.desktop) {
+        this.dialogFooter()
+      } else {
+        BottomBar({ sheet: this.inSheet }) {
+          Row({ space: Space.md }) {
+            if (this.editingId.length > 0) {
+              Button(t("删除")).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.danger).enabled(!this.locked())
+                .onClick(() => this.remove(this.editingId, this.tab === 'memory' ? t("这条记忆") : t("这个 MCP 服务")))
+            }
+            Button(this.busy ? t("正在保存…") : t("保存")).fontFamily(this.appearance.fontFamily).id('save-productivity').attributeModifier(Btn.primary).layoutWeight(1)
+              .enabled(this.canSave()).onClick(() => this.save())
+          }.width('100%')
+        }
       }
-    }.width('100%').height('100%').attributeModifier(PageStyles.form)
+    }.width('100%').height(this.desktop ? (this.tab === 'memory' ? (this.projectScope() ? 516 : 468) : 440) : '100%')
+      .backgroundColor(this.desktop ? $r('app.color.page_background') : Color.Transparent)
+      .constraintSize({ maxWidth: AdaptiveUi.formWidth, maxHeight: this.desktop ? '88%' : '100%' })
+  }
+
+  @Builder
+  desktopToolbar() {
+    Column({ space: 10 }) {
+      Row({ space: this.split() ? Space.xl : Space.md }) {
+        if (this.split()) {
+          Segmented({ options: [t('记忆'), 'MCP'], selected: this.currentIndex(), compIdPrefix: 'tab',
+            onSelect: (index: number) => this.selectTab(index) }).width(SCOPE_WIDTH)
+          if (this.tab === 'memory') { this.desktopSearch() }
+          else { Blank().layoutWeight(1) }
+        } else {
+          Segmented({ options: [t('记忆'), 'MCP'], selected: this.currentIndex(), compIdPrefix: 'tab',
+            onSelect: (index: number) => this.selectTab(index) }).layoutWeight(1)
+        }
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 6 }) {
+            SymbolGlyph($r('sys.symbol.plus')).fontSize(15).fontWeight(FontWeight.Medium).fontColor([this.appearance.onAccent])
+            if (this.panelWidth >= 390) {
+              Text(this.tab === 'memory' ? t('添加记忆') : t('添加 MCP 服务')).fontFamily(this.appearance.fontFamily)
+                .fontSize(14).fontWeight(FontWeight.Medium).maxLines(1).fontColor(this.appearance.onAccent)
+            }
+          }.accessibilityLevel('no-hide-descendants')
+        }.id('add-productivity').height(36).borderRadius(Radius.md).padding({ left: 14, right: 14 })
+          .backgroundColor(this.appearance.accent).hoverEffect(HoverEffect.Highlight)
+          .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+          .enabled(!this.locked() && (this.tab !== 'mcp' || this.app.productivity.servers.length < 10))
+          .accessibilityText(this.tab === 'memory' ? t('添加记忆') : t('添加 MCP 服务'))
+          .bindTips(this.tab === 'memory' ? t('添加记忆') : t('添加 MCP 服务'), { appearingTime: 550 })
+          .onClick(() => this.createEntry())
+      }.width('100%')
+      if (!this.split() && this.tab === 'memory') {
+        Row() { this.desktopSearch() }.width('100%')
+      }
+    }.width('100%').padding({ left: Space.page, right: Space.page, top: 6, bottom: Space.md })
   }
 
   @Builder
   listPage() {
     Column() {
-      Segmented({ options: [t("记忆"), 'MCP'], selected: this.currentIndex(), compIdPrefix: 'tab',
-        onSelect: (index: number) => this.selectTab(index) })
-        .padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.xs })
+      if (this.desktop) {
+        this.desktopToolbar()
+      } else {
+        Segmented({ options: [t("记忆"), 'MCP'], selected: this.currentIndex(), compIdPrefix: 'tab',
+          onSelect: (index: number) => this.selectTab(index) })
+          .padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.xs })
+      }
       Tabs({ index: this.currentIndex(), controller: this.tabs }) {
         TabContent() { this.memoryTab() }
         TabContent() { this.serverTab() }
-      }.barHeight(0).layoutWeight(1).animationDuration(this.appearance.effectStrength > 0 ? 250 : 0).scrollable(false)
+      }.barHeight(0).layoutWeight(1).animationDuration(!this.desktop && this.appearance.effectStrength > 0 ? 250 : 0).scrollable(false)
+      .opacity(1 - this.tabShift * 0.3).translate({ y: this.tabShift * 3 })
       .onChange((index: number) => { this.swipeRow = ''; this.tab = TABS[index]; })
       if (this.error.length > 0) {
         Banner({ text: this.error }).padding({ left: Space.page, right: Space.page })
       }
-      BottomBar() {
-        Button(this.tab === 'memory' ? t("添加记忆") : t("添加 MCP 服务")).fontFamily(this.appearance.fontFamily)
-          .id('add-productivity').attributeModifier(Btn.primary).width('100%')
-          .enabled(!this.locked() && (this.tab !== 'mcp' || this.app.productivity.servers.length < 10))
-          .onClick(() => this.createEntry())
+      if (!this.desktop) {
+        BottomBar() {
+          Button(this.tab === 'memory' ? t("添加记忆") : t("添加 MCP 服务")).fontFamily(this.appearance.fontFamily)
+            .id('add-productivity').attributeModifier(Btn.primary).width('100%')
+            .enabled(!this.locked() && (this.tab !== 'mcp' || this.app.productivity.servers.length < 10))
+            .onClick(() => this.createEntry())
+        }
       }
-    }.width('100%').height('100%').attributeModifier(PageStyles.form)
+    }.width('100%').height('100%').constraintSize({ maxWidth: this.split() ? LIBRARY_WIDTH : AdaptiveUi.formWidth })
   }
   build() {
     if (this.editorOnly) { this.editorPage() }
     else { this.listPage() }
+  }
+}
+
+@CustomDialog
+struct ProductivityEditorDialog {
+  controller?: CustomDialogController;
+  @ObjectLink app: ChatViewModel;
+  tab: string = 'memory';
+  entryId: string = '';
+  onReady: (dismiss: () => void) => void = () => {};
+  onResult: (warning: string) => void = () => {};
+
+  build() {
+    ProductivityPanel({ app: this.app, desktop: true, editorOnly: true, tab: this.tab, entryId: this.entryId,
+      onReady: this.onReady, onClose: (warning: string) => { this.controller?.close(); this.onResult(warning); } })
   }
 }

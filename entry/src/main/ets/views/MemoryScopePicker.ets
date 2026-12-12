@@ -23,6 +23,7 @@ export struct MemoryScopePicker {
   @Prop projectLabel: string = '';
   @Prop threadLabel: string = '';
   @Prop disabled: boolean = false;
+  @Prop desktop: boolean = false;
 
   @Builder
   scopeOption(label: string, value: MemoryScope) {
@@ -37,7 +38,9 @@ export struct MemoryScopePicker {
           .scale({ x: this.scope === value ? 1 : 0, y: this.scope === value ? 1 : 0 })
           .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.enter })
       }.width(22).height(22)
-    }.padding({ left: 16, right: 16, top: 12, bottom: 12 }).width('100%').constraintSize({ minHeight: 54 })
+    }.padding({ left: 16, right: 16, top: this.desktop ? 9 : 12, bottom: this.desktop ? 9 : 12 })
+    .width('100%').constraintSize({ minHeight: this.desktop ? 44 : 54 })
+    .focusable(this.desktop && !this.disabled).hoverEffect(this.desktop ? HoverEffect.Highlight : HoverEffect.None)
     .backgroundColor(this.scope === value ? gradientColor(this.appearance.accent, 0.08) : Color.Transparent)
     .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
     .id('memory-scope-' + value).accessibilityGroup(true).accessibilitySelected(this.scope === value)
