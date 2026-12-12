@@ -33,6 +33,7 @@ const RENAME_CONTROL_HEIGHT: number = 36;
 const ROW_MENU_RIGHT_INSET: number = 4;
 const NEW_CHAT_FOOTER_HEIGHT: number = 84;
 const HISTORY_TOP_FADE_HEIGHT: number = 36;
+type HistoryFilter = '' | 'draft' | 'pinned' | 'queued';
 
 class ThreadSection {
   id: string;
@@ -50,6 +51,11 @@ interface ThreadSections {
   projects: ProjectData[];
   scope: string | null;
   hideEmpty: boolean;
+  filter: HistoryFilter;
+  revision: number;
+  drafts: number;
+  pinned: number;
+  queued: number;
   sections: ThreadSection[];
   byId: Map<string, ThreadSection>;
 }
@@ -58,6 +64,7 @@ interface ThreadSections {
 struct ThreadRow {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop query: string = '';
+  @Prop historyFilter: HistoryFilter = '';
   @Prop searchExcerpt: string = '';
   @Prop workbench: boolean = false;
   @Prop desktop: boolean = false;
@@ -81,6 +88,24 @@ struct ThreadRow {
   @State private menuOpen: boolean = false;
 
   private rowMinHeight(): number { return this.desktop ? 36 : this.workbench ? 38 : 44; }
+  private showDraft(): boolean { return this.thread.hasDraft && this.historyFilter !== 'draft'; }
+
+  @Builder
+  unsent() {
+    Row({ space: 3 }) {
+      SymbolGlyph(this.showDraft() ? $r('sys.symbol.pencil_tip') : $r('sys.symbol.clock'))
+        .fontSize(12).fontColor([this.appearance.accent])
+      if (!this.workbench) {
+        Text(this.showDraft() ? t('草稿') : t('待发送') + ' ' + this.thread.pendingInputs.length)
+          .fontFamily(this.appearance.fontFamily).fontSize(11).fontWeight(FontWeight.Medium).maxLines(1)
+          .fontColor(this.appearance.accent)
+      }
+    }.id('thread-unsent-' + this.thread.id).height(22)
+      .padding({ left: this.workbench ? 2 : 6, right: this.workbench ? 2 : 6 }).borderRadius(11)
+      .backgroundColor(this.workbench ? Color.Transparent : gradientColor(this.appearance.accent, 0.08))
+      .accessibilityGroup(true).accessibilityText(this.showDraft() ? t('草稿') : t('待发送') + ' ' + this.thread.pendingInputs.length)
+      .transition(this.appearance.effectStrength > 0 ? Motion.pop() : TransitionEffect.IDENTITY)
+  }
 
   private matchOffset(): number {
     return this.searchExcerpt.toLocaleLowerCase().indexOf(this.query.trim().toLocaleLowerCase());
@@ -193,12 +218,12 @@ struct ThreadRow {
             Checkbox({ name: this.thread.id }).id('thread-select-' + this.thread.id).select(this.selected)
               .shape(CheckBoxShape.CIRCLE).selectedColor(this.appearance.accent).width(22).height(22)
               .margin(0).opacity(this.selecting ? 1 : 0)
-              .animation({ duration: Motion.fast, curve: Motion.standard, delay: this.selecting ? 60 : 0 })
+              .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard, delay: this.selecting ? 60 : 0 } : null)
               .enabled(this.selecting && !this.locked()).accessibilityText(this.thread.displayTitle)
               .accessibilityLevel(this.selecting ? 'auto' : 'no')
               .onChange((value: boolean) => { if (this.selecting && !this.locked()) { this.onSelectionChanged(value); } })
           }.width(this.selecting ? 30 : 0).height(32).clip(true)
-            .animation({ duration: Motion.medium, curve: Motion.standard })
+            .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
             .hitTestBehavior(this.selecting ? HitTestMode.Default : HitTestMode.None)
           Row({ space: 4 }) {
             if (this.running || this.opening) {
@@ -214,7 +239,9 @@ struct ThreadRow {
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontWeight(this.active() ? FontWeight.Medium : FontWeight.Normal)
                   .fontColor(!this.workbench && this.active() ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
-                if (!this.workbench && !this.selecting && this.thread.updatedAt > 0) {
+                if (!this.selecting && (this.showDraft() || (this.historyFilter !== 'queued' && this.thread.pendingInputs.length > 0))) {
+                  this.unsent()
+                } else if (!this.workbench && !this.selecting && this.thread.updatedAt > 0) {
                   Text(shortTime(this.thread.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(11)
                     .fontColor(this.active() ? this.appearance.accent : $r('app.color.text_secondary')).maxLines(1)
                 }
@@ -312,6 +339,8 @@ export struct ThreadList {
   onFiles: () => void = () => {};
   onProjectSheetVisibility: (visible: boolean) => void = () => {};
   @State private query: string = '';
+  @State private historyFilter: HistoryFilter = '';
+  @State private collapsedMatches: string[] = [];
   @State private archived: boolean = false;
   @State private projectFilter: string | null = null;
   @State private importingDeepSeek: boolean = false;
@@ -389,6 +418,8 @@ export struct ThreadList {
   private closeSearch(): void {
     if (!this.searchOpen) { return; }
     this.searchOpen = false;
+    this.historyFilter = '';
+    this.collapsedMatches = [];
     this.getUIContext().getFocusController().clearFocus();
     this.updateQuery('');
   }
@@ -404,6 +435,7 @@ export struct ThreadList {
   private updateQuery(query: string): void {
     if (this.query === query) { return; }
     this.query = query;
+    this.collapsedMatches = [];
     if (this.app.hasDeferredHistories || this.app.searchingHistories) {
       this.app.searchConversationHistory(query).catch((error: Error) => { this.app.error = error.message; });
     }
@@ -422,11 +454,29 @@ export struct ThreadList {
   }
 
   private filtered(): ThreadViewModel[] {
-    const threads = this.app.filteredThreads(this.query, this.archived);
+    const all = this.app.filteredThreads(this.query, this.archived);
+    const threads = this.historyFilter ? all.filter((thread) => this.matchesFilter(thread)) : all;
     const project = this.projectFilter;
     if (project === null) { return threads; }
     const projectIds = new Set(this.app.projects.map((item) => item.id));
     return threads.filter((thread) => this.threadProject(thread, projectIds) === project);
+  }
+
+  private matchesFilter(thread: ThreadViewModel): boolean {
+    if (this.historyFilter === 'draft') { return thread.hasDraft; }
+    if (this.historyFilter === 'pinned') { return thread.pinned; }
+    if (this.historyFilter === 'queued') { return thread.pendingInputs.length > 0; }
+    return true;
+  }
+
+  private toggleFilter(filter: HistoryFilter): void {
+    if (this.selecting || !this.searchOpen) { return; }
+    this.historyFilter = this.historyFilter === filter ? '' : filter;
+    this.collapsedMatches = [];
+    this.visibleCounts = {};
+    this.selectedIds = [];
+    this.selectionAnchor = '';
+    this.historyScroller.scrollEdge(Edge.Top);
   }
 
   private threadProject(thread: ThreadViewModel, projects: Set<string>): string {
@@ -531,7 +581,9 @@ export struct ThreadList {
         action: async () => { if (await this.app.deleteThreads(ids)) { this.endSelection(); } } }
     });
   }
-  private groupOpen(id: string): boolean { return !!this.query.trim() || !this.collapsedProjects.includes(id); }
+  private groupOpen(id: string): boolean {
+    return !(this.query.trim() || this.historyFilter ? this.collapsedMatches : this.collapsedProjects).includes(id);
+  }
   private visibleCount(id: string): number { return this.visibleCounts[id] || 20; }
   private onActivePath(id: string, threadId: string): boolean {
     const section = this.section(id);
@@ -547,8 +599,7 @@ export struct ThreadList {
     return this.section(id)?.threads || [];
   }
   private section(id: string): ThreadSection | undefined {
-    this.sections();
-    return this.sectionCache?.byId.get(id);
+    return this.grouped().byId.get(id);
   }
   private sectionTitle(id: string): string {
     if (id === DEEPSEEK_IMPORT_GROUP) { return t('导入的会话'); }
@@ -562,7 +613,10 @@ export struct ThreadList {
   }
   private toggleGroup(id: string): void {
     this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard }, () => {
-      this.collapsedProjects = this.collapsedProjects.includes(id) ? this.collapsedProjects.filter((item) => item !== id) : this.collapsedProjects.concat(id);
+      const searching = !!this.query.trim() || !!this.historyFilter;
+      const old = searching ? this.collapsedMatches : this.collapsedProjects;
+      const next = old.includes(id) ? old.filter((item) => item !== id) : old.concat(id);
+      if (searching) { this.collapsedMatches = next; } else { this.collapsedProjects = next; }
     });
   }
   private editProject(id: string = ''): void {
@@ -902,30 +956,44 @@ export struct ThreadList {
     }
   }
 
-  private sections(): ThreadSection[] {
+  private sections(): ThreadSection[] { return this.grouped().sections; }
+
+  private grouped(): ThreadSections {
     const threads = this.app.filteredThreads(this.query, this.archived);
     const projects = this.app.projects;
     const scope = this.projectFilter;
-    const hideEmpty = !!this.query.trim() || this.archived;
+    const hideEmpty = !!this.query.trim() || this.archived || !!this.historyFilter;
+    const revision = this.searchOpen ? this.app.historyStatusRevision : -1;
     const cached = this.sectionCache;
     if (cached && cached.threads === threads && cached.projects === projects && cached.scope === scope &&
-      cached.hideEmpty === hideEmpty) { return cached.sections; }
+      cached.filter === this.historyFilter && cached.revision === revision && cached.hideEmpty === hideEmpty) { return cached; }
     const result = projects.map((project) => new ThreadSection(project.id, project.name));
     const imported = new ThreadSection(DEEPSEEK_IMPORT_GROUP, t('导入的会话'));
     const ordinary = new ThreadSection('', t('普通聊天'));
     result.push(imported, ordinary);
     const byId = new Map<string, ThreadSection>();
     const projectIds = new Set(projects.map(project => project.id));
+    let drafts = 0;
+    let pinned = 0;
+    let queued = 0;
     for (const section of result) { byId.set(section.id, section); }
     for (const thread of threads) {
       const section = byId.get(this.threadProject(thread, projectIds)) || ordinary;
+      if (scope !== null && section.id !== scope) { continue; }
+      if (this.searchOpen) {
+        if (thread.hasDraft) { drafts++; }
+        if (thread.pinned) { pinned++; }
+        if (thread.pendingInputs.length) { queued++; }
+      }
+      if (!this.matchesFilter(thread)) { continue; }
       section.positions.set(thread.id, section.threads.length);
       section.threads.push(thread);
     }
     const sections = result.filter((section) => (scope === null || section.id === scope) &&
       ((!hideEmpty && section.id !== DEEPSEEK_IMPORT_GROUP) || section.threads.length > 0));
-    this.sectionCache = { threads: threads, projects: projects, scope: scope, hideEmpty: hideEmpty, sections: sections, byId: byId };
-    return sections;
+    this.sectionCache = { threads: threads, projects: projects, scope: scope, hideEmpty: hideEmpty, sections: sections, byId: byId,
+      filter: this.historyFilter, revision: revision, drafts: drafts, pinned: pinned, queued: queued };
+    return this.sectionCache;
   }
 
   @Builder
@@ -987,6 +1055,48 @@ export struct ThreadList {
       label: t('搜索对话'), value: this.query, pillId: 'thread-search-pill', toggleId: 'thread-search-toggle',
       inputId: 'search-threads', closeId: 'close-thread-search', onOpen: () => this.searchRequested(),
       onClose: () => this.closeSearch(), onChange: (value: string) => this.searchInputChanged(value) })
+  }
+
+  @Builder
+  filterChip(filter: HistoryFilter, label: string, icon: Resource, count: () => number) {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 5 }) {
+        SymbolGlyph(icon).fontSize(13).fontColor([this.historyFilter === filter ? this.appearance.accent : $r('app.color.text_secondary')])
+        Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
+          .fontWeight(this.historyFilter === filter ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.historyFilter === filter ? this.appearance.accent : $r('app.color.text_primary'))
+        Text(count().toString()).fontSize(12).fontColor(this.historyFilter === filter ? this.appearance.accent : $r('app.color.text_secondary'))
+      }
+    }.id('history-filter-' + filter).height(32).padding({ left: 10, right: 10 })
+      .responseRegion({ x: 0, y: -4, width: '100%', height: 40 })
+      .backgroundColor(this.historyFilter === filter ? gradientColor(this.appearance.accent, 0.12) : $r('app.color.surface'))
+      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
+      .accessibilitySelected(this.historyFilter === filter).accessibilityText(label + ' ' + count())
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .onClick(() => this.toggleFilter(filter))
+  }
+
+  @Builder
+  searchFilters() {
+    Scroll() {
+      Row({ space: Space.sm }) {
+        if (this.archived) { this.activeScope(true) }
+        if (this.projectFilter !== null) { this.activeScope(false) }
+        if (this.searchOpen && !this.selecting) {
+          if (this.grouped().drafts || this.historyFilter === 'draft') {
+            this.filterChip('draft', t('草稿'), $r('sys.symbol.pencil_tip'), () => this.grouped().drafts)
+          }
+          if (this.grouped().pinned || this.historyFilter === 'pinned') {
+            this.filterChip('pinned', t('已置顶'), $r('sys.symbol.pin_fill'), () => this.grouped().pinned)
+          }
+          if (this.grouped().queued || this.historyFilter === 'queued') {
+            this.filterChip('queued', t('待发送'), $r('sys.symbol.clock'), () => this.grouped().queued)
+          }
+        }
+      }
+    }.width('100%').height(40).align(Alignment.Start).scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
+      .transition(this.appearance.effectStrength > 0 ? Motion.rise(0, -5) : TransitionEffect.IDENTITY)
   }
 
   @Builder
@@ -1096,7 +1206,7 @@ export struct ThreadList {
   }
 
   private remoteRows(): CollaborationHistoryEntry[] {
-    if (this.selecting || this.archived || this.projectFilter !== null) { return []; }
+    if (this.selecting || this.archived || this.projectFilter !== null || this.historyFilter) { return []; }
     const query = this.query.trim().toLowerCase();
     return this.remoteHistory.filter((entry) => !query ||
       (entry.title + ' ' + entry.deviceName).toLowerCase().includes(query));
@@ -1203,7 +1313,7 @@ export struct ThreadList {
           } else {
             SymbolGlyph(this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.ellipsis_message'))
               .fontSize(32).fontColor([$r('app.color.text_tertiary')])
-            Text(this.query.trim().length > 0 ? t("没有匹配的对话") : this.archived ? t("没有归档的对话") : t("还没有对话")).fontFamily(this.appearance.fontFamily)
+            Text(this.query.trim().length > 0 || this.historyFilter ? t("没有匹配的对话") : this.archived ? t("没有归档的对话") : t("还没有对话")).fontFamily(this.appearance.fontFamily)
               .fontSize(Font.small).fontColor($r('app.color.text_secondary'))
           }
         }.height('100%').width('100%').justifyContent(FlexAlign.Center)
@@ -1224,6 +1334,7 @@ export struct ThreadList {
                   ForEach(this.sectionThreads(id).slice(0, this.visibleCount(id)), (thread: ThreadViewModel) => {
                     ListItem() { ThreadRow({ thread: thread, app: this.app, current: !this.remoteSelected && this.selectedSection === '' && this.app.active.id === thread.id,
                       navigationLocked: !this.app.canNavigate, running: this.app.runningThreadIds.includes(thread.id),
+                      historyFilter: this.historyFilter,
                       workbench: this.workbench, desktop: this.desktop, query: this.query, onSelected: () => { this.closeSearch(); this.onSelected(); },
                       searchExcerpt: this.query.trim() ? this.app.threadSearchMatch(thread, this.query)?.excerpt || '' : '',
                       selecting: this.selecting, selected: this.selectedIds.includes(thread.id),
@@ -1232,7 +1343,8 @@ export struct ThreadList {
                         range ? this.visibleThreadIds() : []),
                       lastBranch: this.lastBranch(id, thread.id),
                       activePath: this.onActivePath(id, thread.id) }) }
-                      .transition(TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }))
+                      .transition(this.appearance.effectStrength > 0 ?
+                        TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }) : TransitionEffect.IDENTITY)
                   }, (thread: ThreadViewModel) => thread.id)
                   if (this.sectionThreads(id).length === 0) {
                     ListItem() { Text(t('还没有对话')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
@@ -1263,19 +1375,31 @@ export struct ThreadList {
   }
 
   @Builder
+  activeScope(archive: boolean) {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 6 }) {
+        Text(archive ? t('已归档') : this.sectionTitle(this.projectFilter || '')).fontFamily(this.appearance.fontFamily)
+          .fontSize(Font.caption).fontColor(this.appearance.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 144 })
+        if (!this.selecting) {
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(10).fontColor([this.appearance.accent])
+        }
+      }
+    }.id(archive ? 'clear-archived-scope' : 'clear-project-scope').padding({ left: 10, right: 10 }).height(30)
+      .backgroundColor(gradientColor(this.appearance.accent, 0.1)).enabled(!this.selecting && !this.locked())
+      .responseRegion({ x: 0, y: -5, width: '100%', height: 40 })
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText(t('清除筛选：{0}', [archive ? t('已归档') : this.sectionTitle(this.projectFilter || '')]))
+      .onClick(() => { this.setScope(archive ? false : this.archived, archive ? this.projectFilter : null); })
+  }
+
+  @Builder
   listContent() {
     Column({ space: Space.sm }) {
       this.historyToolbar()
-      if (this.archived || this.projectFilter !== null) {
-        Row({ space: Space.sm }) {
-          if (this.archived) {
-            Text(t('已归档')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-          }
-          if (this.projectFilter !== null) {
-            Text(this.sectionTitle(this.projectFilter)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-              .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-        }.width('100%').padding({ left: Space.sm, right: Space.sm })
+      if (this.archived || this.projectFilter !== null || (this.searchOpen && !this.selecting &&
+        (this.historyFilter || this.grouped().drafts || this.grouped().pinned || this.grouped().queued))) {
+        this.searchFilters()
       }
       this.historyItems()
       if (this.remoteHistoryError) {
@@ -1305,10 +1429,11 @@ export struct ThreadList {
       } else {
         Row({ space: Space.sm }) {
           SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')])
-          Text(t('设置')).fontFamily(this.appearance.fontFamily).fontSize(15).layoutWeight(1)
+          Text(t('设置')).fontFamily(this.appearance.fontFamily).fontSize(15).flexShrink(0)
             .fontColor($r('app.color.text_primary')).maxLines(1)
           if (!this.workbench) {
             Text(t('已配置 {0} 个模型服务', [this.app.providerProfiles.length])).fontFamily(this.appearance.fontFamily)
+              .layoutWeight(1).textAlign(TextAlign.End).minFontSize(10).maxFontSize(Font.caption)
               .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             Chevron({ pointing: 'right' })
           }

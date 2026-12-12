@@ -175,6 +175,46 @@ async function main() {
     console.log('PASS source links validate the current version before switching chats and restore memory navigation');
   }
   {
+    const f = await fixture();
+    const app = f.app;
+    const first = app.active;
+    const revision = app.historyStatusRevision;
+    assert.equal(first.hasDraft, false);
+    assert.equal(app.filteredThreads('moss', false).length, 0);
+    app.setDraft('  Pick a Moss Green cover');
+    assert.equal(first.hasDraft, true);
+    assert.equal(app.historyStatusRevision, revision + 1);
+    assert.equal(app.filteredThreads('moss g', false)[0], first, 'Invalidate an extended search miss');
+    assert.equal(app.threadSearchMatch(first, 'MOSS').excerpt, 'Pick a Moss Green cover');
+    app.setDraft('change to Indigo');
+    assert.equal(app.historyStatusRevision, revision + 1, 'Typing inside a draft leaves the status groups alone');
+    assert.equal(app.filteredThreads('moss', false).length, 0);
+    assert.equal(await app.selectThread('b'), true);
+    const hit = app.threadSearchMatch(first, 'indigo');
+    assert.equal(hit.messageId, '');
+    assert.equal(await app.openMessage('a', hit.messageId, 'indigo'), true);
+    assert.equal(app.draft, 'change to Indigo');
+    assert.equal(app.searchMessageId, '');
+    app.setDraft('   ');
+    assert.equal(first.hasDraft, false);
+    assert.equal(app.filteredThreads('indigo', false).length, 0);
+    await app.flushDraft();
+    assert.equal(f.requests.length, 0);
+    const file = { name: 'Palette.png', path: 'private-path', text: 'private-content' };
+    first.attachments = [file];
+    assert.equal(first.hasDraft, true);
+    assert.equal(first.searchDraft('palette').excerpt, 'Palette.png');
+    assert.equal(first.searchDraft('private'), undefined);
+    first.attachments = [];
+    first.references = [{ title: 'Source title', content: 'private-reference' }];
+    assert.equal(first.searchDraft('title').excerpt, 'Source title');
+    assert.equal(first.searchDraft('private'), undefined);
+    first.annotations = [{ path: 'drawing.csv', text: 'private-note' }];
+    assert.equal(first.searchDraft('drawing').excerpt, 'drawing.csv');
+    assert.equal(first.searchDraft('private'), undefined);
+    console.log('PASS local search restores unsent drafts and matches only visible names for files, annotations and references');
+  }
+  {
     const f = await fixture(data => {
       for (const chat of data.threads) {
         chat.messages = Array.from({ length: 1000 }, (_, i) => ({ id: chat.id + i, role: i % 2 ? 'assistant' : 'user',

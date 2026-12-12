@@ -53,8 +53,13 @@ export struct SearchPill {
               event.stopPropagation();
             }
           })
-        IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭搜索'), compId: this.closeId,
-          diameter: this.diameter, iconSize: 15, onTap: this.onClose })
+        if (this.value) {
+          IconButton({ icon: $r('sys.symbol.xmark_circle_fill'), label: t('清空搜索'), compId: this.inputId + '-clear',
+            diameter: this.diameter, iconSize: 17, onTap: () => { this.onChange(''); } })
+        } else {
+          IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭搜索'), compId: this.closeId,
+            diameter: this.diameter, iconSize: 15, onTap: this.onClose })
+        }
       }
     }.id(this.pillId).width(this.open ? this.expandedWidth : this.diameter).height(this.diameter)
       .borderRadius(this.diameter / 2).clip(true).backgroundColor($r('app.color.surface_variant'))

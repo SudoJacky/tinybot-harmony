@@ -5,6 +5,7 @@ import { RequestUsage } from '../model/Usage';
 import { FileDiff } from '../model/FileDiff';
 import { TurnFileChange } from '../model/TurnFileChanges';
 import { MemoryReviewRecord } from '../model/MemoryMaintenance';
+import { searchExcerpt, ThreadSearchMatch } from '../model/SessionManagement';
 import { ThreadReference } from '../model/ThreadReferences';
 import { AgentStep, ToolCall, ToolExecution, RequestRetry, PreviewScreenshot, toolReceipts } from '../model/Agent';
 import { CompactionData, MessageData, ThreadData } from '../model/Conversation';
@@ -242,6 +243,22 @@ export class ThreadViewModel {
   archived: boolean = false;
   titleEdited: boolean = false;
   draft: string = '';
+  get hasDraft(): boolean {
+    return !!this.draft.trim() || this.attachments.length > 0 || this.annotations.length > 0 || this.references.length > 0;
+  }
+
+  // Only local UI search sees unsent text. Never inspect attachment contents or the
+  // body of another conversation when matching its reference in this draft.
+  searchDraft(needle: string): ThreadSearchMatch | undefined {
+    if (!needle || !this.hasDraft) { return undefined; }
+    const names = this.attachments.map((file) => file.name).concat(this.references.map((ref) => ref.title),
+      this.annotations.map((note) => note.path));
+    for (const text of [this.draft].concat(names)) {
+      const excerpt = searchExcerpt(text, needle);
+      if (excerpt !== undefined) { return { messageId: '', excerpt: excerpt }; }
+    }
+    return undefined;
+  }
   compaction?: CompactionData;
   modelRef?: ModelReference;
   pendingInputs: PendingInput[] = [];

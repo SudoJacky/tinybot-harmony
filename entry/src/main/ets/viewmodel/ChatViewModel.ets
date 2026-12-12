@@ -91,7 +91,7 @@ export class ChatViewModel {
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
     if (!await this.selectThread(threadId)) { return false; }
-    if (this.active.historySize !== undefined && (query.trim() || !this.active.records.some((message) => message.id === messageId))) {
+    if (messageId && this.active.historySize !== undefined && (query.trim() || !this.active.records.some((message) => message.id === messageId))) {
       await this.requireSession().loadHistory(threadId);
       if (this.active.id !== threadId) { return false; }
     }
@@ -139,6 +139,7 @@ export class ChatViewModel {
   threads: ThreadViewModel[] = [];
   private threadListCache: ThreadListCache = { query: '', archived: false, revision: 0, lists: new Map(), matches: new Map() };
   private searchRevision: number = 0;
+  historyStatusRevision: number = 0;
   active: ThreadViewModel = new ThreadViewModel({ id: '', title: '新对话', updatedAt: 0, messages: [] });
   settings: SettingsViewModel = new SettingsViewModel();
   providerEditor: ProviderEditorViewModel = new ProviderEditorViewModel();
@@ -204,7 +205,12 @@ export class ChatViewModel {
       if (event.kind === 'draft') {
         const draft = event.content || '';
         const thread = this.threads.find((item) => item.id === event.threadId);
-        if (thread) { thread.draft = draft; thread.panelContext = event.panelContext; }
+        if (thread) {
+          const prior = thread.hasDraft;
+          if (draft !== thread.draft) { this.invalidateSearch(thread.id); }
+          thread.draft = draft; thread.panelContext = event.panelContext;
+          if (prior !== thread.hasDraft) { this.historyStatusRevision++; }
+        }
         if (thread === this.active) { this.draft = draft; }
       }
       let activeStreamChanged = false;
@@ -243,11 +249,18 @@ export class ChatViewModel {
       if (this.threadListCache.query) { this.searchRevision++; }
     }
     const queue = data.pendingInputs || [];
-    if (view.title !== data.title || queue.length !== view.pendingInputs.length ||
+    const hadDraft = view.hasDraft;
+    const hadQueue = view.pendingInputs.length > 0;
+    if (view.title !== data.title || view.draft !== (data.draft || '') ||
+      (view.attachments !== data.attachments && (view.attachments.length || data.attachments?.length)) ||
+      (view.references !== data.references && (view.references.length || data.references?.length)) ||
+      (view.annotations !== data.annotations && (view.annotations.length || data.annotations?.length)) ||
+      queue.length !== view.pendingInputs.length ||
       queue.some((input, index) => input.text !== view.pendingInputs[index].text)) {
       this.invalidateSearch(data.id);
     }
     view.updateMetadata(data);
+    if (hadDraft !== view.hasDraft || hadQueue !== (view.pendingInputs.length > 0)) { this.historyStatusRevision++; }
     if (transcript) { view.updateTranscript(transcript); }
     if (moveToFront) { this.threads = [view].concat(this.threads.filter((item) => item !== view)); }
     if (view === this.active) {
@@ -370,7 +383,8 @@ export class ChatViewModel {
     if (!hit) { return undefined; }
     if (!hit.titleOnly) { return hit; }
     const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(needle)?.get(thread.id);
-    const match = fromStorage || searchMessages(thread.records, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
+    const match = fromStorage || searchMessages(thread.records, needle) || thread.searchDraft(needle) ||
+      { messageId: '', excerpt: '' } as ThreadSearchMatch;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -390,7 +404,7 @@ export class ChatViewModel {
     if (cached !== undefined) { return cached; }
     const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(cache.query)?.get(thread.id);
     const match = searchThread(thread.title, [], [], cache.query) || fromStorage ||
-      searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || null;
+      searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || thread.searchDraft(cache.query) || null;
     cache.matches.set(thread.id, match);
     return match;
   }

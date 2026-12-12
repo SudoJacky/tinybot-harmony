@@ -234,6 +234,58 @@ icons.get('thread-selection-cancel').onTap();
 assert.equal(toolbar.selecting, false);
 console.log('PASS search morph, focus and close, project scope, scoped new chat and multiselect');
 
+const Groups = probe('views/ThreadList', 'ThreadList',
+  ['grouped', 'groupOpen', 'sections', 'section', 'threadProject', 'toggleFilter', 'matchesFilter',
+    'filtered', 'filterChip', 'updateQuery', 'toggleGroup', 'closeSearch', 'remoteRows', 'setScope'],
+  { ...uiGlobals, DEEPSEEK_IMPORT_GROUP: '@imported', Edge: { Top: 0 },
+    ThreadSection: class {
+      constructor(id, title) { Object.assign(this, { id, title, threads: [], positions: new Map() }); }
+    } });
+const history = [
+  { id: 'a', projectId: 'p', hasDraft: true, pinned: false, pendingInputs: [] },
+  { id: 'b', projectId: 'p', hasDraft: false, pinned: false, pendingInputs: [{}] },
+  { id: 'c', hasDraft: true, pinned: true, pendingInputs: [] },
+  { id: 'd', hasDraft: true, pinned: false, pendingInputs: [] },
+];
+const group = Object.assign(new Groups(), { app: { historyStatusRevision: 0, projects: [{ id: 'p', name: 'P' }],
+  filteredThreads: query => query ? history.slice(0, 1) : history }, query: '', historyFilter: '', archived: false,
+  searchOpen: true, projectFilter: null, remoteHistory: [{ id: 'remote', title: 'R' }], appearance: {},
+  collapsedProjects: ['p'], collapsedMatches: [], historyScroller: { scrollEdge() {} },
+  getUIContext: () => ({ animateTo: (_, cb) => cb(), getFocusController: () => ({ clearFocus() {} }) }),
+  observeComponentCreation2: toolbar.observeComponentCreation2, ifElseBranchUpdateFunction: toolbar.ifElseBranchUpdateFunction });
+const shownIds = () => Array.from(group.sections()).flatMap(section => Array.from(section.threads, thread => thread.id));
+assert.equal(group.grouped(), group.grouped(), 'Unchanged sections are reused');
+assert.equal(group.grouped().drafts, 3);
+const patches = [];
+group.observeComponentCreation2 = callback => { patches.push(callback); callback(1, true); };
+group.filterChip('draft', 'Draft', {}, () => group.grouped().drafts);
+assert.equal(labels.at(-1), '3');
+group.toggleFilter('draft');
+assert.deepEqual(shownIds(), ['a', 'c', 'd']);
+assert.equal(group.remoteRows().length, 0);
+assert.ok(group.groupOpen('p'));
+group.toggleGroup('p'); assert.equal(group.groupOpen('p'), false);
+group.updateQuery('moss');
+patches.forEach(callback => callback(1, false));
+assert.equal(labels.at(-1), '1', 'A retained filter chip reads the new count');
+assert.ok(group.groupOpen('p'));
+assert.deepEqual(shownIds(), ['a']);
+group.updateQuery('');
+patches.forEach(callback => callback(1, false));
+assert.equal(labels.at(-1), '3');
+group.toggleFilter('queued'); assert.deepEqual(shownIds(), ['b']);
+group.toggleFilter('pinned'); assert.deepEqual(shownIds(), ['c']);
+group.setScope(false, 'p'); assert.deepEqual(shownIds(), []);
+group.toggleFilter('draft'); assert.deepEqual(shownIds(), ['a']);
+history[1].hasDraft = true; group.app.historyStatusRevision++;
+assert.deepEqual(shownIds(), ['a', 'b']);
+assert.deepEqual(group.filtered().map(item => item.id), ['a', 'b']);
+group.closeSearch();
+assert.equal(group.historyFilter, '');
+assert.equal(group.groupOpen('p'), false, 'The main tree retains its own collapsed state');
+assert.equal(group.projectFilter, 'p');
+console.log('PASS live counts, queued/pinned/draft filters, scope, bulk selection and independent search folding');
+
 const material = {};
 for (const workbench of [false, true]) {
   const target = Object.assign(new Toolbar(), toolbar, {
