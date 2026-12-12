@@ -14,7 +14,7 @@ import { Diagnostics } from '../model/Diagnostics';
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
-import { ChatViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
+import { ChatViewModel, HistoryFilter, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { ProjectData } from '../model/Project';
 import { DEEPSEEK_IMPORT_GROUP } from '../model/DeepSeekImport';
 import { chooseDeepSeekArchive, importDeepSeekArchive, PrepareImportedFiles } from '../services/DeepSeekArchive';
@@ -33,7 +33,6 @@ const RENAME_CONTROL_HEIGHT: number = 36;
 const ROW_MENU_RIGHT_INSET: number = 4;
 const NEW_CHAT_FOOTER_HEIGHT: number = 84;
 const HISTORY_TOP_FADE_HEIGHT: number = 36;
-type HistoryFilter = '' | 'draft' | 'pinned' | 'queued';
 
 class ThreadSection {
   id: string;
@@ -87,7 +86,10 @@ struct ThreadRow {
   @State private hovered: boolean = false;
   @State private menuOpen: boolean = false;
 
-  private rowMinHeight(): number { return this.desktop ? 36 : this.workbench ? 38 : 44; }
+  private rowMinHeight(): number {
+    if (this.searchExcerpt) { return this.desktop ? 44 : this.workbench ? 46 : 52; }
+    return this.desktop ? 36 : this.workbench ? 38 : 44;
+  }
   private showDraft(): boolean { return this.thread.hasDraft && this.historyFilter !== 'draft'; }
 
   @Builder
@@ -108,7 +110,8 @@ struct ThreadRow {
   }
 
   private matchOffset(): number {
-    return this.searchExcerpt.toLocaleLowerCase().indexOf(this.query.trim().toLocaleLowerCase());
+    const needle = this.query.trim().toLocaleLowerCase();
+    return needle ? this.searchExcerpt.toLocaleLowerCase().indexOf(needle) : -1;
   }
 
   private matchPrefix(): string {
@@ -130,7 +133,7 @@ struct ThreadRow {
         Span(this.searchExcerpt.slice(this.matchOffset() + this.query.trim().length))
       }
     }.fontFamily(this.appearance.fontFamily).fontSize(12).lineHeight(17).fontColor($r('app.color.text_secondary'))
-      .width('100%').maxLines(this.workbench ? 1 : 2).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .width('100%').maxLines(this.workbench || !this.query.trim() ? 1 : 2).textOverflow({ overflow: TextOverflow.Ellipsis })
       .id('thread-match-' + this.thread.id)
   }
 
@@ -148,7 +151,7 @@ struct ThreadRow {
   private active(): boolean {
     return this.current;
   }
-  private matchId(): string { return this.app.threadSearchMatch(this.thread, this.query)?.messageId || ''; }
+  private matchId(): string { return this.app.threadSearchMatch(this.thread, this.query, this.historyFilter)?.messageId || ''; }
 
   private async openThread(): Promise<void> {
     this.opening = true;
@@ -1336,7 +1339,7 @@ export struct ThreadList {
                       navigationLocked: !this.app.canNavigate, running: this.app.runningThreadIds.includes(thread.id),
                       historyFilter: this.historyFilter,
                       workbench: this.workbench, desktop: this.desktop, query: this.query, onSelected: () => { this.closeSearch(); this.onSelected(); },
-                      searchExcerpt: this.query.trim() ? this.app.threadSearchMatch(thread, this.query)?.excerpt || '' : '',
+                      searchExcerpt: this.app.threadSearchMatch(thread, this.query, this.historyFilter)?.excerpt || '',
                       selecting: this.selecting, selected: this.selectedIds.includes(thread.id),
                       onSelectionChanged: (selected: boolean) => this.selectThread(thread.id, selected),
                       onModifiedSelection: (range: boolean, additive: boolean) => this.modifySelection(thread.id, range, additive,

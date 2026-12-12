@@ -203,6 +203,8 @@ async function main() {
     const file = { name: 'Palette.png', path: 'private-path', text: 'private-content' };
     first.attachments = [file];
     assert.equal(first.hasDraft, true);
+    assert.equal(app.threadSearchMatch(first, ''), undefined);
+    assert.equal(app.threadSearchMatch(first, '', 'draft').excerpt, 'Palette.png');
     assert.equal(first.searchDraft('palette').excerpt, 'Palette.png');
     assert.equal(first.searchDraft('private'), undefined);
     first.attachments = [];
@@ -213,6 +215,40 @@ async function main() {
     assert.equal(first.searchDraft('drawing').excerpt, 'drawing.csv');
     assert.equal(first.searchDraft('private'), undefined);
     console.log('PASS local search restores unsent drafts and matches only visible names for files, annotations and references');
+  }
+  {
+    const f = await fixture(data => {
+      const thread = data.threads[0];
+      thread.messages = [{ id: 'prior', role: 'user', content: 'Moss in history', status: 'complete', error: '' },
+        { id: 'reply', role: 'assistant', content: 'All set', status: 'complete', error: '' }];
+      thread.draft = '   Moss\n\n swatches';
+      thread.pendingInputs = [{ id: 'queued', mode: 'followUp', text: 'Moss outdoors' }];
+      thread.queuePaused = true;
+    });
+    const { app } = f;
+    assert.equal(await app.selectThread('a'), true);
+    const row = app.active;
+    assert.equal(app.threadSearchMatch(row, 'moss').messageId, 'prior');
+    assert.equal(app.threadSearchMatch(row, ' ', 'pinned'), undefined);
+    for (const query of ['', 'Moss']) {
+      for (const [filter, preview] of [['draft', 'Moss swatches'], ['queued', 'Moss outdoors']]) {
+        const hit = app.threadSearchMatch(row, query, filter);
+        assert.equal(hit.excerpt, preview);
+        assert.equal(hit.messageId, '');
+      }
+    }
+    assert.equal(app.threadSearchMatch(row, 'moss').messageId, 'prior', 'Scoped previews must not poison the normal cache');
+    assert.equal(app.threadSearchMatch(row, 'history', 'draft').messageId, 'prior');
+    assert.equal(app.threadSearchMatch(row, 'outdoors').excerpt, 'Moss outdoors');
+    row.pendingInputs = [{ id: 'file', mode: 'followUp', text: '', attachments: [
+      { name: 'Jade.png', path: 'private-path', text: 'private-body' }] }];
+    assert.equal(app.threadSearchMatch(row, '', 'queued').excerpt, 'Jade.png');
+    assert.equal(app.filteredThreads('jade', false)[0], row);
+    assert.equal(app.filteredThreads('private', false).length, 0);
+    app.setDraft('x'.repeat(59) + '🌱🌱');
+    assert.equal(app.threadSearchMatch(row, '', 'draft').excerpt, 'x'.repeat(59));
+    assert.equal(f.requests.length, 0);
+    console.log('PASS unsent previews require an explicit filter and take priority without replacing history matches');
   }
   {
     const f = await fixture(data => {

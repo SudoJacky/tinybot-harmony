@@ -30,6 +30,7 @@ import { MessageViewModel, ThreadViewModel } from './SessionViewModels';
 
 export { AgentStepViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
+export type HistoryFilter = '' | 'draft' | 'pinned' | 'queued';
 interface HistorySearch { query: string; cancellation: Cancellation; result: Promise<void>; }
 
 interface ThreadListCache {
@@ -256,7 +257,7 @@ export class ChatViewModel {
       (view.references !== data.references && (view.references.length || data.references?.length)) ||
       (view.annotations !== data.annotations && (view.annotations.length || data.annotations?.length)) ||
       queue.length !== view.pendingInputs.length ||
-      queue.some((input, index) => input.text !== view.pendingInputs[index].text)) {
+      queue.some((input, index) => input !== view.pendingInputs[index])) {
       this.invalidateSearch(data.id);
     }
     view.updateMetadata(data);
@@ -374,17 +375,19 @@ export class ChatViewModel {
     else { cache.lists.set(archived, results); }
     return results;
   }
-  threadSearchMatch(thread: ThreadViewModel, query: string): ThreadSearchMatch | undefined {
+  threadSearchMatch(thread: ThreadViewModel, query: string, filter: HistoryFilter = ''): ThreadSearchMatch | undefined {
     const needle = query.trim().toLocaleLowerCase();
+    // Filter previews take priority without changing the shared history result.
+    const preview = filter === 'draft' ? thread.searchDraft(needle) :
+      filter === 'queued' ? thread.searchQueued(needle) : undefined;
+    if (preview) { return preview; }
     if (!needle) { return undefined; }
     const cache = this.prepareSearch(needle);
     if (cache.revision !== this.searchRevision) { cache.results = undefined; }
     const hit = this.searchHit(thread, cache);
     if (!hit) { return undefined; }
     if (!hit.titleOnly) { return hit; }
-    const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(needle)?.get(thread.id);
-    const match = fromStorage || searchMessages(thread.records, needle) || thread.searchDraft(needle) ||
-      { messageId: '', excerpt: '' } as ThreadSearchMatch;
+    const match = this.contentMatch(thread, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -402,11 +405,13 @@ export class ChatViewModel {
   private searchHit(thread: ThreadViewModel, cache: ThreadListCache): ThreadSearchMatch | null {
     const cached = cache.matches.get(thread.id);
     if (cached !== undefined) { return cached; }
-    const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(cache.query)?.get(thread.id);
-    const match = searchThread(thread.title, [], [], cache.query) || fromStorage ||
-      searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || thread.searchDraft(cache.query) || null;
+    const match = searchThread(thread.title, [], [], cache.query) || this.contentMatch(thread, cache.query) || null;
     cache.matches.set(thread.id, match);
     return match;
+  }
+  private contentMatch(thread: ThreadViewModel, needle: string): ThreadSearchMatch | undefined {
+    const stored = thread.historySize === undefined ? undefined : this.historyMatches.get(needle)?.get(thread.id);
+    return stored || searchMessages(thread.records, needle) || thread.searchDraft(needle) || thread.searchQueued(needle);
   }
   private invalidateSearch(threadId?: string): void {
     const cache = this.threadListCache;

@@ -181,6 +181,18 @@ export class MessageViewModel implements MessageData {
   }
 }
 
+// Only the local UI inspects unsent inputs. Never read a file or a referenced chat to build its preview.
+function unsentMatch(needle: string, text: string, attachments: Attachment[] = [], references: ThreadReference[] = [],
+  annotations: FileAnnotation[] = []): ThreadSearchMatch | undefined {
+  const names = attachments.map((file) => file.name).concat(references.map((ref) => ref.title),
+    annotations.map((note) => note.path));
+  for (const value of [text].concat(names)) {
+    const excerpt = searchExcerpt(needle ? value : value.trimStart(), needle);
+    if (excerpt) { return { messageId: '', excerpt: excerpt }; }
+  }
+  return undefined;
+}
+
 @Observed
 export class ThreadViewModel {
   panelContext?: string;
@@ -247,15 +259,15 @@ export class ThreadViewModel {
     return !!this.draft.trim() || this.attachments.length > 0 || this.annotations.length > 0 || this.references.length > 0;
   }
 
-  // Only local UI search sees unsent text. Never inspect attachment contents or the
-  // body of another conversation when matching its reference in this draft.
   searchDraft(needle: string): ThreadSearchMatch | undefined {
-    if (!needle || !this.hasDraft) { return undefined; }
-    const names = this.attachments.map((file) => file.name).concat(this.references.map((ref) => ref.title),
-      this.annotations.map((note) => note.path));
-    for (const text of [this.draft].concat(names)) {
-      const excerpt = searchExcerpt(text, needle);
-      if (excerpt !== undefined) { return { messageId: '', excerpt: excerpt }; }
+    if (!this.hasDraft) { return undefined; }
+    return unsentMatch(needle, this.draft, this.attachments, this.references, this.annotations);
+  }
+
+  searchQueued(needle: string): ThreadSearchMatch | undefined {
+    for (const input of this.pendingInputs) {
+      const hit = unsentMatch(needle, input.text, input.attachments, input.references, input.annotations);
+      if (hit) { return hit; }
     }
     return undefined;
   }

@@ -11,7 +11,7 @@ export function threadTitle(value: string): string {
 export interface ThreadSearchMatch { messageId: string; excerpt: string; titleOnly?: boolean; }
 
 export function searchExcerpt(content: string, needle: string): string | undefined {
-  const offset = content.toLocaleLowerCase().indexOf(needle);
+  const offset = needle ? content.toLocaleLowerCase().indexOf(needle) : 0;
   if (offset < 0) { return undefined; }
   let start = Math.max(0, offset - 18);
   let end = Math.min(content.length, offset + 60);
