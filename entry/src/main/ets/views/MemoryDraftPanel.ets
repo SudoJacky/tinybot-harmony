@@ -159,8 +159,14 @@ export struct MessageMemories {
       this.app.active.subagent?.mode === 'history';
   }
 
+  private focusId(): string {
+    return this.app.searchMessageId === this.messageId ? this.app.searchMemoryId : '';
+  }
+
   private entries(): MemoryEntry[] {
-    return this.app.sourceMemories(this.threadId, this.messageId).sort((a, b) => b.updatedAt - a.updatedAt);
+    const focus = this.focusId();
+    return this.app.sourceMemories(this.threadId, this.messageId).sort((a, b) =>
+      Number(b.id === focus) - Number(a.id === focus) || b.updatedAt - a.updatedAt);
   }
 
   private open(id: string = '', manual: boolean = false): void {
@@ -191,7 +197,7 @@ export struct MessageMemories {
         }
         ForEach(this.entries(), (item: MemoryEntry) => {
           ListItem() {
-            MemoryCard({ app: this.app, item: item, atSource: true, disabledEdit: this.locked(),
+            MemoryCard({ app: this.app, item: item, atSource: true, located: item.id === this.focusId(), disabledEdit: this.locked(),
               supplied: this.app.active.lastMemoryVersions.includes(item.id + ':' + item.updatedAt),
               onEdit: () => this.open(item.id) })
           }

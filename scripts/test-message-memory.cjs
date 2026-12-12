@@ -71,10 +71,18 @@ app.sharedBusy = false;
 
   const saved = [{ id: 'a', updatedAt: 1 }, { id: 'b', updatedAt: 2 }];
   app.sourceMemories = (owner, id) => owner === 't' && id === 'm' ? saved.slice() : [];
-  const review = panel('MemoryDraftPanel', 'MessageMemories', ['entries', 'locked', 'open'],
+  const review = panel('MemoryDraftPanel', 'MessageMemories', ['entries', 'focusId', 'locked', 'open'],
     { app, threadId: 't', messageId: 'm', showDetail: false });
   assert.deepEqual(Array.from(review.entries(), item => item.id), ['b', 'a']);
   assert.equal(saved[0].id, 'a');
+  app.searchMessageId = 'm'; app.searchMemoryId = 'a';
+  assert.deepEqual(Array.from(review.entries(), item => item.id), ['a', 'b'], 'Show the exact selection before newer notes');
+  app.searchMemoryId = 'deleted';
+  assert.deepEqual(Array.from(review.entries(), item => item.id), ['b', 'a']);
+  app.searchMemoryId = 'a'; app.searchMessageId = 'other';
+  assert.deepEqual(Array.from(review.entries(), item => item.id), ['b', 'a']);
+  assert.equal(review.focusId(), '');
+  console.log('PASS review gives only the selected memory priority, without changing stored order after deletion or navigation');
   app.sharedBusy = true; review.open('b'); assert.equal(review.showDetail, false);
   app.sharedBusy = false; app.saveError = 'error'; review.open(); assert.equal(review.showDetail, false);
   app.saveError = ''; review.open('a'); review.open('b');

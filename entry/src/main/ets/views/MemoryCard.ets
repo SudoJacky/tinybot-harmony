@@ -18,6 +18,7 @@ export struct MemoryCard {
   @ObjectLink app: ChatViewModel;
   @Prop item: MemoryEntry;
   @Prop atSource: boolean = false;
+  @Prop located: boolean = false;
   @Prop disabledEdit: boolean = false;
   @Prop supplied: boolean = false;
   @State private opening: boolean = false;
@@ -67,6 +68,10 @@ export struct MemoryCard {
           .fontColor(memoryScopeColor(this.scope(), this.appearance.accent))
         Text(shortTime(this.item.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
           .fontColor($r('app.color.text_secondary'))
+        if (this.located) {
+          SymbolGlyph($r('sys.symbol.checkmark')).fontSize(15).fontColor([this.appearance.accent])
+            .accessibilityText(t('当前定位'))
+        }
       }.width('100%')
       Text(this.item.content).fontFamily(this.appearance.fontFamily).fontSize(16).lineHeight(24)
         .maxLines(this.atSource ? undefined : 4).copyOption(this.atSource ? CopyOptions.InApp : CopyOptions.None)
@@ -81,7 +86,8 @@ export struct MemoryCard {
         }
       }.width('100%').constraintSize({ minHeight: 22 })
     }.padding({ left: 16, right: 16, top: 14, bottom: 10 }).width('100%').backgroundColor($r('app.color.surface'))
-      .borderRadius(Radius.lg).border({ width: 0.5, color: $r('app.color.divider') })
+      .borderRadius(Radius.lg).border({ width: this.located ? 1 : 0.5,
+        color: this.located ? this.appearance.accentOutline : $r('app.color.divider') })
       .stateStyles({ pressed: { .opacity(0.75) }, normal: { .opacity(1) } })
       .onClick(() => { if (!this.disabledEdit) { this.onEdit(); } })
   }

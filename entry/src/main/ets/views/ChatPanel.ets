@@ -560,10 +560,10 @@ export struct ChatPanel {
     ConversationNavigator({ app: this.app, saved: this.app.sourceMemories(this.thread.id), focusMessages: this.focusNavigatorSearch,
       bottomInset: this.viewport.keyboardHeight > 0 ? Space.sm : AdaptiveUi.bottomControlPadding(this.viewport.bottom, Space.md, true),
       onClose: () => { this.showNavigator = false; },
-      onPick: (id: string, query: string, memory: boolean) => {
+      onPick: (id: string, query: string, memoryId: string) => {
         this.getUIContext().getFocusController().clearFocus();
         this.showNavigator = false;
-        this.app.revealMessage(id, query, memory);
+        this.app.revealMessage(id, query, memoryId);
       }
     })
   }

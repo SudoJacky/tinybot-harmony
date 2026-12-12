@@ -77,12 +77,12 @@ function controller(name, keys) {
   return new out.Probe();
 }
 (async () => {
-  const sheet = controller('ConversationNavigator', ['load', 'filter', 'refreshMemories', 'pick', 'resetPage', 'aboutToDisappear']);
+  const sheet = controller('ConversationNavigator', ['load', 'filter', 'refreshMemories', 'pick', 'located', 'resetPage', 'aboutToDisappear']);
   const picks = [];
   let closed = 0, finish;
   const app = { active: { id: 'a', records, historySize: 50 },
     loadConversationHistory: () => new Promise(resolve => { finish = resolve; }),
-    revealMessage: (id, query, memory = false) => picks.push([id, query, memory]) };
+    revealMessage: (id, query, memory = '') => picks.push([id, query, memory]) };
   Object.assign(sheet, { app, owner: 'a', query: '', newestFirst: true, entries: [], saved, scroller: { scrollEdge() {} },
     onClose: () => closed++, onPick: app.revealMessage });
   const initial = sheet.load();
@@ -90,12 +90,18 @@ function controller(name, keys) {
   sheet.filter('chapter'); finish(); await initial;
   assert.deepEqual(Array.from(sheet.entries, item => item.id), ['a', 'q']);
   sheet.pick(sheet.entries[0]);
-  assert.deepEqual(picks.pop(), ['a', 'chapter', false]);
+  assert.deepEqual(picks.pop(), ['a', 'chapter', '']);
   sheet.showMemories = true;
   sheet.filter('overview');
   assert.equal(sheet.entries.length, 1);
   sheet.pick(sheet.entries[0]);
-  assert.deepEqual(picks.pop(), ['a', 'overview', true], 'Memory results keep a separate query from source text');
+  assert.deepEqual(picks.pop(), ['a', 'overview', 'one'], 'Memory results keep a separate query from source text');
+  Object.assign(app, { searchMessageId: 'a', searchMemoryId: 'two' });
+  sheet.filter('');
+  assert.deepEqual(Array.from(sheet.entries.filter(item => sheet.located(item)), item => item.memory.id), ['two']);
+  sheet.pick(sheet.entries.find(item => item.memory.id === 'two'));
+  assert.deepEqual(picks.pop(), ['a', '', 'two'], 'Selecting the older note preserves its identity');
+  sheet.filter('overview');
   sheet.saved = [];
   sheet.refreshMemories();
   assert.equal(sheet.showMemories, false);
@@ -118,15 +124,18 @@ function controller(name, keys) {
   sheet.aboutToDisappear(); sheet.pick(sheet.entries[0]); assert.equal(picks.length, 0);
   console.log('PASS deferred history uses the current query, reports errors, retries, and rejects stale selections');
   const bar = controller('MessageLocationBar', ['refresh', 'move']);
-  Object.assign(bar, { app, owner: 'a', query: 'chapter', messageId: 'a' });
-  bar.refresh(); bar.move(1); assert.deepEqual(picks.pop(), ['q', 'chapter', false]);
-  bar.messageId = 'q'; bar.move(-1); assert.deepEqual(picks.pop(), ['a', 'chapter', false]);
+  Object.assign(bar, { app, owner: 'a', query: 'chapter', messageId: 'a', memoryTargets: new Map() });
+  bar.refresh(); bar.move(1); assert.deepEqual(picks.pop(), ['q', 'chapter', '']);
+  bar.messageId = 'q'; bar.move(-1); assert.deepEqual(picks.pop(), ['a', 'chapter', '']);
   Object.assign(bar, { query: '', byMemory: true, saved });
   bar.refresh(); assert.deepEqual(Array.from(bar.matches), ['q', 'a']);
-  bar.move(1); assert.deepEqual(picks.pop(), ['a', '', true]);
-  bar.query = 'C++'; bar.refresh(); bar.move(-1); assert.deepEqual(picks.pop(), ['a', 'C++', true]);
+  bar.move(1); assert.deepEqual(picks.pop(), ['a', '', 'one']);
+  bar.query = 'C++'; bar.refresh(); bar.move(-1); assert.deepEqual(picks.pop(), ['a', 'C++', 'two']);
+  bar.saved = saved.filter(item => item.id !== 'two');
+  bar.refresh(); assert.deepEqual(Array.from(bar.matches), ['q']);
   bar.byMemory = false;
-  bar.query = ''; bar.refresh(); bar.move(1); assert.deepEqual(picks.pop(), ['f', '', false]);
+  bar.query = ''; bar.refresh(); bar.move(1); assert.deepEqual(picks.pop(), ['f', '', '']);
+  assert.equal(bar.memoryTargets.size, 0);
   app.active.records = records.slice(0, 3);
   bar.move(1); assert.equal(picks.length, 0, 'Ignore a removed alternative');
   app.active.id = 'other'; bar.move(1); assert.equal(picks.length, 0);

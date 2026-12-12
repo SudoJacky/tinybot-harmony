@@ -17,7 +17,7 @@ export struct ConversationNavigator {
   @Prop @Watch('refreshMemories') saved: MemoryEntry[] = [];
   @Prop bottomInset: number = Space.lg;
   focusMessages: boolean = false;
-  onPick: (id: string, query: string, memory: boolean) => void = () => {};
+  onPick: (id: string, query: string, memoryId: string) => void = () => {};
   onClose: () => void = () => {};
   @State private query: string = '';
   @State private entries: ConversationEntry[] = [];
@@ -85,7 +85,11 @@ export struct ConversationNavigator {
       this.onClose();
       return;
     }
-    this.onPick(item.id, this.query.trim(), !!item.memory);
+    this.onPick(item.id, this.query.trim(), item.memory?.id || '');
+  }
+
+  private located(item: ConversationEntry): boolean {
+    return this.app.searchMessageId === item.id && (!item.memory || item.memory.id === this.app.searchMemoryId);
   }
 
   @Builder
@@ -164,7 +168,7 @@ export struct ConversationNavigator {
           }.fontSize(15).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_primary'))
             .lineHeight(22).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (!item.memory && this.app.searchMessageId === item.id) {
+        if (this.located(item)) {
           SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.appearance.accent])
             .accessibilityText(t('当前定位'))
         } else {
@@ -172,7 +176,8 @@ export struct ConversationNavigator {
         }
       }.padding({ left: Space.md, right: Space.md, top: 13, bottom: 13 }).width('100%')
     }.id(item.memory ? 'conversation-memory-' + item.memory.id : 'conversation-entry-' + item.id).width('100%').padding(0)
-      .backgroundColor(this.app.searchMessageId === item.id ? gradientColor(this.appearance.accent, 0.08) : Color.Transparent)
+      .backgroundColor(this.located(item) ? gradientColor(this.appearance.accent, 0.08) : Color.Transparent)
+      .accessibilitySelected(this.located(item))
       .borderRadius(Radius.md).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .accessibilityText(t('第 {0} 轮', [item.turn]) + ' · ' + (item.question ? t('我的提问') : t('回答')) +
         ' · ' + item.before + item.match + item.after)
@@ -246,6 +251,7 @@ export struct MessageLocationBar {
   onLocate: () => void = () => {};
   onDismiss: () => void = () => {};
   @State private matches: string[] = [];
+  private memoryTargets: Map<string, string> = new Map();
 
   aboutToAppear(): void { this.refresh(); }
 
@@ -253,9 +259,14 @@ export struct MessageLocationBar {
 
   private refresh(): void {
     const records = this.app.active.records;
+    this.memoryTargets.clear();
     if (this.byMemory) {
-      const rows = memoryEntries(memorySources(records, this.saved), this.query);
-      this.matches = Array.from(new Set(rows.map((item) => item.id)));
+      // The arrows visit each source once. Within a source, prefer the latest
+      // matching note, never an unrelated newer note attached to the same reply.
+      for (const row of memoryEntries(memorySources(records, this.saved), this.query)) {
+        if (row.memory) { this.memoryTargets.set(row.id, row.memory.id); }
+      }
+      this.matches = Array.from(this.memoryTargets.keys());
       return;
     }
     this.matches = this.query ? conversationEntries(records, this.query).map((item) => item.id) :
@@ -267,7 +278,7 @@ export struct MessageLocationBar {
     if (index < 0 || this.app.active.id !== this.owner) { return; }
     const target = this.matches[(index + delta + this.matches.length) % this.matches.length];
     if (!this.app.active.records.some((item) => item.id === target)) { this.refresh(); return; }
-    this.app.revealMessage(target, this.query, this.byMemory);
+    this.app.revealMessage(target, this.query, this.memoryTargets.get(target) || '');
   }
 
   build() {

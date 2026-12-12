@@ -14,6 +14,7 @@ import { ThreadReference, referenceContext } from '../model/ThreadReferences';
 import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
 import { Attachment, MemoryEntry, MemoryScope, ProductivityData, appliesToMemoryScope, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
+import { matchOffset } from '../model/ConversationNavigation';
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
@@ -87,7 +88,8 @@ export class ChatViewModel {
   productivity: ProductivityData = defaultProductivity();
   ready: boolean = false;
   searchQuery: string = '';
-  memorySearch: boolean = false;
+  searchMemoryId: string = '';
+  get memorySearch(): boolean { return this.searchMemoryId.length > 0; }
   searchMessageId: string = '';
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
@@ -101,21 +103,21 @@ export class ChatViewModel {
     return true;
   }
 
-  revealMessage(messageId: string, query: string = '', memorySearch: boolean = false): void {
+  revealMessage(messageId: string, query: string = '', memoryId: string = ''): void {
     const length = this.active.records.length;
     const index = this.active.records.findIndex((message) => message.id === messageId);
     const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
     this.historyWindowEnd = end < length ? end : 0;
     this.visibleMessageCount = 60;
     this.searchQuery = index >= 0 ? query.trim() : '';
-    this.memorySearch = index >= 0 && memorySearch;
+    this.searchMemoryId = index >= 0 ? memoryId : '';
     this.searchMessageId = index >= 0 ? messageId : '';
     this.messageSearchRequest++;
   }
   clearMessageLocation(): void {
     this.searchMessageId = '';
     this.searchQuery = '';
-    this.memorySearch = false;
+    this.searchMemoryId = '';
   }
   loading: boolean = false;
   busy: boolean = false;
@@ -192,6 +194,12 @@ export class ChatViewModel {
       if (event.preferences) {
         this.config = event.preferences.config; this.extensions = event.preferences.extensions;
         this.productivity = event.preferences.productivity; this.selectedConfig = this.requireSession().currentConfig;
+      }
+      if ((event.data || event.preferences) && this.searchMemoryId) {
+        // Reconcile only published changes. A failed save leaves the current hit intact.
+        const located = this.sourceMemories(this.active.id, this.searchMessageId).find((item) => item.id === this.searchMemoryId);
+        if (!located) { this.clearMessageLocation(); }
+        else if (this.searchQuery && matchOffset(located.content, this.searchQuery) < 0) { this.searchQuery = ''; }
       }
       if (event.reasoningSelection) {
         const selection = event.reasoningSelection;
@@ -459,7 +467,8 @@ export class ChatViewModel {
       throw new Error(t('当前对话版本中找不到这条来源消息。'));
     }
     if (!await this.selectThread(threadId)) { throw new Error(this.error || t('暂时无法打开来源对话。')); }
-    this.revealMessage(messageId, '', this.sourceMemories(threadId, messageId).length > 0);
+    const linked = this.sourceMemories(threadId, messageId).some((item) => item.id === memory.id);
+    this.revealMessage(messageId, '', linked ? memory.id : '');
   }
   proposeMemory(messageId: string): Promise<string[]> { return this.requireSession().proposeMemory(messageId); }
   cancelMemoryDraft(): void { this.requireSession().cancelMemoryDraft(); }
