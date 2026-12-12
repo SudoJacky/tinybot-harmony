@@ -29,6 +29,7 @@ import { Attachments } from '../services/Attachments';
 import { AgentStepViewModel, MessageViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
 import { Btn, Font, Motion, PROCESS_ROW_HEIGHT, Radius, Space, fileSize, gradientColor } from '../common/Theme';
 import { markMatches } from '../model/ConversationNavigation';
+import { TextMatchLayout } from '../common/TextMatchLayout';
 import { MarkdownSpan } from '../model/Markdown';
 import { MessageUsage } from './MessageUsage';
 import { ThinkingDisclosure } from './ThinkingDisclosure';
@@ -270,6 +271,8 @@ export struct MessageBubble {
   @Prop located: boolean = false;
   @Prop findText: string = '';
   @Prop hitAnchor: string = '';
+  onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
+  private promptText?: TextOptions;
   onRead: (id: string) => void = () => {};
   @Prop webEnabled: boolean = false;
   @Prop workspaceRoot: string = '';
@@ -314,7 +317,10 @@ export struct MessageBubble {
   private answerProjections: Map<number, AnswerStepProjection> = new Map();
 
   private timeline(): TimelineEntry[] { return this.message.timeline; }
-  aboutToAppear(): void { this.settled = this.turnStatus === 'complete'; }
+  aboutToAppear(): void {
+    this.settled = this.turnStatus === 'complete';
+    if (this.message.role === 'user') { this.promptText = { controller: new TextController() }; }
+  }
 
   aboutToDisappear(): void {
     this.copySequence++;
@@ -713,7 +719,7 @@ export struct MessageBubble {
         FileAnnotationList({ items: this.message.annotations })
       }
       if (this.message.content.length > 0) {
-        Text() {
+        Text(undefined, this.promptText) {
           if (this.findText) {
             ForEach(markMatches([{ text: this.message.content, kind: 'text', url: '' }], this.findText), (span: MarkdownSpan) => {
               Span(span.text).textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : Color.Transparent, radius: 4 })
@@ -722,6 +728,8 @@ export struct MessageBubble {
             Span(this.message.content)
           }
         }.id('turn-message-bubble-' + this.message.id)
+          .customProperty('conversation-text', this.findText && this.promptText ?
+            new TextMatchLayout(this.promptText, this.message.content, this.findText, 10) : undefined)
           .fontFamily(this.appearance.fontFamily).fontSize(Font.body).lineHeight(24)
           .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.None)
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
@@ -860,7 +868,7 @@ export struct MessageBubble {
                 ForEach(this.answerParts(entry.step), (part: PublishedAnswerPart, partIndex: number) => {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
                 InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
-                  allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
+                  allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
                   streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1 })
@@ -901,7 +909,8 @@ export struct MessageBubble {
       } else if (this.message.content.length > 0) {
         InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
-          selectable: false, allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor })
+          selectable: false, allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
+          onCodeLayout: this.onCodeLayout })
       }
       if (this.workspaceRoot) {
         Stack({ alignContent: Alignment.TopStart }) {

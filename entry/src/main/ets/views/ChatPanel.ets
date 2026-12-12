@@ -3,6 +3,7 @@ import { Chevron } from '../common/Chevron';
 import { FileAnnotationList } from './FileAnnotationList';
 import { filePreviewIcon } from '../common/FileArtwork';
 import { KeyCode } from '@kit.InputKit';
+import { TextMatchLayout } from '../common/TextMatchLayout';
 import { ChatShortcut, ChatShortcutAction, NavigationShortcut, chatShortcuts, handleDraftEnter } from '../common/KeyboardShortcuts';
 import { AdaptiveUi } from '../model/AdaptiveUi';
 import { materialMenuContent, materialMenuHeader } from '../common/MaterialMenu';
@@ -443,6 +444,14 @@ export struct ChatPanel {
     return 'conversation-hit-' + this.getUniqueId() + '-' + this.messageSearchRequest;
   }
 
+  private measuredRow(row: number): RectResult | undefined {
+    try { return this.scroller.getItemRect(row); }
+    catch (error) {
+      Diagnostics.log('warn', 'navigation', 'message_row_measure_failed', { threadId: this.thread.id }, error as Error);
+      return undefined;
+    }
+  }
+
   private locate(): void {
     const index = this.messageSource.indexOf(this.app.searchMessageId);
     if (index < 0) { return; }
@@ -450,9 +459,10 @@ export struct ChatPanel {
     this.pendingHit = !this.app.memorySearch && this.app.searchQuery ? this.app.searchMessageId : '';
     const row = index + (this.hasEarlierMessages() ? 1 : 0);
     if (this.pendingHit) {
-      const height = this.scroller.getItemRect(row).height;
+      const rect = this.measuredRow(row);
+      if (!rect) { return; }
       // Centering a multi-screen answer first would flash an unrelated paragraph.
-      if (height > 0 && this.positionHit(height)) { return; }
+      if (rect.height > 0 && this.positionHit(rect.height)) { return; }
     }
     this.scroller.scrollToIndex(row, false, ScrollAlign.CENTER);
     if (this.pendingHit) { this.alignHit(this.pendingHit); }
@@ -460,14 +470,38 @@ export struct ChatPanel {
 
   // Long answers mount in batches. Once the matched paragraph is measured, bring it
   // into the unobstructed viewport without taking over a scroll the reader has begun.
-  private alignHit(id: string): void {
+  private alignHit(id: string, reflow: boolean = false): void {
     const context = this.getUIContext();
     const request = this.messageSearchRequest;
     context.postFrameCallback(new ChatLayoutFrame(() => {
       if (!this.composerMounted || this.pendingHit !== id || this.app.searchMessageId !== id ||
         request !== this.messageSearchRequest || this.thread.id !== this.app.active.id) { return; }
-      this.positionHit();
+      // Collapsing a long code block can move its entire row out of the mounted list.
+      if (!this.positionHit() && reflow) { this.locate(); }
     }));
+  }
+
+  private codeLayoutChanged(id: string, selected: boolean, collapsedTop?: number): void {
+    // Move the header into view in the same frame that removes the extra lines.
+    // Waiting until the shorter row is laid out can expose the following message.
+    if (collapsedTop !== undefined) {
+      const list = this.getUIContext().getFrameNodeById('message-list');
+      const index = this.messageSource.indexOf(id);
+      if (list && index >= 0) {
+        const top = collapsedTop - list.getPositionToWindow().y;
+        if (top < this.topInset + Space.md) {
+          const row = index + (this.hasEarlierMessages() ? 1 : 0);
+          const rect = this.measuredRow(row);
+          if (!rect) { return; }
+          // Only the content below the header shrinks. Its offset within the row is stable.
+          this.scroller.scrollToIndex(row, false, ScrollAlign.START,
+            { extraOffset: LengthMetrics.vp(top - rect.y + Space.sm - Space.md) });
+        }
+      }
+    }
+    if (!selected || id !== this.app.searchMessageId || this.app.memorySearch || !this.app.searchQuery) { return; }
+    this.pendingHit = id;
+    this.alignHit(id, true);
   }
 
   private positionHit(mountedRowHeight: number = 0): boolean {
@@ -478,12 +512,32 @@ export struct ChatPanel {
     const top = this.topInset + Space.md;
     const bottom = context.px2vp(list.getMeasuredSize().height) - Space.md;
     if (bottom <= top || (mountedRowHeight > 0 && mountedRowHeight <= bottom - top)) { return false; }
-    const target = context.getFrameNodeById(this.hitAnchor());
+    const target = context.getFrameNodeById(this.hitAnchor()) ||
+      context.getFrameNodeById('turn-message-bubble-' + this.pendingHit);
     if (!target || !target.getMeasuredSize().height) { return false; }
+    let y = target.getPositionToWindow().y - list.getPositionToWindow().y;
+    let height = context.px2vp(target.getMeasuredSize().height);
+    const viewport = context.getFrameNodeById(this.hitAnchor() + '-viewport');
+    const pixel = context.px2vp(1);
+    if (height > bottom - top || viewport) {
+      const match = target.getCustomProperty('conversation-text') as TextMatchLayout | undefined;
+      const box = match?.firstLine()?.rect;
+      if (match && box && height > bottom - top) {
+        y += match.inset + context.px2vp(box.top);
+        height = context.px2vp(box.bottom - box.top);
+      }
+      if (viewport) {
+        const scroll = viewport.getCustomProperty('conversation-scroll') as Scroller;
+        const available = context.px2vp(viewport.getMeasuredSize().width);
+        // Code uses the glyph range inside the scroll view. A table cell has its own frame.
+        const x = box ? context.px2vp(box.left) + Space.md - scroll.currentOffset().xOffset :
+          target.getPositionToWindow().x - viewport.getPositionToWindow().x;
+        const width = context.px2vp(box ? box.right - box.left : target.getMeasuredSize().width);
+        if (x < -pixel || x + width > available + pixel) { scroll.scrollBy(x - Math.max(0, (available - width) / 2), 0); }
+      }
+    }
     this.pendingHit = '';
-    const y = target.getPositionToWindow().y - list.getPositionToWindow().y;
-    const height = context.px2vp(target.getMeasuredSize().height);
-    if (y < top || y + height > bottom) {
+    if (y < top - pixel || y + height > bottom + pixel) {
       const desired = top + Math.max(0, (bottom - top - height) / 2);
       this.scroller.scrollBy(0, y - desired);
     }
@@ -1489,6 +1543,7 @@ export struct ChatPanel {
               located: this.app.searchMessageId === message.id,
               findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
               hitAnchor: this.app.searchMessageId === message.id ? this.hitAnchor() : '',
+              onCodeLayout: (selected: boolean, top?: number) => this.codeLayoutChanged(message.id, selected, top),
               workspaceRoot: this.messageWorkspaceRoot(),
               readImageReference: this.remoteSession ? undefined : (path: string, signal: Cancellation) => this.readImageReference(this.messageWorkspaceRoot(), path, signal),
               onOpenImage: this.onOpenImage, onOpenImageReference: (path: string) => this.openImageReference(path),

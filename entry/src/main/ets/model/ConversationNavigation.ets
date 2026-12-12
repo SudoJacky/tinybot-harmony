@@ -36,6 +36,20 @@ function excerpt(text: string, question: boolean): string {
   return visible.replace(/\s+/g, ' ');
 }
 
+export function matchOffset(text: string, query: string): number {
+  return query ? literal(query, 'iu').exec(text)?.index ?? -1 : -1;
+}
+
+// Keep syntax highlighting bounded even if the first match is deep into a pasted file.
+export function codePreviewStart(text: string, query: string, lines: number, limit: number): number {
+  if (lines <= limit) { return 0; }
+  const hit = matchOffset(text, query);
+  if (hit < 0) { return 0; }
+  let line = 0;
+  for (let at = text.indexOf('\n'); at >= 0 && at < hit; at = text.indexOf('\n', at + 1)) { line++; }
+  return line < limit ? 0 : Math.min(lines - limit, line - Math.floor(limit / 2));
+}
+
 export function conversationExcerpt(content: string): string {
   return excerpt(content.slice(0, boundary(content, 220)), false).trim();
 }

@@ -82,7 +82,7 @@ function methods(file, name, names) {
 let parseCalls = 0, highlightChars = 0, timers = new Map(), nextTimer = 0;
 const sandbox = { Diagnostics: load('model/Diagnostics').Diagnostics, exports: {}, MarkdownDocument, MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS,
   MarkdownReleaseFrame: class { constructor(action) { this.onIdle = action; } },
-  isMermaidBlock, fitTableColumns,
+  isMermaidBlock, fitTableColumns, ...load('model/ConversationNavigation'),
   markdownSpans: text => { parseCalls++; return load('model/Markdown').markdownSpans(text); },
   highlightCode: (text, language) => { highlightChars += text.length; return highlightCode(text, language); },
   codeTokenColor: kind => kind,
@@ -102,14 +102,17 @@ Object.assign(sandbox, { Text: noop, ForEach: noop, Column: column, Blank: blank
   Image: imageNode, ImageViewer: noop, ModalTransition: { ALPHA: 0 }, IMAGE_HEIGHT: 220, t: text => text, TextOverflow: {}, ImageFit: {}, FlexAlign: {},
   CopyOptions: { LocalDevice: 1, None: 0 }, Space: {}, Radius: {}, Alignment: {}, BarState: {}, ScrollDirection: {}, Color: {}, FontWeight: {}, FontStyle: {}, TextDecorationType: {} });
 const source = methods('MarkdownView', 'DocumentView', ['refresh', 'syncChunks', 'aboutToAppear', 'aboutToDisappear']) + '\n' +
-  methods('MarkdownChunkView', 'BlockView', ['refresh', 'refreshCode', 'inlineSpans', 'proseHasMath', 'proseText', 'prose', 'initialRender', 'invalidateMeasure', 'codeBlock', 'codeShown', 'codeLines', 'columnWidths', 'afterRender', 'setVisibility', 'image', 'imageAlt', 'imageUrl', 'imagePreviewBuilder', 'aboutToAppear', 'aboutToDisappear']) + '\n' + methods('ChatPanel', 'ChatLayout', ['messageAreaChanged']);
+  methods('MarkdownChunkView', 'BlockView', ['refresh', 'refreshMatch', 'refreshCode', 'inlineSpans', 'proseHasMath', 'proseText', 'prose',
+    'textOptions', 'textLayout', 'initialRender', 'invalidateMeasure', 'codeBlock', 'codeShown', 'codeLines', 'columnWidths', 'afterRender',
+    'setVisibility', 'image', 'imageAlt', 'imageUrl', 'imagePreviewBuilder', 'aboutToAppear', 'aboutToDisappear']) + '\n' +
+  methods('ChatPanel', 'ChatLayout', ['messageAreaChanged']);
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
 const releaseFrames = [];
 const makeBlock = block => Object.assign(new sandbox.exports.BlockView(), {
   getUIContext: () => ({ postFrameCallback: frame => releaseFrames.push(frame) }), visibilityRequest: 0,
   model: new MarkdownChunkModel([block]), index: 0, disposed: false, generation: 0, visible: true,
   inlineCache: new Map(), highlighted: new Map(), tableWidths: [], expanded: [], codeTokens: [], imageFailed: [],
-  previewing: false, previewSource: '', copyTimer: -1
+  previewing: false, previewSource: '', copyTimer: -1, hitBlock: -1, findText: ''
 });
 const paragraph = '普通 **粗体** `代码`🙂';
 const history = makeBlock(markdownBlocks('内容 $x^2$，接着是正文')[0]);
@@ -138,6 +141,28 @@ const beforeHighlight = highlightChars; codeRow.aboutToAppear();
 const preview = code.split('\n').slice(0, 18).join('\n');
 assert.equal(codeRow.codeTokens[0].map(x => x.text).join(''), preview);
 assert.equal(highlightChars - beforeHighlight, preview.length);
+const searchCost = highlightChars;
+codeRow.findText = 'X1801 ='; codeRow.hitBlock = 0; codeRow.refreshMatch();
+const focused = code.split('\n').slice(1792, 1810).join('\n');
+assert.equal(codeRow.previewStart, 1792);
+assert.equal(codeRow.codeTokens[0].map(x => x.text).join(''), focused);
+assert.equal(highlightChars - searchCost, focused.length, 'A deep match only highlights the visible lines');
+assert.equal(codeRow.model.blocks[0].text, code, 'The copy source remains intact');
+codeRow.findText = 'x1999'; codeRow.refreshMatch();
+assert.equal(codeRow.codeTokens[0].map(x => x.text).join(''), code.split('\n').slice(-18).join('\n'));
+codeRow.findText = ''; codeRow.hitBlock = -1; codeRow.refreshMatch();
+assert.equal(codeRow.codeTokens[0].map(x => x.text).join(''), preview);
+const tableRow = makeBlock(markdownBlocks('| id | item |\n|---|---|\n| 1 | reed |\n| 2 | Moss |\n| 3 | Moss |')[0]);
+tableRow.hitBlock = 0; tableRow.findText = 'moss'; tableRow.refresh();
+assert.equal(tableRow.hitRow, 2);
+assert.equal(tableRow.hitColumn, 1);
+tableRow.findText = '1'; tableRow.refreshMatch();
+assert.equal(tableRow.hitRow, 1);
+assert.equal(tableRow.hitColumn, 0);
+tableRow.hitBlock = -1; tableRow.refreshMatch();
+assert.equal(tableRow.hitRow, -1);
+assert.equal(tableRow.hitColumn, -1);
+console.log('PASS deep code hits keep a bounded preview and table hits follow the first matching row');
 codeRow.expanded = [0]; codeRow.refreshCode(); assert.equal(codeRow.codeTokens[0].map(x => x.text).join(''), code);
 codeRow.expanded = []; codeRow.refreshCode(); assert.equal(codeRow.codeTokens[0].map(x => x.text).join(''), preview);
 codeRow.model.update(markdownBlocks('prefix\n\n```ts\n' + code + '\n```')); codeRow.refresh();

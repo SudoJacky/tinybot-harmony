@@ -308,6 +308,7 @@ export struct InteractiveAnswer {
   @Prop chatSpacing: boolean = false;
   @Prop findText: string = '';
   @Prop hitAnchor: string = '';
+  onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
   @Prop validation: string = '';
   @Prop @Watch('refresh') content: string = '';
   @Prop @Watch('refresh') streaming: boolean = false;
@@ -325,7 +326,7 @@ export struct InteractiveAnswer {
       ForEach(this.parts, (part: UiPart, index: number) => {
         if (part.kind === 'text') {
           MarkdownView({ onGuideLink: this.onGuideLink, content: this.parts[index].content, streaming: this.streaming, selectable: this.selectable,
-            chatSpacing: this.chatSpacing, findText: this.findText, hitAnchor: this.hitAnchor })
+            chatSpacing: this.chatSpacing, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout })
         }
         else if (!this.allowSurface) {
           Text('Unsupported preview format: tinybot-ui / JSONL. Use publish_preview with a .js, .html or .svg file.').fontFamily(this.appearance.fontFamily)

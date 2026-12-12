@@ -3594,5 +3594,6 @@
   "已置顶": "Pinned",
   "清除筛选：{0}": "Clear filter: {0}",
   "模型分工": "Model roles",
-  "外观": "Appearance"
+  "外观": "Appearance",
+  "第 {0} 至 {1} 行": "Lines {0} to {1}"
 }

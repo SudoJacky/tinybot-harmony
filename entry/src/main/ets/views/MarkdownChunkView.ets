@@ -9,7 +9,8 @@ import { guideLinkId } from '../model/UserGuideLinks';
 import { highlightCode } from '../model/CodeHighlight';
 import { codeTokenColor, Motion, Radius, Space, gradientColor } from '../common/Theme';
 import { fitTableColumns, MarkdownChunkModel } from '../viewmodel/MarkdownChunkModel';
-import { markMatches } from '../model/ConversationNavigation';
+import { codePreviewStart, markMatches } from '../model/ConversationNavigation';
+import { TextMatchLayout } from '../common/TextMatchLayout';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { ImageViewer } from './ImageViewer';
 import { MathView } from './MathView';
@@ -17,6 +18,8 @@ import { MermaidView } from './MermaidView';
 
 // Long code blocks start collapsed so one answer does not push the conversation off screen.
 const CODE_PREVIEW_LINES: number = 18;
+const CODE_HEADER_HEIGHT: number = 40;
+const CODE_TOP_PADDING: number = 10;
 
 class MarkdownReleaseFrame extends FrameCallback {
   private action: () => void;
@@ -36,9 +39,15 @@ export struct MarkdownChunkView {
   @ObjectLink @Watch('refresh') model: MarkdownChunkModel;
   @Prop @Watch('invalidateMeasure') fontSize: number = 16;
   @Prop @Watch('invalidateMeasure') chatSpacing: boolean = false;
-  @Prop findText: string = '';
+  @Prop @Watch('refreshMatch') findText: string = '';
   @Prop hitAnchor: string = '';
-  @Prop hitBlock: number = -1;
+  onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
+  private matchText?: TextOptions;
+  @Prop @Watch('refreshMatch') hitBlock: number = -1;
+  @State private hitRow: number = -1;
+  @State private hitColumn: number = -1;
+  @State private previewStart: number = 0;
+  private horizontalScrollers: Map<number, Scroller> = new Map();
   @Prop selectable: boolean = true;
   blockOffset: number = 0;
   @State private visible: boolean = true;
@@ -102,13 +111,44 @@ export struct MarkdownChunkView {
       if (failed.length !== this.imageFailed.length) { this.imageFailed = failed; }
     }
     this.inlineCache.clear();
-    this.refreshCode();
     this.lineCounts = blocks.map((block) => block.kind === 'code' ? this.codeLines(block) : 0);
+    this.refreshMatch();
     this.naturalWidths = blocks.map((block: MarkdownBlock): number[] => block.kind === 'table' ? this.columnWidths(block) : []);
     this.tableWidths = this.naturalWidths.map((widths) => fitTableColumns(widths, this.measuredWidth));
     if (Diagnostics.recording) { Diagnostics.end('render.chunkRefresh', mark, { blocks: blocks.length, visible: this.visible ? 1 : 0, blockOffset: this.blockOffset }); }
   }
   private invalidateMeasure(): void { if (!this.disposed) { this.measuredHeight = 0; } }
+  private refreshMatch(): void {
+    if (this.disposed) { return; }
+    const block = this.model.blocks[this.hitBlock];
+    const needle = this.findText.toLocaleLowerCase();
+    let column = -1;
+    this.hitRow = needle && block?.kind === 'table' ? block.rows.findIndex((row) => {
+      column = row.findIndex((cell) => cell.toLocaleLowerCase().includes(needle));
+      return column >= 0;
+    }) : -1;
+    this.hitColumn = column;
+    this.previewStart = block?.kind === 'code' && !isMermaidBlock(block) ?
+      codePreviewStart(block.text, this.findText, this.lineCounts[this.hitBlock], CODE_PREVIEW_LINES) : 0;
+    this.refreshCode();
+  }
+  private horizontalScroller(index: number): Scroller {
+    let scroller = this.horizontalScrollers.get(index);
+    if (!scroller) { scroller = new Scroller(); this.horizontalScrollers.set(index, scroller); }
+    return scroller;
+  }
+  private textOptions(key: string): TextOptions | undefined {
+    if (this.hitBlock < 0 || key !== this.hitBlock.toString()) { return undefined; }
+    if (!this.matchText) { this.matchText = { controller: new TextController() }; }
+    return this.matchText;
+  }
+  private textLayout(key: string, code: boolean): TextMatchLayout | undefined {
+    const options = this.textOptions(key);
+    if (!options || !this.findText) { return undefined; }
+    const spans = code ? this.codeTokens[this.hitBlock] : this.inlineSpans(this.proseText(key));
+    return new TextMatchLayout(options, spans.map((span) => span.text).join(''), this.findText,
+      code ? CODE_HEADER_HEIGHT + CODE_TOP_PADDING : 0);
+  }
   private refreshCode(): void {
     if (this.disposed) { return; }
     this.highlighted.forEach((_value: string, index: number) => {
@@ -172,12 +212,15 @@ export struct MarkdownChunkView {
   }
   private codeShown(block: MarkdownBlock, index: number): string {
     if (this.expanded.includes(index)) { return block.text; }
-    let end = -1;
+    const first = this.hitBlock === index ? this.previewStart : 0;
+    let start = 0;
+    for (let line = 0; line < first; line++) { start = block.text.indexOf('\n', start) + 1; }
+    let end = start - 1;
     for (let line = 0; line < CODE_PREVIEW_LINES; line++) {
       end = block.text.indexOf('\n', end + 1);
-      if (end < 0) { return block.text; }
+      if (end < 0) { return block.text.slice(start); }
     }
-    return block.text.slice(0, end);
+    return block.text.slice(start, end);
   }
   // Cells share one width per column so rows line up; sized from the longest cell (CJK glyphs count double).
   private columnWidths(block: MarkdownBlock): number[] {
@@ -214,7 +257,7 @@ export struct MarkdownChunkView {
       MathView({ onOpenLink: (url: string) => this.open(url), content: this.proseText(key), inlineSpans: (source: string) => this.inlineSpans(source),
         fontSize: size, bold: bold, color: color, selectable: this.selectable })
     } else {
-    Text() {
+    Text(undefined, this.textOptions(key)) {
       ForEach(this.findText ? markMatches(this.inlineSpans(this.proseText(key)), this.findText) :
         this.inlineSpans(this.proseText(key)), (span: MarkdownSpan) => {
         if (span.kind === 'code') {
@@ -233,6 +276,7 @@ export struct MarkdownChunkView {
       })
     }.fontFamily(this.appearance.fontFamily).fontSize(size).lineHeight(Math.round(size * 1.62)).fontColor(color).copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None).width('100%')
       .id(this.hitBlock >= 0 && key === this.hitBlock.toString() ? this.hitAnchor : undefined)
+      .customProperty('conversation-text', this.textLayout(key, false))
     }
   }
 
@@ -241,6 +285,11 @@ export struct MarkdownChunkView {
       Row({ space: Space.xs }) {
         Text(this.model.blocks[index].rows[0][0] || 'code').fontSize(12).fontFamily('monospace').layoutWeight(1).maxLines(1)
           .fontColor($r('app.color.text_secondary'))
+        if (index === this.hitBlock && this.previewStart > 0 && !this.expanded.includes(index)) {
+          Text((this.previewStart + 1) + '–' + (this.previewStart + CODE_PREVIEW_LINES))
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.appearance.accent).maxLines(1)
+            .accessibilityText(t('第 {0} 至 {1} 行', [this.previewStart + 1, this.previewStart + CODE_PREVIEW_LINES]))
+        }
         if (!isMermaidBlock(this.model.blocks[index])) {
           Button({ type: ButtonType.Capsule }) {
             Row({ space: 4 }) {
@@ -260,6 +309,7 @@ export struct MarkdownChunkView {
             .onClick(() => {
               this.wrapped = this.wrapped.includes(index) ? this.wrapped.filter((item) => item !== index) : this.wrapped.concat([index]);
               this.invalidateMeasure();
+              if (index === this.hitBlock) { this.onCodeLayout?.(true); }
             })
         }
         Row({ space: 4 }) {
@@ -270,7 +320,7 @@ export struct MarkdownChunkView {
         }.height(32).padding({ left: 10, right: 10 }).borderRadius(16)
         .stateStyles({ pressed: { .backgroundColor($r('app.color.divider')) }, normal: { .backgroundColor(Color.Transparent) } })
         .accessibilityText(t("复制代码")).onClick(() => this.copy(this.model.blocks[index].text, index))
-      }.width('100%').padding({ left: Space.md, right: 4 }).height(40)
+      }.width('100%').padding({ left: Space.md, right: 4 }).height(CODE_HEADER_HEIGHT)
       Divider().strokeWidth(0.5).color($r('app.color.divider'))
   }
 
@@ -284,14 +334,27 @@ export struct MarkdownChunkView {
 
   @Builder
   codeText(index: number) {
-    Text() {
+    Text(undefined, this.textOptions(index.toString())) {
       ForEach(this.findText ? markMatches(this.codeTokens[index], this.findText) : this.codeTokens[index], (span: MarkdownSpan) => {
         Span(span.text).fontColor(codeTokenColor(span.kind))
           .textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : Color.Transparent, radius: 3 })
       })
     }.fontSize(13).lineHeight(20).fontFamily('monospace').wordBreak(WordBreak.BREAK_ALL)
       .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None).fontColor($r('app.color.text_primary'))
-      .padding({ left: Space.md, right: Space.md, top: 10, bottom: 12 })
+      .padding({ left: Space.md, right: Space.md, top: CODE_TOP_PADDING, bottom: 12 })
+  }
+
+  private codeAnchor(index: number): string {
+    return this.hitBlock === index ? this.hitAnchor : 'code-block-' + this.getUniqueId() + '-' + index;
+  }
+
+  private toggleCode(index: number): void {
+    const closing = this.expanded.includes(index);
+    const top = closing && this.onCodeLayout ?
+      this.getUIContext().getFrameNodeById(this.codeAnchor(index))?.getPositionToWindow().y : undefined;
+    this.expanded = closing ? this.expanded.filter((item) => item !== index) : this.expanded.concat([index]);
+    this.refreshCode();
+    this.onCodeLayout?.(index === this.hitBlock, top);
   }
 
   @Builder
@@ -301,35 +364,41 @@ export struct MarkdownChunkView {
       if (this.wrapped.includes(index)) {
         Row() { this.codeText(index) }.width('100%')
       } else {
-        Scroll() { this.codeText(index) }.scrollable(ScrollDirection.Horizontal)
+        Scroll(this.horizontalScroller(index)) { this.codeText(index) }.scrollable(ScrollDirection.Horizontal)
+          .id(this.hitBlock === index ? this.hitAnchor + '-viewport' : undefined)
+          .customProperty('conversation-scroll', this.horizontalScroller(index))
           .scrollBar(BarState.Off).width('100%').align(Alignment.Start)
           .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })
       }
       if (this.lineCounts[index] > CODE_PREVIEW_LINES) {
-        Row({ space: 4 }) {
-          Text(this.expanded.includes(index) ? t("收起") : t("展开全部 {0} 行", [this.lineCounts[index]])).fontFamily(this.appearance.fontFamily).fontSize(13)
-            .fontColor(this.appearance.accent)
-          Chevron({ pointing: this.expanded.includes(index) ? 'up' : 'down', tint: this.appearance.accent })
-        }.width('100%').height(40).justifyContent(FlexAlign.Center)
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 4 }) {
+            Text(this.expanded.includes(index) ? t("收起") : t("展开全部 {0} 行", [this.lineCounts[index]]))
+              .fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(this.appearance.accent)
+            Chevron({ pointing: 'down', tint: this.appearance.accent })
+              .rotate({ angle: this.expanded.includes(index) ? 180 : 0 })
+              .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
+          }
+        }.width('100%').height(40).backgroundColor(Color.Transparent)
         .border({ width: { top: 0.5 }, color: $r('app.color.divider') })
-        .onClick(() => {
-          this.expanded = this.expanded.includes(index) ? this.expanded.filter((item) => item !== index) : this.expanded.concat([index]);
-          this.refreshCode();
-        })
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .onClick(() => this.toggleCode(index))
       }
     }.borderRadius(Radius.md).clip(true).backgroundColor($r('app.color.surface_variant')).width('100%')
     .border({ width: 0.5, color: $r('app.color.divider') }).margin({ top: 2, bottom: 2 })
-    .id(this.hitBlock === index ? this.hitAnchor : undefined)
+    .id(this.codeAnchor(index))
+    .customProperty('conversation-text', this.textLayout(index.toString(), true))
   }
 
   @Builder
   table(block: MarkdownBlock, blockIndex: number) {
-    Scroll() {
+    Scroll(this.horizontalScroller(blockIndex)) {
       Column() {
         ForEach(this.model.blocks[blockIndex].rows, (row: string[], index: number) => {
           Row() {
             ForEach(row, (cell: string, column: number) => {
               Column() { this.prose(cell, 14, index === 0, $r('app.color.text_primary'), `${blockIndex}:${index}:${column}`) }
+                .id(this.hitBlock === blockIndex && this.hitRow === index && this.hitColumn === column ? this.hitAnchor : undefined)
                 .width(this.tableWidths[blockIndex][column] || 88).padding({ left: 8, right: 8, top: 9, bottom: 9 })
             })
           }.alignItems(VerticalAlign.Top)
@@ -338,7 +407,8 @@ export struct MarkdownChunkView {
         })
       }.borderRadius(Radius.sm).clip(true).border({ width: 0.5, color: $r('app.color.divider') })
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-    .id(this.hitBlock === blockIndex ? this.hitAnchor : undefined)
+    .id(this.hitBlock === blockIndex ? this.hitAnchor + '-viewport' : undefined)
+    .customProperty('conversation-scroll', this.horizontalScroller(blockIndex))
     .edgeEffect(EdgeEffect.Spring).fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })
   }
 

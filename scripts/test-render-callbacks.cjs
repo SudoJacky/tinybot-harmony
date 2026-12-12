@@ -18,11 +18,13 @@ function compile(source, globals = {}) {
 }
 const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
 (async () => {
-  const moved = [], post = [];
+  const moved = [], post = [], rowErrors = [];
   let anchorY = 5600;
   const frame = (y, height) => ({ getPositionToWindow: () => ({ y }), getMeasuredSize: () => ({ height: height * 3.5 }) });
-  const HitPanel = compile(methods('views/ChatPanel', ['locate', 'alignHit', 'positionHit', 'hitAnchor']), {
-    ChatLayoutFrame: class { constructor(callback) { this.callback = callback; } }, Space: { md: 12 }, ScrollAlign: { CENTER: 0 }
+  const HitPanel = compile(methods('views/ChatPanel', ['locate', 'alignHit', 'positionHit', 'hitAnchor', 'codeLayoutChanged', 'measuredRow']), {
+    ChatLayoutFrame: class { constructor(callback) { this.callback = callback; } }, Space: { md: 12, sm: 8 },
+    ScrollAlign: { CENTER: 0, START: 1 }, LengthMetrics: { vp: n => n },
+    Diagnostics: { log: (level, module, event, fields) => rowErrors.push([level, module, event, fields.threadId]) }
   });
   const anchors = new Map();
   const hitPanel = Object.assign(new HitPanel(), { pendingHit: 'a', composerMounted: true, topInset: 56,
@@ -58,6 +60,52 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   hitPanel.locate();
   assert.deepEqual(moved[1], [0, -3415]);
   assert.equal(post.length, 0);
+  anchors.set(hitPanel.hitAnchor(), { ...frame(100, 2400), getCustomProperty: name => {
+    assert.equal(name, 'conversation-text');
+    return { inset: 10, firstLine: () => ({ rect: { top: 3500, bottom: 3570 } }) };
+  } });
+  hitPanel.codeLayoutChanged('other', true);
+  assert.equal(post.length, 0);
+  hitPanel.codeLayoutChanged('a', true); post.shift()();
+  assert.deepEqual(moved[2], [0, 692], 'An expanded code block follows the measured line, including its padding');
+  const remounts = [];
+  anchors.clear();
+  hitPanel.scroller.getItemRect = () => ({ height: 0 });
+  hitPanel.scroller.scrollToIndex = index => remounts.push(index);
+  hitPanel.codeLayoutChanged('a', true); post.shift()();
+  assert.deepEqual(remounts, [13]);
+  anchors.set(hitPanel.hitAnchor(), frame(300, 26));
+  post.shift()();
+  assert.equal(hitPanel.pendingHit, '');
+  assert.equal(post.length, 0);
+  const horizontal = [];
+  const xScroll = { scrollBy: (x, y) => horizontal.push([x, y]), currentOffset: () => ({ xOffset: 20 }) };
+  anchors.set(hitPanel.hitAnchor() + '-viewport', { getPositionToWindow: () => ({ x: 20 }),
+    getMeasuredSize: () => ({ width: 1050 }), getCustomProperty: () => xScroll });
+  let cellX = 460;
+  const cell = { getPositionToWindow: () => ({ x: cellX, y: 200 }), getMeasuredSize: () => ({ width: 280, height: 140 }),
+    getCustomProperty: () => undefined };
+  anchors.set(hitPanel.hitAnchor(), cell);
+  hitPanel.pendingHit = 'a'; hitPanel.positionHit();
+  assert.deepEqual(horizontal, [[330, 0]], 'Bring an offscreen table column into the viewport');
+  cellX = 38; hitPanel.pendingHit = 'a'; hitPanel.positionHit();
+  assert.equal(horizontal.length, 1, 'A visible column stays still');
+  anchors.set(hitPanel.hitAnchor(), { ...cell, getCustomProperty: () => ({
+    firstLine: () => ({ rect: { left: 1750, right: 1890 } }) }) });
+  hitPanel.pendingHit = 'a'; hitPanel.positionHit();
+  assert.deepEqual(horizontal[1], [362, 0], 'Long code lines include text padding and their current scroll offset');
+  const folds = [];
+  hitPanel.scroller.getItemRect = () => ({ y: -972, height: 2387 });
+  hitPanel.scroller.scrollToIndex = (row, _smooth, align, opts) => folds.push([row, align, opts.extraOffset]);
+  hitPanel.codeLayoutChanged('a', false, -800);
+  assert.deepEqual(folds, [[13, 1, 68]], 'Anchor a collapsed header to its position in the message, independent of removed lines');
+  hitPanel.codeLayoutChanged('a', false, 320);
+  assert.equal(folds.length, 1);
+  assert.equal(post.length, 0);
+  hitPanel.scroller.getItemRect = () => { throw new Error('unbound scroller'); };
+  hitPanel.locate();
+  assert.deepEqual(rowErrors, [['warn', 'navigation', 'message_row_measure_failed', 'thread']]);
+  assert.equal(folds.length, 1, 'A detached list must not receive a scroll request');
   console.log('PASS conversation alignment handles density, long answers, recycled blocks and superseded requests');
   const editorEvents = [];
   const editor = new Proxy({}, { get: (_target, key) => (...args) => {
