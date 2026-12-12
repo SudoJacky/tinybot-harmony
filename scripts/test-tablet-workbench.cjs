@@ -202,6 +202,14 @@ const restoredPrefs = new DesktopLayoutPreferences({});
 assert.equal(restoredPrefs.paneWidth(false), 344);
 assert.equal(restoredPrefs.paneWidth(true), 420);
 assert.equal(restoredPrefs.historyCollapsed(), true);
+assert.equal(restoredPrefs.enterToSend(), false, 'Existing desktop drafts keep the original return key');
+desktopPrefs.saveEnterToSend(true);
+assert.equal(new DesktopLayoutPreferences({}).enterToSend(), true);
+const flush = desktopStore.flushSync;
+desktopStore.flushSync = () => { throw new Error('write failed'); };
+assert.throws(() => desktopPrefs.saveEnterToSend(false), /write failed/);
+assert.equal(restoredPrefs.enterToSend(), true, 'A failed write must not silently change a send key');
+desktopStore.flushSync = flush;
 restoredPrefs.saveWidth(false, 0);
 assert.equal(new DesktopLayoutPreferences({}).paneWidth(false), 0, 'Reset restores the default geometry on restart');
 desktopPrefs.savePanelSelection({ threadId: 'thread', tab: 'preview', messageId: 'message', previewId: 'preview' });
@@ -646,8 +654,78 @@ assert.equal(matches[2].query, 'workspace');
 assert.equal(matches[2].excerpt, 'Workspace notes');
 
 const paletteKey = { KEYCODE_ESCAPE: 1, KEYCODE_DPAD_UP: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_PAGE_UP: 4, KEYCODE_PAGE_DOWN: 5 };
-const { resultStep } = sourceModule('entry/src/main/ets/common/KeyboardShortcuts.ets', { require: () => ({ KeyCode: paletteKey }) });
-const Palette = probe('views/DesktopCommandDialog', 'DesktopCommandDialog', ['handleKey', 'choose'],
+const inputKeys = { ...paletteKey, KEYCODE_ENTER: 101, KEYCODE_NUMPAD_ENTER: 102 };
+const { resultStep, handleDraftEnter, shortcutGroups } = sourceModule('entry/src/main/ets/common/KeyboardShortcuts.ets', {
+  require: () => ({ KeyCode: inputKeys, t: value => value }), KeyType: { Down: 'down' }, ModifierKey: {}, FunctionKey: {}
+});
+const inputs = [];
+function pressDraft(modifiers, afterIme = false, composing = false, extra = {}) {
+  const event = { type: 'down', keyCode: inputKeys.KEYCODE_ENTER, getModifierKeyState: keys => keys.every(k => modifiers.includes(k)), ...extra };
+  const editor = { getSelection: () => ({ start: 4, end: 8 }), deleteText: range => inputs.push(['delete', range.start, range.end]),
+    addText: (text, options) => inputs.push(['insert', text, options.offset]) };
+  return handleDraftEnter(event, editor, composing, () => inputs.push('send'), afterIme ? 'afterIme' : 'beforeIme');
+}
+assert.equal(pressDraft([]), false);
+assert.equal(pressDraft(['Shift']), false);
+assert.equal(pressDraft(['Ctrl', 'Alt'], true), false);
+assert.equal(pressDraft(['Alt', 'Shift'], true), false);
+assert.equal(pressDraft([], true, true), false);
+assert.equal(pressDraft(['Alt'], true, true), false);
+assert.equal(pressDraft([], true, false, { type: 'up' }), false);
+assert.equal(pressDraft([], true, false, { metaKey: 1 }), false);
+assert.deepEqual(inputs, []);
+assert.ok(pressDraft(['Alt']));
+assert.equal(pressDraft([], true), false, 'Unmodified Return belongs to the IME, even without PreviewText');
+assert.equal(pressDraft([], true, false, { keyCode: inputKeys.KEYCODE_NUMPAD_ENTER }), false);
+assert.deepEqual(inputs.splice(0), ['send']);
+assert.equal(pressDraft(['Ctrl'], true), false);
+assert.equal(pressDraft(['Alt'], true), false);
+for (const [modifiers, afterIme] of [[['Ctrl'], false], [['Shift'], true]]) {
+  assert.ok(pressDraft(modifiers, afterIme));
+  assert.deepEqual(inputs.splice(0), [['delete', 4, 8], ['insert', '\n', 4]]);
+}
+const enterTypes = { NEW_LINE: 8, Send: 4, Go: 2 };
+const Composer = probe('views/ChatPanel', 'ChatPanel', ['submitDraft', 'draftEnterType', 'editorActive'], { EnterKeyType: enterTypes });
+const typing = Object.assign(new Composer(), { app: { draft: '你', active: { id: 'a' } }, thread: { id: 'a' },
+  desktop: true, commandSearch: true, speechEnabled: true, composerMounted: true, completionCount: () => 0,
+  canSend: () => true, chatShortcutsAvailable: () => true, send: () => inputs.push('send') });
+const submit = (text, thread = 'a', type = enterTypes.Send) => {
+  let kept = false;
+  typing.submitDraft(thread, type, { text, keepEditableState() { kept = true; } });
+  assert.ok(kept);
+};
+assert.equal(typing.draftEnterType(), enterTypes.NEW_LINE);
+submit('你');
+typing.enterToSend = true;
+assert.equal(typing.draftEnterType(), enterTypes.Send);
+submit('你', 'old');
+submit('你hao');
+for (const field of ['composerHasPreview', 'shortcutsCovered', 'voiceMode']) {
+  typing[field] = true; submit('你'); typing[field] = false;
+}
+typing.app.generating = true; submit('你');
+assert.equal(typing.draftEnterType(), enterTypes.NEW_LINE);
+typing.app.generating = false;
+typing.desktop = false; submit('你');
+assert.deepEqual(inputs, []);
+typing.desktop = true; submit('你');
+assert.deepEqual(inputs.splice(0), ['send']);
+typing.app.draft = '@';
+typing.completionCount = () => 2;
+typing.completionIndex = 1;
+typing.skillSuggested = () => false;
+typing.referenceSuggested = () => true;
+typing.referenceMatches = () => [{ id: 'a' }, { id: 'b' }];
+typing.app.referenceThread = id => inputs.push(id);
+assert.equal(typing.draftEnterType(), enterTypes.Go);
+submit('@'); submit('@', 'a', enterTypes.Go);
+assert.deepEqual(inputs, ['b'], 'A committed completion must win over a stale send action');
+typing.completionDismissed = '@';
+assert.equal(typing.draftEnterType(), enterTypes.Send);
+assert.equal(shortcutGroups('shift+enter', true, false).length, 0);
+assert.equal(shortcutGroups('shift + enter', true, true)[0].shortcuts[0].chord, 'Shift+Enter');
+console.log('PASS desktop send opt-in, IME and selection-safe newlines, saved preference and matching shortcut help');
+const Palette = probe('views/DesktopCommandDialog', 'DesktopCommandDialog', ['handleKey', 'choose', 'toggleCommands', 'commandsOnly'],
   { KeyCode: paletteKey, resultStep, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' } });
 const Navigator = probe('views/ConversationNavigator', 'ConversationNavigator', ['handleKey', 'resetPage'],
   { KeyCode: paletteKey, resultStep, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' }, Edge: { Top: 0 }, PAGE_SIZE: 36 });
@@ -678,6 +756,14 @@ const chosen = [], scrolled = [];
 let paletteClosed = 0;
 const palette = Object.assign(new Palette(), { results: matches, selected: 0, visibleResults: 2, onChoose: item => chosen.push(item.id),
   controller: { close() { paletteClosed++; } }, scroller: { scrollToIndex(index) { scrolled.push(index); } } });
+const changesToQuery = [], carets = [];
+Object.assign(palette, { query: 'Tokyo', updateQuery: value => { changesToQuery.push(value); palette.query = value; },
+  editor: { caretPosition: index => carets.push(index) },
+  getUIContext: () => ({ getFocusController: () => ({ requestFocus: id => assert.equal(id, 'desktop-command-input') }) }) });
+palette.toggleCommands(); palette.toggleCommands();
+palette.composing = true; palette.toggleCommands(); palette.composing = false;
+assert.deepEqual(changesToQuery, ['> Tokyo', 'Tokyo']);
+assert.deepEqual(carets, [7, 5]);
 const press = keyCode => palette.handleKey({ type: 'down', keyCode, stopPropagation() {} });
 palette.composing = true;
 assert.equal(press(paletteKey.KEYCODE_DPAD_DOWN), false, 'Arrow keys remain available to the IME during composition');

@@ -219,7 +219,7 @@ export struct ConversationNavigator {
         .backgroundColor($r('app.color.surface')).borderRadius(this.desktop ? Radius.md : 22)
         .onFocus(() => { this.searching = this.desktop; })
         .onBlur(() => { this.searching = false; this.composing = false; })
-        .onKeyPreIme((event: KeyEvent) => this.handleKey(event))
+        .onKeyEvent((event: KeyEvent) => this.handleKey(event))
         .onChange((value: string, preview?: PreviewText) => {
           this.composing = !!preview?.value;
           if (!this.composing) { this.filter(value); }

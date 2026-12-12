@@ -4,6 +4,7 @@ import { FileAnnotationList } from './FileAnnotationList';
 import { filePreviewIcon } from '../common/FileArtwork';
 import { KeyCode } from '@kit.InputKit';
 import { TextMatchLayout } from '../common/TextMatchLayout';
+import { Keycap } from '../common/Keycap';
 import { ChatShortcut, ChatShortcutAction, NavigationShortcut, chatShortcuts, handleDraftEnter } from '../common/KeyboardShortcuts';
 import { AdaptiveUi } from '../model/AdaptiveUi';
 import { materialMenuContent, materialMenuHeader } from '../common/MaterialMenu';
@@ -276,6 +277,8 @@ export struct ChatPanel {
   @Prop workbench: boolean = false;
   @Prop desktop: boolean = false;
   @Prop commandSearch: boolean = false;
+  @Prop enterToSend: boolean = false;
+  onEnterToSend: (enabled: boolean) => void = () => {};
   @State private completionIndex: number = 0;
   @State private completionDismissed: string = '';
   private skillScroller: Scroller = new Scroller();
@@ -1697,11 +1700,39 @@ export struct ChatPanel {
   }
 
   @Builder
+  shortcutMenu() {
+    Menu() {
+      MenuItem({ content: t('按 Alt+Enter 发送') }).id('pc-send-alt-enter').selected(!this.enterToSend).selectIcon(true)
+        .onClick(() => this.onEnterToSend(false))
+      MenuItem({ content: t('按 Enter 发送') }).id('pc-send-enter').selected(this.enterToSend).selectIcon(true)
+        .onClick(() => this.onEnterToSend(true))
+    }
+  }
+
+  @Builder
+  sendShortcut() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 5 }) {
+        Keycap({ chord: this.enterToSend ? 'Enter' : 'Alt+Enter' })
+        Chevron({ pointing: 'down', subtle: true })
+      }.accessibilityLevel('no-hide-descendants')
+    }.id('pc-send-shortcut').height(32).padding({ left: 7, right: 7 }).borderRadius(Radius.sm)
+      .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText(t('发送快捷键') + ' · ' + (this.enterToSend ? t('按 Enter 发送') : t('按 Alt+Enter 发送')))
+      .bindTips(t('发送快捷键'), { appearingTime: 450 }).focusOnTouch(false)
+      .bindMenu(this.shortcutMenu, { systemMaterial: this.appearance.menu, mask: false })
+  }
+
+  @Builder
   sendMenu() {
     Menu() {
       MenuItem(() => materialMenuContent.bind(this)({ label: t("加入队列"), icon: $r('sys.symbol.text_and_plus') }))
         .enabled(this.app.canQueueInput && this.hasDraft())
         .onClick(() => this.app.enqueueInput('followUp'))
+      if (this.desktop) {
+        MenuItem({ content: t('发送快捷键'), builder: this.shortcutMenu })
+      }
     }
   }
 
@@ -2095,20 +2126,50 @@ export struct ChatPanel {
       this.completionDismissed = this.app.draft;
       return true;
     }
+    if (event.keyCode !== KeyCode.KEYCODE_DPAD_DOWN && event.keyCode !== KeyCode.KEYCODE_DPAD_UP) { return false; }
     const count = this.completionCount();
     if (!count) { return false; }
-    if (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN || event.keyCode === KeyCode.KEYCODE_DPAD_UP) {
-      this.completionIndex = (this.completionIndex + (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN ? 1 : count - 1)) % count;
-      if (this.skillSuggested()) { this.skillScroller.scrollToIndex(this.completionIndex, false, ScrollAlign.AUTO); }
-      else if (this.referenceSuggested()) { this.referenceScroller.scrollToIndex(this.completionIndex, false, ScrollAlign.AUTO); }
-      return true;
+    this.completionIndex = (this.completionIndex + (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN ? 1 : count - 1)) % count;
+    if (this.skillSuggested()) { this.skillScroller.scrollToIndex(this.completionIndex, false, ScrollAlign.AUTO); }
+    else if (this.referenceSuggested()) { this.referenceScroller.scrollToIndex(this.completionIndex, false, ScrollAlign.AUTO); }
+    return true;
+  }
+
+  private editorActive(threadId: string): boolean {
+    return this.composerMounted && this.thread.id === threadId && this.app.active.id === threadId && !this.voiceMode &&
+      !this.shortcutsCovered && (this.remoteSession || (this.chatShortcutsAvailable() && this.speechEnabled));
+  }
+
+  private draftEnterType(): EnterKeyType {
+    if (!this.remoteSession && this.commandSearch && this.completionDismissed !== this.app.draft && this.completionCount()) {
+      return EnterKeyType.Go;
     }
-    if (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_NUMPAD_ENTER) { return false; }
-    const index = Math.min(this.completionIndex, count - 1);
+    return this.desktop && this.enterToSend && !this.app.generating ? EnterKeyType.Send : EnterKeyType.NEW_LINE;
+  }
+
+  private editorKey(threadId: string, event: KeyEvent, phase: 'beforeIme' | 'afterIme'): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    if (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_NUMPAD_ENTER) {
+      return phase === 'afterIme' && !this.remoteSession && (event.keyCode === KeyCode.KEYCODE_ESCAPE ||
+        event.keyCode === KeyCode.KEYCODE_DPAD_UP || event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) &&
+        this.editorActive(threadId) && this.completionKey(event);
+    }
+    if ((phase === 'afterIme' && !(this.desktop && this.enterToSend)) || !this.editorActive(threadId)) { return false; }
+    return handleDraftEnter(event, this.composerController, this.composerHasPreview, () => {
+      if (!this.app.generating && this.canSend()) { this.send(); }
+    }, phase);
+  }
+
+  private submitDraft(threadId: string, action: EnterKeyType, event?: SubmitEvent): void {
+    event?.keepEditableState();
+    if (!this.editorActive(threadId) || this.composerHasPreview || (event && event.text !== this.app.draft) ||
+      action !== this.draftEnterType()) { return; }
+    if (action === EnterKeyType.Send && this.canSend()) { this.send(); }
+    if (action !== EnterKeyType.Go) { return; }
+    const index = Math.min(this.completionIndex, this.completionCount() - 1);
     if (this.skillSuggested()) { this.selectSkill(this.skillMatches()[index].name); }
     else if (this.referenceSuggested()) { this.app.referenceThread(this.referenceMatches()[index].id); }
     else { this.app.setDraft('/compact'); this.send(); }
-    return true;
   }
 
   private closeSuggestions(): void {
@@ -2537,18 +2598,12 @@ export struct ChatPanel {
         .visibility(this.voiceMode ? Visibility.Hidden : Visibility.Visible)
         .enabled(!this.thread.archived).focusable(!this.voiceMode && !this.speechActive()).enableKeyboardOnFocus(!this.voiceMode && !this.speechActive())
         .onWillChange((value: EditableTextChangeValue) => !this.speechActive() || value.content === this.app.draft)
-        .onKeyPreIme((event: KeyEvent) => {
-          if (this.remoteSession) {
-            return handleDraftEnter(event, this.composerController, this.composerHasPreview, () => {
-              if (this.canSend()) { this.send(); }
-            });
-          }
-          if (!this.chatShortcutsAvailable() || this.shortcutsCovered || !this.speechEnabled || this.voiceMode || this.app.active.id !== threadId) { return false; }
-          if (this.completionKey(event)) { return true; }
-          return handleDraftEnter(event, this.composerController, this.composerHasPreview, () => {
-            if (!this.app.generating && this.canSend()) { this.send(); }
-          });
-        })
+        // A desktop IME can consume Return without exposing PreviewText. Only modified chords
+        // run before the IME. Native submit and post-IME navigation leave candidates in control.
+        .enterKeyType(this.draftEnterType())
+        .onSubmit((action: EnterKeyType, event?: SubmitEvent) => this.submitDraft(threadId, action, event))
+        .onKeyPreIme((event: KeyEvent) => this.editorKey(threadId, event, 'beforeIme'))
+        .onKeyEvent((event: KeyEvent) => this.editorKey(threadId, event, 'afterIme'))
         .onChange((value: string, preview?: PreviewText) => {
           if (this.app.active.id === threadId) { this.composerHasPreview = !!preview?.value; }
           if (value !== this.app.draft) { this.completionIndex = 0; this.completionDismissed = ''; }
@@ -2662,6 +2717,10 @@ export struct ChatPanel {
           .accessibilityLevel(this.composerExpanded() ? 'auto' : 'no-hide-descendants')
           .hitTestBehavior(this.composerExpanded() ? HitTestMode.Default : HitTestMode.None)
         }
+        if (this.desktop && !this.speechActive() && !this.app.generating &&
+          !AdaptiveUi.compactComposer(this.panelWidth) && !this.thread.pendingInputs.length) {
+          this.sendShortcut()
+        }
         if (!this.remoteSession) {
         IconButton({ icon: $r('sys.symbol.mic'), label: t('切换到语音输入'), compId: 'start-speech',
           diameter: this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE, iconSize: 19, fill: $r('app.color.surface_variant'), disabled: !this.canRecordSpeech(),
@@ -2699,12 +2758,13 @@ export struct ChatPanel {
               .enabled(this.app.canQueueInput).onClick(() => this.app.enqueueInput('followUp'))
           }
           Row() {
-          IconButton({ animatedIcon: 'send', label: t('发送'), compId: 'send-message',
+          IconButton({ animatedIcon: 'send', label: this.desktop ?
+            t('发送') + (this.enterToSend ? ' · Enter' : ' · Alt+Enter') : t('发送'), compId: 'send-message',
             diameter: this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE, iconSize: 18,
             fill: this.canSend() ? this.appearance.accent : $r('app.color.surface_variant'),
             tint: this.canSend() ? this.appearance.onAccent : $r('app.color.text_tertiary'),
             disabled: !this.canSend(), onTap: () => this.send() })
-            .bindContextMenu(this.sendMenu, ResponseType.LongPress, {
+            .bindContextMenu(this.sendMenu, this.desktop ? ResponseType.RightClick : ResponseType.LongPress, {
               systemMaterial: this.appearance.menu, mask: false })
           }.width((this.workbench || this.hasDraft()) && !this.speechActive() ? this.workbench ? 40 : PHONE_COMPOSER_ACTION_SIZE + 4 : 0)
             .height(this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE)

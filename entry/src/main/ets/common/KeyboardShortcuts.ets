@@ -43,9 +43,12 @@ export function chatShortcuts(desktop: boolean = false): ChatShortcut[] {
   ];
 }
 
-export function shortcutGroups(query: string, desktop: boolean = false): ShortcutGroup[] {
+export function shortcutGroups(query: string, desktop: boolean = false, enterToSend: boolean = false): ShortcutGroup[] {
   const shortcuts = chatShortcuts(desktop);
   const input: ShortcutHint[] = shortcuts.filter((item) => item.category === 'input');
+  if (enterToSend) {
+    input.push({ chord: 'Enter', label: t('发送') }, { chord: 'Shift+Enter', label: t('在消息输入框中换行') });
+  }
   input.push({ chord: 'Ctrl+Enter', label: t('在消息输入框中换行') }, { chord: 'Alt+Enter', label: t('发送') });
   const groups: ShortcutGroup[] = [
     { category: 'chat', label: t('对话'), shortcuts: shortcuts.filter((item) => item.category === 'chat') },
@@ -75,12 +78,17 @@ export function resultStep(event: KeyEvent, pageSize: number): number {
   }
 }
 
-export function handleDraftEnter(event: KeyEvent, editor: TextAreaController, composing: boolean, send: () => void): boolean {
+export function handleDraftEnter(event: KeyEvent, editor: TextAreaController, composing: boolean, send: () => void,
+  phase: 'beforeIme' | 'afterIme' = 'beforeIme'): boolean {
   if (event.type !== KeyType.Down || (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_NUMPAD_ENTER) ||
-    composing || event.metaKey || event.getModifierKeyState?.(['Shift'])) { return false; }
+    composing || event.metaKey) { return false; }
+  const shift = event.getModifierKeyState?.(['Shift']);
   const ctrl = event.getModifierKeyState?.(['Ctrl']);
   const alt = event.getModifierKeyState?.(['Alt']);
-  if (ctrl && !alt) {
+  // Consuming Shift+Enter before the IME makes a Chinese keyboard see a lone
+  // Shift and switch languages. Ctrl+Enter, in contrast, may trigger native submit.
+  if (phase === 'afterIme' ? (!shift || ctrl || alt) : shift) { return false; }
+  if ((ctrl || shift) && !alt) {
     const selection = editor.getSelection();
     const start = selection.start ?? 0;
     const end = selection.end ?? start;
@@ -88,6 +96,6 @@ export function handleDraftEnter(event: KeyEvent, editor: TextAreaController, co
     editor.addText('\n', { offset: start });
     return true;
   }
-  if (alt && !ctrl) { send(); return true; }
+  if (!ctrl && alt) { send(); return true; }
   return false;
 }

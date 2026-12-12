@@ -1,9 +1,11 @@
 import { KeyCode } from '@kit.InputKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { Keycap } from '../common/Keycap';
 import { resultStep } from '../common/KeyboardShortcuts';
 import { Font, Motion, Radius, Space } from '../common/Theme';
 import { DesktopCommandItem, desktopCommandResults } from '../model/DesktopCommandPalette';
 import { t } from '../model/I18n';
+import { Diagnostics } from '../model/Diagnostics';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 
 @CustomDialog
@@ -17,6 +19,7 @@ export struct DesktopCommandDialog {
   @State private results: DesktopCommandItem[] = [];
   @State private selected: number = 0;
   private scroller: Scroller = new Scroller();
+  private editor: TextInputController = new TextInputController();
   private accepted: boolean = false;
   private composing: boolean = false;
   private visibleResults: number = 1;
@@ -80,6 +83,18 @@ export struct DesktopCommandDialog {
     }
   }
 
+  private commandsOnly(): boolean { return this.query.trimStart().startsWith('>'); }
+
+  private toggleCommands(): void {
+    if (this.composing) { return; }
+    const query = this.commandsOnly() ? this.query.trimStart().slice(1).trimStart() : '> ' + this.query;
+    this.updateQuery(query);
+    try {
+      this.getUIContext().getFocusController().requestFocus('desktop-command-input');
+      this.editor.caretPosition(query.length);
+    } catch (error) { Diagnostics.log('warn', 'focus', 'command_input_focus_failed', undefined, error as Error); }
+  }
+
   @Builder
   result(item: DesktopCommandItem, index: number) {
     Button({ type: ButtonType.Normal }) {
@@ -100,9 +115,7 @@ export struct DesktopCommandDialog {
             .fontColor($r('app.color.text_secondary'))
         }
         if (item.shortcut) {
-          Text(item.shortcut).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
-            .fontColor($r('app.color.text_secondary')).padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .border({ width: 0.5, color: $r('app.color.divider') }).borderRadius(4)
+          Keycap({ chord: item.shortcut })
         }
       }.width('100%')
     }.id('desktop-command-' + item.action + '-' + item.id).width('100%').height(item.excerpt ? 52 : 40)
@@ -119,11 +132,11 @@ export struct DesktopCommandDialog {
     Column({ space: Space.sm }) {
       Row({ space: Space.sm }) {
         SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(18).fontColor([$r('app.color.text_secondary')])
-        TextInput({ text: this.query, placeholder: t('搜索对话或命令') }).id('desktop-command-input')
+        TextInput({ text: this.query, placeholder: t('搜索对话或命令'), controller: this.editor }).id('desktop-command-input')
           .layoutWeight(1).height(42).padding(0).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
           .backgroundColor(Color.Transparent).fontColor($r('app.color.text_primary')).defaultFocus(true)
-          .enterKeyType(EnterKeyType.Go).accessibilityText(t('搜索对话或命令'))
-          .onKeyPreIme((event: KeyEvent) => this.handleKey(event))
+          .cancelButton({ style: CancelButtonStyle.INPUT }).enterKeyType(EnterKeyType.Go).accessibilityText(t('搜索对话或命令'))
+          .onKeyEvent((event: KeyEvent) => this.handleKey(event))
           .onChange((value: string, preview?: PreviewText) => {
             this.composing = !!preview?.value;
             if (!this.composing) { this.updateQuery(value); }
@@ -149,8 +162,26 @@ export struct DesktopCommandDialog {
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
           .onScrollIndex((first: number, last: number) => { this.visibleResults = Math.max(1, last - first + 1); })
       }
-      Text(t('↑↓ 选择 · Enter 打开 · 输入 > 只看命令')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-        .fontColor($r('app.color.text_secondary')).width('100%').padding({ left: 8, right: 8 })
+      Row({ space: 6 }) {
+        Keycap({ chord: '↑+↓' })
+        Text(t('选择')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
+        Keycap({ chord: 'Enter' }).margin({ left: 6 })
+        Text(t('打开')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
+        Blank().layoutWeight(1)
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 6 }) {
+            Keycap({ chord: '>' })
+            Text(t('只看命令')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+              .fontColor(this.commandsOnly() ? this.appearance.accent : $r('app.color.text_secondary'))
+          }.accessibilityLevel('no-hide-descendants')
+        }.id('desktop-commands-only').height(30).padding({ left: 7, right: 7 }).borderRadius(Radius.sm).flexShrink(1)
+          .backgroundColor(this.commandsOnly() ? $r('app.color.selection') : Color.Transparent)
+          .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+          .focusOnTouch(false).accessibilityText(t('只看命令')).accessibilitySelected(this.commandsOnly())
+          .onClick(() => this.toggleCommands())
+      }.width('100%').padding({ left: 8, right: 4, top: 6 }).margin({ top: 3 })
+        .border({ width: { top: 0.5 }, color: $r('app.color.divider') })
     }.id('desktop-command-dialog').width('100%').height(482).constraintSize({ maxHeight: '82%' })
       .padding(12).onKeyEvent((event: KeyEvent) => { this.handleKey(event); })
   }

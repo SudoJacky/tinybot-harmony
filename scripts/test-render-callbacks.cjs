@@ -112,10 +112,10 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     if (key === 'create') editorEvents.push({ text: args[0].text });
     if (key === 'onChange' || key === 'onTextSelectionChange') editorEvents.at(-1)[key] = args[0];
   } });
-  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'updateScrollState',
+  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'draftEnterType', 'updateScrollState',
     'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
     'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
-    TextArea: editor, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
+    TextArea: editor, EnterKeyType: { NEW_LINE: 8 }, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
     PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, ATTACHMENT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
     Space: { sm: 8 }, LengthMetrics: { vp: value => value },
     ChatLayoutFrame: class { constructor(action) { this.action = action; } onIdle() { this.action(); } }

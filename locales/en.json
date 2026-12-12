@@ -3595,5 +3595,11 @@
   "清除筛选：{0}": "Clear filter: {0}",
   "模型分工": "Model roles",
   "外观": "Appearance",
-  "第 {0} 至 {1} 行": "Lines {0} to {1}"
+  "第 {0} 至 {1} 行": "Lines {0} to {1}",
+  "发送快捷键": "Send shortcut",
+  "无法保存发送快捷键，请重试。": "Couldn't save the send shortcut. Try again.",
+  "按 Enter 发送": "Send with Enter",
+  "按 Alt+Enter 发送": "Send with Alt+Enter",
+  "选择": "Select",
+  "只看命令": "Commands only"
 }

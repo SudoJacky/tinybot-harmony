@@ -101,6 +101,7 @@ import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCa
 import { AnnouncementDialog } from '../views/AnnouncementDialog';
 import { Diagnostics } from '../model/Diagnostics';
 import { WorkbenchLayout } from '../model/WorkbenchLayout';
+import { Keycap } from '../common/Keycap';
 import { DesktopLayoutPreferences } from '../services/DesktopLayoutPreferences';
 import { KeyCode } from '@kit.InputKit';
 import { PreviewPanel } from '../views/PreviewPanel';
@@ -191,6 +192,7 @@ struct Index {
   @State private historyPreferredWidth: number = 0;
   @State private detailPreferredWidth: number = 0;
   private desktopLayoutPreferences?: DesktopLayoutPreferences;
+  @State private enterToSend: boolean = false;
   @State private guideHistorySheet: string = '';
   @State private historySearchRequest: number = 0;
   @StorageProp('tinybot.life-panel.target') @Watch('panelLinkChanged') private panelLink: string = '';
@@ -1059,10 +1061,23 @@ struct Index {
     try {
       const preferences = new DesktopLayoutPreferences(context);
       this.historyCollapsed = preferences.historyCollapsed();
+      this.enterToSend = preferences.enterToSend();
       this.historyPreferredWidth = preferences.paneWidth(false);
       this.detailPreferredWidth = preferences.paneWidth(true);
       this.desktopLayoutPreferences = preferences;
     } catch (error) { Diagnostics.log('error', 'navigation', 'desktop_layout_load_failed', undefined, error as Error); }
+  }
+
+  private setEnterToSend(enabled: boolean): void {
+    if (!this.desktop || this.enterToSend === enabled) { return; }
+    try {
+      if (!this.desktopLayoutPreferences) { throw new Error('Desktop preferences unavailable'); }
+      this.desktopLayoutPreferences.saveEnterToSend(enabled);
+      this.enterToSend = enabled;
+    } catch (error) {
+      Diagnostics.log('error', 'navigation', 'send_shortcut_save_failed', undefined, error as Error);
+      this.shortcutNotice(t('无法保存发送快捷键，请重试。'));
+    }
   }
 
   private saveDetailSelection(): void {
@@ -1142,7 +1157,7 @@ struct Index {
     this.keyboardShortcutsOpen = true;
     try {
       this.keyboardShortcutsDialog = new CustomDialogController({
-        builder: KeyboardShortcutsDialog({ desktop: this.largeScreen }),
+        builder: KeyboardShortcutsDialog({ desktop: this.largeScreen, enterToSend: this.enterToSend }),
         autoCancel: true, alignment: DialogAlignment.Center, width: width > 0 ? width : undefined,
         cornerRadius: Radius.xl, backgroundColor: $r('app.color.page_background'),
         systemMaterial: this.appearance.noMaterial,
@@ -1152,8 +1167,7 @@ struct Index {
     } catch (error) {
       this.keyboardShortcutsDialog = undefined; this.keyboardShortcutsOpen = false;
       Diagnostics.log('error', 'navigation', 'keyboard_shortcuts_open_failed', undefined, error as Error);
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
-        message: t('界面操作失败：') + (error as Error).message });
+      this.shortcutNotice(t('界面操作失败：') + (error as Error).message);
     }
   }
 
@@ -1223,10 +1237,14 @@ struct Index {
     }
   }
 
+  private shortcutNotice(message: string): void {
+    try { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
+    catch (error) { Diagnostics.log('warn', 'navigation', 'shortcut_notice_failed', undefined, error as Error); }
+  }
+
   private desktopCommandFailed(error: Error): void {
     Diagnostics.log('error', 'navigation', 'desktop_command_failed', undefined, error);
-    this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
-      message: t('界面操作失败：') + error.message });
+    this.shortcutNotice(t('界面操作失败：') + error.message);
   }
 
   private async runDesktopCommand(item: DesktopCommandItem): Promise<void> {
@@ -2187,8 +2205,7 @@ struct Index {
           Row({ space: Space.sm }) {
             SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
             Text(t('搜索对话或命令')).fontSize(13).fontColor($r('app.color.text_primary'))
-            Text('Ctrl+K').fontSize(11).fontColor($r('app.color.text_secondary')).padding({ left: 4, right: 4 })
-              .border({ width: 0.5, color: $r('app.color.divider') }).borderRadius(4)
+            Keycap({ chord: 'Ctrl+K' })
           }.accessibilityLevel('no-hide-descendants')
         }.id('pc-open-commands').height(34).padding({ left: 10, right: 8 }).borderRadius(Radius.sm)
           .backgroundColor($r('app.color.surface_variant')).enabled(this.desktopCommandsAvailable())
@@ -2385,6 +2402,7 @@ struct Index {
                 onDeviceGroup: (text: string) => this.paths.pushPath({ name: 'device-group', param: text }),
                 onGuideLink: (id: string) => this.openGuideLink(id), workbench: this.desktop || this.windowWidth >= 840,
                 desktop: this.desktop, commandSearch: this.largeScreen, focusDraftRequest: this.focusDraftRequest,
+                enterToSend: this.enterToSend, onEnterToSend: (enabled: boolean) => this.setEnterToSend(enabled),
                 shortcutsEnabled: !remote && this.chatVisible && !this.rootSection && !this.onboardingActive && !this.showToolScope &&
                   !this.keyboardShortcutsOpen && !this.desktopCommandsOpen && !this.historyProjectSheetOpen,
                 shortcutsCovered: this.detailCoversChat(),

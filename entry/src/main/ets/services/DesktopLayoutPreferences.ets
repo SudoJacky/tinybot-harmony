@@ -15,7 +15,13 @@ export class DesktopLayoutPreferences {
     this.store = preferences.getPreferencesSync(context, { name: 'tinybot-ui' });
   }
 
-  historyCollapsed(): boolean { return this.store.getSync('pc.historyCollapsed', false) === true; }
+  private flag(key: string): boolean { return this.store.getSync(key, false) === true; }
+
+  historyCollapsed(): boolean { return this.flag('pc.historyCollapsed'); }
+
+  enterToSend(): boolean { return this.flag('pc.enterToSend'); }
+
+  saveEnterToSend(value: boolean): void { this.save('pc.enterToSend', value); }
 
   paneWidth(detail: boolean): number {
     const width = Number(this.store.getSync(detail ? 'pc.detailWidth' : 'pc.historyWidth', 0));
