@@ -16,14 +16,12 @@ function find(node, predicate) {
   if (predicate(node)) return node;
   return ts.forEachChild(node, child => find(child, predicate));
 }
-function buttonClick(id) {
-  const block = find(cls, n => ts.isBlock(n) && n.statements.some(s => ts.isExpressionStatement(s) &&
-    ts.isCallExpression(s.expression) && s.expression.expression.getText(tree) === 'Button.id' &&
-    s.expression.arguments[0]?.text === id));
-  assert.ok(block, 'Missing emitted button ' + id);
-  return find(block, n => ts.isCallExpression(n) && n.expression.getText(tree) === 'Button.onClick').arguments[0];
-}
-const click = buttonClick('add-thread-reference');
+const tile = cls.members.find(n => n.name?.getText(tree) === 'plusTile');
+assert.ok(find(tile, n => ts.isCallExpression(n) && n.expression.getText(tree) === 'Column.onClick' &&
+  n.arguments[0]?.getText(tree) === 'action'), 'The sheet tile must bind its action');
+const click = find(cls, n => ts.isCallExpression(n) && n.expression.getText(tree) === 'this.plusTile.bind(this)' &&
+  n.arguments[3]?.text === 'add-thread-reference')?.arguments.at(-1);
+assert.ok(click && ts.isArrowFunction(click), 'Locate the emitted reference sheet action');
 const menuClick = find(cls, n => ts.isCallExpression(n) && n.expression.getText(tree) === 'this.plusMenuRow.bind(this)' &&
   n.arguments[2]?.getText(tree) === "'plus-menu-reference'").arguments.at(-1);
 assert.ok(menuClick && ts.isArrowFunction(menuClick), 'Locate the emitted reference menu action');

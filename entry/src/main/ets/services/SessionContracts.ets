@@ -50,6 +50,7 @@ export interface SessionResources {
   reportResources?(event: string, fields?: LogFields): void;
   configureProviders(profiles: ProviderProfile[]): void;
   reportError(event: string, error: Error | string, fields?: LogFields): void;
+  scheduleMemory?(callback: () => void, delay: number): () => void;
   reportMemory?(event: string, fields?: LogFields): void;
 }
 
@@ -58,6 +59,7 @@ export type SessionPhase = 'idle' | 'loading' | 'saving' | 'running' | 'compacti
 export interface SessionState {
   // phase/context/error describe the selected chat; these fields describe the application.
   runningThreadIds?: string[];
+  memoryReviewRunning?: boolean;
   canNavigate?: boolean;
   compatibilityWarnings?: string[];
   ready: boolean;

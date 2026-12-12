@@ -14,7 +14,7 @@ if (!fs.existsSync(emitted) || fs.statSync(source).mtimeMs > fs.statSync(emitted
 }
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'MessageBubble');
-const methods = ['actionButton', 'aiMark', 'versionArrow', 'messageActions', 'selectText'].map(name =>
+const methods = ['actionButton', 'aiMark', 'versionArrow', 'messageActions', 'selectText', 'copy', 'aboutToDisappear'].map(name =>
   component.members.find(node => node.name?.getText(tree) === name).getText(tree));
 
 let current;
@@ -81,7 +81,13 @@ for (const [role, content, expected] of [
   view.onRegenerate = id => invoked.push('regenerate:' + id);
   view.onRemember = id => invoked.push('remember:' + id);
   view.onRead = id => invoked.push('read:' + id);
-  view.copy = () => invoked.push('copy');
+  view.copy = inline => { assert.equal(inline, true); invoked.push('copy'); };
+  const copySubscribers = new Set();
+  let copied = '';
+  Object.defineProperty(view, 'copiedId', { get() {
+    if (current !== undefined) copySubscribers.add(current);
+    return copied;
+  } });
   let allowed = false, readingId = '';
   Object.defineProperty(view, 'actionsEnabled', { get() {
     if (current !== undefined) subscribers.add(current);
@@ -115,6 +121,16 @@ for (const [role, content, expected] of [
       assert.ok(button.accessibilityText);
     }
     assert.deepEqual([...effects.keys()], ids, 'State transitions must not remount controls');
+  }
+  if (controls.has('copy-message')) {
+    const before = [...glyphs.values()].map(icon => icon.id);
+    copied = 'message'; rerun(copySubscribers);
+    assert.equal(controls.get('copy-message').accessibilityText, '已复制');
+    assert.notDeepEqual([...glyphs.values()].map(icon => icon.id), before);
+    copied = ''; rerun(copySubscribers);
+    assert.equal(controls.get('copy-message').accessibilityText, '复制');
+    assert.deepEqual([...glyphs.values()].map(icon => icon.id), before);
+    assert.deepEqual([...effects.keys()], ids);
   }
   if (controls.has('read-answer-message')) {
     const before = [...glyphs.values()].map(icon => icon.id);
@@ -153,3 +169,29 @@ for (const role of ['user', 'assistant']) {
   }
 }
 console.log('PASS compact message actions: unique assistant/user controls, empty content, live permissions, reading/stop icon, selection, callbacks and the answer-only AI mark');
+
+async function copyFeedback() {
+  const timers = new Map(), toasts = [];
+  let serial = 0;
+  globals.setTimeout = fn => { timers.set(++serial, fn); return serial; };
+  globals.clearTimeout = id => timers.delete(id);
+  globals.pasteboard = { createData: (_, text) => text, getSystemPasteboard: () => globals.pasteboard,
+    async setData(text) { assert.equal(text, 'content'); } };
+  const view = Object.assign(new globals.exports.Probe(), { message: { id: 'm', content: 'content' },
+    appearance: {}, copiedId: '', copySequence: 0, copyTimer: -1,
+    getUIContext: () => ({ getPromptAction: () => ({ showToast: item => toasts.push(item.message) }) }) });
+  await view.copy(true); await view.copy(true);
+  assert.equal(view.copiedId, 'm'); assert.equal(timers.size, 1); assert.deepEqual(toasts, []);
+  timers.get(view.copyTimer)();
+  assert.equal(view.copiedId, '');
+  await view.copy();
+  assert.deepEqual(toasts, ['已复制']);
+  const pending = view.copy(true);
+  view.aboutToDisappear(); await pending;
+  assert.equal(timers.size, 0); assert.equal(view.copiedId, '');
+  globals.pasteboard.setData = async () => { throw Error('denied'); };
+  await view.copy(true);
+  assert.match(toasts.at(-1), /复制失败/); assert.equal(view.copiedId, '');
+  console.log('PASS inline copy acknowledges once, resets, ignores late writes and reports pasteboard errors');
+}
+copyFeedback().catch(error => { console.error(error); process.exitCode = 1; });

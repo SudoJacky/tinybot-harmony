@@ -213,6 +213,8 @@ export class ThreadViewModel {
   projectId?: string;
   importSource?: string;
   memoryReview?: MemoryReviewRecord;
+  pendingMemoryCount: number = 0;
+  lastMemoryVersions: string[] = [];
   reasoningEffort: string = 'default';
   references: ThreadReference[] = [];
   get displayTitle(): string {
@@ -332,6 +334,8 @@ export class ThreadViewModel {
     this.projectId = data.projectId;
     this.importSource = data.importSource;
     this.memoryReview = data.memoryReview;
+    this.pendingMemoryCount = data.memoryPending?.length || 0;
+    this.lastMemoryVersions = data.lastMemoryVersions || [];
     this.reasoningEffort = data.reasoningEffort || 'default';
     this.references = data.references || [];
     this.subagent = data.subagent; this.subagentIds = data.subagentIds ?? []; this.sharedTasks = data.sharedTasks ?? [];

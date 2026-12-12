@@ -454,7 +454,7 @@ const Picker = probe('views/ChatPanel', 'ChatPanel', ['modelButton', 'composerFo
   ViewPU: { create() {} }, Context: { animation() {} }, Motion: {}, HoverEffect, ButtonType: {}, TextOverflow: {}, Color: {}, BlurStyle: {},
   Placement: { TopRight: 'top-right' }, RenderFit: { BOTTOM: 'bottom' }, TransitionEffect: modelTransitionEffect,
   curves: { springMotion: (...params) => params }, $r: value => value, t: value => value, reasoningEfforts,
-  Chevron: class {}, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
+  Chevron: class {}, ProviderGlyph: class {}, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
 }, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE', 'MODEL_MENU_EXPAND_SPRING', 'MODEL_MENU_COLLAPSE_SPRING']);
 const picker = Object.assign(new Picker(), { showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
   thread: { id: 'chat', modelRef: { providerId: 'openai', modelId: 'gpt-5.4' }, reasoningEffort: 'high' },

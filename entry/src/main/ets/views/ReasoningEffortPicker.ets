@@ -1,7 +1,7 @@
 import { Chevron } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
-import { monochromeProviderLogo, providerLogo } from '../common/ProviderBrand';
+import { ProviderGlyph } from '../common/ProviderBrand';
 import { t } from '../model/I18n';
 import { reasoningEffortName } from '../model/ReasoningEffort';
 import { IconButton } from '../common/Widgets';
@@ -70,14 +70,7 @@ export struct ReasoningEffortPicker {
               Text(reasoningEffortName(this.efforts[this.previewIndex])).fontFamily(this.appearance.fontFamily)
                 .fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
               Row({ space: 4 }) {
-                if (providerLogo(this.providerPreset)) {
-                  Image(providerLogo(this.providerPreset)).width(14).height(14).objectFit(ImageFit.Contain)
-                    .fillColor(monochromeProviderLogo(this.providerPreset) ? $r('sys.color.font_secondary') : undefined)
-                    .flexShrink(0).accessibilityLevel('no')
-                } else {
-                  SymbolGlyph($r('sys.symbol.cloud')).fontSize(14).fontColor([$r('sys.color.font_secondary')])
-                    .flexShrink(0).accessibilityLevel('no')
-                }
+                ProviderGlyph({ preset: this.providerPreset, iconSize: 14 }).flexShrink(0)
                 Text('·').fontSize(12).fontColor($r('sys.color.font_secondary')).flexShrink(0).accessibilityLevel('no')
                 Text(this.modelName).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('sys.color.font_secondary'))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)

@@ -155,7 +155,8 @@ export struct SettingsCategoryBar {
           Stack({ alignContent: Alignment.TopStart }) {
             if (this.thumb.right > this.thumb.left) {
               Column().id('settings-category-selection').width(this.thumb.right - this.thumb.left).height(44)
-                .borderRadius(22).backgroundColor($r('app.color.surface'))
+                .borderRadius(22).backgroundColor(this.appearance.accentContainer)
+                .shadow({ radius: this.appearance.effectStrength > 0 ? 6 : 0, color: this.appearance.accentGlow, offsetY: 2 })
                 .position({ x: 0, y: 3 }).translate({ x: this.thumb.left })
                 .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
             }
@@ -165,10 +166,10 @@ export struct SettingsCategoryBar {
                   Row({ space: Space.sm }) {
                     AnimatedIcon({ iconName: item.icon, selected: this.selected === item.key,
                       interacting: this.hoveredCategory === item.key,
-                      tint: this.selected === item.key ? $r('app.color.text_primary') : $r('app.color.text_secondary') })
+                      tint: this.selected === item.key ? this.appearance.onAccentContainer : $r('app.color.text_secondary') })
                     Text(settingsSectionTitle(item.key)).fontSize(14).fontFamily(this.appearance.fontFamily).maxLines(1)
                       .fontWeight(this.selected === item.key ? FontWeight.Medium : FontWeight.Regular)
-                      .fontColor(this.selected === item.key ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
+                      .fontColor(this.selected === item.key ? this.appearance.onAccentContainer : $r('app.color.text_secondary'))
                   }
                 }.height(44).padding({ left: Space.md, right: Space.md }).borderRadius(22)
                   .backgroundColor(Color.Transparent)

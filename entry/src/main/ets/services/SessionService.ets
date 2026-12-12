@@ -12,7 +12,7 @@ import { isSupportedProtocol } from '../model/ProviderEndpoint';
 import { AgentStep, RequestRetry, ToolExecution, toolReceipts } from '../model/Agent';
 import { projectFor, sharedWorkspaceIdFor, workspaceIdFor, validateProjects, projectContext } from '../model/Project';
 import { cloudSharedFolder, SharedFolder } from '../model/SharedFolders';
-import { proposeSessionMemory, reviewSessionMemory, addMemoryDraft } from './SessionMemory';
+import { proposeSessionMemory, reviewSessionMemory, fitReviewBatch, addMemoryDraft } from './SessionMemory';
 import { McpSettings, McpSettingsCommand, McpSettingsResult, McpSettingsHost } from './McpSettings';
 import { t } from '../model/I18n';
 import { AgentMode, toolEnabled, ToolSelection, validateAgentMode, validateToolSelection, normalizeDisabledTools } from '../model/AgentMode';
@@ -29,6 +29,7 @@ import { RequestUsage } from '../model/Usage';
 import { attributeLegacyUsage } from '../model/UsageAttribution';
 import { reasoningEfforts, supportsReasoningEffort } from '../model/ReasoningEffort';
 import { ThreadReference, captureThreadReference, isCompactCommand, removeReferenceQuery, validateThreadReferences } from '../model/ThreadReferences';
+import { ProjectHistoryTools } from './ProjectHistoryTools';
 import { ReferenceTools } from './ReferenceTools';
 import { saveSearchSettings } from './SearchSettings';
 import { SearchDraft } from '../model/WebSearch';
@@ -39,10 +40,11 @@ import { SubagentArgs, SubagentOperations, SubagentTools, SHARED_TASK_GUIDE, SUB
 import { ToolFailure } from '../model/ToolFailure';
 import { TeamTools, TeamToolLane } from './TeamToolLane';
 import type { CompactionData } from '../model/Conversation';
-import { Attachment, MemoryEntry, McpServer, ProductivityData, defaultProductivity, validateAttachments, validateProductivity, memoryContext, supportedMcpAuth } from '../model/Productivity';
+import { Attachment, MemoryEntry, MemoryScope, McpServer, ProductivityData, defaultProductivity, validateAttachments, validateProductivity, supportedMcpAuth } from '../model/Productivity';
 import { defaultAssistantOptions } from '../model/AssistantOptions';
 import { validateMemorySuggestions } from '../model/MemorySuggestions';
-import { MEMORY_CHAR_LIMIT, MEMORY_REVIEW_INTERVAL, MemoryOperation, MemoryChange,
+import { memoryContext, visibleMemories } from '../model/MemoryRecall';
+import { MEMORY_CHAR_LIMIT, MEMORY_REVIEW_INTERVAL, MEMORY_IDLE_MS, memoryBatch, PendingMemoryTurn, MemoryOperation, MemoryChange,
   applyMemoryOperations, memoryCharacters, memoryReviewTurns } from '../model/MemoryMaintenance';
 import { MemoryTools } from './MemoryTools';
 import { ResourceTools } from './ResourceTools';
@@ -105,6 +107,10 @@ interface SharedTaskView extends SharedTask { owner?: string; ready: boolean; ov
 export class SessionService {
   private selectingThread: boolean = false;
   private memoryReviewRunning: boolean = false;
+  private cancelMemoryTimer?: () => void;
+  private memoryRuntime?: AgentRuntime;
+  private memoryRetryAt: Map<string, number> = new Map();
+  private reviewRequested: Set<string> = new Set();
   private executions: Map<string, ThreadExecution> = new Map<string, ThreadExecution>();
   private subagentSlots: Map<string, string> = new Map<string, string>();
   private subagentLanes: Map<string, TeamToolLane> = new Map<string, TeamToolLane>();
@@ -467,9 +473,9 @@ export class SessionService {
     return chatTurnInput(text, thread.sideChatContext !== undefined, this.extensions.skills);
   }
 
-  private chatPrompt(thread: ThreadData, config: ModelConfig, input: ChatTurnInput, captureMemory: boolean): ChatPrompt {
+  private chatPrompt(thread: ThreadData, config: ModelConfig, input: ChatTurnInput): ChatPrompt {
     const shared = sessionPromptSections(config, this.extensions, input.skill);
-    const memory: PromptSection = { name: 'memory', content: this.memoryPrompt(thread, captureMemory), dynamic: true };
+    const memory: PromptSection = { name: 'memory', content: this.memoryPrompt(thread, config), dynamic: true };
     shared.push(memory, { name: 'workspace', content: projectContext(this.data, thread), dynamic: true });
     if (thread.sideChatContext !== undefined) {
       shared.push({ name: 'side_chat', dynamic: true,
@@ -510,6 +516,7 @@ export class SessionService {
     // Navigation holds the write lock without replacing the visible chat's state.
     if (this.application.phase !== 'idle' && !this.selectingThread) { state.phase = this.application.phase; }
     state.runningThreadIds = this.runningThreadIds;
+    state.memoryReviewRunning = this.memoryReviewRunning;
     state.canNavigate = this.selectingThread ? state.ready && !state.saveError : this.canNavigate;
     return state;
   }
@@ -673,6 +680,7 @@ export class SessionService {
       Diagnostics.end('startup.session', startup, { failed: this.application.ready ? 0 : 1 });
     }
     if (this.application.ready) {
+      this.scheduleReviews();
       const initialThreadId = this.data.activeThreadId;
       this.requestStartupFrame(() => {
         if (initialThreadId === this.data.activeThreadId && this.status.phase === 'idle' && this.status.contextTokens === 0) {
@@ -788,15 +796,6 @@ export class SessionService {
       for (const thread of candidate.threads) { thread.memorySnapshot = undefined; }
       await this.commitSettings(candidate);
     }, memoriesChanged ? 'snapshot' : 'preferences');
-  }
-  async refreshMemoryContext(): Promise<boolean> {
-    return this.mutate(t('刷新记忆失败：'), async () => {
-      const candidate = this.snapshot();
-      const thread = candidate.threads.find((item) => item.id === candidate.activeThreadId);
-      if (!thread) { throw new Error(t('对话不存在：') + candidate.activeThreadId); }
-      thread.memorySnapshot = this.currentPathMemory(thread, candidate.productivity || defaultProductivity());
-      await this.commitSettings(candidate);
-    });
   }
   async setAttachments(items: Attachment[]): Promise<boolean> {
     const thread = this.active; const status = this.status;
@@ -988,7 +987,9 @@ export class SessionService {
       }
       // Preserve historical messages verbatim. Context describes shared project files or a fresh standalone workspace.
       const extras = this.data.productivity || defaultProductivity();
-      const copied = extras.memories.filter((item) => item.threadId === source.id).map((item): MemoryEntry => {
+      const branchIds = new Set(branch.messages.map((item) => item.id));
+      const copied = extras.memories.filter((item) => item.threadId === source.id &&
+        (!item.automatic || !item.sourceMessageId || branchIds.has(item.sourceMessageId))).map((item): MemoryEntry => {
         return { id: this.resources.createId(), content: item.content, threadId: branch.id, updatedAt: Date.now() };
       });
       const next: ProductivityData = { memories: extras.memories.concat(copied), templates: extras.templates,
@@ -1037,12 +1038,18 @@ export class SessionService {
     }, 'snapshot', 'navigation');
   }
 
+  canSwitchThreadWorkspace(threadId: string): boolean {
+    if (this.data.activeThreadId !== threadId || !this.application.ready) { return false; }
+    const thread = this.active;
+    return this.isUntouchedThread(thread) && !thread.panelContext && !thread.teams?.length && !thread.subagent;
+  }
+
   async switchThreadWorkspace(threadId: string, projectId?: string): Promise<boolean> {
     if (!this.canMutate || this.active.id !== threadId) { return false; }
     const thread = this.active;
     if (thread.projectId === projectId) { return true; }
     return this.mutate('', async () => {
-      if (!this.isUntouchedThread(thread) || thread.panelContext || thread.teams?.length || thread.subagent || thread.subagentIds?.length) {
+      if (!this.canSwitchThreadWorkspace(threadId)) {
         throw new Error(t('只有未编辑的空白对话可以切换工作区。'));
       }
       const updated = JSON.parse(JSON.stringify(thread)) as ThreadData;
@@ -1222,7 +1229,7 @@ export class SessionService {
       this.application.saveError = '';
     }
     catch (_) { /* Keep the explicit retry error visible. */ }
-    finally { this.application.phase = 'idle'; this.publish('snapshot'); }
+    finally { this.application.phase = 'idle'; this.publish('snapshot'); this.scheduleReviews(); }
   }
 
   async selectModel(providerId: string, modelId: string): Promise<boolean> {
@@ -1548,7 +1555,7 @@ export class SessionService {
     const draftRevision = this.draftRevision;
     const thread = this.active; const config = this.currentConfig;
     const input = this.draftInput(thread, '');
-    const sections = this.chatPrompt(thread, config, input, true).sections;
+    const sections = this.chatPrompt(thread, config, input).sections;
     const tools = this.chatTools(thread);
     const definitions = this.runtime.contextDefinitions(tools, [], this.selectedToolSelection(thread));
     status.phase = 'compacting'; status.error = ''; this.publish('state');
@@ -1660,7 +1667,7 @@ export class SessionService {
       child.reasoningEffort = child.modelRef.modelId === config.model && child.modelRef.providerId === config.providerId ? caller.reasoningEffort : undefined;
       child.toolApprovalMode = caller.toolApprovalMode;
       child.agentMode = caller.agentMode; child.disabledTools = caller.disabledTools?.slice();
-      child.disabledMcpIds = caller.disabledMcpIds?.slice(); child.memorySnapshot = caller.memorySnapshot;
+      child.disabledMcpIds = caller.disabledMcpIds?.slice();
       if (mode === 'fork') {
         let end = caller.messages.length;
         while (end > 0 && caller.messages[end - 1].status !== 'complete') { end -= 2; }
@@ -1917,6 +1924,7 @@ export class SessionService {
     this.data.threads = [thread].concat(this.data.threads.filter((item) => item.id !== thread.id));
     status.error = ''; status.contextStatus = '';
     let refused = false;
+    let selectedMemory: string[] = [];
     const unsubscribe = execution.runtime.subscribe((event: AgentEvent) => {
       if (event.run.sessionId !== thread.id) { return; }
       answer.content = event.run.turn.content; answer.steps = event.run.turn.steps;
@@ -1924,7 +1932,26 @@ export class SessionService {
       status.acceptingSteering = execution.runtime.acceptsSteering && !thread.queuePaused;
       if (event.type === 'run_finishing') {
         refused = answer.steps[answer.steps.length - 1]?.content === CONTENT_GUARD_REFUSAL;
+        if (!refused && event.run.status === 'complete') {
+          thread.lastMemoryVersions = selectedMemory;
+          thread.memorySnapshot = undefined;
+        }
         if (refused || event.run.status !== 'complete') { thread.queuePaused = true; }
+        else if (options.autoMemory && !readOnly && !thread.subagent && user.content.trim()) {
+          // Pending references share the final transcript checkpoint. A rejected foreground
+          // write must never be silently retried by an unattended reviewer.
+          const handled = answer.steps.some((step) => toolReceipts(step.tools).some((tool) =>
+            tool.call.function.name === 'memory' && !/"operations"\s*:\s*\[\s*\]/.test(tool.call.function.arguments)));
+          if (!handled) {
+            const ref = options.memory || thread.modelRef || { providerId: config.providerId, modelId: config.model } as ModelReference;
+            const pending: PendingMemoryTurn = { userId: user.id, answerId: answer.id, queuedAt: Date.now(),
+              providerId: ref.providerId, modelId: ref.modelId };
+            thread.memoryPending = (thread.memoryPending || []).concat(pending);
+            this.resources.reportMemory?.('queued', { threadId: thread.id, messages: thread.memoryPending.length });
+          }
+        }
+      } else if (event.type === 'run_end' && event.run.status !== 'complete') {
+        thread.memoryPending = thread.memoryPending?.filter((item) => item.answerId !== answer.id);
       }
       if (event.type === 'tool_start' || event.type === 'tool_end') {
         const step = answer.steps[event.step || 0];
@@ -1946,7 +1973,7 @@ export class SessionService {
       // Publish the admitted turn before preparing the model request.
       try { revision?.started(user.id); }
       finally { this.publishTranscript(thread, start, true); }
-      const prompt = this.chatPrompt(thread, config, input, true);
+      const prompt = this.chatPrompt(thread, config, input);
       const tools = this.chatTools(thread, selected, this.tools(thread, selected, false));
       let dispatched = false;
       await execution.runtime.run({ sessionId: thread.id, config: config, messages: [], tools: tools, toolSelection: selection,
@@ -1965,7 +1992,8 @@ export class SessionService {
           if (generateTitle) { this.generateTitle(thread.id, user.id, text, fallbackTitle, config, options.title); }
         },
         context: sessionContextSource(thread, () => {
-          prompt.memory.content = this.memoryPrompt(thread, true);
+          selectedMemory = [];
+          prompt.memory.content = this.memoryPrompt(thread, config, selectedMemory);
           return prompt.sections;
         }, () => this.persist(ThreadWrite.transcript(thread.id)), (status) => this.contextProgress(thread.id, status)),
         contextChanged: (prepared) => {
@@ -2004,7 +2032,7 @@ export class SessionService {
         try { await this.resources.afterTask?.(thread.id, answer.id, answer.content, projectFor(this.data, thread)?.workspaceId); }
         catch (error) { status.error = t("任务已完成，但结果归档失败：") + (error as Error).message; }
       }
-      if (options.autoMemory && !readOnly && !thread.subagent) { this.reviewMemory(thread, user, copyModelConfig(config)); }
+      this.scheduleReviews();
       if (!status.error) {
         this.emit({ kind: 'task-complete', state: this.state, threadId: thread.id, messageId: answer.id });
       }
@@ -2158,7 +2186,7 @@ export class SessionService {
     } finally { status.phase = 'idle'; status.contextStatus = ''; this.publish('state'); }
   }
 
-  async saveMemoryDraft(threadId: string, messageId: string, items: string[], global: boolean): Promise<number> {
+  async saveMemoryDraft(threadId: string, messageId: string, items: string[], scope: MemoryScope): Promise<number> {
     const contents = validateMemorySuggestions(items); if (!contents.length) { throw new Error(t("请至少选择一条记忆。")); }
     let added = 0;
     const saved = await this.mutate(t("保存记忆失败："), async () => {
@@ -2166,7 +2194,7 @@ export class SessionService {
       await this.hydrateHistory(thread);
       if (!thread.messages.some((item) => item.id === messageId)) { throw new Error(t("来源消息已不存在。")); }
       const candidate = this.snapshot(); const extras = candidate.productivity || defaultProductivity();
-      added = addMemoryDraft(extras, contents, threadId, messageId, global, () => this.resources.createId());
+      added = addMemoryDraft(extras, contents, thread, messageId, scope, () => this.resources.createId());
       for (const item of candidate.threads) { item.memorySnapshot = undefined; }
       candidate.productivity = extras; validateProductivity(extras); await this.commitSettings(candidate);
     });
@@ -2174,16 +2202,8 @@ export class SessionService {
     return added;
   }
 
-  private currentPathMemory(thread: ThreadData, data: ProductivityData): string {
-    const visible = thread.messages.some((item) => !!item.versions || !!item.replyVersions) ? new Set(thread.messages.map((item) => item.id)) : undefined;
-    return memoryContext(data, thread.id, visible);
-  }
-
-  private memoryPrompt(thread: ThreadData, capture: boolean = false): string {
-    if (thread.memorySnapshot !== undefined) { return thread.memorySnapshot; }
-    const content = this.currentPathMemory(thread, this.data.productivity || defaultProductivity());
-    if (capture) { thread.memorySnapshot = content; }
-    return content;
+  private memoryPrompt(thread: ThreadData, config: ModelConfig, versions?: string[]): string {
+    return memoryContext(this.data.productivity?.memories || [], thread, contextSettings(config).inputBudget, versions);
   }
 
   private chatTools(thread: ThreadData, selected: string = '', base?: AgentTools): AgentTools {
@@ -2200,6 +2220,16 @@ export class SessionService {
         new ResourceTools((request, cancellation) => this.manageSkill(thread, request, cancellation),
         (request, cancellation) => this.manageMcp(thread, request, cancellation))]), this.selectedToolSelection(thread));
     }
+    if (thread.projectId && this.approval && !thread.subagent && !this.readOnly(thread)) {
+      const search = new ProjectHistoryTools(thread, this.approval, () => this.data.threads, async (id, query, cancellation) =>
+        this.exclusive(async () => {
+          if (!this.repository.searchHistory) { throw new Error('The conversation repository cannot search unloaded history'); }
+          const source = this.requireThread(id);
+          if (source.projectId !== thread.projectId || source.archived || !source.deferredHistory) { return undefined; }
+          return this.repository.searchHistory(source, query, cancellation);
+        }));
+      tools = new SelectedTools(new ToolSet([tools, search]), this.selectedToolSelection(thread));
+    }
     if (!options.autoMemory || this.readOnly(thread)) { return this.withToolApproval(thread, tools); }
     tools = new SelectedTools(new ToolSet([tools, new MemoryTools(async (operations, cancellation) => this.exclusive(async () => {
       const user = thread.messages.slice().reverse().find((message) => message.role === 'user');
@@ -2208,11 +2238,11 @@ export class SessionService {
       const sourced = operations.map((op): MemoryOperation => { return { action: op.action, id: op.id, content: op.content,
         scope: op.scope, sourceMessageId: user.id }; });
       const existing = this.data.productivity?.memories || [];
-      const change = applyMemoryOperations(existing, sourced, thread.id, [user.id], () => this.resources.createId());
+      const change = applyMemoryOperations(existing, sourced, thread.id, [user.id], () => this.resources.createId(), false, thread.projectId);
       cancellation.check();
       if (operations.length > 0) { await this.commitMemory(thread, change); }
       return JSON.stringify({ success: true, receipt: change.receipt, limit: MEMORY_CHAR_LIMIT,
-        memories: change.memories.filter((item) => !item.threadId || item.threadId === thread.id) });
+        memories: operations.length ? undefined : visibleMemories(change.memories, thread) });
     }))]), this.selectedToolSelection(thread));
     return this.withToolApproval(thread, tools);
   }
@@ -2336,85 +2366,137 @@ export class SessionService {
   }
 
   private async commitMemory(thread: ThreadData, change: MemoryChange, reviewedId?: string): Promise<void> {
-    const candidate = this.snapshot();
-    const extras = candidate.productivity || defaultProductivity(); extras.memories = change.memories;
+    const candidate = copyAppMetadata(this.data);
+    const extras = candidate.productivity || defaultProductivity();
+    extras.memories = change.memories;
     validateProductivity(extras); candidate.productivity = extras;
-    const target = candidate.threads.find((item) => item.id === thread.id);
-    if (!target) { throw new Error(t('对话不存在：') + thread.id); }
-    const invalidated = new Set<string>();
-    if (change.receipt.removed > 0) {
-      // Deleted memories must stop appearing in the current context even when it was frozen earlier.
-      const remaining = new Set(change.memories.map((item) => item.id));
-      const scopes = new Set((this.data.productivity?.memories || []).filter((item) => !remaining.has(item.id)).map((item) => item.threadId));
-      for (const item of candidate.threads) {
-        if (scopes.has('') || scopes.has(item.id)) {
-          item.memorySnapshot = undefined; invalidated.add(item.id);
-        }
-      }
-    }
+    const target = copyThreadForMetadataSave(thread);
+    target.memorySnapshot = undefined;
+    candidate.threads = this.data.threads.map((item) => item.id === thread.id ? target : item);
     target.memoryReview = { added: change.receipt.added, updated: change.receipt.updated, removed: change.receipt.removed,
       duplicates: change.receipt.duplicates, characters: change.receipt.characters, updatedAt: Date.now(), error: '' };
-    if (reviewedId) { target.memoryReviewedMessageId = reviewedId; }
+    if (reviewedId) {
+      target.memoryReviewedMessageId = reviewedId;
+      const last = (target.memoryPending || []).findIndex((turn) => turn.userId === reviewedId);
+      if (last < 0) { throw new Error(t('待整理的对话已变更。')); }
+      target.memoryPending = target.memoryPending?.slice(last + 1);
+    }
     try {
-      await this.commitCandidate(candidate, () => {
+      await this.commitMetadata(candidate, () => {
         this.data.productivity = extras; thread.memoryReview = target.memoryReview;
+        thread.memorySnapshot = undefined;
         thread.memoryReviewedMessageId = target.memoryReviewedMessageId;
-        for (const item of this.data.threads) {
-          if (invalidated.has(item.id)) { item.memorySnapshot = undefined; }
-        }
-      });
+        if (reviewedId) { thread.memoryPending = target.memoryPending; }
+      }, [thread.id]);
     } catch (error) { this.resources.reportError('memory_failed', error as Error, { threadId: thread.id }); throw error as Error; }
     this.resources.reportMemory?.('committed', { threadId: thread.id, messageId: reviewedId || '', added: change.receipt.added, updated: change.receipt.updated, removed: change.receipt.removed, duplicates: change.receipt.duplicates, characters: change.receipt.characters });
-    this.publish('snapshot');
+    this.publishThread(thread);
+    this.publish('preferences');
   }
 
-  private async reviewMemory(thread: ThreadData, user: MessageData, config: ModelConfig): Promise<void> {
-    const turns = memoryReviewTurns(thread);
-    if (this.memoryReviewRunning || turns.length < MEMORY_REVIEW_INTERVAL) { return; }
-    this.memoryReviewRunning = true;
-    const threadId = thread.id;
-    const existing = JSON.parse(JSON.stringify(this.data.productivity?.memories || [])) as MemoryEntry[];
-    const lastUser = turns[turns.length - 1];
-    const reviewedId = lastUser.id;
-    const reviewedAnswerId = thread.messages[thread.messages.indexOf(lastUser) + 1].id;
+  reviewMemoriesNow(): void {
+    for (const thread of this.data.threads) {
+      if (thread.memoryPending?.length && !thread.archived) {
+        this.memoryRetryAt.delete(thread.id);
+        this.reviewRequested.add(thread.id);
+      }
+    }
+    this.scheduleReviews();
+  }
+
+  // One worker per session service. Unfinished work stays on the owning thread, including
+  // when navigation, parallel turns or a process restart occur during extraction.
+  private scheduleReviews(): void {
+    this.cancelMemoryTimer?.(); this.cancelMemoryTimer = undefined;
+    if (this.memoryReviewRunning || !this.application.ready || this.application.saveError ||
+      this.data.productivity?.options?.autoMemory === false || this.data.productivity?.options?.readOnly) { return; }
+    let next: ThreadData | undefined;
+    let first = Number.MAX_VALUE;
+    let delay = Number.MAX_VALUE;
+    const now = Date.now();
+    for (const thread of this.data.threads) {
+      const pending = thread.memoryPending;
+      if (!pending?.length || thread.archived || thread.subagent || this.readOnly(thread)) { continue; }
+      const retry = this.memoryRetryAt.get(thread.id);
+      if (retry === Number.MAX_VALUE) { continue; }
+      const due = retry ?? (this.reviewRequested.has(thread.id) || thread.id !== this.data.activeThreadId ||
+        pending.length >= MEMORY_REVIEW_INTERVAL ? 0 : pending[pending.length - 1].queuedAt + MEMORY_IDLE_MS);
+      if (due > now) { delay = Math.min(delay, due - now); continue; }
+      if (pending[0].queuedAt < first) { next = thread; first = pending[0].queuedAt; }
+    }
+    if (next) {
+      this.memoryReviewRunning = true;
+      this.publish('state');
+      void this.reviewMemory(next.id);
+    } else if (delay < Number.MAX_VALUE) {
+      this.cancelMemoryTimer = this.resources.scheduleMemory?.(() => this.scheduleReviews(), Math.min(delay, MEMORY_IDLE_MS));
+    }
+  }
+
+  private async reviewMemory(threadId: string): Promise<void> {
+    let reviewedId = '';
     try {
-      const reference = this.data.productivity?.options?.memory;
-      const selected = reference ? this.configFor(reference, thread) : config;
+      await this.waitForIdle();
+      if (!this.canMutateShared) { return; }
+      const thread = this.requireThread(threadId);
+      if (thread.deferredHistory) { await this.loadHistory(threadId); }
+      if (!thread.memoryPending?.length || thread.archived || this.readOnly(thread) || thread.subagent ||
+        this.data.productivity?.options?.autoMemory === false || this.requireThread(threadId) !== thread) { return; }
+      const pending = memoryBatch(thread);
+      const selected = this.configFor({ providerId: pending[0].providerId, modelId: pending[0].modelId }, thread);
+      const turns = fitReviewBatch(thread, memoryReviewTurns(thread), selected);
+      const batch = pending.slice(0, turns.length);
+      if (batch.length < pending.length) { this.reviewRequested.add(threadId); }
+      const user = turns[turns.length - 1];
+      reviewedId = user.id;
+      const existing = JSON.parse(JSON.stringify(this.data.productivity?.memories || [])) as MemoryEntry[];
       const runtime = this.runtime.fork();
-      this.resources.reportMemory?.('review_started', { threadId: threadId, messageId: reviewedId });
+      this.memoryRuntime = runtime;
+      this.resources.reportMemory?.('review_started', { threadId: threadId, messageId: reviewedId, messages: batch.length });
       const operations = await reviewSessionMemory(runtime, thread, user, selected, existing, turns);
       // Background model work never owns the write lane. Re-enter only between foreground operations.
       while (this.hasActiveRuns || this.application.phase !== 'idle') { await this.waitForIdle(); }
       const current = this.data.threads.find((item) => item.id === threadId);
       const options = this.data.productivity?.options || defaultAssistantOptions();
-      if (!current || !current.messages.some((item) => item.id === reviewedAnswerId) || current.archived || !options.autoMemory || this.readOnly(current) || !this.canMutateShared) {
+      if (!current || current.archived || !options.autoMemory || this.readOnly(current) || !this.canMutateShared ||
+        current.projectId !== thread.projectId || JSON.stringify(current.memoryPending?.slice(0, batch.length)) !== JSON.stringify(batch)) {
         this.resources.reportMemory?.('review_discarded', { threadId: threadId }); return;
       }
       const live = this.data.productivity?.memories || [];
       // A late review must never replace a newer foreground/manual edit or revive a deleted fact.
-      if (JSON.stringify(live) !== JSON.stringify(existing)) { throw new Error(t('记忆已在复盘期间变更，本次结果未保存，将在后续对话重试。')); }
+      if (operations.length && JSON.stringify(visibleMemories(live, current)) !== JSON.stringify(visibleMemories(existing, current))) {
+        throw new Error(t('记忆已在复盘期间变更，本次结果未保存，将在后续对话重试。'));
+      }
       this.application.phase = 'saving'; this.publish('state');
       const revision = this.draftRevision;
       try {
         await this.exclusive(async () => {
-          const change = applyMemoryOperations(live, operations, threadId, turns.map((item) => item.id), () => this.resources.createId(), true);
+          const change = applyMemoryOperations(live, operations, threadId, turns.map((item) => item.id),
+            () => this.resources.createId(), true, current.projectId);
           await this.commitMemory(current, change, reviewedId);
+          this.memoryRetryAt.delete(threadId);
+          if (!current.memoryPending?.length) { this.reviewRequested.delete(threadId); }
           await this.persistDraftChanges(revision);
         });
-      } finally { this.application.phase = 'idle'; this.refreshContext(); this.publish('snapshot'); }
+      } finally { this.application.phase = 'idle'; this.refreshContext(); this.publish('state'); }
     } catch (error) {
       const message = (error as Error).message;
       this.resources.reportError('memory_review_failed', message, { threadId: threadId, messageId: reviewedId });
       // Keep the review cursor unchanged so failed work remains eligible for a later retry.
       while (this.hasActiveRuns || this.application.phase !== 'idle') { await this.waitForIdle(); }
       const current = this.data.threads.find((item) => item.id === threadId);
-      if (current) {
+      if (current?.memoryPending?.length) {
+        this.memoryRetryAt.set(threadId, this.memoryRetryAt.has(threadId) ? Number.MAX_VALUE : Date.now() + MEMORY_IDLE_MS);
         current.memoryReview = { added: 0, updated: 0, removed: 0, duplicates: 0,
           characters: memoryCharacters(this.data.productivity?.memories || []), updatedAt: Date.now(), error: message };
         if (this.data.activeThreadId === threadId) { this.status.error = t('对话已完成；记忆整理未完成：') + message; }
-        this.publish('snapshot');
+        this.publishThread(current);
       }
-    } finally { this.memoryReviewRunning = false; }
+    } finally {
+      this.memoryRuntime = undefined; this.memoryReviewRunning = false;
+      this.scheduleReviews();
+      if (!this.memoryReviewRunning) { this.publish('state'); }
+    }
   }
 
   private tools(thread: ThreadData, selected: string = '', includeDraft: boolean = true): AgentTools {
@@ -2443,7 +2525,7 @@ export class SessionService {
     try {
       const config = this.threadConfig(thread);
       const input = turn || this.draftInput(thread, thread.draft || '');
-      const sections = this.chatPrompt(thread, config, input, false).sections;
+      const sections = this.chatPrompt(thread, config, input).sections;
       const source = sessionContextSource(thread, () => sections, async () => {}, () => {});
       const prepared = this.runtime.inspectContext(source, config, this.chatTools(thread, input.skill),
         [], this.selectedToolSelection(thread));
@@ -2536,6 +2618,7 @@ export class SessionService {
         const thread = publication.committed === false ? undefined : this.data.threads.find((item) => item.id === publication.threadId);
         if (thread) { this.publishThread(thread); } else { this.publish('state'); }
       }
+      this.scheduleReviews();
       if (publication === 'preferences') {
         this.resources.reportResources?.('preferences_saved', { durationMs: Date.now() - startedAt, failed: this.status.error.length > 0 });
       }
@@ -2575,11 +2658,28 @@ export class SessionService {
     // The repository captures values before IO. Reuse unchanged transcript files and retain live drafts.
     const candidate = copyAppMetadata(this.data);
     candidate.config = preferences.config; candidate.extensions = preferences.extensions; candidate.productivity = preferences.productivity;
+    const options = preferences.productivity.options;
+    const stop = options?.autoMemory === false || options?.readOnly === true;
+    const pending = stop ? this.data.threads.filter((item) => !!item.memoryPending?.length) : [];
+    if (pending.length) {
+      candidate.threads = this.data.threads.map((item) => {
+        if (!item.memoryPending?.length) { return item; }
+        const copy = copyThreadForMetadataSave(item);
+        copy.memoryPending = undefined;
+        return copy;
+      });
+    }
     await this.commitMetadata(candidate, () => {
       this.data.config = preferences.config; this.data.extensions = preferences.extensions;
       this.data.productivity = preferences.productivity;
+      for (const thread of pending) { thread.memoryPending = undefined; }
       this.refreshCompatibility();
-    });
+    }, pending.map((item) => item.id));
+    if (stop) {
+      this.memoryRuntime?.abort();
+      this.memoryRetryAt.clear(); this.reviewRequested.clear();
+      for (const thread of pending) { this.publishThread(thread); }
+    }
   }
   private async commitSettings(candidate: AppData, runningThreadIds: string[] = this.runningThreadIds): Promise<void> {
     const running = new Set(runningThreadIds);
@@ -2663,7 +2763,7 @@ export class SessionService {
       parentMessageId: thread.parentMessageId, disabledMcpIds: thread.disabledMcpIds, modelRef: thread.modelRef,
       sideChatContext: thread.sideChatContext, subagent: thread.subagent, subagentIds: thread.subagentIds, sharedTasks: thread.sharedTasks,
       pendingInputs: thread.pendingInputs, queuePaused: thread.queuePaused, compaction: thread.compaction,
-      memoryReview: thread.memoryReview, reasoningEffort: thread.reasoningEffort,
+      lastMemoryVersions: thread.lastMemoryVersions, memoryReview: thread.memoryReview, memoryPending: thread.memoryPending, reasoningEffort: thread.reasoningEffort,
       toolApprovalMode: thread.toolApprovalMode,
       agentMode: selection.agentMode, disabledTools: selection.disabledTools };
     return JSON.parse(JSON.stringify(metadata)) as ThreadData;

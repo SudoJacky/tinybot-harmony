@@ -17,7 +17,7 @@ import { ProviderBalanceResult } from './ProviderBalanceResult';
 import { AssistantOptions, defaultAssistantOptions } from '../model/AssistantOptions';
 import { Btn, Font, Space, Styles, protocolName } from '../common/Theme';
 import { monochromeProviderLogo, providerLogo } from '../common/ProviderBrand';
-import { Banner, BottomBar, GroupCard, NavRow, RowDivider, SectionHeader, Segmented, SwitchRow } from '../common/Widgets';
+import { Banner, BottomBar, GroupCard, NavRow, RowDivider, SectionHeader, Segmented, SettingsGlyph, SwitchRow } from '../common/Widgets';
 
 class SettingsRevealFrame extends FrameCallback {
   private reveal: () => void;
@@ -182,7 +182,7 @@ export struct SettingsPanel {
         if (!this.section || this.section === 'account') {
         SectionHeader({ title: t('账号') })
         GroupCard() {
-          NavRow({ title: t('华为账号'), value: this.account.signedIn ? t('已登录') : t('未登录'),
+          NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('华为账号'), value: this.account.signedIn ? t('已登录') : t('未登录'),
             icon: $r('sys.symbol.person'), compId: 'open-huawei-account', onTap: this.onAccount })
         }
         }
@@ -191,7 +191,7 @@ export struct SettingsPanel {
         GroupCard() {
           Column() {
             ForEach(this.app.providerProfiles, (profile: ProviderProfile) => {
-              NavRow({ title: profile.name, compId: 'edit-provider-' + profile.id, icon: $r('sys.symbol.cloud'),
+              NavRow({ iconTint: $r('app.color.model_text_ink'), title: profile.name, compId: 'edit-provider-' + profile.id, icon: $r('sys.symbol.cloud'),
                 image: providerLogo(profile.presetId || ''), tintImage: monochromeProviderLogo(profile.presetId || ''),
                 subtitle: t("{0} · {1} 个模型", [protocolName(profile.protocol), profile.models.length]),
                 value: profile.enabled ? '' : t("已停用"), muted: !profile.enabled, disabled: !this.canEdit(),
@@ -204,15 +204,15 @@ export struct SettingsPanel {
                       (usesBalanceCredential(profile.balance) ? !!profile.balanceCredentialAlias : !profile.noApiKey && !!profile.credentialAlias) })
                 }.padding({ left: 12, right: 12, bottom: 8 }).width('100%')
               }
-              RowDivider()
+              RowDivider({ inset: 58 })
             }, (profile: ProviderProfile) => JSON.stringify(profile))
-            NavRow({ title: t('添加模型服务'), compId: 'add-provider', icon: $r('sys.symbol.plus'), accent: true,
+            NavRow({ iconTint: this.appearance.accent, title: t('添加模型服务'), compId: 'add-provider', icon: $r('sys.symbol.plus'), accent: true,
               disabled: !this.canEdit(), onTap: this.onAddProvider })
-            RowDivider()
-            NavRow({ title: t('模型分工与能力'), compId: 'open-model-settings',
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('模型分工与能力'), compId: 'open-model-settings',
               icon: $r('sys.symbol.person_2'), disabled: !this.canEdit(), onTap: () => this.onModels() })
-            RowDivider()
-            NavRow({ title: t('图片生成'), subtitle: this.imageGenerationSummary(), compId: 'open-image-generation',
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('图片生成'), subtitle: this.imageGenerationSummary(), compId: 'open-image-generation',
               icon: $r('sys.symbol.picture'), disabled: !this.canEdit(), onTap: this.onImageGeneration })
           }
         }
@@ -221,10 +221,10 @@ export struct SettingsPanel {
         SectionHeader({ title: t('助手偏好') })
         GroupCard() {
           Column() {
-            NavRow({ title: t('称呼与回答偏好'), subtitle: this.userDocumentPreview(), compId: 'open-user-document',
+            NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('称呼与回答偏好'), subtitle: this.userDocumentPreview(), compId: 'open-user-document',
               icon: $r('sys.symbol.person_text_rectangle'), disabled: !this.canEdit(), onTap: () => this.onUserDocument() })
-            RowDivider()
-            SwitchRow({ title: t('自动保存任务结果'), icon: $r('sys.symbol.archivebox'), subtitle: t('把成功的回答归档到工作区的“任务结果”目录。'), compId: 'save-summary',
+            RowDivider({ inset: 58 })
+            SwitchRow({ iconTint: $r('app.color.warning'), title: t('自动保存任务结果'), icon: $r('sys.symbol.archivebox'), subtitle: t('把成功的回答归档到工作区的“任务结果”目录。'), compId: 'save-summary',
               isOn: this.assistantDraft.saveSummary, disabled: !this.canEdit(), highlighted: this.searchTarget === 'save-summary',
               onChange: (value: boolean) => this.saveToggle('saveSummary', value) })
           }
@@ -234,15 +234,16 @@ export struct SettingsPanel {
         SectionHeader({ title: t('记忆与上下文') })
         GroupCard() {
           Column() {
-            SwitchRow({ title: t('自动提取长期记忆'), icon: $r('sys.symbol.bookmark_notepad'), compId: 'auto-memory',
-              subtitle: t('助手可在聊天中主动维护记忆，每 10 轮还会额外调用模型做后台整理。'),
+            SwitchRow({ iconTint: $r('app.color.model_image_ink'), title: t('自动提取长期记忆'), icon: $r('sys.symbol.wand_and_stars'), compId: 'auto-memory',
+              subtitle: t('切换对话、空闲 1 分钟或累计 5 轮时，额外调用模型整理记忆。'),
               isOn: this.assistantDraft.autoMemory, disabled: !this.canEdit(), highlighted: this.searchTarget === 'auto-memory',
               onChange: (value: boolean) => this.saveToggle('autoMemory', value) })
-            RowDivider()
-            NavRow({ title: t('管理长期记忆'), compId: 'open-memory',
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('管理长期记忆'), compId: 'open-memory',
+              value: String(this.app.productivity.memories.length),
               icon: $r('sys.symbol.bookmark_notepad'), disabled: !this.canEdit(), onTap: () => this.onTools('memory') })
-            RowDivider()
-            SwitchRow({ title: t('自动压缩历史'), icon: $r('sys.symbol.list_bullet'), compId: 'auto-compact', isOn: this.settings.autoCompact,
+            RowDivider({ inset: 58 })
+            SwitchRow({ iconTint: this.appearance.accent, title: t('自动压缩历史'), icon: $r('sys.symbol.list_bullet'), compId: 'auto-compact', isOn: this.settings.autoCompact,
               subtitle: t('接近上下文上限时生成摘要，完整记录保留。'), disabled: !this.canEdit(), highlighted: this.searchTarget === 'auto-compact',
               onChange: (value: boolean) => this.saveToggle('autoCompact', value) })
           }
@@ -252,23 +253,23 @@ export struct SettingsPanel {
         SectionHeader({ title: t('工具与权限') })
         GroupCard() {
           Column() {
-            SwitchRow({ title: t('只读模式'), icon: $r('sys.symbol.lock'), subtitle: t('对所有对话生效，阻止修改文件和调用远程工具。'), compId: 'read-only',
+            SwitchRow({ iconTint: $r('app.color.warning'), title: t('只读模式'), icon: $r('sys.symbol.lock'), subtitle: t('对所有对话生效，阻止修改文件和调用远程工具。'), compId: 'read-only',
               isOn: this.assistantDraft.readOnly, disabled: !this.canEdit(), highlighted: this.searchTarget === 'read-only',
               onChange: (value: boolean) => this.saveToggle('readOnly', value) })
-            RowDivider()
-            SwitchRow({ title: t('允许网页读取与搜索'), icon: $r('sys.symbol.doc_text'), compId: 'web-enabled', isOn: this.settings.webEnabled,
+            RowDivider({ inset: 58 })
+            SwitchRow({ iconTint: $r('app.color.model_text_ink'), title: t('允许网页读取与搜索'), icon: $r('sys.symbol.doc_text'), compId: 'web-enabled', isOn: this.settings.webEnabled,
               subtitle: t('不影响模型服务与浏览器权限。'), disabled: !this.canEdit(), highlighted: this.searchTarget === 'web-enabled',
               onChange: (value: boolean) => this.saveToggle('webEnabled', value) })
-            RowDivider()
-            NavRow({ title: t('搜索服务'), icon: $r('sys.symbol.magnifyingglass'), subtitle: searchSettingsSummary(this.app.productivity.options?.search), compId: 'open-search-settings',
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: this.appearance.accent, title: t('搜索服务'), icon: $r('sys.symbol.magnifyingglass'), subtitle: searchSettingsSummary(this.app.productivity.options?.search), compId: 'open-search-settings',
               disabled: !this.canEdit(), onTap: this.onSearch })
-            RowDivider()
-            NavRow({ title: t('邮箱连接'), icon: $r('sys.symbol.doc_text'), subtitle: t('只读访问邮件，为助手和卡片提供数据'), compId: 'open-mail-settings', onTap: this.onMail })
-            RowDivider()
-            NavRow({ title: t('知识库'), icon: $r('sys.symbol.doc_text'), subtitle: t('为助手连接可检索的资料源'),
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: this.appearance.accent, title: t('邮箱连接'), icon: $r('sys.symbol.envelope'), subtitle: t('只读访问邮件，为助手和卡片提供数据'), compId: 'open-mail-settings', onTap: this.onMail })
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: this.appearance.accent, title: t('知识库'), icon: $r('sys.symbol.bookmark_notepad'), subtitle: t('为助手连接可检索的资料源'),
               compId: 'open-knowledge-base-settings', onTap: this.onKnowledgeBases })
-            RowDivider()
-            SwitchRow({ title: t('应用内浏览器'), icon: $r('sys.symbol.worldclock'), compId: 'browser-enabled', isOn: this.browser.policy === 'enabled',
+            RowDivider({ inset: 58 })
+            SwitchRow({ iconTint: this.appearance.accent, title: t('应用内浏览器'), icon: $r('sys.symbol.worldclock'), compId: 'browser-enabled', isOn: this.browser.policy === 'enabled',
               highlighted: this.searchTarget === 'browser-enabled',
               subtitle: this.browser.policy === 'unset' ? t('尚未设置，首次使用时询问。') : this.browser.policy === 'disabled' ? t('已关闭，助手不会再次请求启用。') : t('允许助手操作网页；你可以随时接管。'),
               disabled: this.browser.permissionSaving || !this.app.ready || this.app.saveError.length > 0,
@@ -279,12 +280,12 @@ export struct SettingsPanel {
                 .onClick(async () => { try { await this.browser.setEnabled(false); }
                   catch (error) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message }); } })
             }
-            RowDivider()
-            NavRow({ title: 'Skills', compId: 'open-skills', icon: $r('sys.symbol.wand_and_stars'),
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.model_image_ink'), title: 'Skills', compId: 'open-skills', icon: $r('sys.symbol.wand_and_stars'),
               value: t('{0} 个已启用', [this.app.extensions.skills.filter((skill) => skill.enabled).length]),
               disabled: !this.canEdit(), onTap: () => this.onSkills() })
-            RowDivider()
-            NavRow({ title: t('MCP 服务'), compId: 'open-mcp', icon: $r('sys.symbol.connection'),
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: this.appearance.accent, title: t('MCP 服务'), compId: 'open-mcp', icon: $r('sys.symbol.connection'),
               disabled: !this.canEdit(), onTap: () => this.onTools('mcp') })
           }
         }
@@ -293,16 +294,15 @@ export struct SettingsPanel {
         SectionHeader({ title: t('界面与语言') })
         GroupCard() {
           Column() {
-            NavRow({ title: t('界面与外观'), icon: $r('sys.symbol.paintpalette'),
+            NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('界面与外观'), icon: $r('sys.symbol.paintpalette'),
               compId: 'open-appearance', onTap: () => this.onAppearance() })
-            RowDivider()
-            NavRow({ title: t('语言'), icon: $r('sys.symbol.translate'), value: languageName(this.language),
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('语言'), icon: $r('sys.symbol.translate'), value: languageName(this.language),
               compId: 'open-language', disabled: !this.canEdit(), onTap: this.onLanguage })
-            RowDivider()
+            RowDivider({ inset: 58 })
             Row({ space: Space.xs }) {
               Row({ space: Space.md }) {
-                SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(20).fontColor([$r('app.color.text_secondary')])
-                  .width(28).accessibilityLevel('no')
+                SettingsGlyph({ icon: $r('sys.symbol.square_and_pencil'), tint: this.appearance.accent })
                 Text(t('启动时打开')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
                   .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               }.layoutWeight(1)
@@ -323,13 +323,13 @@ export struct SettingsPanel {
         SectionHeader({ title: t('数据与用量') })
         GroupCard() {
           Column() {
-            NavRow({ title: t('Token 用量'), compId: 'open-usage',
+            NavRow({ iconTint: this.appearance.accent, title: t('Token 用量'), compId: 'open-usage',
               icon: $r('sys.symbol.clock'), onTap: () => this.onUsage() })
-            RowDivider()
-            NavRow({ title: t('存储空间'), compId: 'open-storage', icon: $r('sys.symbol.externaldrive'),
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('存储空间'), compId: 'open-storage', icon: $r('sys.symbol.externaldrive'),
               subtitle: t('查看分类占用并清理缓存'), disabled: !this.canEdit(), onTap: () => this.onStorage() })
-            RowDivider()
-            NavRow({ title: t('备份与恢复'), compId: 'open-backup', icon: $r('sys.symbol.folder_badge_plus'),
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('备份与恢复'), compId: 'open-backup', icon: $r('sys.symbol.folder_badge_plus'),
               disabled: !this.canEdit(), onTap: () => this.onBackup() })
           }
         }
@@ -338,14 +338,14 @@ export struct SettingsPanel {
         SectionHeader({ title: t('帮助与关于') })
         GroupCard() {
           Column() {
-            NavRow({ title: t('使用帮助'), icon: $r('sys.symbol.questionmark_circle'), compId: 'open-help', onTap: () => this.onSupport('help') })
-            RowDivider()
-            NavRow({ title: t('评分和评论'), icon: $r('sys.symbol.star'), compId: 'open-rating', onTap: () => this.onSupport('rating') })
-            RowDivider()
-            NavRow({ title: t('关于 Tinybot'), icon: $r('sys.symbol.info_circle'), compId: 'open-about', onTap: () => this.onSupport('about') })
+            NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('使用帮助'), icon: $r('sys.symbol.questionmark_circle'), compId: 'open-help', onTap: () => this.onSupport('help') })
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.warning'), title: t('评分和评论'), icon: $r('sys.symbol.star'), compId: 'open-rating', onTap: () => this.onSupport('rating') })
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('关于 Tinybot'), icon: $r('sys.symbol.info_circle'), compId: 'open-about', onTap: () => this.onSupport('about') })
             if (this.developerEnabled) {
-              RowDivider()
-              NavRow({ title: t('开发者模式'), icon: $r('sys.symbol.wrench_and_screwdriver'), subtitle: t('性能统计、慢操作与诊断日志'), compId: 'open-developer', onTap: () => this.onSupport('developer') })
+              RowDivider({ inset: 58 })
+              NavRow({ iconTint: this.appearance.accent, title: t('开发者模式'), icon: $r('sys.symbol.wrench_and_screwdriver'), subtitle: t('性能统计、慢操作与诊断日志'), compId: 'open-developer', onTap: () => this.onSupport('developer') })
             }
           }
         }

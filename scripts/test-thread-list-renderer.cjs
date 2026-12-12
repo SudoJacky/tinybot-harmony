@@ -92,13 +92,24 @@ ${cls('ThreadSection').getText(tree)}
 class Sidebar extends ViewPU { ${cls('ThreadList').members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
 mount() { ${mount}; } saveFromEditor() { return (${saveProject})(); } }
 class RowProbe extends ViewPU {
-${cls('ThreadRow').members.filter(n => ['active', 'actions', 'locked'].includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
+${cls('ThreadRow').members.filter(n => ['active', 'actions', 'locked', 'matchOffset', 'matchPrefix'].includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
 mount() { ${rowUpdates.join(';')}; this.actions(); }
 mountSelection() { ${checkboxUpdate}; } selectFromRow() { return (${rowClick})(); }
 longPress() { (${rowLongPress})(); } dismissMenu() { (${rowMenuOptions}).onDisappear(); }
 shadow() { return ${rowShadow}; }
 }
 exports.Sidebar = Sidebar; exports.RowProbe = RowProbe;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
+{
+  const row = Object.assign(new globals.exports.RowProbe(), { workbench: false, query: ' 鸭川 ',
+    searchExcerpt: '请安排三天的京都旅行，想去哲学之道和鸭川。' });
+  assert.equal(row.matchPrefix(), '…旅行，想去哲学之道和');
+  row.searchExcerpt = '很久以前🌱123456789Duck';
+  row.query = 'duck';
+  assert.equal(row.matchPrefix(), '…🌱123456789');
+  row.workbench = true;
+  assert.equal(row.matchPrefix(), '很久以前🌱123456789');
+  console.log('PASS mobile search keeps matches near the start, preserves code points and leaves desktop context intact');
+}
 const cache = new Map();
 function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');

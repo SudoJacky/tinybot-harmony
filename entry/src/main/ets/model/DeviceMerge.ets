@@ -91,6 +91,7 @@ export async function mergeDeviceData(local: AppData, remote: AppData): Promise<
       thread.draft = current.draft; thread.attachments = current.attachments;
       thread.pendingInputs = current.pendingInputs;
     }
+    thread.memoryPending = current?.memoryPending;
     thread.queuePaused = true; thread.toolApprovalMode = undefined;
     if (current) { local.threads[local.threads.indexOf(current)] = thread; } else { local.threads.push(thread); }
     accepted.push(thread);

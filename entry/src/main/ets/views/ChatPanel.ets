@@ -62,7 +62,9 @@ import { MessageBubble } from './MessageBubble';
 import { ImageViewer } from './ImageViewer';
 import { InputQueuePanel } from './InputQueuePanel';
 import { ContextDetails } from './ContextDetails';
-import { Btn, Font, Motion, Radius, Space, fileSize } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, fileSize, gradientColor } from '../common/Theme';
+import { ChatHorizon } from './ChatHorizon';
+import { ProviderGlyph } from '../common/ProviderBrand';
 import { Banner, IconBadge, IconButton } from '../common/Widgets';
 import { WindowViewport } from '../viewmodel/WindowViewport';
 import { MessageData } from '../model/Conversation';
@@ -1128,6 +1130,14 @@ export struct ChatPanel {
     this.showSpeechKeyboard();
   }
 
+  private startSkill(): void {
+    if (this.app.draft || !this.canAttach()) { return; }
+    this.app.setDraft('$');
+    this.composerSelectionStart = 1;
+    this.composerSelectionEnd = 1;
+    this.queueComposerFocus(1, '$');
+  }
+
   // The popup delay must never carry an action into another route or conversation.
   private dismissPlusMenu(action: () => void): void {
     clearTimeout(this.plusMenuTimer);
@@ -1199,9 +1209,11 @@ export struct ChatPanel {
   projectMenu() {
     Menu() {
       MenuItemGroup({ header: this.projectMenuHeader }) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('普通聊天') })).onClick(() => { this.switchWorkspace(); })
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('普通聊天'), icon: $r('sys.symbol.text_bubble_left_2'),
+          selected: !this.thread.projectId })).onClick(() => { this.switchWorkspace(); })
         ForEach(this.app.projects, (project: ProjectData) => {
-          MenuItem(() => materialMenuContent.bind(this)({ label: project.name })).onClick(() => { this.switchWorkspace(project.id); })
+          MenuItem(() => materialMenuContent.bind(this)({ label: project.name, icon: $r('sys.symbol.folder'),
+            selected: this.thread.projectId === project.id })).onClick(() => { this.switchWorkspace(project.id); })
         }, (project: ProjectData) => project.id)
       }
     }
@@ -1223,6 +1235,25 @@ export struct ChatPanel {
   }
 
   @Builder
+  phoneWorkspace() {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.thread.projectId ? $r('sys.symbol.folder') : $r('sys.symbol.text_bubble_left_2'))
+          .fontSize(15).fontColor([this.appearance.accent])
+        Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
+          .fontColor(this.appearance.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: Math.max(100, Math.min(220, this.panelWidth - 140)) })
+        Chevron({ pointing: 'down', tint: this.appearance.accent, subtle: true })
+      }
+    }.id('phone-project-picker').height(36).padding({ left: 13, right: 12 })
+    .backgroundColor(gradientColor(this.appearance.accent, 0.085))
+    .enabled(!this.app.busy && !this.app.saveError)
+    .accessibilityText(t('工作区') + ' · ' + (this.app.activeProject?.name || t('普通聊天')))
+    .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+    .bindMenu(this.projectMenu, { systemMaterial: this.appearance.menu, mask: false })
+  }
+
+  @Builder
   welcome() {
     if (this.workbench) {
       Column({ space: 12 }) {
@@ -1237,30 +1268,43 @@ export struct ChatPanel {
       }.id('workbench-welcome').width('100%').layoutWeight(this.centeredWelcome() ? 0 : 1).justifyContent(FlexAlign.Center)
         .padding({ left: 20, right: 20, bottom: this.centeredWelcome() ? Space.lg : 0 })
     } else {
-    Scroll() {
-      Column({ space: Space.md }) {
-        if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
-        Image($r('app.media.tinybot')).width(56).height(56)
-          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.6, y: 0.6 }))
-            .animation({ curve: curves.springMotion(0.5, 0.7) }))
-        Text(t("今天想一起做点什么？")).fontFamily(this.appearance.fontFamily).fontSize(Font.headline).fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary')).textAlign(TextAlign.Center)
-          .margin({ bottom: Space.md }).transition(Motion.rise(1))
-        if (!this.app.configured) {
-          Column({ space: 10 }) {
-            Text(t("先连接一个模型服务")).fontFamily(this.appearance.fontFamily).fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.appearance.onAccentContainer)
-            Text(t("支持 OpenAI、Anthropic 等协议，密钥保存在系统安全存储中。")).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19)
-              .textAlign(TextAlign.Center).fontColor(this.appearance.onAccentContainer)
-            Button(t("连接你的模型")).fontFamily(this.appearance.fontFamily).id('setup-model').attributeModifier(Btn.primary).width('100%')
-              .onClick(() => this.onSettings())
-          }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor(this.appearance.accentContainer)
-          .transition(Motion.rise(3))
-        }
-        if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
-      }.width('100%').constraintSize({ minHeight: this.centeredWelcome() ? 0 : '100%' })
-      .padding({ left: 20, right: 20, top: this.centeredWelcome() ? 0 : this.topInset + Space.lg, bottom: Space.md })
-    }.layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
+      Scroll() {
+        Column({ space: Space.md }) {
+          if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
+          if (this.centeredWelcome() && this.panelHeight >= 620) {
+            ChatHorizon().width('88%').constraintSize({ maxWidth: 270 }).height(this.panelHeight >= 700 ? 136 : 106)
+          } else if (!this.keyboardVisibleInLayout()) {
+            Image($r('app.media.tinybot')).width(48).height(48)
+          }
+          Text(t("今天想一起做点什么？")).fontFamily(this.appearance.fontFamily).fontSize(Font.headline).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary')).textAlign(TextAlign.Center)
+            .transition(this.appearance.effectStrength > 0 ? Motion.rise(1) : TransitionEffect.IDENTITY)
+          if (!this.remoteSession && this.app.projects.length > 0 && !this.keyboardVisibleInLayout()) {
+            if (!this.hasDraft() && !this.app.draft.length && this.app.canSwitchThreadWorkspace(this.thread.id)) {
+              this.phoneWorkspace()
+            } else if (this.thread.projectId) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.folder')).fontSize(15).fontColor([$r('app.color.text_secondary')])
+                Text(this.app.activeProject?.name).fontFamily(this.appearance.fontFamily).fontSize(13)
+                  .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }.height(36).constraintSize({ maxWidth: '90%' })
+            }
+          }
+          if (!this.app.configured) {
+            Column({ space: 10 }) {
+              Text(t("先连接一个模型服务")).fontFamily(this.appearance.fontFamily).fontSize(15).fontWeight(FontWeight.Medium)
+                .fontColor(this.appearance.onAccentContainer)
+              Text(t("支持 OpenAI、Anthropic 等协议，密钥保存在系统安全存储中。")).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19)
+                .textAlign(TextAlign.Center).fontColor(this.appearance.onAccentContainer)
+              Button(t("连接你的模型")).fontFamily(this.appearance.fontFamily).id('setup-model').attributeModifier(Btn.primary).width('100%')
+                .onClick(() => this.onSettings())
+            }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor(this.appearance.accentContainer)
+            .transition(this.appearance.effectStrength > 0 ? Motion.rise(2) : TransitionEffect.IDENTITY)
+          }
+          if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
+        }.width('100%').constraintSize({ minHeight: this.centeredWelcome() ? 0 : '100%' })
+        .padding({ left: 20, right: 20, top: this.centeredWelcome() ? 0 : this.topInset + Space.lg, bottom: Space.md })
+      }.layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
     }
   }
 
@@ -1425,16 +1469,17 @@ export struct ChatPanel {
   }
 
   @Builder
-  plusTile(icon: Resource, label: string, compId: string, enabled: boolean, action: () => void) {
+  plusTile(icon: Resource, tint: ResourceColor, label: string, compId: string, enabled: boolean, action: () => void) {
     Column({ space: 8 }) {
-      Column() {
-        SymbolGlyph(icon).fontSize(24).fontColor([this.appearance.accent])
-      }.width(56).height(56).borderRadius(Radius.lg).justifyContent(FlexAlign.Center)
-      .backgroundColor($r('app.color.surface'))
-      Text(label).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-        .maxLines(2).textAlign(TextAlign.Center)
+      Stack() {
+        SymbolGlyph(icon).fontSize(23).fontColor([tint])
+      }.width(46).height(46).borderRadius(16).backgroundColor(gradientColor(tint, 0.11))
+      Text(label).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary'))
+        .maxLines(2).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .id(compId).layoutWeight(1).opacity(enabled ? 1 : 0.4).enabled(enabled)
+    .id(compId).layoutWeight(1).padding({ top: 14, bottom: 12, left: 4, right: 4 })
+    .backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
+    .opacity(enabled ? 1 : 0.4).enabled(enabled).accessibilityGroup(true).accessibilityText(label)
     .hoverEffect(enabled ? HoverEffect.Highlight : HoverEffect.None)
     .clickEffect(enabled && this.appearance.effectStrength > 0 ? Motion.press : null)
     .onClick(action)
@@ -1504,18 +1549,22 @@ export struct ChatPanel {
   @Builder
   plusSheet() {
     Scroll() {
-      Column({ space: Space.lg }) {
-        Row() {
-          this.plusTile($r('sys.symbol.picture'), t("图片"), 'attach-photo',
+      Column({ space: Space.md }) {
+        Row({ space: 10 }) {
+          this.plusTile($r('sys.symbol.picture'), $r('app.color.model_image_ink'), t("图片"), 'attach-photo',
             this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('photo')))
-          this.plusTile($r('sys.symbol.camera'), t('拍照'), 'attach-camera',
+          this.plusTile($r('sys.symbol.camera'), this.appearance.accent, t('拍照'), 'attach-camera',
             this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('camera')))
-          this.plusTile($r('sys.symbol.doc_text'), t("文本文件"), 'attach-text',
+          this.plusTile($r('sys.symbol.doc_text'), $r('app.color.model_text_ink'), t("文本文件"), 'attach-text',
             this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('file')))
-          this.plusTile($r('sys.symbol.pencil_tip'), t('画板'), 'attach-drawing',
+        }.width('100%').alignItems(VerticalAlign.Top)
+        Row({ space: 10 }) {
+          this.plusTile($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'attach-drawing',
             this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.openDrawing()))
-          this.plusTile($r('sys.symbol.folder'), t("工作区"), 'open-workspace', !this.app.busy,
+          this.plusTile($r('sys.symbol.folder'), $r('app.color.model_text_ink'), t("工作区"), 'open-workspace', !this.app.busy,
             () => { this.showPlus = false; this.onFiles(); })
+          this.plusTile($r('sys.symbol.link'), this.appearance.accent, t('引用对话'), 'add-thread-reference',
+            this.canAttach() && this.thread.references.length < 4, () => this.fromSheet(() => this.addThreadReference()))
         }.width('100%').alignItems(VerticalAlign.Top)
         Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
           .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%').textAlign(TextAlign.Center)
@@ -1523,9 +1572,6 @@ export struct ChatPanel {
           Button(t('在其他设备执行')).attributeModifier(Btn.tonal).width('100%').enabled(this.canRouteText())
             .onClick(() => this.fromSheet(() => this.onDeviceGroup(this.app.draft)))
         }
-        Button(t('引用其他会话')).fontFamily(this.appearance.fontFamily).id('add-thread-reference').attributeModifier(Btn.tonal).width('100%')
-          .enabled(this.canAttach() && this.thread.references.length < 4)
-          .onClick(() => this.fromSheet(() => this.addThreadReference()))
       }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
     }.width('100%').scrollBar(BarState.Off).align(Alignment.Top)
   }
@@ -1781,10 +1827,17 @@ export struct ChatPanel {
     this.composerSelectionStart = next.caret; this.composerSelectionEnd = next.caret;
     this.queueComposerFocus(next.caret, next.text);
   }
+  private canReference(item: ThreadViewModel): boolean {
+    if (item.sideChat || item.id === this.thread.id || this.thread.references.some((ref) => ref.threadId === item.id)) {
+      return false;
+    }
+    // Older turns may still be on disk. referenceThread hydrates and checks the selected transcript.
+    return (item.historySize || 0) > item.records.length ||
+      item.records.some((message) => message.role === 'assistant' && message.status === 'complete');
+  }
   private referenceMatches(): ThreadViewModel[] {
     const query = (referenceQuery(this.app.draft) || '').trim().toLowerCase();
-    return this.app.threads.filter((item) => !item.sideChat && item.id !== this.thread.id && item.records.some((message) => message.role === 'assistant' && message.status === 'complete') &&
-      !this.thread.references.some((ref) => ref.threadId === item.id) && item.title.toLowerCase().includes(query))
+    return this.app.threads.filter((item) => item.title.toLowerCase().includes(query) && this.canReference(item))
       .sort((a, b) => Number(!!this.thread.projectId && b.projectId === this.thread.projectId) -
         Number(!!this.thread.projectId && a.projectId === this.thread.projectId) || b.updatedAt - a.updatedAt).slice(0, 6);
   }
@@ -1953,7 +2006,7 @@ export struct ChatPanel {
   private modelMenuHeight(): number {
     const choices = this.app.modelChoices;
     const providerCount = new Set(choices.map((choice) => choice.providerId)).size;
-    const height = choices.length === 0 ? 240 : Math.max(188, 80 + providerCount * 30 + choices.length * 54);
+    const height = choices.length === 0 ? 240 : Math.max(188, 82 + providerCount * 38 + choices.length * 54);
     return Math.min(this.popupHeightLimit(this.modelButtonTop, 380), height + (this.app.error.length > 0 ? 56 : 0));
   }
 
@@ -1976,12 +2029,18 @@ export struct ChatPanel {
   @Builder
   modelButton() {
     Button({ type: ButtonType.Capsule }) {
-      Text(this.thread.modelRef?.modelId || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
-        .fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Row({ space: 6 }) {
+        ProviderGlyph({ preset: this.selectedProvider()?.presetId || '', iconSize: 15 })
+        Text(this.thread.modelRef?.modelId || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
+          .flexShrink(1).fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Chevron({ pointing: 'down', subtle: true, tint: $r('app.color.text_secondary') })
+          .rotate({ angle: this.showModelMenu ? 180 : 0 })
+          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
+      }
     }.id('composer-model-picker').height(COMPOSER_FOOTER_CONTROL_HEIGHT)
       .responseRegion(this.composerFooterTouchRegion())
       .constraintSize({ minWidth: 64, maxWidth: Math.max(64, Math.min(220, this.panelWidth / 2)) })
-      .padding({ left: 12, right: 12 }).backgroundColor(Color.Transparent)
+      .padding({ left: 10, right: 8 }).backgroundColor(this.showModelMenu ? this.appearance.accentTint : $r('app.color.surface'))
       .border({ width: 0.5, color: $r('app.color.divider') }).focusOnTouch(false)
       .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .enabled(this.app.ready && !this.app.busy && !this.thread.archived && !this.app.saveError &&
@@ -2392,7 +2451,7 @@ export struct ChatPanel {
     .animation({ duration: Motion.medium, curve: Motion.standard })
     // Anchor the sheet to the stable shell, not an add button that moves when the composer expands.
     .bindSheet($$this.showPlus, this.plusSheet(), { radius: Radius.sheet,
-      detents: [SheetSize.MEDIUM, SheetSize.LARGE], dragBar: true, showClose: false,
+      height: SheetSize.FIT_CONTENT, dragBar: true, showClose: false,
       backgroundColor: $r('app.color.page_background'), onDisappear: () => this.finishPlusAction()
     })
   }
@@ -2470,6 +2529,32 @@ export struct ChatPanel {
   }
 
   @Builder
+  quickAction(icon: Resource, label: string, id: string, action: () => void) {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 5 }) {
+        SymbolGlyph(icon).fontSize(15).fontColor([this.appearance.accent])
+        Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }.id(id).height(38).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.surface'))
+      .border({ width: 0.5, color: $r('app.color.divider') }).accessibilityText(label)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(action)
+  }
+
+  @Builder
+  quickActions() {
+    Row({ space: 8 }) {
+      if (this.app.extensions.skills.some((item: SkillData) => item.enabled)) {
+        this.quickAction($r('sys.symbol.wand_and_stars'), t('技能'), 'welcome-skills', () => this.startSkill())
+      }
+      this.quickAction($r('sys.symbol.pencil_tip'), t('手绘'), 'welcome-draw', () => this.openDrawing())
+      if (this.app.threads.some((item: ThreadViewModel) => this.canReference(item))) {
+        this.quickAction($r('sys.symbol.text_bubble_left_2'), t('引用对话'), 'welcome-reference', () => this.addThreadReference())
+      }
+    }.width('100%').justifyContent(FlexAlign.Center).margin({ top: 12 })
+  }
+
+  @Builder
   chatBody() {
     Column() {
       this.historySwipeSpace()
@@ -2481,7 +2566,9 @@ export struct ChatPanel {
             this.messageList()
           }
         }.width('100%').height(this.centeredWelcome() ? 'auto' : '100%').zIndex(this.sendingMessageId ? 1 : 0)
-          .visibility(this.emptyConversation() && this.voiceOverlayVisible() ? Visibility.Hidden : Visibility.Visible)
+          .visibility(this.emptyConversation() && (this.voiceOverlayVisible() ||
+            (!this.workbench && this.keyboardVisibleInLayout() && (this.skillSuggested() || this.referenceSuggested()))) ?
+            Visibility.Hidden : Visibility.Visible)
       }.id('chat-swipe-area').layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').zIndex(this.sendingMessageId ? 1 : 0)
       // Normal priority lets nested horizontal scrollers keep their gestures. The composer
       // stays outside this region so selecting or moving through draft text does not open history.
@@ -2577,6 +2664,10 @@ export struct ChatPanel {
           .enabled(!this.voiceOverlayVisible())
           .hitTestBehavior(this.voiceOverlayVisible() ? HitTestMode.None : HitTestMode.Default)
           .accessibilityLevel(this.voiceOverlayVisible() ? 'no-hide-descendants' : 'auto')
+        if (!this.workbench && !this.remoteSession && this.centeredWelcome() && this.panelHeight >= 660 &&
+          this.panelWidth >= 316 && this.app.configured && !this.composerExpanded() && !this.voiceMode && this.canAttach()) {
+          this.quickActions()
+        }
         if (!this.remoteSession && this.workbench && this.account.ready && !this.account.signedIn) {
           Row({ space: 8 }) {
             Text(t('登录华为账号后即可使用 AI 生成功能。')).fontSize(12).fontColor($r('app.color.text_secondary')).layoutWeight(1)

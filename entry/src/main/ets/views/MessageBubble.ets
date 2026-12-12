@@ -299,10 +299,19 @@ export struct MessageBubble {
   @State private previewAnchorId: string = '';
   private previewZoomed: boolean = false;
   @State private branchInteracting: boolean = false;
+  @State private copiedId: string = '';
+  private copyTimer: number = -1;
+  private copySequence: number = 0;
   private answerProjections: Map<number, AnswerStepProjection> = new Map();
 
   private timeline(): TimelineEntry[] { return this.message.timeline; }
   aboutToAppear(): void { this.settled = this.turnStatus === 'complete'; }
+
+  aboutToDisappear(): void {
+    this.copySequence++;
+    clearTimeout(this.copyTimer);
+    this.copiedId = '';
+  }
 
   private generatedImages(): ImageDelivery[] {
     const latest = latestImageDelivery(this.message.stepViews, this.turnStatus === 'generating');
@@ -413,11 +422,26 @@ export struct MessageBubble {
     return last.waiting ? t('连接暂时失败，{0} 秒后重试（{1}/2），可随时停止。', [last.delayMs / 1000, last.attempt]) : t('正在重试（{0}/2）', [last.attempt]);
   }
 
-  private async copy(): Promise<void> {
+  private async copy(inline: boolean = false): Promise<void> {
+    const request = ++this.copySequence;
+    const id = this.message.id;
     try {
       await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.message.content));
+    } catch (_) {
+      if (request === this.copySequence) {
+        this.copiedId = '';
+        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本选择复制。") });
+      }
+      return;
+    }
+    if (request !== this.copySequence || id !== this.message.id) { return; }
+    if (inline) {
+      clearTimeout(this.copyTimer);
+      this.copiedId = id;
+      this.copyTimer = setTimeout(() => { this.copiedId = ''; }, 1500);
+    } else {
       this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("已复制") });
-    } catch (_) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本选择复制。") }); }
+    }
   }
 
   private images(): Attachment[] { return this.message.attachments.filter((item) => item.mime === 'image/jpeg' && !item.browserAnnotation); }
@@ -507,13 +531,15 @@ export struct MessageBubble {
 
   @Builder
   actionButton(icon: Resource, label: string, compId: string, action: () => void,
-    enabled: () => boolean = () => true, iconKind: 'symbol' | 'branch' | 'reading' = 'symbol') {
+    enabled: () => boolean = () => true, iconKind: 'symbol' | 'branch' | 'reading' | 'copy' = 'symbol') {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
       if (iconKind === 'branch') {
         AnimatedIcon({ iconName: 'branch', interacting: this.branchInteracting && enabled() })
       } else {
-        SymbolGlyph(iconKind === 'reading' && this.readingMessageId === this.message.id ? $r('sys.symbol.stop_circle_fill') : icon)
-          .fontSize(18).fontColor([$r('app.color.text_secondary')])
+        SymbolGlyph(iconKind === 'copy' && this.copiedId === this.message.id ? $r('sys.symbol.checkmark_circle_fill') :
+          iconKind === 'reading' && this.readingMessageId === this.message.id ? $r('sys.symbol.stop_circle_fill') : icon)
+          .fontSize(18).fontColor([iconKind === 'copy' && this.copiedId === this.message.id ?
+            this.appearance.accent : $r('app.color.text_secondary')])
       }
     }.fontFamily(this.appearance.fontFamily).id(compId).width(36).height(this.desktop ? 34 : 44).padding(0).borderRadius(8).enabled(enabled())
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
@@ -530,7 +556,8 @@ export struct MessageBubble {
         if (event.type === TouchType.Down) { this.branchInteracting = true; }
         else if (event.type === TouchType.Up || event.type === TouchType.Cancel) { this.branchInteracting = false; }
       })
-      .accessibilityText(iconKind === 'reading' && this.readingMessageId === this.message.id ? t('停止朗读') : label).onClick(action)
+      .accessibilityText(iconKind === 'copy' && this.copiedId === this.message.id ? t('已复制') :
+        iconKind === 'reading' && this.readingMessageId === this.message.id ? t('停止朗读') : label).onClick(action)
   }
 
   // Stamps model output at the far end of its action row, on the same line as the controls.
@@ -545,7 +572,8 @@ export struct MessageBubble {
     Row() {
       Flex({ wrap: FlexWrap.Wrap, justifyContent: this.message.role === 'user' ? FlexAlign.End : FlexAlign.Start }) {
         if (this.message.content.length > 0) {
-          this.actionButton($r('sys.symbol.rectangle_on_rectangle'), t('复制'), 'copy-' + this.message.id, () => this.copy())
+          this.actionButton($r('sys.symbol.rectangle_on_rectangle'), t('复制'), 'copy-' + this.message.id, () => this.copy(true),
+            () => true, 'copy')
           this.actionButton($r('sys.symbol.rectangle_line_2_right_viewfinder'), t('选择文本'), 'select-text-' + this.message.id, () => this.selectText())
         }
         if (this.message.role === 'assistant' && this.message.content.trim().length > 0) {

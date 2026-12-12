@@ -12,7 +12,7 @@ import { RequestUsage } from '../model/Usage';
 import { ContextTokenItem, draftBreakdown } from '../model/ContextBreakdown';
 import { ThreadReference, referenceContext } from '../model/ThreadReferences';
 import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
-import { Attachment, ProductivityData, defaultProductivity } from '../model/Productivity';
+import { Attachment, MemoryScope, ProductivityData, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels } from '../model/ProviderProfiles';
@@ -108,6 +108,7 @@ export class ChatViewModel {
   loading: boolean = false;
   busy: boolean = false;
   canNavigate: boolean = false;
+  memoryReviewRunning: boolean = false;
   runningThreadIds: string[] = [];
   get sharedBusy(): boolean { return this.busy || this.runningThreadIds.length > 0; }
   generating: boolean = false;
@@ -245,6 +246,7 @@ export class ChatViewModel {
   }
   private projectState(state: SessionState): void {
     this.canNavigate = state.canNavigate === true;
+    this.memoryReviewRunning = state.memoryReviewRunning === true;
     const running = state.runningThreadIds || [];
     if (running.join(',') !== this.runningThreadIds.join(',')) { this.runningThreadIds = running; }
     this.phase = state.phase;
@@ -392,10 +394,24 @@ export class ChatViewModel {
   saveProductivity(value: ProductivityData): Promise<boolean> { return this.requireSession().saveProductivity(value); }
   saveImageGeneration(value?: ImageGenerationConfig): Promise<boolean> { return this.requireSession().saveImageGeneration(value); }
   saveSearch(draft: SearchDraft): Promise<boolean> { return this.requireSession().saveSearch(draft); }
-  refreshMemoryContext(): Promise<boolean> { return this.requireSession().refreshMemoryContext(); }
+  reviewMemoriesNow(): void { this.requireSession().reviewMemoriesNow(); }
+  get latestMemoryReview(): ThreadViewModel | undefined {
+    let latest: ThreadViewModel | undefined;
+    for (const thread of this.threads) {
+      if (!thread.archived && thread.memoryReview && thread.memoryReview.updatedAt > (latest?.memoryReview?.updatedAt || 0)) {
+        latest = thread;
+      }
+    }
+    return latest;
+  }
+  get pendingMemoryCount(): number {
+    return this.threads.reduce((total: number, thread: ThreadViewModel) => total + (thread.archived ? 0 : thread.pendingMemoryCount), 0);
+  }
   proposeMemory(messageId: string): Promise<string[]> { return this.requireSession().proposeMemory(messageId); }
   cancelMemoryDraft(): void { this.requireSession().cancelMemoryDraft(); }
-  saveMemoryDraft(threadId: string, messageId: string, items: string[], global: boolean): Promise<number> { return this.requireSession().saveMemoryDraft(threadId, messageId, items, global); }
+  saveMemoryDraft(threadId: string, messageId: string, items: string[], scope: MemoryScope): Promise<number> {
+    return this.requireSession().saveMemoryDraft(threadId, messageId, items, scope);
+  }
   receiveFromDevice(apply: (snapshot: AppData) => Promise<AppData>): Promise<boolean> {
     return this.requireSession().receiveFromDevice(apply);
   }
@@ -467,6 +483,9 @@ export class ChatViewModel {
   removeThreadReference(id: string): Promise<boolean> { return this.requireSession().removeThreadReference(id); }
   forkThread(messageId: string = ''): Promise<boolean> { return this.requireSession().forkThread(messageId); }
   newThread(projectId: string | undefined = this.active.projectId): Promise<boolean> { return this.requireSession().newThread(projectId || undefined); }
+  canSwitchThreadWorkspace(threadId: string): boolean {
+    return this.session?.canSwitchThreadWorkspace(threadId) === true;
+  }
   switchThreadWorkspace(threadId: string, projectId?: string): Promise<boolean> {
     return this.requireSession().switchThreadWorkspace(threadId, projectId);
   }

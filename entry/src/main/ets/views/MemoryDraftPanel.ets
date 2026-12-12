@@ -2,8 +2,10 @@ import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
-import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, BottomBar, EmptyState, GroupCard, SwitchRow } from '../common/Widgets';
+import { MemoryScope } from '../model/Productivity';
+import { MemoryScopePicker } from './MemoryScopePicker';
+import { gradientColor, Motion, Btn, Font, Radius, Space } from '../common/Theme';
+import { Banner, BottomBar, EmptyState } from '../common/Widgets';
 
 @Component
 export struct MemoryDraftPanel {
@@ -16,7 +18,7 @@ export struct MemoryDraftPanel {
   @State private selected: boolean[] = [];
   @State private loading: boolean = true;
   @State private saving: boolean = false;
-  @State private global: boolean = false;
+  @State private scope: MemoryScope = 'thread';
   @State private error: string = '';
   private disposed: boolean = false;
   aboutToAppear(): void { this.prepare(); }
@@ -28,6 +30,11 @@ export struct MemoryDraftPanel {
     } catch (error) { if (!this.disposed) { this.error = (error as Error).message; } }
     finally { if (!this.disposed) { this.loading = false; } }
   }
+  private projectLabel(): string {
+    const id = this.app.threads.find((thread) => thread.id === this.threadId)?.projectId;
+    if (!id) { return ''; }
+    return t('项目 · {0}', [this.app.projects.find((project) => project.id === id)?.name || t('未知项目')]);
+  }
   private chosen(): string[] { return this.items.filter((_item, index) => this.selected[index]); }
   private ready(): boolean { return !this.loading && !this.saving && !this.app.sharedBusy && this.chosen().length > 0 && this.chosen().every((item) => item.trim().length > 0); }
   private close(): void { if (this.saving) { return; } this.disposed = true; if (this.loading) { this.app.cancelMemoryDraft(); } this.onClose(); }
@@ -35,7 +42,7 @@ export struct MemoryDraftPanel {
     if (!this.ready()) { return; }
     this.saving = true; this.error = '';
     try {
-      const count = await this.app.saveMemoryDraft(this.threadId, this.messageId, this.chosen(), this.global);
+      const count = await this.app.saveMemoryDraft(this.threadId, this.messageId, this.chosen(), this.scope);
       this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: count ? t('已保存 {0} 条记忆', [count]) : t("这些记忆已存在，未重复添加") });
       this.onClose();
     } catch (error) { this.error = (error as Error).message; }
@@ -55,8 +62,9 @@ export struct MemoryDraftPanel {
     }
     .width('100%').alignItems(VerticalAlign.Top).padding({ left: Space.md, right: Space.sm, top: 4, bottom: 4 })
     .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
-    .border({ width: 1, color: this.selected[index] ? this.appearance.accentContainer : Color.Transparent })
-    .opacity(this.selected[index] ? 1 : 0.6)
+    .border({ width: 1, color: this.selected[index] ? this.appearance.accentOutline : $r('app.color.divider') })
+    .opacity(this.selected[index] ? 1 : 0.62)
+    .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
   }
 
   build() {
@@ -83,14 +91,15 @@ export struct MemoryDraftPanel {
                 SymbolGlyph($r('sys.symbol.plus')).fontSize(16).fontColor([this.appearance.accent])
                 Text(t("手动写一条")).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor(this.appearance.accent)
               }.id('memory-add-draft').width('100%').height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.lg)
-              .border({ width: 1, color: $r('app.color.divider'), style: BorderStyle.Dashed })
+              .backgroundColor(gradientColor(this.appearance.accent, 0.08))
+              .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
               .enabled(!this.saving).opacity(this.saving ? 0.4 : 1)
               .onClick(() => { this.items = this.items.concat(['']); this.selected = this.selected.concat([true]); })
             }
-            GroupCard() {
-              SwitchRow({ title: t("用于所有对话"), subtitle: this.global ? t("保存后会作为所有对话的背景资料") : t("默认仅用于当前对话"), isOn: this.global,
-                onChange: (value) => { if (!this.saving) { this.global = value; } } })
-            }
+            Text(t('生效范围')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
+              .width('100%').padding({ left: 4, top: Space.sm })
+            MemoryScopePicker({ scope: this.scope, projectLabel: this.projectLabel(), disabled: this.saving,
+              onSelect: (value: MemoryScope) => { this.scope = value; } })
             if (this.error) { Banner({ text: this.error }) }
           }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.lg })
         }.layoutWeight(1).width('100%').scrollBar(BarState.Off).align(Alignment.Top).edgeEffect(EdgeEffect.Spring).transition(Motion.contentEnter)

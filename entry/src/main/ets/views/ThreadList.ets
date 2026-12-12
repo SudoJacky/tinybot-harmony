@@ -25,7 +25,7 @@ import { ProjectFolderAccess } from '../services/ProjectFolderAccess';
 import { Cancellation } from '../services/Cancellation';
 import { webDavSettings, webDavShareRoot, WebDavSettings } from '../services/WebDavConnection';
 import { listWebDavDirectory, WebDavDirectoryEntry } from '../services/WebDavWorkspaceFiles';
-import { Btn, Font, Motion, Radius, Space, Styles, gradientColor } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, Styles, gradientColor, shortTime } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, GroupCard, IconButton, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
 
 const ROW_MENU_SIZE: number = 32;
@@ -80,7 +80,34 @@ struct ThreadRow {
   @State private hovered: boolean = false;
   @State private menuOpen: boolean = false;
 
-  private rowMinHeight(): number { return this.desktop ? 36 : 38; }
+  private rowMinHeight(): number { return this.desktop ? 36 : this.workbench ? 38 : 44; }
+
+  private matchOffset(): number {
+    return this.searchExcerpt.toLocaleLowerCase().indexOf(this.query.trim().toLocaleLowerCase());
+  }
+
+  private matchPrefix(): string {
+    const prefix = this.searchExcerpt.slice(0, this.matchOffset());
+    if (this.workbench || prefix.length <= 11) { return prefix; }
+    const chars = Array.from(prefix);
+    return chars.length > 11 ? '…' + chars.slice(-10).join('').trimStart() : prefix;
+  }
+
+  @Builder
+  excerpt() {
+    Text() {
+      if (this.matchOffset() < 0) {
+        Span(this.searchExcerpt)
+      } else {
+        Span(this.matchPrefix())
+        Span(this.searchExcerpt.slice(this.matchOffset(), this.matchOffset() + this.query.trim().length))
+          .fontColor(this.appearance.accent).fontWeight(FontWeight.Bold)
+        Span(this.searchExcerpt.slice(this.matchOffset() + this.query.trim().length))
+      }
+    }.fontFamily(this.appearance.fontFamily).fontSize(12).lineHeight(17).fontColor($r('app.color.text_secondary'))
+      .width('100%').maxLines(this.workbench ? 1 : 2).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .id('thread-match-' + this.thread.id)
+  }
 
   private rowKeyEvent(event: KeyEvent): void {
     if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_F2 ||
@@ -182,14 +209,17 @@ struct ThreadRow {
               SymbolGlyph($r('sys.symbol.pin_fill')).fontSize(13).fontColor([this.appearance.accent])
             }
             Column({ space: 2 }) {
-            Text(this.thread.displayTitle).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 13 : 15).maxLines(1).width('100%')
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontWeight(this.active() ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.workbench ? $r('app.color.text_primary') : this.active() ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
-            if (this.workbench && this.searchExcerpt) {
-              Text(this.searchExcerpt).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
+              Row({ space: 6 }) {
+                Text(this.thread.displayTitle).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 13 : 15).maxLines(1).layoutWeight(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontWeight(this.active() ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(!this.workbench && this.active() ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
+                if (!this.workbench && !this.selecting && this.thread.updatedAt > 0) {
+                  Text(shortTime(this.thread.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(11)
+                    .fontColor(this.active() ? this.appearance.accent : $r('app.color.text_secondary')).maxLines(1)
+                }
+              }.width('100%')
+              if (this.searchExcerpt) { this.excerpt() }
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           }.layoutWeight(1)
         }
@@ -216,7 +246,7 @@ struct ThreadRow {
     }
     .width(this.workbench && !this.thread.parentThreadId ? '100%' : 'calc(100% - 28vp)').borderRadius(this.workbench ? 10 : Radius.md)
     .backgroundColor(this.menuOpen ? $r('app.color.surface')
-      : (this.selecting ? this.selected : this.active()) ? $r('app.color.selection')
+      : (this.selecting ? this.selected : this.active()) ? this.workbench ? $r('app.color.selection') : this.appearance.accentContainer
         : this.hovered && !this.locked() ? $r('app.color.surface_variant') : Color.Transparent)
     .shadow(this.menuOpen ? ShadowStyle.OUTER_DEFAULT_SM : undefined)
     .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
@@ -231,7 +261,7 @@ struct ThreadRow {
       Path().commands(this.active() ? `M12 0 V${this.rowHeight / 2 - 8} Q12 ${this.rowHeight / 2} 20 ${this.rowHeight / 2} H28` : `M12 0 V${this.rowHeight}`)
         .stroke(this.appearance.accent).strokeDashArray([this.rowHeight + 28, this.rowHeight + 28])
         .strokeDashOffset(this.activePath ? 0 : this.rowHeight + 28)
-        .animation({ duration: Motion.drawer, curve: Motion.standard })
+        .animation({ duration: this.appearance.effectStrength > 0 ? Motion.drawer : 0, curve: Motion.standard })
     }.viewPort({ x: 0, y: 0, width: '28px', height: this.rowHeight + 'px' })
       .width(28).height(this.rowHeight).fill(Color.Transparent).strokeWidth('1.25px')
       .strokeLineCap(LineCapStyle.Round).position({ x: 0, y: 0 })
@@ -531,7 +561,7 @@ export struct ThreadList {
     this.visibleCounts = next;
   }
   private toggleGroup(id: string): void {
-    this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.standard }, () => {
+    this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard }, () => {
       this.collapsedProjects = this.collapsedProjects.includes(id) ? this.collapsedProjects.filter((item) => item !== id) : this.collapsedProjects.concat(id);
     });
   }
@@ -1006,18 +1036,20 @@ export struct ThreadList {
             if (this.workbench) {
               SymbolGlyph($r('sys.symbol.folder')).fontSize(18).fontColor([$r('app.color.text_tertiary')])
             } else {
-              Chevron({ pointing: 'down' })
+              SymbolGlyph(id ? $r('sys.symbol.folder') : $r('sys.symbol.text_bubble_left_2')).fontSize(17)
+                .fontColor([id ? $r('app.color.model_text_ink') : this.appearance.accent])
             }
           }.width(24).height(24)
-            .rotate({ angle: this.workbench || this.groupOpen(id) ? 0 : -90, centerX: '50%', centerY: '50%' })
-            .animation({ duration: Motion.medium, curve: Motion.standard })
+            .backgroundColor(this.workbench ? Color.Transparent : id ? $r('app.color.model_text_fill') : this.appearance.accentContainer)
+            .borderRadius(8)
           Text(this.sectionTitle(id)).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).maxLines(1).layoutWeight(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor((this.app.active.projectId || (this.app.active.importSource === 'deepseek' ? DEEPSEEK_IMPORT_GROUP : '')) === id ?
               this.appearance.accent : $r('app.color.text_secondary'))
-          if (this.desktop) {
+          if (this.desktop || !this.workbench) {
             Chevron({ pointing: 'down' })
               .rotate({ angle: this.groupOpen(id) ? 0 : -90 }).accessibilityLevel('no')
+              .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
           }
         }.width('100%')
       }.fontFamily(this.appearance.fontFamily).id('project-group-' + (id || 'ordinary')).layoutWeight(1).height((this.desktop ? 36 : 38)).padding({ right: 4 })
@@ -1193,7 +1225,7 @@ export struct ThreadList {
                     ListItem() { ThreadRow({ thread: thread, app: this.app, current: !this.remoteSelected && this.selectedSection === '' && this.app.active.id === thread.id,
                       navigationLocked: !this.app.canNavigate, running: this.app.runningThreadIds.includes(thread.id),
                       workbench: this.workbench, desktop: this.desktop, query: this.query, onSelected: () => { this.closeSearch(); this.onSelected(); },
-                      searchExcerpt: this.workbench ? this.app.threadSearchMatch(thread, this.query)?.excerpt || '' : '',
+                      searchExcerpt: this.query.trim() ? this.app.threadSearchMatch(thread, this.query)?.excerpt || '' : '',
                       selecting: this.selecting, selected: this.selectedIds.includes(thread.id),
                       onSelectionChanged: (selected: boolean) => this.selectThread(thread.id, selected),
                       onModifiedSelection: (range: boolean, additive: boolean) => this.modifySelection(thread.id, range, additive,

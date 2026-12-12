@@ -36,12 +36,12 @@ function controller(name, names, globals = {}) {
   return sandbox.exports.Page;
 }
 const ui = { getHostContext: () => ({}), getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
-const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast'],
-  { validateProductivity, util: { generateRandomUUID: () => 'new-record' } });
+const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast', 'projectScope', 'memories'],
+  { validateProductivity, appliesToMemoryScope: model('model/Productivity').appliesToMemoryScope, util: { generateRandomUUID: () => 'new-record' } });
 function form(app, tab, entryId = '') {
   const closed = [];
   const value = Object.assign(new Forms(), { app, tab, entryId, editorOnly: true, busy: false,
-    appearance: {}, cancellation: { cancel() { this.cancelled = true; } },
+    appearance: {}, memoryQuery: '', cancellation: { cancel() { this.cancelled = true; } },
     getUIContext: () => ui, onClose: warning => closed.push(warning) });
   value.aboutToAppear(); return { value, closed };
 }
@@ -150,14 +150,26 @@ function form(app, tab, entryId = '') {
   app.saveProductivity = async data => { if (fail) return false; app.productivity = data; return true; };
   app.productivity.memories.push({ id: 'existing-memory', content: 'previous preference', threadId: '', updatedAt: 1 });
   const memory = form(app, 'memory', 'existing-memory');
-  memory.value.content = 'local preference'; memory.value.scoped = true;
+  memory.value.content = 'local preference'; memory.value.scope = 'thread';
   assert.equal(app.productivity.memories[0].content, 'previous preference', 'Opening and typing cannot mutate the saved record');
   await memory.value.save();
   assert.equal(memory.value.error, app.error); assert.equal(memory.closed.length, 0);
   fail = false; await memory.value.save();
   assert.equal(app.productivity.memories[0].content, 'local preference'); assert.equal(memory.closed.length, 1);
   assert.equal(app.productivity.memories[0].threadId, 'chat');
-  console.log('PASS editor drafts, failed save/retry, successful return and memory scope');
+  app.active = {id:'elsewhere',projectId:'a'};
+  const other = form(app, 'memory', 'existing-memory');
+  other.value.memoryFilter = 0; assert.equal(other.value.memories().length,1);
+  other.value.memoryQuery = ' LOCAL '; assert.equal(other.value.memories().length, 1);
+  other.value.memoryQuery = 'absent'; assert.equal(other.value.memories().length, 0);
+  other.value.memoryQuery = '';
+  other.value.memoryFilter = 1; assert.equal(other.value.memories().length,0);
+  await other.value.save(); assert.equal(app.productivity.memories[0].threadId,'chat');
+  other.value.scope = 'project'; await other.value.save();
+  assert.equal(app.productivity.memories[0].projectId,'a'); assert.equal(other.value.memories().length,1);
+  app.active.projectId = 'b'; assert.equal(other.value.memories().length,0);
+  await other.value.save(); assert.equal(app.productivity.memories[0].projectId,'a');
+  console.log('PASS editor drafts, failed save/retry, all vs applicable memories and preserving original chat/project scope');
 
   let returned, route;
   const list = form(app, 'mcp');
@@ -223,7 +235,10 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(Array.from(editor.modelList), ['manual-model'], 'Selection alone does not add models to the service draft');
   console.log('PASS bulk model selection follows search, excludes existing models and preserves other selections');
 
-  const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia'], model('model/ProviderProfiles'));
+  const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia', 'isCurrent', 'groups'], {
+    ...model('model/ProviderProfiles'),
+    ProviderGroup: class { constructor(providerId, name) { Object.assign(this, { providerId, name, choices: [] }); } }
+  });
   const providerProfile = { id: 'hinted', protocol: 'chat-completions', baseUrl: 'https://fixture.invalid',
     modelSpecs: [{ id: 'vision', media: { textInput: true, imageInput: true, textOutput: true } },
       { id: 'art', media: { textInput: true, imageOutput: true } }] };
@@ -232,6 +247,30 @@ function form(app, tab, entryId = '') {
   assert.equal(picker.isDefault({ providerId: 'hinted', modelId: 'vision' }), true);
   assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' }).imageInput, true);
   assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'unknown' }), undefined);
+  picker.app.modelChoices = [
+    { providerId: 'hinted', providerName: 'Primary', modelId: 'vision' },
+    { providerId: 'other', providerName: 'Studio', modelId: 'vision' },
+    { providerId: 'other', providerName: 'Studio', modelId: 'chat-pro' }
+  ];
+  picker.thread = { modelRef: { providerId: 'other', modelId: 'chat-pro' } };
+  picker.query = '';
+  assert.equal(picker.groups()[0].choices[0].modelId, 'chat-pro');
+  assert.equal(picker.app.modelChoices[0].providerId, 'hinted');
+  picker.query = '  VISION   Studio ';
+  assert.equal(picker.groups().length, 1);
+  assert.equal(picker.groups()[0].providerId, 'other');
+  assert.equal(picker.groups()[0].choices[0].modelId, 'vision');
+  console.log('PASS picker prioritizes the active model without changing settings and searches across provider and model');
+
+  const Chat = controller('ChatPanel', ['canReference'], {});
+  const chat = Object.assign(new Chat(), { thread: { id: 'here', references: [{ threadId: 'linked' }] } });
+  const lazy = { id: 'earlier', historySize: 6, records: [] };
+  assert.equal(chat.canReference(lazy), true);
+  for (const excluded of [{ id: 'here' }, { id: 'linked' }, { sideChat: true }, { historySize: 0 }]) {
+    assert.equal(chat.canReference({ ...lazy, ...excluded }), false);
+  }
+  assert.equal(chat.canReference({ id: 'other', records: [{ role: 'assistant', status: 'failed' }] }), false);
+  console.log('PASS chat references include deferred history and exclude empty, side, current and already linked chats');
 
   const glyphs = [];
   const picture = 'picture glyph';

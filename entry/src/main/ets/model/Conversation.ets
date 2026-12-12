@@ -17,7 +17,7 @@ import { ModelReference, ProviderProfile, validateProviderProfiles, validateRefe
 import { ExtensionSettings, validateExtensions } from './Skills';
 import { PendingInput, validatePendingInputs } from './PendingInput';
 import { FileOperations } from './FileOperations';
-import { MemoryReviewRecord } from './MemoryMaintenance';
+import { MemoryReviewRecord, PendingMemoryTurn } from './MemoryMaintenance';
 import { FileAnnotation, validateFileAnnotations } from './FileAnnotation';
 
 import { DEFAULT_SYSTEM_PROMPT, migrateUserDocument } from './SystemPrompt';
@@ -105,7 +105,10 @@ export interface ThreadData extends ContextState, ToolSelection {
   modelPinned?: boolean;
   panelContext?: string;
   projectId?: string;
+  // Legacy snapshots are accepted for upgrades. New requests keep references only.
   memorySnapshot?: string;
+  lastMemoryVersions?: string[];
+  memoryPending?: PendingMemoryTurn[];
   memoryReviewedMessageId?: string;
   memoryReview?: MemoryReviewRecord;
   // Absent means follow the selected model's assistant settings.
@@ -377,6 +380,16 @@ export function normalizeAppData(decoded: AppData, allowDeferredHistory: boolean
     if ((thread.memorySnapshot !== undefined && (typeof thread.memorySnapshot !== 'string' || thread.memorySnapshot.length > 64000)) ||
       (thread.memoryReviewedMessageId !== undefined && typeof thread.memoryReviewedMessageId !== 'string')) {
       throw new Error(t('本地记忆状态损坏，原文件已保留。'));
+    }
+    if (thread.lastMemoryVersions !== undefined && (!Array.isArray(thread.lastMemoryVersions) ||
+      thread.lastMemoryVersions.some((version) => typeof version !== 'string'))) {
+      throw new Error(t('本地记忆状态损坏，原文件已保留。'));
+    }
+    if (thread.memoryPending !== undefined) {
+      if (!Array.isArray(thread.memoryPending) || thread.memoryPending.some((turn) => !turn ||
+        typeof turn.userId !== 'string' || !turn.userId || typeof turn.answerId !== 'string' || !turn.answerId ||
+        typeof turn.providerId !== 'string' || !turn.providerId || typeof turn.modelId !== 'string' || !turn.modelId ||
+        !Number.isFinite(turn.queuedAt))) { throw new Error(t('本地记忆状态损坏，原文件已保留。')); }
     }
     if (thread.memoryReview !== undefined) {
       const review = thread.memoryReview;

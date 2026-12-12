@@ -42,6 +42,8 @@ export function replaceTurnPath(thread: ThreadData, source: MessageData, destina
   thread.teams = teams.filter((run) => !ids.has(run.ownerMessageId || '')).concat(next.teams || []);
   thread.compaction = undefined;
   thread.memorySnapshot = undefined;
+  thread.lastMemoryVersions = undefined;
+  thread.memoryPending = thread.memoryPending?.filter((turn) => !ids.has(turn.userId) && !ids.has(turn.answerId));
   if (thread.memoryReviewedMessageId && (ids.has(thread.memoryReviewedMessageId) || thread.memoryReviewedMessageId === prompt.id)) {
     thread.memoryReviewedMessageId = undefined;
   }

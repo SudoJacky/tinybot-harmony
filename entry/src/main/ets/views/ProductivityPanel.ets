@@ -6,13 +6,20 @@ import { SwipeRow } from '../common/SwipeRow';
 import { util } from '@kit.ArkTS';
 import { McpOAuth } from '../services/McpOAuth';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
-import { ProductivityData, MemoryEntry, McpServer, validateProductivity } from '../model/Productivity';
-import { MEMORY_CHAR_LIMIT, memoryCharacters } from '../model/MemoryMaintenance';
+import { appliesToMemoryScope, ProductivityData, MemoryEntry, MemoryScope, McpServer, validateProductivity } from '../model/Productivity';
+import { MemoryScopePicker, memoryScopeIcon, memoryScopeColor } from './MemoryScopePicker';
+import { MemoryOverview } from './MemoryOverview';
 import { Cancellation } from '../services/Cancellation';
-import { Motion, Btn, Font, Radius, Space, Styles, shortTime } from '../common/Theme';
+import { gradientColor, Motion, Btn, Font, Radius, Space, Styles, shortTime } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, IconBadge, Segmented, Tag } from '../common/Widgets';
 
 const TABS: string[] = ['memory', 'mcp'];
+
+@Extend(Text)
+function productivityCaption(family: string) {
+  .fontFamily(family).fontSize(13).lineHeight(20).fontColor($r('app.color.text_secondary')).width('100%')
+    .padding({ left: 4, right: 4, top: Space.sm })
+}
 
 export interface ProductivityEditorRoute { tab: string; id: string; }
 export function productivityEditorTitle(tab: string, id: string): string {
@@ -36,7 +43,11 @@ export struct ProductivityPanel {
   @State private editingId: string = '';
   @State private name: string = '';
   @State private content: string = '';
-  @State private scoped: boolean = false;
+  @State private scope: MemoryScope = 'global';
+  @State private writing: boolean = false;
+  @State private searching: boolean = false;
+  @State private memoryQuery: string = '';
+  @State private memoryFilter: number = 0;
   @State private url: string = '';
   @State private token: string = '';
   @State private noAuth: boolean = true;
@@ -66,7 +77,7 @@ export struct ProductivityPanel {
     this.reset(); this.editingId = this.entryId;
     if (this.tab === 'memory') {
       const item = this.app.productivity.memories.find((item) => item.id === this.entryId);
-      this.content = item?.content || ''; this.scoped = !!item?.threadId;
+      this.content = item?.content || ''; this.scope = item?.projectId ? 'project' : item?.threadId ? 'thread' : 'global';
     } else {
       const item = this.app.productivity.servers.find((item) => item.id === this.entryId);
       this.name = item?.name || ''; this.url = item?.url || ''; this.noAuth = !item?.credentialAlias;
@@ -84,7 +95,7 @@ export struct ProductivityPanel {
     this.swipeRow = ''; this.tab = TABS[index]; this.tabs.changeIndex(index);
   }
   private reset(): void {
-    this.editingId = ''; this.name = ''; this.content = ''; this.url = ''; this.token = ''; this.scoped = false; this.noAuth = true; this.error = '';
+    this.editingId = ''; this.name = ''; this.content = ''; this.url = ''; this.token = ''; this.scope = 'global'; this.noAuth = true; this.error = '';
   }
   private openEditor(id: string = ''): void {
     this.getUIContext().getFocusController().clearFocus(); this.error = '';
@@ -99,8 +110,25 @@ export struct ProductivityPanel {
   }
   private toast(message: string): void { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
   private memories(): MemoryEntry[] {
-    return this.app.productivity.memories.filter((item) => !item.threadId || item.threadId === this.app.active.id)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const query = this.memoryQuery.trim().toLowerCase();
+    return this.app.productivity.memories.filter((item) => {
+      if (query && !item.content.toLowerCase().includes(query)) { return false; }
+      if (this.memoryFilter === 1) { return appliesToMemoryScope(item, this.app.active.id, this.app.active.projectId); }
+      if (this.memoryFilter === 2) { return !item.threadId && !item.projectId; }
+      if (this.memoryFilter === 3) { return !!item.projectId; }
+      if (this.memoryFilter === 4) { return appliesToMemoryScope(item, this.app.active.id, this.app.active.projectId) &&
+        this.app.active.lastMemoryVersions.includes(item.id + ':' + item.updatedAt); }
+      return true;
+    }).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  private memoryLabel(threadId: string, projectId?: string): string {
+    if (projectId) { return t('项目 · {0}', [this.app.projects.find((p) => p.id === projectId)?.name || t('未知项目')]); }
+    if (!threadId) { return t('所有对话'); }
+    if (threadId === this.app.active.id) { return t('仅本对话'); }
+    return t('对话 · {0}', [this.app.threads.find((chat) => chat.id === threadId)?.displayTitle.slice(0, 12) || t('其他对话')]);
+  }
+  private projectScope(): string | undefined {
+    return this.app.productivity.memories.find((item) => item.id === this.editingId)?.projectId || this.app.active.projectId;
   }
   private canSave(): boolean {
     if (this.locked()) { return false; }
@@ -123,7 +151,11 @@ export struct ProductivityPanel {
         this.onClose(result.warning);
         return;
       }
-      const memory: MemoryEntry = { id: id, content: this.content.trim(), threadId: this.scoped ? this.app.active.id : '', updatedAt: Date.now() };
+      const prior = data.memories.find((item) => item.id === this.editingId);
+      const memory: MemoryEntry = { id: id, content: this.content.trim(), updatedAt: Date.now(), automatic: false,
+        threadId: this.scope === 'thread' ? prior?.threadId || this.app.active.id : '',
+        projectId: this.scope === 'project' ? this.projectScope() : undefined,
+        sourceMessageId: prior?.sourceMessageId, sourceThreadId: prior?.sourceThreadId };
       data.memories = data.memories.filter((item) => item.id !== id).concat([memory]);
       validateProductivity(data);
       if (!await this.app.saveProductivity(data)) { throw new Error(this.app.error); }
@@ -169,73 +201,130 @@ export struct ProductivityPanel {
     finally { this.testingId = ''; }
   }
 
+  private entryScope(item: MemoryEntry): MemoryScope {
+    return item.projectId ? 'project' : item.threadId ? 'thread' : 'global';
+  }
+
+  private toggleSearch(): void {
+    this.swipeRow = '';
+    if (this.searching) { this.getUIContext().getFocusController().clearFocus(); }
+    this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard }, () => {
+      this.searching = !this.searching;
+      this.memoryQuery = '';
+    });
+  }
+
   @Builder
-  caption(text: string) {
-    Text(text).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(20).fontColor($r('app.color.text_secondary')).width('100%')
-      .padding({ left: 4, right: 4, top: Space.sm })
+  memoryFilters() {
+    Column() {
+      Row({ space: 4 }) {
+        Stack({ alignContent: Alignment.BottomStart }) {
+          Row() {
+            ForEach([t('全部'), t('适用'), t('全局'), t('项目'), t('上轮')], (label: string, index: number) => {
+              Text(label).fontFamily(this.appearance.fontFamily).id('memory-filter-' + index)
+                .fontSize(14).minFontSize(11).maxFontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontWeight(this.memoryFilter === index ? FontWeight.Bold : FontWeight.Regular)
+                .fontColor(this.memoryFilter === index ? this.appearance.accent : $r('app.color.text_secondary'))
+                .layoutWeight(1).height(42).textAlign(TextAlign.Center).accessibilitySelected(this.memoryFilter === index)
+                .onClick(() => { this.swipeRow = ''; this.memoryFilter = index; })
+            }, (label: string) => label)
+          }.width('100%')
+          Row() {
+            Column().width(22).height(3).borderRadius(2).backgroundColor(this.appearance.accent)
+          }.width('20%').justifyContent(FlexAlign.Center).translate({ x: (this.memoryFilter * 100) + '%' })
+          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.enter })
+          .hitTestBehavior(HitTestMode.None)
+        }.layoutWeight(1)
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(this.searching ? $r('sys.symbol.xmark') : $r('sys.symbol.magnifyingglass'))
+            .fontSize(18).fontColor([this.searching ? this.appearance.accent : $r('app.color.text_secondary')])
+        }.id('memory-search-toggle').width(40).height(40).padding(0).backgroundColor(Color.Transparent)
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.pressSmall : null)
+        .accessibilityText(this.searching ? t('关闭搜索') : t('搜索记忆')).onClick(() => this.toggleSearch())
+      }.width('100%')
+      if (this.searching) {
+        Search({ value: this.memoryQuery, placeholder: t('搜索记忆') }).id('memory-search')
+          .textFont({ family: this.appearance.fontFamily, size: 15 }).height(42).width('100%')
+          .backgroundColor($r('app.color.surface')).margin({ top: 10 }).borderRadius(Radius.md)
+          .onChange((value: string) => { this.memoryQuery = value; this.swipeRow = ''; })
+          .onAppear(() => { this.getUIContext().getFocusController().requestFocus('memory-search'); })
+          .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY : TransitionEffect.IDENTITY)
+      }
+      if (this.memoryFilter === 4 || this.memoryFilter === 1) {
+        Text(this.memoryFilter === 4 ? t('本对话上轮完成时提供给模型且仍有效的记忆，不代表模型已采纳。') :
+          t('适用于当前对话的全局、项目和对话记忆。')).productivityCaption(this.appearance.fontFamily)
+      }
+    }.width('100%')
+  }
+
+  @Builder
+  memoryCard(item: MemoryEntry) {
+    SwipeRow({ rowKey: 'memory-' + item.id, label: t('这条记忆'), activeRow: this.swipeRow,
+      disabled: this.locked(), onOpen: (key: string) => { this.swipeRow = key; },
+      onDelete: () => this.remove(item.id, t('这条记忆')) }) {
+      Column({ space: 8 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(memoryScopeIcon(this.entryScope(item)))
+            .fontSize(15).fontColor([memoryScopeColor(this.entryScope(item), this.appearance.accent)])
+          Text(this.memoryLabel(item.threadId, item.projectId)).fontFamily(this.appearance.fontFamily)
+            .fontSize(13).fontWeight(FontWeight.Medium).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(memoryScopeColor(this.entryScope(item), this.appearance.accent))
+          Text(shortTime(item.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+            .fontColor($r('app.color.text_secondary'))
+        }.width('100%')
+        Text(item.content).fontFamily(this.appearance.fontFamily).fontSize(16).lineHeight(24).maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%').fontColor($r('app.color.text_primary'))
+        Row({ space: 5 }) {
+          SymbolGlyph(item.automatic ? $r('sys.symbol.wand_and_stars') : $r('sys.symbol.pencil_tip'))
+            .fontSize(13).fontColor([$r('app.color.text_secondary')])
+          Text(item.automatic ? t('自动提取') : t('手动添加')).fontFamily(this.appearance.fontFamily)
+            .fontSize(Font.caption).fontColor($r('app.color.text_secondary')).layoutWeight(1)
+          if (item.sourceThreadId && item.sourceMessageId) {
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: 4 }) {
+                Text(t('来源')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor(this.appearance.accent)
+                SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize(12).fontColor([this.appearance.accent])
+              }
+            }.height(28).padding({ left: 10, right: 10 }).backgroundColor(gradientColor(this.appearance.accent, 0.08))
+            .responseRegion({ x: -6, y: -6, width: '120%', height: 40 }).id('memory-source-' + item.id)
+            .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).accessibilityText(t('查看记忆来源'))
+            .onClick(async () => {
+              if (await this.app.openMessage(item.sourceThreadId || '', item.sourceMessageId || '')) { this.onUse(); }
+            })
+          }
+        }.width('100%').constraintSize({ minHeight: 22 })
+      }.padding({ left: 16, right: 16, top: 14, bottom: 10 }).width('100%').backgroundColor($r('app.color.surface'))
+      .borderRadius(Radius.lg).border({ width: 0.5, color: $r('app.color.divider') })
+      .stateStyles({ pressed: { .opacity(0.75) }, normal: { .opacity(1) } })
+      .onClick(() => { if (!this.locked()) { this.editMemory(item); } })
+    }
   }
 
   @Builder
   memoryTab() {
-    List({ space: Space.md }) {
-      ListItem() { this.caption(t('自动保存的记忆会在新对话中加载。手动编辑或删除记忆后，受影响的对话会加载最新记忆。')) }
-      ListItem() {
-        Button(t('将最新记忆用于本对话')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.textSmall).enabled(!this.locked()).id('refresh-memory-context')
-          .onClick(async () => {
-            if (!await this.app.refreshMemoryContext()) { this.error = this.app.error; }
-            else { this.error = ''; this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('本对话已加载最新记忆。') }); }
-          })
+    List({ space: 10 }) {
+      if (!this.searching) {
+        ListItem() { MemoryOverview({ app: this.app }) }
       }
-      ListItem() { this.caption(t('记忆容量：{0}/100 条 · {1}/{2} 字符',
-        [this.app.productivity.memories.length, memoryCharacters(this.app.productivity.memories), MEMORY_CHAR_LIMIT])) }
-      if (this.app.active.memoryReview) {
-        ListItem() {
-          if (this.app.active.memoryReview?.error) {
-            Banner({ text: this.app.active.memoryReview?.error || '', compId: 'memory-review-error' })
-          } else {
-            this.caption(t('最近整理：新增 {0}，更新 {1}，删除 {2}，重复 {3}。',
-              [this.app.active.memoryReview?.added || 0, this.app.active.memoryReview?.updated || 0,
-                this.app.active.memoryReview?.removed || 0, this.app.active.memoryReview?.duplicates || 0]))
-          }
-        }
-      }
+      ListItem() { this.memoryFilters() }
       if (this.memories().length === 0) {
-        ListItem() { EmptyState({ icon: $r('sys.symbol.lightbulb'), title: t("还没有记忆"),
-          caption: t("添加你的偏好、身份背景或常用约定；也可以长按聊天消息保存。") }) }
+        ListItem() {
+          EmptyState({ icon: this.memoryQuery.trim() ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.bookmark_notepad'),
+            title: this.memoryQuery.trim() ? t('没有匹配的记忆') : this.memoryFilter === 0 ? t('还没有记忆') : t('此范围内暂无记忆'),
+            caption: !this.memoryQuery.trim() && this.memoryFilter === 0 ? t('添加你的偏好、身份背景或常用约定；也可以长按聊天消息保存。') : '' })
+        }
       }
       ForEach(this.memories(), (item: MemoryEntry) => {
-        ListItem() {
-          SwipeRow({ rowKey: 'memory-' + item.id, label: t('这条记忆'), activeRow: this.swipeRow,
-            disabled: this.locked(), onOpen: (key: string) => { this.swipeRow = key; },
-            onDelete: () => this.remove(item.id, t('这条记忆')) }) {
-          Column({ space: Space.sm }) {
-            Text(item.content).fontFamily(this.appearance.fontFamily).fontSize(15).lineHeight(22).maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%').fontColor($r('app.color.text_primary'))
-            Row({ space: Space.sm }) {
-              Tag({ text: item.threadId ? t("仅本对话") : t("所有对话"), strong: !item.threadId })
-              Tag({ text: item.automatic ? t("自动提取") : t("手动添加") })
-              Blank()
-              Text(shortTime(item.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
-            }.width('100%')
-            if (item.sourceThreadId && item.sourceMessageId) {
-              Button(t("查看记忆来源")).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.textSmall).onClick(async () => {
-                if (await this.app.openMessage(item.sourceThreadId || '', item.sourceMessageId || '')) { this.onUse(); }
-              })
-            }
-          }.padding(Space.lg).width('100%').backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
-          .stateStyles({ pressed: { .opacity(0.7) }, normal: { .opacity(1) } })
-          .onClick(() => { if (!this.locked()) { this.editMemory(item); } })
-          }
-        }
-      }, (item: MemoryEntry) => item.id + item.updatedAt)
-    }.width('100%').height('100%').attributeModifier(PageStyles.form).padding({ left: Space.page, right: Space.page }).scrollBar(BarState.Off)
-    .contentEndOffset(Space.lg).edgeEffect(EdgeEffect.Spring)
+        ListItem() { this.memoryCard(item) }
+      }, (item: MemoryEntry) => item.id + ':' + item.updatedAt)
+    }.width('100%').height('100%').attributeModifier(PageStyles.form).padding({ left: Space.page, right: Space.page })
+    .scrollBar(BarState.Off).contentStartOffset(Space.sm).contentEndOffset(Space.lg).edgeEffect(EdgeEffect.Spring)
   }
 
   @Builder
   serverTab() {
     List({ space: Space.md }) {
-      ListItem() { this.caption(t('远程工具每次调用前都需确认。')) }
+      ListItem() { Text(t('远程工具每次调用前都需确认。')).productivityCaption(this.appearance.fontFamily) }
       if (this.busy) {
         ListItem() {
           Column({ space: Space.sm }) {
@@ -336,15 +425,6 @@ export struct ProductivityPanel {
   }
 
   @Builder
-  scopeChip(label: string, value: boolean) {
-    Text(label).fontFamily(this.appearance.fontFamily).fontSize(14).height(36).layoutWeight(1).textAlign(TextAlign.Center).borderRadius(18)
-      .fontColor(this.scoped === value ? this.appearance.onAccentContainer : $r('app.color.text_secondary'))
-      .backgroundColor(this.scoped === value ? this.appearance.accentContainer : $r('app.color.surface'))
-      .border({ width: this.scoped === value ? 0 : 0.5, color: $r('app.color.divider') })
-      .onClick(() => { this.scoped = value; })
-  }
-
-  @Builder
   editorPage() {
     Column() {
       Scroll() {
@@ -373,15 +453,17 @@ export struct ProductivityPanel {
                 .onChange((value) => { this.token = value; })
             }
           } else {
-            TextArea({ text: this.content, placeholder: t("例如：回答优先使用中文，代码示例使用 ArkTS。") }).fontFamily(this.appearance.fontFamily)
-              .id('productivity-content').attributeModifier(Styles.area).backgroundColor($r('app.color.surface'))
-              .height(160).fontSize(15).showCounter(true)
+            TextArea({ text: this.content, placeholder: t("例如：回答优先使用中文，代码示例使用 ArkTS。") })
+              .fontFamily(this.appearance.fontFamily).id('productivity-content').attributeModifier(Styles.area)
+              .backgroundColor($r('app.color.surface')).height(174).fontSize(16).lineHeight(24).showCounter(true)
+              .borderRadius(Radius.lg).padding(16).border({ width: 1, color: this.writing ? this.appearance.accentOutline : $r('app.color.divider') })
+              .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
+              .onFocus(() => { this.writing = true; }).onBlur(() => { this.writing = false; })
               .maxLength(2000).onChange((value) => { this.content = value; })
-            this.fieldLabel(t("生效范围"), Space.sm)
-            Row({ space: Space.sm }) {
-              this.scopeChip(t("所有对话"), false)
-              this.scopeChip(t("仅本对话"), true)
-            }.width('100%').id('memory-scope')
+            this.fieldLabel(t('生效范围'), Space.lg)
+            MemoryScopePicker({ scope: this.scope, disabled: this.locked(), onSelect: (value: MemoryScope) => { this.scope = value; },
+              projectLabel: this.projectScope() ? this.memoryLabel('', this.projectScope()) : '',
+              threadLabel: this.memoryLabel(this.app.productivity.memories.find((item) => item.id === this.editingId)?.threadId || this.app.active.id) })
           }
           if (this.error.length > 0) {
             Banner({ text: this.error, compId: 'productivity-error' }).margin({ top: Space.sm })
@@ -410,7 +492,7 @@ export struct ProductivityPanel {
       Tabs({ index: this.currentIndex(), controller: this.tabs }) {
         TabContent() { this.memoryTab() }
         TabContent() { this.serverTab() }
-      }.barHeight(0).layoutWeight(1).animationDuration(250).scrollable(false)
+      }.barHeight(0).layoutWeight(1).animationDuration(this.appearance.effectStrength > 0 ? 250 : 0).scrollable(false)
       .onChange((index: number) => { this.swipeRow = ''; this.tab = TABS[index]; })
       if (this.error.length > 0) {
         Banner({ text: this.error }).padding({ left: Space.page, right: Space.page })

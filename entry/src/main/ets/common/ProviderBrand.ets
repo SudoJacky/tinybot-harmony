@@ -20,3 +20,22 @@ export function providerLogo(presetId: string): Resource | undefined {
 export function monochromeProviderLogo(presetId: string): boolean {
   return ['openai', 'openai-responses', 'ollama', 'anthropic'].includes(presetId);
 }
+
+@Component
+export struct ProviderGlyph {
+  @Prop preset: string = '';
+  @Prop iconSize: number = 16;
+
+  build() {
+    if (monochromeProviderLogo(this.preset)) {
+      Image(providerLogo(this.preset)).width(this.iconSize).height(this.iconSize).objectFit(ImageFit.Contain)
+        .fillColor($r('app.color.text_primary')).accessibilityLevel('no')
+    } else if (providerLogo(this.preset)) {
+      Image(providerLogo(this.preset)).width(this.iconSize).height(this.iconSize).objectFit(ImageFit.Contain)
+        .accessibilityLevel('no')
+    } else {
+      SymbolGlyph($r('sys.symbol.cloud')).fontSize(this.iconSize).fontColor([$r('app.color.text_secondary')])
+        .accessibilityLevel('no')
+    }
+  }
+}
