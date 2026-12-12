@@ -12,7 +12,7 @@ import { RequestUsage } from '../model/Usage';
 import { ContextTokenItem, draftBreakdown } from '../model/ContextBreakdown';
 import { ThreadReference, referenceContext } from '../model/ThreadReferences';
 import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
-import { Attachment, MemoryScope, ProductivityData, defaultProductivity } from '../model/Productivity';
+import { Attachment, MemoryEntry, MemoryScope, ProductivityData, appliesToMemoryScope, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels } from '../model/ProviderProfiles';
@@ -86,6 +86,7 @@ export class ChatViewModel {
   productivity: ProductivityData = defaultProductivity();
   ready: boolean = false;
   searchQuery: string = '';
+  memorySearch: boolean = false;
   searchMessageId: string = '';
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
@@ -99,15 +100,21 @@ export class ChatViewModel {
     return true;
   }
 
-  revealMessage(messageId: string, query: string = ''): void {
+  revealMessage(messageId: string, query: string = '', memorySearch: boolean = false): void {
     const length = this.active.records.length;
     const index = this.active.records.findIndex((message) => message.id === messageId);
     const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
     this.historyWindowEnd = end < length ? end : 0;
     this.visibleMessageCount = 60;
     this.searchQuery = index >= 0 ? query.trim() : '';
+    this.memorySearch = index >= 0 && memorySearch;
     this.searchMessageId = index >= 0 ? messageId : '';
     this.messageSearchRequest++;
+  }
+  clearMessageLocation(): void {
+    this.searchMessageId = '';
+    this.searchQuery = '';
+    this.memorySearch = false;
   }
   loading: boolean = false;
   busy: boolean = false;
@@ -246,7 +253,7 @@ export class ChatViewModel {
     if (view === this.active) {
       this.draft = view.draft;
       if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) {
-        this.searchMessageId = ''; this.searchQuery = '';
+        this.clearMessageLocation();
       }
     }
   }
@@ -287,7 +294,7 @@ export class ChatViewModel {
   private projectSelection(id: string): void {
     const active = this.threads.find((thread) => thread.id === id);
     if (active) {
-      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.searchQuery = ''; this.searchMessageId = ''; }
+      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.clearMessageLocation(); }
       this.active = active; this.draft = active.draft;
       this.selectedConfig = this.requireSession().currentConfig;
     }
@@ -412,6 +419,28 @@ export class ChatViewModel {
   }
   get pendingMemoryCount(): number {
     return this.threads.reduce((total: number, thread: ThreadViewModel) => total + (thread.archived ? 0 : thread.pendingMemoryCount), 0);
+  }
+  // A fork can retain the original source ids as well as its own private copy.
+  // Never infer provenance from content or show another thread's scoped copy.
+  sourceMemories(threadId: string, messageId?: string): MemoryEntry[] {
+    if (this.active.id !== threadId) { return []; }
+    return this.productivity.memories.filter((item) => item.sourceThreadId === threadId && !!item.sourceMessageId &&
+      (messageId === undefined || item.sourceMessageId === messageId) &&
+      appliesToMemoryScope(item, threadId, this.active.projectId));
+  }
+  async openMemorySource(memory: MemoryEntry): Promise<void> {
+    const threadId = memory.sourceThreadId;
+    const messageId = memory.sourceMessageId;
+    const thread = this.threads.find((item) => item.id === threadId);
+    if (!thread || !threadId || !messageId) { throw new Error(t('来源消息已不存在。')); }
+    // Check the active version before changing chats. Older versions may have
+    // retained a memory whose original turn is no longer on the visible path.
+    if (thread.historySize !== undefined) { await this.loadConversationHistory(threadId); }
+    if (!thread.records.some((item) => item.id === messageId)) {
+      throw new Error(t('当前对话版本中找不到这条来源消息。'));
+    }
+    if (!await this.selectThread(threadId)) { throw new Error(this.error || t('暂时无法打开来源对话。')); }
+    this.revealMessage(messageId, '', this.sourceMemories(threadId, messageId).length > 0);
   }
   proposeMemory(messageId: string): Promise<string[]> { return this.requireSession().proposeMemory(messageId); }
   cancelMemoryDraft(): void { this.requireSession().cancelMemoryDraft(); }

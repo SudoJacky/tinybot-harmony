@@ -7,10 +7,11 @@ import { util } from '@kit.ArkTS';
 import { McpOAuth } from '../services/McpOAuth';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { appliesToMemoryScope, ProductivityData, MemoryEntry, MemoryScope, McpServer, validateProductivity } from '../model/Productivity';
-import { MemoryScopePicker, memoryScopeIcon, memoryScopeColor } from './MemoryScopePicker';
+import { MemoryScopePicker } from './MemoryScopePicker';
+import { MemoryCard, memoryLabel } from './MemoryCard';
 import { MemoryOverview } from './MemoryOverview';
 import { Cancellation } from '../services/Cancellation';
-import { gradientColor, Motion, Btn, Font, Radius, Space, Styles, shortTime } from '../common/Theme';
+import { Motion, Btn, Font, Radius, Space, Styles } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, IconBadge, Segmented, Tag } from '../common/Widgets';
 
 const TABS: string[] = ['memory', 'mcp'];
@@ -35,6 +36,7 @@ export struct ProductivityPanel {
   @Prop requestedTab: string = 'memory';
   @Prop @Watch('applyRequestedTab') tabRequest: number = 0;
   @Prop editorOnly: boolean = false;
+  @Prop inSheet: boolean = false;
   @Prop entryId: string = '';
   onUse: () => void = () => {};
   onEdit: (tab: string, id: string, onReturn: (warning: string) => void) => void = () => {};
@@ -121,12 +123,6 @@ export struct ProductivityPanel {
       return true;
     }).sort((a, b) => b.updatedAt - a.updatedAt);
   }
-  private memoryLabel(threadId: string, projectId?: string): string {
-    if (projectId) { return t('项目 · {0}', [this.app.projects.find((p) => p.id === projectId)?.name || t('未知项目')]); }
-    if (!threadId) { return t('所有对话'); }
-    if (threadId === this.app.active.id) { return t('仅本对话'); }
-    return t('对话 · {0}', [this.app.threads.find((chat) => chat.id === threadId)?.displayTitle.slice(0, 12) || t('其他对话')]);
-  }
   private projectScope(): string | undefined {
     return this.app.productivity.memories.find((item) => item.id === this.editingId)?.projectId || this.app.active.projectId;
   }
@@ -201,10 +197,6 @@ export struct ProductivityPanel {
     finally { this.testingId = ''; }
   }
 
-  private entryScope(item: MemoryEntry): MemoryScope {
-    return item.projectId ? 'project' : item.threadId ? 'thread' : 'global';
-  }
-
   private toggleSearch(): void {
     this.swipeRow = '';
     if (this.searching) { this.getUIContext().getFocusController().clearFocus(); }
@@ -262,41 +254,8 @@ export struct ProductivityPanel {
     SwipeRow({ rowKey: 'memory-' + item.id, label: t('这条记忆'), activeRow: this.swipeRow,
       disabled: this.locked(), onOpen: (key: string) => { this.swipeRow = key; },
       onDelete: () => this.remove(item.id, t('这条记忆')) }) {
-      Column({ space: 8 }) {
-        Row({ space: 6 }) {
-          SymbolGlyph(memoryScopeIcon(this.entryScope(item)))
-            .fontSize(15).fontColor([memoryScopeColor(this.entryScope(item), this.appearance.accent)])
-          Text(this.memoryLabel(item.threadId, item.projectId)).fontFamily(this.appearance.fontFamily)
-            .fontSize(13).fontWeight(FontWeight.Medium).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(memoryScopeColor(this.entryScope(item), this.appearance.accent))
-          Text(shortTime(item.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-            .fontColor($r('app.color.text_secondary'))
-        }.width('100%')
-        Text(item.content).fontFamily(this.appearance.fontFamily).fontSize(16).lineHeight(24).maxLines(4)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%').fontColor($r('app.color.text_primary'))
-        Row({ space: 5 }) {
-          SymbolGlyph(item.automatic ? $r('sys.symbol.wand_and_stars') : $r('sys.symbol.pencil_tip'))
-            .fontSize(13).fontColor([$r('app.color.text_secondary')])
-          Text(item.automatic ? t('自动提取') : t('手动添加')).fontFamily(this.appearance.fontFamily)
-            .fontSize(Font.caption).fontColor($r('app.color.text_secondary')).layoutWeight(1)
-          if (item.sourceThreadId && item.sourceMessageId) {
-            Button({ type: ButtonType.Capsule }) {
-              Row({ space: 4 }) {
-                Text(t('来源')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor(this.appearance.accent)
-                SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize(12).fontColor([this.appearance.accent])
-              }
-            }.height(28).padding({ left: 10, right: 10 }).backgroundColor(gradientColor(this.appearance.accent, 0.08))
-            .responseRegion({ x: -6, y: -6, width: '120%', height: 40 }).id('memory-source-' + item.id)
-            .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).accessibilityText(t('查看记忆来源'))
-            .onClick(async () => {
-              if (await this.app.openMessage(item.sourceThreadId || '', item.sourceMessageId || '')) { this.onUse(); }
-            })
-          }
-        }.width('100%').constraintSize({ minHeight: 22 })
-      }.padding({ left: 16, right: 16, top: 14, bottom: 10 }).width('100%').backgroundColor($r('app.color.surface'))
-      .borderRadius(Radius.lg).border({ width: 0.5, color: $r('app.color.divider') })
-      .stateStyles({ pressed: { .opacity(0.75) }, normal: { .opacity(1) } })
-      .onClick(() => { if (!this.locked()) { this.editMemory(item); } })
+      MemoryCard({ app: this.app, item: item, disabledEdit: this.locked(), onUse: this.onUse,
+        onSourceError: (text: string) => { this.error = text; }, onEdit: () => this.editMemory(item) })
     }
   }
 
@@ -462,15 +421,15 @@ export struct ProductivityPanel {
               .maxLength(2000).onChange((value) => { this.content = value; })
             this.fieldLabel(t('生效范围'), Space.lg)
             MemoryScopePicker({ scope: this.scope, disabled: this.locked(), onSelect: (value: MemoryScope) => { this.scope = value; },
-              projectLabel: this.projectScope() ? this.memoryLabel('', this.projectScope()) : '',
-              threadLabel: this.memoryLabel(this.app.productivity.memories.find((item) => item.id === this.editingId)?.threadId || this.app.active.id) })
+              projectLabel: this.projectScope() ? memoryLabel(this.app, '', this.projectScope()) : '',
+              threadLabel: memoryLabel(this.app, this.app.productivity.memories.find((item) => item.id === this.editingId)?.threadId || this.app.active.id) })
           }
           if (this.error.length > 0) {
             Banner({ text: this.error, compId: 'productivity-error' }).margin({ top: Space.sm })
           }
         }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.lg })
       }.layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top)
-      BottomBar() {
+      BottomBar({ sheet: this.inSheet }) {
         Row({ space: Space.md }) {
           if (this.editingId.length > 0) {
             Button(t("删除")).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.danger).enabled(!this.locked())

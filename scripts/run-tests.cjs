@@ -93,6 +93,7 @@ const suites = {
     'test-launch-actions-renderer.cjs',
     'test-legal-documents.cjs',
     'test-conversation-navigation.cjs',
+    'test-message-memory.cjs',
     'test-markdown-performance.cjs',
     'test-render-callbacks.cjs',
     'test-message-actions-renderer.cjs',

@@ -1,6 +1,7 @@
 import { MessageData } from './Conversation';
 import { t } from './I18n';
 import { MarkdownSpan } from './Markdown';
+import { MemoryEntry } from './Productivity';
 
 export interface ConversationEntry {
   id: string;
@@ -9,6 +10,14 @@ export interface ConversationEntry {
   before: string;
   match: string;
   after: string;
+  memory?: MemoryEntry;
+}
+
+export interface ConversationMemory {
+  id: string;
+  turn: number;
+  question: boolean;
+  memory: MemoryEntry;
 }
 
 // Keep snippets small even for pasted documents. Never split a UTF-16 surrogate pair.
@@ -25,6 +34,10 @@ function excerpt(text: string, question: boolean): string {
   const visible = question ? text : text.replace(/(^|\n)\s*(?:#{1,6} |>\s*|[-*]\s+)/g, ' ')
     .replace(/\*\*|~~/g, '').replace(/(?:\s*\|)+\s*/g, ' · ');
   return visible.replace(/\s+/g, ' ');
+}
+
+export function conversationExcerpt(content: string): string {
+  return excerpt(content.slice(0, boundary(content, 220)), false).trim();
 }
 
 // A literal match can straddle a link, emphasis or a syntax token. Split only
@@ -71,6 +84,46 @@ function entry(id: string, turn: number, question: boolean, text: string, patter
     match: text.slice(offset, matchEnd).replace(/\s+/g, ' '),
     after: excerpt(text.slice(matchEnd, end), question).trimEnd() + (end < text.length ? '…' : '')
   };
+}
+
+// Resolve the visible branch once, then search only the saved texts. Multiple notes
+// may share a single source message. A hidden alternative is never a destination.
+export function memorySources(messages: MessageData[], memories: MemoryEntry[]): ConversationMemory[] {
+  if (!memories.length) { return []; }
+  const bySource = new Map<string, MemoryEntry[]>();
+  for (const memory of memories) {
+    if (!memory.sourceMessageId) { continue; }
+    const rows = bySource.get(memory.sourceMessageId) || [];
+    rows.push(memory);
+    bySource.set(memory.sourceMessageId, rows);
+  }
+  const result: ConversationMemory[] = [];
+  let turn = 0;
+  for (const message of messages) {
+    const question = message.role === 'user';
+    if (question) { turn++; }
+    else if (message.role !== 'assistant') { continue; }
+    const group = bySource.get(message.id);
+    if (!group) { continue; }
+    for (const memory of group.sort((a, b) => a.updatedAt - b.updatedAt)) {
+      result.push({ id: message.id, turn, question, memory });
+    }
+  }
+  return result;
+}
+
+export function memoryEntries(sources: ConversationMemory[], query: string): ConversationEntry[] {
+  const needle = query.trim();
+  const pattern = needle ? literal(needle, 'iu') : undefined;
+  const rows: ConversationEntry[] = [];
+  for (const source of sources) {
+    const row = entry(source.id, source.turn, true, source.memory.content, pattern);
+    if (!row) { continue; }
+    row.question = source.question;
+    row.memory = source.memory;
+    rows.push(row);
+  }
+  return rows;
 }
 
 // One destination per visible message, in transcript order. Hidden prompts, tool output,

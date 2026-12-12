@@ -54,12 +54,12 @@ import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
 import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
-import { MemoryDraftPanel } from './MemoryDraftPanel';
+import { MemoryDraftPanel, MessageMemories } from './MemoryDraftPanel';
 import { ConversationNavigator, MessageLocationBar } from './ConversationNavigator';
 import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { UiValues } from '../model/InteractiveUi';
 import { BubbleAnchor, TurnEditor } from './TurnEditor';
-import { MessageBubble } from './MessageBubble';
+import { MemoryAction, MessageBubble } from './MessageBubble';
 import { ImageViewer } from './ImageViewer';
 import { InputQueuePanel } from './InputQueuePanel';
 import { ContextDetails } from './ContextDetails';
@@ -393,6 +393,9 @@ export struct ChatPanel {
   @State private showQueue: boolean = false;
   @State private showSummary: boolean = false;
   @State private showMemoryDraft: boolean = false;
+  @State private memoryAction: MemoryAction = 'extract';
+  @State private compactMemory: boolean = false;
+  private memorySelection: string = '';
   @State private memoryMessageId: string = '';
   @State private memoryThreadId: string = '';
   @State private composerFocused: boolean = false;
@@ -438,7 +441,7 @@ export struct ChatPanel {
     const index = this.messageSource.indexOf(this.app.searchMessageId);
     if (index < 0) { return; }
     this.followOutput = false;
-    this.pendingHit = this.app.searchQuery ? this.app.searchMessageId : '';
+    this.pendingHit = !this.app.memorySearch && this.app.searchQuery ? this.app.searchMessageId : '';
     this.scroller.scrollToIndex(index + (this.hasEarlierMessages() ? 1 : 0), false, ScrollAlign.CENTER);
     if (this.pendingHit) { this.alignHit(this.pendingHit); }
   }
@@ -480,11 +483,13 @@ export struct ChatPanel {
 
   @Builder
   navigatorSheet() {
-    ConversationNavigator({ app: this.app, onClose: () => { this.showNavigator = false; },
-      onPick: (id: string, query: string) => {
+    ConversationNavigator({ app: this.app, saved: this.app.sourceMemories(this.thread.id), focusMessages: this.focusNavigatorSearch,
+      bottomInset: this.viewport.keyboardHeight > 0 ? Space.sm : AdaptiveUi.bottomControlPadding(this.viewport.bottom, Space.md, true),
+      onClose: () => { this.showNavigator = false; },
+      onPick: (id: string, query: string, memory: boolean) => {
         this.getUIContext().getFocusController().clearFocus();
         this.showNavigator = false;
-        this.app.revealMessage(id, query);
+        this.app.revealMessage(id, query, memory);
       }
     })
   }
@@ -770,8 +775,8 @@ export struct ChatPanel {
   }
 
   private scrollToLatest(smooth: boolean = true): void {
-    this.app.searchMessageId = '';
-    this.app.searchQuery = '';
+    this.pendingHit = '';
+    this.app.clearMessageLocation();
     if (this.hasNewerMessages()) {
       this.app.historyWindowEnd = 0;
       this.app.visibleMessageCount = 60;
@@ -994,9 +999,16 @@ export struct ChatPanel {
     } catch (error) { this.app.error = (source === 'camera' ? t('拍照失败：') : '') + (error as Error).message; }
     finally { this.importing = false; }
   }
-  private remember(messageId: string): void {
-    if (this.app.busy || this.app.saveError) { this.app.error = t("请等待当前任务完成并保存后再提炼记忆。"); return; }
+  private remember(messageId: string, action: MemoryAction, selection: string = ''): void {
+    if (this.remoteSession || this.thread.id !== this.app.active.id || this.showMemoryDraft) { return; }
+    if (selection && !this.thread.records.some((item) => item.id === messageId && item.content.includes(selection))) { return; }
+    if (action !== 'review' && (this.app.busy || this.app.saveError)) {
+      this.app.error = t("请等待当前任务完成并保存后再提炼记忆。"); return;
+    }
     this.getUIContext().getFocusController().clearFocus();
+    this.memoryAction = action;
+    this.compactMemory = action === 'review' && this.app.sourceMemories(this.thread.id, messageId).length === 1;
+    this.memorySelection = selection;
     this.memoryMessageId = messageId; this.memoryThreadId = this.thread.id; this.showMemoryDraft = true;
   }
   private async openDrawing(): Promise<void> {
@@ -1057,7 +1069,13 @@ export struct ChatPanel {
   }
   @Builder
   memoryDraftSheet() {
-    MemoryDraftPanel({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId, onClose: () => { this.showMemoryDraft = false; } })
+    if (this.memoryAction === 'review') {
+      MessageMemories({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId,
+        keyboardVisible: this.viewport.keyboardHeight > 0 })
+    } else {
+      MemoryDraftPanel({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId,
+        manual: this.memoryAction === 'manual', selection: this.memorySelection, onClose: () => { this.showMemoryDraft = false; } })
+    }
   }
   private openTurnEditor(id: string): void {
     const source = this.thread.message(id);
@@ -1449,7 +1467,7 @@ export struct ChatPanel {
           ListItem() {
             MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.onOpenFile,
               located: this.app.searchMessageId === message.id,
-              findText: this.app.searchMessageId === message.id ? this.app.searchQuery : '',
+              findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
               workspaceRoot: this.messageWorkspaceRoot(),
               readImageReference: this.remoteSession ? undefined : (path: string, signal: Cancellation) => this.readImageReference(this.messageWorkspaceRoot(), path, signal),
               onOpenImage: this.onOpenImage, onOpenImageReference: (path: string) => this.openImageReference(path),
@@ -1463,7 +1481,9 @@ export struct ChatPanel {
               onVersion: (id: string, version: number) => this.changeTurnVersion(id, version),
               actionsEnabled: !this.remoteSession && !this.app.busy && !this.app.saveError && this.thread.subagent?.mode !== 'history',
               onRegenerate: (id: string) => this.regenerate(id),
-              onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); }, onRemember: (id: string) => { this.remember(id); },
+              onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); },
+              savedMemoryCount: this.remoteSession ? 0 : this.app.sourceMemories(this.thread.id, message.id).length,
+              onRemember: (id: string, action: MemoryAction, selection?: string) => { this.remember(id, action, selection); },
               onInspect: () => { this.inspectingOutput = true; this.followOutput = false; clearTimeout(this.scrollTimer); this.scrollTimer = -1; },
               onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id) })
           }
@@ -2738,8 +2758,9 @@ export struct ChatPanel {
         if (this.app.searchMessageId) {
           Row({ space: Space.sm }) {
             MessageLocationBar({ app: this.app, owner: this.thread.id, query: this.app.searchQuery, messageId: this.app.searchMessageId,
+              byMemory: this.app.memorySearch, saved: this.app.memorySearch ? this.app.sourceMemories(this.thread.id) : [],
               onOpen: () => this.openNavigator(), onLocate: () => this.locate(),
-              onDismiss: () => { this.pendingHit = ''; this.app.searchMessageId = ''; this.app.searchQuery = ''; } }).layoutWeight(1)
+              onDismiss: () => { this.pendingHit = ''; this.app.clearMessageLocation(); } }).layoutWeight(1)
             if (!this.atBottom || this.hasNewerMessages()) {
               IconButton({ icon: $r('sys.symbol.arrow_down'), iconSize: 18, label: t('查看最新消息'), compId: 'scroll-to-latest',
                 fill: $r('app.color.surface'), tint: this.appearance.accent, onTap: () => this.scrollToLatest() })
@@ -2847,7 +2868,12 @@ export struct ChatPanel {
         .margin({ bottom: this.desktop ? Space.sm : AdaptiveUi.bottomControlPadding(this.viewport.bottom, Space.sm) })
         .visibility(this.keyboardVisibleInLayout() ? Visibility.None : Visibility.Visible)
     }.height('100%').width('100%').padding({ top: this.centeredWelcome() ? this.topInset : 0 })
-      .bindSheet($$this.showMemoryDraft, this.memoryDraftSheet(), { radius: Radius.sheet, title: { title: t("提炼并确认记忆") }, detents: [SheetSize.LARGE], dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
+      .bindSheet($$this.showMemoryDraft, this.memoryDraftSheet(), { radius: Radius.sheet,
+        title: { title: this.memoryAction === 'review' ? t('来自这条消息的记忆') :
+          this.memoryAction === 'manual' ? t('手动记下') : t('提炼并确认记忆') },
+        detents: this.memoryAction === 'review' ? [this.compactMemory ? 360 : SheetSize.MEDIUM, SheetSize.LARGE] :
+          this.memoryAction === 'manual' && this.viewport.keyboardHeight === 0 ? ['73%', SheetSize.LARGE] : [SheetSize.LARGE],
+        dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
         backgroundColor: $r('app.color.page_background') })
   }
 

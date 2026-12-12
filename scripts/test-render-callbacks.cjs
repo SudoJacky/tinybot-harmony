@@ -128,7 +128,8 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     } } });
   const render = () => { layoutReady = true; frames.splice(0).forEach(frame => frame.onIdle()); };
   panel.thread.records = Array.from({ length: 120 }, (_, id) => ({ id }));
-  Object.assign(panel.app, { visibleMessageCount: 60, searchMessageId: '' });
+  Object.assign(panel.app, { visibleMessageCount: 60, searchMessageId: '',
+    clearMessageLocation() { this.searchMessageId = ''; this.searchQuery = ''; this.memorySearch = false; } });
   building = true; panel.syncMessages(); panel.syncMessages(); building = false;
   await drain(); assert.equal(jumps.length, 0); assert.equal(frames.length, 1);
   render(); assert.deepEqual(jumps.pop(), [60, false, 'end'], 'Cold start targets the unmounted tail, accounting for the earlier-messages row');

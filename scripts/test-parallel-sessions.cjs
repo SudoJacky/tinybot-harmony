@@ -128,11 +128,51 @@ async function main() {
     assert.equal(f.app.historyWindowEnd, 1131);
     assert.equal(f.app.messageSearchRequest, request + 1);
     assert.equal(f.app.draft, 'Keep this unsent');
+    f.app.revealMessage('m1100', 'a paraphrase', true);
+    assert.equal(f.app.memorySearch, true);
+    f.app.revealMessage('m1100', 'history');
+    assert.equal(f.app.memorySearch, false);
+    f.app.revealMessage('m300', '', true);
     assert.equal(await f.app.selectThread('b'), true);
+    assert.equal(f.app.memorySearch, false);
     assert.equal(f.app.historyWindowEnd, 0);
     assert.equal(f.app.searchQuery, '');
     assert.equal(f.app.searchMessageId, '');
     console.log('PASS seeking recent and early search hits preserves a 60-message window');
+  }
+  {
+    const f = await fixture();
+    const app = f.app;
+    const id = app.active.id;
+    const item = { id: '1', sourceMessageId: 'm', sourceThreadId: id, threadId: '', content: 'Same text' };
+    app.productivity.memories = [item, { ...item, id: '2', threadId: id },
+      { ...item, id: '3', threadId: 'elsewhere' }, { ...item, id: '4', projectId: 'different' },
+      { ...item, id: '5', sourceThreadId: 'elsewhere' }, { ...item, id: '6', sourceMessageId: 'other' },
+      { ...item, id: '7', sourceMessageId: undefined }];
+    assert.deepEqual(Array.from(app.sourceMemories(id, 'm'), item => item.id), ['1', '2']);
+    assert.deepEqual(Array.from(app.sourceMemories(id), item => item.id), ['1', '2', '6']);
+    assert.equal(app.sourceMemories('elsewhere', 'm').length, 0);
+    app.productivity.memories = [];
+    assert.equal(app.sourceMemories(id, 'm').length, 0);
+    console.log('PASS source badges exclude unlinked memories, identical IDs in another thread and out-of-scope fork copies');
+  }
+  {
+    const memory = { id: 'note', content: 'Take the train', sourceMessageId: 'ride', sourceThreadId: 'b',
+      updatedAt: 1, threadId: 'b' };
+    const f = await fixture(data => {
+      data.productivity.memories.push(memory);
+      data.threads[1].messages = [{ id: 'ride', role: 'user', content: 'train', status: 'complete', error: '' },
+        { id: 'answer', role: 'assistant', content: 'OK', status: 'complete', error: '' }];
+    });
+    assert.equal(f.app.ready, true, f.app.error);
+    await assert.rejects(f.app.openMemorySource({ ...memory, sourceThreadId: 'gone' }), /来源消息/);
+    await assert.rejects(f.app.openMemorySource({ ...memory, sourceMessageId: 'old-version' }), /来源消息/);
+    assert.equal(f.app.active.id, 'a', 'Broken links must not select an unrelated chat');
+    await f.app.openMemorySource(memory);
+    assert.equal(f.app.active.id, 'b');
+    assert.equal(f.app.memorySearch, true);
+    assert.equal(f.app.searchMessageId, 'ride');
+    console.log('PASS source links validate the current version before switching chats and restore memory navigation');
   }
   {
     const f = await fixture(data => {

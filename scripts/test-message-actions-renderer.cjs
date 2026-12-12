@@ -14,7 +14,7 @@ if (!fs.existsSync(emitted) || fs.statSync(source).mtimeMs > fs.statSync(emitted
 }
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'MessageBubble');
-const methods = ['actionButton', 'aiMark', 'versionArrow', 'messageActions', 'selectText', 'copy', 'aboutToDisappear'].map(name =>
+const methods = ['actionButton', 'savedMemory', 'aiMark', 'versionArrow', 'messageActions', 'selectText', 'finishSelection', 'copy', 'aboutToDisappear'].map(name =>
   component.members.find(node => node.name?.getText(tree) === name).getText(tree));
 
 let current;
@@ -55,7 +55,7 @@ const Text = new Proxy({}, { get: (_, method) => value => {
 const globals = { exports: {}, ViewPU, Button, Flex: noUi, Row: noUi, FlexWrap: {}, FlexAlign: {}, VerticalAlign: { Center: 'Center' }, FontWeight: { Bold: 'Bold' },
   SymbolGlyph, AnimatedIcon: class {}, Chevron: class {}, Font: {}, Text, Image: noUi, If: noUi, ButtonType: {}, Color: {}, Motion: {}, ImageFit: {},
   Context: { animation() {} }, HitTestMode: { None: 'none', Default: 'default' }, HoverEffect: { Highlight: 'highlight' },
-  t: text => text };
+  t: text => text, gradientColor: () => '', TransitionEffect: { IDENTITY: 0 } };
 const probe = `class Probe extends ViewPU { ${methods.join('\n')} } exports.Probe = Probe;`;
 vm.runInNewContext(ts.transpileModule(probe, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
@@ -169,6 +169,26 @@ for (const role of ['user', 'assistant']) {
   }
 }
 console.log('PASS compact message actions: unique assistant/user controls, empty content, live permissions, reading/stop icon, selection, callbacks and the answer-only AI mark');
+
+for (const role of ['assistant', 'user']) {
+  effects.clear(); buttons.clear(); glyphs.clear(); texts.clear();
+  const invoked = [];
+  const view = Object.assign(new globals.exports.Probe(), { appearance: { effectStrength: 0 },
+    message: { role, id: 'm', content: 'Selected text' }, actionsEnabled: false, savedMemoryCount: 2,
+    onRemember: (...args) => invoked.push(args) });
+  view.messageActions();
+  const saved = [...buttons.values()].find(item => item.id === 'saved-memory-m');
+  assert.ok(saved.accessibilityText);
+  assert.ok(![...buttons.values()].some(item => item.id === 'remember-m'), 'One memory control per row');
+  saved.onClick();
+  assert.deepEqual(invoked.pop(), ['m', 'review'], 'Inspection stays local while a model is busy');
+  view.selectText(); view.finishSelection();
+  assert.equal(invoked.length, 0);
+  view.pendingSelection = 'Selected';
+  view.finishSelection(); view.finishSelection();
+  assert.deepEqual(invoked, [['m', 'manual', 'Selected']]);
+}
+console.log('PASS saved memories open read-only first from both roles, selected text is forwarded exactly once');
 
 async function copyFeedback() {
   const timers = new Map(), toasts = [];

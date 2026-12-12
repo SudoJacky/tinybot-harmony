@@ -7,7 +7,7 @@ const compilerOptions = { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.
 const logic = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('entry/src/main/ets/model/ConversationNavigation.ets', 'utf8'),
   { compilerOptions }).outputText, { exports: logic, require: () => ({ t: s => s }) });
-const { conversationEntries, markMatches } = logic;
+const { conversationEntries, markMatches, memorySources, memoryEntries, conversationExcerpt } = logic;
 const records = [
   { id: 's', role: 'system', content: 'not public' },
   { id: 'q', role: 'user', content: 'Chapter [C++]', skillPrompt: 'not public' },
@@ -49,6 +49,23 @@ assert.ok(many.length <= 161);
 assert.equal(many.map(item => item.text).join(''), 'aa'.repeat(2000));
 console.log('PASS bounded span highlighting preserves links, styles and copy text across token boundaries');
 
+const saved = [
+  { id: 'one', sourceMessageId: 'a', updatedAt: 8, content: 'Prefer a short overview' },
+  { id: 'two', sourceMessageId: 'a', updatedAt: 7, content: 'Write in C++' },
+  { id: 'user', sourceMessageId: 'q', updatedAt: 9, content: 'My [C++] examples' },
+  { id: 'hidden', sourceMessageId: 's', updatedAt: 10, content: 'Hidden' },
+  { id: 'old', sourceMessageId: 'alt', updatedAt: 10, content: 'Inactive' }
+];
+const sources = memorySources(records, saved);
+assert.deepEqual(Array.from(sources, item => [item.id, item.memory.id, item.question, item.turn]),
+  [['q', 'user', true, 1], ['a', 'two', false, 1], ['a', 'one', false, 1]]);
+assert.deepEqual(Array.from(memoryEntries(sources, ' c++ '), item => item.match), ['C++', 'C++']);
+assert.deepEqual(Array.from(memoryEntries(sources, '.*')), []);
+assert.equal(memoryEntries(sources, 'short')[0].question, false);
+assert.equal(conversationExcerpt('## Trip\n\n**Day 1**\n- Lunch'), 'Trip Day 1 Lunch');
+assert.equal(conversationExcerpt('a'.repeat(219) + '🥝').length, 219);
+console.log('PASS memory search keeps distinct records, visible source turns, literal matches and intact Unicode');
+
 const file = debugArtifact('views/ConversationNavigator');
 const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
 function controller(name, keys) {
@@ -56,24 +73,34 @@ function controller(name, keys) {
   const methods = keys.map(key => cls.members.find(item => item.name?.getText(tree) === key).getText(tree));
   const out = {};
   vm.runInNewContext(ts.transpileModule('class Probe {' + methods.join('\n') + '} exports.Probe = Probe;',
-    { compilerOptions }).outputText, { exports: out, conversationEntries, PAGE_SIZE: 36, Edge: { Top: 0 } });
+    { compilerOptions }).outputText, { exports: out, conversationEntries, memorySources, memoryEntries, PAGE_SIZE: 36, Edge: { Top: 0 } });
   return new out.Probe();
 }
 (async () => {
-  const sheet = controller('ConversationNavigator', ['load', 'filter', 'pick', 'resetPage', 'aboutToDisappear']);
+  const sheet = controller('ConversationNavigator', ['load', 'filter', 'refreshMemories', 'pick', 'resetPage', 'aboutToDisappear']);
   const picks = [];
   let closed = 0, finish;
   const app = { active: { id: 'a', records, historySize: 50 },
     loadConversationHistory: () => new Promise(resolve => { finish = resolve; }),
-    revealMessage: (id, query) => picks.push([id, query]) };
-  Object.assign(sheet, { app, owner: 'a', query: '', newestFirst: true, entries: [], scroller: { scrollEdge() {} },
+    revealMessage: (id, query, memory = false) => picks.push([id, query, memory]) };
+  Object.assign(sheet, { app, owner: 'a', query: '', newestFirst: true, entries: [], saved, scroller: { scrollEdge() {} },
     onClose: () => closed++, onPick: app.revealMessage });
   const initial = sheet.load();
   assert.equal(sheet.loading, true);
   sheet.filter('chapter'); finish(); await initial;
   assert.deepEqual(Array.from(sheet.entries, item => item.id), ['a', 'q']);
   sheet.pick(sheet.entries[0]);
-  assert.deepEqual(picks.pop(), ['a', 'chapter']);
+  assert.deepEqual(picks.pop(), ['a', 'chapter', false]);
+  sheet.showMemories = true;
+  sheet.filter('overview');
+  assert.equal(sheet.entries.length, 1);
+  sheet.pick(sheet.entries[0]);
+  assert.deepEqual(picks.pop(), ['a', 'overview', true], 'Memory results keep a separate query from source text');
+  sheet.saved = [];
+  sheet.refreshMemories();
+  assert.equal(sheet.showMemories, false);
+  assert.equal(sheet.entries.length, 0);
+  sheet.filter('chapter');
   const switched = sheet.load();
   app.active.id = 'b'; finish(); await switched;
   assert.equal(closed, 1);
@@ -92,9 +119,14 @@ function controller(name, keys) {
   console.log('PASS deferred history uses the current query, reports errors, retries, and rejects stale selections');
   const bar = controller('MessageLocationBar', ['refresh', 'move']);
   Object.assign(bar, { app, owner: 'a', query: 'chapter', messageId: 'a' });
-  bar.refresh(); bar.move(1); assert.deepEqual(picks.pop(), ['q', 'chapter']);
-  bar.messageId = 'q'; bar.move(-1); assert.deepEqual(picks.pop(), ['a', 'chapter']);
-  bar.query = ''; bar.refresh(); bar.move(1); assert.deepEqual(picks.pop(), ['f', '']);
+  bar.refresh(); bar.move(1); assert.deepEqual(picks.pop(), ['q', 'chapter', false]);
+  bar.messageId = 'q'; bar.move(-1); assert.deepEqual(picks.pop(), ['a', 'chapter', false]);
+  Object.assign(bar, { query: '', byMemory: true, saved });
+  bar.refresh(); assert.deepEqual(Array.from(bar.matches), ['q', 'a']);
+  bar.move(1); assert.deepEqual(picks.pop(), ['a', '', true]);
+  bar.query = 'C++'; bar.refresh(); bar.move(-1); assert.deepEqual(picks.pop(), ['a', 'C++', true]);
+  bar.byMemory = false;
+  bar.query = ''; bar.refresh(); bar.move(1); assert.deepEqual(picks.pop(), ['f', '', false]);
   app.active.records = records.slice(0, 3);
   bar.move(1); assert.equal(picks.length, 0, 'Ignore a removed alternative');
   app.active.id = 'other'; bar.move(1); assert.equal(picks.length, 0);

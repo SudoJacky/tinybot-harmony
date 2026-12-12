@@ -27,7 +27,7 @@ import { DataViewCard } from './DataViewCard';
 import { Attachment } from '../model/Productivity';
 import { Attachments } from '../services/Attachments';
 import { AgentStepViewModel, MessageViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
-import { Btn, Font, Motion, PROCESS_ROW_HEIGHT, Radius, Space, fileSize } from '../common/Theme';
+import { Btn, Font, Motion, PROCESS_ROW_HEIGHT, Radius, Space, fileSize, gradientColor } from '../common/Theme';
 import { markMatches } from '../model/ConversationNavigation';
 import { MarkdownSpan } from '../model/Markdown';
 import { MessageUsage } from './MessageUsage';
@@ -253,6 +253,8 @@ struct ProcessGroup {
   }
 }
 
+export type MemoryAction = 'extract' | 'manual' | 'review';
+
 @Component
 export struct MessageBubble {
   onGuideLink?: (id: string) => void;
@@ -290,11 +292,13 @@ export struct MessageBubble {
   onEdit: (id: string) => void = () => {};
   onVersion: (id: string, version: number) => void = () => {};
   onFork: (id: string) => void = () => {};
-  onRemember: (messageId: string) => void = () => {};
+  @Prop savedMemoryCount: number = 0;
+  onRemember: (messageId: string, action: MemoryAction, selection?: string) => void = () => {};
   onReference: (text: string) => void = () => {};
   onResume: (id: string) => void = () => {};
   onInspect: () => void = () => {};
   @State private documentOpen: boolean = false;
+  private pendingSelection: string = '';
   @State private documentName: string = '';
   @State private documentText: string = '';
   @State private selectingText: boolean = false;
@@ -488,11 +492,18 @@ export struct MessageBubble {
       onFinish: () => { if (!this.previewing) { this.previewAnchorId = ''; } } }, () => { this.previewing = false; });
   }
   private selectText(): void {
+    this.pendingSelection = '';
     this.selectingText = true; this.documentName = t('消息文本'); this.documentText = this.message.content; this.documentOpen = true;
+  }
+  private finishSelection(): void {
+    const selection = this.pendingSelection;
+    this.pendingSelection = '';
+    if (selection) { this.onRemember(this.message.id, 'manual', selection); }
   }
   @Builder
   documentViewer() {
     DocumentPreview({ name: this.documentName, content: this.documentText, messageText: this.selectingText,
+      canRemember: this.actionsEnabled, onRemember: (value: string) => { this.pendingSelection = value; },
       onReference: this.onReference, onClose: () => { this.documentOpen = false; } })
   }
 
@@ -522,7 +533,9 @@ export struct MessageBubble {
       }
       if (this.message.content.length > 0) {
         MenuItem(() => materialMenuContent.bind(this)({ label: t("提炼为记忆…"), icon: $r('sys.symbol.lightbulb') }))
-          .enabled(this.actionsEnabled).onClick(() => this.onRemember(this.message.id))
+          .enabled(this.actionsEnabled).onClick(() => this.onRemember(this.message.id, 'extract'))
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('手动记下…'), icon: $r('sys.symbol.pencil_tip') }))
+          .enabled(this.actionsEnabled).onClick(() => this.onRemember(this.message.id, 'manual'))
       }
     }
   }
@@ -572,6 +585,24 @@ export struct MessageBubble {
   }
 
   @Builder
+  savedMemory() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 4 }) {
+        SymbolGlyph($r('sys.symbol.lightbulb')).fontSize(15).fontColor([this.appearance.accent])
+        Text(t('记忆 {0}', [this.savedMemoryCount])).fontFamily(this.appearance.fontFamily)
+          .fontSize(Font.caption).fontWeight(FontWeight.Medium).fontColor(this.appearance.accent)
+      }.height(27).padding({ left: 8, right: 10 }).borderRadius(14)
+        .backgroundColor(gradientColor(this.appearance.accent, 0.09))
+    }.id('saved-memory-' + this.message.id).height(this.desktop ? 34 : 44).padding({ left: 3, right: 3 })
+      .backgroundColor(Color.Transparent).borderRadius(18)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .transition(this.appearance.effectStrength > 0 ? Motion.pop() : TransitionEffect.IDENTITY)
+      .accessibilityText(t('查看这条消息的 {0} 条记忆', [this.savedMemoryCount]))
+      .bindTips(t('查看已保存的记忆'), { appearingTime: 550 })
+      .onClick(() => this.onRemember(this.message.id, 'review'))
+  }
+
+  @Builder
   messageActions() {
     Row() {
       Flex({ wrap: FlexWrap.Wrap, justifyContent: this.message.role === 'user' ? FlexAlign.End : FlexAlign.Start }) {
@@ -593,9 +624,11 @@ export struct MessageBubble {
           this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
             () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch')
         }
-        if (this.message.role === 'assistant' && this.message.content.length > 0) {
+        if (this.savedMemoryCount > 0) {
+          this.savedMemory()
+        } else if (this.message.role === 'assistant' && this.message.content.length > 0) {
           this.actionButton($r('sys.symbol.lightbulb'), t('提炼为记忆…'), 'remember-' + this.message.id,
-            () => this.onRemember(this.message.id), () => this.actionsEnabled)
+            () => this.onRemember(this.message.id, 'extract'), () => this.actionsEnabled)
         }
         if (this.message.versionCount > 1) {
           Row() {
@@ -703,7 +736,7 @@ export struct MessageBubble {
       }
       }
       Column() { this.messageActions() }.width('100%').opacity(this.sendOrigin ? 0 : 1)
-        .animation({ duration: Motion.fast, curve: Motion.standard })
+        .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
     }.width('100%').alignItems(HorizontalAlign.End).padding({ left: 48 })
   }
 
@@ -925,8 +958,8 @@ export struct MessageBubble {
       }
       if (this.message.status !== 'generating') {
         Column() { this.messageActions() }.width('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 4 }))
-          .animation({ duration: Motion.medium, curve: Motion.standard }))
+        .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 4 }))
+          .animation({ duration: Motion.medium, curve: Motion.standard }) : TransitionEffect.IDENTITY)
       }
       MessageUsage({ message: this.message })
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -942,8 +975,9 @@ export struct MessageBubble {
         }
       }.width('100%').bindContextMenu(this.actions, ResponseType.LongPress, {
         systemMaterial: this.appearance.menu, mask: false })
-      .bindSheet($$this.documentOpen, this.documentViewer(), { radius: Radius.sheet, height: '90%', showClose: false, dragBar: true,
-        backgroundColor: $r('app.color.page_background') })
+      .bindSheet($$this.documentOpen, this.documentViewer(), { radius: Radius.sheet,
+        detents: this.selectingText && this.documentText.length < 120 ? [390, '90%'] : ['90%'], showClose: false, dragBar: true,
+        onDisappear: () => this.finishSelection(), backgroundColor: $r('app.color.page_background') })
     }.width('100%').onHover((hovered: boolean) => { if (this.desktop) { this.actionsHovered = hovered; } })
     .bindContextMenu(this.actions, ResponseType.RightClick, { systemMaterial: this.appearance.menu, mask: false })
     // A closed sheet on the cover's node can dismiss the image preview on API 26.
