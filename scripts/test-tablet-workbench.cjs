@@ -783,6 +783,32 @@ assert.equal(shortcutGroups('shift + enter', true, true)[0].shortcuts[0].chord, 
 console.log('PASS desktop send opt-in, IME and selection-safe newlines, saved preference and matching shortcut help');
 const Palette = probe('views/DesktopCommandDialog', 'DesktopCommandDialog', ['handleKey', 'choose', 'toggleCommands', 'commandsOnly'],
   { KeyCode: paletteKey, resultStep, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' } });
+const { matchOffset } = sourceModule('entry/src/main/ets/model/ConversationNavigation.ets', { require: () => ({ t: text => text }) });
+const ResultList = probe('views/DesktopCommandDialog', 'DesktopCommandDialog',
+  ['updateQuery', 'parts', 'dialogHeight', 'resultHeight', 'secondary'],
+  { t: text => text, matchOffset, desktopCommandResults, ScrollAlign: { AUTO: 'auto' }, Edge: { Top: 0 } });
+const selectedRows = [], modelChoice = new DesktopCommandItem('model', '选择模型', 'DeepSeek V3.2');
+modelChoice.shortcut = 'Ctrl+Shift+M';
+const listState = Object.assign(new ResultList(), { desktop: true, compact: true, query: '> 模型', selected: 1,
+  results: [modelChoice], commands: [], scroller: { scrollToIndex(index) { selectedRows.push(index); }, scrollEdge() {} } });
+assert.equal(listState.secondary(modelChoice), 'DeepSeek V3.2');
+assert.equal(listState.resultHeight(modelChoice), 52);
+assert.ok(listState.dialogHeight() < 200);
+assert.deepEqual(Array.from(listState.parts(modelChoice.label)), ['选择', '模型', '']);
+listState.query = 'gPt';
+assert.deepEqual(Array.from(listState.parts('01234😃abcdefgGPT-5.4')), ['…😃abcdefg', 'GPT', '-5.4']);
+listState.compact = false; assert.equal(listState.secondary(modelChoice), '');
+assert.equal(listState.resultHeight(modelChoice), 40);
+listState.results = Array(24).fill(modelChoice); assert.equal(listState.dialogHeight(), 482);
+const later = id => ({ id, displayTitle: 'topic-' + id, messages: [] });
+Object.assign(listState, { app: { canNavigate: true, projects: [], filteredThreads: () => [later('2'), later('3')] } });
+listState.updateQuery('topic'); listState.selected = 1;
+listState.app.filteredThreads = needle => [later('1'), later('2'), later('3')].filter(item => item.displayTitle.includes(needle));
+listState.updateQuery('topic', false);
+assert.equal(listState.selected, 2); assert.equal(listState.results[2].id, '3');
+assert.deepEqual(selectedRows, [2]);
+listState.updateQuery('2'); assert.equal(listState.selected, 0);
+console.log('PASS the palette preserves an explicit selection across deferred history hits and protects labels in narrow windows');
 const Navigator = probe('views/ConversationNavigator', 'ConversationNavigator', ['handleKey', 'resetPage'],
   { KeyCode: paletteKey, resultStep, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' }, Edge: { Top: 0 }, PAGE_SIZE: 36 });
 let navigatorClosed = 0;

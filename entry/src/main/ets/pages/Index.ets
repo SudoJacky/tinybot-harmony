@@ -1226,9 +1226,10 @@ struct Index {
     const width = Math.min(560, WorkbenchLayout.dialogWidth(this.windowWidth));
     try {
       this.desktopCommandsDialog = new CustomDialogController({
-        builder: DesktopCommandDialog({ app: this.app, commands: this.desktopCommands(),
+        builder: DesktopCommandDialog({ app: this.app, desktop: this.desktop, commands: this.desktopCommands(),
           onChoose: (item: DesktopCommandItem) => { this.chosenDesktopCommand = item; } }),
-        autoCancel: true, alignment: DialogAlignment.Center, width: width > 0 ? width : undefined,
+        autoCancel: true, alignment: this.desktop ? DialogAlignment.Top : DialogAlignment.Center,
+        offset: this.desktop ? { dx: 0, dy: '14%' } : undefined, width: width > 0 ? width : undefined,
         cornerRadius: Radius.lg, backgroundColor: $r('app.color.page_background'), systemMaterial: this.appearance.noMaterial,
         onDidDisappear: () => {
           const command = this.chosenDesktopCommand;

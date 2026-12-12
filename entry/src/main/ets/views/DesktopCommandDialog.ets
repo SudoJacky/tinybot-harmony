@@ -5,6 +5,7 @@ import { resultStep } from '../common/KeyboardShortcuts';
 import { Font, Motion, Radius, Space } from '../common/Theme';
 import { DesktopCommandItem, desktopCommandResults } from '../model/DesktopCommandPalette';
 import { t } from '../model/I18n';
+import { matchOffset } from '../model/ConversationNavigation';
 import { Diagnostics } from '../model/Diagnostics';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 
@@ -12,7 +13,9 @@ import { ChatViewModel } from '../viewmodel/ChatViewModel';
 export struct DesktopCommandDialog {
   controller?: CustomDialogController;
   @ObjectLink app: ChatViewModel;
+  desktop: boolean = false;
   commands: DesktopCommandItem[] = [];
+  @State private compact: boolean = false;
   onChoose: (item: DesktopCommandItem) => void = () => {};
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @State private query: string = '';
@@ -27,13 +30,18 @@ export struct DesktopCommandDialog {
   aboutToAppear(): void { this.updateQuery(''); }
 
   private updateQuery(query: string, requestHistory: boolean = true): void {
+    // A delayed message hit can insert a row above the one the user just highlighted.
+    const previous = !requestHistory && this.selected > 0 ? this.results[this.selected] : undefined;
     this.query = query;
-    this.selected = 0;
     const needle = query.trim();
     const threads = needle.startsWith('>') || !this.app.canNavigate ? [] : this.app.filteredThreads(needle, false);
     this.results = desktopCommandResults(this.commands, query, threads, this.app.projects, t('普通聊天'),
       (thread, text) => this.app.threadSearchMatch(thread, text));
-    this.scroller.scrollEdge(Edge.Top);
+    const retained = previous ? this.results.findIndex((item) =>
+      item.action === previous.action && item.id === previous.id && item.messageId === previous.messageId) : -1;
+    this.selected = Math.max(0, retained);
+    if (this.selected > 0) { this.scroller.scrollToIndex(this.selected, false, ScrollAlign.AUTO); }
+    else { this.scroller.scrollEdge(Edge.Top); }
     if (requestHistory && this.app.canNavigate && (this.app.hasDeferredHistories || this.app.searchingHistories)) {
       const text = needle.startsWith('>') ? '' : needle;
       this.app.searchConversationHistory(text).then(() => {
@@ -96,6 +104,43 @@ export struct DesktopCommandDialog {
     } catch (error) { Diagnostics.log('warn', 'focus', 'command_input_focus_failed', undefined, error as Error); }
   }
 
+  private secondary(item: DesktopCommandItem): string {
+    return item.excerpt || (this.compact ? item.detail : '');
+  }
+
+  private resultHeight(item: DesktopCommandItem): number {
+    return this.secondary(item) ? 52 : 40;
+  }
+
+  private dialogHeight(): number {
+    if (!this.desktop) { return 482; }
+    // The search bar and footer keep their positions at the ends of a bounded result list.
+    let rows = 0;
+    for (const item of this.results) {
+      rows += this.resultHeight(item);
+      if (rows >= 360) { return 482; }
+    }
+    return 122 + (rows || 88);
+  }
+
+  private parts(value: string): string[] {
+    const needle = this.query.trim().replace(/^>\s*/, '');
+    const offset = matchOffset(value, needle);
+    if (offset < 0) { return [value]; }
+    const prefix = Array.from(value.slice(0, offset));
+    const keep: number = this.compact ? 8 : 18;
+    return [prefix.length > keep ? '…' + prefix.slice(prefix.length - keep).join('').trimStart() : prefix.join(''),
+      value.slice(offset, offset + needle.length), value.slice(offset + needle.length)];
+  }
+
+  @Builder
+  highlighted(value: string) {
+    ForEach(this.parts(value), (part: string, index: number) => {
+      if (index === 1) { Span(part).fontWeight(FontWeight.Medium).fontColor(this.appearance.accent) }
+      else { Span(part) }
+    }, (part: string, index: number) => index + ':' + part)
+  }
+
   @Builder
   result(item: DesktopCommandItem, index: number) {
     Button({ type: ButtonType.Normal }) {
@@ -103,29 +148,39 @@ export struct DesktopCommandDialog {
         SymbolGlyph(this.commandIcon(item)).fontSize(16).width(24)
           .fontColor([this.selected === index ? this.appearance.accent : $r('app.color.text_secondary')]).accessibilityLevel('no')
         Column({ space: 3 }) {
-          Text(item.label).fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(1)
+          Text() { this.highlighted(item.label) }
+            .fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-          if (item.excerpt) {
-            Text(item.excerpt).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
+          if (this.secondary(item)) {
+            Text() { this.highlighted(this.secondary(item)) }
+              .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (item.detail) {
-          Text(item.detail).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
+        if (!this.compact && item.detail) {
+          Text() { this.highlighted(item.detail) }
+            .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
             .constraintSize({ maxWidth: '38%' }).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor($r('app.color.text_secondary'))
         }
         if (item.shortcut) {
-          Keycap({ chord: item.shortcut })
+          if (this.compact) {
+            Text(item.shortcut).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary'))
+          } else {
+            Keycap({ chord: item.shortcut })
+          }
         }
       }.width('100%')
-    }.id('desktop-command-' + item.action + '-' + item.id).width('100%').height(item.excerpt ? 52 : 40)
+    }.id('desktop-command-' + item.action + '-' + item.id).width('100%').height(this.resultHeight(item))
       .padding({ left: 8, right: 12 }).borderRadius(Radius.sm)
       .backgroundColor(this.selected === index ? $r('app.color.selection') : Color.Transparent)
       .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .accessibilitySelected(this.selected === index).focusOnTouch(false)
-      .onHover((hover: boolean) => { if (hover) { this.selected = index; } })
+      .hoverEffect(HoverEffect.None)
+      .onMouse((event: MouseEvent) => {
+        if (event.action === MouseAction.Move && this.selected !== index) { this.selected = index; }
+      })
       .onClick(() => this.choose(item))
   }
 
@@ -183,7 +238,10 @@ export struct DesktopCommandDialog {
           .onClick(() => this.toggleCommands())
       }.width('100%').padding({ left: 8, right: 4, top: 6 }).margin({ top: 3 })
         .border({ width: { top: 0.5 }, color: $r('app.color.divider') })
-    }.id('desktop-command-dialog').width('100%').height(482).constraintSize({ maxHeight: '82%' })
+    }.id('desktop-command-dialog').width('100%').height(this.dialogHeight())
+      .constraintSize({ maxHeight: this.desktop ? '78%' : '82%' })
+      .animation(this.desktop && this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+      .onAreaChange((_previous: Area, current: Area) => { this.compact = Number(current.width) < 460; })
       .padding(12).onKeyEvent((event: KeyEvent) => { this.handleKey(event); })
   }
 }
