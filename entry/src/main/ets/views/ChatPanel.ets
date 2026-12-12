@@ -1,3 +1,4 @@
+import { ReplyScroll } from '../common/ReplyScroll';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { FileAnnotationList } from './FileAnnotationList';
@@ -838,10 +839,7 @@ export struct ChatPanel {
   }
 
   private readingScroll(offset: number, source: ScrollSource): void {
-    // Layout corrections, programmatic jumps and spring rebound must not cancel a follow.
-    if (!offset || (source !== ScrollSource.DRAG && source !== ScrollSource.FLING &&
-      source !== ScrollSource.OTHER_USER_INPUT && source !== ScrollSource.SCROLL_BAR &&
-      source !== ScrollSource.SCROLL_BAR_FLING)) { return; }
+    if (!offset || !ReplyScroll.userInput(source)) { return; }
     this.pendingHit = '';
     this.inspectingOutput = false;
     if (offset < 0) {
@@ -861,9 +859,7 @@ export struct ChatPanel {
       if (!this.composerMounted || this.thread.id !== owner || !this.followOutput || this.hasNewerMessages() ||
         this.app.searchMessageId || this.editingMessage || this.sendingMessageId || !this.thread.records.length) { return; }
       if (Diagnostics.recording) { Diagnostics.event('scroll.follow'); }
-      // Ease a line wrap over a few frames. Large replacements and keyboard resizes must land immediately.
-      const smooth = this.app.generating && this.appearance.effectStrength > 0 && growth > 0 && growth <= 96;
-      this.scroller.scrollEdge(Edge.Bottom, smooth ? { velocity: Math.max(360, growth * 12) } : undefined);
+      ReplyScroll.toEnd(this.scroller, growth, this.app.generating && this.appearance.effectStrength > 0);
     }, 40);
   }
   private messageAreaChanged(id: string, previous: Area, current: Area): void {

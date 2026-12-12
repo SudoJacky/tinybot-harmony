@@ -2616,7 +2616,9 @@ struct Index {
             }
             ForEach(this.app.sideChats(), (thread: ThreadViewModel) => {
               AnimatedPage({ visible: this.detailTabVisible('side:' + thread.id) }) {
-                SideChatPanel({ onGuideLink: (id: string) => this.openGuideLink(id, true), app: this.app, thread: thread, onDelete: () => this.confirmDeleteSideChat(thread.id) })
+                SideChatPanel({ app: this.app, thread: thread, desktop: this.desktop, enterToSend: this.enterToSend,
+                  active: this.detailTabVisible('side:' + thread.id), onGuideLink: (id: string) => this.openGuideLink(id, true),
+                  onDelete: () => this.confirmDeleteSideChat(thread.id) })
               }
             }, (thread: ThreadViewModel) => thread.id)
             AnimatedPage({ visible: (this.largeScreen || this.workbench().docked) && this.detailOpen() &&

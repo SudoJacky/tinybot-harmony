@@ -253,8 +253,9 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     SCROLLER: 6, SCROLLER_ANIMATION: 7 };
   const scheduled = new Map();
   let sequence = 0;
+  const ReplyScroll = compile(methods('common/ReplyScroll', ['userInput', 'toEnd']), { ScrollSource, Edge: { Bottom: 'bottom' } });
   const Reader = compile(methods('views/ChatPanel', ['readingScroll', 'follow']), {
-    ScrollSource, Edge: { Bottom: 'bottom' }, Diagnostics: { recording: false },
+    ReplyScroll, Diagnostics: { recording: false },
     setTimeout: callback => { scheduled.set(++sequence, callback); return sequence; },
     clearTimeout: id => scheduled.delete(id) });
   const followed = [];
@@ -286,6 +287,63 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   reader.app.searchMessageId = ''; reader.follow(); reader.composerMounted = false; tick();
   assert.equal(followed.length, 0);
   console.log('PASS wheel, scrollbar and touch pause a live reply, with bounded velocity and no cross-thread scroll');
+
+  const Side = compile(methods('views/SideChatPanel', ['running', 'canSend', 'plainEnter', 'send', 'submit',
+    'focusNewChat', 'readingScroll', 'latest', 'follow', 'editorKey', 'aboutToDisappear']), {
+    ReplyScroll, EnterKeyType: { Send: 'send' }, KeyType: { Down: 'down' },
+    KeyCode: { KEYCODE_S: 83, KEYCODE_J: 74 }, handleDraftEnter: () => false,
+    setTimeout: callback => { scheduled.set(++sequence, callback); return sequence; },
+    clearTimeout: id => scheduled.delete(id)
+  });
+  const sent = [], focus = [];
+  let finish;
+  const side = Object.assign(new Side(), {
+    desktop: true, enterToSend: true, mounted: true, active: true, firstLayout: true,
+    getUIContext: () => ({ getFocusController: () => ({ requestFocus: id => focus.push(id) }) }),
+    app: { active: { id: 'parent', draft: 'parent note' }, canNavigate: true, runningThreadIds: [],
+      sendSideChat(id) { sent.push(id); return new Promise(resolve => { finish = resolve; }); } },
+    thread: { id: 'child', messages: [], draft: 'follow up' }, scroller: reader.scroller,
+    appearance: { effectStrength: 1 }, scrollTimer: -1
+  });
+  side.focusNewChat(); side.focusNewChat();
+  assert.deepEqual(focus, ['side-chat-draft-child']);
+  const submitSide = (text = 'follow up') => side.submit('send', { text, keepEditableState() {} });
+  side.desktop = false; submitSide(); side.desktop = true;
+  side.enterToSend = false; submitSide(); side.enterToSend = true;
+  side.composing = true; submitSide(); side.composing = false;
+  side.active = false; submitSide(); side.active = true;
+  side.app.active.archived = true; submitSide(); side.app.active.archived = false;
+  submitSide('previous draft'); assert.deepEqual(sent, []);
+  submitSide(); submitSide();
+  assert.deepEqual(sent, ['child']); assert.equal(side.app.active.draft, 'parent note');
+  side.thread.messages.push({ id: 'answer' });
+  side.app.runningThreadIds = ['child'];
+  assert.equal(side.plainEnter(), false);
+  tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  side.follow(36); tick(); assert.deepEqual(followed.pop(), ['bottom', 432]);
+  side.follow(28); side.readingScroll(-24, ScrollSource.OTHER_USER_INPUT);
+  finish(); await drain(); side.app.runningThreadIds = [];
+  side.follow(16); tick();
+  assert.equal(followed.length, 0, 'A completed reply must not pull the side chat to the end');
+  assert.equal(side.sending, false);
+  const stopped = [];
+  side.app.stopSideChat = id => stopped.push(id);
+  const chord = (keyCode, keys = ['Ctrl', 'Shift']) => side.editorKey({ type: 'down', keyCode, stopPropagation() {},
+    getModifierKeyState: ([key]) => keys.includes(key) }, 'beforeIme');
+  assert.equal(chord(74), true);
+  tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  side.app.runningThreadIds = ['parent'];
+  assert.equal(chord(83), true, 'A side shortcut must not fall through to the running parent');
+  assert.deepEqual(stopped, []);
+  side.app.runningThreadIds.push('child');
+  assert.equal(chord(83, ['Ctrl']), false);
+  assert.equal(chord(83, ['Ctrl', 'Alt', 'Shift']), false);
+  assert.equal(chord(83), true);
+  assert.deepEqual(stopped, ['child']);
+  side.follow(24); side.active = false; tick();
+  side.active = true; side.follow(24); side.aboutToDisappear(); tick();
+  assert.equal(scheduled.size, 0); assert.equal(followed.length, 0);
+  console.log('PASS side chat preserves composition, addresses the active child once and respects reading during completion');
 
   const ResponsiveIcon = compile(methods('common/Widgets', ['updateStateVars'], 'IconButton'));
   let diameter = 44, animatedIcon, chevron;
