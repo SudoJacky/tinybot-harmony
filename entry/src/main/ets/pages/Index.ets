@@ -2553,25 +2553,15 @@ struct Index {
     if (this.app.ready && !this.onboardingActive) {
       this.drawer()
     }
-    // Draggable seams sit above the drawer layer: the persistent column and the
-    // overlay drawer never coexist, so a grip here can never steal a list tap.
+    // The history grip belongs to the persistent column, never the overlay drawer.
     if (this.app.ready && this.workbench().expanded) {
       PaneDivider({ label: t('调整会话栏宽度'), compId: 'workbench-history-divider', collapseArmed: this.resizeCollapsePane === 'history',
         desktop: this.desktop, onReset: () => this.resetDesktopPane(false),
         onResizeStart: () => this.beginResize(false),
         onResize: (dx: number) => this.resizeHistory(dx),
         onResizeEnd: (cancelled: boolean) => this.endResize(false, cancelled) })
-        .width(12).height(this.desktop ? '100%' : 'calc(100% - 12vp)')
-        .position({ x: this.workbench().historyWidth - (this.desktop ? 6 : 4), y: this.desktop ? 0 : 6 })
-    }
-    if (this.app.ready && this.workbench().docked && !this.compactDetailLauncher() && this.detailReveal >= 1 && !this.drawerOpen && !this.drawerDragging && this.drawerReveal <= 0) {
-      PaneDivider({ label: t('调整侧区宽度'), compId: 'workbench-detail-divider', collapseArmed: this.resizeCollapsePane === 'detail',
-        desktop: this.desktop, onReset: () => this.resetDesktopPane(true),
-        onResizeStart: () => this.beginResize(true),
-        onResize: (dx: number) => this.resizeDetail(dx),
-        onResizeEnd: (cancelled: boolean) => this.endResize(true, cancelled) })
-        .width(12).height(this.desktop ? '100%' : 'calc(100% - 12vp)')
-        .position({ x: this.detailGeometry().detailX - (this.desktop ? 6 : 8), y: this.desktop ? 0 : 6 })
+        .width(this.desktop ? 12 : 20).height(this.desktop ? '100%' : 'calc(100% - 12vp)')
+        .position({ x: this.workbench().historyWidth - (this.desktop ? 6 : 8), y: this.desktop ? 0 : 6 })
     }
     }.width('100%').height('100%')
       }, (locale: string) => locale)
@@ -2656,6 +2646,16 @@ struct Index {
         .visibility(this.detailOpen() ? Visibility.Visible : Visibility.Hidden)
         .accessibilityLevel(this.detailOpen() ? 'auto' : 'no-hide-descendants')
         .border({ width: this.compactDetailLauncher() ? 0.5 : { left: this.workbench().docked ? 0.5 : 0 }, color: $r('app.color.divider') })
+      // Keep the entire drag target above both panels. The file list otherwise captures its right half.
+      if (this.app.ready && this.workbench().docked && !this.compactDetailLauncher() && this.detailReveal >= 1 && !this.drawerOpen && !this.drawerDragging && this.drawerReveal <= 0) {
+        PaneDivider({ label: t('调整侧区宽度'), compId: 'workbench-detail-divider', collapseArmed: this.resizeCollapsePane === 'detail',
+          desktop: this.desktop, onReset: () => this.resetDesktopPane(true),
+          onResizeStart: () => this.beginResize(true),
+          onResize: (dx: number) => this.resizeDetail(dx),
+          onResizeEnd: (cancelled: boolean) => this.endResize(true, cancelled) })
+          .width(this.desktop ? 12 : 20).height(this.desktop ? '100%' : 'calc(100% - 12vp)')
+          .position({ x: this.detailGeometry().detailX - (this.desktop ? 6 : 12), y: this.desktop ? 0 : 6 })
+      }
       }
     }.width('100%').height('100%')
     .backgroundColor($r('app.color.page_background'))
