@@ -12,6 +12,8 @@ export struct MarkdownView {
   @Prop fontSize: number = 16;
   @Prop selectable: boolean = true;
   @Prop chatSpacing: boolean = false;
+  @Prop @Watch('findBlock') findText: string = '';
+  @State private hitIndex: number = -1;
   @State private chunks: MarkdownChunkModel[] = [];
   private perfId: number = Diagnostics.nextId();
   private blocks: MarkdownBlock[] = [];
@@ -21,6 +23,11 @@ export struct MarkdownView {
   private renderTimer: number = -1;
   aboutToAppear(): void { this.disposed = false; Diagnostics.adjust('render.documents', 1); this.refresh(); this.mounted = true; }
   aboutToDisappear(): void { this.disposed = true; Diagnostics.adjust('render.documents', -1); this.mounted = false; clearTimeout(this.renderTimer); this.renderTimer = -1; }
+  private findBlock(): void {
+    const needle = this.findText.toLocaleLowerCase();
+    this.hitIndex = needle ? this.blocks.findIndex((block) => block.text.toLocaleLowerCase().includes(needle) ||
+      (block.kind === 'table' && block.rows.some((row) => row.some((cell) => cell.toLocaleLowerCase().includes(needle))))) : -1;
+  }
   private refresh(): void {
     if (this.disposed) { return; }
     const mark = Diagnostics.begin(this.perfId);
@@ -41,6 +48,7 @@ export struct MarkdownView {
         previous.fenceClosed === block.fenceClosed && JSON.stringify(previous.rows) === JSON.stringify(block.rows) ? previous : block;
     });
     this.blocks.splice(update.start, this.blocks.length - update.start, ...next);
+    if (this.findText) { this.findBlock(); }
     if (!this.streaming) { this.document.retainComplete(this.blocks); }
     this.syncChunks(Math.floor(update.start / MARKDOWN_CHUNK_BLOCKS));
   }
@@ -70,7 +78,8 @@ export struct MarkdownView {
     Column({ space: this.chatSpacing ? Space.lg : 10 }) {
       ForEach(this.chunks, (chunk: MarkdownChunkModel, index: number) => {
         MarkdownChunkView({ onGuideLink: this.onGuideLink, model: chunk, blockOffset: index * MARKDOWN_CHUNK_BLOCKS,
-          fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing })
+          hitBlock: Math.floor(this.hitIndex / MARKDOWN_CHUNK_BLOCKS) === index ? this.hitIndex % MARKDOWN_CHUNK_BLOCKS : -1,
+          fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing, findText: this.findText })
       }, (_chunk: MarkdownChunkModel, index: number) => `${index}`)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

@@ -28,6 +28,8 @@ import { Attachment } from '../model/Productivity';
 import { Attachments } from '../services/Attachments';
 import { AgentStepViewModel, MessageViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
 import { Btn, Font, Motion, PROCESS_ROW_HEIGHT, Radius, Space, fileSize } from '../common/Theme';
+import { markMatches } from '../model/ConversationNavigation';
+import { MarkdownSpan } from '../model/Markdown';
 import { MessageUsage } from './MessageUsage';
 import { ThinkingDisclosure } from './ThinkingDisclosure';
 import { ThreadReferenceCard } from './ThreadReferenceCard';
@@ -263,6 +265,8 @@ export struct MessageBubble {
   onSendReady: () => void = () => {};
   onSendFinish: () => void = () => {};
   @Prop readingMessageId: string = '';
+  @Prop located: boolean = false;
+  @Prop findText: string = '';
   onRead: (id: string) => void = () => {};
   @Prop webEnabled: boolean = false;
   @Prop workspaceRoot: string = '';
@@ -675,12 +679,23 @@ export struct MessageBubble {
         FileAnnotationList({ items: this.message.annotations })
       }
       if (this.message.content.length > 0) {
-        Text(this.message.content).id('turn-message-bubble-' + this.message.id)
+        Text() {
+          if (this.findText) {
+            ForEach(markMatches([{ text: this.message.content, kind: 'text', url: '' }], this.findText), (span: MarkdownSpan) => {
+              Span(span.text).textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : Color.Transparent, radius: 4 })
+            })
+          } else {
+            Span(this.message.content)
+          }
+        }.id('turn-message-bubble-' + this.message.id)
           .fontFamily(this.appearance.fontFamily).fontSize(Font.body).lineHeight(24)
           .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.None)
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
           .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
           .backgroundColor(this.appearance.userBubble)
+          .outline({ width: this.located ? 1.5 : 0, color: this.appearance.accentOutline,
+            radius: { topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 } })
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
           .opacity(this.editBubbleHidden ? 0 : 1)
       }
       if (this.message.error.length > 0) {
@@ -741,6 +756,11 @@ export struct MessageBubble {
       Row({ space: Space.sm }) {
         Image($r('app.media.tinybot')).width(22).height(22)
         Text('Tinybot').fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+        if (this.located) {
+          Text(t('当前定位')).fontSize(11).fontFamily(this.appearance.fontFamily).fontColor(this.appearance.onAccentContainer)
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 }).backgroundColor(this.appearance.accentContainer).borderRadius(10)
+            .transition(this.appearance.effectStrength > 0 ? Motion.rise(0, 3) : TransitionEffect.IDENTITY)
+        }
         if (this.message.modelRef) {
           Text(this.message.modelRef.modelId).fontFamily(this.appearance.fontFamily).fontSize(11).maxLines(1).layoutWeight(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
@@ -806,7 +826,7 @@ export struct MessageBubble {
                 ForEach(this.answerParts(entry.step), (part: PublishedAnswerPart, partIndex: number) => {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
                 InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
-                  allowSurface: false, chatSpacing: true,
+                  allowSurface: false, chatSpacing: true, findText: this.findText,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
                   streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1 })
@@ -847,7 +867,7 @@ export struct MessageBubble {
       } else if (this.message.content.length > 0) {
         InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
-          selectable: false, allowSurface: false, chatSpacing: true })
+          selectable: false, allowSurface: false, chatSpacing: true, findText: this.findText })
       }
       if (this.workspaceRoot) {
         Stack({ alignContent: Alignment.TopStart }) {

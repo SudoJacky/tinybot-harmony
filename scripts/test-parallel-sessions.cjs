@@ -120,8 +120,18 @@ async function main() {
     assert.equal(await f.app.openMessage('a', 'm300'), true);
     assert.equal(f.app.visibleMessageCount, 60);
     assert.equal(f.app.historyWindowEnd, 331);
+    f.app.setDraft('Keep this unsent');
+    const request = f.app.messageSearchRequest;
+    f.app.revealMessage('m1100', '  History  ');
+    assert.equal(f.app.searchMessageId, 'm1100');
+    assert.equal(f.app.searchQuery, 'History');
+    assert.equal(f.app.historyWindowEnd, 1131);
+    assert.equal(f.app.messageSearchRequest, request + 1);
+    assert.equal(f.app.draft, 'Keep this unsent');
     assert.equal(await f.app.selectThread('b'), true);
     assert.equal(f.app.historyWindowEnd, 0);
+    assert.equal(f.app.searchQuery, '');
+    assert.equal(f.app.searchMessageId, '');
     console.log('PASS seeking recent and early search hits preserves a 60-message window');
   }
   {

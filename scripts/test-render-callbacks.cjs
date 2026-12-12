@@ -18,6 +18,28 @@ function compile(source, globals = {}) {
 }
 const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
 (async () => {
+  const moved = [], post = [];
+  let anchorY = 5600;
+  const frame = (y, height) => ({ getPositionToWindow: () => ({ y }), getMeasuredSize: () => ({ height: height * 3.5 }) });
+  const HitPanel = compile(methods('views/ChatPanel', ['alignHit']), {
+    ChatLayoutFrame: class { constructor(callback) { this.callback = callback; } }, Space: { md: 12 }
+  });
+  const hitPanel = Object.assign(new HitPanel(), { pendingHit: 'a', composerMounted: true, topInset: 56,
+    messageSearchRequest: 1, app: { active: { id: 'thread' }, searchMessageId: 'a' }, thread: { id: 'thread' },
+    getUIContext: () => ({ postFrameCallback: f => post.push(f.callback), px2vp: px => px / 3.5,
+      getFrameNodeById: id => id === 'message-list' ? frame(100, 600) : frame(anchorY, 20) }),
+    scroller: { scrollBy: (x, y) => moved.push([x, y]) } });
+  hitPanel.alignHit('a'); post.shift()();
+  assert.deepEqual(moved, [[0, 5182]], 'Offscreen paragraph is centered in the usable area in vp');
+  hitPanel.pendingHit = 'a'; anchorY = 200;
+  hitPanel.alignHit('a'); post.shift()();
+  assert.equal(moved.length, 1, 'Do not move a visible paragraph');
+  hitPanel.pendingHit = 'a'; anchorY = 950;
+  hitPanel.alignHit('a'); hitPanel.pendingHit = ''; post.shift()();
+  hitPanel.pendingHit = 'a';
+  hitPanel.alignHit('a'); hitPanel.messageSearchRequest++; post.shift()();
+  assert.equal(moved.length, 1, 'Finger scroll and subsequent search cancel pending layout adjustments');
+  console.log('PASS conversation hit alignment handles high density, visible text and superseded requests');
   const editorEvents = [];
   const editor = new Proxy({}, { get: (_target, key) => (...args) => {
     if (key === 'create') editorEvents.push({ text: args[0].text });
@@ -70,11 +92,15 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   Object.defineProperty(panel, 'atBottom', { get: () => bottom, set(value) { assert.equal(building, false); bottom = value; } });
   Object.defineProperty(panel, 'followOutput', { get: () => follow, set(value) { assert.equal(building, false); follow = value; } });
   panel.scroller = { isAtEnd: () => atEnd };
+  const scrollFrames = [];
+  panel.getUIContext = () => ({ postFrameCallback: frame => scrollFrames.push(frame) });
   building = true; panel.updateScrollState(); assert.equal(bottom, true);
-  building = false; await drain(); assert.equal(bottom, false);
-  atEnd = true; building = true; panel.updateScrollState(true); assert.equal(follow, false);
-  building = false; await drain(); assert.equal(bottom, true); assert.equal(follow, true);
-  atEnd = false; panel.updateScrollState(); panel.thread.id = 'different'; await drain(); assert.equal(bottom, true);
+  await drain(); assert.equal(bottom, true, 'A microtask can still run inside native rendering');
+  building = false; scrollFrames.shift().onIdle(); assert.equal(bottom, false);
+  atEnd = true; building = true; panel.updateScrollState(); panel.updateScrollState(true); panel.updateScrollState();
+  assert.equal(follow, false); assert.equal(scrollFrames.length, 1);
+  building = false; scrollFrames.shift().onIdle(); assert.equal(bottom, true); assert.equal(follow, true);
+  atEnd = false; panel.updateScrollState(); panel.thread.id = 'different'; scrollFrames.shift().onIdle(); assert.equal(bottom, true);
   Object.assign(panel, { composerMounted: true, lifecycle: 0, activeThreadId: 'c', speechThreadId: 'c', voiceRequest: '',
     focusOwner: 0, messageSyncRevision: 0, sendingMessageId: '',
     cancelPlusAction() { assert.equal(building, false); }, cancelAttachmentDrop() { assert.equal(building, false); },

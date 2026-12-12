@@ -143,6 +143,7 @@ struct Index {
   @State private app: ChatViewModel = new ChatViewModel();
   @State private account: HuaweiAccount = huaweiAccount;
   @State private windowWidth: number = 0;
+  @State private navigatorRequest: number = 0;
   @State private largeScreen: boolean = false;
   @State private windowHeight: number = 0;
   @State private workspaceOpen: boolean = false;
@@ -1754,6 +1755,10 @@ struct Index {
     Menu() {
       if (!this.remoteChat.device) {
       MenuItemGroup({ header: this.moreMenuHeader }) {
+        if (this.app.active.records.length > 0) {
+          MenuItem(() => this.moreMenuContent($r('sys.symbol.magnifyingglass'), t('在对话中查找')))
+            .id('open-conversation-search').onClick(() => { this.navigatorRequest++; })
+        }
         MenuItem(() => this.moreMenuContent($r('sys.symbol.wrench_and_screwdriver'),
           t('工具范围：{0}', [agentModeName(this.app.active.agentMode)]))).id('open-tool-scope')
           .enabled(this.app.ready && !this.app.busy && !this.app.active.archived && this.app.saveError.length === 0)
@@ -2211,7 +2216,22 @@ struct Index {
         animatedIcon: 'history', material: this.appearance.control, tint: $r('sys.color.font_primary'),
         disabled: !this.app.ready, onTap: () => this.setDrawer(true) })
       this.executionButton()
-      Blank().layoutWeight(1)
+      if (this.windowWidth >= 330 && !this.remoteChat.device && !this.deviceGroup.online.length && this.app.active.records.length > 0) {
+        Row() {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 5 }) {
+              Text(this.app.active.title || t('对话目录')).fontFamily(this.appearance.fontFamily).fontWeight(FontWeight.Medium)
+                .fontSize(15).fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(1)
+              Chevron({ pointing: 'down', subtle: true })
+            }.constraintSize({ maxWidth: '100%' })
+          }.id('conversation-title').height(42).constraintSize({ maxWidth: '100%' })
+            .padding({ left: 8, right: 8 }).backgroundColor(Color.Transparent)
+            .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+            .accessibilityText(this.app.active.title + ' · ' + t('对话目录'))
+            .onClick(() => { this.navigatorRequest++; })
+        }.layoutWeight(1)
+      } else { Blank().layoutWeight(1) }
       Button({ type: ButtonType.Circle, stateEffect: true }) {
         SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(20).fontColor([$r('sys.color.font_primary')])
       }.id('chat-more').width(44).height(44).borderRadius(22).backgroundColor(this.appearance.controlBackground)
@@ -2356,6 +2376,7 @@ struct Index {
                   !this.keyboardShortcutsOpen && !this.desktopCommandsOpen && !this.historyProjectSheetOpen,
                 shortcutsCovered: this.detailCoversChat(),
                 messageSearchRequest: this.app.messageSearchRequest,
+                navigatorRequest: this.navigatorRequest,
                 onNavigationShortcut: (action: NavigationShortcut) => this.runNavigationShortcut(action),
                 onToolScope: () => { this.showToolScope = true; }, approval: this.approval, browser: this.browser, account: this.account,
                 onAccount: () => { this.paths.pushPath({ name: 'account' }); },

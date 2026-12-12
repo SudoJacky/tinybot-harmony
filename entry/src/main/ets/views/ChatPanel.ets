@@ -55,6 +55,7 @@ import { InputFormCard } from './InputFormCard';
 import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
 import { MemoryDraftPanel } from './MemoryDraftPanel';
+import { ConversationNavigator, MessageLocationBar } from './ConversationNavigator';
 import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { UiValues } from '../model/InteractiveUi';
 import { BubbleAnchor, TurnEditor } from './TurnEditor';
@@ -80,6 +81,7 @@ class ChatLayoutFrame extends FrameCallback {
 
 interface PendingComposerAction { owner: number; threadId: string; run: () => void; }
 interface HistoryPageAnchor { threadId: string; messageId: string; y: number; }
+interface ScrollSample { threadId: string; lifecycle: number; reachedEnd: boolean; }
 interface VersionEntrance { messages: MessageData[]; ids: Set<string>; }
 
 const PHONE_COMPOSER_ACTION_SIZE: number = 44;
@@ -275,6 +277,9 @@ export struct ChatPanel {
   @Prop shortcutsEnabled: boolean = false;
   @Prop shortcutsCovered: boolean = false;
   @Prop @Watch('messageSearchChanged') messageSearchRequest: number = 0;
+  @Prop @Watch('openNavigator') navigatorRequest: number = 0;
+  @State private showNavigator: boolean = false;
+  private focusNavigatorSearch: boolean = false;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
   @State private panelHeight: number = 0;
@@ -427,9 +432,61 @@ export struct ChatPanel {
     if (!this.isLive(message.id)) { return TransitionEffect.IDENTITY; }
     return message.role === 'user' ? Motion.rise(0, 16) : Motion.rise(2, 10);
   }
+  private pendingHit: string = '';
+
   private locate(): void {
     const index = this.messageSource.indexOf(this.app.searchMessageId);
-    if (index >= 0) { this.followOutput = false; this.scroller.scrollToIndex(index + (this.hasEarlierMessages() ? 1 : 0), false, ScrollAlign.CENTER); }
+    if (index < 0) { return; }
+    this.followOutput = false;
+    this.pendingHit = this.app.searchQuery ? this.app.searchMessageId : '';
+    this.scroller.scrollToIndex(index + (this.hasEarlierMessages() ? 1 : 0), false, ScrollAlign.CENTER);
+    if (this.pendingHit) { this.alignHit(this.pendingHit); }
+  }
+
+  // Long answers mount in batches. Once the matched paragraph is measured, bring it
+  // into the unobstructed viewport without taking over a scroll the reader has begun.
+  private alignHit(id: string): void {
+    const context = this.getUIContext();
+    const request = this.messageSearchRequest;
+    context.postFrameCallback(new ChatLayoutFrame(() => {
+      if (!this.composerMounted || this.pendingHit !== id || this.app.searchMessageId !== id ||
+        request !== this.messageSearchRequest || this.thread.id !== this.app.active.id) { return; }
+      const target = context.getFrameNodeById('conversation-hit-block');
+      const list = context.getFrameNodeById('message-list');
+      if (!target || !list || !target.getMeasuredSize().height) { return; }
+      this.pendingHit = '';
+      // FrameNode positions use vp, measured sizes use px.
+      const top = this.topInset + Space.md;
+      const bottom = context.px2vp(list.getMeasuredSize().height) - Space.md;
+      const y = target.getPositionToWindow().y - list.getPositionToWindow().y;
+      const height = context.px2vp(target.getMeasuredSize().height);
+      if (bottom > top && (y < top || y + height > bottom)) {
+        const desired = top + Math.max(0, (bottom - top - height) / 2);
+        this.scroller.scrollBy(0, y - desired);
+      }
+    }));
+  }
+
+  private openNavigator(): void {
+    this.presentNavigator(false);
+  }
+
+  private presentNavigator(focusSearch: boolean): void {
+    if (this.remoteSession || !this.app.ready || !this.thread.records.length || this.showNavigator) { return; }
+    this.getUIContext().getFocusController().clearFocus();
+    this.focusNavigatorSearch = focusSearch;
+    this.showNavigator = true;
+  }
+
+  @Builder
+  navigatorSheet() {
+    ConversationNavigator({ app: this.app, onClose: () => { this.showNavigator = false; },
+      onPick: (id: string, query: string) => {
+        this.getUIContext().getFocusController().clearFocus();
+        this.showNavigator = false;
+        this.app.revealMessage(id, query);
+      }
+    })
   }
 
   private messageSearchChanged(): void {
@@ -582,7 +639,7 @@ export struct ChatPanel {
     this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
       if (request !== this.keyboardFocusRequest || !this.composerActionCurrent(owner, threadId) ||
         this.showPlus || this.showPlusMenu || this.showDrawing || this.previewing || this.editingMessage ||
-        this.showAttachments || this.showContext || this.showQueue || this.showSummary || this.showMemoryDraft ||
+        this.showAttachments || this.showContext || this.showQueue || this.showSummary || this.showMemoryDraft || this.showNavigator ||
         this.showModelMenu || this.showToolApprovalMode || (expectedDraft !== undefined && this.app.draft !== expectedDraft) ||
         this.thread.archived || this.voiceMode || this.speechActive()) { return; }
       if (expectedDraft === undefined && Diagnostics.acceptsLog('debug')) {
@@ -700,6 +757,7 @@ export struct ChatPanel {
     }, 80);
   }
   private messageAreaChanged(id: string, previous: Area, current: Area): void {
+    if (this.pendingHit === id && previous.height !== current.height) { this.alignHit(id); }
     if (Diagnostics.recording) {
       Diagnostics.measure('layout.messageCallback', 1, 'count');
       if (previous.height !== current.height || previous.width !== current.width) {
@@ -712,10 +770,11 @@ export struct ChatPanel {
   }
 
   private scrollToLatest(smooth: boolean = true): void {
+    this.app.searchMessageId = '';
+    this.app.searchQuery = '';
     if (this.hasNewerMessages()) {
       this.app.historyWindowEnd = 0;
       this.app.visibleMessageCount = 60;
-      this.app.searchMessageId = '';
       const threadId = this.thread.id;
       this.updateMessageSource();
       this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
@@ -742,15 +801,24 @@ export struct ChatPanel {
     return earlier + visible - 1;
   }
 
+  private scrollSample?: ScrollSample;
   private updateScrollState(reachedEnd: boolean = false): void {
-    const threadId = this.thread.id;
-    // Native layout/snapshot flushes can invoke scrolling callbacks inside a render.
-    Promise.resolve().then(() => {
-      if (!this.composerMounted || this.thread.id !== threadId) { return; }
+    // ArkUI may flush microtasks inside a render when replacing the transcript.
+    // Sample the final position once after layout, keeping any reach-end signal.
+    if (this.scrollSample?.threadId === this.thread.id && this.scrollSample.lifecycle === this.lifecycle) {
+      this.scrollSample.reachedEnd = this.scrollSample.reachedEnd || reachedEnd;
+      return;
+    }
+    const sample: ScrollSample = { threadId: this.thread.id, lifecycle: this.lifecycle, reachedEnd };
+    this.scrollSample = sample;
+    this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
+      if (this.scrollSample !== sample) { return; }
+      this.scrollSample = undefined;
+      if (!this.composerMounted || this.thread.id !== sample.threadId || this.lifecycle !== sample.lifecycle) { return; }
       const atEnd = !this.hasNewerMessages() && this.scroller.isAtEnd();
       if (this.atBottom !== atEnd) { this.atBottom = atEnd; }
-      if (reachedEnd && atEnd && !this.inspectingOutput && !this.followOutput) { this.followOutput = true; }
-    });
+      if (sample.reachedEnd && atEnd && !this.inspectingOutput && !this.followOutput) { this.followOutput = true; }
+    }));
   }
   private uiHandler(threadId: string, messageId: string): (key: string, values: UiValues, action: string) => Promise<UiValues> {
     return (key: string, values: UiValues, action: string) => this.app.interactUi(threadId, messageId, key, values, action);
@@ -758,7 +826,7 @@ export struct ChatPanel {
   private send(): void {
     if (this.speechActive() || !this.app.canNavigateNow) { return; }
     if (!this.remoteSession && !this.account.signedIn) { this.onAccount(); return; }
-    if (this.hasNewerMessages()) { this.scrollToLatest(false); }
+    if (this.hasNewerMessages() || this.app.searchMessageId) { this.scrollToLatest(false); }
     this.inspectingOutput = false; this.followOutput = true;
     const context = this.getUIContext();
     const composer = context.getComponentUtils().getRectangleById('composer');
@@ -815,7 +883,7 @@ export struct ChatPanel {
 
   private chatShortcutsAvailable(): boolean {
     return this.shortcutsEnabled && this.foreground && !this.editingMessage && !this.showDrawing && !this.previewing &&
-      !this.showPlus && !this.showPlusMenu && !this.showAttachments && !this.showContext && !this.showQueue && !this.showMemoryDraft &&
+      !this.showPlus && !this.showPlusMenu && !this.showAttachments && !this.showContext && !this.showQueue && !this.showMemoryDraft && !this.showNavigator &&
       !this.showModelMenu && !this.showToolApprovalMode && !this.voiceOverlayVisible();
   }
 
@@ -828,8 +896,11 @@ export struct ChatPanel {
       case 'attach':
         if (this.speechEnabled) { this.attach('file'); }
         break;
+      case 'find':
+        this.presentNavigator(true);
+        break;
       case 'latest':
-        if (this.speechEnabled && !this.atBottom) { this.scrollToLatest(); }
+        if (this.speechEnabled && (!this.atBottom || this.app.searchMessageId)) { this.scrollToLatest(); }
         break;
       case 'stop':
         if (this.app.generating) { this.app.stop(); }
@@ -1377,6 +1448,8 @@ export struct ChatPanel {
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
             MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.onOpenFile,
+              located: this.app.searchMessageId === message.id,
+              findText: this.app.searchMessageId === message.id ? this.app.searchQuery : '',
               workspaceRoot: this.messageWorkspaceRoot(),
               readImageReference: this.remoteSession ? undefined : (path: string, signal: Cancellation) => this.readImageReference(this.messageWorkspaceRoot(), path, signal),
               onOpenImage: this.onOpenImage, onOpenImageReference: (path: string) => this.openImageReference(path),
@@ -1395,8 +1468,6 @@ export struct ChatPanel {
               onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id) })
           }
             .onAreaChange((previous: Area, current: Area) => this.messageAreaChanged(message.id, previous, current))
-            .backgroundColor(this.app.searchMessageId === message.id ? this.appearance.accentContainer : Color.Transparent)
-            .animation({ duration: Motion.medium, curve: Motion.standard })
             .transition(this.messageEnter(message))
             .onAppear(() => { this.baseline.add(message.id); })
         }, (message: MessageViewModel) => this.thread.id + ":" + message.id)
@@ -1420,24 +1491,34 @@ export struct ChatPanel {
       .onDisAppear(() => { this.transcriptAttached = false; })
       .onScrollStart(() => this.setScrollActivity(true))
       .onScrollStop(() => this.stopScrollActivity())
-      .onTouch((event: TouchEvent) => { if (event.type === TouchType.Down) { this.followOutput = false; } })
+      .onTouch((event: TouchEvent) => { if (event.type === TouchType.Down) { this.followOutput = false; this.pendingHit = ''; } })
       .onReachEnd(() => this.updateScrollState(true))
       .onDidScroll(() => this.updateScrollState())
       .onAreaChange((previous: Area, current: Area) => {
         // RESIZE moves the composer but does not scroll the List. Follow its final viewport size.
         if (previous.height !== current.height && this.composerFocused && this.viewport.keyboardHeight > 0) { this.follow(); }
       })
-      if (!this.atBottom || this.hasNewerMessages()) {
+      if (this.topInset > 0) {
+        Column().width('100%').height(this.topInset + 14).position({ x: 0, y: 0 })
+          .linearGradient({ direction: GradientDirection.Bottom, colors: [
+            [$r('app.color.page_background'), 0], [gradientColor($r('app.color.page_background'), 0.97), 0.58],
+            [gradientColor($r('app.color.page_background'), 0), 1]
+          ] }).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+      }
+      if (!this.app.searchMessageId && (!this.atBottom || this.hasNewerMessages())) {
         // Toggle supports native immersive material outside navigation bars; expose this momentary action as a button.
         Toggle({ type: ToggleType.Button, isOn: false }) {
-          SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(18).fontColor([$r('sys.color.font_primary')])
-        }.id('scroll-to-latest').width(38).height(38).padding(0).borderRadius(19)
-        .backgroundColor(this.appearance.controlBackground).selectedColor(this.appearance.controlBackground)
+          SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(18).fontColor([this.appearance.accent])
+        }.id('scroll-to-latest').width(40).height(40).padding(0).borderRadius(20)
+        .backgroundColor($r('app.color.surface')).selectedColor($r('app.color.surface'))
+        .border({ width: 0.5, color: $r('app.color.divider') })
+        .shadow({ radius: 10, offsetY: 3, color: '#15000000' })
         .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.appearance.control))
         .accessibilityText(t("查看最新消息")).accessibilityRole(AccessibilityRoleType.BUTTON)
         .onClick(() => { this.scrollToLatest(); })
         .margin({ bottom: Space.md })
-        .transition(Motion.pop())
+        .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 8),
+          TransitionEffect.OPACITY.animation({ duration: Motion.desktop })) : TransitionEffect.IDENTITY)
       }
     }.layoutWeight(1).width('100%')
   }
@@ -2637,6 +2718,12 @@ export struct ChatPanel {
               (this.skillSuggested() || this.referenceSuggested()))) ?
             Visibility.Hidden : Visibility.Visible)
       }.id('chat-swipe-area').layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').zIndex(this.sendingMessageId ? 1 : 0)
+      .bindSheet($$this.showNavigator, this.navigatorSheet(), { radius: Radius.sheet, title: { title: t('对话目录') },
+        preferType: this.workbench ? SheetType.CENTER : SheetType.BOTTOM, detents: [SheetSize.LARGE], dragBar: true,
+        onAppear: () => {
+          if (this.focusNavigatorSearch && this.showNavigator) { this.getUIContext().getFocusController().requestFocus('conversation-search'); }
+        },
+        keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY, backgroundColor: $r('app.color.page_background') })
       // Normal priority lets nested horizontal scrollers keep their gestures. The composer
       // stays outside this region so selecting or moving through draft text does not open history.
       .gesture(PanGesture({ fingers: 1, isFingerCountLimited: true, direction: PanDirection.Right, distance: 8 })
@@ -2648,7 +2735,17 @@ export struct ChatPanel {
         if (!this.remoteSession && (this.thread.subagent || this.thread.subagentIds.length > 0 || this.thread.visibleSharedTasks.length > 0)) {
           SubagentPanel({ app: this.app, thread: this.thread })
         }
-        if (this.app.searchMessageId) { Banner({ text: this.app.searchQuery ? t("匹配：") + this.app.searchQuery : t("历史节点"), danger: false, actionLabel: t("定位"), onAction: () => this.locate() }) }
+        if (this.app.searchMessageId) {
+          Row({ space: Space.sm }) {
+            MessageLocationBar({ app: this.app, owner: this.thread.id, query: this.app.searchQuery, messageId: this.app.searchMessageId,
+              onOpen: () => this.openNavigator(), onLocate: () => this.locate(),
+              onDismiss: () => { this.pendingHit = ''; this.app.searchMessageId = ''; this.app.searchQuery = ''; } }).layoutWeight(1)
+            if (!this.atBottom || this.hasNewerMessages()) {
+              IconButton({ icon: $r('sys.symbol.arrow_down'), iconSize: 18, label: t('查看最新消息'), compId: 'scroll-to-latest',
+                fill: $r('app.color.surface'), tint: this.appearance.accent, onTap: () => this.scrollToLatest() })
+            }
+          }.width('100%')
+        }
         if (!this.remoteSession && (this.browser.permissionPending || (this.browser.open && (this.browser.owner === 'agent' || this.browser.hasTask ||
           (this.browser.url !== '' && this.browser.url !== 'about:blank'))) || this.browser.error)) {
           BrowserStatusCard({ browser: this.browser, onOpen: this.onBrowser })

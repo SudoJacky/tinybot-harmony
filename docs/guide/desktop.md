@@ -93,6 +93,7 @@
 | Ctrl+, | 设置 |
 | Ctrl+Shift+F | 工作区文件 |
 | Ctrl+Shift+L | 聚焦消息输入框 |
+| Ctrl+F | [在当前对话中查找](/guide/chat#在当前对话中查找) |
 | Ctrl+O | 添加文件附件 |
 | Ctrl+Shift+J | 查看最新消息 |
 | Ctrl+Shift+S | 停止生成 |

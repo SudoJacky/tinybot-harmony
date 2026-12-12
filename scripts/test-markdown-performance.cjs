@@ -12,7 +12,7 @@ function load(file) {
 (async () => {
 const flush = async () => { await Promise.resolve(); };
 const { isMermaidBlock, MarkdownDocument, markdownBlocks } = load('model/Markdown');
-const { MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS } = load('viewmodel/MarkdownChunkModel');
+const { MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS, fitTableColumns } = load('viewmodel/MarkdownChunkModel');
 const { highlightCode } = load('model/CodeHighlight');
 const plain = value => JSON.parse(JSON.stringify(value));
 // Compare against the existing full parser at every possible arrival boundary.
@@ -81,7 +81,7 @@ function methods(file, name, names) {
 }
 let parseCalls = 0, highlightChars = 0, timers = new Map(), nextTimer = 0;
 const sandbox = { Diagnostics: load('model/Diagnostics').Diagnostics, exports: {}, MarkdownDocument, MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS,
-  isMermaidBlock,
+  isMermaidBlock, fitTableColumns,
   markdownSpans: text => { parseCalls++; return load('model/Markdown').markdownSpans(text); },
   highlightCode: (text, language) => { highlightChars += text.length; return highlightCode(text, language); },
   codeTokenColor: kind => kind,
@@ -110,6 +110,12 @@ const makeBlock = block => Object.assign(new sandbox.exports.BlockView(), {
 });
 const paragraph = '普通 **粗体** `代码`🙂';
 const history = makeBlock(markdownBlocks('内容 $x^2$，接着是正文')[0]);
+const compact = [88, 88, 88, 88];
+assert.equal(fitTableColumns(compact, 334).reduce((a, b) => a + b, 0), 332);
+assert.equal(fitTableColumns(compact, 280), compact, 'Narrow screens keep readable horizontally scrollable columns');
+assert.equal(fitTableColumns(compact, 900), compact, 'Do not stretch a small table across a desktop');
+assert.deepEqual(compact, [88, 88, 88, 88], 'Rotation must not shrink the source widths');
+console.log('PASS table sizing fits compact grids while preserving intrinsic widths at extremes');
 const beforeHistory = parseCalls;
 history.aboutToAppear();
 assert.equal(parseCalls, beforeHistory, 'Prose spans are parsed when the block is rendered');

@@ -90,20 +90,24 @@ export class ChatViewModel {
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
     if (!await this.selectThread(threadId)) { return false; }
-    if (this.active.historySize !== undefined && !this.active.records.some((message) => message.id === messageId)) {
+    if (this.active.historySize !== undefined && (query.trim() || !this.active.records.some((message) => message.id === messageId))) {
       await this.requireSession().loadHistory(threadId);
       if (this.active.id !== threadId) { return false; }
     }
+    this.revealMessage(messageId, query);
+    onOpened?.();
+    return true;
+  }
+
+  revealMessage(messageId: string, query: string = ''): void {
     const length = this.active.records.length;
     const index = this.active.records.findIndex((message) => message.id === messageId);
     const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
     this.historyWindowEnd = end < length ? end : 0;
     this.visibleMessageCount = 60;
-    this.searchQuery = query;
+    this.searchQuery = index >= 0 ? query.trim() : '';
     this.searchMessageId = index >= 0 ? messageId : '';
     this.messageSearchRequest++;
-    onOpened?.();
-    return true;
   }
   loading: boolean = false;
   busy: boolean = false;
@@ -241,7 +245,9 @@ export class ChatViewModel {
     if (moveToFront) { this.threads = [view].concat(this.threads.filter((item) => item !== view)); }
     if (view === this.active) {
       this.draft = view.draft;
-      if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
+      if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) {
+        this.searchMessageId = ''; this.searchQuery = '';
+      }
     }
   }
   private projectState(state: SessionState): void {

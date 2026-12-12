@@ -7,8 +7,10 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { isMermaidBlock, MarkdownBlock, MarkdownSpan, markdownSpans } from '../model/Markdown';
 import { guideLinkId } from '../model/UserGuideLinks';
 import { highlightCode } from '../model/CodeHighlight';
-import { codeTokenColor, Radius, Space } from '../common/Theme';
-import { MarkdownChunkModel } from '../viewmodel/MarkdownChunkModel';
+import { codeTokenColor, Motion, Radius, Space, gradientColor } from '../common/Theme';
+import { fitTableColumns, MarkdownChunkModel } from '../viewmodel/MarkdownChunkModel';
+import { markMatches } from '../model/ConversationNavigation';
+import { LengthMetrics } from '@kit.ArkUI';
 import { ImageViewer } from './ImageViewer';
 import { MathView } from './MathView';
 import { MermaidView } from './MermaidView';
@@ -27,6 +29,8 @@ export struct MarkdownChunkView {
   @ObjectLink @Watch('refresh') model: MarkdownChunkModel;
   @Prop @Watch('invalidateMeasure') fontSize: number = 16;
   @Prop @Watch('invalidateMeasure') chatSpacing: boolean = false;
+  @Prop findText: string = '';
+  @Prop hitBlock: number = -1;
   @Prop selectable: boolean = true;
   blockOffset: number = 0;
   @State private visible: boolean = true;
@@ -37,9 +41,12 @@ export struct MarkdownChunkView {
   private inlineCache: Map<string, MarkdownSpan[]> = new Map<string, MarkdownSpan[]>();
   @State private codeTokens: MarkdownSpan[][] = [];
   @State private tableWidths: number[][] = [];
+  private naturalWidths: number[][] = [];
   private highlighted: Map<number, string> = new Map<number, string>();
   @State private copied: number = -1;
   @State private expanded: number[] = [];
+  @State private wrapped: number[] = [];
+  @State private lineCounts: number[] = [];
   // Failed image sources are remembered per block so a broken URL shows a tap-through card.
   @State private imageFailed: number[] = [];
   @State private previewing: boolean = false;
@@ -72,7 +79,9 @@ export struct MarkdownChunkView {
     }
     this.inlineCache.clear();
     this.refreshCode();
-    this.tableWidths = blocks.map((block: MarkdownBlock): number[] => block.kind === 'table' ? this.columnWidths(block) : []);
+    this.lineCounts = blocks.map((block) => block.kind === 'code' ? this.codeLines(block) : 0);
+    this.naturalWidths = blocks.map((block: MarkdownBlock): number[] => block.kind === 'table' ? this.columnWidths(block) : []);
+    this.tableWidths = this.naturalWidths.map((widths) => fitTableColumns(widths, this.measuredWidth));
     if (Diagnostics.recording) { Diagnostics.end('render.chunkRefresh', mark, { blocks: blocks.length, visible: this.visible ? 1 : 0, blockOffset: this.blockOffset }); }
   }
   private invalidateMeasure(): void { if (!this.disposed) { this.measuredHeight = 0; } }
@@ -132,7 +141,11 @@ export struct MarkdownChunkView {
       if (!this.disposed) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本复制。") }); }
     }
   }
-  private codeLines(block: MarkdownBlock): number { return block.text.split('\n').length; }
+  private codeLines(block: MarkdownBlock): number {
+    let lines = 1;
+    for (let offset = block.text.indexOf('\n'); offset >= 0; offset = block.text.indexOf('\n', offset + 1)) { lines++; }
+    return lines;
+  }
   private codeShown(block: MarkdownBlock, index: number): string {
     if (this.expanded.includes(index)) { return block.text; }
     let end = -1;
@@ -178,21 +191,24 @@ export struct MarkdownChunkView {
         fontSize: size, bold: bold, color: color, selectable: this.selectable })
     } else {
     Text() {
-      ForEach(this.inlineSpans(this.proseText(key)), (span: MarkdownSpan) => {
+      ForEach(this.findText ? markMatches(this.inlineSpans(this.proseText(key)), this.findText) :
+        this.inlineSpans(this.proseText(key)), (span: MarkdownSpan) => {
         if (span.kind === 'code') {
           Span(span.text).fontFamily('monospace').fontSize(size - 2)
             .fontColor(this.appearance.onAccentContainer)
-            .textBackgroundStyle({ color: $r('app.color.surface_variant'), radius: 4 })
+            .textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : $r('app.color.surface_variant'), radius: 4 })
         } else {
           Span(span.text).fontWeight(bold || span.kind === 'bold' ? FontWeight.Bold : FontWeight.Normal)
             .fontStyle(span.kind === 'italic' ? FontStyle.Italic : FontStyle.Normal)
             .fontColor(span.kind === 'link' ? this.appearance.accent : color)
+            .textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : Color.Transparent, radius: 4 })
             .decoration({ type: span.kind === 'link' ? TextDecorationType.Underline :
               span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None, color: span.kind === 'link' ? this.appearance.accent : color })
             .onClick(() => { if (span.url) { this.open(span.url); } })
         }
       })
     }.fontFamily(this.appearance.fontFamily).fontSize(size).lineHeight(Math.round(size * 1.62)).fontColor(color).copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None).width('100%')
+      .id(this.hitBlock >= 0 && key === this.hitBlock.toString() ? 'conversation-hit-block' : undefined)
     }
   }
 
@@ -201,6 +217,27 @@ export struct MarkdownChunkView {
       Row({ space: Space.xs }) {
         Text(this.model.blocks[index].rows[0][0] || 'code').fontSize(12).fontFamily('monospace').layoutWeight(1).maxLines(1)
           .fontColor($r('app.color.text_secondary'))
+        if (!isMermaidBlock(this.model.blocks[index])) {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 4 }) {
+              Shape() {
+                Path().commands('M2 3 H16 M2 8 H13 A3 3 0 0 1 13 14 H8 M10.5 11.5 L8 14 L10.5 16.5 M2 14 H4')
+                  .strokeWidth('1.35px').strokeLineCap(LineCapStyle.Round).strokeLineJoin(LineJoinStyle.Round).fill(Color.Transparent)
+                  .stroke(this.wrapped.includes(index) ? this.appearance.accent : $r('app.color.text_secondary'))
+              }.viewPort({ x: 0, y: 0, width: '18px', height: '18px' }).width(18).height(18).accessibilityLevel('no')
+              Text(t('换行')).fontFamily(this.appearance.fontFamily).fontSize(12)
+                .fontColor(this.wrapped.includes(index) ? this.appearance.accent : $r('app.color.text_secondary'))
+            }
+          }.height(32).padding({ left: 10, right: 10 })
+            .backgroundColor(this.wrapped.includes(index) ? this.appearance.accentTint : Color.Transparent)
+            .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
+            .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+            .accessibilityText(this.wrapped.includes(index) ? t('取消代码换行') : t('自动换行代码'))
+            .onClick(() => {
+              this.wrapped = this.wrapped.includes(index) ? this.wrapped.filter((item) => item !== index) : this.wrapped.concat([index]);
+              this.invalidateMeasure();
+            })
+        }
         Row({ space: 4 }) {
           SymbolGlyph(this.copied === index ? $r('sys.symbol.checkmark') : $r('sys.symbol.rectangle_on_rectangle')).fontSize(18)
             .fontColor([this.copied === index ? this.appearance.accent : $r('app.color.text_secondary')])
@@ -209,7 +246,7 @@ export struct MarkdownChunkView {
         }.height(32).padding({ left: 10, right: 10 }).borderRadius(16)
         .stateStyles({ pressed: { .backgroundColor($r('app.color.divider')) }, normal: { .backgroundColor(Color.Transparent) } })
         .accessibilityText(t("复制代码")).onClick(() => this.copy(this.model.blocks[index].text, index))
-      }.width('100%').padding({ left: Space.md, right: 4 }).height(38)
+      }.width('100%').padding({ left: Space.md, right: 4 }).height(40)
       Divider().strokeWidth(0.5).color($r('app.color.divider'))
   }
 
@@ -222,21 +259,31 @@ export struct MarkdownChunkView {
   }
 
   @Builder
+  codeText(index: number) {
+    Text() {
+      ForEach(this.findText ? markMatches(this.codeTokens[index], this.findText) : this.codeTokens[index], (span: MarkdownSpan) => {
+        Span(span.text).fontColor(codeTokenColor(span.kind))
+          .textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : Color.Transparent, radius: 3 })
+      })
+    }.fontSize(13).lineHeight(20).fontFamily('monospace').wordBreak(WordBreak.BREAK_ALL)
+      .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None).fontColor($r('app.color.text_primary'))
+      .padding({ left: Space.md, right: Space.md, top: 10, bottom: 12 })
+  }
+
+  @Builder
   codeBlock(block: MarkdownBlock, index: number) {
     Column() {
       this.codeHeader(index)
-      Scroll() {
-        Text() {
-          ForEach(this.codeTokens[index], (span: MarkdownSpan) => {
-            Span(span.text).fontColor(codeTokenColor(span.kind))
-          })
-        }.fontSize(13).lineHeight(20).fontFamily('monospace')
-          .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None).fontColor($r('app.color.text_primary'))
-          .padding({ left: Space.md, right: Space.md, top: 10, bottom: 12 })
-      }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-      if (this.codeLines(this.model.blocks[index]) > CODE_PREVIEW_LINES) {
+      if (this.wrapped.includes(index)) {
+        Row() { this.codeText(index) }.width('100%')
+      } else {
+        Scroll() { this.codeText(index) }.scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off).width('100%').align(Alignment.Start)
+          .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })
+      }
+      if (this.lineCounts[index] > CODE_PREVIEW_LINES) {
         Row({ space: 4 }) {
-          Text(this.expanded.includes(index) ? t("收起") : t("展开全部 {0} 行", [this.codeLines(this.model.blocks[index])])).fontFamily(this.appearance.fontFamily).fontSize(13)
+          Text(this.expanded.includes(index) ? t("收起") : t("展开全部 {0} 行", [this.lineCounts[index]])).fontFamily(this.appearance.fontFamily).fontSize(13)
             .fontColor(this.appearance.accent)
           Chevron({ pointing: this.expanded.includes(index) ? 'up' : 'down', tint: this.appearance.accent })
         }.width('100%').height(40).justifyContent(FlexAlign.Center)
@@ -248,6 +295,7 @@ export struct MarkdownChunkView {
       }
     }.borderRadius(Radius.md).clip(true).backgroundColor($r('app.color.surface_variant')).width('100%')
     .border({ width: 0.5, color: $r('app.color.divider') }).margin({ top: 2, bottom: 2 })
+    .id(this.hitBlock === index ? 'conversation-hit-block' : undefined)
   }
 
   @Builder
@@ -258,16 +306,16 @@ export struct MarkdownChunkView {
           Row() {
             ForEach(row, (cell: string, column: number) => {
               Column() { this.prose(cell, 14, index === 0, $r('app.color.text_primary'), `${blockIndex}:${index}:${column}`) }
-                .width(this.tableWidths[blockIndex][column] || 88).padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                .border({ width: { left: column > 0 ? 0.5 : 0 }, color: $r('app.color.divider') })
+                .width(this.tableWidths[blockIndex][column] || 88).padding({ left: 8, right: 8, top: 9, bottom: 9 })
             })
           }.alignItems(VerticalAlign.Top)
-          .backgroundColor(index === 0 ? $r('app.color.surface_variant') : Color.Transparent)
+          .backgroundColor(index === 0 ? gradientColor(this.appearance.accent, 0.09) : $r('app.color.surface'))
           .border({ width: { top: index > 0 ? 0.5 : 0 }, color: $r('app.color.divider') })
         })
       }.borderRadius(Radius.sm).clip(true).border({ width: 0.5, color: $r('app.color.divider') })
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-    .edgeEffect(EdgeEffect.Spring)
+    .id(this.hitBlock === blockIndex ? 'conversation-hit-block' : undefined)
+    .edgeEffect(EdgeEffect.Spring).fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })
   }
 
   @Builder
@@ -308,7 +356,7 @@ export struct MarkdownChunkView {
 
   build() {
     Column() {
-      if (this.visible || this.measuredHeight === 0) {
+      if (this.visible || this.measuredHeight === 0 || this.hitBlock >= 0) {
         Column({ space: this.chatSpacing ? Space.lg : 10 }) {
           ForEach(this.model.blocks, (block: MarkdownBlock, index: number) => {
             if (isMermaidBlock(this.model.blocks[index])) {
@@ -329,8 +377,10 @@ export struct MarkdownChunkView {
               Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ top: 4, bottom: 4 })
             } else if (this.model.blocks[index].kind === 'quote') {
               Column() { this.prose(this.model.blocks[index].text, this.fontSize - 1, false, $r('app.color.text_secondary'), `${index}`) }
-                .width('100%').padding({ left: Space.md, top: 2, bottom: 2 })
-                .border({ width: { left: 3 }, color: this.appearance.accent })
+                .width('100%').padding({ left: Space.md, right: Space.md, top: 9, bottom: 9 })
+                .border({ width: { left: 3 }, color: this.appearance.accentOutline })
+                .borderRadius({ topLeft: 2, bottomLeft: 2, topRight: Radius.sm, bottomRight: Radius.sm })
+                .backgroundColor(gradientColor(this.appearance.accent, 0.045))
             } else if (this.model.blocks[index].kind === 'list') {
               Row() {
                 Text(this.model.blocks[index].rows[0][0]).fontFamily(this.appearance.fontFamily).fontSize(this.model.blocks[index].rows[0][0] === '•' ? this.fontSize + 2 : this.fontSize)
@@ -369,7 +419,12 @@ export struct MarkdownChunkView {
       const width = Number(area.width);
       if (previous.width === area.width && width === this.measuredWidth) { return; }
       this.afterRender(() => {
-        if (this.measuredWidth > 0 && width !== this.measuredWidth) { this.invalidateMeasure(); }
+        if (width !== this.measuredWidth) {
+          if (this.measuredWidth > 0) { this.invalidateMeasure(); }
+          if (this.naturalWidths.some((widths) => widths.length > 0)) {
+            this.tableWidths = this.naturalWidths.map((widths) => fitTableColumns(widths, width));
+          }
+        }
         this.measuredWidth = width;
       });
     })
