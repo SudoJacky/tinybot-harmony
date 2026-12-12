@@ -291,6 +291,7 @@ export struct ChatPanel {
   private focusNavigatorSearch: boolean = false;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
+  @Prop @Watch('openModelList') modelPickerRequest: number = 0;
   @State private panelHeight: number = 0;
   @State private panelWidth: number = 0;
   @State private panelTop: number = 0;
@@ -1007,6 +1008,9 @@ export struct ChatPanel {
       case 'attach':
         if (this.speechEnabled) { this.attach('file'); }
         break;
+      case 'model':
+        this.openModelList();
+        break;
       case 'find':
         this.presentNavigator(true);
         break;
@@ -1028,7 +1032,7 @@ export struct ChatPanel {
   @Builder
   shortcutBindings() {
     // ArkUI also dispatches to retained nodes, so disable the bindings while another surface owns the chat.
-    ForEach(chatShortcuts(this.commandSearch), (shortcut: ChatShortcut) => {
+    ForEach(chatShortcuts(this.desktop, this.commandSearch), (shortcut: ChatShortcut) => {
       Column().width(0).height(0).accessibilityLevel('no').enabled(this.shortcutAvailable(shortcut.action))
         .keyboardShortcut(shortcut.key, shortcut.modifiers, () => this.runChatShortcut(shortcut.action))
     }, (shortcut: ChatShortcut) => shortcut.action)
@@ -2284,9 +2288,30 @@ export struct ChatPanel {
     return this.app.providerProfiles.find((item) => item.id === this.thread.modelRef?.providerId);
   }
 
+  private canChooseModel(): boolean {
+    return this.app.ready && !this.app.busy && !this.thread.archived && !this.app.saveError &&
+      (!this.remoteSession || (this.app.canNavigate && !this.app.generating));
+  }
+
+  private hasEffortPage(): boolean {
+    return !this.remoteSession && this.app.configured && (!this.desktop ||
+      reasoningEfforts(this.selectedProvider()?.protocol || '', this.thread.modelRef?.modelId || '').length > 1);
+  }
+
+  private openModelList(): void {
+    if (!this.desktop || !this.canChooseModel() || this.remoteSession || this.showModelMenu) { return; }
+    this.showModelList = true;
+    this.showModelMenu = true;
+  }
+
   private toggleModelMenu(): void {
-    if (!this.showModelMenu) { this.showModelList = this.remoteSession || !this.app.configured; }
+    if (!this.showModelMenu) { this.showModelList = !this.hasEffortPage(); }
     this.showModelMenu = !this.showModelMenu;
+  }
+
+  private leaveModelList(): void {
+    if (this.hasEffortPage()) { this.setModelMenuPage(false); }
+    else { this.showModelMenu = false; }
   }
 
   private modelMenuMotion(): TransitionEffect {
@@ -2294,6 +2319,13 @@ export struct ChatPanel {
     // Native popup transitions use window coordinates, including the trigger's actual width.
     const centerX = this.modelButtonCenterX;
     const centerY = this.modelButtonTop + COMPOSER_FOOTER_CONTROL_HEIGHT / 2;
+    if (this.desktop || this.appearance.effectStrength <= 0.35) {
+      const size = 1 - this.appearance.effectStrength * 0.045;
+      return TransitionEffect.asymmetric(
+        TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: size, y: size, centerX: centerX, centerY: centerY }))
+          .animation({ duration: Motion.desktop, curve: Motion.enter }),
+        TransitionEffect.OPACITY.animation({ duration: 90, curve: Motion.standard }));
+    }
     const scale: ScaleOptions = { x: 0.44, y: 0.32, centerX: centerX, centerY: centerY };
     return TransitionEffect.asymmetric(
       TransitionEffect.OPACITY.combine(TransitionEffect.scale(scale)).animation({ curve: MODEL_MENU_EXPAND_SPRING }),
@@ -2306,12 +2338,17 @@ export struct ChatPanel {
       this.showModelList = models;
       return;
     }
-    this.getUIContext().animateTo({ curve: models ? MODEL_MENU_EXPAND_SPRING : MODEL_MENU_COLLAPSE_SPRING },
+    this.getUIContext().animateTo(this.desktop || this.appearance.effectStrength <= 0.35 ?
+      { duration: Motion.desktop, curve: Motion.standard } :
+      { curve: models ? MODEL_MENU_EXPAND_SPRING : MODEL_MENU_COLLAPSE_SPRING },
       () => { this.showModelList = models; });
   }
 
   private modelMenuPageMotion(): TransitionEffect {
     if (this.appearance.effectStrength === 0) { return TransitionEffect.IDENTITY; }
+    if (this.desktop || this.appearance.effectStrength <= 0.35) {
+      return TransitionEffect.OPACITY.animation({ duration: Motion.desktop, curve: Motion.standard });
+    }
     return TransitionEffect.asymmetric(
       TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.97, y: 0.92, centerX: '100%', centerY: '100%' }))
         .animation({ duration: Motion.fast, curve: Motion.enter }),
@@ -2323,23 +2360,24 @@ export struct ChatPanel {
     Column() {
       if (this.showModelList) {
         Column() {
-          ModelPickerPanel({ app: this.app, thread: this.thread, remote: this.remoteSession,
-            onSelected: () => { if (this.remoteSession) { this.showModelMenu = false; } else { this.setModelMenuPage(false); } },
+          ModelPickerPanel({ app: this.app, thread: this.thread, remote: this.remoteSession, desktop: this.desktop,
+            hasEffortPage: this.hasEffortPage(), onBack: () => this.leaveModelList(),
             onSettings: () => { this.showModelMenu = false; this.onSettings(); } })
         }.width('100%').height(this.modelMenuHeight()).transition(this.modelMenuPageMotion())
       } else {
         Column() {
-          ReasoningEffortPicker({ value: this.thread.reasoningEffort, modelName: this.thread.modelRef?.modelId || '',
+          ReasoningEffortPicker({ value: this.thread.reasoningEffort, desktop: this.desktop,
+            modelName: this.thread.modelRef?.modelId || '',
             providerPreset: this.selectedProvider()?.presetId || '',
             selectionKey: JSON.stringify([this.thread.id, this.thread.modelRef?.providerId, this.thread.modelRef?.modelId]),
             efforts: reasoningEfforts(this.selectedProvider()?.protocol || '', this.thread.modelRef?.modelId || ''),
-            disabled: this.app.busy || this.thread.archived || this.app.saveError.length > 0,
+            busy: this.app.busy, disabled: this.thread.archived || this.app.saveError.length > 0,
             onChooseModel: () => this.setModelMenuPage(true),
             onSelect: (value: string): Promise<boolean> => this.app.setReasoningEffort(value) })
         }.width('100%').transition(this.modelMenuPageMotion())
       }
-    }.width(Math.min(320, Math.max(240, this.panelWidth - 24)))
-      .backgroundColor($r('app.color.surface')).borderRadius(20).clip(true).renderFit(RenderFit.BOTTOM)
+    }.width(Math.min(this.desktop ? 352 : 320, Math.max(240, this.panelWidth - 24)))
+      .backgroundColor($r('app.color.surface')).borderRadius(this.desktop ? Radius.lg : 20).clip(true).renderFit(RenderFit.BOTTOM)
       .shadow({ radius: 12, color: '#1A000000', offsetY: 4 })
   }
 
@@ -2385,8 +2423,8 @@ export struct ChatPanel {
       .padding({ left: 10, right: 8 }).backgroundColor(this.showModelMenu ? this.appearance.accentTint : $r('app.color.surface'))
       .border({ width: 0.5, color: $r('app.color.divider') }).focusOnTouch(false)
       .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-      .enabled(this.app.ready && !this.app.busy && !this.thread.archived && !this.app.saveError &&
-        (!this.remoteSession || (this.app.canNavigate && !this.app.generating)))
+      .enabled(this.canChooseModel())
+      .bindTips(this.desktop && !this.remoteSession ? t('选择模型') + ' · Ctrl+Shift+M' : t('选择模型'), { appearingTime: 550 })
       .accessibilityText(this.thread.modelRef ? t('选择模型') + '：' + this.app.currentModelLabel : t('选择模型'))
       .onAreaChange((_previous: Area, current: Area) => {
         this.modelButtonTop = Number(current.globalPosition.y);
@@ -2395,8 +2433,8 @@ export struct ChatPanel {
       .onClick(() => this.toggleModelMenu())
       .bindPopup(this.showModelMenu, { builder: this.modelMenu, placement: Placement.TopRight, targetSpace: 4,
         popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE, shadow: { radius: 0, color: Color.Transparent },
-        radius: 20, enableArrow: false, autoCancel: true, mask: false, focusable: false, followTransformOfTarget: true,
-        transition: this.modelMenuMotion(),
+        radius: this.desktop ? Radius.lg : 20, enableArrow: false, autoCancel: true, mask: false,
+        focusable: this.desktop, followTransformOfTarget: true, transition: this.modelMenuMotion(),
         onStateChange: (event) => { if (!event.isVisible) { this.showModelMenu = false; } } })
   }
 
@@ -3069,7 +3107,8 @@ export struct ChatPanel {
             onCancel: (): void => this.releaseSpeech('cancel'), onEdit: (): void => this.releaseSpeech('edit') })
         }.width(this.workbench ? 'calc(100% - 48vp)' : 'calc(100% - 20vp)')
           .position({ left: this.workbench ? 24 : 10, bottom: this.panelTop + this.panelHeight - this.composerWindowTop })
-          .zIndex(5).transition(TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }))
+          .zIndex(5).transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.animation({
+            duration: this.desktop ? Motion.desktop : Motion.fast, curve: Motion.standard }) : TransitionEffect.IDENTITY)
       }
       if (this.dropHover) {
         Column() {

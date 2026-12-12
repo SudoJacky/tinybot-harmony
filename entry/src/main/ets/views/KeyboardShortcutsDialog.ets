@@ -8,17 +8,18 @@ import { t } from '../model/I18n';
 export struct KeyboardShortcutsDialog {
   controller?: CustomDialogController;
   desktop: boolean = false;
+  commandSearch: boolean = false;
   enterToSend: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @State private query: string = '';
   @State private groups: ShortcutGroup[] = [];
   private scroller: Scroller = new Scroller();
 
-  aboutToAppear(): void { this.groups = shortcutGroups('', this.desktop, this.enterToSend); }
+  aboutToAppear(): void { this.groups = shortcutGroups('', this.desktop, this.enterToSend, this.commandSearch); }
 
   private updateQuery(value: string): void {
     this.query = value;
-    this.groups = shortcutGroups(value, this.desktop, this.enterToSend);
+    this.groups = shortcutGroups(value, this.desktop, this.enterToSend, this.commandSearch);
     this.scroller.scrollEdge(Edge.Top);
   }
 

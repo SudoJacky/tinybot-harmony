@@ -2,7 +2,7 @@ import { KeyCode } from '@kit.InputKit';
 import { t } from '../model/I18n';
 
 export type NavigationShortcut = 'new-chat' | 'search' | 'history' | 'settings' | 'workspace' | 'help';
-export type ChatShortcutAction = NavigationShortcut | 'focus' | 'attach' | 'latest' | 'stop' | 'find';
+export type ChatShortcutAction = NavigationShortcut | 'focus' | 'attach' | 'latest' | 'stop' | 'find' | 'model';
 
 type ShortcutCategory = 'chat' | 'navigation' | 'input';
 
@@ -24,13 +24,13 @@ export interface ShortcutGroup {
   shortcuts: ShortcutHint[];
 }
 
-export function chatShortcuts(desktop: boolean = false): ChatShortcut[] {
+export function chatShortcuts(desktop: boolean = false, commandSearch: boolean = desktop): ChatShortcut[] {
   const ctrl = [ModifierKey.CTRL];
   const ctrlShift = [ModifierKey.CTRL, ModifierKey.SHIFT];
-  return [
+  const shortcuts: ChatShortcut[] = [
     { action: 'new-chat', key: 'n', modifiers: ctrl, chord: 'Ctrl+N', category: 'chat', label: t('新建对话') },
     { action: 'search', key: 'k', modifiers: ctrl, chord: 'Ctrl+K', category: 'navigation',
-      label: desktop ? t('搜索对话或命令') : t('搜索对话') },
+      label: commandSearch ? t('搜索对话或命令') : t('搜索对话') },
     { action: 'history', key: 'b', modifiers: ctrl, chord: 'Ctrl+B', category: 'navigation', label: t('展开或收起对话列表') },
     { action: 'settings', key: ',', modifiers: ctrl, chord: 'Ctrl+,', category: 'navigation', label: t('设置') },
     { action: 'workspace', key: 'f', modifiers: ctrlShift, chord: 'Ctrl+Shift+F', category: 'navigation', label: t('工作区文件') },
@@ -41,10 +41,15 @@ export function chatShortcuts(desktop: boolean = false): ChatShortcut[] {
     { action: 'stop', key: 's', modifiers: ctrlShift, chord: 'Ctrl+Shift+S', category: 'chat', label: t('停止生成') },
     { action: 'help', key: FunctionKey.F1, modifiers: [], chord: 'F1', category: 'navigation', label: t('键盘快捷键') }
   ];
+  if (desktop) {
+    shortcuts.push({ action: 'model', key: 'm', modifiers: ctrlShift, chord: 'Ctrl+Shift+M', category: 'chat', label: t('选择模型') });
+  }
+  return shortcuts;
 }
 
-export function shortcutGroups(query: string, desktop: boolean = false, enterToSend: boolean = false): ShortcutGroup[] {
-  const shortcuts = chatShortcuts(desktop);
+export function shortcutGroups(query: string, desktop: boolean = false, enterToSend: boolean = false,
+  commandSearch: boolean = desktop): ShortcutGroup[] {
+  const shortcuts = chatShortcuts(desktop, commandSearch);
   const input: ShortcutHint[] = shortcuts.filter((item) => item.category === 'input');
   if (enterToSend) {
     input.push({ chord: 'Enter', label: t('发送') }, { chord: 'Shift+Enter', label: t('在消息输入框中换行') });

@@ -71,6 +71,7 @@ export struct DesktopCommandDialog {
       case 'history': return $r('sys.symbol.magnifyingglass');
       case 'find': return $r('sys.symbol.text_alignleft');
       case 'focus': return $r('sys.symbol.keyboard');
+      case 'model': return $r('sys.symbol.arrow_left_arrow_right');
       case 'files': return $r('sys.symbol.folder');
       case 'tools': return $r('sys.symbol.lightbulb');
       case 'settings': return $r('sys.symbol.gearshape');

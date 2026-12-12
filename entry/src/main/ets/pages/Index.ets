@@ -250,6 +250,7 @@ struct Index {
   private toolsOrigin: string = 'productivity';
   @State private libraryVisible: boolean = false;
   @State private focusDraftRequest: number = 0;
+  @State private modelPickerRequest: number = 0;
   @State @Watch('settingsSectionChanged') private settingsSection: string = 'models';
   @State private settingsShift: number = 0;
   @State private settingsPageProgress: number = -1;
@@ -1164,7 +1165,7 @@ struct Index {
     this.keyboardShortcutsOpen = true;
     try {
       this.keyboardShortcutsDialog = new CustomDialogController({
-        builder: KeyboardShortcutsDialog({ desktop: this.largeScreen, enterToSend: this.enterToSend }),
+        builder: KeyboardShortcutsDialog({ desktop: this.desktop, commandSearch: this.largeScreen, enterToSend: this.enterToSend }),
         autoCancel: true, alignment: DialogAlignment.Center, width: width > 0 ? width : undefined,
         cornerRadius: Radius.xl, backgroundColor: $r('app.color.page_background'),
         systemMaterial: this.appearance.noMaterial,
@@ -1196,6 +1197,9 @@ struct Index {
     if (!this.remoteChat.device && !this.detailCoversChat()) {
       if (this.app.active.records.length) { items.push(new DesktopCommandItem('find', t('在对话中查找'))); }
       if (!this.app.active.archived) { items.push(new DesktopCommandItem('focus', t('聚焦消息输入框'))); }
+      if (this.desktop && !this.app.active.archived && !this.app.busy && !this.app.saveError) {
+        items.push(new DesktopCommandItem('model', t('选择模型'), this.app.active.modelRef?.modelId || ''));
+      }
     }
     if (!this.app.busy) { items.push(new DesktopCommandItem('files', t('工作区文件'))); }
     if (!this.browser.permissionSaving && !this.app.saveError) { items.push(new DesktopCommandItem('browser', t('应用内浏览器'))); }
@@ -1204,7 +1208,7 @@ struct Index {
       new DesktopCommandItem('life-panels', t('生活看板')), new DesktopCommandItem('settings', t('设置')),
       new DesktopCommandItem('help', t('键盘快捷键')));
     if (this.canCreateSideChat()) { items.push(new DesktopCommandItem('side-chat', t('新建旁聊'))); }
-    const shortcuts = chatShortcuts(true);
+    const shortcuts = chatShortcuts(this.desktop, this.largeScreen);
     for (const item of items) {
       const action = item.action === 'files' ? 'workspace' : item.action;
       if (action !== 'history') {
@@ -1274,6 +1278,7 @@ struct Index {
         break;
       case 'find': if (!this.remoteChat.device && !this.detailCoversChat()) { this.navigatorRequest++; } break;
       case 'focus': if (!this.remoteChat.device && !this.detailCoversChat()) { this.focusDraftRequest++; } break;
+      case 'model': if (this.desktop && !this.remoteChat.device && !this.detailCoversChat()) { this.modelPickerRequest++; } break;
       case 'files': if (!this.app.busy) { this.addFilesTab(); } break;
       case 'browser': if (!this.app.saveError) { this.openBrowser(); } break;
       case 'detail': this.toggleDetailPane(); break;
@@ -2458,7 +2463,7 @@ struct Index {
                   !this.keyboardShortcutsOpen && !this.desktopCommandsOpen && !this.historyProjectSheetOpen,
                 shortcutsCovered: this.detailCoversChat(),
                 messageSearchRequest: this.app.messageSearchRequest,
-                navigatorRequest: this.navigatorRequest,
+                navigatorRequest: this.navigatorRequest, modelPickerRequest: this.modelPickerRequest,
                 onNavigationShortcut: (action: NavigationShortcut) => this.runNavigationShortcut(action),
                 onToolScope: () => { this.showToolScope = true; }, approval: this.approval, browser: this.browser, account: this.account,
                 onAccount: () => { this.paths.pushPath({ name: 'account' }); },

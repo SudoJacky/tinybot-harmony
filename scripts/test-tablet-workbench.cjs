@@ -472,14 +472,15 @@ class EffortStub { constructor(_, params) { modelControls.push({ type: 'effort',
 class ModelListStub { constructor(_, params) { modelControls.push({ type: 'models', ...params }); } }
 const { reasoningEfforts } = sourceModule('entry/src/main/ets/model/ReasoningEffort.ets');
 const Picker = probe('views/ChatPanel', 'ChatPanel', ['modelButton', 'composerFooterTouchRegion', 'toggleModelMenu',
-  'modelMenu', 'modelMenuMotion', 'setModelMenuPage', 'modelMenuPageMotion', 'modelMenuHeight', 'popupHeightLimit', 'selectedProvider'], {
+  'canChooseModel', 'hasEffortPage', 'openModelList', 'leaveModelList', 'modelMenu', 'modelMenuMotion', 'setModelMenuPage', 'modelMenuPageMotion', 'modelMenuHeight', 'popupHeightLimit', 'selectedProvider'], {
   Button: modelButton, Row: gesture, Text: gesture, SymbolGlyph: gesture, Column: gesture, If: gesture, __Common__: gesture,
-  ViewPU: { create() {} }, Context: { animation() {} }, Motion: {}, HoverEffect, ButtonType: {}, TextOverflow: {}, Color: {}, BlurStyle: {},
+  ViewPU: { create() {} }, Context: { animation() {} }, Motion: { desktop: 120, enter: 'enter', standard: 'standard' },
+  Radius: { lg: 18 }, HoverEffect, ButtonType: {}, TextOverflow: {}, Color: {}, BlurStyle: {},
   Placement: { TopRight: 'top-right' }, RenderFit: { BOTTOM: 'bottom' }, TransitionEffect: modelTransitionEffect,
   curves: { springMotion: (...params) => params }, $r: value => value, t: value => value, reasoningEfforts,
   Chevron: class {}, ProviderGlyph: class {}, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
 }, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE', 'MODEL_MENU_EXPAND_SPRING', 'MODEL_MENU_COLLAPSE_SPRING']);
-const picker = Object.assign(new Picker(), { showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
+const picker = Object.assign(new Picker(), { desktop: false, showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
   thread: { id: 'chat', modelRef: { providerId: 'openai', modelId: 'gpt-5.4' }, reasoningEffort: 'high' },
   app: { ready: true, configured: true, error: '', saveError: '', modelChoices: [], providerProfiles: [
     { id: 'openai', protocol: 'responses', presetId: 'openai' },
@@ -510,7 +511,7 @@ effort.onChooseModel();
 const list = renderPicker(); assert.equal(list.type, 'models');
 picker.thread.modelRef = { providerId: 'anthropic', modelId: 'claude-sonnet-4-6' };
 picker.thread.reasoningEffort = 'default';
-list.onSelected();
+list.onBack();
 assert.equal(picker.showModelMenu, true, 'Selection returns within the existing popup');
 assert.deepEqual(modelAnimations.map(({ curve }) => curve), [popup.transition.enter.curve, popup.transition.exit.curve]);
 const nextEffort = renderPicker();
@@ -519,11 +520,44 @@ assert.equal(nextEffort.value, 'default'); assert.ok(nextEffort.efforts.includes
 popup.onStateChange({ isVisible: false }); picker.app.configured = false;
 modelButtonAttributes.onClick[0](); assert.equal(renderPicker().type, 'models', 'Without a configured model the popup goes straight to the catalog');
 picker.appearance.effectStrength = 0;
-renderPicker().onSelected(); assert.equal(renderPicker().type, 'effort');
+picker.app.configured = true;
+renderPicker().onBack(); assert.equal(renderPicker().type, 'effort');
 assert.equal(modelAnimations.length, 2);
 assert.equal(picker.modelMenuMotion(), modelTransitionEffect.IDENTITY);
 assert.equal(picker.modelMenuPageMotion(), modelTransitionEffect.IDENTITY);
 console.log('PASS model popup springs around the trigger, animates catalog navigation, keeps focus, and respects disabled effects');
+picker.appearance.effectStrength = 0.35;
+assert.equal(picker.modelMenuMotion().enter.duration, 120);
+assert.ok(picker.modelMenuMotion().enter.scale.x >= 0.98, 'Gentle touch popups have minimal travel');
+picker.desktop = true; picker.appearance.effectStrength = 1; picker.app.configured = true;
+picker.modelButton();
+const deskPopup = modelButtonAttributes.bindPopup[1];
+assert.equal(deskPopup.focusable, true);
+assert.equal(deskPopup.transition.enter.duration, 120);
+assert.ok(deskPopup.transition.enter.scale.y > 0.95);
+assert.equal(deskPopup.transition.exit.duration, 90);
+assert.equal(renderPicker().desktop, true);
+renderPicker().onChooseModel();
+assert.equal(renderPicker().type, 'models');
+assert.equal(renderPicker().desktop, true);
+renderPicker().onBack();
+assert.equal(renderPicker().type, 'effort');
+assert.equal(picker.showModelMenu, true);
+assert.deepEqual(modelAnimations.slice(-2).map(item => item.duration), [120, 120]);
+picker.remoteSession = true; picker.setModelMenuPage(true); renderPicker().onBack();
+assert.equal(picker.showModelMenu, false);
+picker.remoteSession = false;
+picker.thread.modelRef = { providerId: 'openai', modelId: 'gpt-4.1' };
+picker.toggleModelMenu(); assert.equal(renderPicker().type, 'models');
+assert.equal(renderPicker().hasEffortPage, false);
+renderPicker().onBack(); assert.equal(picker.showModelMenu, false);
+picker.app.busy = true; picker.openModelList(); assert.equal(picker.showModelMenu, false);
+picker.app.busy = false; picker.thread.archived = true; picker.openModelList(); assert.equal(picker.showModelMenu, false);
+picker.thread.archived = false; picker.thread.modelRef.modelId = 'gpt-5.4';
+picker.openModelList();
+assert.equal(renderPicker().type, 'models');
+assert.equal(renderPicker().hasEffortPage, true);
+console.log('PASS desktop catalog skips empty effort pages, honors locks and provides keyboard access to the catalog');
 
 const headerControls = [];
 class HeaderIcon { constructor(_, params) { headerControls.push(params.compId); } }
@@ -742,6 +776,8 @@ submit('@'); submit('@', 'a', enterTypes.Go);
 assert.deepEqual(inputs, ['b'], 'A committed completion must win over a stale send action');
 typing.completionDismissed = '@';
 assert.equal(typing.draftEnterType(), enterTypes.Send);
+assert.equal(shortcutGroups('ctrl + shift + m', true, false)[0].shortcuts[0].chord, 'Ctrl+Shift+M');
+assert.equal(shortcutGroups('ctrl + shift + m', false, false, true).length, 0);
 assert.equal(shortcutGroups('shift+enter', true, false).length, 0);
 assert.equal(shortcutGroups('shift + enter', true, true)[0].shortcuts[0].chord, 'Shift+Enter');
 console.log('PASS desktop send opt-in, IME and selection-safe newlines, saved preference and matching shortcut help');

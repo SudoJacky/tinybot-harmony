@@ -357,8 +357,9 @@ function form(app, tab, entryId = '') {
   console.log('PASS bulk model selection follows search, excludes existing models and preserves other selections');
 
   const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia', 'isCurrent', 'groups',
-    'runs', 'expanded', 'toggleGroup'], {
-    Motion: { fast: 160 },
+    'runs', 'expanded', 'toggleGroup', 'filter', 'selectedGroup', 'handleKey', 'confirm', 'choose'], {
+    Motion: { fast: 160, desktop: 120 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 27 },
+    resultStep: (event, page) => event.page ? page : event.step, ScrollAlign: { AUTO: 'auto' }, Edge: { Top: 'top' },
     ...model('model/ProviderProfiles'),
     ProviderGroup: class { constructor(providerId, name) { Object.assign(this, { providerId, name, choices: [] }); } }
   });
@@ -404,6 +405,50 @@ function form(app, tab, entryId = '') {
   assert.equal(picker.expanded('other'), true);
   assert.deepEqual(animations, [160, 0]);
   console.log('PASS provider folding survives search, highlights preserve case and reduced motion disables animation');
+
+  const jumps = [], selections = [];
+  let pickerReturns = 0, pickerFocus = 0;
+  const nav = (step, page = false) => picker.handleKey({ type: 'down', step, page, stopPropagation() {} });
+  Object.assign(picker, { desktop: true, hasEffortPage: true, cursor: 0, pageSize: 5, composing: false, scroller: {
+    scrollToItemInGroup: (...args) => jumps.push(args), scrollEdge: edge => jumps.push(edge)
+  }, onBack: () => pickerReturns++ });
+  picker.getUIContext = () => ({ animateTo: (_, change) => change(),
+    getFocusController: () => ({ activate: active => { if (active) pickerFocus++; } }) });
+  picker.app.selectModel = async (...args) => { selections.push(args); return true; };
+  assert.equal(nav(1, true), true);
+  assert.deepEqual(jumps.pop(), [1, 0, false, 'auto']);
+  await picker.confirm();
+  assert.deepEqual(selections.pop(), ['hinted', 'vision']);
+  assert.equal(pickerReturns, 1);
+  picker.toggleGroup('other'); assert.equal(picker.cursor, 0);
+  nav(-1); assert.deepEqual(jumps.pop(), [1, 0, false, 'auto'], 'Collapsed provider headers are not choices');
+  picker.filter('vision'); assert.equal(jumps.pop(), 'top');
+  nav(1); assert.deepEqual(jumps.pop(), [1, 0, false, 'auto']);
+  nav(-1); await picker.confirm();
+  assert.deepEqual(selections.pop(), ['other', 'vision'], 'Same model ID under another provider keeps its own identity');
+  picker.composing = true; assert.equal(nav(1), false); picker.confirm();
+  picker.composing = false; picker.app.busy = true; picker.confirm(); picker.app.busy = false;
+  picker.filter('no-results'); assert.equal(nav(1), false); picker.confirm();
+  assert.equal(selections.length, 0);
+  assert.equal(picker.handleKey({ keyCode: 27, type: 'down', stopPropagation() {} }), true);
+  assert.equal(pickerReturns, 3); assert.equal(pickerFocus, 3);
+  console.log('PASS desktop model search skips folded groups, respects IME composition and commits only the intended provider');
+
+  const EffortPicker = controller('ReasoningEffortPicker', ['firstRowSize', 'select', 'resetPreview', 'preview']);
+  let saveStop;
+  const effort = Object.assign(new EffortPicker(), { value: 'default', selectionKey: 'm1', onPreview() {},
+    onSelect: value => new Promise(resolve => { selections.push(value); saveStop = resolve; }) });
+  for (let count = 1; count <= 8; count++) {
+    effort.efforts = Array.from({ length: count }, (_, index) => index ? 'stop-' + index : 'default');
+    assert.ok(effort.firstRowSize() <= 4 && count - effort.firstRowSize() <= 4);
+    if (count > 4) assert.ok(Math.abs(2 * effort.firstRowSize() - count) <= 1);
+  }
+  const saving = effort.select(5); await effort.select(7);
+  assert.deepEqual(selections, ['stop-5']); assert.equal(effort.previewIndex, 5);
+  saveStop(false); await saving; assert.equal(effort.previewIndex, 0);
+  effort.busy = true; await effort.select(2); effort.busy = false;
+  effort.disabled = true; await effort.select(1); assert.equal(selections.length, 1);
+  console.log('PASS effort buttons use balanced rows and the same single-commit and rollback rules as touch');
 
   const Chat = controller('ChatPanel', ['canReference'], {});
   const chat = Object.assign(new Chat(), { thread: { id: 'here', references: [{ threadId: 'linked' }] } });
