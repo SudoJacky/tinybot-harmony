@@ -98,7 +98,7 @@ const uiGlobals = {
 };
 for (const name of ['If','Stack','Column','Blank','SymbolGlyph','__Common__','ViewStackProcessor','Menu','MenuItemGroup','ForEach']) uiGlobals[name] = noop;
 for (const name of ['Alignment','Space','Font','FontWeight','TextOverflow','Color','ButtonType','Visibility','Motion',
-  'Radius','SheetSize','SheetKeyboardAvoidMode','FlexAlign','ShadowStyle','GradientDirection','HitTestMode']) {
+  'Radius','HoverEffect','SheetType','SheetSize','SheetKeyboardAvoidMode','FlexAlign','ShadowStyle','GradientDirection','HitTestMode']) {
   uiGlobals[name] = {};
 }
 const fadeDirections = [];
@@ -117,7 +117,7 @@ uiGlobals.SearchPill = class extends Pill {
 };
 uiGlobals.ViewPU.create = component => { if (component instanceof Pill) component.initialRender(); };
 function loadToolbar(isPc) {
-  return probe('views/ThreadList', 'ThreadList', ['historyToolbar','scopeMenu','searchControl','searchRequested','closeSearch',
+  return probe('views/ThreadList', 'ThreadList', ['historyToolbar','desktopFooter','scopeMenu','searchControl','searchRequested','closeSearch',
     'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',
     'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','historyFade','updateHistoryTopFade',
     'showFloatingNewChat','createNewChat','newChatButton','newChatButtonContent'],
@@ -310,8 +310,16 @@ const PcToolbar = loadToolbar(true);
 const pcToolbar = Object.assign(new PcToolbar(), toolbar, { desktop: true, projectFilter: null });
 icons.clear(); buttonActions.clear(); labels.length = 0;
 pcToolbar.historyToolbar();
-icons.get('workbench-new-chat').onTap();
+assert.ok(labels.includes('新建对话'));
+buttonActions.get('workbench-new-chat')();
 assert.equal(newChats.pop(), 'current');
+let memoryOpens = 0;
+Object.assign(pcToolbar, { app: { ...pcToolbar.app, productivity: { memories: [{}, {}] } }, onMemory: () => memoryOpens++ });
+pcToolbar.desktopFooter();
+assert.ok(labels.includes('记忆与工具') && labels.includes('2'));
+buttonActions.get('sidebar-memory')(); assert.equal(memoryOpens, 1);
+assert.ok(icons.get('open-settings').label.includes('Ctrl+,'));
+buttonActions.clear();
 pcToolbar.historyItems();
 assert.equal(buttonActions.has('workbench-new-chat'), false);
 assert.equal(labels.includes('新建'), false);

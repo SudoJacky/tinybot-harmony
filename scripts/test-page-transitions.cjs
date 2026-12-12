@@ -181,7 +181,7 @@ const zero = fixture(false, true); zero.show(); zero.frames.shift().onIdle(); ze
 assert.equal(zero.page.present, false); assert.equal(zero.page.renderContent, false);
 console.log('PASS hidden retained editors/Web hosts survive, disposed callbacks are inert, synchronous completion releases correctly');
 
-const Browser = probe('pages/Index', 'Index', ['closeBrowser', 'browserPresenceChanged', 'revealBrowserTab', 'openDetailTab',
+const Browser = probe('pages/Index', 'Index', ['currentDetailTab', 'closeBrowser', 'browserPresenceChanged', 'revealBrowserTab', 'openDetailTab',
   'removeDetailTab', 'detailTabPresent', 'detailTabsAvailable', 'setDetailPane', 'compactDetailLauncher', 'hideBrowserTab', 'saveDetailSelection'],
   { Motion: { medium: 220, fast: 160 } });
 const calls = [];
@@ -216,7 +216,10 @@ assert.deepEqual(calls, ['pause', 'close', 'pause'], 'Collapse does not close th
 console.log('PASS a wide browser keeps its geometry through collapse without closing the session');
 
 Object.assign(browser, { detailTabs: ['files', 'browser'], activeDetailTab: 'files', detailPaneOpen: true, workspaceOpen: true });
+let inactiveBlurs = 0;
+browser.getUIContext = () => ({ getFocusController: () => ({ clearFocus() { inactiveBlurs++; } }) });
 browser.closeBrowser();
+assert.equal(inactiveBlurs, 0, 'A background close must not blur the active editor');
 assert.equal(browser.browser.open, false, 'Closing an inactive browser cannot wait for another exit callback');
 assert.equal(browser.detailTabs.includes('browser'), false);
 assert.equal(browser.detailPaneOpen, true);

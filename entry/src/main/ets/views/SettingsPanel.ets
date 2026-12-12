@@ -31,6 +31,8 @@ export struct SettingsPanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @StorageProp('tinybot.language') private language: string = 'system';
   @Prop presetsOnly: boolean = false;
+  @Prop desktop: boolean = false;
+  @Prop titled: boolean = false;
   @Prop @Watch('revealSearchTarget') active: boolean = false;
   @Prop @Watch('revealSearchTarget') searchTarget: string = '';
   @Prop viewportId: string = 'settings-items';
@@ -180,14 +182,14 @@ export struct SettingsPanel {
       Column() {
         this.statusBanners()
         if (!this.section || this.section === 'account') {
-        SectionHeader({ title: t('账号') })
+        if (!this.titled) { SectionHeader({ title: t('账号') }) }
         GroupCard() {
           NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('华为账号'), value: this.account.signedIn ? t('已登录') : t('未登录'),
             icon: $r('sys.symbol.person'), compId: 'open-huawei-account', onTap: this.onAccount })
         }
         }
         if (!this.section || this.section === 'models') {
-        SectionHeader({ title: t('模型与服务') })
+        if (!this.titled) { SectionHeader({ title: t('模型与服务') }) }
         GroupCard() {
           Column() {
             ForEach(this.app.providerProfiles, (profile: ProviderProfile) => {
@@ -218,7 +220,7 @@ export struct SettingsPanel {
         }
         }
         if (!this.section || this.section === 'assistant') {
-        SectionHeader({ title: t('助手偏好') })
+        if (!this.titled) { SectionHeader({ title: t('助手偏好') }) }
         GroupCard() {
           Column() {
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('称呼与回答偏好'), subtitle: this.userDocumentPreview(), compId: 'open-user-document',
@@ -250,7 +252,7 @@ export struct SettingsPanel {
         }
         }
         if (!this.section || this.section === 'tools') {
-        SectionHeader({ title: t('工具与权限') })
+        if (!this.titled) { SectionHeader({ title: t('工具与权限') }) }
         GroupCard() {
           Column() {
             SwitchRow({ iconTint: $r('app.color.warning'), title: t('只读模式'), icon: $r('sys.symbol.lock'), subtitle: t('对所有对话生效，阻止修改文件和调用远程工具。'), compId: 'read-only',
@@ -291,7 +293,7 @@ export struct SettingsPanel {
         }
         }
         if (!this.section || this.section === 'appearance') {
-        SectionHeader({ title: t('界面与语言') })
+        if (!this.titled) { SectionHeader({ title: t('界面与语言') }) }
         GroupCard() {
           Column() {
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('界面与外观'), icon: $r('sys.symbol.paintpalette'),
@@ -320,7 +322,7 @@ export struct SettingsPanel {
         }
         }
         if (!this.section || this.section === 'data') {
-        SectionHeader({ title: t('数据与用量') })
+        if (!this.titled) { SectionHeader({ title: t('数据与用量') }) }
         GroupCard() {
           Column() {
             NavRow({ iconTint: this.appearance.accent, title: t('Token 用量'), compId: 'open-usage',
@@ -335,7 +337,7 @@ export struct SettingsPanel {
         }
         }
         if (!this.section || this.section === 'help') {
-        SectionHeader({ title: t('帮助与关于') })
+        if (!this.titled) { SectionHeader({ title: t('帮助与关于') }) }
         GroupCard() {
           Column() {
             NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('使用帮助'), icon: $r('sys.symbol.questionmark_circle'), compId: 'open-help', onTap: () => this.onSupport('help') })
@@ -350,8 +352,10 @@ export struct SettingsPanel {
           }
         }
         }
-      }.padding({ left: Space.page, right: Space.page, bottom: Space.xl }).width('100%').attributeModifier(PageStyles.form)
-    }.id(this.viewportId).height('100%').width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).align(Alignment.Top)
+      }.padding({ left: Space.page, right: Space.page, top: this.titled ? Space.sm : 0, bottom: Space.xl })
+        .width('100%').attributeModifier(PageStyles.form)
+    }.id(this.viewportId).height('100%').width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
+      .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring).align(Alignment.Top)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
   }
   build() {

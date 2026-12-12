@@ -390,6 +390,12 @@ page.workspaceClosed();
 assert.deepEqual(page.detailTabs, []);
 assert.equal(page.detailPaneOpen, false);
 assert.equal(page.detailOpen(), false, 'Closing the last tab releases the docked column');
+const neighborTabs = Object.assign(new Page(), { detailTabs: ['files', 'hidden', 'preview', 'side:a', 'browser'],
+  activeDetailTab: 'preview', desktop: true, detailTabPresent: id => id !== 'hidden', saveDetailSelection() {} });
+neighborTabs.removeDetailTab('preview'); assert.equal(neighborTabs.activeDetailTab, 'side:a');
+neighborTabs.removeDetailTab('files'); assert.equal(neighborTabs.activeDetailTab, 'side:a');
+neighborTabs.activeDetailTab = 'browser'; neighborTabs.removeDetailTab('browser');
+assert.equal(neighborTabs.activeDetailTab, 'side:a', 'Closing the last visible tab selects its nearest visible neighbor');
 console.log('PASS files and preview share one tabbed column and collapse without losing their panes');
 
 // A narrow overlay defaults to the center of Stack; anchor the real emitted sidebar at the window origin.
@@ -599,9 +605,23 @@ for (const token of ["'detail-tab-' + tab.id", "'detail-tab-close-' + tab.id", "
   "'detail-add-browser'", "'detail-collapse'", "'detail-switch-tab'", "'detail-close-active'"]) {
   assert.ok(tabsSource.includes(token), 'The strip keeps ' + token);
 }
-const Tabs = probe('views/DetailTabs', 'DetailTabs', ['useTabPicker', 'tabFocus'], { TAB_LABEL_WIDTH: 150 });
-const tabs = Object.assign(new Tabs(), { tabs: [{ id: 'files' }, { id: 'preview' }], stripWidth: 320, showMaximize: true });
+const Tabs = probe('views/DetailTabs', 'DetailTabs', ['useTabPicker', 'tabFocus', 'labelWidth', 'closeVisible'], { TAB_LABEL_WIDTH: 150 });
+const tabs = Object.assign(new Tabs(), { tabs: [{ id: 'files' }, { id: 'preview' }], stripWidth: 320, showMaximize: true, showCollapse: false, touch: false });
 assert.equal(tabs.useTabPicker(), true, 'A narrow dock shows an explicit picker even when the window is wide');
+tabs.stripWidth = 406;
+assert.equal(tabs.useTabPicker(), false, 'Two compact desktop tabs fit in a standard dock');
+const compactLabels = tabs.labelWidth();
+assert.ok(compactLabels > 56 && compactLabels < 150);
+tabs.active = 'files';
+assert.equal(tabs.closeVisible('files'), true);
+assert.equal(tabs.closeVisible('preview'), false);
+tabs.hoveredTab = 'preview';
+assert.equal(tabs.closeVisible('preview'), true);
+assert.equal(tabs.labelWidth(), compactLabels);
+tabs.touch = true;
+assert.equal(tabs.closeVisible('preview'), false);
+assert.equal(tabs.useTabPicker(), true, 'Touch tabs keep a larger target and their picker');
+tabs.touch = false;
 tabs.stripWidth = 720;
 assert.equal(tabs.useTabPicker(), false);
 assert.equal(tabs.tabFocus('files').right, 'detail-tab-preview');

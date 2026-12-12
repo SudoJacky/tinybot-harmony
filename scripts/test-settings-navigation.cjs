@@ -125,6 +125,25 @@ function form(app, tab, entryId = '') {
   results.select(SETTINGS_SHORTCUTS[0]);
   assert.deepEqual(shortcutEvents, ['blur', ['appearance', undefined], 'blur', ['productivity', 'memory']]);
   console.log('PASS mounted settings results refresh, restore shortcuts on clear and preserve edit guards');
+  const ResultKeys = controller('SettingsSearchPanel', ['unavailable', 'select', 'selection', 'confirmResult', 'handleKey', 'resetSelection'],
+    { KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 27 }, resultStep: (e, visible) => e.page ? visible : e.step, ScrollAlign: { AUTO: 1 },
+      Edge: { Top: 0 } }, 'SettingsSearchResults');
+  const location = [];
+  const finder = Object.assign(new ResultKeys(), { editable: false, composing: true, visibleCount: 3, index: 0,
+    items: [{ id: 'locked', requiresEditable: true }, { id: 'a' }, { id: 'disabled', requiresEditable: true }, { id: 'b' }, { id: 'c' }],
+    scroller: { scrollToIndex: i => location.push(i), scrollEdge: () => location.push('top') }, getUIContext: results.getUIContext,
+    onClose: () => location.push('exit'), onSelect: item => location.push(item.id) });
+  const step = (n, overrides = {}) => finder.handleKey({ type: 'down', step: n, stopPropagation() {}, ...overrides });
+  assert.equal(finder.selection(), 1);
+  assert.equal(step(1), false); finder.confirmResult(); assert.deepEqual(location, []);
+  finder.composing = false;
+  assert.ok(step(1)); finder.confirmResult();
+  assert.ok(step(0, { page: true })); finder.confirmResult(); finder.resetSelection(); finder.confirmResult();
+  finder.editable = true; finder.confirmResult();
+  assert.ok(step(0, { keyCode: 27 }));
+  assert.deepEqual(location, [3, 'b', 4, 'c', 'top', 'a', 'locked', 'exit']);
+  finder.items = []; finder.confirmResult(); assert.equal(step(1), false);
+  console.log('PASS desktop settings keyboard search skips disabled entries, respects IME and handles empty results');
 
   const setupLinks = [];
   const setupContext = { openLink: async (url, options) => { setupLinks.push({ url, options }); } };

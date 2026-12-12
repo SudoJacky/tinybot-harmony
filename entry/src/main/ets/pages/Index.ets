@@ -102,6 +102,7 @@ import { AnnouncementDialog } from '../views/AnnouncementDialog';
 import { Diagnostics } from '../model/Diagnostics';
 import { WorkbenchLayout } from '../model/WorkbenchLayout';
 import { Keycap } from '../common/Keycap';
+import { PageStyles } from '../common/PageStyles';
 import { DesktopLayoutPreferences } from '../services/DesktopLayoutPreferences';
 import { KeyCode } from '@kit.InputKit';
 import { PreviewPanel } from '../views/PreviewPanel';
@@ -894,10 +895,15 @@ struct Index {
   }
 
   private removeDetailTab(tab: string): void {
+    const position = this.detailTabs.indexOf(tab);
+    const previousIndex = this.detailTabs.slice(0, Math.max(position, 0)).filter((item) => this.detailTabPresent(item)).length;
     const remaining = this.detailTabs.filter((item: string) => item !== tab);
     this.detailTabs = remaining;
     const available = remaining.filter((item: string) => this.detailTabPresent(item));
-    if (this.activeDetailTab === tab) { this.activeDetailTab = available.length > 0 ? available[0] : ''; }
+    if (this.activeDetailTab === tab) {
+      const next = this.desktop ? Math.min(previousIndex, available.length - 1) : 0;
+      this.activeDetailTab = available[next] || '';
+    }
     if (available.length === 0) { this.setDetailPane(false); }
     else { this.saveDetailSelection(); }
   }
@@ -1018,7 +1024,7 @@ struct Index {
   }
 
   private closeBrowser(): void {
-    this.getUIContext().getFocusController().clearFocus();
+    if (this.currentDetailTab() === 'browser') { this.getUIContext().getFocusController().clearFocus(); }
     this.browser.takeOver();
     this.browserClosing = this.browserPresent;
     this.hideBrowserTab();
@@ -1642,7 +1648,11 @@ struct Index {
   }
 
   private selectSettingsResult(item: SettingsSearchItem): void {
-    if (item.route) { this.openSettingPage(item.route, item.param); return; }
+    if (item.route) {
+      if (this.desktop) { this.settingsSection = item.section; }
+      this.openSettingPage(item.route, item.param);
+      return;
+    }
     this.closeSettingsSearch();
     this.settingsSection = item.section;
     this.settingsSearchTarget = item.id;
@@ -1841,6 +1851,32 @@ struct Index {
   }
 
   @Builder
+  desktopSettingsTitle() {
+    Row({ space: 10 }) {
+      if (!this.workbench().expanded || this.paths.size() > 1) {
+        IconButton({ chevron: 'left', label: t('返回'), compId: 'settings-back', diameter: 36,
+          onTap: () => { this.paths.pop(); } })
+      }
+      Text(this.workbench().expanded ? settingsSectionTitle(this.settingsSection) : t('设置'))
+        .fontFamily(this.appearance.fontFamily).fontSize(21).fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
+          Text(t('搜索设置')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
+          Keycap({ chord: 'Ctrl+F' })
+        }.accessibilityLevel('no-hide-descendants')
+      }.id('open-settings-search').height(34).padding({ left: 12, right: 8 }).borderRadius(Radius.md)
+        .backgroundColor($r('app.color.surface_variant')).hoverEffect(HoverEffect.Highlight)
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .accessibilityText(t('搜索设置') + ' · Ctrl+F').enabled(this.settingsActive && this.foreground)
+        .keyboardShortcut('f', [ModifierKey.CTRL], () => this.openSettingsSearch())
+        .onClick(() => this.openSettingsSearch())
+    }.attributeModifier(PageStyles.form).height(60).padding({ left: Space.page, right: Space.page })
+  }
+
+  @Builder
   settingsTitle() {
     Row({ space: Space.sm }) {
       IconButton({ chevron: 'left', label: t('返回'), compId: 'settings-back', diameter: 44,
@@ -1866,6 +1902,7 @@ struct Index {
   @Builder
   settingsContent(section: string) {
     SettingsPanel({ app: this.app, section: section, settings: this.app.settings, account: this.account,
+      desktop: this.desktop, titled: this.desktop && this.workbench().expanded,
       active: this.settingsActive && this.foreground && !this.settingsSearchOpen && section === this.settingsSection,
       viewportId: 'settings-items-' + section, searchTarget: section === this.settingsSection ? this.settingsSearchTarget : '',
       onAccount: () => this.openSettingPage('account'),
@@ -2039,7 +2076,9 @@ struct Index {
     } else if (name === 'settings') {
       NavDestination() {
         Column() {
-          this.settingsTitle()
+          if (this.desktop) {
+            if (!this.settingsSearchOpen) { this.desktopSettingsTitle() }
+          } else { this.settingsTitle() }
           Stack() {
             Column() {
               if (!this.workbench().expanded) {
@@ -2050,7 +2089,9 @@ struct Index {
             }.width('100%').height('100%').visibility(this.settingsSearchOpen ? Visibility.Hidden : Visibility.Visible)
               .accessibilityLevel(this.settingsSearchOpen ? 'no-hide-descendants' : 'auto').enabled(!this.settingsSearchOpen)
             if (this.settingsSearchOpen) {
-              SettingsSearchPanel({ app: this.app, query: this.settingsSearchQuery,
+              SettingsSearchPanel({ app: this.app, query: this.settingsSearchQuery, desktop: this.desktop,
+                onInputVisible: () => this.focusSettingsSearch(), onClose: () => { this.closeSettingsSearch(); },
+                onChange: (value: string) => this.updateSettingsSearch(value),
                 onSelect: (item: SettingsSearchItem) => this.selectSettingsResult(item) })
             }
           }.width('100%').layoutWeight(1)
@@ -2058,7 +2099,13 @@ struct Index {
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
         .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
         .onBackPressed(() => this.closeSettingsSearch())
-        .onShown(() => { this.settingsActive = true; this.rootSection = 'settings'; })
+        .onShown(() => {
+          this.settingsActive = true; this.rootSection = 'settings';
+          if (this.desktop && this.settingsSearchOpen) {
+            this.settingsSearchFocusPending = true;
+            this.focusSettingsSearch();
+          }
+        })
         .onHidden(() => { this.settingsActive = false; this.settingsPageScrollState(ScrollState.Idle); })
         .onDisAppear(() => { this.closeSettingsSearch(); })
     } else if (name === 'provider-presets') {
@@ -2297,7 +2344,7 @@ struct Index {
           .borderRadius({ topRight: this.workbench().expanded ? 0 : 20, bottomRight: this.workbench().expanded ? 0 : 20 })
           .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         if (this.rootSection === 'settings' && this.workbench().expanded) {
-          SettingsNavigation({ selected: this.settingsSection, onSelect: (key: string) => this.selectSettingsSection(key),
+          SettingsNavigation({ selected: this.settingsSection, desktop: this.desktop, onSelect: (key: string) => this.selectSettingsSection(key),
             onChat: () => this.returnFromSettings() })
         } else {
         ThreadList({ app: this.app, selectedSection: this.rootSection, workbench: this.largeScreen, desktop: this.desktop,
@@ -2306,6 +2353,7 @@ struct Index {
           onRemoteSelected: (entry: CollaborationHistoryEntry) => this.openRemoteHistory(entry),
           onRemoveRemote: (id: string) => { this.remoteChat.removeHistory(id); },
           onLifePanels: () => { this.setDrawer(false); this.openLifePanels(); },
+          onMemory: () => { this.setDrawer(false); this.openTools('memory'); },
           searchRequest: this.historySearchRequest, guideSheet: this.guideHistorySheet,
           onGuideSheetHandled: (returnToChat: boolean) => {
             this.guideHistorySheet = '';

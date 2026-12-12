@@ -337,6 +337,9 @@ export struct ThreadList {
   @ObjectLink app: ChatViewModel;
   onSelected: () => void = () => {};
   onSettings: () => void = () => {};
+  onMemory: () => void = () => {};
+  @State private overNewChat: boolean = false;
+  @State private overMemory: boolean = false;
   onConfigureWebDav: (onReturn: () => void) => void = () => {};
   onLifePanels: () => void = () => {};
   onFiles: () => void = () => {};
@@ -1114,7 +1117,8 @@ export struct ThreadList {
     } else {
       Stack({ alignContent: Alignment.Start }) {
         Row() {
-          Blank().layoutWeight(1)
+          if (this.desktop) { Blank().width(this.searchHeight() + 4) }
+          else { Blank().layoutWeight(1) }
           IconButton({ icon: $r('sys.symbol.square_grid_2x2'), label: t('生活看板'), compId: 'open-life-panels',
             diameter: this.searchHeight(), iconSize: 19, disabled: !this.app.ready, onTap: this.onLifePanels })
           Button({ type: ButtonType.Circle }) {
@@ -1122,11 +1126,25 @@ export struct ThreadList {
               .fontColor([this.archived || this.projectFilter !== null ? this.appearance.accent : $r('app.color.text_secondary')])
           }.id('thread-scope-menu').width(this.searchHeight()).height(this.searchHeight())
             .backgroundColor(this.archived || this.projectFilter !== null ? this.appearance.accentContainer : Color.Transparent)
-            .accessibilityText(t('筛选对话')).enabled(!this.locked())
+            .accessibilityText(t('筛选对话')).enabled(!this.locked()).bindTips(t('筛选对话'), { appearingTime: 500 })
+            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.pressSmall : null)
             .bindMenu(this.scopeMenu, { systemMaterial: this.appearance.menu, mask: false })
-          if (IS_PC) {
-            IconButton({ animatedIcon: 'newChat', label: t('新建对话'), compId: 'workbench-new-chat',
-              diameter: this.searchHeight(), iconSize: 19, disabled: this.locked(), onTap: () => this.createNewChat() })
+          if (this.desktop) {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 6 }) {
+                AnimatedIcon({ iconName: 'newChat', iconSize: 17, tint: this.appearance.accent,
+                  interacting: this.overNewChat && !this.locked() })
+                Text(t('新建对话')).fontFamily(this.appearance.fontFamily).fontWeight(FontWeight.Medium)
+                  .fontColor(this.appearance.accent).fontSize(14).minFontSize(11).maxFontSize(14)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+              }.accessibilityLevel('no-hide-descendants')
+            }.id('workbench-new-chat').layoutWeight(1).height(34).padding({ left: 6, right: 6 }).margin({ left: 6 })
+              .borderRadius(Radius.md).backgroundColor(gradientColor(this.appearance.accent, this.overNewChat ? 0.14 : 0.08))
+              .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+              .hoverEffect(HoverEffect.None).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+              .accessibilityText(t('新建对话') + ' · Ctrl+N').bindTips(t('新建对话') + ' · Ctrl+N', { appearingTime: 500 })
+              .enabled(!this.locked()).onHover((over: boolean) => { this.overNewChat = over; })
+              .onClick(() => this.createNewChat())
           }
         }.width('100%').height(this.searchHeight()).enabled(!this.searchOpen)
           .accessibilityLevel(this.searchOpen ? 'no-hide-descendants' : 'auto')
@@ -1134,7 +1152,8 @@ export struct ThreadList {
       }.width('100%').height(this.searchHeight())
         .onAreaChange((_oldArea: Area, area: Area) => { this.toolbarWidth = Math.max(this.searchHeight(), Number(area.width)); })
         .bindSheet($$this.deepSeekImportOpen, this.deepSeekImportSheet(), { radius: Radius.sheet, title: { title: t('导入 DeepSeek 会话') },
-          height: SheetSize.FIT_CONTENT, dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+          height: SheetSize.FIT_CONTENT, preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM,
+          dragBar: !this.desktop, keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
           systemMaterial: this.appearance.surface, onWillAppear: () => this.onProjectSheetVisibility(true),
           onDisappear: () => this.deepSeekSheetClosed() })
     }
@@ -1397,6 +1416,36 @@ export struct ThreadList {
   }
 
   @Builder
+  desktopFooter() {
+    Row({ space: 6 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.lightbulb')).fontSize(17)
+            .fontColor([this.selectedSection === 'productivity' || this.overMemory ? this.appearance.accent : $r('app.color.text_secondary')])
+          Text(t('记忆与工具')).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
+            .fontColor(this.selectedSection === 'productivity' ? this.appearance.accent : $r('app.color.text_primary'))
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          if (this.app.memoryReviewRunning && this.appearance.effectStrength > 0) {
+            LoadingProgress().width(15).height(15).color(this.appearance.accent)
+          } else if (this.app.productivity.memories.length) {
+            Text(String(this.app.productivity.memories.length)).fontFamily(this.appearance.fontFamily)
+              .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+          }
+        }.width('100%').accessibilityLevel('no-hide-descendants')
+      }.id('sidebar-memory').layoutWeight(1).height(36).padding({ left: 8, right: 10 }).borderRadius(Radius.md)
+        .accessibilityText(t('记忆与工具') + ' · ' + (this.app.memoryReviewRunning ? t('整理记忆中') : this.app.productivity.memories.length))
+        .accessibilitySelected(this.selectedSection === 'productivity').bindTips(t('记忆与工具'), { appearingTime: 500 })
+        .backgroundColor(this.selectedSection === 'productivity' ? gradientColor(this.appearance.accent, 0.1) : Color.Transparent)
+        .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+        .enabled(this.app.ready).hoverEffect(HoverEffect.Highlight).onHover((over: boolean) => { this.overMemory = over; })
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(this.onMemory)
+      IconButton({ animatedIcon: 'settings', label: t('设置') + ' · Ctrl+,', compId: 'open-settings',
+        diameter: 36, iconSize: 18, ghost: true, onTap: this.onSettings })
+    }.width('100%').padding({ top: 6 })
+      .border({ width: { top: 0.5 }, color: $r('app.color.divider') })
+  }
+
+  @Builder
   listContent() {
     Column({ space: Space.sm }) {
       this.historyToolbar()
@@ -1429,6 +1478,8 @@ export struct ThreadList {
           Button(t('删除')).fontFamily(this.appearance.fontFamily).id('thread-batch-delete').attributeModifier(Btn.danger).layoutWeight(1)
             .enabled(!this.locked() && this.selectedIds.length > 0).onClick(() => this.confirmDeleteSelected())
         }.width('100%')
+      } else if (this.desktop) {
+        this.desktopFooter()
       } else {
         Row({ space: Space.sm }) {
           SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')])
@@ -1440,7 +1491,7 @@ export struct ThreadList {
               .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             Chevron({ pointing: 'right' })
           }
-        }.id('open-settings').width('100%').height(this.desktop ? 36 : 48).padding({ left: Space.sm, right: Space.sm }).borderRadius(Radius.md)
+        }.id('open-settings').width('100%').height(48).padding({ left: Space.sm, right: Space.sm }).borderRadius(Radius.md)
           .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor(Color.Transparent) } })
           .onClick(this.onSettings)
       }
@@ -1455,7 +1506,8 @@ export struct ThreadList {
     .bindSheet($$this.projectEditing, this.projectEditor(), { radius: Radius.sheet, title: {
       title: this.cloudPath.length > 0 ? t('选择云端文件夹') : this.choosingCloudConnection ? t('选择 WebDAV 连接') :
         this.projectId ? t('编辑项目') : t('新建项目') },
-      detents: [SheetSize.LARGE], dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
+      detents: [SheetSize.LARGE], preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM,
+      dragBar: !this.desktop, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
       onWillAppear: () => this.onProjectSheetVisibility(true), onDisappear: () => this.projectSheetDisappeared() })
   }
 }

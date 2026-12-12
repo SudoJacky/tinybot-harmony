@@ -1,7 +1,8 @@
 import { AnimatorResult } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { SegmentFrame, SegmentedMotion } from '../common/SegmentedMotion';
-import { Btn, Motion, Space } from '../common/Theme';
+import { Btn, Motion, Radius, Space, gradientColor } from '../common/Theme';
+import { Chevron } from '../common/Chevron';
 import { t } from '../model/I18n';
 import { settingsSectionTitle } from '../model/SettingsSearch';
 import { AnimatedIcon } from '../common/AnimatedIcon';
@@ -195,39 +196,74 @@ export struct SettingsCategoryBar {
 
 @Component
 export struct SettingsNavigation {
+  @Prop desktop: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop selected: string = 'models';
   @State private hoveredCategory: string = '';
   onSelect: (key: string) => void = () => {};
   onChat: () => void = () => {};
+  @Builder
+  categories() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.desktop) {
+        Column().height(40).width('100%').borderRadius(Radius.md).backgroundColor(gradientColor(this.appearance.accent, 0.10))
+          .translate({ y: settingsCategoryIndex(this.selected) * 44 })
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.enter } : null)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      Column({ space: this.desktop ? 4 : Space.md }) {
+        ForEach(SETTINGS_CATEGORIES, (item: SettingsCategory) => {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: this.desktop ? 10 : 12 }) {
+              AnimatedIcon({ iconName: item.icon, iconSize: this.desktop ? 18 : 20, selected: this.selected === item.key,
+                interacting: this.hoveredCategory === item.key,
+                tint: this.selected === item.key ? this.appearance.accent : $r('app.color.text_secondary') })
+              Text(settingsSectionTitle(item.key)).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 14 : 15)
+                .layoutWeight(1).textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontWeight(this.selected === item.key ? FontWeight.Medium : FontWeight.Regular)
+                .fontColor(this.selected === item.key ? this.desktop ? this.appearance.accent : this.appearance.onAccentContainer :
+                  $r('app.color.text_primary'))
+            }.width('100%')
+          }.id('settings-category-' + item.key)
+            .width('100%').height(this.desktop ? 40 : 48).padding({ left: 12, right: 12 }).borderRadius(this.desktop ? Radius.md : 12)
+            .backgroundColor(this.selected === item.key ? this.desktop ? Color.Transparent : this.appearance.accentContainer :
+              this.hoveredCategory === item.key ? $r('app.color.surface_variant') : Color.Transparent)
+            .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
+            .hoverEffect(HoverEffect.None).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+            .accessibilitySelected(this.selected === item.key).onClick(() => this.onSelect(item.key))
+            .onHover((hovered: boolean) => {
+              if (hovered) { this.hoveredCategory = item.key; }
+              else if (this.hoveredCategory === item.key) { this.hoveredCategory = ''; }
+            })
+        }, (item: SettingsCategory) => item.key)
+      }.width('100%')
+    }.width('100%')
+  }
+
   build() {
     Column({ space: Space.md }) {
-      Button(t('返回对话')).attributeModifier(Btn.text).id('settings-return-chat').onClick(this.onChat)
-      Text(t('设置')).fontSize(24).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
-        .width('100%').padding({ left: 12, top: 12, bottom: 12 })
-      ForEach(SETTINGS_CATEGORIES, (item: SettingsCategory) => {
-        Button() {
-          Row({ space: 12 }) {
-            AnimatedIcon({ iconName: item.icon, iconSize: 20, selected: this.selected === item.key,
-              interacting: this.hoveredCategory === item.key,
-              tint: this.selected === item.key ? this.appearance.accent : $r('app.color.text_secondary') })
-            Text(settingsSectionTitle(item.key)).fontSize(15).layoutWeight(1).textAlign(TextAlign.Start)
-              .fontColor(this.selected === item.key ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
-          }.width('100%')
-        }.fontFamily(this.appearance.fontFamily).id('settings-category-' + item.key)
-          .width('100%').height(48).padding({ left: 12, right: 12 }).borderRadius(12)
-          .backgroundColor(this.selected === item.key ? this.appearance.accentContainer :
-            this.hoveredCategory === item.key ? $r('app.color.surface_variant') : Color.Transparent)
-          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
-          .hoverEffect(HoverEffect.None).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-          .accessibilitySelected(this.selected === item.key).onClick(() => this.onSelect(item.key))
-          .onHover((hovered: boolean) => {
-            if (hovered) { this.hoveredCategory = item.key; }
-            else if (this.hoveredCategory === item.key) { this.hoveredCategory = ''; }
-          })
-      }, (item: SettingsCategory) => item.key)
-      Blank()
-    }.width('100%').height('100%').padding(16).alignItems(HorizontalAlign.Start)
+      if (this.desktop) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 8 }) {
+            Chevron({ pointing: 'left', tint: $r('app.color.text_secondary'), subtle: true })
+            Text(t('返回对话')).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary'))
+          }
+        }.height(36).padding({ left: 10, right: 12 }).id('settings-return-chat').borderRadius(Radius.md)
+          .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
+          .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(this.onChat)
+      } else {
+        Button(t('返回对话')).attributeModifier(Btn.text).id('settings-return-chat').onClick(this.onChat)
+      }
+      Scroll() {
+        Column({ space: Space.md }) {
+          Text(t('设置')).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 19 : 24)
+            .fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+            .width('100%').padding({ left: 12, top: this.desktop ? 4 : 12, bottom: this.desktop ? 4 : 12 })
+          this.categories()
+        }.width('100%')
+      }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Auto)
+        .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+    }.width('100%').height('100%').padding(this.desktop ? 12 : 16).alignItems(HorizontalAlign.Start)
       .backgroundColor($r('app.color.page_background'))
   }
 }
