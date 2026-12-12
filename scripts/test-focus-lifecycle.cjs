@@ -103,7 +103,7 @@ check('onboarding opens and renders invalid fields before requesting focus', () 
   }
   const absent = onboarding('context'); absent.panel.focusInvalidField(); absent.render(); assert.deepEqual(absent.focus, []);
 });
-function chat() { return fixture('ChatPanel', ['fork', 'openTurnEditor', 'turnBubbleAnchor', 'closeTurnEditor', 'finishTurnEditor', 'resendEdit', 'focusTurnEditor', 'showSpeechKeyboard', 'speechActive', 'selectSkill', 'dismissPlusMenu',
+function chat() { return fixture('ChatPanel', ['fork', 'openTurnEditor', 'turnBubbleAnchor', 'closeTurnEditor', 'finishTurnEditor', 'resendEdit', 'focusTurnEditor', 'showSpeechKeyboard', 'speechActive', 'selectSkill', 'queuePlusAction', 'finishPlusAction',
   'queueComposerFocus', 'composerActionCurrent', 'speechAvailabilityChanged', 'focusForegroundChanged', 'afterRender'], {
   focusOwner: 0, foreground: true, speechEnabled: true, keyboardFocusRequest: 0, composerMounted: true, lifecycle: 0,
   thread: { id: 'source', messages: [{ id: 'user', role: 'user' }], archived: false, message(id) { return this.messages.find(row => row.id === id); } },
@@ -191,7 +191,9 @@ check('composer and Skill focus reject covered/background/overlay targets', () =
 });
 check('tablet menu action cannot run after a thread switch or navigation', () => {
   for (const change of [p => { p.thread.id = 'other'; }, p => { p.speechEnabled = false; p.speechAvailabilityChanged(); }]) {
-    const f = chat(); let calls = 0; f.panel.dismissPlusMenu(() => calls++); change(f.panel); f.timers(); assert.equal(calls, 0);
+    const f = chat(); let calls = 0;
+    f.panel.queuePlusAction(() => calls++); change(f.panel); f.timers(); f.panel.finishPlusAction();
+    assert.equal(calls, 0);
   }
 });
 check('native route visibility is wired to the retained service editor', () => {

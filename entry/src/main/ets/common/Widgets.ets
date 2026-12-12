@@ -228,7 +228,8 @@ export struct NavRow {
         SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.appearance.accent]).opacity(this.active ? 1 : 0)
       } else if (this.trailing === 'expand') {
         Chevron({ pointing: 'down' })
-          .rotate({ angle: this.active ? 180 : 0 }).animation({ duration: Motion.fast, curve: Motion.standard })
+          .rotate({ angle: this.active ? 180 : 0 })
+          .animation(this.appearance.effectStrength > 0 ? { duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard } : null)
       } else if (!this.accent) {
         Chevron({ pointing: 'right' })
       }
@@ -336,8 +337,8 @@ export struct Banner {
     .width('100%').padding({ left: Space.md, right: Space.xs, top: 6, bottom: 6 }).constraintSize({ minHeight: 44 })
     .borderRadius(Radius.md)
     .backgroundColor(this.danger ? $r('app.color.danger_container') : $r('app.color.surface_variant'))
-    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 8 }))
-      .animation({ duration: Motion.medium, curve: Motion.enter }))
+    .transition(this.appearance.effectStrength > 0 ? (IS_PC ?
+      TransitionEffect.OPACITY.animation({ duration: Motion.desktop, curve: Motion.standard }) : Motion.rise()) : TransitionEffect.IDENTITY)
   }
 }
 
@@ -468,13 +469,14 @@ export struct Segmented {
     }
     if (Math.abs(from.left - target.left) + Math.abs(from.right - target.right) < 0.01) return;
     const generation = this.generation;
+    const stretch = !IS_PC && this.appearance.effectStrength > 0.35;
     const animator = this.getUIContext().createAnimator({
-      duration: SegmentedMotion.duration, easing: 'linear', delay: 0, fill: 'forwards',
+      duration: SegmentedMotion.duration(IS_PC, this.appearance.effectStrength), easing: 'linear', delay: 0, fill: 'forwards',
       direction: 'normal', iterations: 1, begin: 0, end: 1
     });
     animator.onFrame = (progress: number): void => {
       if (generation !== this.generation) return;
-      const frame = SegmentedMotion.sample(from, target, progress);
+      const frame = SegmentedMotion.sample(from, target, progress, stretch);
       this.thumbLeft = frame.left;
       this.thumbRight = frame.right;
     };
@@ -509,7 +511,9 @@ export struct Segmented {
             .fontWeight(index === this.selected ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(index === this.selected ?
               this.accentThumb ? this.appearance.onAccentContainer : $r('app.color.text_primary') : $r('app.color.text_secondary'))
-            .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
+            .animation(this.appearance.effectStrength > 0 ? { duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard } : null)
+            .borderRadius(this.trackRadius - SEGMENT_TRACK_INSET).focusable(true).focusOnTouch(false)
+            .hoverEffect(HoverEffect.Highlight).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .accessibilityText(this.options[index]).accessibilitySelected(index === this.selected)
             .onClick(() => this.onSelect(index))
         }, (index: number) => String(index))
@@ -636,7 +640,8 @@ export struct ThinkingLine {
     }
     .constraintSize({ maxWidth: '100%' }).flexShrink(1)
     .accessibilityText(this.label)
-    .transition(TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }))
+    .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.animation({
+      duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard }) : TransitionEffect.IDENTITY)
     .onVisibleAreaChange([0], (visible: boolean) => this.visibilityChanged(visible))
   }
 }

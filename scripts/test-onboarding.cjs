@@ -426,7 +426,7 @@ function testPreferenceMotion() {
   const { SegmentedMotion } = load('common/SegmentedMotion');
   const segmented = Object.assign(probe('common/Widgets', 'Segmented', [
     'stopAnimation', 'target', 'resetGeometry', 'syncSelection', 'motionChanged'
-  ], { SegmentedMotion }), {
+  ], { SegmentedMotion, IS_PC: false }), {
     options: ['跟随系统', '简体中文', 'English'], selected: 0,
     gap: 0, trackWidth: 300, segmentWidth: 0, generation: 0, appearance: { effectStrength: 1 },
     getUIContext: () => ({ createAnimator() {
@@ -461,6 +461,22 @@ function testPreferenceMotion() {
   assert.equal(frames.length, 2, 'Effects-off selection completes without an animator');
   assert.deepEqual([segmented.thumbLeft, segmented.thumbRight], [0, 100]);
   console.log('PASS preference selection motion survives relabeling, rapid retargeting and effects-off mode');
+  const from = { left: 100, right: 198 }, to = { left: 5, right: 103 };
+  assert.equal(SegmentedMotion.duration(true, 0), 0);
+  assert.ok(SegmentedMotion.duration(true, 1) < SegmentedMotion.duration(false, 1));
+  assert.ok(SegmentedMotion.duration(false, 0.35) < SegmentedMotion.duration(true, 1));
+  let prev = from;
+  for (let i = 1; i <= 40; i++) {
+    const next = SegmentedMotion.sample(from, to, i / 40, false);
+    assert.ok(Math.abs(next.right - next.left - 98) < 1e-6);
+    assert.ok(next.left <= prev.left && next.left >= to.left);
+    prev = next;
+  }
+  const interrupted = SegmentedMotion.sample(from, to, 0.2);
+  assert.ok(interrupted.right - interrupted.left > 98);
+  assert.deepEqual({ ...SegmentedMotion.sample(interrupted, from, 0, false) }, { ...interrupted });
+  assert.deepEqual({ ...SegmentedMotion.sample(interrupted, from, 1, false) }, from);
+  console.log('PASS fixed-width desktop and gentle segments move monotonically and accept interrupted touch frames');
 }
 
 function testCelebration() {

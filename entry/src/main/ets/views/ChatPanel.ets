@@ -369,7 +369,7 @@ export struct ChatPanel {
   @State private attachmentFolderLeft: number = 0;
   @State private attachmentFolderTop: number = 0;
   private pendingPlusAction?: PendingComposerAction;
-  private plusMenuTimer: number = -1;
+  @State private plusButtonTop: number = 0;
   // Tablets open the add actions as a menu above the plus; phones keep the sheet.
   @State private showPlusMenu: boolean = false;
   @State private showModelMenu: boolean = false;
@@ -993,14 +993,23 @@ export struct ChatPanel {
       !this.app.busy && !this.importing && !this.thread.archived && this.hasDraft() && this.app.saveError.length === 0;
   }
 
-  private chatShortcutsAvailable(): boolean {
+  private chatShortcutsAvailable(plusMenuAction: boolean = false): boolean {
     return this.shortcutsEnabled && this.foreground && !this.editingMessage && !this.showDrawing && !this.previewing &&
-      !this.showPlus && !this.showPlusMenu && !this.showAttachments && !this.showContext && !this.showQueue && !this.showMemoryDraft && !this.showNavigator &&
+      !this.showPlus && (!this.showPlusMenu || plusMenuAction) && !this.showAttachments && !this.showContext && !this.showQueue && !this.showMemoryDraft && !this.showNavigator &&
       !this.showModelMenu && !this.showToolApprovalMode && !this.voiceOverlayVisible();
   }
 
   private runChatShortcut(action: ChatShortcutAction): void {
     if (!this.shortcutAvailable(action)) { return; }
+    if (this.showPlusMenu) {
+      if (action === 'attach' && this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS) {
+        this.queuePlusAction(() => this.attach('file'));
+      } else if (action === 'workspace' && !this.app.busy) {
+        this.showPlusMenu = false;
+        this.onFiles();
+      }
+      return;
+    }
     switch (action) {
       case 'focus':
         if (this.speechEnabled && !this.composerFocused && !this.thread.archived) { this.showSpeechKeyboard(); }
@@ -1026,7 +1035,8 @@ export struct ChatPanel {
   }
 
   private shortcutAvailable(action: ChatShortcutAction): boolean {
-    return this.chatShortcutsAvailable() && (!this.shortcutsCovered || (this.commandSearch && action === 'search'));
+    const menuAction = this.desktop && (action === 'attach' || action === 'workspace');
+    return this.chatShortcutsAvailable(menuAction) && (!this.shortcutsCovered || (this.commandSearch && action === 'search'));
   }
 
   @Builder
@@ -1308,17 +1318,17 @@ export struct ChatPanel {
     return !this.speechActive() && !this.app.busy && !this.importing && !this.thread.archived && this.app.saveError.length === 0;
   }
   // A fixed delay can expire while the native sheet still owns the focus scope.
-  // Consume the action only from bindSheet's animation-complete onDisappear callback.
-  private fromSheet(action: () => void): void {
+  // Let the native sheet or popup release focus before the next surface or editor takes it.
+  private queuePlusAction(action: () => void): void {
     this.pendingPlusAction = { owner: this.focusOwner, threadId: this.thread.id, run: action };
     Diagnostics.log('info', 'composer', 'sheet_action_queued');
-    this.showPlus = false;
+    this.showPlus = false; this.showPlusMenu = false;
   }
   private finishPlusAction(): void {
     const action = this.pendingPlusAction;
     this.pendingPlusAction = undefined;
     if (!action) { return; }
-    if (this.showPlus || !this.composerActionCurrent(action.owner, action.threadId) || !this.canAttach()) {
+    if (this.showPlus || this.showPlusMenu || !this.composerActionCurrent(action.owner, action.threadId) || !this.canAttach()) {
       Diagnostics.log('info', 'composer', 'sheet_action_cancelled');
       return;
     }
@@ -1326,7 +1336,6 @@ export struct ChatPanel {
     action.run();
   }
   private cancelPlusAction(): void {
-    clearTimeout(this.plusMenuTimer); this.plusMenuTimer = -1;
     if (this.pendingPlusAction) { Diagnostics.log('info', 'composer', 'sheet_action_cancelled'); }
     this.pendingPlusAction = undefined;
   }
@@ -1347,18 +1356,6 @@ export struct ChatPanel {
     this.queueComposerFocus(1, '$');
   }
 
-  // The popup delay must never carry an action into another route or conversation.
-  private dismissPlusMenu(action: () => void): void {
-    clearTimeout(this.plusMenuTimer);
-    const owner = this.focusOwner;
-    const threadId = this.thread.id;
-    this.showPlusMenu = false;
-    this.plusMenuTimer = setTimeout(() => {
-      this.plusMenuTimer = -1;
-      if (!this.composerActionCurrent(owner, threadId) || this.showPlusMenu || !this.canAttach()) { return; }
-      action();
-    }, 250);
-  }
   private async removeAttachment(id: string): Promise<void> {
     const threadId = this.thread.id;
     if (this.app.active.id !== threadId || !this.canAttach()) { return; }
@@ -1366,7 +1363,7 @@ export struct ChatPanel {
     const saved = await this.app.setAttachments(remaining);
     if (this.app.active.id !== threadId) { return; }
     if (saved) {
-      if (remaining.length === 0) { this.showAttachments = false; }
+      if (!remaining.some((item) => !item.browserAnnotation)) { this.showAttachments = false; }
     } else if (this.showAttachments && (this.app.saveError || this.app.error)) {
       this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || this.app.error });
     }
@@ -1766,11 +1763,14 @@ export struct ChatPanel {
       Text(label).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         .fontColor(enabled ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
-      if (withChevron) {
+      if (this.desktop && (compId === 'plus-menu-workspace' || compId === 'plus-menu-text')) {
+        Keycap({ chord: compId === 'plus-menu-text' ? 'Ctrl+O' : 'Ctrl+Shift+F' })
+      } else if (withChevron) {
         Chevron({ pointing: 'right' })
       }
     }
-    .id(compId).width('100%').height(46).padding({ left: 10, right: 8 }).borderRadius(10)
+    .id(compId).width('100%').height(this.desktop ? 36 : 46).padding({ left: 10, right: 8 }).borderRadius(10)
+    .focusable(enabled).focusOnTouch(false).accessibilityGroup(true).accessibilityText(label)
     .hoverEffect(enabled ? HoverEffect.Highlight : HoverEffect.None)
     .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor(Color.Transparent) } })
     .opacity(enabled ? 1 : 0.45).enabled(enabled).onClick(action)
@@ -1781,33 +1781,36 @@ export struct ChatPanel {
     Column({ space: 2 }) {
       if (this.devicesOnline) {
         this.plusMenuRow($r('sys.symbol.connection'), t('在其他设备执行'), 'plus-menu-device', this.canRouteText(), true,
-          () => this.dismissPlusMenu(() => this.onDeviceGroup(this.app.draft)))
+          () => this.queuePlusAction(() => this.onDeviceGroup(this.app.draft)))
       }
       if (AdaptiveUi.compactComposer(this.panelWidth)) {
         this.plusMenuRow($r('sys.symbol.wrench_and_screwdriver'), t('工具范围'), 'plus-menu-tools', !this.app.busy, true,
-          () => this.dismissPlusMenu(this.onToolScope))
+          () => this.queuePlusAction(this.onToolScope))
       }
       this.plusMenuRow($r('sys.symbol.picture'), t('图片'), 'plus-menu-photo',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
-        () => this.dismissPlusMenu(() => this.attach('photo')))
+        () => this.queuePlusAction(() => this.attach('photo')))
       this.plusMenuRow($r('sys.symbol.camera'), t('拍照'), 'plus-menu-camera',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
-        () => this.dismissPlusMenu(() => this.attach('camera')))
+        () => this.queuePlusAction(() => this.attach('camera')))
       this.plusMenuRow($r('sys.symbol.doc_text'), t('文本文件'), 'plus-menu-text',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
-        () => this.dismissPlusMenu(() => this.attach('file')))
+        () => this.queuePlusAction(() => this.attach('file')))
       this.plusMenuRow($r('sys.symbol.pencil_tip'), t('画板'), 'plus-menu-drawing',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
-        () => this.dismissPlusMenu(() => this.openDrawing()))
+        () => this.queuePlusAction(() => this.openDrawing()))
       Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: 10, right: 10, top: 4, bottom: 4 })
       this.plusMenuRow($r('sys.symbol.folder'), t('工作区'), 'plus-menu-workspace', !this.app.busy, true,
         () => { this.showPlusMenu = false; this.onFiles(); })
       Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: 10, right: 10, top: 4, bottom: 4 })
       this.plusMenuRow($r('sys.symbol.link'), t('引用其他会话'), 'plus-menu-reference',
-        this.canAttach() && this.thread.references.length < 4, false, () => this.dismissPlusMenu(() => this.addThreadReference()))
-      Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS]))
-        .fontFamily(this.appearance.fontFamily).fontSize(11).lineHeight(16).fontColor($r('app.color.text_tertiary'))
-        .width('100%').padding({ left: 10, right: 10, top: 6, bottom: 8 })
+        this.canAttach() && this.thread.references.length < 4, false, () => this.queuePlusAction(() => this.addThreadReference()))
+      if (!this.desktop || this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
+        Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) :
+          t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS]))
+          .fontFamily(this.appearance.fontFamily).fontSize(11).lineHeight(16).fontColor($r('app.color.text_tertiary'))
+          .width('100%').padding({ left: 10, right: 10, top: 6, bottom: 8 })
+      }
     }.width('100%')
   }
 
@@ -1815,8 +1818,10 @@ export struct ChatPanel {
   plusMenu() {
     Scroll() {
       this.plusRootPane()
-    }.width(320).constraintSize({ maxHeight: this.popupHeightLimit(this.composerWindowTop, 480) })
-      .scrollBar(BarState.Auto).align(Alignment.Top).padding(4).borderRadius(20).clip(true)
+    }.width(this.desktop ? 268 : 320).constraintSize({ maxHeight: this.popupHeightLimit(this.plusButtonTop, 480) })
+      .scrollBar(BarState.Auto).edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+      .align(Alignment.Top).padding(this.desktop ? 6 : 4).borderRadius(this.desktop ? 16 : 20).clip(true)
+      .onDisAppear(() => this.finishPlusAction())
   }
 
   @Builder
@@ -1824,27 +1829,27 @@ export struct ChatPanel {
     Column({ space: Space.md }) {
       Row({ space: 10 }) {
         this.plusTile($r('sys.symbol.picture'), $r('app.color.model_image_ink'), t("图片"), 'attach-photo',
-          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('photo')))
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('photo')))
         this.plusTile($r('sys.symbol.camera'), this.appearance.accent, t('拍照'), 'attach-camera',
-          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('camera')))
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('camera')))
         this.plusTile($r('sys.symbol.doc_text'), $r('app.color.model_text_ink'), t("文本文件"), 'attach-text',
-          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('file')))
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('file')))
       }.width('100%').alignItems(VerticalAlign.Top)
         .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 6), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
       Row({ space: 10 }) {
         this.plusTile($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'attach-drawing',
-          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.openDrawing()))
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.openDrawing()))
         this.plusTile($r('sys.symbol.folder'), $r('app.color.model_text_ink'), t("工作区"), 'open-workspace', !this.app.busy,
           () => { this.showPlus = false; this.onFiles(); })
         this.plusTile($r('sys.symbol.link'), this.appearance.accent, t('引用对话'), 'add-thread-reference',
-          this.canAttach() && this.thread.references.length < 4, () => this.fromSheet(() => this.addThreadReference()))
+          this.canAttach() && this.thread.references.length < 4, () => this.queuePlusAction(() => this.addThreadReference()))
       }.width('100%').alignItems(VerticalAlign.Top)
         .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(1, 8), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
       Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
         .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%').textAlign(TextAlign.Center)
       if (this.devicesOnline) {
         Button(t('在其他设备执行')).attributeModifier(Btn.tonal).width('100%').enabled(this.canRouteText())
-          .onClick(() => this.fromSheet(() => this.onDeviceGroup(this.app.draft)))
+          .onClick(() => this.queuePlusAction(() => this.onDeviceGroup(this.app.draft)))
       }
     }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
   }
@@ -1890,7 +1895,8 @@ export struct ChatPanel {
       }.id('draft-browser-annotations').attributeModifier(Btn.tonalSmall)
         .accessibilityText((this.showBrowserAnnotations ? t('收起') : t('展开')) + ' ' + t('{0} 条网页批注', [items.length]))
         .onClick(() => {
-          this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.standard }, () => {
+          this.getUIContext().animateTo({ duration: this.appearance.effectStrength === 0 ? 0 :
+            this.desktop ? Motion.desktop : Motion.medium, curve: Motion.standard }, () => {
             this.showBrowserAnnotations = !this.showBrowserAnnotations;
           });
         })
@@ -1937,8 +1943,8 @@ export struct ChatPanel {
             .linearGradient({ direction: GradientDirection.Bottom, colors: [
               [this.appearance.accentOutline, 0], [this.appearance.accentContainer, 1]
             ] }).position({ x: 9, y: 20 })
-        }.width('100%').height('100%').translate({ y: this.showAttachments ? -3 : 0 })
-          .animation({ duration: Motion.medium, curve: Motion.standard })
+        }.width('100%').height('100%').translate({ y: this.showAttachments ? -3 * this.appearance.effectStrength : 0 })
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
         ForEach(this.regularAttachments().slice(0, 3), (item: Attachment, index: number) => {
           Stack() {
             this.attachmentThumbnail(item, 25, 4)
@@ -1946,11 +1952,12 @@ export struct ChatPanel {
             .border({ width: 0.5, color: $r('app.color.divider') })
             .shadow({ radius: 3, color: '#20000000', offsetY: 2 })
             .position({ x: 17 + index * 20, y: index === 1 ? 5 : 10 })
-            .translate({ x: this.showAttachments ? (index - 1) * 4 : 0, y: this.showAttachments ? -14 : 0 })
-            .rotate({ angle: (index - 1) * (this.showAttachments ? 14 : 8) })
+            .translate({ x: this.showAttachments ? (index - 1) * 4 * this.appearance.effectStrength : 0,
+              y: this.showAttachments ? -14 * this.appearance.effectStrength : 0 })
+            .rotate({ angle: (index - 1) * (this.showAttachments ? 8 + 6 * this.appearance.effectStrength : 8) })
             .opacity(this.showAttachments ? 0 : 1)
-            .animation({ duration: this.showAttachments ? 150 : 160, delay: this.showAttachments ? index * 12 : 48,
-              curve: Motion.standard })
+            .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast,
+              delay: this.appearance.effectStrength > 0.35 ? (this.showAttachments ? index * 12 : 48) : 0, curve: Motion.standard } : null)
         }, (item: Attachment, index: number) => item.id + ':' + index)
         Row({ space: 6 }) {
           Text(t('附件')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontWeight(FontWeight.Medium)
@@ -1965,12 +1972,12 @@ export struct ChatPanel {
           ] }).border({ width: 0.5, color: $r('app.color.divider') })
           .shadow({ radius: 7, color: '#21000000', offsetY: 3 })
           .position({ x: 0, y: 29 })
-          .rotate({ x: 1, y: 0, z: 0, angle: this.showAttachments ? -31 : -6, centerY: '100%' })
-          .animation({ duration: Motion.medium, curve: ATTACHMENT_FLAP_SPRING })
+          .rotate({ x: 1, y: 0, z: 0, angle: this.showAttachments ? -6 - 25 * this.appearance.effectStrength : -6, centerY: '100%' })
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: ATTACHMENT_FLAP_SPRING } : null)
       }.width('100%').height('100%').accessibilityLevel('no-hide-descendants')
     }.id('draft-attachment-folder').width(ATTACHMENT_FOLDER_WIDTH).height(ATTACHMENT_FOLDER_HEIGHT).padding(0)
       .borderRadius(Radius.md)
-      .backgroundColor(Color.Transparent).clickEffect(Motion.press)
+      .backgroundColor(Color.Transparent).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .accessibilityText(t('附件') + ' · ' + t('{0} 项', [this.regularAttachments().length]))
       .enabled(!this.app.busy)
       .onAreaChange((_old: Area, area: Area) => {
@@ -1990,6 +1997,10 @@ export struct ChatPanel {
   }
 
   private attachmentPopupMotion(): TransitionEffect {
+    if (!this.appearance.effectStrength) { return TransitionEffect.IDENTITY; }
+    if (this.appearance.effectStrength <= 0.35) {
+      return TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard });
+    }
     // The native popup runs its transition in window coordinates.
     const centerX = this.attachmentFolderLeft + ATTACHMENT_FOLDER_WIDTH / 2;
     const centerY = this.attachmentFolderTop + 16;
@@ -2001,6 +2012,7 @@ export struct ChatPanel {
   }
 
   private floatingAttachmentMotion(index: number): TransitionEffect {
+    if (this.appearance.effectStrength <= 0.35) { return TransitionEffect.IDENTITY; }
     return TransitionEffect.asymmetric(
       TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: index % 2 === 0 ? 5 : -14, y: 22 }))
         .combine(TransitionEffect.rotate({ angle: index % 2 === 0 ? -5 : 5, centerY: '100%' }))
@@ -2049,10 +2061,69 @@ export struct ChatPanel {
       .scrollBar(BarState.Auto).align(Alignment.Top)
   }
 
+  private attachmentCellWidth(): Length {
+    if (this.panelWidth < 408) { return '100%'; }
+    return this.panelWidth < 622 ? 'calc(50% - 3vp)' : 'calc(33.33% - 4vp)';
+  }
+
+  private attachmentDetail(item: Attachment): string {
+    const size = fileSize(item.size);
+    if (this.panelWidth >= 408) { return size; }
+    const items = this.regularAttachments();
+    const index = items.findIndex((attachment) => attachment.id === item.id);
+    return items.length > 1 && index >= 0 ? size + '   ·   ' + (index + 1) + ' / ' + items.length : size;
+  }
+
+  @Builder
+  desktopAttachment(item: Attachment) {
+    Row({ space: 4 }) {
+      Row({ space: 8 }) {
+        this.attachmentThumbnail(item, 30, 7)
+        Column({ space: 1 }) {
+          Text(item.name).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_primary'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(EllipsisMode.CENTER)
+          Text(this.attachmentDetail(item))
+            .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(1)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.layoutWeight(1).height(38).padding({ left: 4 }).borderRadius(8)
+        .bindTips(item.name, { appearingTime: 500 }).accessibilityGroup(true).accessibilityText(item.name + ' · ' + fileSize(item.size))
+        .focusable(item.mime === 'image/jpeg').focusOnTouch(false)
+        .hoverEffect(item.mime === 'image/jpeg' ? HoverEffect.Highlight : HoverEffect.None)
+        .onClick(item.mime === 'image/jpeg' ? () => this.previewAttachment(item) : undefined)
+      IconButton({ icon: $r('sys.symbol.xmark'), label: t('移除 ') + item.name, compId: 'remove-attachment-' + item.id,
+        ghost: true, diameter: 28, iconSize: 14, tint: $r('app.color.text_secondary'), disabled: !this.canAttach(),
+        onTap: () => this.removeAttachment(item.id) })
+    }.id('draft-attachment-' + item.id).width(this.attachmentCellWidth())
+      .height(44).padding({ left: 3, right: 5 }).borderRadius(Radius.sm)
+      .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+      .transition(this.controlMenuMotion() || TransitionEffect.IDENTITY)
+  }
+
+  @Builder
+  desktopAttachments() {
+    Scroll() {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+        // Read the observed thread in the ForEach update, not a builder snapshot from the first render.
+        ForEach(this.regularAttachments(), (item: Attachment) => {
+          this.desktopAttachment(item)
+        }, (item: Attachment) => item.id)
+        if (this.importing) {
+          Column() { ShuffleLoader({ diameter: 20, label: t('等待中') }) }
+            .width(44).height(44).justifyContent(FlexAlign.Center).borderRadius(Radius.sm)
+            .backgroundColor($r('app.color.surface_variant'))
+        }
+      }.width('100%').padding({ left: 2, right: 6, top: 2, bottom: 2 })
+    }.id('draft-attachments').width('100%').constraintSize({ maxHeight: this.panelHeight >= 520 ? 98 : 48 })
+      .margin({ top: Space.sm }).padding({ left: 10, right: 6 }).scrollBar(BarState.On).edgeEffect(EdgeEffect.None)
+      .scrollSnap({ snapAlign: ScrollSnapAlign.START, snapPagination: 50 })
+  }
+
   @Builder
   attachmentStrip() {
     Column() {
-      if (this.regularAttachments().length > 0 || this.importing) {
+      if (this.desktop && (this.regularAttachments().length > 0 || this.importing)) {
+        this.desktopAttachments()
+      } else if (this.regularAttachments().length > 0 || this.importing) {
         Row({ space: Space.sm }) {
           if (this.regularAttachments().length > 1 || (this.regularAttachments().length === 1 && this.showAttachments)) {
             this.attachmentFolder()
@@ -2510,8 +2581,8 @@ export struct ChatPanel {
       .bindTips(t('工具审批') + '：' + toolApprovalModeName(this.thread.toolApprovalMode), { appearingTime: 550 })
       .onClick(() => { this.showToolApprovalMode = !this.showToolApprovalMode; })
       .bindPopup(this.showToolApprovalMode, { builder: this.toolApprovalMenu, placement: Placement.Top,
-        systemMaterial: this.appearance.menu, popupColor: $r('app.color.surface'), radius: 20,
-        enableArrow: false, autoCancel: true, mask: false,
+        systemMaterial: this.appearance.menu, popupColor: $r('app.color.surface'), radius: this.desktop ? 16 : 20,
+        enableArrow: false, autoCancel: true, mask: false, focusable: this.desktop, transition: this.controlMenuMotion(),
         onStateChange: (event) => { this.showToolApprovalMode = event.isVisible; } })
   }
 
@@ -2572,6 +2643,15 @@ export struct ChatPanel {
         onDisappear: () => { this.showSummary = false; } })
   }
 
+  private controlMenuMotion(): TransitionEffect | undefined {
+    if (!this.appearance.effectStrength) { return TransitionEffect.IDENTITY; }
+    if (!this.desktop && this.appearance.effectStrength > 0.35) { return undefined; }
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 4 * this.appearance.effectStrength }))
+        .animation({ duration: Motion.desktop, curve: Motion.enter }),
+      TransitionEffect.OPACITY.animation({ duration: 90, curve: Motion.standard }));
+  }
+
   @Builder
   composerAddButton() {
     IconButton({ icon: $r('sys.symbol.plus'), label: t('添加图片、画板或文件'), compId: 'add-attachment',
@@ -2584,10 +2664,12 @@ export struct ChatPanel {
           this.showPlusMenu = !this.showPlusMenu;
         } else { this.showPlus = true; }
       } })
+      .onAreaChange((_previous: Area, current: Area) => { this.plusButtonTop = Number(current.globalPosition.y); })
       .bindPopup(this.showPlusMenu, { builder: this.plusMenu, placement: Placement.TopLeft,
-        popupColor: $r('app.color.page_background'), backgroundBlurStyle: BlurStyle.NONE,
-        radius: 20, enableArrow: false, autoCancel: true, mask: false, targetSpace: 8,
-        onStateChange: (event) => { this.showPlusMenu = event.isVisible; } })
+        popupColor: this.desktop ? $r('app.color.surface') : $r('app.color.page_background'), backgroundBlurStyle: BlurStyle.NONE,
+        radius: this.desktop ? 16 : 20, enableArrow: false, autoCancel: true, mask: false, targetSpace: 8,
+        transition: this.controlMenuMotion(), focusable: this.desktop, followTransformOfTarget: true,
+        onStateChange: (event) => { if (!event.isVisible) { this.showPlusMenu = false; } } })
   }
 
   // TextArea can report text/selection synchronously while ArkUI rebuilds it.
@@ -3112,10 +3194,18 @@ export struct ChatPanel {
       }
       if (this.dropHover) {
         Column() {
-          Text(t('松开以添加到当前会话')).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
-            .fontColor($r('app.color.text_primary')).padding(20).backgroundColor($r('app.color.page_background')).borderRadius(Radius.xl)
-        }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor('#33000000')
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.folder')).fontSize(20).fontColor([this.appearance.accent]).accessibilityLevel('no')
+            Text(t('松开以添加到当前会话')).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 15 : Font.body)
+              .fontColor($r('app.color.text_primary')).flexShrink(1)
+          }.padding({ left: 18, right: 18, top: 14, bottom: 14 }).backgroundColor($r('app.color.surface'))
+            .borderRadius(Radius.lg).shadow({ radius: 18, offsetY: 6, color: '#18000000' })
+        }.width('100%').height('100%').justifyContent(FlexAlign.Center).padding(16)
+          .backgroundColor(gradientColor(this.appearance.accent, 0.08)).borderRadius(Radius.lg)
+          .border({ width: 1.5, color: this.appearance.accentOutline, style: BorderStyle.Dashed })
           .hitTestBehavior(HitTestMode.None).id('attachment-drop-hint')
+          .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.animation({
+            duration: Motion.desktop, curve: Motion.standard }) : TransitionEffect.IDENTITY)
       }
     }.width('100%').height('100%')
       .allowDrop(ATTACHMENT_DROP_TYPES)

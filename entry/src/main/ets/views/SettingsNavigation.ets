@@ -3,6 +3,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { SegmentFrame, SegmentedMotion } from '../common/SegmentedMotion';
 import { Btn, Motion, Radius, Space, gradientColor } from '../common/Theme';
 import { Chevron } from '../common/Chevron';
+import { IS_PC } from '../common/DeviceForm';
 import { t } from '../model/I18n';
 import { settingsSectionTitle } from '../model/SettingsSearch';
 import { AnimatedIcon } from '../common/AnimatedIcon';
@@ -54,12 +55,13 @@ export struct SettingsCategoryBar {
       this.thumb = target;
       return;
     }
+    const stretch = !IS_PC && this.appearance.effectStrength > 0.35;
     const animator = this.getUIContext().createAnimator({
-      duration: SegmentedMotion.duration, easing: 'linear', delay: 0, fill: 'forwards',
+      duration: SegmentedMotion.duration(IS_PC, this.appearance.effectStrength), easing: 'linear', delay: 0, fill: 'forwards',
       direction: 'normal', iterations: 1, begin: 0, end: 1
     });
     animator.onFrame = (progress: number): void => {
-      if (this.animator === animator) { this.thumb = SegmentedMotion.sample(from, target, progress); }
+      if (this.animator === animator) { this.thumb = SegmentedMotion.sample(from, target, progress, stretch); }
     };
     animator.onFinish = (): void => {
       if (this.animator === animator) { this.thumb = target; this.animator = undefined; }
@@ -78,7 +80,7 @@ export struct SettingsCategoryBar {
     if (Math.abs(next - this.scroller.currentOffset().xOffset) >= 0.5) {
       this.scroller.scrollTo({ xOffset: next, yOffset: 0,
         animation: animated && this.appearance.effectStrength > 0 ?
-          { duration: SegmentedMotion.duration, curve: Curve.EaseOut } : false });
+          { duration: SegmentedMotion.duration(IS_PC, this.appearance.effectStrength), curve: Curve.EaseOut } : false });
     }
   }
 

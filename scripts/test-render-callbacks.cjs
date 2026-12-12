@@ -317,11 +317,11 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
         for (const key of ['icon', 'chevron', 'tint', 'fill', 'ghost', 'disabled', 'label']) { this['__' + key] = { reset() {} }; }
       }
     },
-    __Common__: { create() {}, bindPopup() {}, pop() {} }, ViewPU: { create() {} },
+    __Common__: { create() {}, onAreaChange() {}, bindPopup() {}, pop() {} }, ViewPU: { create() {} },
     Placement: { TopLeft: 0 }, BlurStyle: { NONE: 0 }, t: value => value
   });
   const composer = Object.assign(new AddButton(), { workbench: false, showPlus: false, showPlusMenu: false, thread: {}, app: { saveError: '' },
-    speechActive: () => false, plusMenu() {},
+    speechActive: () => false, plusMenu() {}, controlMenuMotion() {},
     observeComponentCreation2(callback, component) {
       if (component.name === 'IconButton') { updateAddButton = () => callback(1, false); }
       callback(1, true);
