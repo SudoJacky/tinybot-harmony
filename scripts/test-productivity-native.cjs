@@ -635,6 +635,31 @@ async function test(name, run) {
     await assert.rejects(readBackupFile(context,backup,model.emptyData()),/备份缺少附件/);
     Attachments.configure(fixture);
   });
+  await test('long Unicode paths have distinct restorable baselines without renaming existing keys',async()=>{
+    const root='/sandbox/workspace/deep', files=new NativeWorkspaceFiles(root), signal=new Cancellation();
+    const folder='行程/备忘/街边随记/关西/京都/左京区/胶片摄影/哲学之道/';
+    const first=folder+'卷一.txt',second=folder+'卷二.txt';
+    assert.ok(encodeURIComponent(first).length+5>255);
+    const key=path.basename(await files.baselinePath(first));
+    assert.ok(Buffer.byteLength(key)<=255);
+    assert.notEqual(await files.baselinePath(first),await files.baselinePath(second));
+    assert.notEqual(await files.baselinePath(first),await files.baselinePath(key.slice(0,-5)));
+    const boundary='a'.repeat(250);
+    assert.equal(path.basename(await files.baselinePath(boundary)),boundary+'.json');
+    assert.equal(path.basename(await files.baselinePath('行程/书.md')),encodeURIComponent('行程/书.md')+'.json');
+    fs.mkdirSync(nativePath(root+'/'+folder),{recursive:true});
+    fs.writeFileSync(nativePath(root+'/'+first),'original');
+    const original=await files.read(first,signal);
+    await files.write(first,'edited',signal,{version:original.version});
+    await files.write(second,'new',signal,{version:null});
+    const reopened=new NativeWorkspaceFiles(root);
+    assert.equal((await reopened.baseline(first)).content,'original');
+    assert.equal((await reopened.baseline(second)).existed,false);
+    await reopened.restore(first,'edited');
+    assert.equal((await reopened.read(first,signal)).content,'original');
+    assert.equal(await reopened.baseline(first),undefined);
+    assert.equal((await reopened.read(second,signal)).content,'new');
+  });
   await test('large workspace tools page Unicode without loss, search the tail and restore full baselines',async()=>{
     const {WorkspaceTools}=load(path.join(source,'services/WorkspaceTools'));
     const {importTextFile}=load(path.join(source,'services/TextFiles'));

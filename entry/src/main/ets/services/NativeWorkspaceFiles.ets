@@ -598,9 +598,15 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
 
   private async baselinePath(path: string): Promise<string> {
     const mount = this.mountPath(path);
-    // URI identity survives a mount rename and prevents a replacement mount inheriting another file's backup.
-    const key = mount ? 'shared-' + (await contentVersion(this.externalUri(mount.folder, mount.relative)))
-      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : encodeURIComponent(path);
+    let key = encodeURIComponent(path);
+    // Legacy local keys are ASCII. Keep every name that fits the 255-byte component
+    // limit, including ".json". A literal @ cannot collide with encodeURIComponent.
+    if (mount || key.length + '.json'.length > 255) {
+      // A shared file keeps its URI identity even if its mount is renamed.
+      const identity = mount ? this.externalUri(mount.folder, mount.relative) : path;
+      key = (mount ? 'shared-' : 'local@') + (await contentVersion(identity))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
     return this.root + '/.tinybot-review/' + key + '.json';
   }
 
