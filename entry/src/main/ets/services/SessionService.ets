@@ -1411,17 +1411,25 @@ export class SessionService {
       this.publishThread(thread);
     }
   }
-  async removePendingInput(id: string, edit: boolean = false): Promise<void> {
+  async removePendingInput(id: string, edit: boolean = false): Promise<boolean> {
     const thread = this.active; const status = this.status;
-    if (!this.canQueueInput) { return; }
+    if (!this.canQueueInput) { return false; }
     const input = (thread.pendingInputs || []).find((item: PendingInput) => item.id === id);
-    if (!input) { status.error = t("这条指令已经开始执行，不能再撤回。"); this.publish('state'); return; }
-    if (edit && ((thread.draft || '').trim().length > 0 || (thread.attachments || []).length > 0 || thread.annotations?.length)) { status.error = t("请先发送或清空当前草稿，再撤回编辑。"); this.publish('state'); return; }
+    if (!input) { status.error = t("这条指令已经开始执行，不能再撤回。"); this.publish('state'); return false; }
+    if (edit && ((thread.draft || '').trim().length > 0 || (thread.attachments || []).length > 0 || thread.annotations?.length)) { status.error = t("请先发送或清空当前草稿，再撤回编辑。"); this.publish('state'); return false; }
     thread.pendingInputs = (thread.pendingInputs || []).filter((item: PendingInput) => item.id !== id);
     if (edit) { thread.draft = input.text; thread.attachments = input.attachments || []; thread.annotations = input.annotations; }
     status.error = ''; this.publishThread(thread);
-    try { await this.persist(ThreadWrite.metadata(thread.id)); }
-    catch (_) { thread.queuePaused = true; this.execution(thread.id).runtime.abort(); this.publishThread(thread); }
+    try {
+      await this.persist(ThreadWrite.metadata(thread.id));
+      return true;
+    } catch (error) {
+      Diagnostics.log('error', 'session', 'pending_input_save_failed', { threadId: thread.id }, error as Error);
+      thread.queuePaused = true;
+      this.execution(thread.id).runtime.abort();
+      this.publishThread(thread);
+      return false;
+    }
   }
 
   async send(): Promise<void> {

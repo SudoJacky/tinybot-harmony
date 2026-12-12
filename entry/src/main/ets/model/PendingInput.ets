@@ -36,6 +36,11 @@ export function validatePendingInputs(inputs: PendingInput[]): void {
   }
 }
 
+// Present the exact order in which resuming would drain the queue. Never sort the persisted array.
+export function pendingInputOrder(inputs: PendingInput[]): PendingInput[] {
+  return inputs.filter((item) => item.mode === 'steer').concat(inputs.filter((item) => item.mode === 'followUp'));
+}
+
 // Steering has priority; both lanes preserve insertion order. Paused queues are never drained.
 export function nextPendingInput(inputs: PendingInput[], paused: boolean, steeringOnly: boolean = false): PendingInput | undefined {
   if (paused) { return undefined; }

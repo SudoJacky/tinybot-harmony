@@ -566,7 +566,7 @@ export class ChatViewModel {
   deleteProvider(id: string): Promise<boolean> { return this.requireSession().deleteProvider(id); }
   changeSkill(name: string, remove: boolean = false): Promise<boolean> { return this.requireSession().changeSkill(name, remove); }
   enqueueInput(mode: InputMode): Promise<void> { return this.requireSession().enqueueInput(mode); }
-  removePendingInput(id: string, edit: boolean = false): Promise<void> { return this.requireSession().removePendingInput(id, edit); }
+  removePendingInput(id: string, edit: boolean = false): Promise<boolean> { return this.requireSession().removePendingInput(id, edit); }
   compactHistory(): Promise<void> { return this.requireSession().compactHistory(); }
   retrySave(): Promise<void> { return this.requireSession().retrySave(); }
   resumeForm(messageId: string, callId: string): Promise<void> { return this.requireSession().resumeForm(messageId, callId); }

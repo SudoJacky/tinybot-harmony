@@ -912,7 +912,7 @@ async function main() {
     const queued = f.app.active.pendingInputs[0];
     assert.equal(queued.text, 'queued draft');
     assert.equal(thread(f, 'a', true).draft, '');
-    await f.session.removePendingInput(queued.id, true);
+    assert.equal(await f.session.removePendingInput(queued.id, true), true);
     assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'a' }]);
     assert.equal(thread(f, 'a', true).draft, 'queued draft');
     assert.equal(f.app.active.pendingInputs.length, 0);
@@ -920,6 +920,33 @@ async function main() {
     assert.equal(historicUpdates, 0);
     assert.ok(events.every(event => event.data === undefined));
     console.log('PASS drafts and queue actions save metadata for the changed chats and preserve 2,000 historical rows');
+  }
+  {
+    const { pendingInputOrder, nextPendingInput } = from('model/PendingInput');
+    const items = ['followUp', 'steer', 'followUp', 'steer'].map((mode, index) => ({
+      mode, text: 'queued ' + index, id: 'q' + index
+    }));
+    const remaining = items.slice();
+    for (const row of pendingInputOrder(items)) {
+      const next = nextPendingInput(remaining, false);
+      assert.equal(row, next);
+      remaining.splice(remaining.indexOf(next), 1);
+    }
+    assert.deepEqual(remaining, []);
+    assert.equal(items.map(item => item.id).join(''), 'q0q1q2q3', 'Displaying priorities must not rewrite insertion order');
+    const f = await fixture(data => { data.threads[0].pendingInputs = items; data.threads[0].queuePaused = true; });
+    assert.equal(await f.session.removePendingInput('already-started', true), false);
+    assert.equal(f.app.draft, '');
+    assert.equal(f.app.active.pendingInputs.length, items.length);
+    f.repository.beforeSave = async () => { throw Error('storage busy'); };
+    assert.equal(await f.session.removePendingInput('q2', true), false);
+    assert.match(f.app.saveError, /storage busy/);
+    assert.equal(f.app.active.queuePaused, true);
+    f.repository.beforeSave = async () => {};
+    await f.session.retrySave();
+    assert.equal(thread(f, 'a', true).draft, 'queued 2');
+    assert.equal(thread(f, 'a', true).pendingInputs.length, 3);
+    console.log('PASS queue display matches execution priority and a failed withdrawal is never reported as saved');
   }
   {
     const f = await fixture(data => {

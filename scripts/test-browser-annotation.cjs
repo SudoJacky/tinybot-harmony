@@ -138,9 +138,10 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
   const edit = new Fixture(); await edit.session.initialize();
   await edit.session.appendDraftAttachment('thread-1', annotationPhoto('edit')); await edit.session.enqueueInput('followUp');
   const id = active(edit.session).pendingInputs[0].id;
-  await edit.session.setAttachments([photo('unsent')]); await edit.session.removePendingInput(id, true);
+  await edit.session.setAttachments([photo('unsent')]);
+  assert.equal(await edit.session.removePendingInput(id, true), false);
   assert.equal(active(edit.session).pendingInputs.length, 1, 'Editing cannot overwrite an existing attachment draft');
-  await edit.session.setAttachments([]); await edit.session.removePendingInput(id, true);
+  await edit.session.setAttachments([]); assert.equal(await edit.session.removePendingInput(id, true), true);
   assert.equal(active(edit.session).attachments[0].id, 'edit'); assert.equal(active(edit.session).draft, '');
   edit.session.setDraft('x'.repeat(24000));
   const invalid = annotationPhoto('invalid'); invalid.browserAnnotation.note = 'x'.repeat(4001);

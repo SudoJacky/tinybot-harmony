@@ -404,6 +404,7 @@ export struct ChatPanel {
   @State private transcriptShift: number = 0;
   @State private showContext: boolean = false;
   @State private showQueue: boolean = false;
+  private afterQueue?: () => void;
   @State private showSummary: boolean = false;
   @State private showMemoryDraft: boolean = false;
   @State private memoryAction: MemoryAction = 'extract';
@@ -1685,15 +1686,27 @@ export struct ChatPanel {
     }.width('100%').height('100%').scrollBar(BarState.Off)
   }
 
+  private editQueuedDraft(id: string, text: string): void {
+    if (!this.showQueue || this.thread.id !== id || this.app.draft !== text) { return; }
+    this.afterQueue = () => { if (this.thread.id === id) { this.queueComposerFocus(text.length, text); } };
+    this.showQueue = false;
+  }
+
+  private queueDismissed(): void {
+    const next = this.afterQueue;
+    this.afterQueue = undefined;
+    next?.();
+  }
+
   @Builder
   queueSheet() {
-    InputQueuePanel({ app: this.app, thread: this.thread,
+    InputQueuePanel({ app: this.app, thread: this.thread, desktop: this.desktop, panelHeight: this.panelHeight,
       onContinue: () => {
         this.showQueue = false;
         this.followOutput = true;
         this.app.resumeQueue(() => this.follow());
       },
-      onEdited: () => { this.showQueue = false; } })
+      onEdited: (id: string, text: string) => this.editQueuedDraft(id, text) })
   }
 
   @Builder
@@ -2809,20 +2822,21 @@ export struct ChatPanel {
         this.contextUsageButton()
         this.composerOptionsButton()
         if (this.thread.pendingInputs.length > 0) {
-          Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.clock')).fontSize(14).fontColor([this.appearance.onAccentContainer])
-            Text(this.desktop && AdaptiveUi.compactComposer(this.panelWidth) ? String(this.thread.pendingInputs.length) :
-              `${this.thread.queuePaused ? t("已暂停") : t("待发送")} ${this.thread.pendingInputs.length}`).fontFamily(this.appearance.fontFamily)
-              .fontSize(Font.caption).fontWeight(FontWeight.Medium).fontColor(this.appearance.onAccentContainer)
-          }
-          .id('toggle-input-queue').height(30).padding({ left: 10, right: 12 }).borderRadius(15)
-          .backgroundColor(this.appearance.accentContainer)
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 4 }) {
+              SymbolGlyph(this.thread.queuePaused ? $r('sys.symbol.pause_circle') : $r('sys.symbol.clock'))
+                .fontSize(14).fontColor([this.appearance.onAccentContainer]).accessibilityLevel('no')
+              Text(this.desktop && AdaptiveUi.compactComposer(this.panelWidth) ? String(this.thread.pendingInputs.length) :
+                `${this.thread.queuePaused ? t("已暂停") : t("待发送")} ${this.thread.pendingInputs.length}`)
+                .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontWeight(FontWeight.Medium)
+                .maxLines(1).fontColor(this.appearance.onAccentContainer)
+            }
+          }.id('toggle-input-queue').height(this.desktop ? 30 : 34).padding({ left: 10, right: 12 })
+          .backgroundColor(this.appearance.accentContainer).hoverEffect(HoverEffect.Highlight)
+          .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).transition(Motion.pop())
           .accessibilityText(`${this.thread.queuePaused ? t('已暂停') : t('待发送')} ${this.thread.pendingInputs.length}`)
+          .bindTips(t('待发送队列'), { appearingTime: 550 })
           .onClick(() => { this.showQueue = true; })
-          .bindSheet($$this.showQueue, this.queueSheet(), { radius: Radius.sheet,
-            title: { title: t("待发送队列") }, detents: [SheetSize.MEDIUM, SheetSize.LARGE], dragBar: true,
-            backgroundColor: $r('app.color.page_background')
-          })
         }
         }
         }.constraintSize({ minWidth: 96 }).layoutWeight(1).margin({ left: 4 }).align(Alignment.Start).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
@@ -3177,6 +3191,14 @@ export struct ChatPanel {
       ChatViewportLayout({ centeredHeight: this.centeredWelcome() ? this.panelHeight : 0,
         dockedHeight: this.keyboardVisibleInLayout() ? this.panelHeight : 0,
         content: () => { this.chatBody() } }).width('100%').height('100%')
+        // Keep the sheet alive while the last pending row is being saved or restored.
+        .bindSheet($$this.showQueue, this.queueSheet(), { radius: Radius.sheet,
+          title: { title: t('待发送队列') }, dragBar: !this.desktop,
+          height: this.desktop ? SheetSize.FIT_CONTENT : SheetSize.MEDIUM,
+          detents: this.desktop ? undefined : [SheetSize.MEDIUM, SheetSize.LARGE],
+          preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM,
+          backgroundColor: $r('app.color.page_background'), onDisappear: () => this.queueDismissed()
+        })
       this.shortcutBindings()
       if (this.voiceOverlayVisible()) {
         Column() {

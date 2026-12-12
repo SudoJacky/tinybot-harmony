@@ -249,6 +249,31 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   itemRect = { y: 0, height: 50 };
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'Disable animated jumps with effects off');
 
+  const Queue = compile(methods('views/InputQueuePanel', ['preview', 'occupied', 'remove']));
+  const queueFocus = [];
+  const Host = compile(methods('views/ChatPanel', ['editQueuedDraft', 'queueDismissed']));
+  const queueHost = Object.assign(new Host(), { showQueue: true, thread: { id: 'active', attachments: [], annotations: [] },
+    app: { active: { id: 'active' }, canQueueInput: true, draft: '' },
+    queueComposerFocus: (...args) => queueFocus.push(args) });
+  const queue = Object.assign(new Queue(), { app: queueHost.app, thread: queueHost.thread,
+    onEdited: (id, text) => queueHost.editQueuedDraft(id, text) });
+  assert.equal(queue.preview('first\nsecond\nthird\nfourth'), 'first\nsecond\nthird…');
+  assert.equal(queue.preview('x'.repeat(95) + '🙂abc'), 'x'.repeat(95) + '🙂…');
+  const pending = { id: 'next', text: 'draft 🏕️' };
+  queue.app.removePendingInput = async () => false;
+  await queue.remove(pending, true); assert.equal(queueHost.showQueue, true);
+  queue.app.removePendingInput = async () => { queue.app.draft = pending.text; return true; };
+  queue.app.draft = 'keep me'; await queue.remove(pending, true);
+  assert.equal(queue.app.draft, 'keep me');
+  queue.app.draft = ''; await queue.remove(pending, true);
+  assert.equal(queueHost.showQueue, false); assert.deepEqual(queueFocus, []);
+  queueHost.queueDismissed(); queueHost.queueDismissed();
+  assert.deepEqual(queueFocus, [[pending.text.length, pending.text]]);
+  queueHost.showQueue = true; queueHost.editQueuedDraft('active', pending.text);
+  queueHost.thread.id = 'another'; queueHost.queueDismissed();
+  assert.equal(queueFocus.length, 1, 'A dismissed queue must not focus a different chat');
+  console.log('PASS queued drafts focus exactly once after a successful withdrawal and actual dismissal');
+
   const inlineModule = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(debugArtifact('viewmodel/StreamInk'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
