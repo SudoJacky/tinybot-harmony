@@ -997,6 +997,9 @@ function load(file) {
   chat.workbench = false;
   assert.equal(chat.centeredWelcome(), true, 'Phone centers the welcome and composer when there is room');
   assert.equal(chat.composerExpanded(), false, 'Phone retains its compact idle composer');
+  chat.showPlus = true;
+  assert.equal(chat.composerExpanded(), false, 'The attachment sheet must not move its own trigger');
+  chat.showPlus = false;
   chat.showToolApprovalMode = true;
   assert.equal(chat.composerExpanded(), false, 'Opening approval below the composer does not expand the editor');
   chat.showToolApprovalMode = false;

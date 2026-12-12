@@ -50,14 +50,24 @@ const viewModel = viewTree.statements.find(node => ts.isClassDeclaration(node) &
 const use = viewModel.members.find(node => node.name?.getText(viewTree) === 'useSkill').getText(viewTree);
 const frames = [], focus = [], caret = [], nodes = []; let active;
 const scope = { exports: {}, skillQuery, skillDraft, matchingSkills, skillDisplayName, builtinSkillInfo, t: value => value,
+  ScrollAlign: { AUTO: 'auto' }, HoverEffect: {}, FontWeight: {}, ButtonType: {}, TransitionEffect: {},
+  KeyType: { Down: 1 }, KeyCode: { KEYCODE_DPAD_UP: 10, KEYCODE_DPAD_DOWN: 11, KEYCODE_ESCAPE: 12 },
+  gradientColor: () => 'tint',
   FrameCallback: class {}, HorizontalAlign: {}, TextOverflow: {}, BarState: {}, Radius: {}, Font: {}, Color: { Transparent: 'transparent' } };
-for (const kind of ['Column', 'Row', 'Text', 'SymbolGlyph', 'Scroll', 'If', 'ForEach']) scope[kind] = new Proxy({}, {
+// ListItem registers its deferred child builder again while materializing that same row.
+const rendered = new Set();
+scope.ViewStackProcessor = { StartGetAccessRecordingFor() {}, StopGetAccessRecording() {} };
+scope.ListItem = { create(build) {
+  if (rendered.has(build)) return;
+  rendered.add(build); build(nodes.length, true);
+}, pop() {} };
+for (const kind of ['Column', 'Row', 'Text', 'SymbolGlyph', 'List', 'Stack', 'Button', 'If', 'ForEach']) scope[kind] = new Proxy({}, {
   get: (_, name) => value => { if (['id', 'onClick'].includes(name)) active[name] = value; }
 });
 const helper = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'ChatLayoutFrame');
 vm.runInNewContext(compile(`${helper.getText(tree)}; class Model { ${use} } exports.Model = Model;
 class Panel { ${['speechActive','currentSkillQuery','skillSuggested','skillMatches','selectSkill','queueComposerFocus',
-  'composerActionCurrent','skillSuggestions'].map(method).join('\n')} } exports.Panel = Panel;`), scope);
+  'composerActionCurrent','skillSuggestions','suggestionHeader','closeSuggestions','completionKey','completionCount'].map(method).join('\n')} } exports.Panel = Panel;`), scope);
 const app = new scope.exports.Model(); let mutable = true;
 Object.assign(app, { extensions: settings, active: { id: 'chat', archived: false }, draft: '$modern', busy: false, saveError: '',
   requireSession: () => ({ canMutate: mutable }), setDraft(text) { this.draft = text; }, send() { throw Error('Picker must not send'); } });
@@ -78,6 +88,27 @@ panel.speech.phase = 'listening'; assert.equal(panel.skillSuggested(), false); p
 panel.composerSelectionStart = 0; panel.composerSelectionEnd = 2; assert.equal(panel.skillSuggested(), false);
 panel.composerSelectionStart = -1; panel.composerSelectionEnd = -1;
 panel.skillSuggestions();
+const close = nodes.find(node => node.id === 'close-suggestions');
+assert.ok(close?.onClick);
+close.onClick();
+assert.equal(app.draft, '$modern'); assert.equal(panel.completionDismissed, '$modern');
+panel.commandSearch = true; panel.completionDismissed = '';
+const scroll = [];
+panel.skillScroller = { scrollToIndex: (...values) => scroll.push(values) };
+app.draft = '$';
+const last = panel.skillMatches().length - 1;
+assert.ok(last > 0);
+assert.equal(panel.completionKey({ type: 1, keyCode: 10 }), true);
+assert.equal(panel.completionKey({ type: 1, keyCode: 11 }), true);
+assert.deepEqual(scroll, [[last, false, 'auto'], [0, false, 'auto']]);
+close.onClick(); assert.equal(app.draft, '');
+app.draft = 'hello @京都'; close.onClick();
+assert.equal(app.draft, 'hello @京都'); assert.equal(panel.completionDismissed, app.draft);
+app.draft = '$notasinglematch';
+assert.equal(panel.completionKey({ type: 1, keyCode: 12 }), true);
+assert.equal(panel.completionDismissed, app.draft);
+panel.commandSearch = false; panel.completionDismissed = ''; app.draft = '$modern';
+console.log('PASS suggestion dismissal preserves typed drafts, Escape handles no matches and arrows scroll on wrap');
 const row = nodes.find(node => node.id === 'mention-skill-modern-web-guidance'); assert.ok(row?.onClick);
 mutable = false; row.onClick(); assert.equal(app.draft, '$modern'); assert.equal(frames.length, 0); mutable = true;
 row.onClick(); assert.equal(app.draft, '/skill:modern-web-guidance '); assert.equal(focus.length, 0);

@@ -235,7 +235,9 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(Array.from(editor.modelList), ['manual-model'], 'Selection alone does not add models to the service draft');
   console.log('PASS bulk model selection follows search, excludes existing models and preserves other selections');
 
-  const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia', 'isCurrent', 'groups'], {
+  const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia', 'isCurrent', 'groups',
+    'runs', 'expanded', 'toggleGroup'], {
+    Motion: { fast: 160 },
     ...model('model/ProviderProfiles'),
     ProviderGroup: class { constructor(providerId, name) { Object.assign(this, { providerId, name, choices: [] }); } }
   });
@@ -261,6 +263,26 @@ function form(app, tab, entryId = '') {
   assert.equal(picker.groups()[0].providerId, 'other');
   assert.equal(picker.groups()[0].choices[0].modelId, 'vision');
   console.log('PASS picker prioritizes the active model without changing settings and searches across provider and model');
+  const animations = [];
+  picker.folded = [];
+  picker.appearance = { effectStrength: 1 };
+  picker.getUIContext = () => ({ animateTo: (options, update) => { animations.push(options.duration); update(); } });
+  picker.query = '';
+  picker.toggleGroup('other');
+  assert.equal(picker.expanded('other'), false);
+  assert.equal(picker.expanded('hinted'), true);
+  picker.query = '  Studio  5  5.4  mini  ';
+  assert.equal(picker.expanded('other'), true);
+  picker.toggleGroup('other');
+  assert.deepEqual(Array.from(picker.runs('GPT-5.4-Mini')), ['GPT-', '5.4', '-', 'Mini', '']);
+  assert.deepEqual(Array.from(picker.runs('Studio')), ['', 'Studio', '']);
+  picker.query = ' ';
+  assert.equal(picker.expanded('other'), false);
+  picker.appearance.effectStrength = 0;
+  picker.toggleGroup('other');
+  assert.equal(picker.expanded('other'), true);
+  assert.deepEqual(animations, [160, 0]);
+  console.log('PASS provider folding survives search, highlights preserve case and reduced motion disables animation');
 
   const Chat = controller('ChatPanel', ['canReference'], {});
   const chat = Object.assign(new Chat(), { thread: { id: 'here', references: [{ threadId: 'linked' }] } });

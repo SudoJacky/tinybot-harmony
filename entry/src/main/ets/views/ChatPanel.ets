@@ -62,7 +62,7 @@ import { MessageBubble } from './MessageBubble';
 import { ImageViewer } from './ImageViewer';
 import { InputQueuePanel } from './InputQueuePanel';
 import { ContextDetails } from './ContextDetails';
-import { Btn, Font, Motion, Radius, Space, fileSize, gradientColor } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, fileSize, gradientColor, shortTime } from '../common/Theme';
 import { ChatHorizon } from './ChatHorizon';
 import { ProviderGlyph } from '../common/ProviderBrand';
 import { Banner, IconBadge, IconButton } from '../common/Widgets';
@@ -136,6 +136,8 @@ export struct ChatPanel {
   private messageSource: MessageListSource = new MessageListSource();
   private messageSyncRevision: number = 0;
   private positionedThreadId: string = '';
+  private greetedThreadId: string = '';
+  @State private workspaceScale: number = 1;
   private transcriptAttached: boolean = false;
   private earlierAnchor?: HistoryPageAnchor;
   private loadingEarlierHistory: boolean = false;
@@ -268,6 +270,8 @@ export struct ChatPanel {
   @Prop commandSearch: boolean = false;
   @State private completionIndex: number = 0;
   @State private completionDismissed: string = '';
+  private skillScroller: Scroller = new Scroller();
+  private referenceScroller: Scroller = new Scroller();
   @Prop shortcutsEnabled: boolean = false;
   @Prop shortcutsCovered: boolean = false;
   @Prop @Watch('messageSearchChanged') messageSearchRequest: number = 0;
@@ -524,6 +528,8 @@ export struct ChatPanel {
     const threadId = this.activeThreadId;
     this.afterRender(() => {
       if (this.activeThreadId !== threadId) { return; }
+      this.completionDismissed = '';
+      this.completionIndex = 0;
       this.cancelPlusAction(); this.cancelAttachmentDrop();
       if (this.editingMessage) { this.finishTurnEditor(false); }
       if (this.showAttachments) { this.showAttachments = false; }
@@ -798,7 +804,7 @@ export struct ChatPanel {
 
   private composerExpanded(): boolean {
     return this.workbench || this.composerActiveInLayout() || this.app.draft.length > 0 || this.hasDraft() || this.importing ||
-      this.app.generating || this.thread.pendingInputs.length > 0 || this.showPlus || this.showPlusMenu || this.showContext ||
+      this.app.generating || this.thread.pendingInputs.length > 0 || this.showContext ||
       this.showQueue;
   }
 
@@ -1126,12 +1132,16 @@ export struct ChatPanel {
     this.pendingPlusAction = undefined;
   }
   private addThreadReference(): void {
+    this.completionDismissed = '';
+    this.completionIndex = 0;
     if (referenceQuery(this.app.draft) === undefined) { this.app.setDraft(this.app.draft + (this.app.draft ? ' @' : '@')); }
     this.showSpeechKeyboard();
   }
 
   private startSkill(): void {
     if (this.app.draft || !this.canAttach()) { return; }
+    this.completionDismissed = '';
+    this.completionIndex = 0;
     this.app.setDraft('$');
     this.composerSelectionStart = 1;
     this.composerSelectionEnd = 1;
@@ -1194,9 +1204,18 @@ export struct ChatPanel {
   }
 
   private async switchWorkspace(projectId?: string): Promise<void> {
-    if (!await this.app.switchThreadWorkspace(this.thread.id, projectId)) {
+    const id = this.thread.id;
+    if (projectId === this.thread.projectId) { return; }
+    const changed = await this.app.switchThreadWorkspace(id, projectId);
+    if (!this.composerMounted || id !== this.thread.id) { return; }
+    if (!changed) {
       this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
         message: this.app.saveError || this.app.error || t('切换工作区失败。') });
+    } else if (!this.workbench && this.appearance.effectStrength > 0) {
+      this.getUIContext().keyframeAnimateTo({}, [
+        { duration: 100, curve: Motion.standard, event: () => { this.workspaceScale = 1 + this.appearance.effectStrength * 0.19; } },
+        { duration: 210, curve: Motion.standard, event: () => { this.workspaceScale = 1; } }
+      ]);
     }
   }
 
@@ -1240,6 +1259,7 @@ export struct ChatPanel {
       Row({ space: 6 }) {
         SymbolGlyph(this.thread.projectId ? $r('sys.symbol.folder') : $r('sys.symbol.text_bubble_left_2'))
           .fontSize(15).fontColor([this.appearance.accent])
+          .scale({ x: this.workspaceScale, y: this.workspaceScale })
         Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
           .fontColor(this.appearance.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .constraintSize({ maxWidth: Math.max(100, Math.min(220, this.panelWidth - 140)) })
@@ -1272,7 +1292,9 @@ export struct ChatPanel {
         Column({ space: Space.md }) {
           if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
           if (this.centeredWelcome() && this.panelHeight >= 620) {
-            ChatHorizon().width('88%').constraintSize({ maxWidth: 270 }).height(this.panelHeight >= 700 ? 136 : 106)
+            ChatHorizon({ playEntrance: this.greetedThreadId !== this.thread.id,
+              onEntered: () => { this.greetedThreadId = this.thread.id; } })
+              .width('88%').constraintSize({ maxWidth: 270 }).height(this.panelHeight >= 700 ? 136 : 106)
           } else if (!this.keyboardVisibleInLayout()) {
             Image($r('app.media.tinybot')).width(48).height(48)
           }
@@ -1473,15 +1495,16 @@ export struct ChatPanel {
     Column({ space: 8 }) {
       Stack() {
         SymbolGlyph(icon).fontSize(23).fontColor([tint])
-      }.width(46).height(46).borderRadius(16).backgroundColor(gradientColor(tint, 0.11))
+      }.width(50).height(50).borderRadius(17)
+        .linearGradient({ angle: 145, colors: [[gradientColor(tint, 0.075), 0], [gradientColor(tint, 0.16), 1]] })
+        .border({ width: 0.5, color: gradientColor(tint, 0.08) })
       Text(label).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary'))
         .maxLines(2).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .id(compId).layoutWeight(1).padding({ top: 14, bottom: 12, left: 4, right: 4 })
-    .backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
+    .id(compId).layoutWeight(1).padding({ top: 8, bottom: 8, left: 4, right: 4 }).borderRadius(Radius.lg)
     .opacity(enabled ? 1 : 0.4).enabled(enabled).accessibilityGroup(true).accessibilityText(label)
     .hoverEffect(enabled ? HoverEffect.Highlight : HoverEffect.None)
-    .clickEffect(enabled && this.appearance.effectStrength > 0 ? Motion.press : null)
+    .clickEffect(enabled && this.appearance.effectStrength > 0 ? Motion.pressSmall : null)
     .onClick(action)
   }
 
@@ -1548,32 +1571,32 @@ export struct ChatPanel {
 
   @Builder
   plusSheet() {
-    Scroll() {
-      Column({ space: Space.md }) {
-        Row({ space: 10 }) {
-          this.plusTile($r('sys.symbol.picture'), $r('app.color.model_image_ink'), t("图片"), 'attach-photo',
-            this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('photo')))
-          this.plusTile($r('sys.symbol.camera'), this.appearance.accent, t('拍照'), 'attach-camera',
-            this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('camera')))
-          this.plusTile($r('sys.symbol.doc_text'), $r('app.color.model_text_ink'), t("文本文件"), 'attach-text',
-            this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('file')))
-        }.width('100%').alignItems(VerticalAlign.Top)
-        Row({ space: 10 }) {
-          this.plusTile($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'attach-drawing',
-            this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.openDrawing()))
-          this.plusTile($r('sys.symbol.folder'), $r('app.color.model_text_ink'), t("工作区"), 'open-workspace', !this.app.busy,
-            () => { this.showPlus = false; this.onFiles(); })
-          this.plusTile($r('sys.symbol.link'), this.appearance.accent, t('引用对话'), 'add-thread-reference',
-            this.canAttach() && this.thread.references.length < 4, () => this.fromSheet(() => this.addThreadReference()))
-        }.width('100%').alignItems(VerticalAlign.Top)
-        Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
-          .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%').textAlign(TextAlign.Center)
-        if (this.devicesOnline) {
-          Button(t('在其他设备执行')).attributeModifier(Btn.tonal).width('100%').enabled(this.canRouteText())
-            .onClick(() => this.fromSheet(() => this.onDeviceGroup(this.app.draft)))
-        }
-      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
-    }.width('100%').scrollBar(BarState.Off).align(Alignment.Top)
+    Column({ space: Space.md }) {
+      Row({ space: 10 }) {
+        this.plusTile($r('sys.symbol.picture'), $r('app.color.model_image_ink'), t("图片"), 'attach-photo',
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('photo')))
+        this.plusTile($r('sys.symbol.camera'), this.appearance.accent, t('拍照'), 'attach-camera',
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('camera')))
+        this.plusTile($r('sys.symbol.doc_text'), $r('app.color.model_text_ink'), t("文本文件"), 'attach-text',
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('file')))
+      }.width('100%').alignItems(VerticalAlign.Top)
+        .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 6), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
+      Row({ space: 10 }) {
+        this.plusTile($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'attach-drawing',
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.openDrawing()))
+        this.plusTile($r('sys.symbol.folder'), $r('app.color.model_text_ink'), t("工作区"), 'open-workspace', !this.app.busy,
+          () => { this.showPlus = false; this.onFiles(); })
+        this.plusTile($r('sys.symbol.link'), this.appearance.accent, t('引用对话'), 'add-thread-reference',
+          this.canAttach() && this.thread.references.length < 4, () => this.fromSheet(() => this.addThreadReference()))
+      }.width('100%').alignItems(VerticalAlign.Top)
+        .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(1, 8), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
+      Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
+        .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%').textAlign(TextAlign.Center)
+      if (this.devicesOnline) {
+        Button(t('在其他设备执行')).attributeModifier(Btn.tonal).width('100%').enabled(this.canRouteText())
+          .onClick(() => this.fromSheet(() => this.onDeviceGroup(this.app.draft)))
+      }
+    }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
   }
 
   @Builder
@@ -1852,11 +1875,17 @@ export struct ChatPanel {
     if (!this.commandSearch || event.type !== KeyType.Down || this.composerHasPreview ||
       this.completionDismissed === this.app.draft || event.getModifierKeyState?.(['Alt']) ||
       event.getModifierKeyState?.(['Ctrl']) || event.getModifierKeyState?.(['Shift']) || event.metaKey) { return false; }
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE && (this.skillSuggested() || this.referenceSuggested() ||
+      this.commandSuggested('/compact'))) {
+      this.completionDismissed = this.app.draft;
+      return true;
+    }
     const count = this.completionCount();
     if (!count) { return false; }
-    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) { this.completionDismissed = this.app.draft; return true; }
     if (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN || event.keyCode === KeyCode.KEYCODE_DPAD_UP) {
       this.completionIndex = (this.completionIndex + (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN ? 1 : count - 1)) % count;
+      if (this.skillSuggested()) { this.skillScroller.scrollToIndex(this.completionIndex, false, ScrollAlign.AUTO); }
+      else if (this.referenceSuggested()) { this.referenceScroller.scrollToIndex(this.completionIndex, false, ScrollAlign.AUTO); }
       return true;
     }
     if (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_NUMPAD_ENTER) { return false; }
@@ -1867,20 +1896,42 @@ export struct ChatPanel {
     return true;
   }
 
+  private closeSuggestions(): void {
+    this.completionIndex = 0;
+    if (this.app.draft === '@' || this.app.draft === '$') {
+      this.app.setDraft('');
+    } else {
+      this.completionDismissed = this.app.draft;
+    }
+  }
+
+  @Builder
+  suggestionHeader(label: string) {
+    Row() {
+      Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_secondary')).layoutWeight(1)
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([$r('app.color.text_secondary')])
+      }.id('close-suggestions').width(36).height(36).padding(0).backgroundColor(Color.Transparent)
+        .accessibilityText(t('关闭')).focusOnTouch(false).onClick(() => this.closeSuggestions())
+    }.width('100%').padding({ left: 12, right: 2 })
+  }
+
   @Builder
   skillSuggestions() {
-    Column({ space: 2 }) {
-      Text(t('选择 Skill · 输入 $ 后搜索')).fontFamily(this.appearance.fontFamily).fontSize(12)
-        .fontColor($r('app.color.text_secondary')).padding(8)
+    Column() {
+      this.suggestionHeader(t('技能'))
       if (this.skillMatches().length === 0) {
         Text(t('没有匹配的已启用 Skill')).fontFamily(this.appearance.fontFamily).fontSize(13)
           .fontColor($r('app.color.text_tertiary')).padding(12)
       }
-      Scroll() {
-        Column() {
-          ForEach(this.skillMatches(), (skill: SkillData, index: number) => {
+      List({ scroller: this.skillScroller }) {
+        ForEach(this.skillMatches(), (skill: SkillData, index: number) => {
+          ListItem() {
             Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(16).fontColor([this.appearance.accent])
+              Stack() {
+                SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(16).fontColor([this.appearance.accent])
+              }.width(32).height(32).borderRadius(11).backgroundColor(gradientColor(this.appearance.accent, 0.09))
               Column({ space: 2 }) {
                 Text(skillDisplayName(skill)).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
@@ -1888,40 +1939,55 @@ export struct ChatPanel {
                   .fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }.id('mention-skill-' + skill.name).height(56).width('100%').padding({ left: 12, right: 12 })
+              .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
               .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
+              .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
               .onClick(() => this.selectSkill(skill.name))
-          }, (skill: SkillData) => skill.name)
-        }.width('100%')
+          }
+        }, (skill: SkillData, index: number) => index + ':' + skill.name)
       }.width('100%').constraintSize({ maxHeight: 176 }).scrollBar(BarState.Auto)
     }.id('skill-suggestions').width('100%').alignItems(HorizontalAlign.Start)
+      .padding({ left: 4, right: 4, bottom: 4 })
       .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
       .border({ width: 0.5, color: $r('app.color.divider') })
+      .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 6), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
   }
 
   @Builder
   referenceSuggestions() {
-    Column({ space: 2 }) {
-      Text(t('引用会话 · 输入 @ 后搜索标题')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).padding(8)
+    Column() {
+      this.suggestionHeader(t('引用对话'))
       if (this.referenceMatches().length === 0) {
         Text(t('没有可引用的匹配会话')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_tertiary')).padding(12)
       }
-      Scroll() {
-        Column() {
-          ForEach(this.referenceMatches(), (item: ThreadViewModel, index: number) => {
+      List({ scroller: this.referenceScroller }) {
+        ForEach(this.referenceMatches(), (item: ThreadViewModel, index: number) => {
+          ListItem() {
             Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.ellipsis_message')).fontSize(16).fontColor([this.appearance.accent])
+              SymbolGlyph(item.projectId ? $r('sys.symbol.folder') : $r('sys.symbol.ellipsis_message'))
+                .fontSize(16).fontColor([item.projectId ? $r('app.color.model_text_ink') : this.appearance.accent])
               Text(item.displayTitle).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontColor($r('app.color.text_primary')).layoutWeight(1)
-              if (item.archived) { Text(t('已归档')).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary')) }
+              if (item.projectId) {
+                Text(this.app.projects.find((project: ProjectData) => project.id === item.projectId)?.name || '')
+                  .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.model_text_ink'))
+                  .constraintSize({ maxWidth: '23%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              Text(item.archived ? t('已归档') : shortTime(item.updatedAt)).fontFamily(this.appearance.fontFamily)
+                .fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(1)
             }.id('mention-thread-' + item.id).height(44).width('100%').padding({ left: 12, right: 12 })
+              .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
               .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
-            .onClick(() => { this.app.referenceThread(item.id); })
-          }, (item: ThreadViewModel) => item.id)
-        }.width('100%')
+              .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+              .onClick(() => { this.app.referenceThread(item.id); })
+          }
+        }, (item: ThreadViewModel, index: number) => index + ':' + item.id)
       }.width('100%').constraintSize({ maxHeight: 176 }).scrollBar(BarState.Auto)
     }.id('reference-suggestions').width('100%').alignItems(HorizontalAlign.Start)
-    .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
-    .border({ width: 0.5, color: $r('app.color.divider') })
+      .padding({ left: 4, right: 4, bottom: 4 })
+      .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
+      .border({ width: 0.5, color: $r('app.color.divider') })
+      .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 6), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
   }
 
   @Builder
@@ -2252,7 +2318,7 @@ export struct ChatPanel {
         .padding({ left: this.remoteSession || this.composerExpanded() ? 6 : this.workbench ? 46 : 54, right: this.composerExpanded() ? 6 : this.workbench ? 42 : 50,
           top: 10, bottom: this.composerExpanded() ? 4 : 10 }).borderRadius(0)
         .align(this.composerExpanded() ? Alignment.TopStart : Alignment.Start)
-        .animation({ duration: Motion.medium, curve: Motion.standard })
+        .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
         .visibility(this.voiceMode ? Visibility.Hidden : Visibility.Visible)
         .enabled(!this.thread.archived).focusable(!this.voiceMode && !this.speechActive()).enableKeyboardOnFocus(!this.voiceMode && !this.speechActive())
         .onWillChange((value: EditableTextChangeValue) => !this.speechActive() || value.content === this.app.draft)
@@ -2306,7 +2372,7 @@ export struct ChatPanel {
     Stack({ alignContent: Alignment.Bottom }) {
       if (this.highestEffort() && this.composerExpanded()) {
         ComposerGlow({ active: true })
-          .transition(TransitionEffect.OPACITY.animation({ duration: Motion.medium, curve: Motion.standard }))
+          .transition(TransitionEffect.OPACITY.animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard }))
       }
     // Keep the editor and toolbar mounted. Animate reserved space, never switch layout modes.
     Column() {
@@ -2339,13 +2405,13 @@ export struct ChatPanel {
             this.composerEditor(threadId)
           }, (threadId: string) => threadId)
         }.width('100%').padding({ bottom: this.composerExpanded() ? this.workbench ? 48 : 56 : COMPACT_COMPOSER_EDITOR_INSET })
-          .animation({ duration: Motion.medium, curve: Motion.standard })
+          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
         if (this.voiceMode) {
           this.voiceControls()
         }
       }.width('100%')
     }.width('100%').padding({ left: 8, right: 8, top: this.composerExpanded() ? 4 : COMPACT_COMPOSER_EDITOR_INSET })
-      .animation({ duration: Motion.medium, curve: Motion.standard })
+      .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
       if (!this.voiceMode) {
       Row() {
         if (this.remoteSession || this.speechActive()) {
@@ -2376,7 +2442,7 @@ export struct ChatPanel {
         }.constraintSize({ minWidth: 96 }).layoutWeight(1).margin({ left: 4 }).align(Alignment.Start).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
           .opacity(this.composerExpanded() ? 1 : 0)
           .translate({ y: this.composerExpanded() ? 0 : 4 })
-          .animation({ duration: Motion.fast, curve: Motion.standard })
+          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
           .enabled(this.composerExpanded())
           .accessibilityLevel(this.composerExpanded() ? 'auto' : 'no-hide-descendants')
           .hitTestBehavior(this.composerExpanded() ? HitTestMode.Default : HitTestMode.None)
@@ -2410,7 +2476,7 @@ export struct ChatPanel {
             diameter: this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE, iconSize: 14, fill: $r('app.color.text_primary'), tint: $r('app.color.page_background'),
             onTap: () => { this.app.stop(); } })
             .margin({ left: 4 })
-            .transition(Motion.pop())
+            .transition(this.appearance.effectStrength > 0 ? Motion.pop() : TransitionEffect.IDENTITY)
         } else {
           if (!this.speechActive() && this.thread.pendingInputs.length > 0 && this.hasDraft()) {
             Button(t("排队")).fontFamily(this.appearance.fontFamily).id('queue-message').attributeModifier(Btn.plainSmall)
@@ -2429,7 +2495,7 @@ export struct ChatPanel {
             .height(this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE)
             .padding({ left: (this.workbench || this.hasDraft()) && !this.speechActive() ? 4 : 0 }).clip(true)
             .opacity((this.workbench || this.hasDraft()) && !this.speechActive() ? 1 : 0)
-            .animation({ duration: Motion.fast, curve: Motion.standard })
+            .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
             .hitTestBehavior((this.workbench || this.hasDraft()) && !this.speechActive() ? HitTestMode.Default : HitTestMode.None)
             .accessibilityLevel((this.workbench || this.hasDraft()) && !this.speechActive() ? 'auto' : 'no-hide-descendants')
         }
@@ -2437,7 +2503,7 @@ export struct ChatPanel {
         .padding({ left: Space.sm, right: Space.sm,
           top: this.workbench ? 0 : this.composerToolbarHeight() - PHONE_COMPOSER_ACTION_SIZE - this.composerToolbarBottomInset(),
           bottom: this.composerToolbarBottomInset() })
-        .animation({ duration: Motion.medium, curve: Motion.standard })
+        .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
         .hitTestBehavior(this.composerExpanded() ? HitTestMode.Default : HitTestMode.Transparent)
       }
     }.id('composer-shell').width('100%').borderRadius(this.composerCorners()).clip(true)
@@ -2448,11 +2514,11 @@ export struct ChatPanel {
     .shadow(this.desktop ? { radius: 8, color: '#0A000000', offsetY: 2 }
       : this.composerActiveInLayout() ? { radius: 28, color: this.appearance.accentGlow, offsetY: 4 }
         : { radius: 12, color: '#0A000000', offsetY: 2 })
-    .animation({ duration: Motion.medium, curve: Motion.standard })
+    .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
     // Anchor the sheet to the stable shell, not an add button that moves when the composer expands.
     .bindSheet($$this.showPlus, this.plusSheet(), { radius: Radius.sheet,
       height: SheetSize.FIT_CONTENT, dragBar: true, showClose: false,
-      backgroundColor: $r('app.color.page_background'), onDisappear: () => this.finishPlusAction()
+      backgroundColor: $r('app.color.surface'), onDisappear: () => this.finishPlusAction()
     })
   }
 
@@ -2529,14 +2595,14 @@ export struct ChatPanel {
   }
 
   @Builder
-  quickAction(icon: Resource, label: string, id: string, action: () => void) {
+  quickAction(icon: Resource, tint: ResourceColor, label: string, id: string, action: () => void) {
     Button({ type: ButtonType.Capsule }) {
       Row({ space: 5 }) {
-        SymbolGlyph(icon).fontSize(15).fontColor([this.appearance.accent])
+        SymbolGlyph(icon).fontSize(15).fontColor([tint])
         Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
-    }.id(id).height(38).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.surface'))
+    }.id(id).height(38).flexShrink(1).padding({ left: 11, right: 11 }).backgroundColor($r('app.color.surface'))
       .border({ width: 0.5, color: $r('app.color.divider') }).accessibilityText(label)
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(action)
   }
@@ -2545,11 +2611,11 @@ export struct ChatPanel {
   quickActions() {
     Row({ space: 8 }) {
       if (this.app.extensions.skills.some((item: SkillData) => item.enabled)) {
-        this.quickAction($r('sys.symbol.wand_and_stars'), t('技能'), 'welcome-skills', () => this.startSkill())
+        this.quickAction($r('sys.symbol.wand_and_stars'), $r('app.color.model_image_ink'), t('技能'), 'welcome-skills', () => this.startSkill())
       }
-      this.quickAction($r('sys.symbol.pencil_tip'), t('手绘'), 'welcome-draw', () => this.openDrawing())
+      this.quickAction($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'welcome-draw', () => this.openDrawing())
       if (this.app.threads.some((item: ThreadViewModel) => this.canReference(item))) {
-        this.quickAction($r('sys.symbol.text_bubble_left_2'), t('引用对话'), 'welcome-reference', () => this.addThreadReference())
+        this.quickAction($r('sys.symbol.text_bubble_left_2'), this.appearance.accent, t('引用对话'), 'welcome-reference', () => this.addThreadReference())
       }
     }.width('100%').justifyContent(FlexAlign.Center).margin({ top: 12 })
   }
@@ -2567,7 +2633,8 @@ export struct ChatPanel {
           }
         }.width('100%').height(this.centeredWelcome() ? 'auto' : '100%').zIndex(this.sendingMessageId ? 1 : 0)
           .visibility(this.emptyConversation() && (this.voiceOverlayVisible() ||
-            (!this.workbench && this.keyboardVisibleInLayout() && (this.skillSuggested() || this.referenceSuggested()))) ?
+            (!this.workbench && this.keyboardVisibleInLayout() && this.completionDismissed !== this.app.draft &&
+              (this.skillSuggested() || this.referenceSuggested()))) ?
             Visibility.Hidden : Visibility.Visible)
       }.id('chat-swipe-area').layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').zIndex(this.sendingMessageId ? 1 : 0)
       // Normal priority lets nested horizontal scrollers keep their gestures. The composer
@@ -2635,7 +2702,7 @@ export struct ChatPanel {
           }.fontFamily(this.appearance.fontFamily).id('retry-message').attributeModifier(Btn.tonalSmall).clickEffect(Motion.press)
           .transition(Motion.rise()).onClick(() => this.app.retryPrompt())
         }
-        if (!this.remoteSession && (!this.commandSearch || this.completionDismissed !== this.app.draft)) {
+        if (!this.remoteSession && this.completionDismissed !== this.app.draft) {
           if (this.commandSuggested('/compact')) { this.compactSuggestion() }
           if (this.skillSuggested()) { this.skillSuggestions() }
           if (this.referenceSuggested()) { this.referenceSuggestions() }

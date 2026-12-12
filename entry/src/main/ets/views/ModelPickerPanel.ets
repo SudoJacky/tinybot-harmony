@@ -6,6 +6,7 @@ import { ModelMedia } from '../model/ModelMetadata';
 import { ModelMediaGlyphs } from './ModelMediaGlyphs';
 import { Font, Radius, Space, Styles, Motion } from '../common/Theme';
 import { ProviderGlyph } from '../common/ProviderBrand';
+import { Chevron } from '../common/Chevron';
 import { Banner, EmptyState } from '../common/Widgets';
 
 class ProviderGroup {
@@ -28,6 +29,54 @@ export struct ModelPickerPanel {
   onSelected: () => void = () => {};
   onSettings: () => void = () => {};
   @State private query: string = '';
+  @State private folded: string[] = [];
+
+  private expanded(id: string): boolean {
+    return !!this.query.trim() || !this.folded.includes(id);
+  }
+
+  private toggleGroup(id: string): void {
+    if (this.query.trim()) { return; }
+    this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0,
+      curve: Motion.standard }, () => {
+      this.folded = this.folded.includes(id) ? this.folded.filter((item) => item !== id) : this.folded.concat([id]);
+    });
+  }
+
+  // Alternating plain and matching runs keep punctuation and the original model ID intact.
+  private runs(value: string): string[] {
+    const words = this.query.trim().toLocaleLowerCase().split(/\s+/);
+    const label = value.toLocaleLowerCase();
+    const parts: string[] = [];
+    let start = 0;
+    for (let i = 0; i < label.length; i++) {
+      let length = 0;
+      for (const word of words) {
+        if (word.length > length && label.startsWith(word, i)) { length = word.length; }
+      }
+      if (!length) { continue; }
+      parts.push(value.slice(start, i), value.slice(i, i + length));
+      start = i + length;
+      i = start - 1;
+    }
+    parts.push(value.slice(start));
+    return parts;
+  }
+
+  @Builder
+  highlighted(value: string) {
+    if (this.query.trim()) {
+      ForEach(this.runs(value), (part: string, index: number) => {
+        if (index % 2) {
+          Span(part).fontWeight(FontWeight.Bold).fontColor(this.appearance.accent)
+        } else {
+          Span(part)
+        }
+      }, (part: string, index: number) => index + ':' + part)
+    } else {
+      Span(value)
+    }
+  }
 
   private groups(): ProviderGroup[] {
     const words = this.query.trim().toLocaleLowerCase().split(/\s+/);
@@ -66,10 +115,20 @@ export struct ModelPickerPanel {
   groupHeader(group: ProviderGroup) {
     Row({ space: 7 }) {
       ProviderGlyph({ preset: this.app.providerProfiles.find((item) => item.id === group.providerId)?.presetId || '', iconSize: 18 })
-      Text(group.name).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
+      Text() { this.highlighted(group.name) }
+        .fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).fontColor($r('app.color.text_secondary'))
-      Text(String(group.choices.length)).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-    }.width('100%').height(36).padding({ left: 10, right: 12 }).backgroundColor($r('app.color.surface'))
+      Text(String(group.choices.length)).fontSize(11).fontColor($r('app.color.text_secondary'))
+        .padding({ left: 6, right: 6 }).height(18).borderRadius(9).backgroundColor($r('app.color.surface_variant'))
+      if (!this.query.trim()) {
+        Chevron({ pointing: 'down', subtle: true }).rotate({ angle: this.expanded(group.providerId) ? 0 : -90 })
+      }
+    }.id('picker-provider-' + group.providerId).width('100%').height(42)
+      .padding({ left: 10, right: 12 }).backgroundColor($r('app.color.surface'))
+      .hoverEffect(this.query.trim() ? HoverEffect.None : HoverEffect.Highlight)
+      .accessibilityGroup(true).accessibilityText(this.query.trim() ? group.name :
+        (this.expanded(group.providerId) ? t('收起') : t('展开')) + ' ' + group.name)
+      .onClick(this.query.trim() ? undefined : () => this.toggleGroup(group.providerId))
   }
 
   @Builder
@@ -78,7 +137,8 @@ export struct ModelPickerPanel {
       Row({ space: Space.sm }) {
         Column({ space: 2 }) {
           Row({ space: Space.xs }) {
-            Text(choice.modelId).fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(1)
+            Text() { this.highlighted(choice.modelId) }
+              .fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(2)
               .flexShrink(1).constraintSize({ minWidth: 0 }).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontWeight(this.isCurrent(choice) ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(this.isCurrent(choice) ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
@@ -113,7 +173,7 @@ export struct ModelPickerPanel {
       List({ space: Space.xs }) {
         ForEach(this.groups(), (group: ProviderGroup) => {
           ListItemGroup({ header: this.groupHeader(group), space: Space.xs }) {
-            ForEach(group.choices, (choice: ModelChoice) => {
+            ForEach(this.expanded(group.providerId) ? group.choices : [], (choice: ModelChoice) => {
               ListItem() { this.choiceRow(choice, this.modelMedia(choice)) }
             }, (choice: ModelChoice) => choice.providerId + '/' + choice.modelId)
           }
