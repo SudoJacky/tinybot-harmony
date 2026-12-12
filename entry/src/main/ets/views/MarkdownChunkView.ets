@@ -9,6 +9,7 @@ import { guideLinkId } from '../model/UserGuideLinks';
 import { highlightCode } from '../model/CodeHighlight';
 import { codeTokenColor, Motion, Radius, Space, gradientColor } from '../common/Theme';
 import { fitTableColumns, MarkdownChunkModel } from '../viewmodel/MarkdownChunkModel';
+import { InkSpan, liveInline, StreamInk } from '../viewmodel/StreamInk';
 import { codePreviewStart, markMatches } from '../model/ConversationNavigation';
 import { TextMatchLayout } from '../common/TextMatchLayout';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
@@ -55,6 +56,10 @@ export struct MarkdownChunkView {
   private measuredWidth: number = 0;
   private perfId: number = Diagnostics.nextId();
   private previousBlocks?: MarkdownBlock[];
+  @Prop @Watch('clearInk') streaming: boolean = false;
+  private ink?: StreamInk;
+  @State private inkTime: number = 0;
+  private inkTimer: number = -1;
   private inlineCache: Map<string, MarkdownSpan[]> = new Map<string, MarkdownSpan[]>();
   @State private codeTokens: MarkdownSpan[][] = [];
   @State private tableWidths: number[][] = [];
@@ -81,6 +86,8 @@ export struct MarkdownChunkView {
     this.disposed = true;
     Diagnostics.adjust('render.chunks', -1);
     clearTimeout(this.copyTimer);
+    this.previousBlocks = undefined;
+    this.clearInk();
   }
   private afterRender(action: () => void): void {
     const generation = this.generation;
@@ -95,6 +102,7 @@ export struct MarkdownChunkView {
       if (this.disposed || generation !== this.generation || request !== this.visibilityRequest) { return; }
       if (Diagnostics.recording) { Diagnostics.event('render.visibility', { visible: visible ? 1 : 0, heightVp: this.measuredHeight }, this.perfId); }
       this.visible = visible;
+      if (!visible) { this.clearInk(); }
     };
     // Visibility can turn false before aboutToDisappear. Releasing text in that
     // render would ask ArkUI to build a spacer on an already-deleting component.
@@ -106,6 +114,14 @@ export struct MarkdownChunkView {
     const mark = Diagnostics.begin(this.perfId);
     const blocks = this.model.blocks;
     if (blocks !== this.previousBlocks) {
+      if (this.streaming && this.visible && !this.findText && this.appearance.effectStrength > 0 && this.previousBlocks) {
+        const now = Date.now();
+        const ink = this.ink || new StreamInk();
+        if (ink.append(this.previousBlocks, blocks, now)) {
+          this.ink = ink;
+          this.advanceInk(now);
+        } else { this.clearInk(); }
+      }
       this.measuredHeight = 0; this.previousBlocks = blocks;
       const failed = this.imageFailed.filter((index: number) => index < blocks.length && blocks[index].kind === 'image');
       if (failed.length !== this.imageFailed.length) { this.imageFailed = failed; }
@@ -166,7 +182,9 @@ export struct MarkdownChunkView {
   }
   private proseText(key: string): string {
     const cell = key.split(':'); const block = this.model.blocks[Number(cell[0])];
-    return cell.length === 3 ? block.rows[Number(cell[1])][Number(cell[2])] : block.text;
+    if (cell.length === 3) { return block.rows[Number(cell[1])][Number(cell[2])]; }
+    return this.streaming && !this.findText && Number(cell[0]) === this.model.blocks.length - 1 ?
+      liveInline(block.text) : block.text;
   }
   private inlineSpans(text: string): MarkdownSpan[] {
     const cached = this.inlineCache.get(text);
@@ -182,6 +200,43 @@ export struct MarkdownChunkView {
     if (Diagnostics.recording) { Diagnostics.end('markdown.inline', mark, { chars: text.length, spans: spans.length }); }
     return spans;
   }
+  private clearInk(): void {
+    if (!this.ink) { return; }
+    this.ink = undefined;
+    clearTimeout(this.inkTimer); this.inkTimer = -1;
+    if (!this.disposed) { this.inkTime = 0; }
+  }
+
+  // One short clock per visible tail, never a timer per token or glyph.
+  private advanceInk(now: number): void {
+    if (!this.ink || this.disposed) { return; }
+    if (!this.ink.live(now) || !this.streaming || this.appearance.effectStrength <= 0 || this.findText) {
+      this.clearInk();
+      return;
+    }
+    this.inkTime = now;
+    if (this.inkTimer !== -1) { return; }
+    this.inkTimer = setTimeout(() => {
+      this.inkTimer = -1;
+      this.advanceInk(Date.now());
+    }, 32);
+  }
+
+  private proseSpans(key: string): InkSpan[] {
+    const source = this.proseText(key);
+    const spans = this.inlineSpans(source);
+    if (this.findText) { return markMatches(spans, this.findText); }
+    return this.ink ? this.ink.spans(key, source, spans) : spans;
+  }
+
+  private proseColor(span: InkSpan, color: ResourceColor): ResourceColor {
+    if (span.kind === 'link') { return this.appearance.accent; }
+    // Only new spans subscribe to ticks. Do not re-parse or rebuild the paragraph to fade them.
+    if (span.arrived === undefined || !this.inkTime) { return color; }
+    const alpha = StreamInk.opacity(this.inkTime - span.arrived, this.appearance.effectStrength);
+    return alpha < 1 ? gradientColor(color, alpha) : color;
+  }
+
   private proseHasMath(key: string): boolean {
     return this.inlineSpans(this.proseText(key)).some((span: MarkdownSpan) => span.kind === 'math');
   }
@@ -258,8 +313,7 @@ export struct MarkdownChunkView {
         fontSize: size, bold: bold, color: color, selectable: this.selectable })
     } else {
     Text(undefined, this.textOptions(key)) {
-      ForEach(this.findText ? markMatches(this.inlineSpans(this.proseText(key)), this.findText) :
-        this.inlineSpans(this.proseText(key)), (span: MarkdownSpan) => {
+      ForEach(this.proseSpans(key), (span: InkSpan) => {
         if (span.kind === 'code') {
           Span(span.text).fontFamily('monospace').fontSize(size - 2)
             .fontColor(this.appearance.onAccentContainer)
@@ -267,7 +321,7 @@ export struct MarkdownChunkView {
         } else {
           Span(span.text).fontWeight(bold || span.kind === 'bold' ? FontWeight.Bold : FontWeight.Normal)
             .fontStyle(span.kind === 'italic' ? FontStyle.Italic : FontStyle.Normal)
-            .fontColor(span.kind === 'link' ? this.appearance.accent : color)
+            .fontColor(this.proseColor(span, color))
             .textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : Color.Transparent, radius: 4 })
             .decoration({ type: span.kind === 'link' ? TextDecorationType.Underline :
               span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None, color: span.kind === 'link' ? this.appearance.accent : color })

@@ -80,6 +80,7 @@ export struct MarkdownView {
     Column({ space: this.chatSpacing ? Space.lg : 10 }) {
       ForEach(this.chunks, (chunk: MarkdownChunkModel, index: number) => {
         MarkdownChunkView({ onGuideLink: this.onGuideLink, model: chunk, blockOffset: index * MARKDOWN_CHUNK_BLOCKS,
+          streaming: this.chatSpacing && this.streaming && index === this.chunks.length - 1,
           hitBlock: Math.floor(this.hitIndex / MARKDOWN_CHUNK_BLOCKS) === index ? this.hitIndex % MARKDOWN_CHUNK_BLOCKS : -1,
           fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing, findText: this.findText,
           hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout })

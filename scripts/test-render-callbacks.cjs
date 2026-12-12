@@ -245,6 +245,48 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'An offscreen tail does not animate through intervening rows');
   console.log('PASS emitted chat positioning: cold start, lazy tail, history, touch, search, stale callbacks, empty chat and manual jump');
 
+  panel.appearance.effectStrength = 0;
+  itemRect = { y: 0, height: 50 };
+  panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'Disable animated jumps with effects off');
+
+  const ScrollSource = { DRAG: 0, FLING: 1, EDGE_EFFECT: 2, OTHER_USER_INPUT: 3, SCROLL_BAR: 4, SCROLL_BAR_FLING: 5,
+    SCROLLER: 6, SCROLLER_ANIMATION: 7 };
+  const scheduled = new Map();
+  let sequence = 0;
+  const Reader = compile(methods('views/ChatPanel', ['readingScroll', 'follow']), {
+    ScrollSource, Edge: { Bottom: 'bottom' }, Diagnostics: { recording: false },
+    setTimeout: callback => { scheduled.set(++sequence, callback); return sequence; },
+    clearTimeout: id => scheduled.delete(id) });
+  const followed = [];
+  const reader = Object.assign(new Reader(), { followOutput: true, composerMounted: true, scrollTimer: -1,
+    app: { generating: true }, thread: { id: '1', records: [{}] }, appearance: { effectStrength: 1 },
+    hasNewerMessages: () => false, scroller: { scrollEdge(edge, options) { followed.push([edge, options?.velocity]); } } });
+  const tick = () => { const pending = Array.from(scheduled.values()); scheduled.clear(); pending.forEach(fn => fn()); };
+  for (const source of [ScrollSource.OTHER_USER_INPUT, ScrollSource.SCROLL_BAR, ScrollSource.DRAG, ScrollSource.FLING, ScrollSource.SCROLL_BAR_FLING]) {
+    reader.followOutput = true; reader.pendingHit = 'anchor'; reader.scrollSample = { reachedEnd: true };
+    reader.follow(28); reader.follow(28);
+    assert.equal(scheduled.size, 1);
+    reader.readingScroll(-12, source);
+    assert.equal(reader.followOutput, false);
+    assert.equal(reader.pendingHit, '');
+    assert.equal(reader.scrollSample.reachedEnd, false);
+    assert.equal(scheduled.size, 0, 'An explicit upward scroll cancels a pending follow');
+    reader.follow(28); tick(); assert.equal(followed.length, 0);
+  }
+  reader.followOutput = true;
+  for (const source of [ScrollSource.SCROLLER, ScrollSource.SCROLLER_ANIMATION, ScrollSource.EDGE_EFFECT]) {
+    reader.readingScroll(-30, source);
+  }
+  reader.readingScroll(0, ScrollSource.DRAG);
+  reader.follow(26); tick(); assert.deepEqual(followed.pop(), ['bottom', 360]);
+  reader.follow(204); tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  reader.appearance.effectStrength = 0; reader.follow(26); tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  reader.follow(); reader.thread.id = '2'; tick();
+  reader.follow(); reader.app.searchMessageId = 'search'; tick();
+  reader.app.searchMessageId = ''; reader.follow(); reader.composerMounted = false; tick();
+  assert.equal(followed.length, 0);
+  console.log('PASS wheel, scrollbar and touch pause a live reply, with bounded velocity and no cross-thread scroll');
+
   const ResponsiveIcon = compile(methods('common/Widgets', ['updateStateVars'], 'IconButton'));
   let diameter = 44, animatedIcon, chevron;
   const icon = Object.assign(new ResponsiveIcon(), {

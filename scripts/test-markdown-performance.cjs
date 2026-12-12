@@ -79,8 +79,55 @@ function methods(file, name, names) {
   }
   return `class ${name} { ${members.join('\n')} } exports.${name} = ${name};`;
 }
+const { StreamInk, liveInline } = load('viewmodel/StreamInk');
+const { markdownSpans } = load('model/Markdown');
+for (const [partial, shown, kind] of [
+  ['**16:', '16:', 'bold'], ['**16:20*', '16:20', 'bold'], ['**16:20**', '16:20', 'bold'],
+  ['__旅行_', '旅行', 'bold'], ['~~待定', '待定', 'strike'], ['`print()', 'print()', 'code'],
+  ['**已读** 和 **新增', '已读 和 新增', 'bold']
+]) {
+  const spans = markdownSpans(liveInline(partial));
+  assert.equal(spans.at(-1).kind, kind);
+  assert.equal(spans.map(part => part.text).join(''), shown);
+}
+for (const plain of ['**已读**正文', '**已读** **完成**', 'x ** 2', 'x__name', '普通文本', '\\**转义', '`a ** b`', '上句**未完成\n下一行']) {
+  assert.equal(liveInline(plain), plain, 'Leave completed tokens and ambiguous syntax alone');
+}
+const ink = new StreamInk();
+let text = '京都';
+let now = 100;
+for (const suffix of ['的', '午后', ' **很美**', '，', '试试', '🍵', '咖啡', 'e', '\u0301', ' ', '👩', '\u200D', '💻', ' 写', '给你', ' ' + '长'.repeat(256)]) {
+  const next = text + suffix;
+  assert.equal(ink.append(markdownBlocks(text), markdownBlocks(next), now += 15), true);
+  const input = markdownSpans(next);
+  const copy = JSON.stringify(input);
+  const parts = ink.spans('0', next, input);
+  assert.equal(JSON.stringify(input), copy, 'Cached spans are immutable');
+  assert.equal(parts.map(p => p.text).join(''), input.map(p => p.text).join(''));
+  assert.ok(parts.filter(p => p.arrived).length <= 4, 'Unbounded stream still has a bounded edge');
+  let length = 0;
+  const boundaries = new Set([...new Intl.Segmenter().segment(input.map(p => p.text).join(''))].map(p => p.index));
+  for (const part of parts) {
+    assert.ok(boundaries.has(length), 'No split inside composite emoji or combining text');
+    length += part.text.length;
+    if (part.arrived) assert.equal(part.kind, 'text');
+  }
+  assert.equal(ink.spans('0:1:2', next, input), input);
+  text = next;
+}
+assert.equal(ink.live(now + StreamInk.duration), false);
+assert.equal(ink.append(markdownBlocks(text), markdownBlocks('replacement'), now), false);
+assert.equal(ink.append(markdownBlocks('plain'), markdownBlocks('plain'), now), false);
+assert.equal(ink.append(markdownBlocks('x'), markdownBlocks('x\n\n```ts\nlet x'), now), false);
+assert.equal(StreamInk.opacity(0, 0), 1);
+assert.ok(StreamInk.opacity(0, 0.35) > StreamInk.opacity(0, 1));
+assert.equal(StreamInk.opacity(StreamInk.duration, 1), 1);
+for (let time = 0; time < StreamInk.duration; ++time) {
+  assert.ok(StreamInk.opacity(time, 1) >= 0.45 && StreamInk.opacity(time + 1, 1) >= StreamInk.opacity(time, 1));
+}
+console.log('PASS live ink preserves the exact Markdown text, graphemes, styling, block identity and bounded work');
 let parseCalls = 0, highlightChars = 0, timers = new Map(), nextTimer = 0;
-const sandbox = { Diagnostics: load('model/Diagnostics').Diagnostics, exports: {}, MarkdownDocument, MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS,
+const sandbox = { StreamInk, liveInline, gradientColor: (_color, alpha) => alpha, Diagnostics: load('model/Diagnostics').Diagnostics, exports: {}, MarkdownDocument, MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS,
   MarkdownReleaseFrame: class { constructor(action) { this.onIdle = action; } },
   isMermaidBlock, fitTableColumns, ...load('model/ConversationNavigation'),
   markdownSpans: text => { parseCalls++; return load('model/Markdown').markdownSpans(text); },
@@ -102,7 +149,7 @@ Object.assign(sandbox, { Text: noop, ForEach: noop, Column: column, Blank: blank
   Image: imageNode, ImageViewer: noop, ModalTransition: { ALPHA: 0 }, IMAGE_HEIGHT: 220, t: text => text, TextOverflow: {}, ImageFit: {}, FlexAlign: {},
   CopyOptions: { LocalDevice: 1, None: 0 }, Space: {}, Radius: {}, Alignment: {}, BarState: {}, ScrollDirection: {}, Color: {}, FontWeight: {}, FontStyle: {}, TextDecorationType: {} });
 const source = methods('MarkdownView', 'DocumentView', ['refresh', 'syncChunks', 'aboutToAppear', 'aboutToDisappear']) + '\n' +
-  methods('MarkdownChunkView', 'BlockView', ['refresh', 'refreshMatch', 'refreshCode', 'inlineSpans', 'proseHasMath', 'proseText', 'prose',
+  methods('MarkdownChunkView', 'BlockView', ['refresh', 'refreshMatch', 'refreshCode', 'inlineSpans', 'proseHasMath', 'proseText', 'prose', 'proseSpans', 'proseColor', 'advanceInk', 'clearInk',
     'textOptions', 'textLayout', 'initialRender', 'invalidateMeasure', 'codeBlock', 'codeShown', 'codeLines', 'columnWidths', 'afterRender',
     'setVisibility', 'image', 'imageAlt', 'imageUrl', 'imagePreviewBuilder', 'aboutToAppear', 'aboutToDisappear']) + '\n' +
   methods('ChatPanel', 'ChatLayout', ['messageAreaChanged']);
@@ -112,8 +159,43 @@ const makeBlock = block => Object.assign(new sandbox.exports.BlockView(), {
   getUIContext: () => ({ postFrameCallback: frame => releaseFrames.push(frame) }), visibilityRequest: 0,
   model: new MarkdownChunkModel([block]), index: 0, disposed: false, generation: 0, visible: true,
   inlineCache: new Map(), highlighted: new Map(), tableWidths: [], expanded: [], codeTokens: [], imageFailed: [],
-  previewing: false, previewSource: '', copyTimer: -1, hitBlock: -1, findText: ''
+  previewing: false, previewSource: '', copyTimer: -1, inkTime: 0, inkTimer: -1, hitBlock: -1, findText: ''
 });
+const live = Object.assign(makeBlock(markdownBlocks('在京都')[0]), { streaming: true, appearance: { effectStrength: 1 } });
+live.aboutToAppear();
+assert.equal(timers.size, 0, 'An existing answer never replays on mount');
+live.model.update(markdownBlocks('在京都旅行')); live.refresh();
+const fresh = live.proseSpans('0');
+assert.deepEqual(Array.from(fresh, part => part.text), ['在京都', '旅行']);
+assert.equal(live.proseColor(fresh[0], 'original'), 'original');
+const startAlpha = live.proseColor(fresh[1], 'original');
+assert.ok(startAlpha >= 0.45 && startAlpha < 1);
+const parsesAtStart = parseCalls;
+live.advanceInk(fresh[1].arrived + 64);
+assert.ok(live.proseColor(fresh[1], 'original') > startAlpha);
+assert.equal(parseCalls, parsesAtStart, 'An animation frame cannot reparse the text');
+assert.equal(timers.size, 1);
+live.advanceInk(fresh[1].arrived + 300);
+assert.equal(live.proseColor(fresh[1], 'original'), 'original');
+assert.equal(timers.size, 0, 'A pause finishes the last arrival');
+live.appearance.effectStrength = 0;
+live.model.update(markdownBlocks('在京都旅行吧')); live.refresh();
+assert.equal(timers.size, 0);
+live.appearance.effectStrength = 1;
+live.model.update(markdownBlocks('在京都旅行吧。')); live.refresh();
+assert.equal(timers.size, 1);
+live.model.update(markdownBlocks('在京都旅行吧。**傍晚')); live.refresh();
+assert.equal(live.proseSpans('0').at(-1).kind, 'bold');
+live.streaming = false; live.clearInk();
+assert.equal(live.proseSpans('0').map(part => part.text).join(''), '在京都旅行吧。**傍晚',
+  'Stopping on a partial marker restores the literal source');
+assert.equal(timers.size, 0);
+live.streaming = true;
+live.model.update(markdownBlocks('在京都旅行吧。**傍晚**明天')); live.refresh();
+assert.equal(timers.size, 1);
+const late = timers.get(live.inkTimer);
+live.aboutToDisappear(); late(); assert.equal(timers.size, 0, 'No late ticks after disposal');
+console.log('PASS emitted ink callbacks settle on idle, completion or disposal without re-parsing');
 const paragraph = '普通 **粗体** `代码`🙂';
 const history = makeBlock(markdownBlocks('内容 $x^2$，接着是正文')[0]);
 const compact = [88, 88, 88, 88];

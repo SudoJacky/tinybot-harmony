@@ -388,7 +388,8 @@ export struct ChatPanel {
   @State private previewing: boolean = false;
   @State private previewPath: string = '';
   private inspectingOutput: boolean = false;
-  @State private followOutput: boolean = true;
+  // Scroll intent is consumed by layout callbacks. Only atBottom drives rendered controls.
+  private followOutput: boolean = true;
   @State private atBottom: boolean = true;
   @State private showContext: boolean = false;
   @State private showQueue: boolean = false;
@@ -591,7 +592,7 @@ export struct ChatPanel {
     this.viewport.onKeyboard = (shown: boolean): void => {
       this.keyboardVisibilityChanged(shown);
       this.afterRender(() => {
-        if (shown && this.composerFocused) { this.inspectingOutput = false; this.followOutput = true; this.follow(); }
+        if (shown && this.composerFocused) { this.follow(); }
       });
     };
     this.viewport.observe(this.getUIContext());
@@ -624,7 +625,8 @@ export struct ChatPanel {
     this.viewport.dispose();
     this.endSpeech();
     this.reading.stop();
-    clearTimeout(this.scrollTimer);
+    clearTimeout(this.scrollTimer); this.scrollTimer = -1;
+    this.scrollSample = undefined;
   }
 
   private setScrollActivity(scrolling: boolean): void {
@@ -824,17 +826,34 @@ export struct ChatPanel {
     else { this.speech.error = ''; }
   }
 
-  private follow(): void {
+  private readingScroll(offset: number, source: ScrollSource): void {
+    // Layout corrections, programmatic jumps and spring rebound must not cancel a follow.
+    if (!offset || (source !== ScrollSource.DRAG && source !== ScrollSource.FLING &&
+      source !== ScrollSource.OTHER_USER_INPUT && source !== ScrollSource.SCROLL_BAR &&
+      source !== ScrollSource.SCROLL_BAR_FLING)) { return; }
+    this.pendingHit = '';
+    this.inspectingOutput = false;
+    if (offset < 0) {
+      this.followOutput = false;
+      clearTimeout(this.scrollTimer); this.scrollTimer = -1;
+      if (this.scrollSample) { this.scrollSample.reachedEnd = false; }
+    }
+  }
+
+  private follow(growth: number = 0): void {
     if (!this.followOutput || this.hasNewerMessages() || this.editingMessage || this.sendingMessageId || this.scrollTimer !== -1) {
       return;
     }
+    const owner = this.thread.id;
     this.scrollTimer = setTimeout(() => {
       this.scrollTimer = -1;
-      if (this.followOutput && !this.editingMessage && this.thread.records.length > 0) {
-        if (Diagnostics.recording) { Diagnostics.event('scroll.follow'); }
-        this.scroller.scrollEdge(Edge.Bottom);
-      }
-    }, 80);
+      if (!this.composerMounted || this.thread.id !== owner || !this.followOutput || this.hasNewerMessages() ||
+        this.app.searchMessageId || this.editingMessage || this.sendingMessageId || !this.thread.records.length) { return; }
+      if (Diagnostics.recording) { Diagnostics.event('scroll.follow'); }
+      // Ease a line wrap over a few frames. Large replacements and keyboard resizes must land immediately.
+      const smooth = this.app.generating && this.appearance.effectStrength > 0 && growth > 0 && growth <= 96;
+      this.scroller.scrollEdge(Edge.Bottom, smooth ? { velocity: Math.max(360, growth * 12) } : undefined);
+    }, 40);
   }
   private messageAreaChanged(id: string, previous: Area, current: Area): void {
     if (this.pendingHit === id && previous.height !== current.height) { this.alignHit(id); }
@@ -845,7 +864,7 @@ export struct ChatPanel {
       }
     }
     if (previous.height !== current.height && id === this.thread.records[this.thread.records.length - 1]?.id) {
-      this.follow();
+      this.follow(Number(previous.height) > 0 ? Number(current.height) - Number(previous.height) : 0);
     }
   }
 
@@ -864,6 +883,7 @@ export struct ChatPanel {
     }
     const lastIndex = this.lastMessageListIndex();
     if (lastIndex < 0) { return; }
+    if (this.appearance.effectStrength === 0) { smooth = false; }
     if (smooth) {
       const tail = this.scroller.getItemRect(lastIndex);
       // ArkUI measures every row crossed by an animated scrollToIndex.
@@ -896,8 +916,9 @@ export struct ChatPanel {
       this.scrollSample = undefined;
       if (!this.composerMounted || this.thread.id !== sample.threadId || this.lifecycle !== sample.lifecycle) { return; }
       const atEnd = !this.hasNewerMessages() && this.scroller.isAtEnd();
-      if (this.atBottom !== atEnd) { this.atBottom = atEnd; }
-      if (sample.reachedEnd && atEnd && !this.inspectingOutput && !this.followOutput) { this.followOutput = true; }
+      if (sample.reachedEnd && atEnd && !this.inspectingOutput && !this.app.searchMessageId) { this.followOutput = true; }
+      const caughtUp = atEnd || (this.followOutput && this.app.generating && !this.hasNewerMessages());
+      if (this.atBottom !== caughtUp) { this.atBottom = caughtUp; }
     }));
   }
   private uiHandler(threadId: string, messageId: string): (key: string, values: UiValues, action: string) => Promise<UiValues> {
@@ -1588,7 +1609,7 @@ export struct ChatPanel {
       .onDisAppear(() => { this.transcriptAttached = false; })
       .onScrollStart(() => this.setScrollActivity(true))
       .onScrollStop(() => this.stopScrollActivity())
-      .onTouch((event: TouchEvent) => { if (event.type === TouchType.Down) { this.followOutput = false; this.pendingHit = ''; } })
+      .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource) => this.readingScroll(offset, source))
       .onReachEnd(() => this.updateScrollState(true))
       .onDidScroll(() => this.updateScrollState())
       .onAreaChange((previous: Area, current: Area) => {
@@ -1605,13 +1626,22 @@ export struct ChatPanel {
       if (!this.app.searchMessageId && (!this.atBottom || this.hasNewerMessages())) {
         // Toggle supports native immersive material outside navigation bars; expose this momentary action as a button.
         Toggle({ type: ToggleType.Button, isOn: false }) {
-          SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(18).fontColor([this.appearance.accent])
-        }.id('scroll-to-latest').width(40).height(40).padding(0).borderRadius(20)
+          Stack({ alignContent: Alignment.TopEnd }) {
+            SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(18).fontColor([this.appearance.accent])
+            if (this.app.generating) {
+              Circle().width(7).height(7).fill(this.appearance.accent).offset({ x: 4, y: -3 })
+                .transition(this.appearance.effectStrength > 0 ? Motion.pop() : TransitionEffect.IDENTITY)
+            }
+          }.hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
+        }.id('scroll-to-latest').width(this.desktop ? 34 : 44).height(this.desktop ? 34 : 44).padding(0).borderRadius(22)
         .backgroundColor($r('app.color.surface')).selectedColor($r('app.color.surface'))
         .border({ width: 0.5, color: $r('app.color.divider') })
         .shadow({ radius: 10, offsetY: 3, color: '#15000000' })
         .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.appearance.control))
-        .accessibilityText(t("查看最新消息")).accessibilityRole(AccessibilityRoleType.BUTTON)
+        .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .bindTips(this.desktop ? t('查看最新消息') + ' · Ctrl+Shift+J' : t('查看最新消息'), { appearingTime: 500 })
+        .accessibilityText(t('查看最新消息') + (this.app.generating ? ' · ' + t('正在生成回答') : ''))
+        .accessibilityRole(AccessibilityRoleType.BUTTON)
         .onClick(() => { this.scrollToLatest(); })
         .margin({ bottom: Space.md })
         .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 8),
@@ -2518,7 +2548,7 @@ export struct ChatPanel {
           this.composerChanged(threadId, value);
         })
         .onTextSelectionChange((start: number, end: number) => this.composerSelectionChanged(threadId, start, end))
-        .onFocus(() => { this.composerFocused = true; this.inspectingOutput = false; this.followOutput = true; this.follow(); })
+        .onFocus(() => { this.composerFocused = true; this.follow(); })
         .onBlur(() => { this.composerHasPreview = false; this.composerFocused = false; })
         .onEditChange((editing: boolean) => { this.composerFocused = editing; })
   }
