@@ -3592,5 +3592,7 @@
   "当前对话版本中找不到这条来源消息。": "The source message is unavailable in this version of the chat.",
   "暂时无法打开来源对话。": "Could not open the source chat right now.",
   "已置顶": "Pinned",
-  "清除筛选：{0}": "Clear filter: {0}"
+  "清除筛选：{0}": "Clear filter: {0}",
+  "模型分工": "Model roles",
+  "外观": "Appearance"
 }

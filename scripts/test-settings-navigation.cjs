@@ -21,14 +21,14 @@ const model = name => load(path.join(root, 'entry/src/main/ets', name));
 const { t } = model('model/I18n');
 const { defaultProductivity, validateProductivity } = model('model/Productivity');
 const { ProviderEditorViewModel } = model('viewmodel/ProviderEditorViewModel');
-const { findSettings } = model('model/SettingsSearch');
-function controller(name, names, globals = {}) {
+const { findSettings, SETTINGS_SHORTCUTS, SHORTCUT_LABELS, GUIDE_SETTINGS } = model('model/SettingsSearch');
+function controller(name, names, globals = {}, className = name) {
   const relative = 'entry/src/main/ets/views/' + name;
   const source = path.join(root, relative + '.ets');
   const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug', relative + '.ts');
   assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build ' + name + ' before testing');
   const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
-  const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === name);
+  const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
   const sandbox = { exports: {}, t, ...globals };
   vm.runInNewContext(ts.transpileModule(`class Page {
     ${component.members.filter(node => names.includes(node.name?.getText(tree))).map(node => node.getText(tree)).join('\n')}
@@ -72,13 +72,22 @@ function form(app, tab, entryId = '') {
   assert.equal(findSettings('zzzzzz', searchProfiles, false).length, 0);
   assert.equal(findSettings('开发者模式', searchProfiles, false).length, 0);
   assert.equal(findSettings('开发者模式', searchProfiles, true)[0].id, 'open-developer');
+  assert.deepEqual(Array.from(SETTINGS_SHORTCUTS, item => item.id), Object.keys(SHORTCUT_LABELS));
+  const { EN_MESSAGES } = model('model/LocaleCatalog');
+  for (const item of SETTINGS_SHORTCUTS) {
+    assert.ok(item.route && GUIDE_SETTINGS.includes(item));
+    const label = SHORTCUT_LABELS[item.id];
+    for (const query of [label, EN_MESSAGES[label] || label]) {
+      assert.equal(findSettings(query, searchProfiles, false)[0].id, item.id, query);
+    }
+  }
   console.log('PASS settings search matches bilingual titles, aliases and configured services across categories');
 
   const node = new Proxy({}, { get: () => () => {} });
   let refreshResults;
   let visibleResults = [];
   const Search = controller('SettingsSearchPanel', ['initialRender'], {
-    Column: node, Scroll: node, If: node, Alignment: {}, BarState: {}, Space: {}, PageStyles: {}, findSettings,
+    Column: node, Scroll: node, If: node, Alignment: {}, BarState: {}, Space: {}, PageStyles: {}, findSettings, SETTINGS_SHORTCUTS,
     ViewPU: { create() {} }, SettingsSearchResults: class {
       constructor(_parent, props) { visibleResults = Array.from(props.items, item => item.id); }
     }
@@ -97,7 +106,20 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(visibleResults, ['webdav-backup-settings']);
   search.query = 'zzzzzz'; refreshResults();
   assert.deepEqual(visibleResults, []);
-  console.log('PASS mounted settings results refresh for each nonblank query');
+  search.query = '  '; refreshResults();
+  assert.deepEqual(visibleResults, Object.keys(SHORTCUT_LABELS));
+  const Results = controller('SettingsSearchPanel', ['unavailable', 'select'], {}, 'SettingsSearchResults');
+  const shortcutEvents = [];
+  const results = Object.assign(new Results(), { editable: false,
+    getUIContext: () => ({ getFocusController: () => ({ clearFocus: () => shortcutEvents.push('blur') }) }),
+    onSelect: item => shortcutEvents.push([item.route, item.param]) });
+  results.select(SETTINGS_SHORTCUTS[0]);
+  assert.deepEqual(shortcutEvents, []);
+  results.select(SETTINGS_SHORTCUTS.find(item => item.id === 'open-appearance'));
+  results.editable = true;
+  results.select(SETTINGS_SHORTCUTS[0]);
+  assert.deepEqual(shortcutEvents, ['blur', ['appearance', undefined], 'blur', ['productivity', 'memory']]);
+  console.log('PASS mounted settings results refresh, restore shortcuts on clear and preserve edit guards');
 
   const setupLinks = [];
   const setupContext = { openLink: async (url, options) => { setupLinks.push({ url, options }); } };

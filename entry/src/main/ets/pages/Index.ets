@@ -1812,7 +1812,7 @@ struct Index {
             .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%').padding({ right: 56 })
         }
-        SearchPill({ open: this.settingsSearchOpen, opensLeft: true, expandedWidth: this.settingsSearchWidth,
+        SearchPill({ open: this.settingsSearchOpen, expandedWidth: this.settingsSearchWidth,
           label: t('搜索设置'), value: this.settingsSearchQuery, maxLength: 120,
           pillId: 'settings-search-pill', toggleId: 'open-settings-search',
           inputId: 'settings-search-input', closeId: 'close-settings-search', onOpen: () => this.openSettingsSearch(),

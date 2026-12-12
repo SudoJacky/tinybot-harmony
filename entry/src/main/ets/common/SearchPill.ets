@@ -8,7 +8,6 @@ import { t } from '../model/I18n';
 export struct SearchPill {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop open: boolean = false;
-  @Prop opensLeft: boolean = false;
   @Prop disabled: boolean = false;
   @Prop diameter: number = 44;
   @Prop expandedWidth: number = 44;
@@ -37,7 +36,7 @@ export struct SearchPill {
   }
 
   build() {
-    Flex({ direction: this.opensLeft ? FlexDirection.RowReverse : FlexDirection.Row, alignItems: ItemAlign.Center }) {
+    Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Center }) {
       this.launcher()
       if (this.open) {
         TextInput({ text: this.value, placeholder: this.label })
