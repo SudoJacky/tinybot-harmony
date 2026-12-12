@@ -1,7 +1,7 @@
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { filePreviewIcon } from '../common/FileArtwork';
+import { FileGlyph, filePreviewIcon } from '../common/FileArtwork';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { ToolExecution } from '../model/Agent';
 import { t } from '../model/I18n';
@@ -897,13 +897,15 @@ export struct MessageBubble {
         Button() {
           Column() {
             Row({ space: 12 }) {
-              SymbolGlyph(file.generatedImage ? $r('sys.symbol.picture') : filePreviewIcon(file.path)).fontSize(24)
-                .fontColor([this.appearance.accent]).accessibilityLevel('no')
+              if (file.generatedImage) {
+                SymbolGlyph($r('sys.symbol.picture')).fontSize(24).fontColor([this.appearance.accent]).accessibilityLevel('no')
+              } else {
+                FileGlyph({ path: file.path })
+              }
               Column({ space: 4 }) {
                 Text(file.generatedImage ? t('生成图片') : file.path).fontFamily(this.appearance.fontFamily).fontSize(14)
                   .fontColor($r('app.color.text_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                 if (file.description) { Text(file.description).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).maxLines(3) }
-                Text(t('打开文件 · 分享与导出')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               Chevron({ pointing: 'right', tint: $r('app.color.text_secondary') })
             }.width('100%').padding(14)

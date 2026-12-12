@@ -56,12 +56,19 @@ function fixture(retained = false, immediate = false, fullScreen = false) {
 }
 const f = fixture(); assert.equal(f.page.renderContent, false);
 f.show(); assert.equal(f.page.renderContent, true); assert.equal(f.page.present, true); assert.equal(f.page.progress, 0);
+assert.deepEqual(f.presence, [], 'A prop watch cannot write to the rendering parent');
 assert.equal(f.animations.length, 0, 'A new page must paint its initial pose before entering');
 f.frames.shift().onIdle(); assert.equal(f.page.progress, 1); assert.equal(f.animations.at(-1).duration, 220);
 f.hide(); assert.equal(f.page.progress, 0); assert.equal(f.animations.at(-1).duration, 160);
 assert.equal(f.page.renderContent, true); assert.equal(f.page.present, true, 'Outgoing page remains visible during exit');
 f.animations.at(-1).onFinish(); assert.equal(f.page.renderContent, false); assert.equal(f.page.present, false);
 assert.deepEqual(f.presence, [true, false]);
+const reversed = fixture();
+reversed.show(); reversed.hide(); reversed.show();
+reversed.frames.shift().onIdle();
+assert.deepEqual(reversed.presence, [], 'A superseded entrance cannot publish presence');
+reversed.frames.shift().onIdle();
+assert.deepEqual(reversed.presence, [true], 'Reversing an exit before first paint still reports the active page');
 console.log('PASS actual enter/exit lifecycle paints an initial frame and defers outgoing disposal');
 
 for (const [width, height, duration] of [[1019, 1360, 220], [1020, 1360, 270], [1440, 1920, 270], [1441, 1920, 320]]) {

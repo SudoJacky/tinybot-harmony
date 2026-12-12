@@ -34,13 +34,14 @@ export struct AnimatedPage {
     if (this.visible) {
       const entering = !this.present;
       this.renderContent = true; this.present = true;
-      this.onPresenceChanged(true);
-      // The first frame must actually paint at progress=0 before animating a newly mounted page.
-      if (entering) {
-        this.getUIContext().postFrameCallback(new PageEnterFrame(() => {
-          if (generation === this.generation && this.visible) { this.animate(true, generation); }
-        }));
-      } else { this.animate(true, generation); }
+      // A prop watcher can run during the parent's render. Publish presence only after
+      // that frame, when a newly mounted page has also painted its initial pose.
+      this.getUIContext().postFrameCallback(new PageEnterFrame(() => {
+        if (generation !== this.generation || !this.visible) { return; }
+        this.onPresenceChanged(true);
+        if (entering) { this.animate(true, generation); }
+      }));
+      if (!entering) { this.animate(true, generation); }
     } else if (this.present) { this.animate(false, generation); }
     else { this.renderContent = this.retained; }
   }

@@ -24,15 +24,18 @@ import { MAX_PRESENTATION_BYTES } from '../services/OfficeLayoutReview';
 import { FileAnnotationInput, FileAnnotationTarget } from '../model/FileAnnotation';
 import { generatePresentationImage, pickPresentationImage, PresentationImage, presentationImage } from '../services/PresentationImage';
 import { MAX_IMAGE_BYTES } from '../services/ImageGenerationTools';
-import { filePreviewIcon } from '../common/FileArtwork';
+import { FileGlyph } from '../common/FileArtwork';
 import { HtmlFilePreview } from './HtmlFilePreview';
 import { WebUiSpec, htmlPreviewLibrary } from '../model/WebUi';
-import { parseDelimited } from '../model/RichArtifacts';
+import { numericDelimitedColumns, parseDelimited, sortedDelimitedRows } from '../model/RichArtifacts';
+import { LengthMetrics } from '@kit.ArkUI';
 import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, sortWorkspaceEntries } from '../services/WorkspaceFiles';
 import { ToolFailure } from '../model/ToolFailure';
 import { Diagnostics } from '../model/Diagnostics';
-import { Btn, Font, Motion, Radius, Space, Styles, systemInsets } from '../common/Theme';
-import { Banner, BottomBar, EmptyState, IconButton } from '../common/Widgets';
+import { Btn, Font, Motion, Radius, Space, Styles, codeTokenColor, fileSize, shortTime, systemInsets } from '../common/Theme';
+import { Banner, BottomBar, EmptyState, IconButton, Segmented } from '../common/Widgets';
+import { highlightCode } from '../model/CodeHighlight';
+import { MarkdownSpan } from '../model/Markdown';
 
 const IMAGE_FILE: RegExp = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const MARKDOWN_FILE: RegExp = /\.(md|markdown)$/i;
@@ -61,7 +64,6 @@ class WorkspaceEntrySource implements IDataSource {
     }
   }
   totalCount(): number { return this.entries.length; }
-  get items(): WorkspaceEntry[] { return this.entries; }
   getData(index: number): WorkspaceEntry { return this.entries[index]; }
   registerDataChangeListener(listener: DataChangeListener): void { this.listeners.add(listener); }
   unregisterDataChangeListener(listener: DataChangeListener): void { this.listeners.delete(listener); }
@@ -89,6 +91,11 @@ export struct WorkspacePanel {
   @State private directory: string = '';
   @State private swipeRow: string = '';
   @State private entryCount: number = 0;
+  @State private fileQuery: string = '';
+  @State private fileSearchFocused: boolean = false;
+  @State private folderShift: number = 0;
+  private listScroller: Scroller = new Scroller();
+  private crumbScroller: Scroller = new Scroller();
   private entrySource: WorkspaceEntrySource = new WorkspaceEntrySource();
   @State private sort: WorkspaceSort = { field: 'name', descending: false };
   @State private sortMenuOpen: boolean = false;
@@ -113,6 +120,14 @@ export struct WorkspacePanel {
   @State private error: string = '';
   @State private baseline: FileBaseline | undefined = undefined;
   @State private csv: string[][] = [];
+  @State private csvNumeric: boolean[] = [];
+  @State private csvSortColumn: number = -1;
+  @State private csvAscending: boolean = true;
+  @State private tableError: string = '';
+  @State private showSource: boolean = false;
+  @State private sourceMounted: boolean = false;
+  @State private sourceLines: number = 0;
+  @State private sourceTokens: MarkdownSpan[] = [];
   @State private selection: string = '';
   @State private selectedStart: number = 0;
   @State private insetTop: number = 0;
@@ -171,6 +186,7 @@ export struct WorkspacePanel {
   private backRequested(): void {
     if (this.busy) { return; }
     if (this.previewing) { this.closePreview(); }
+    else if (this.fileQuery) { this.filterFiles(''); }
     else if (this.directory) { this.go(this.crumbs().slice(0, -1).join('/')); }
     else { this.requestClose(); }
   }
@@ -200,10 +216,14 @@ export struct WorkspacePanel {
     try {
       const entries = await files.directoryEntries(directory || '.', request);
       if (this.listingRequest !== request) { return; }
-      this.directoryEntries = entries;
+      this.directoryEntries = sortWorkspaceEntries(entries, this.sort);
       this.projectListing();
+      if (this.folderShift) {
+        this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.enter }, () => { this.folderShift = 0; });
+      }
     } catch (error) {
       if (this.listingRequest === request) {
+        this.folderShift = 0;
         this.listingError = (error as Error).message;
         Diagnostics.log('warn', 'workspace', 'listing_failed', undefined, error as Error);
       }
@@ -217,6 +237,7 @@ export struct WorkspacePanel {
   }
 
   private clearListing(): void {
+    this.fileQuery = '';
     this.directoryEntries = [];
     this.entrySource.replace([]);
     this.entryCount = 0;
@@ -224,16 +245,32 @@ export struct WorkspacePanel {
   }
 
   private projectListing(): void {
-    this.entrySource.replace(sortWorkspaceEntries(this.directoryEntries, this.sort));
-    this.entryCount = this.directoryEntries.length;
+    // Keep the complete sorted directory for imports and name collision checks.
+    const query = this.fileQuery.trim().toLocaleLowerCase();
+    const terms = query.split(/\s+/);
+    const visible = query ? this.directoryEntries.filter((entry) => {
+      const name = entry.name.toLocaleLowerCase();
+      return terms.every((term) => name.includes(term));
+    }) : this.directoryEntries;
+    this.entrySource.replace(visible);
+    this.entryCount = visible.length;
+  }
+
+  private filterFiles(value: string): void {
+    if (value === this.fileQuery) { return; }
+    this.fileQuery = value;
+    this.swipeRow = '';
+    this.projectListing();
+    this.listScroller.scrollEdge(Edge.Top);
   }
 
   private changeSort(field: WorkspaceSortField, descending: boolean): void {
     if (this.sort.field === field && this.sort.descending === descending) { return; }
     this.sort = { field: field, descending: descending };
     this.swipeRow = '';
-    if (this.listingError) { this.refresh(); }
-    else { this.projectListing(); }
+    this.directoryEntries = sortWorkspaceEntries(this.directoryEntries, this.sort);
+    this.projectListing();
+    this.listScroller.scrollEdge(Edge.Top);
   }
 
   private sortLabel(field: WorkspaceSortField): string {
@@ -246,23 +283,61 @@ export struct WorkspacePanel {
 
   private go(directory: string): void {
     if (this.busy || this.directory === directory) { return; }
+    this.folderShift = this.appearance.effectStrength > 0 ?
+      (directory.length > this.directory.length ? 14 : -14) * this.appearance.effectStrength : 0;
     this.directory = directory;
     this.clearListing(); this.error = '';
     this.refresh();
   }
 
+  private resetPreview(path: string): void {
+    this.imageDecoded = false; this.imagePath = ''; this.previewError = '';
+    this.selected = path; this.editing = false; this.content = ''; this.original = ''; this.version = '';
+    this.baseline = undefined; this.csv = []; this.officeSource = undefined; this.fileThreadId = '';
+    this.officeDirty = false; this.officeVersion = '';
+    this.tableError = ''; this.showSource = false; this.sourceMounted = false; this.sourceLines = 0; this.sourceTokens = [];
+    this.selection = ''; this.selectedStart = 0;
+  }
+
+  private prepareTextPreview(): void {
+    this.selection = ''; this.selectedStart = 0;
+    this.sourceLines = this.content ? 1 : 0;
+    for (let i = this.content.indexOf('\n'); i >= 0; i = this.content.indexOf('\n', i + 1)) { this.sourceLines++; }
+    this.csv = []; this.tableError = ''; this.csvNumeric = []; this.csvSortColumn = -1; this.csvAscending = true;
+    this.sourceTokens = [];
+    if (/\.(csv|tsv)$/i.test(this.selected)) {
+      try {
+        this.csv = parseDelimited(this.content, /\.tsv$/i.test(this.selected) ? '\t' : ',');
+        this.csvNumeric = numericDelimitedColumns(this.csv);
+      }
+      catch (error) {
+        // A malformed or oversized grid still has readable and editable source.
+        this.tableError = (error as Error).message;
+        Diagnostics.log('warn', 'workspace', 'table_preview_failed', undefined, error as Error);
+      }
+    } else if (this.content.length <= 32000 && !MARKDOWN_FILE.test(this.selected) && !HTML_FILE.test(this.selected)) {
+      // Keep large source files selectable as a single native text node.
+      this.sourceTokens = highlightCode(this.content, this.selected.split('.').pop() || '');
+    }
+    if (!this.content || this.tableError) { this.showSource = false; this.sourceMounted = false; }
+  }
+
+  private sortTable(column: number): void {
+    if (column !== this.csvSortColumn) { this.csvSortColumn = column; this.csvAscending = true; }
+    else if (this.csvAscending) { this.csvAscending = false; }
+    else { this.csvSortColumn = -1; this.csvAscending = true; }
+  }
+
   private async open(entry: WorkspaceEntry): Promise<void> {
     if (!this.files || this.busy || entry.kind === 'symlink') { return; }
+    if (this.fileSearchFocused) { this.getUIContext().getFocusController().clearFocus(); }
     const path = this.join(entry.name);
     if (entry.kind === 'directory') { this.go(path); return; }
     const office = OFFICE_FILE.test(path) && !this.files.isShared(path);
     const threadId = office || HTML_FILE.test(path) ? this.app.active.id : '';
     this.busy = true;
+    this.resetPreview(path);
     this.fileThreadId = threadId;
-    this.imageDecoded = false;
-    this.selected = path; this.editing = false; this.content = ''; this.original = ''; this.version = ''; this.imagePath = ''; this.previewError = '';
-    this.baseline = undefined; this.csv = []; this.selection = ''; this.officeSource = undefined;
-    this.officeDirty = false; this.officeVersion = '';
     try {
       this.baseline = await this.files.baseline(path);
       if (this.directImage || IMAGE_FILE.test(path)) { this.imagePath = await this.files.checkedPath(path); }
@@ -276,8 +351,8 @@ export struct WorkspacePanel {
       else {
         const read = await this.files.read(path, new Cancellation());
         this.content = read.content; this.original = read.content; this.version = read.version;
+        this.prepareTextPreview();
       }
-      if (/\.(csv|tsv)$/i.test(path)) { this.csv = parseDelimited(this.content, /\.tsv$/i.test(path) ? '\t' : ','); }
     } catch (error) {
       Diagnostics.log('warn', 'workspace', 'preview_failed', undefined, error as Error);
       this.previewError = t("无法预览：") + (error as Error).message;
@@ -485,6 +560,7 @@ export struct WorkspacePanel {
         count++;
       }
       this.toast(t("已导入 ") + count + t(" 个文件"));
+      this.filterFiles('');
     } catch (error) { this.error = this.mutationError(error as Error); }
     finally { this.busy = false; await this.refresh(); }
   }
@@ -496,9 +572,12 @@ export struct WorkspacePanel {
     const path = this.join(this.uniqueName(name, new Set<string>(this.directoryEntries.map((entry) => entry.name))));
     this.busy = true; this.error = '';
     try {
-      const saved = await this.files.write(path, '', new Cancellation(), { version: null }); await this.refresh();
+      const saved = await this.files.write(path, '', new Cancellation(), { version: null });
+      this.filterFiles('');
+      await this.refresh();
+      this.resetPreview(path);
       this.baseline = await this.files.baseline(path);
-      this.selected = path; this.content = ''; this.original = ''; this.version = saved.version; this.imagePath = ''; this.previewError = '';
+      this.version = saved.version;
       this.editing = true; this.previewing = true;
     } catch (error) { this.error = this.mutationError(error as Error); }
     finally { this.busy = false; }
@@ -512,7 +591,9 @@ export struct WorkspacePanel {
       const saved = await this.files.write(this.selected, content, new Cancellation(), { version: this.version });
       this.version = saved.version; this.original = content;
       this.baseline = await this.files.baseline(this.selected);
-      this.editing = this.content !== content; this.previewError = ''; this.toast(t("已保存")); await this.refresh();
+      this.editing = this.content !== content;
+      if (!this.editing) { this.prepareTextPreview(); }
+      this.previewError = ''; this.toast(t("已保存")); await this.refresh();
     } catch (error) {
       this.previewError = this.mutationError(error as Error);
       try { this.baseline = await this.files.baseline(this.selected); }
@@ -560,8 +641,11 @@ export struct WorkspacePanel {
       this.toast(t('请先切换回此文件所属的对话或项目。')); return;
     }
     const text = this.selection || this.content.slice(0, 4000);
-    const line = this.content.slice(0, this.selectedStart).split('\n').length;
-    this.app.setDraft(this.app.active.draft + t("\n\n引用文件 ") + this.selected + t("，第 ") + line + t(" 行附近：\n") + text.slice(0, 4000) + t("\n修改要求："));
+    const line = this.selection ? this.content.slice(0, this.selectedStart).split('\n').length : 1;
+    const draft = this.app.active.draft;
+    const prefix = t("\n\n引用文件 ");
+    this.app.setDraft(draft + (draft ? prefix : prefix.trimStart()) + this.selected + t("，第 ") + line +
+      t(" 行附近：\n") + text.slice(0, 4000) + t("\n修改要求："));
     this.previewing = false; this.toast(t("引用已加入当前对话草稿"));
   }
 
@@ -617,19 +701,14 @@ export struct WorkspacePanel {
         action: () => { this.content = this.original; this.editing = false; this.officeDirty = false; this.previewing = false; } } });
   }
 
-  private icon(entry: WorkspaceEntry): Resource {
+  private entryDetail(entry: WorkspaceEntry): string {
+    const modified = entry.modifiedAt ? shortTime(entry.modifiedAt) : '';
     if (entry.kind === 'directory') {
-      return this.files?.isCloudPath(this.join(entry.name)) ? $r('sys.symbol.cloud') : $r('sys.symbol.folder_fill');
-    }
-    if (entry.kind === 'symlink') { return $r('sys.symbol.link'); }
-    return filePreviewIcon(entry.name);
-  }
-
-  private kindLabel(entry: WorkspaceEntry): string {
-    if (entry.kind === 'directory') {
-      return this.files?.isCloudPath(this.join(entry.name)) ? t('云端文件夹') : t('文件夹');
+      const kind = this.files?.isCloudPath(this.join(entry.name)) ? t('云端文件夹') : t('文件夹');
+      return modified ? kind + ' · ' + modified : kind;
     }
     if (entry.kind === 'symlink') { return t("链接 · 不支持打开"); }
+    if (modified) { return modified; }
     const dot = entry.name.lastIndexOf('.');
     return dot > 0 ? entry.name.slice(dot + 1).toUpperCase() + t(" 文件") : t("文件");
   }
@@ -637,44 +716,55 @@ export struct WorkspacePanel {
   @Builder
   entryRow(entry: WorkspaceEntry) {
     Row({ space: Space.md }) {
-      Column() {
-        SymbolGlyph(this.icon(entry)).fontSize(22).accessibilityLevel('no')
-          .fontColor([entry.kind === 'directory' ? this.appearance.accent : $r('app.color.text_secondary')])
-      }.width(40).height(40).borderRadius(Radius.sm).justifyContent(FlexAlign.Center)
-      .backgroundColor(entry.kind === 'directory' ? this.appearance.accentContainer : $r('app.color.surface_variant'))
-      Column({ space: 2 }) {
+      if (entry.kind === 'symlink') {
+        SymbolGlyph($r('sys.symbol.link')).fontSize(22).width(40).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
+      } else {
+        FileGlyph({ path: entry.name, folder: entry.kind === 'directory',
+          cloud: entry.kind === 'directory' && !!this.files?.isCloudPath(this.join(entry.name)) })
+      }
+      Column({ space: 4 }) {
         Text(entry.name).fontFamily(this.appearance.fontFamily).fontSize(15).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor($r('app.color.text_primary'))
-        Text(this.kindLabel(entry)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
+        Text(this.entryDetail(entry)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (entry.kind === 'directory') {
-        Chevron({ pointing: 'right' })
+        Chevron({ pointing: 'right', subtle: true })
+      } else if (entry.bytes !== undefined) {
+        Text(fileSize(entry.bytes)).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).maxLines(1)
       }
     }
     .width('100%').height(64).padding({ left: Space.page, right: Space.lg }).backgroundColor($r('app.color.surface'))
     .opacity(entry.kind === 'symlink' ? 0.5 : 1)
     .hoverEffect(entry.kind === 'symlink' ? HoverEffect.None : HoverEffect.Highlight)
+    .clickEffect(entry.kind !== 'symlink' && this.appearance.effectStrength > 0 ? Motion.press : null)
+    .accessibilityGroup(true).accessibilityRole(AccessibilityRoleType.BUTTON)
+    .accessibilityLevel(entry.kind === 'symlink' ? 'auto' : 'yes')
     .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor($r('app.color.surface')) } })
     .onClick(() => this.open(entry))
   }
 
   @Builder
   breadcrumbs() {
-    Scroll() {
+    Scroll(this.crumbScroller) {
       Row({ space: 2 }) {
         Text(t("工作区")).fontFamily(this.appearance.fontFamily).fontSize(14).padding({ left: 8, right: 8 }).height(32).borderRadius(16)
           .fontColor(this.directory ? this.appearance.accent : $r('app.color.text_primary'))
           .fontWeight(this.directory ? FontWeight.Normal : FontWeight.Medium)
           .onClick(() => { if (this.directory) { this.go(''); } })
         ForEach(this.crumbs(), (part: string, index: number) => {
-          Chevron({ pointing: 'right' })
+          Chevron({ pointing: 'right', subtle: true }).scale({ x: 0.72, y: 0.72 })
           Text(part).fontFamily(this.appearance.fontFamily).fontSize(14).padding({ left: 8, right: 8 }).height(32).borderRadius(16).maxLines(1)
+            .constraintSize({ maxWidth: 188 }).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(index === this.crumbs().length - 1 ? $r('app.color.text_primary') : this.appearance.accent)
             .fontWeight(index === this.crumbs().length - 1 ? FontWeight.Medium : FontWeight.Normal)
             .onClick(() => { this.go(this.crumbs().slice(0, index + 1).join('/')); })
         }, (part: string, index: number) => index + part)
-      }
+      }.onAreaChange((before: Area, after: Area) => {
+        if (before.width !== after.width) { this.crumbScroller.scrollEdge(Edge.End); }
+      })
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).layoutWeight(1).align(Alignment.Start)
+      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })
   }
 
   @Builder
@@ -691,10 +781,13 @@ export struct WorkspacePanel {
   }
 
   @Builder
-  toolbarButton(icon: Resource, label: string, compId: string, danger: boolean, action: () => void) {
+  toolbarButton(icon: Resource, label: string, compId: string, danger: boolean, action: () => void, selection: boolean = false) {
     Column({ space: 3 }) {
-      SymbolGlyph(icon).fontSize(22).fontColor([danger ? $r('app.color.danger') : $r('app.color.text_primary')])
-      Text(label).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor(danger ? $r('app.color.danger') : $r('app.color.text_secondary'))
+      SymbolGlyph(icon).fontSize(22).fontColor([danger ? $r('app.color.danger') :
+        selection && this.selection ? this.appearance.accent : $r('app.color.text_primary')])
+      Text(selection && this.selection ? t('引用选区') : label).fontFamily(this.appearance.fontFamily).fontSize(11)
+        .fontColor(danger ? $r('app.color.danger') : selection && this.selection ? this.appearance.accent : $r('app.color.text_secondary'))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
     }.id(compId).layoutWeight(1).height(56).justifyContent(FlexAlign.Center).enabled(!this.locked())
     .opacity(this.locked() ? 0.4 : 1)
     .hoverEffect(this.locked() ? HoverEffect.None : HoverEffect.Highlight)
@@ -724,6 +817,73 @@ export struct WorkspacePanel {
     }
   }
 
+  private changePreviewMode(source: boolean): void {
+    if (this.showSource === source) { return; }
+    this.selection = ''; this.selectedStart = 0;
+    if (source) { this.sourceMounted = true; }
+    this.showSource = source;
+  }
+
+  @Builder
+  textModes() {
+    Row({ space: Space.sm }) {
+      Column() {
+        Segmented({ options: [t('预览'), t('原文')], selected: this.showSource ? 1 : 0,
+          labelSize: 13, controlHeight: 34, compIdPrefix: 'workspace-text-mode',
+          optionIds: ['workspace-formatted', 'workspace-source'], onSelect: (index: number) => this.changePreviewMode(index === 1) })
+      }.width(172).flexShrink(1)
+      Blank()
+      Text(!this.showSource && this.csv.length ? this.csv.length + ' × ' + this.csv[0].length :
+        this.sourceLines === 1 ? t('1 行') : t('{0} 行', [this.sourceLines])).fontFamily(this.appearance.fontFamily)
+        .fontSize(Font.caption).fontColor($r('app.color.text_secondary')).maxLines(1)
+    }.padding({ left: Space.page, right: Space.page, top: 2, bottom: Space.sm }).width('100%')
+  }
+
+  @Builder
+  textSource() {
+    Text() {
+      if (this.sourceTokens.length) {
+        ForEach(this.sourceTokens, (span: MarkdownSpan) => {
+          Span(span.text).fontColor(codeTokenColor(span.kind))
+        })
+      } else {
+        Span(this.content)
+      }
+    }.id('workspace-source-text').fontSize(13).lineHeight(21).fontFamily('monospace').width('100%')
+      .copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.text_primary'))
+      .onTextSelectionChange((start, end) => {
+        this.selectedStart = start >= 0 && end > start ? start : 0;
+        this.selection = start >= 0 && end > start ? this.content.slice(start, end) : '';
+      })
+  }
+
+  @Builder
+  readingPane(source: boolean) {
+    Scroll() {
+      Column() {
+        if (this.previewError.length === 0 && this.content.length === 0) {
+          EmptyState({ icon: $r('sys.symbol.doc_text'), title: t("空文件"),
+            caption: this.files?.isCloudPath(this.selected) && this.version.length === 0 ? '' : t("点右上角“编辑”开始写内容。") })
+        } else if (source) {
+          this.textSource()
+        } else if (this.csv.length > 0) {
+          DataTable({ header: this.csv[0], rows: sortedDelimitedRows(this.csv, this.csvSortColumn, this.csvAscending, this.csvNumeric),
+            numeric: this.csvNumeric, sortColumn: this.csvSortColumn, ascending: this.csvAscending,
+            onHeaderTap: (column: number) => this.sortTable(column), maxHeight: 4000 })
+        } else if (MARKDOWN_FILE.test(this.selected)) {
+          MarkdownView({ content: this.content, fontSize: 15 })
+        } else {
+          this.textSource()
+        }
+      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
+    }.width('100%').height('100%').scrollBar(BarState.Auto).align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
+      .opacity(this.showSource === source ? 1 : 0)
+      .translate({ x: this.showSource === source ? 0 : (source ? 8 : -8) * this.appearance.effectStrength })
+      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
+      .enabled(this.showSource === source).hitTestBehavior(this.showSource === source ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.showSource === source ? 'auto' : 'no-hide-descendants')
+  }
+
   @Builder
   preview() {
     Column() {
@@ -738,7 +898,8 @@ export struct WorkspacePanel {
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
           Text(this.officeDirty ? t('有未保存的修改') : this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
             this.files?.isCloudPath(this.selected) ? t('WebDAV · {0}', [this.directory]) :
-            this.embedded ? this.workspaceTitle : this.directory || t("工作区")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
+            this.directory ? this.crumbs().slice(-2).join(' / ') : this.embedded ? this.workspaceTitle : t("工作区"))
+            .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(this.dirty() ? this.appearance.accent : $r('app.color.text_tertiary'))
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (this.editing) {
@@ -791,7 +952,7 @@ export struct WorkspacePanel {
         ForEach([this.officeSource], (source: OfficePreviewSource) => {
           Column() {
             OfficePreview({ source: source, annotations: this.app.active.annotations,
-              imagePaths: this.entrySource.items.filter((entry: WorkspaceEntry) => entry.kind === 'file' && IMAGE_FILE.test(entry.name))
+              imagePaths: this.directoryEntries.filter((entry: WorkspaceEntry) => entry.kind === 'file' && IMAGE_FILE.test(entry.name))
                 .map((entry: WorkspaceEntry) => this.join(entry.name)),
               onAnnotation: (target, comment) => this.annotateOffice(source, target, comment),
               slideCopy: !this.files?.canReplacePresentation(source.path),
@@ -812,27 +973,21 @@ export struct WorkspacePanel {
           }.width('100%').layoutWeight(1)
         }, (path: string) => path + ':' + this.version)
       } else {
-        Scroll() {
-          Column() {
-            if (this.previewError.length === 0 && this.content.length === 0) {
-              EmptyState({ icon: $r('sys.symbol.doc_text'), title: t("空文件"),
-                caption: this.files?.isCloudPath(this.selected) && this.version.length === 0 ? '' : t("点右上角“编辑”开始写内容。") })
-            } else if (this.csv.length > 0) {
-              DataTable({ header: this.csv[0], rows: this.csv.slice(1), maxHeight: 4000 })
-            } else if (MARKDOWN_FILE.test(this.selected)) {
-              MarkdownView({ content: this.content, fontSize: 15 })
-            } else {
-              Text(this.content).fontSize(13).lineHeight(21).fontFamily('monospace').width('100%')
-                .copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.text_primary'))
-                .onTextSelectionChange((start, end) => { this.selectedStart = start; this.selection = this.content.slice(start, end); })
-            }
-          }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
-        }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
+        if (this.tableError) {
+          Banner({ text: this.tableError }).padding({ left: Space.page, right: Space.page, bottom: Space.sm })
+        } else if (!this.previewError && this.content && (this.csv.length > 0 || MARKDOWN_FILE.test(this.selected))) {
+          this.textModes()
+        }
+        // Independent native scroll offsets keep each reading position across switches.
+        Stack() {
+          this.readingPane(false)
+          if (this.sourceMounted) { this.readingPane(true) }
+        }.layoutWeight(1).width('100%').clip(true)
       }
       if (!this.editing && this.officeSource?.format !== 'pptx') {
         Row() {
           if (!this.imagePath && !this.officeSource && !HTML_FILE.test(this.selected) && !this.previewError) {
-            this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference())
+            this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference(), true)
           }
           if (!this.files?.isCloudPath(this.selected)) {
             this.toolbarButton($r('sys.symbol.share'), t("分享"), 'workspace-share', false, () => this.fileAction('share', this.selected))
@@ -856,6 +1011,7 @@ export struct WorkspacePanel {
             .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).maxLines(1)
           Chevron({ subtle: true, tint: $r('app.color.text_secondary') })
             .scale({ x: 0.8, y: 0.8 }).rotate({ angle: this.sortMenuOpen ? 180 : 0 })
+            .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
         }
       }.id('workspace-sort').height(44).padding({ left: Space.sm, right: Space.sm })
         .attributeModifier(this.sortMenuOpen ? Styles.ghostActive : Styles.ghost)
@@ -866,19 +1022,32 @@ export struct WorkspacePanel {
           onWillDisappear: () => { this.sortMenuOpen = false; }
         })
       Button({ type: ButtonType.Normal }) {
-        Stack() {
-          Chevron({ pointing: 'up', subtle: this.sort.descending,
-            tint: this.sort.descending ? $r('app.color.text_tertiary') : this.appearance.accent })
-            .translate({ y: -6 })
-          Chevron({ pointing: 'down', subtle: !this.sort.descending,
-            tint: this.sort.descending ? this.appearance.accent : $r('app.color.text_tertiary') })
-            .translate({ y: 6 })
-        }.width(20).height(28).scale({ x: 0.8, y: 0.8 }).accessibilityLevel('no-hide-descendants')
+        SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(17).fontColor([this.appearance.accent])
+          .rotate({ angle: this.sort.descending ? 0 : 180 })
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
+          .accessibilityLevel('no')
       }.id('workspace-sort-direction').width(44).height(44).padding(0).attributeModifier(Styles.ghost)
         .accessibilityText(this.sort.descending ? t('降序') : t('升序')).accessibilityDescription(t('切换排序方向'))
         .bindTips(this.sort.descending ? t('降序') : t('升序'), { appearingTime: 550 })
         .onClick(() => this.changeSort(this.sort.field, !this.sort.descending))
     }.flexShrink(0)
+  }
+
+  @Builder
+  fileSearch() {
+    Row({ space: 6 }) {
+      Search({ value: this.fileQuery, placeholder: t('查找当前目录中的文件') }).id('workspace-search')
+        .textFont({ family: this.appearance.fontFamily, size: 14 }).height(40).layoutWeight(1)
+        .backgroundColor(Color.Transparent).onChange((value: string) => this.filterFiles(value))
+        .onSubmit(() => this.getUIContext().getFocusController().clearFocus())
+        .onFocus(() => { this.fileSearchFocused = true; this.swipeRow = ''; })
+        .onBlur(() => { this.fileSearchFocused = false; })
+      Text(this.entryCount === 1 ? t('1 项') : t('{0} 项', [this.entryCount])).fontSize(Font.caption).maxLines(1)
+        .fontFamily(this.appearance.fontFamily).margin({ right: 14 })
+        .fontColor(this.fileQuery.trim() ? this.appearance.accent : $r('app.color.text_secondary'))
+    }.height(42).width('100%').borderRadius(21).backgroundColor($r('app.color.surface_variant'))
+      .outline({ width: this.fileSearchFocused ? 1 : 0, color: this.appearance.accentOutline, radius: 21 })
+      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
   }
 
   @Builder
@@ -896,19 +1065,27 @@ export struct WorkspacePanel {
             }
           }.width('100%').padding({ left: Space.sm, right: Space.page })
         }
+        if (this.entryCount > 0 || this.fileQuery || this.listingPending) {
+          Column() { this.fileSearch() }.width('100%').padding({ left: Space.page, right: Space.page, top: 4, bottom: 9 })
+        }
         if (this.error || this.listingError) {
-          Banner({ text: this.error || this.listingError, actionLabel: t("关闭"),
-            onAction: () => { if (this.error) { this.error = ''; } else { this.listingError = ''; } } })
+          Banner({ text: this.error || this.listingError, actionLabel: this.error ? t("关闭") : t('重试'),
+            onAction: () => { if (this.error) { this.error = ''; } else { this.refresh(); } } })
             .padding({ left: Space.page, right: Space.page, bottom: Space.sm })
         }
         Refresh({ refreshing: $$this.refreshing }) {
           Stack({ alignContent: Alignment.Top }) {
-            List() {
+            List({ scroller: this.listScroller }) {
               if (!this.listingPending && this.entryCount === 0 && !this.error && !this.listingError) {
                 ListItem() {
-                  EmptyState({ icon: $r('sys.symbol.folder'), title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
-                    caption: this.files?.isCloudPath(this.directory) ? t('在此新建的笔记会保存到 WebDAV。') :
-                      t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
+                  if (this.fileQuery.trim()) {
+                    EmptyState({ icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的文件'), compact: true,
+                      actionLabel: t('清空搜索'), actionId: 'workspace-clear-search', onAction: () => this.filterFiles('') })
+                  } else {
+                    EmptyState({ icon: $r('sys.symbol.folder'), title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
+                      caption: this.files?.isCloudPath(this.directory) ? t('在此新建的笔记会保存到 WebDAV。') :
+                        t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
+                  }
                 }
               }
               LazyForEach(this.entrySource, (entry: WorkspaceEntry) => {
@@ -927,8 +1104,9 @@ export struct WorkspacePanel {
                 }
               }, (entry: WorkspaceEntry) => JSON.stringify([this.directory, entry.name, entry.kind, entry.modifiedAt, entry.bytes]))
             }.width('100%').height('100%')
-            .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68, endMargin: 0 })
-            .scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.lg)
+            .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68, endMargin: Space.page })
+            .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.lg)
+            .translate({ x: this.folderShift }).opacity(this.folderShift ? 0.4 : 1)
             if (this.listingPending && this.entryCount === 0) {
               Column() {
                 Row({ space: Space.sm }) {
@@ -998,6 +1176,7 @@ export struct WorkspacePanel {
     .backgroundColor($r('app.color.page_background'))
     // Back goes up one folder before leaving the page, matching system file managers.
     .onBackPressed(() => {
+      if (this.fileQuery) { this.filterFiles(''); return true; }
       if (!this.directory) { return false; }
       this.go(this.crumbs().slice(0, -1).join('/')); return true;
     })

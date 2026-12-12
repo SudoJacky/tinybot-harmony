@@ -10,13 +10,20 @@ import { highlightCode } from '../model/CodeHighlight';
 import { codeTokenColor, Motion, Radius, Space, gradientColor } from '../common/Theme';
 import { fitTableColumns, MarkdownChunkModel } from '../viewmodel/MarkdownChunkModel';
 import { markMatches } from '../model/ConversationNavigation';
-import { LengthMetrics } from '@kit.ArkUI';
+import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { ImageViewer } from './ImageViewer';
 import { MathView } from './MathView';
 import { MermaidView } from './MermaidView';
 
 // Long code blocks start collapsed so one answer does not push the conversation off screen.
 const CODE_PREVIEW_LINES: number = 18;
+
+class MarkdownReleaseFrame extends FrameCallback {
+  private action: () => void;
+  constructor(action: () => void) { super(); this.action = action; }
+  onIdle(): void { this.action(); }
+}
+
 // Non-breaking padding keeps the code highlight attached to its text when a line wraps.
 const NBSP: string = String.fromCharCode(0xA0);
 // A fixed height keeps a streaming answer from reflowing while a remote image loads.
@@ -54,6 +61,7 @@ export struct MarkdownChunkView {
   private copyTimer: number = -1;
   private disposed: boolean = false;
   private generation: number = 0;
+  private visibilityRequest: number = 0;
   private imagePreviewBuilder: CustomBuilder = () => {
     if (!this.disposed && this.previewing) { this.imagePreview(); }
   };
@@ -67,6 +75,21 @@ export struct MarkdownChunkView {
   private afterRender(action: () => void): void {
     const generation = this.generation;
     Promise.resolve().then(() => { if (!this.disposed && generation === this.generation) { action(); } });
+  }
+  private setVisibility(visible: boolean): void {
+    if (this.disposed) { return; }
+    const request = ++this.visibilityRequest;
+    if (visible === this.visible) { return; }
+    const generation = this.generation;
+    const apply = (): void => {
+      if (this.disposed || generation !== this.generation || request !== this.visibilityRequest) { return; }
+      if (Diagnostics.recording) { Diagnostics.event('render.visibility', { visible: visible ? 1 : 0, heightVp: this.measuredHeight }, this.perfId); }
+      this.visible = visible;
+    };
+    // Visibility can turn false before aboutToDisappear. Releasing text in that
+    // render would ask ArkUI to build a spacer on an already-deleting component.
+    if (visible) { this.afterRender(apply); }
+    else { this.getUIContext().postFrameCallback(new MarkdownReleaseFrame(apply)); }
   }
   private refresh(): void {
     if (this.disposed) { return; }
@@ -428,9 +451,6 @@ export struct MarkdownChunkView {
         this.measuredWidth = width;
       });
     })
-    .onVisibleAreaChange([0], (visible: boolean) => this.afterRender(() => {
-      if (Diagnostics.recording) { Diagnostics.event('render.visibility', { visible: visible ? 1 : 0, heightVp: this.measuredHeight }, this.perfId); }
-      if (this.visible !== visible) { this.visible = visible; }
-    }))
+    .onVisibleAreaChange([0], (visible: boolean) => this.setVisibility(visible))
   }
 }

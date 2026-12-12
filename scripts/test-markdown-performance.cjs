@@ -81,6 +81,7 @@ function methods(file, name, names) {
 }
 let parseCalls = 0, highlightChars = 0, timers = new Map(), nextTimer = 0;
 const sandbox = { Diagnostics: load('model/Diagnostics').Diagnostics, exports: {}, MarkdownDocument, MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS,
+  MarkdownReleaseFrame: class { constructor(action) { this.onIdle = action; } },
   isMermaidBlock, fitTableColumns,
   markdownSpans: text => { parseCalls++; return load('model/Markdown').markdownSpans(text); },
   highlightCode: (text, language) => { highlightChars += text.length; return highlightCode(text, language); },
@@ -101,9 +102,11 @@ Object.assign(sandbox, { Text: noop, ForEach: noop, Column: column, Blank: blank
   Image: imageNode, ImageViewer: noop, ModalTransition: { ALPHA: 0 }, IMAGE_HEIGHT: 220, t: text => text, TextOverflow: {}, ImageFit: {}, FlexAlign: {},
   CopyOptions: { LocalDevice: 1, None: 0 }, Space: {}, Radius: {}, Alignment: {}, BarState: {}, ScrollDirection: {}, Color: {}, FontWeight: {}, FontStyle: {}, TextDecorationType: {} });
 const source = methods('MarkdownView', 'DocumentView', ['refresh', 'syncChunks', 'aboutToAppear', 'aboutToDisappear']) + '\n' +
-  methods('MarkdownChunkView', 'BlockView', ['refresh', 'refreshCode', 'inlineSpans', 'proseHasMath', 'proseText', 'prose', 'initialRender', 'invalidateMeasure', 'codeBlock', 'codeShown', 'codeLines', 'columnWidths', 'afterRender', 'image', 'imageAlt', 'imageUrl', 'imagePreviewBuilder', 'aboutToAppear', 'aboutToDisappear']) + '\n' + methods('ChatPanel', 'ChatLayout', ['messageAreaChanged']);
+  methods('MarkdownChunkView', 'BlockView', ['refresh', 'refreshCode', 'inlineSpans', 'proseHasMath', 'proseText', 'prose', 'initialRender', 'invalidateMeasure', 'codeBlock', 'codeShown', 'codeLines', 'columnWidths', 'afterRender', 'setVisibility', 'image', 'imageAlt', 'imageUrl', 'imagePreviewBuilder', 'aboutToAppear', 'aboutToDisappear']) + '\n' + methods('ChatPanel', 'ChatLayout', ['messageAreaChanged']);
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
+const releaseFrames = [];
 const makeBlock = block => Object.assign(new sandbox.exports.BlockView(), {
+  getUIContext: () => ({ postFrameCallback: frame => releaseFrames.push(frame) }), visibilityRequest: 0,
   model: new MarkdownChunkModel([block]), index: 0, disposed: false, generation: 0, visible: true,
   inlineCache: new Map(), highlighted: new Map(), tableWidths: [], expanded: [], codeTokens: [], imageFailed: [],
   previewing: false, previewSource: '', copyTimer: -1
@@ -224,7 +227,15 @@ row.initialRender(); const rootBranch = callbacks[1];
 const outerArea = areaCallbacks.find(fn => fn.toString().includes('measuredWidth'));
 const innerArea = areaCallbacks.find(fn => !fn.toString().includes('measuredWidth'));
 innerArea({}, { width: 400, height: 120 }); outerArea({}, { width: 400, height: 120 }); await flush();
-visibilityCallbacks.at(-1)(false); await flush(); rootBranch(1, false);
+visibilityCallbacks.at(-1)(false); await flush();
+assert.equal(row.visible, true, 'Visibility false can arrive during native component teardown');
+visibilityCallbacks.at(-1)(true); releaseFrames.shift().onIdle();
+assert.equal(row.visible, true, 'Returning onscreen cancels the pending spacer');
+const removed = makeBlock(markdownBlocks('remove before next frame')[0]);
+removed.aboutToAppear(); removed.setVisibility(false); removed.aboutToDisappear();
+releaseFrames.shift().onIdle();
+assert.equal(removed.visible, true, 'A deleted chunk cannot mount an offscreen spacer');
+visibilityCallbacks.at(-1)(false); await flush(); releaseFrames.shift().onIdle(); rootBranch(1, false);
 assert.equal(branches.at(-1), 1); assert.equal(placeholderHeights.at(-1), 120);
 assert.equal(row.measuredHeight, 120, 'Offscreen content retains its measured height');
 row.invalidateMeasure(); assert.equal(row.measuredHeight, 0); rootBranch(1, false); assert.equal(branches.at(-1), 0);

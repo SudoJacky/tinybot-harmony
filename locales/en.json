@@ -3562,5 +3562,11 @@
   "取消代码换行": "Turn off code wrapping",
   "自动换行代码": "Wrap code lines",
   "上一个提问": "Previous question",
-  "下一个提问": "Next question"
+  "下一个提问": "Next question",
+  "查找当前目录中的文件": "Find in this folder",
+  "没有匹配的文件": "No matching files",
+  "1 项": "1 item",
+  "原文": "Source",
+  "1 行": "1 line",
+  "引用选区": "Quote selection"
 }

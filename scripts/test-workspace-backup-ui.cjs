@@ -9,6 +9,13 @@ assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build Wo
 const sortSource = path.resolve('entry/src/main/ets/services/WorkspaceFiles.ets');
 const sortModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(sortSource, 'utf8'), { compilerOptions }).outputText, sortModule);
+function model(name) {
+  const result = {};
+  const code = fs.readFileSync('entry/src/main/ets/model/' + name + '.ets', 'utf8');
+  vm.runInNewContext(ts.transpileModule(code, { compilerOptions }).outputText,
+    { exports: result, require: () => ({ t: text => text }) });
+  return result;
+}
 class Property { constructor(value) { this.value = value; } get() { return this.value; } set(v) { this.value = v; } reset(v) { this.value = v; } }
 const context = { cacheDir: '/cache' }, cached = new Map(), exportsSeen = [], removed = [], dialogs = [];
 const logs = []; let picked = [], pickerOptions;
@@ -20,6 +27,7 @@ class ViewPU {
   getUIContext() { return { getHostContext: () => context, getPromptAction: () => ({ showToast() {} }), showAlertDialog: d => dialogs.push(d) }; }
 }
 const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
+  Edge: { Top: 0 }, Scroller: class { scrollEdge(edge) { this.lastEdge = edge; } },
   SynchedPropertyNesedObjectPU: Property, SynchedPropertySimpleOneWayPU: Property,
   ObservedPropertySimplePU: Property, ObservedPropertyObjectPU: Property,
   require: id => {
@@ -27,6 +35,8 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
     if (id.includes('I18n&')) return { t: s => s };
     if (id.includes('Cancellation&')) return { Cancellation: class { cancel() { this.cancelled = true; } } };
     if (id.includes('/WorkspaceFiles&')) return sortModule.exports;
+    if (id.includes('/RichArtifacts&')) return model('RichArtifacts');
+    if (id.includes('/CodeHighlight&')) return model('CodeHighlight');
     if (id.includes('ToolFailure&')) return { ToolFailure };
     if (id.includes('Diagnostics&')) return { Diagnostics: { log: (...args) => logs.push(args) } };
     if (id.includes('TextFiles&')) return { importTextFile: async () => 'imported text' };
@@ -205,10 +215,91 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   panel.changeSort('bytes', false);
   assert.deepEqual(names().slice(0, 2), ['Folder', 'z.txt'], 'Reordering can bring files from beyond the visible page');
   assert.equal(listingReads, 2, 'Accessing and reordering the full list does not read the directory again');
+  panel.swipeRow = 'a.txt';
+  panel.filterFiles('  TXT z  ');
+  assert.deepEqual(names(), ['z.txt']);
+  assert.equal(panel.entryCount, 1);
+  assert.equal(panel.swipeRow, '');
+  assert.equal(panel.directoryEntries.length, 1000, 'Import and new-note collision checks use the full directory');
+  panel.filterFiles('.TXT');
+  assert.deepEqual(names(), ['z.txt', 'a.txt']);
+  panel.changeSort('bytes', true);
+  assert.deepEqual(names(), ['a.txt', 'z.txt']);
+  panel.filterFiles('file-996');
+  assert.deepEqual(names(), ['file-996']);
+  panel.filterFiles('not-found');
+  assert.equal(panel.entryCount, 0);
+  panel.backRequested();
+  assert.equal(panel.entryCount, 1000);
+  assert.equal(panel.fileQuery, '');
+  assert.equal(listingReads, 2, 'Filtering, clearing, and sorting a search result use only the loaded directory');
+  console.log('PASS filtering 1,000 items preserves the sorted directory and clears before back navigation');
 
   panel.files.directoryEntries = async () => { listingReads++; return entries.slice(0, 2); };
+  panel.filterFiles('z.txt');
   await panel.refresh();
+  assert.equal(panel.entryCount, 0, 'Keep the active query through an explicit refresh');
+  panel.filterFiles('');
   assert.equal(listingReads, 3);
   assert.deepEqual(names(), ['Folder', 'a.txt'], 'Explicit refresh picks up directory changes');
+  panel.filterFiles('folder');
+  panel.go('another');
+  assert.equal(panel.fileQuery, '');
+  assert.equal(panel.entryCount, 0);
   console.log('PASS workspace sorting reuses the full listing, including while a refresh is pending');
+
+  let draft = '';
+  const reader = new globals.exports.WorkspacePanel(undefined, { app: { busy: false, active: { draft: 'draft' },
+    setDraft: value => { draft = value; } } });
+  const row = { name: 'budget.csv', kind: 'file' };
+  let text = 'day,cost\nFriday,450';
+  reader.files = { baseline: async () => backup, isShared: () => false,
+    read: async () => ({ content: text, version: 'old' }), directoryEntries: async () => [row],
+    write: async () => ({ version: 'new' }) };
+  await reader.open(row);
+  assert.equal(reader.csv[1][1], '450');
+  reader.changePreviewMode(true);
+  reader.selection = 'Friday'; reader.selectedStart = 9; reader.reference();
+  assert.match(draft, /第 2 行附近：\nFriday/);
+  reader.changePreviewMode(false);
+  assert.equal(reader.selection, '');
+  assert.equal(reader.selectedStart, 0);
+  reader.editing = true; reader.content = 'day,cost\nFriday,650';
+  await reader.save();
+  assert.equal(reader.csv[1][1], '650', 'A successful save must replace the previous grid');
+  reader.editing = true; reader.content = 'day,cost\n"unfinished';
+  await reader.save();
+  assert.equal(reader.csv.length, 0);
+  assert.ok(reader.tableError.includes('引号'));
+  assert.equal(reader.previewError, '', 'Table parsing is distinct from saving and reading the file');
+  assert.equal(reader.editing, false);
+  assert.equal(reader.content, 'day,cost\n"unfinished');
+  reader.editing = true; reader.content = 'day,cost\nFriday,800'; await reader.save();
+  assert.equal(reader.tableError, '');
+  assert.equal(reader.csv[1][1], '800');
+  reader.selectedStart = 30; reader.selection = 'old'; reader.showSource = true;
+  text = 'const name = "京都";\nconsole.log(name);';
+  await reader.open({ name: 'code.js', kind: 'file' });
+  assert.equal(reader.csv.length, 0);
+  assert.equal(reader.showSource, false);
+  assert.ok(reader.sourceTokens.some(token => token.kind === 'syntax-keyword'));
+  assert.equal(reader.sourceTokens.map(token => token.text).join(''), text);
+  reader.reference();
+  assert.ok(draft.includes('第 1 行附近：\n' + text));
+  console.log('PASS preview mode, selection offsets, saved CSV, malformed CSV and highlighted source stay consistent');
+  text = 'id,amount,note\n0012,35.6,\n0011,5,\n0010,-2,\n0020,,';
+  await reader.open(row);
+  const { sortedDelimitedRows } = model('RichArtifacts');
+  const sorted = () => Array.from(sortedDelimitedRows(reader.csv, reader.csvSortColumn,
+    reader.csvAscending, reader.csvNumeric), row => row[1]);
+  assert.deepEqual(Array.from(reader.csvNumeric), [false, true, false]);
+  reader.sortTable(1); assert.deepEqual(sorted(), ['-2', '5', '35.6', '']);
+  reader.sortTable(1); assert.deepEqual(sorted(), ['35.6', '5', '-2', '']);
+  reader.sortTable(1); assert.equal(reader.csvSortColumn, -1);
+  reader.sortTable(0); assert.deepEqual(sorted(), ['-2', '5', '35.6', '']);
+  reader.changePreviewMode(true); assert.equal(reader.content, text);
+  assert.equal(reader.csv[1][0], '0012');
+  reader.app.active.draft = '';
+  reader.reference(); assert.ok(draft.startsWith('引用文件 '));
+  console.log('PASS CSV sorting handles numeric values, leading zeros and blanks without reordering source or quotes');
 })().catch(error => { console.error(error); process.exitCode = 1; });
