@@ -877,10 +877,9 @@ export struct WorkspacePanel {
         }
       }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
     }.width('100%').height('100%').scrollBar(BarState.Auto).align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
-      .opacity(this.showSource === source ? 1 : 0)
-      .translate({ x: this.showSource === source ? 0 : (source ? 8 : -8) * this.appearance.effectStrength })
-      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
-      .enabled(this.showSource === source).hitTestBehavior(this.showSource === source ? HitTestMode.Default : HitTestMode.None)
+      // Move the segmented thumb, but never composite two layers of text.
+      // Hidden keeps both layouts and their native scroll positions intact.
+      .visibility(this.showSource === source ? Visibility.Visible : Visibility.Hidden)
       .accessibilityLevel(this.showSource === source ? 'auto' : 'no-hide-descendants')
   }
 
