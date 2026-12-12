@@ -21,25 +21,44 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   const moved = [], post = [];
   let anchorY = 5600;
   const frame = (y, height) => ({ getPositionToWindow: () => ({ y }), getMeasuredSize: () => ({ height: height * 3.5 }) });
-  const HitPanel = compile(methods('views/ChatPanel', ['alignHit']), {
-    ChatLayoutFrame: class { constructor(callback) { this.callback = callback; } }, Space: { md: 12 }
+  const HitPanel = compile(methods('views/ChatPanel', ['locate', 'alignHit', 'positionHit', 'hitAnchor']), {
+    ChatLayoutFrame: class { constructor(callback) { this.callback = callback; } }, Space: { md: 12 }, ScrollAlign: { CENTER: 0 }
   });
+  const anchors = new Map();
   const hitPanel = Object.assign(new HitPanel(), { pendingHit: 'a', composerMounted: true, topInset: 56,
-    messageSearchRequest: 1, app: { active: { id: 'thread' }, searchMessageId: 'a' }, thread: { id: 'thread' },
+    getUniqueId: () => 38, messageSource: { indexOf: () => 13 }, hasEarlierMessages: () => false,
+    messageSearchRequest: 1, app: { active: { id: 'thread' }, searchMessageId: 'a', searchQuery: 'word' }, thread: { id: 'thread' },
     getUIContext: () => ({ postFrameCallback: f => post.push(f.callback), px2vp: px => px / 3.5,
-      getFrameNodeById: id => id === 'message-list' ? frame(100, 600) : frame(anchorY, 20) }),
-    scroller: { scrollBy: (x, y) => moved.push([x, y]) } });
+      getFrameNodeById: id => id === 'message-list' ? frame(100, 600) : anchors.get(id) }),
+    scroller: { getItemRect: () => ({ height: 0 }), scrollToIndex() {}, scrollBy: (x, y) => moved.push([x, y]) } });
+  anchors.set(hitPanel.hitAnchor(), frame(anchorY, 20));
   hitPanel.alignHit('a'); post.shift()();
   assert.deepEqual(moved, [[0, 5182]], 'Offscreen paragraph is centered in the usable area in vp');
   hitPanel.pendingHit = 'a'; anchorY = 200;
+  anchors.set(hitPanel.hitAnchor(), frame(anchorY, 20));
   hitPanel.alignHit('a'); post.shift()();
   assert.equal(moved.length, 1, 'Do not move a visible paragraph');
   hitPanel.pendingHit = 'a'; anchorY = 950;
+  anchors.set(hitPanel.hitAnchor(), frame(anchorY, 20));
   hitPanel.alignHit('a'); hitPanel.pendingHit = ''; post.shift()();
   hitPanel.pendingHit = 'a';
   hitPanel.alignHit('a'); hitPanel.messageSearchRequest++; post.shift()();
   assert.equal(moved.length, 1, 'Finger scroll and subsequent search cancel pending layout adjustments');
-  console.log('PASS conversation hit alignment handles high density, visible text and superseded requests');
+  hitPanel.locate(); post.shift()();
+  assert.equal(hitPanel.pendingHit, 'a', 'An old code block must not be reused for a new request in the same row');
+  anchors.set(hitPanel.hitAnchor(), frame(300, 26));
+  hitPanel.alignHit('a'); post.shift()();
+  assert.equal(hitPanel.pendingHit, '');
+  assert.equal(moved.length, 1);
+  hitPanel.scroller.getItemRect = () => ({ height: 10658 });
+  hitPanel.scroller.scrollToIndex = () => assert.fail('Do not flash the middle of a mounted long answer');
+  hitPanel.locate();
+  assert.equal(moved.length, 1);
+  anchors.set(hitPanel.hitAnchor(), frame(-3000, 26));
+  hitPanel.locate();
+  assert.deepEqual(moved[1], [0, -3415]);
+  assert.equal(post.length, 0);
+  console.log('PASS conversation alignment handles density, long answers, recycled blocks and superseded requests');
   const editorEvents = [];
   const editor = new Proxy({}, { get: (_target, key) => (...args) => {
     if (key === 'create') editorEvents.push({ text: args[0].text });

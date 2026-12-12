@@ -269,6 +269,7 @@ export struct MessageBubble {
   @Prop readingMessageId: string = '';
   @Prop located: boolean = false;
   @Prop findText: string = '';
+  @Prop hitAnchor: string = '';
   onRead: (id: string) => void = () => {};
   @Prop webEnabled: boolean = false;
   @Prop workspaceRoot: string = '';
@@ -859,7 +860,7 @@ export struct MessageBubble {
                 ForEach(this.answerParts(entry.step), (part: PublishedAnswerPart, partIndex: number) => {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
                 InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
-                  allowSurface: false, chatSpacing: true, findText: this.findText,
+                  allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
                   streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1 })
@@ -900,7 +901,7 @@ export struct MessageBubble {
       } else if (this.message.content.length > 0) {
         InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
-          selectable: false, allowSurface: false, chatSpacing: true, findText: this.findText })
+          selectable: false, allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor })
       }
       if (this.workspaceRoot) {
         Stack({ alignContent: Alignment.TopStart }) {

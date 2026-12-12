@@ -437,12 +437,24 @@ export struct ChatPanel {
   }
   private pendingHit: string = '';
 
+  // A recycled row can keep its old frame node while the next result is being
+  // measured. Each jump needs its own anchor, including a new query in the same row.
+  private hitAnchor(): string {
+    return 'conversation-hit-' + this.getUniqueId() + '-' + this.messageSearchRequest;
+  }
+
   private locate(): void {
     const index = this.messageSource.indexOf(this.app.searchMessageId);
     if (index < 0) { return; }
     this.followOutput = false;
     this.pendingHit = !this.app.memorySearch && this.app.searchQuery ? this.app.searchMessageId : '';
-    this.scroller.scrollToIndex(index + (this.hasEarlierMessages() ? 1 : 0), false, ScrollAlign.CENTER);
+    const row = index + (this.hasEarlierMessages() ? 1 : 0);
+    if (this.pendingHit) {
+      const height = this.scroller.getItemRect(row).height;
+      // Centering a multi-screen answer first would flash an unrelated paragraph.
+      if (height > 0 && this.positionHit(height)) { return; }
+    }
+    this.scroller.scrollToIndex(row, false, ScrollAlign.CENTER);
     if (this.pendingHit) { this.alignHit(this.pendingHit); }
   }
 
@@ -454,20 +466,28 @@ export struct ChatPanel {
     context.postFrameCallback(new ChatLayoutFrame(() => {
       if (!this.composerMounted || this.pendingHit !== id || this.app.searchMessageId !== id ||
         request !== this.messageSearchRequest || this.thread.id !== this.app.active.id) { return; }
-      const target = context.getFrameNodeById('conversation-hit-block');
-      const list = context.getFrameNodeById('message-list');
-      if (!target || !list || !target.getMeasuredSize().height) { return; }
-      this.pendingHit = '';
-      // FrameNode positions use vp, measured sizes use px.
-      const top = this.topInset + Space.md;
-      const bottom = context.px2vp(list.getMeasuredSize().height) - Space.md;
-      const y = target.getPositionToWindow().y - list.getPositionToWindow().y;
-      const height = context.px2vp(target.getMeasuredSize().height);
-      if (bottom > top && (y < top || y + height > bottom)) {
-        const desired = top + Math.max(0, (bottom - top - height) / 2);
-        this.scroller.scrollBy(0, y - desired);
-      }
+      this.positionHit();
     }));
+  }
+
+  private positionHit(mountedRowHeight: number = 0): boolean {
+    const context = this.getUIContext();
+    const list = context.getFrameNodeById('message-list');
+    if (!list) { return false; }
+    // FrameNode positions use vp, measured sizes use px.
+    const top = this.topInset + Space.md;
+    const bottom = context.px2vp(list.getMeasuredSize().height) - Space.md;
+    if (bottom <= top || (mountedRowHeight > 0 && mountedRowHeight <= bottom - top)) { return false; }
+    const target = context.getFrameNodeById(this.hitAnchor());
+    if (!target || !target.getMeasuredSize().height) { return false; }
+    this.pendingHit = '';
+    const y = target.getPositionToWindow().y - list.getPositionToWindow().y;
+    const height = context.px2vp(target.getMeasuredSize().height);
+    if (y < top || y + height > bottom) {
+      const desired = top + Math.max(0, (bottom - top - height) / 2);
+      this.scroller.scrollBy(0, y - desired);
+    }
+    return true;
   }
 
   private openNavigator(): void {
@@ -1468,6 +1488,7 @@ export struct ChatPanel {
             MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.onOpenFile,
               located: this.app.searchMessageId === message.id,
               findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
+              hitAnchor: this.app.searchMessageId === message.id ? this.hitAnchor() : '',
               workspaceRoot: this.messageWorkspaceRoot(),
               readImageReference: this.remoteSession ? undefined : (path: string, signal: Cancellation) => this.readImageReference(this.messageWorkspaceRoot(), path, signal),
               onOpenImage: this.onOpenImage, onOpenImageReference: (path: string) => this.openImageReference(path),

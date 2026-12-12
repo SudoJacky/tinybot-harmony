@@ -13,6 +13,7 @@ export struct MarkdownView {
   @Prop selectable: boolean = true;
   @Prop chatSpacing: boolean = false;
   @Prop @Watch('findBlock') findText: string = '';
+  @Prop hitAnchor: string = '';
   @State private hitIndex: number = -1;
   @State private chunks: MarkdownChunkModel[] = [];
   private perfId: number = Diagnostics.nextId();
@@ -79,7 +80,8 @@ export struct MarkdownView {
       ForEach(this.chunks, (chunk: MarkdownChunkModel, index: number) => {
         MarkdownChunkView({ onGuideLink: this.onGuideLink, model: chunk, blockOffset: index * MARKDOWN_CHUNK_BLOCKS,
           hitBlock: Math.floor(this.hitIndex / MARKDOWN_CHUNK_BLOCKS) === index ? this.hitIndex % MARKDOWN_CHUNK_BLOCKS : -1,
-          fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing, findText: this.findText })
+          fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing, findText: this.findText,
+          hitAnchor: this.hitAnchor })
       }, (_chunk: MarkdownChunkModel, index: number) => `${index}`)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

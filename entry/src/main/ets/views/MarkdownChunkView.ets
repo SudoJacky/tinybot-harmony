@@ -37,6 +37,7 @@ export struct MarkdownChunkView {
   @Prop @Watch('invalidateMeasure') fontSize: number = 16;
   @Prop @Watch('invalidateMeasure') chatSpacing: boolean = false;
   @Prop findText: string = '';
+  @Prop hitAnchor: string = '';
   @Prop hitBlock: number = -1;
   @Prop selectable: boolean = true;
   blockOffset: number = 0;
@@ -231,7 +232,7 @@ export struct MarkdownChunkView {
         }
       })
     }.fontFamily(this.appearance.fontFamily).fontSize(size).lineHeight(Math.round(size * 1.62)).fontColor(color).copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None).width('100%')
-      .id(this.hitBlock >= 0 && key === this.hitBlock.toString() ? 'conversation-hit-block' : undefined)
+      .id(this.hitBlock >= 0 && key === this.hitBlock.toString() ? this.hitAnchor : undefined)
     }
   }
 
@@ -318,7 +319,7 @@ export struct MarkdownChunkView {
       }
     }.borderRadius(Radius.md).clip(true).backgroundColor($r('app.color.surface_variant')).width('100%')
     .border({ width: 0.5, color: $r('app.color.divider') }).margin({ top: 2, bottom: 2 })
-    .id(this.hitBlock === index ? 'conversation-hit-block' : undefined)
+    .id(this.hitBlock === index ? this.hitAnchor : undefined)
   }
 
   @Builder
@@ -337,7 +338,7 @@ export struct MarkdownChunkView {
         })
       }.borderRadius(Radius.sm).clip(true).border({ width: 0.5, color: $r('app.color.divider') })
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-    .id(this.hitBlock === blockIndex ? 'conversation-hit-block' : undefined)
+    .id(this.hitBlock === blockIndex ? this.hitAnchor : undefined)
     .edgeEffect(EdgeEffect.Spring).fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })
   }
 
