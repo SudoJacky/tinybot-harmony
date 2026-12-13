@@ -1,8 +1,7 @@
 // Deterministic provider clocks: no network, device, or build required.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
 let now = 0, frames = [];
 class Clock extends Date { static now() { return now; } }
@@ -27,9 +26,7 @@ function load(name) {
   const file = path.resolve(root, name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Date: Clock, setTimeout, clearTimeout, Observed: cls => cls,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Date: Clock, setTimeout, clearTimeout, Observed: cls => cls,
     require: id => {
       if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id));
       assert.ok(kits[id], 'Unexpected import: ' + id); return kits[id];

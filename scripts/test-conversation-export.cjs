@@ -2,8 +2,7 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const assert = require('node:assert/strict'), zlib = require('node:zlib');
 const { TextEncoder, TextDecoder } = require('node:util');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const files = new Map(), writes = [], removed = [], released = [], draws = [], captureOrder = [];
 const exportLogs = [];
 const encoded = [], decoded = [];
@@ -51,8 +50,7 @@ function load(name) {
   };
   const exports = {}; cache.set(name, exports);
   const source = fs.readFileSync(path.join(root, 'entry/src/main/ets', name + '.ets'), 'utf8');
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2021 } }).outputText, {
+  vm.runInNewContext(compileModule(source), {
     exports, Uint8Array, ArrayBuffer, DataView, console,
     require: id => native[id] || load(path.posix.normalize(path.posix.join(path.posix.dirname(name), id)))
   }, { filename: name });

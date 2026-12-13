@@ -1,15 +1,12 @@
 // Real source modules and model/tool continuations; no device, emulator or model service.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve('entry/src/main/ets'), cache = new Map();
 function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Error, console, setTimeout, clearTimeout, Observed: cls => cls,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Error, console, setTimeout, clearTimeout, Observed: cls => cls,
     require: id => id === '@kit.ArkTS' ? { util: { generateRandomUUID: require('node:crypto').randomUUID,
       TextDecoder: class { decoder = new TextDecoder(); decodeToString(bytes, options) { return this.decoder.decode(bytes, options); } }
     } } : load(path.resolve(path.dirname(file), id)) }, { filename: file });

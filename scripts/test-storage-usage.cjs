@@ -1,16 +1,13 @@
 // Storage scan and safe-cleanup contract with a deterministic in-memory filesystem; no phone involved.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const sourceRoot = path.resolve(__dirname, '../entry/src/main/ets');
 const cache = new Map();
 function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText;
+  const js = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
   vm.runInNewContext(js, { exports, console, require: id => {
     if (id === '@kit.CoreFileKit') return { fileIo: fake, storageStatistics: stats };
     if (id === '@kit.AbilityKit') return {};

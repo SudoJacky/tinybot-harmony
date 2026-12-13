@@ -1,11 +1,10 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets/model'), cache = new Map();
 function load(name) {
   if (cache.has(name)) return cache.get(name);
   const exports = {}; cache.set(name, exports);
-  const code = ts.transpileModule(fs.readFileSync(path.join(root, name + '.ets'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText;
+  const code = compileModule(fs.readFileSync(path.join(root, name + '.ets'), 'utf8'));
   vm.runInNewContext(code, { exports, Date, require: id => load(path.basename(id)) }); return exports;
 }
 const { panelMasonry, panelDropTarget, panelRunLabel, panelErrorText } = load('PanelPresentation');

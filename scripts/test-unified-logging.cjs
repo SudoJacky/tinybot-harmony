@@ -1,8 +1,7 @@
 // Exercise the public production interface and its actual native output adapter.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map(), native = [];
 let serialization = 0;
 const sink = Object.fromEntries(['debug', 'info', 'warn', 'error'].map(level => [level, (...args) => native.push({ level, args })]));
@@ -10,8 +9,7 @@ function load(name) {
   const file = path.resolve(name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2021,
-    module: ts.ModuleKind.CommonJS } }).outputText, { exports, console, setTimeout, clearTimeout,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8')), { exports, console, setTimeout, clearTimeout,
     JSON: { parse: JSON.parse, stringify: value => { serialization++; return JSON.stringify(value); } },
     require: id => id === '@kit.PerformanceAnalysisKit' ? { hilog: sink } :
       id.startsWith('@kit.') ? {} : load(path.resolve(path.dirname(file), id)) });

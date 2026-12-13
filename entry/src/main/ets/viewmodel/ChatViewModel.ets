@@ -204,11 +204,13 @@ export class ChatViewModel {
         if (!located) { this.clearMessageLocation(); }
         else if (this.searchQuery && matchOffset(located.content, this.searchQuery) < 0) { this.searchQuery = ''; }
       }
-      if (event.reasoningSelection) {
-        const selection = event.reasoningSelection;
+      if (event.modelSelection) {
+        const selection = event.modelSelection;
         const ids = new Set(selection.threadIds);
         for (const thread of this.threads) {
-          if (ids.has(thread.id)) { thread.reasoningEffort = selection.value; }
+          if (!ids.has(thread.id)) { continue; }
+          if (selection.model) { thread.modelRef = selection.model; }
+          thread.reasoningEffort = selection.reasoning || 'default';
         }
         if (selection.config) { this.config = selection.config; }
         this.selectedConfig = this.requireSession().currentConfig;

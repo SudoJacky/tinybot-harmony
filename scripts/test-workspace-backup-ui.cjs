@@ -1,18 +1,16 @@
 // Run after devecocli build: exercise the emitted file-panel recovery callbacks.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
-const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 };
+const { compileModule } = require('./arkts-test.cjs');
 const source = path.resolve('entry/src/main/ets/views/WorkspacePanel.ets');
 const emitted = path.resolve('entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/WorkspacePanel.ts');
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build WorkspacePanel before testing');
 const sortSource = path.resolve('entry/src/main/ets/services/WorkspaceFiles.ets');
 const sortModule = { exports: {} };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(sortSource, 'utf8'), { compilerOptions }).outputText, sortModule);
+vm.runInNewContext(compileModule(fs.readFileSync(sortSource, 'utf8')), sortModule);
 function model(name) {
   const result = {};
   const code = fs.readFileSync('entry/src/main/ets/model/' + name + '.ets', 'utf8');
-  vm.runInNewContext(ts.transpileModule(code, { compilerOptions }).outputText,
+  vm.runInNewContext(compileModule(code),
     { exports: result, require: () => ({ t: text => text }) });
   return result;
 }
@@ -55,7 +53,7 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
     return {};
   }
 };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compilerOptions }).outputText, globals, { filename: emitted });
+vm.runInNewContext(compileModule(fs.readFileSync(emitted, 'utf8')), globals, { filename: emitted });
 (async () => {
   const focusPanel = new globals.exports.WorkspacePanel(undefined, { app: { activeWorkspaceId: 'project', active: { id: 'chat' } } });
   const request = { threadId: 'chat', requestId: 3, annotation: { path: 'report.pptx', slideId: '258' } };

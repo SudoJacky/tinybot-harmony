@@ -2,8 +2,7 @@
 // Only Harmony secure assets/TLS are replaced; no real mailbox or credentials are used.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), crypto = require('node:crypto');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map(), assets = new Map(), diagnostics = [];
 const timers = new Map();
 const util = {
@@ -25,7 +24,7 @@ function load(name) {
   const file = path.resolve(root, name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS } }).outputText;
+  const code = compileModule(fs.readFileSync(file, 'utf8'));
   vm.runInNewContext(code, { exports, console, Uint8Array, ArrayBuffer, Map, Set,
     setTimeout: (callback, delay) => { const id = setTimeout(() => { timers.delete(id); callback(); }, delay); timers.set(id, callback); return id; },
     clearTimeout: id => { timers.delete(id); clearTimeout(id); },

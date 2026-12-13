@@ -1,9 +1,8 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(path.join(studio,'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const cache=new Map();
 function load(name){if(cache.has(name))return cache.get(name);const exports={};cache.set(name,exports);
- vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../entry/src/main/ets/model',name+'.ets'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2021,module:ts.ModuleKind.CommonJS}}).outputText,{exports,require:id=>load(path.basename(id))});return exports;}
+ vm.runInNewContext(compileModule(fs.readFileSync(path.join(__dirname,'../entry/src/main/ets/model',name+'.ets'),'utf8')),{exports,require:id=>load(path.basename(id))});return exports;}
 const {gridStep,gridPixels,gridSnap,gridPlace,gridCompact,gridOverlap,gridVacancy,GRID_ROW_STEP,validateGridRect}=load('PanelGrid');
 const {parseLifeBoard}=load('LifeBoard');const plain=value=>JSON.parse(JSON.stringify(value));
 const origin={x:0,y:0,w:6,h:6};

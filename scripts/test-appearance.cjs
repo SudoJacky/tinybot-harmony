@@ -1,7 +1,6 @@
 // Exercise the actual palette, material cache, and device-preference service without a UI emulator.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve('entry/src/main/ets'), modules = new Map(), storage = new Map(), events = [], logs = [];
 let disk = new Map(), working = new Map(), failFlush = false, failApply = false, deviceLevel = 0, levelReads = 0;
 let holdFlush;
@@ -31,9 +30,7 @@ function load(file, cache = modules) {
     AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) },
     require: name => kits[name] || load(path.resolve(path.dirname(file), name + '.ets'), cache) };
   cache.set(file, loaded.exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true }
-  }).outputText, loaded, { filename: file });
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), loaded, { filename: file });
   return loaded.exports;
 }
 load(root + '/model/Diagnostics.ets').Diagnostics.configureLogSink(data => logs.push(data));

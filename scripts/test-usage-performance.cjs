@@ -1,23 +1,11 @@
 // Pure ArkTS query regression and workload benchmark; no phone or user data involved.
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
-const studio = process.env.DEVECO_STUDIO_HOME || 'D:/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText;
-  vm.runInNewContext(js, { exports, require: id => load(path.resolve(path.dirname(file), id)), setTimeout, clearTimeout, Map, Set, Date, JSON, console }, { filename: file });
-  return exports;
-}
-const { UsageQuery, USAGE_PAGE_SIZE } = load(path.join(__dirname, '../entry/src/main/ets/model/UsageQuery'));
-const { summarizeUsage } = load(path.join(__dirname, '../entry/src/main/ets/model/UsageStatistics'));
-const { usageContributions } = load(path.join(__dirname, '../entry/src/main/ets/model/UsageContributions'));
+const { createEtsLoader } = require('./arkts-test.cjs');
+const load = createEtsLoader({ globals: { setTimeout, clearTimeout, Map, Set, Date, JSON, console } });
+const { UsageQuery, USAGE_PAGE_SIZE } = load('model/UsageQuery');
+const { summarizeUsage } = load('model/UsageStatistics');
+const { usageContributions } = load('model/UsageContributions');
 const now = Date.now();
 const filter = { range: 3, provider: '', model: '', threadId: '', now };
 function record(i) {

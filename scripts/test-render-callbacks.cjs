@@ -1,8 +1,7 @@
 // Run after a Debug build. Exercise emitted ArkUI methods at native callback boundaries.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
-const ts = require(path.join(process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio'),
-  'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 function methods(relative, names, className = path.basename(relative)) {
   const file = debugArtifact(relative);
   const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -11,9 +10,7 @@ function methods(relative, names, className = path.basename(relative)) {
 }
 function compile(source, globals = {}) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule('class Probe {' + source + '} exports.Probe = Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports, ...globals });
+  vm.runInNewContext(compileScript('class Probe {' + source + '} exports.Probe = Probe;'), { exports, ...globals });
   return exports.Probe;
 }
 const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
@@ -285,9 +282,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   console.log('PASS queued drafts focus exactly once after a successful withdrawal and actual dismissal');
 
   const inlineModule = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(debugArtifact('viewmodel/StreamInk'), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports: inlineModule });
+  vm.runInNewContext(compileModule(fs.readFileSync(debugArtifact('viewmodel/StreamInk'), 'utf8')), { exports: inlineModule });
   const Prose = compile(methods('views/MarkdownChunkView', ['proseText']), { liveInline: inlineModule.liveInline });
   const blocks = [{ text: 'prior **line', rows: [] }, { text: '沿着 **鸭', rows: [['**cell']] }];
   const prose = Object.assign(new Prose(), { model: { blocks }, streaming: true, findText: '' });

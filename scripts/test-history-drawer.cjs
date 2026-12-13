@@ -2,8 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 function probe(file, name, methods, globals = {}) {
   const src = path.join(root, 'entry/src/main/ets', file + '.ets');
   const compiled = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets', file + '.ts');
@@ -13,9 +12,7 @@ function probe(file, name, methods, globals = {}) {
   const selected = cls.members.filter(n => methods.includes(n.name?.getText(tree)));
   assert.equal(selected.length, methods.length);
   const context = { exports: {}, ...globals };
-  vm.runInNewContext(ts.transpileModule('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, context);
+  vm.runInNewContext(compileScript('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;'), context);
   return context.exports.Probe;
 }
 const Page = probe('pages/Index', 'Index', ['setDrawer', 'startDrawerDrag', 'updateDrawerDrag', 'endDrawerDrag', 'cancelDrawerDrag'], {
@@ -342,10 +339,7 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(pageTree); assert.ok(initialProps && updatedProps);
-const sidebarProps = vm.runInNewContext(ts.transpileModule(
-  `(function(initial) { return initial ? (${initialProps}) : (${updatedProps}); })`,
-  { compilerOptions: { target: ts.ScriptTarget.ES2021 } }
-).outputText);
+const sidebarProps = vm.runInNewContext(compileScript(`(function(initial) { return initial ? (${initialProps}) : (${updatedProps}); })`));
 for (const initial of [true, false]) {
   const state = { app: {}, remoteChat: { history: [], historyError: '', device: undefined },
     workbench: () => ({expanded: true}), onboardingActive: false, chatVisible: false, drawerContentActive: false };

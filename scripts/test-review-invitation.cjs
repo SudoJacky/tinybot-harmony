@@ -1,27 +1,17 @@
 // Exercise real session completion signals, installation-local history and the invitation controller.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-} }).outputText;
+const { compileModule, createEtsLoader } = require('./arkts-test.cjs');
+const root = path.resolve(__dirname, '../entry/src/main/ets');
 let disk = new Map(), working = new Map(), failFlush = false;
 const store = {
   getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
   putSync: (key, value) => working.set(key, value),
   flushSync() { if (failFlush) throw Error('disk failure'); disk = new Map(working); }
 };
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(compile(fs.readFileSync(file, 'utf8')), { exports, setTimeout, clearTimeout,
-    require: id => id === '@kit.ArkData' ? { preferences: { getPreferencesSync: () => store } } : load(path.resolve(path.dirname(file), id))
-  }, { filename: file });
-  return exports;
-}
-const from = name => load(path.join(root, name));
+const from = createEtsLoader({
+  globals: { setTimeout, clearTimeout },
+  kits: { '@kit.ArkData': { preferences: { getPreferencesSync: () => store } } }
+});
 const { ReviewPreferences } = from('services/ReviewPreferences');
 const history = () => new ReviewPreferences({});
 const reset = () => { disk.clear(); working.clear(); failFlush = false; };
@@ -62,7 +52,7 @@ class Controller {
   open() { if (failOpen) throw Error('No window'); dialogs.push(this); }
   close() { this.closed = true; this.options.onDidDisappear(); }
 }
-vm.runInNewContext(compile('export class Probe {\n' + methods + '\n}'), {
+vm.runInNewContext(compileModule('export class Probe {\n' + methods + '\n}'), {
   exports: exportsUI, ReviewPreferences, ReviewInvitationDialog: props => props,
   CustomDialogController: Controller, DialogAlignment: { Center: 0 }, WorkbenchLayout: { dialogWidth: () => 0 },
   ShareInbox: { peek: () => false }, announcements, Diagnostics: { log: (...args) => logs.push(args) },

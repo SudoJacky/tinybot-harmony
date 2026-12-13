@@ -1,11 +1,8 @@
 // Exercise real preference persistence and emitted native UI/controller lifecycles.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-} }).outputText;
+const { ts, compileModule } = require('./arkts-test.cjs');
+const compile = source => compileModule(source, { decorators: true });
 let disk = new Map(), working = new Map(), failFlush = false;
 const store = { getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
   putSync: (key, value) => working.set(key, value), flushSync() {

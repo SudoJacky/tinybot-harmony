@@ -11,9 +11,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const zlib = require('node:zlib');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { archive, zlib } = require('./zip-fixture.cjs');
+const { compileModule } = require('./arkts-test.cjs');
 const source = path.resolve(__dirname, '../entry/src/main/ets');
 const fixture = path.resolve(__dirname, '../.hvigor/native-productivity-' + crypto.randomUUID());
 fs.mkdirSync(fixture, { recursive: true });
@@ -206,12 +205,7 @@ const kits = {
     return work(...args);
   } }, util: { generateRandomUUID: () => crypto.randomUUID(), TextEncoder: Encoder, TextDecoder: Decoder,
     Base64Helper: class { async encodeToString(bytes) { return Buffer.from(bytes).toString('base64'); } encodeToStringSync(bytes) { return Buffer.from(bytes).toString('base64'); } decodeSync(text) { return Uint8Array.from(Buffer.from(text,'base64')); } } } },
-  '@kit.AssetStoreKit': { asset: {} }, '@kit.BasicServicesKit': { deviceInfo: { sdkApiVersion: 26 }, zlib: {
-    ReturnStatus: { STREAM_END: 1 }, CompressFlushMode: { FINISH: 4 }, createZipSync: () => { let current; return {
-      inflateInit2: async()=>{}, inflateEnd: async()=>{}, getZStream:async()=>current,
-      inflate:async stream=>{const bytes=zlib.inflateRawSync(Buffer.from(stream.nextIn),{maxOutputLength:stream.availableOut});new Uint8Array(stream.nextOut).set(bytes);current={totalOut:bytes.length};return 1;}
-    }; }
-  } },
+  '@kit.AssetStoreKit': { asset: {} }, '@kit.BasicServicesKit': { deviceInfo: { sdkApiVersion: 26 }, zlib },
   '@kit.PDFKit': { pdfService: {} },
   '@kit.CryptoArchitectureKit': { cryptoFramework: { ...backupCrypto, createRandom:()=>({generateRandom:async n=>({data:Uint8Array.from(crypto.randomBytes(n))})}),
     createMd:()=>{const hash=crypto.createHash('sha256');return{update:async blob=>hash.update(blob.data),digest:async()=>({data:Uint8Array.from(hash.digest())})};} } },
@@ -220,7 +214,7 @@ function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const compiled = ts.transpileModule(fs.readFileSync(file,'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText;
+  const compiled = compileModule(fs.readFileSync(file,'utf8'), { decorators: true });
   vm.runInNewContext(compiled, { exports, require: id => {
     if (id === '@kit.PDFKit') pdfKitLoads++;
     return id === './HuaweiAccount' ? { huaweiAccount: backupAccount } : id.startsWith('.') ? load(path.resolve(path.dirname(file), id)) : kits[id];
@@ -1289,14 +1283,48 @@ async function test(name, run) {
     const item={id,name:'image.jpg',mime:'image/jpeg',path:id+'.jpg',size:bytes.length};
     const output=await Attachments.hydrate([{role:'user',content:'look',attachments:[item]}]);assert.equal(output[0].images[0],'data:image/jpeg;base64,'+bytes.toString('base64'));
   });
-  await test('Office ZIP extraction is bounded and keeps paragraph and cell positions',async()=>{
-    function zip(name,text){const filename=Buffer.from(name),raw=Buffer.from(text),packed=zlib.deflateRawSync(raw);const local=Buffer.alloc(30);local.writeUInt32LE(0x04034b50);local.writeUInt16LE(8,8);local.writeUInt32LE(packed.length,18);local.writeUInt32LE(raw.length,22);local.writeUInt16LE(filename.length,26);
-      const directory=Buffer.alloc(46);directory.writeUInt32LE(0x02014b50);directory.writeUInt16LE(8,10);directory.writeUInt32LE(packed.length,20);directory.writeUInt32LE(raw.length,24);directory.writeUInt16LE(filename.length,28);
-      const end=Buffer.alloc(22);end.writeUInt32LE(0x06054b50);end.writeUInt16LE(1,8);end.writeUInt16LE(1,10);end.writeUInt32LE(directory.length+filename.length,12);end.writeUInt32LE(local.length+filename.length+packed.length,16);return Uint8Array.from(Buffer.concat([local,filename,packed,directory,filename,end])).buffer;}
-    const {officeText,zipEntries}=load(path.join(source,'services/DocumentText'));
-    assert.match(await officeText(zip('word/document.xml','<w:document><w:p><w:t>中文 &amp; text</w:t></w:p></w:document>')),/中文 & text/);
-    assert.match(await officeText(zip('xl/worksheets/sheet1.xml','<worksheet><row><c r="A1" t="inlineStr"><is><t>Title</t></is></c><c r="B1"><v>42</v></c></row></worksheet>')),/A1: Title\nB1: 42/);
-    assert.throws(()=>zipEntries(new ArrayBuffer(1)));
+  await test('Office ZIP extraction skips media, checks integrity and keeps paragraph, slide and cell positions', async () => {
+    const { readDocumentFile } = load(path.join(source, 'services/DocumentFiles'));
+    const before = pdfKitLoads;
+    let readBytes = 0;
+    async function extract(name, bytes, cancelAfterRead = false) {
+      const filePath = path.join(fixture, name);
+      fs.writeFileSync(filePath, bytes);
+      const file = await fileIo.open(filePath, fileIo.OpenMode.READ_ONLY);
+      const read = fileIo.read, signal = new Cancellation();
+      readBytes = 0;
+      fileIo.read = async (...args) => {
+        const count = await read(...args);
+        readBytes += count;
+        if (cancelAfterRead) signal.cancel();
+        return count;
+      };
+      try { return await readDocumentFile(file.fd, name, fixture, signal); }
+      finally { fileIo.read = read; await fileIo.close(file); }
+    }
+    const doc = archive([['word/document.xml', '<w:document><w:p><w:t>中文 &amp; text</w:t></w:p></w:document>', true]]);
+    assert.match(await extract('test.docx', doc), /中文 & text/);
+    const sheet = archive([
+      ['xl/worksheets/sheet1.xml', '<row><c r="A1" t="inlineStr"><is><t>Title</t></is></c><c r="B1"><v>42</v></c><c r="C1" t="s"><v>0</v></c></row>'],
+      ['xl/sharedStrings.xml', '<sst><si><t>Shared</t></si></sst>']
+    ]);
+    assert.match(await extract('test.xlsx', sheet), /A1: Title\nB1: 42\nC1: Shared/);
+    const slides = archive([
+      ['ppt/slides/slide10.xml', '<a:p>Last</a:p>'],
+      ['ppt/slides/slide2.xml', '<a:p>First</a:p>'],
+      ['ppt/media/large.png', Buffer.alloc(8 * 1024 * 1024), true]
+    ]);
+    assert.match(await extract('test.pptx', slides), /First[\s\S]*Last/);
+    assert.ok(readBytes < 1024, 'Reading the slide text should skip embedded media');
+    console.log('PPTX text extraction read ' + readBytes + ' of ' + slides.length + ' bytes');
+    const comment = Buffer.from('Exported with a ZIP comment');
+    slides.writeUInt16LE(comment.length, slides.length - 2);
+    assert.match(await extract('comment.pptx', Buffer.concat([slides, comment])), /First[\s\S]*Last/);
+    doc[doc.indexOf('text')] ^= 1;
+    await assert.rejects(extract('bad-crc.docx', doc), /ZIP/);
+    await assert.rejects(extract('invalid.xlsx', Buffer.alloc(1)), /ZIP/);
+    await assert.rejects(extract('cancel.xlsx', sheet, true), error => error.code === 'CANCELLED');
+    assert.equal(pdfKitLoads, before);
   });
   await test('OAuth validates resource, uses PKCE, binds tokens and refreshes securely',async()=>{
     const {McpOAuth}=load(path.join(source,'services/McpOAuth'));let challenge='',tokenRequests=0;

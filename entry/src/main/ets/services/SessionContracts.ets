@@ -2,7 +2,7 @@ import { BrowserPreview } from '../model/BrowserPreview';
 import { LogFields } from '../model/DiagnosticLog';
 import { ProductivityData, Attachment, McpServer } from '../model/Productivity';
 import { AppData, MessageData, ModelConfig, ThreadData } from '../model/Conversation';
-import { ProviderProfile } from '../model/ProviderProfiles';
+import { ModelReference, ProviderProfile } from '../model/ProviderProfiles';
 import { ExtensionSettings, SkillData } from '../model/Skills';
 import { LiveResources, McpRequest } from '../model/ResourceManagement';
 import { ThreadSearchMatch } from '../model/SessionManagement';
@@ -81,9 +81,10 @@ export interface SessionPreferences {
   productivity: ProductivityData;
 }
 
-export interface ReasoningSelection {
+export interface ModelSelection {
   threadIds: string[];
-  value: string;
+  model?: ModelReference;
+  reasoning?: string;
   config?: ModelConfig;
 }
 
@@ -110,11 +111,11 @@ export interface TranscriptUpdate {
 
 // Structural application changes carry snapshots. A transcript update replaces one thread's suffix.
 export interface SessionEvent {
-  kind: 'snapshot' | 'selection' | 'preferences' | 'reasoning-effort' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'thread-list' | 'task-complete' | 'transcript';
+  kind: 'snapshot' | 'selection' | 'preferences' | 'model-selection' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'thread-list' | 'task-complete' | 'transcript';
   state: SessionState;
   stream?: SessionStreamUpdate[];
   preferences?: SessionPreferences;
-  reasoningSelection?: ReasoningSelection;
+  modelSelection?: ModelSelection;
   data?: AppData;
   thread?: ThreadData;
   threadUpdates?: ThreadData[];

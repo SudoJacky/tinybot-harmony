@@ -1,12 +1,9 @@
 // Run after a Debug build. Exercise the actual search and emitted sheet callbacks.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
-const ts = require(path.join(process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio'),
-  'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const compilerOptions = { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS };
+const { ts, compileModule } = require('./arkts-test.cjs');
 const logic = {};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('entry/src/main/ets/model/ConversationNavigation.ets', 'utf8'),
-  { compilerOptions }).outputText, { exports: logic, require: () => ({ t: s => s }) });
+vm.runInNewContext(compileModule(fs.readFileSync('entry/src/main/ets/model/ConversationNavigation.ets', 'utf8')), { exports: logic, require: () => ({ t: s => s }) });
 const { conversationEntries, markMatches, memorySources, memoryEntries, conversationExcerpt } = logic;
 const records = [
   { id: 's', role: 'system', content: 'not public' },
@@ -78,8 +75,7 @@ function controller(name, keys) {
   const cls = tree.statements.find(item => ts.isClassDeclaration(item) && item.name.text === name);
   const methods = keys.map(key => cls.members.find(item => item.name?.getText(tree) === key).getText(tree));
   const out = {};
-  vm.runInNewContext(ts.transpileModule('class Probe {' + methods.join('\n') + '} exports.Probe = Probe;',
-    { compilerOptions }).outputText, { exports: out, conversationEntries, memorySources, memoryEntries, PAGE_SIZE: 36, Edge: { Top: 0 } });
+  vm.runInNewContext(compileModule('class Probe {' + methods.join('\n') + '} exports.Probe = Probe;'), { exports: out, conversationEntries, memorySources, memoryEntries, PAGE_SIZE: 36, Edge: { Top: 0 } });
   return new out.Probe();
 }
 (async () => {

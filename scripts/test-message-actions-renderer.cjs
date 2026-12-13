@@ -4,8 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'entry/src/main/ets/views/MessageBubble.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/MessageBubble.ts');
@@ -57,9 +56,7 @@ const globals = { exports: {}, ViewPU, Button, Flex: noUi, Row: noUi, FlexWrap: 
   Context: { animation() {} }, HitTestMode: { None: 'none', Default: 'default' }, HoverEffect: { Highlight: 'highlight' },
   t: text => text, gradientColor: () => '', TransitionEffect: { IDENTITY: 0 } };
 const probe = `class Probe extends ViewPU { ${methods.join('\n')} } exports.Probe = Probe;`;
-vm.runInNewContext(ts.transpileModule(probe, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, globals, { filename: emitted });
+vm.runInNewContext(compileModule(probe), globals, { filename: emitted });
 function rerun(ids) {
   for (const id of ids) {
     current = id; effects.get(id)(id, false); current = undefined;

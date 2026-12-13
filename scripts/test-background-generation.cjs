@@ -1,7 +1,6 @@
 // Regression coverage for native task ownership, cancellation latches and real request scopes.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src'), cache = new Map(), leases = new Map(), callbacks = new Map(), timers = new Map();
 let sequence = 0, startCalls = 0, stopCalls = 0, acquireFailure, releaseFailure, now = 0, timerId = 0;
 let beforeStart = async () => {}, beforeStop = async () => {}, beforeAck = async () => {};
@@ -64,8 +63,7 @@ function load(file) {
   const exports = {}; cache.set(file, exports);
   let source = fs.readFileSync(file, 'utf8');
   if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2021,
-    module: ts.ModuleKind.CommonJS, experimentalDecorators: true } }).outputText,
+  vm.runInNewContext(compileModule(source, { decorators: true }),
   { exports, Observed: cls => cls, AppStorage: { setOrCreate: noOp, get: noOp }, console,
     setTimeout: (fn, ms) => { const id = ++timerId; timers.set(id, { fn, at: now + ms }); return id; },
     clearTimeout: id => timers.delete(id),
@@ -111,8 +109,7 @@ async function advance(ms) {
   const tree = ts.createSourceFile(resourcesFile, fs.readFileSync(resourcesFile, 'utf8'), ts.ScriptTarget.Latest, true);
   const resources = tree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'NativeSessionResources');
   const prepare = resources.members.find(node => node.name?.getText(tree) === 'prepareGeneration').getText(tree);
-  const source = ts.transpileModule('class Resources {' + prepare + '} exports.Resources = Resources;',
-    { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText;
+  const source = compileScript('class Resources {' + prepare + '} exports.Resources = Resources;');
   function prepareGeneration(f, notifications = completionNotifications) {
     const globals = { exports: {}, backgroundGeneration, completionNotifications: notifications, Diagnostics };
     vm.runInNewContext(source, globals);

@@ -87,7 +87,7 @@ EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'setti
 EVENTS.web = ['storage_failed', 'engine_start', 'engine_ready', 'release', 'activate', 'failed', 'console_error', 'load_start', 'load_returned', 'host_ready', 'port_connected', 'ready', 'state_saved', 'attached', 'page_end', 'navigation_blocked', 'resource_failed'];
 EVENTS.office_preview = ['startup_timeout', 'load_failed', 'update_annotations_failed', 'update_images_failed', 'update_theme_failed',
   'render_failed', 'annotation_failed', 'page_failed', 'invalid_view_event', 'process_exited', 'slide_save_failed',
-  'slide_asset_failed', 'slide_comment_batch_failed', 'slide_color_failed'];
+  'focus_slide_failed', 'notice_failed', 'slide_asset_failed', 'slide_comment_batch_failed', 'slide_color_failed'];
 EVENTS.math = ['invalid_formula', 'formula_too_large', 'rasterize_failed', 'bitmap_release_failed', 'bitmap_display_failed',
   'worker_failed', 'worker_message_failed', 'worker_exited', 'worker_timeout', 'worker_dispatch_failed'];
 EVENTS.mermaid = ['startup_timeout', 'render_timeout', 'script_failed', 'diagram_failed', 'page_failed', 'process_exited',
@@ -95,7 +95,7 @@ EVENTS.mermaid = ['startup_timeout', 'render_timeout', 'script_failed', 'diagram
 EVENTS.preview = ['failed', 'captured', 'thumbnail_failed', 'surface_moved', 'compare_reference_failed', 'cleanup_failed'];
 EVENTS.sandbox = ['execution_failed', 'orchestration_failed'];
 EVENTS.tool = ['failed', 'partial'];
-EVENTS.workspace = ['mutation_failed', 'listing_failed', 'preview_failed', 'folder_support_failed', 'folder_picker_support_failed',
+EVENTS.workspace = ['mutation_failed', 'listing_failed', 'preview_failed', 'table_preview_failed', 'folder_support_failed', 'folder_picker_support_failed',
   'folder_persist_failed', 'folder_activate_failed', 'folder_revoke_failed', 'folder_startup_failed'];
 EVENTS.storage = ['scan_failed', 'metric_failed', 'cleanup_failed', 'cleanup_protected', 'usage_load_failed', 'usage_save_failed', 'migration_committed', 'history_order_upgrade_failed'];
 EVENTS.mcp = ['request_failed', 'cancel_notice_failed', 'browser_launch_failed'];
@@ -108,7 +108,7 @@ EVENTS['image-generation'] = ['request_complete', 'request_failed', 'label_faile
 EVENTS.moderation = ['guard_stopped', 'output_words_stopped'];
 EVENTS.context = ['inspected', 'request_prefix'];
 EVENTS.browser = ['permission', 'control_user', 'control_agent', 'control_wait', 'task_released', 'closed', 'failed', 'acquired', 'permission_wait', 'operation', 'observation_changed', 'opened_by_user', 'annotation_started', 'annotation_captured', 'annotation_failed', 'search_observed', 'search_failed', 'capture_started', 'frame_captured', 'capture_finished', 'history_read_failed'];
-EVENTS.session = ['run_started', 'run_finished', 'run_cancelled', 'mcp_failed', 'tasks_failed', 'run_failed', 'title_failed', 'interactive_failed', 'resource_failed', 'memory_failed', 'memory_review_failed', 'mutation_failed', 'save_failed', 'observer_failed'];
+EVENTS.session = ['run_started', 'run_finished', 'run_cancelled', 'mcp_failed', 'tasks_failed', 'run_failed', 'title_failed', 'interactive_failed', 'resource_failed', 'memory_failed', 'memory_review_failed', 'pending_input_save_failed', 'mutation_failed', 'save_failed', 'observer_failed'];
 EVENTS.memory = ['queued', 'committed', 'review_started', 'review_discarded'];
 EVENTS.resources = ['credential_rollback_failed', 'credential_cleanup_failed', 'team_selected', 'committed', 'preferences_saved'];
 EVENTS.configuration = ['unsupported', 'load_failed', 'save_failed'];

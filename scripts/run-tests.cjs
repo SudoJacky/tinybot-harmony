@@ -1,12 +1,13 @@
 // Every standalone test must declare its prerequisites.
 const fs = require('node:fs'), path = require('node:path');
 const { spawn } = require('node:child_process');
-const { availableParallelism } = require('node:os');
+const { availableParallelism, tmpdir } = require('node:os');
 const root = path.resolve(__dirname, '..');
 const suites = {
   source: [
     'test-board-widget.cjs',
     'test-builtin-board.cjs',
+    'test-bundled-scripts.cjs',
     'test-builtin-widgets.cjs',
     'test-markdown-math.cjs',
     'test-sidebar-navigation.cjs',
@@ -201,9 +202,7 @@ async function main(args) {
     console.log('Suite ' + suite + ': ' + tests.length + ' tests');
     return;
   }
-  // All legacy adapters receive the same SDK location, including those with an old D: default.
-  const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-  const env = { ...process.env, DEVECO_STUDIO_HOME: studio };
+  const env = { ...process.env };
   // TEST_FILTER belongs to direct invocations of the native adapter test. Windows ignores its case.
   for (const name of Object.keys(env)) {
     if (name.toUpperCase() === 'TEST_FILTER') delete env[name];
@@ -212,7 +211,14 @@ async function main(args) {
     const compiled = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule', suite);
     if (!fs.existsSync(compiled)) throw Error('Build the ' + suite + ' app before running this suite');
   }
-  await runTests(tests, jobs ?? (suite === 'browser' ? 1 : Math.min(3, availableParallelism())), env);
+  const cache = fs.mkdtempSync(path.join(tmpdir(), 'tinybot-tests-'));
+  try {
+    env.TINYBOT_TEST_CACHE = cache;
+    env.NODE_COMPILE_CACHE ??= path.join(cache, 'node');
+    await runTests(tests, jobs ?? (suite === 'browser' ? 1 : Math.min(3, availableParallelism())), env);
+  } finally {
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
   console.log('PASS suite ' + suite + ': ' + tests.length + ' tests');
 }
 

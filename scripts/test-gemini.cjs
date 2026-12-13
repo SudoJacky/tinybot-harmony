@@ -1,9 +1,6 @@
 // Native Gemini protocol integration checks. No API credentials, network, or device required.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict'), crypto = require('node:crypto');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
+const { createEtsLoader } = require('./arkts-test.cjs');
 let streamScript = () => { throw Error('Unexpected stream'); }, jsonScript = () => { throw Error('Unexpected JSON request'); };
 let destroyed = 0;
 class Decoder { decoder = new TextDecoder(); decodeToString(bytes, options) { return this.decoder.decode(bytes, options); } }
@@ -21,19 +18,7 @@ const kits = {
         emit: (name, value) => { if (!closed) handlers[name]?.(value); } }) };
   } } }
 };
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, console, setTimeout, clearTimeout, Uint8Array, Observed: cls => cls,
-    require: id => { if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id));
-      assert.ok(kits[id], 'Unexpected import: ' + id); return kits[id]; }
-  }, { filename: file });
-  return exports;
-}
-const from = name => load(path.join(root, name));
+const from = createEtsLoader({ decorators: true, kits, globals: { console, setTimeout, clearTimeout, Uint8Array } });
 const { geminiRequest, geminiStreamUrl } = from('services/providers/GeminiProtocol');
 const { GeminiStream } = from('services/providers/GeminiStream');
 const { protocolHeaders } = from('services/providers/WireProtocols');

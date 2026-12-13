@@ -60,7 +60,7 @@
 
 ## 文本读写与原子替换
 
-读取按路径分派：`.pdf`、`.docx`、`.xlsx`、`.pptx` 先交给 `DocumentFiles`/`DocumentText` 提取文字（PDF 使用 PDFKit，API 20 无模块时明确失败），其余按 UTF-8 严格解码，遇到 NUL 字符即判定不是文本文件。提取后的文字再用 `textPage()` 分页：
+`DocumentFiles` 按路径分派读取。PDF 单独加载 `DocumentText` 与 PDFKit，API 20 缺少模块时明确报错。`OfficeText` 通过 `ZipArchive` 读取 `.docx`、`.xlsx`、`.pptx` 的压缩目录，仅解压正文、工作表、共享字符串和幻灯片 XML 并校验 CRC。图片等附件留在原文件中。文本提取使用单卷 ZIP，目录最多 20,000 项、8 MiB，不支持 ZIP64。原文件的导入与复制不受这些目录限制。其余文件按 UTF-8 严格解码，遇到 NUL 字符即判定为非文本文件。提取后的文字用 `textPage()` 分页。
 
 | 参数 | 默认 | 边界 |
 | --- | --- | --- |

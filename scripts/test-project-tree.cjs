@@ -1,39 +1,22 @@
 // Exercise the built sidebar against real session/view-model data; rendering is checked on device.
+const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, setTimeout, clearTimeout, console, require: id => {
-    if (id === '@ohos/hypium') return {};
-    if (!id.startsWith('.')) throw Error('Unexpected platform dependency ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
+const { ts, compileScript } = require('./arkts-test.cjs');
 const source = path.join(root, 'entry/src/main/ets/views/ThreadList.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/ThreadList.ts');
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build before testing');
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const cls = name => tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === name);
-const methods = ['filtered', 'threadProject', 'sections', 'section', 'sectionThreads', 'sectionTitle', 'groupOpen', 'visibleCount', 'loadMore',
+const methods = ['filtered', 'grouped', 'matchesFilter', 'threadProject', 'sections', 'section', 'sectionThreads', 'sectionTitle', 'groupOpen', 'visibleCount', 'loadMore',
   'toggleGroup', 'onActivePath', 'lastBranch'];
 const globals = { exports: {}, t: key => key, Motion: { medium: 220, standard: 'ease' }, Diagnostics: { log() {} } };
-globals.DEEPSEEK_IMPORT_GROUP = load(path.join(root, 'entry/src/main/ets/model/DeepSeekImport')).DEEPSEEK_IMPORT_GROUP;
-vm.runInNewContext(ts.transpileModule(`${cls('ThreadSection').getText(tree)}
+globals.DEEPSEEK_IMPORT_GROUP = load('model/DeepSeekImport').DEEPSEEK_IMPORT_GROUP;
+vm.runInNewContext(compileScript(`${cls('ThreadSection').getText(tree)}
 class Sidebar { ${cls('ThreadList').members.filter(n => methods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} }
-exports.Sidebar = Sidebar;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
-const { Fixture, seed } = load(path.join(root, 'entry/src/test/SessionService.test'));
-const { ChatViewModel } = load(path.join(root, 'entry/src/main/ets/viewmodel/ChatViewModel'));
+exports.Sidebar = Sidebar;`), globals);
+const { ChatViewModel } = load('viewmodel/ChatViewModel');
 const indexSource = path.join(root, 'entry/src/main/ets/pages/Index.ets');
 const indexEmitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/pages/Index.ts');
 assert.ok(fs.statSync(indexEmitted).mtimeMs >= fs.statSync(indexSource).mtimeMs, 'Build Index before testing');
@@ -41,9 +24,7 @@ const indexTree = ts.createSourceFile(indexEmitted, fs.readFileSync(indexEmitted
 const indexClass = indexTree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'Index');
 const createChat = indexClass.members.find(n => n.name?.getText(indexTree) === 'createChat').getText(indexTree);
 const revealChat = indexClass.members.find(n => n.name?.getText(indexTree) === 'revealChat').getText(indexTree);
-vm.runInNewContext(ts.transpileModule(`class Header { ${createChat} ${revealChat} } exports.Header = Header;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, globals);
+vm.runInNewContext(compileScript(`class Header { ${createChat} ${revealChat} } exports.Header = Header;`), globals);
 
 async function testWorkspacePicker() {
   const chatSource = path.join(root, 'entry/src/main/ets/views/ChatPanel.ets');
@@ -56,15 +37,13 @@ async function testWorkspacePicker() {
   const menu = { create() {}, pop() {} };
   const renderer = { ...globals, Menu: menu, MenuItemGroup: menu, ForEach: menu,
     MenuItem: { ...menu, onClick(handler) { clicks.push(handler); } } };
-  vm.runInNewContext(ts.transpileModule(`class Picker { ${methods.map(n => n.getText(chatTree)).join('\n')} } exports.Picker = Picker;`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, renderer);
+  vm.runInNewContext(compileScript(`class Picker { ${methods.map(n => n.getText(chatTree)).join('\n')} } exports.Picker = Picker;`), renderer);
 
   const data = seed();
   data.projects = ['alpha', 'beta'].map(id => ({ id, name: id, instructions: '', workspaceId: 'project-' + id, createdAt: 1, updatedAt: 1 }));
   data.threads[0].toolApprovalMode = 'full';
   const f = new Fixture(data), app = new ChatViewModel(); await app.initialize(f.session);
-  const picker = Object.assign(new renderer.exports.Picker(), { app, thread: app.active, appearance: { surface: {} },
+  const picker = Object.assign(new renderer.exports.Picker(), { app, thread: app.active, composerMounted: true, appearance: { surface: {} },
     projectMenuHeader() {}, observeComponentCreation2(render) { render(0, true); },
     forEachUpdateFunction(_, items, render) { items.forEach(render); },
     getUIContext: () => ({ getPromptAction: () => ({ showToast: value => toasts.push(value.message) }) }) });
@@ -119,7 +98,7 @@ async function testWorkspacePicker() {
   data.activeThreadId = 'a1';
   const f = new Fixture(data), app = new ChatViewModel(); await app.initialize(f.session);
   const sidebar = Object.assign(new globals.exports.Sidebar(), { app, query: '', archived: false, projectFilter: null,
-    visibleCounts: {}, collapsedProjects: [],
+    appearance: { effectStrength: 1 }, visibleCounts: {}, collapsedProjects: [], collapsedMatches: [],
     getUIContext: () => ({ animateTo: (_, apply) => apply() }) });
   const groups = () => Array.from(sidebar.sections());
   const ids = group => Array.from(group.threads, item => item.id);

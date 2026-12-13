@@ -1,10 +1,9 @@
 // Run after devecocli build. Replay emitted image properties and native modal ownership.
 // This checks the real call sites; it does not simulate native image painting.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
-const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText;
+const compile = text => compileScript(text);
 function component(name) {
   const relative = 'entry/src/main/ets/views/' + name;
   const source = path.join(root, relative + '.ets');
@@ -125,7 +124,7 @@ const overlayUi = new Proxy({}, { get: (_, name) => (...args) => {
     else if (sheet?.owner === owner) sheet = undefined;
   }
 } });
-const overlays = { exports: {}, Radius: { sheet: {} }, Column: overlayUi, ModalTransition: {}, ResponseType: {}, IS_PC: false };
+const overlays = { exports: {}, Radius: { sheet: {} }, Column: overlayUi, ModalTransition: {}, ResponseType: {}, SheetType: {}, IS_PC: false, $r: value => value };
 vm.runInNewContext(compile(`exports.bind = function() { ${bindings} };`), overlays);
 const view = Object.assign(imagePreview(0), { previewing: true, documentOpen: false, actions() {},
   observeComponentCreation2(callback) { callback(++owner, false); } });

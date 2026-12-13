@@ -2,8 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 function probe(file, name, methods, globals = {}, extra = []) {
   const built = debugArtifact(file);
   const tree = ts.createSourceFile(built, fs.readFileSync(built, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -11,10 +10,8 @@ function probe(file, name, methods, globals = {}, extra = []) {
   const selected = cls.members.filter(n => methods.includes(n.name?.getText(tree)));
   assert.equal(selected.length, methods.length);
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(classes.filter(n => extra.includes(n.name.text)).map(n => n.getText(tree)).join('\n') +
-    'class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;', {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports, ...globals });
+  vm.runInNewContext(compileModule(classes.filter(n => extra.includes(n.name.text)).map(n => n.getText(tree)).join('\n') +
+    'class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;'), { exports, ...globals });
   return exports.Probe;
 }
 const timing = { desktop: 120, enter: 'enter' };
@@ -55,9 +52,7 @@ const displays = new Map([[7, { width: 1019, height: 1360, xDPI: 200, yDPI: 200 
 const fallbackScreen = { width: 1440, height: 1920, xDPI: 200, yDPI: 200 };
 const warnings = [];
 const screenSource = path.join(root, 'entry/src/main/ets/common/FullscreenTransition.ets');
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(screenSource, 'utf8'), { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021
-} }).outputText, { exports: screenExports, require(name) {
+vm.runInNewContext(compileModule(fs.readFileSync(screenSource, 'utf8')), { exports: screenExports, require(name) {
   if (name === '../model/Diagnostics') { return { Diagnostics: { log: (...args) => warnings.push(args) } }; }
   assert.equal(name, '@kit.ArkUI');
   return { display: { getDisplayByIdSync(id) {

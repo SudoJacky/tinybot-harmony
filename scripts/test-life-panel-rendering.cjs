@@ -2,8 +2,7 @@
 // Method-only controller tests cannot detect stale objects captured by those rows.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 function renderer(name) {
   const input = path.join(root, 'entry/src/main/ets/views', name + '.ets');
@@ -46,9 +45,7 @@ function renderer(name) {
     NestedScrollMode: { PARENT_FIRST: 'parent', SELF_FIRST: 'self' }, BorderStyle: {}, PanelGridGuide: class {}, GestureMode: {}, PanDirection: { Vertical: 'vertical' }, ScrollDirection: {Vertical:1,None:0}, BarState: {}, FontWeight: {}, FlexAlign: {}, TextAlign: {}, HorizontalAlign: {}, Alignment: {TopStart:'top-start',BottomEnd:'bottom-end'},
     GesturePriority: {}, GestureMask: {}, GestureJudgeResult: { REJECT: 0, CONTINUE: 1 }, BarStyle: {}, SheetType: {}, SheetSize: {}, Gesture: element('gesture') };
   for (const name of ['__Common__','Column','Row','Scroll','Stack','Shape','Path','Button','Blank','Text','TextInput','If','ForEach','Checkbox','List','ListItem','Refresh','SymbolGlyph','LoadingProgress','Menu','MenuItem','MenuItemGroup','NavDestination']) globals[name] = element(name);
-  vm.runInNewContext(ts.transpileModule('export class Probe {' + methods + '}', { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-  } }).outputText, globals);
+  vm.runInNewContext(compileModule('export class Probe {' + methods + '}'), globals);
   const view = new globals.exports.Probe();
   const invoke = (id, callback, initial) => { const previous = active; active = id; try { callback(id, initial); } finally { active = previous; } };
   Object.assign(view, {

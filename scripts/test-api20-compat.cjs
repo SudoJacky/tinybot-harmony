@@ -2,13 +2,10 @@
 // Covers the runtime capability gate, the redirect-safe transport, empty bitmap creation,
 // PDF text fallback and the validated web-reading hop loop.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const t = (key, values = []) => key.replace(/\{(\d+)\}/g, (_, i) => String(values[i]));
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-} }).outputText;
+const compile = source => compileModule(source, { decorators: true });
 
 // --- fake native HTTP surface -------------------------------------------------------------
 let httpCalls = [], httpResponse, httpFailure, interceptorChains = 0, aborted = 0;

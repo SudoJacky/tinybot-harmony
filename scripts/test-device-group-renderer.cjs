@@ -1,8 +1,7 @@
 // Build first. Check that the compiler wires both execution modes into the shared ArkUI chat.
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts } = require('./arkts-test.cjs');
 
 function compiledTree(relative) {
   const source = path.join(root, relative + '.ets');

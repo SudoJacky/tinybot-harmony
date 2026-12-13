@@ -14,6 +14,14 @@ devecocli build
 
 很多脚本读取的是编译产物——**先构建，再运行**。文中标注“需构建”的项在没有产物时会失败，这不是代码回归。
 
+## 生成资源与测试缓存
+
+`.github/workflows/generated.yml` 在相关拉取请求和主分支推送时检查语言目录、内置 Skill 和离线脚本，并并行验证 `scripts/charts`、`scripts/math`、`scripts/office` 三组产物。每组在自己的目录运行 `npm ci --ignore-scripts` 和 `npm run check`。这些检查无需 DevEco、签名文件或根目录的 npm 依赖。
+
+生成器共用 `scripts/generated.cjs`。加 `--check` 只比较内容，正常生成时只写入变化的文件。文本统一比较换行符，gzip 文件比较解压后的内容。
+
+`scripts/arkts-test.cjs` 统一使用 DevEco 自带的 TypeScript。一次测试运行中，子进程按源码和装饰器选项复用转译结果。`createEtsLoader()` 从 `entry/src/main/ets/` 加载模块，系统依赖由测试显式提供。每个脚本仍在独立进程中执行，模块、模拟服务和会话数据彼此隔离。运行结束时清理本轮临时目录。单独执行某个脚本也能得到独立的验证结果。
+
 ## 两个系统版本
 
 同一个 HAP 同时面向 HarmonyOS 6（API 20）与 HarmonyOS 7（API 26）。行为脚本用 `deviceInfo.sdkApiVersion` 模拟两条分支：26 走原有 http 与材质实现，20 走 rcp 传输与普通界面，因此不需要两台设备也能覆盖分支逻辑；真机/模拟器仍要跑一遍交互：

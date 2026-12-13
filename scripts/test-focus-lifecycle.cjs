@@ -1,8 +1,7 @@
 // Build first. Drive emitted callbacks with independent native-render, timer and navigation clocks.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 function fixture(name, names, state) {
   const file = `entry/src/main/ets/views/${name}`;
   const built = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug', file + '.ts');
@@ -12,9 +11,8 @@ function fixture(name, names, state) {
   const helpers = tree.statements.filter(n => ts.isClassDeclaration(n) && n.heritageClauses?.some(h => h.getText(tree).includes('FrameCallback')));
   const frames = [], timers = [], focus = [], logs = [], exports = {};
   let ready = false;
-  vm.runInNewContext(ts.transpileModule(helpers.map(n => n.getText(tree)).join('\n') +
-    `class Probe { ${cls.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} } exports.Probe = Probe;`,
-    { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, {
+  vm.runInNewContext(compileScript(helpers.map(n => n.getText(tree)).join('\n') +
+    `class Probe { ${cls.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} } exports.Probe = Probe;`), {
     exports, FrameCallback: class {}, Edge: { Top: 0, Bottom: 1 }, t: text => text,
     curves: { springMotion: (...parameters) => parameters },
     Diagnostics: { acceptsLog: () => true, log: (...args) => logs.push(args) },

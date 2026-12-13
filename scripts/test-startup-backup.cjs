@@ -1,13 +1,12 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 let saved, working, files, info, failFlush, syncs, listings, synced, items, syncError;
 const store = { getSync: (k,d) => working.has(k) ? working.get(k) : d, putSync: (k,v) => working.set(k,v),
   flushSync() { if(failFlush) throw Error('flush failed'); saved=new Map(working); } };
 const cloud = { sync:async()=>{syncs++;if(syncError)throw syncError;return synced;},list:async()=>{listings++;return items;} };
 const cache = new Map();
-function compile(text) {return ts.transpileModule(text,{compilerOptions:{target:ts.ScriptTarget.ES2021,module:ts.ModuleKind.CommonJS}}).outputText;}
+function compile(text) {return compileModule(text);}
 function load(name) {
   const file=path.resolve(root,name.endsWith('.ets')?name:name+'.ets');if(cache.has(file))return cache.get(file);
   const exports={};cache.set(file,exports);

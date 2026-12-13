@@ -5,8 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { randomUUID } = require('node:crypto');
-const studio = process.env.DEVECO_STUDIO_HOME || 'C:/Program Files/Huawei/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tinybot-board-widget-'));
 const published = new Map(), modules = new Map();
@@ -57,8 +56,7 @@ function load(id) {
   if (mocks[id]) return mocks[id];
   if (modules.has(id)) return modules.get(id);
   const exports = {}; modules.set(id, exports);
-  const code = ts.transpileModule(fs.readFileSync(path.join(root, id + '.ets'), 'utf8'),
-    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText;
+  const code = compileModule(fs.readFileSync(path.join(root, id + '.ets'), 'utf8'));
   vm.runInThisContext('(function(exports,require){' + code + '\n})', { filename: id })(exports,
     name => load(name.startsWith('.') ? path.posix.join(path.posix.dirname(id), name) : name));
   return exports;

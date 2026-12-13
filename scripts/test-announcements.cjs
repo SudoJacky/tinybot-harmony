@@ -1,11 +1,8 @@
 // Exercise the real feed parser, native transport/preferences adapter and startup dialog handler.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-} }).outputText;
+const compile = source => compileModule(source, { decorators: true });
 function load(file, imports = {}) {
   const exports = {};
   vm.runInNewContext(compile(fs.readFileSync(path.join(root, file), 'utf8')), { exports, Observed: value => value,

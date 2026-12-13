@@ -1,33 +1,17 @@
 // Exercise real SessionService, AgentRuntime, tool dispatch and delegated sessions.
+const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
-const root = path.resolve('entry/src'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText,
-    { exports, Observed: cls => cls, setTimeout, clearTimeout, console, require: id => {
-      if (id === '@ohos/hypium') return {};
-      if (!id.startsWith('.')) throw Error('Unexpected platform dependency ' + id);
-      return load(path.resolve(path.dirname(file), id));
-    } }, { filename: file });
-  return exports;
-}
-const { Fixture, seed } = load(root + '/test/SessionService.test');
-const { ChatViewModel } = load(root + '/main/ets/viewmodel/ChatViewModel');
-const { TOOL_GROUPS, BASIC_FILE_TOOLS, TOOL_CAPABILITIES, OPTIONAL_TOOL_NAMES, MANAGED_TOOL_NAMES } = load(root + '/main/ets/model/ToolGroups');
-const { SkillTools } = load(root + '/main/ets/services/SkillTools');
-const { validateToolSelection, toolEnabled, normalizeDisabledTools } = load(root + '/main/ets/model/AgentMode');
-const { SelectedTools } = load(root + '/main/ets/services/SelectedTools');
-const { RuleTools } = load(root + '/main/ets/services/RuleTools');
-const { Cancellation } = load(root + '/main/ets/services/Cancellation');
-const { AgentRuntime } = load(root + '/main/ets/services/AgentRuntime');
-const { ProviderRegistry } = load(root + '/main/ets/services/providers/ProviderRegistry');
-const { parseAppData } = load(root + '/main/ets/model/Conversation');
+const root = path.resolve('entry/src');
+const { ChatViewModel } = load('viewmodel/ChatViewModel');
+const { TOOL_GROUPS, BASIC_FILE_TOOLS, TOOL_CAPABILITIES, OPTIONAL_TOOL_NAMES, MANAGED_TOOL_NAMES } = load('model/ToolGroups');
+const { SkillTools } = load('services/SkillTools');
+const { validateToolSelection, toolEnabled, normalizeDisabledTools } = load('model/AgentMode');
+const { SelectedTools } = load('services/SelectedTools');
+const { RuleTools } = load('services/RuleTools');
+const { Cancellation } = load('services/Cancellation');
+const { AgentRuntime } = load('services/AgentRuntime');
+const { ProviderRegistry } = load('services/providers/ProviderRegistry');
+const { parseAppData } = load('model/Conversation');
 const clean = value => JSON.parse(JSON.stringify(value));
 const all = Array.from(TOOL_GROUPS.flatMap(group => group.tools));
 const optional = Array.from(OPTIONAL_TOOL_NAMES);
@@ -44,7 +28,7 @@ function fixture(data = seed()) {
   const f = new Fixture(data), calls = [];
   // SessionService and AgentRuntime supply these definitions.
   const owned = MANAGED_TOOL_NAMES.filter(name => !['search_user_guide', 'list_skills', 'read_skill'].includes(name))
-    .concat(['mcp_manage', 'orchestrate']);
+    .concat(['mcp_manage', 'orchestrate', 'session_search']);
   f.resources.agentTools = { definitions: () => all.filter(name => !name.startsWith('team_') && !owned.includes(name)).map(def),
     execute: async incoming => { calls.push(incoming.function.name); return JSON.stringify({ ok: true, content: '[1,2]' }); } };
   const registry = new ProviderRegistry(); registry.register(f.provider);
@@ -52,8 +36,10 @@ function fixture(data = seed()) {
   f.calls = calls; return f;
 }
 async function main() {
-  assert.equal(all.length, 67); assert.equal(new Set(all).size, 67); assert.equal(BASIC_FILE_TOOLS.length, 6);
-  assert.equal(optional.length, 50);
+  assert.equal(new Set(all).size, all.length, 'Each tool belongs to one permission group');
+  assert.deepEqual(all.slice().sort(), [...BASIC_FILE_TOOLS, ...MANAGED_TOOL_NAMES, ...optional].sort());
+  assert.equal(BASIC_FILE_TOOLS.length, 6);
+  assert.equal(optional.length, 51);
   for (const name of ['list_mail_accounts', 'search_mail', 'read_mail']) assert.ok(all.includes(name));
   assert.ok(!all.includes('list_mini_apps')); assert.ok(!all.includes('publish_mini_app'));
   const retiredApps = seed(); retiredApps.productivity.options.miniAppsEnabled = true;
@@ -77,7 +63,7 @@ async function main() {
   const legacyMixed = seed(); legacyMixed.threads[0].agentMode = 'custom';
   legacyMixed.threads[0].disabledTools = ['read_tool_result', 'read_attachment'];
   assert.deepEqual(Array.from(parseAppData(JSON.stringify(legacyMixed)).threads[0].disabledTools).sort(),
-    ['read_attachment', 'read_reference', 'view_image']);
+    ['read_attachment', 'read_reference', 'session_search', 'view_image']);
   const covered = Array.from(TOOL_CAPABILITIES.flatMap(capability => capability.tools));
   assert.equal(TOOL_CAPABILITIES.length, 15);
   assert.equal(new Set(covered).size, optional.length); assert.deepEqual(covered.slice().sort(), optional.slice().sort());
@@ -91,7 +77,7 @@ async function main() {
   assert.equal(JSON.parse(await skillTools.execute(call('read_skill',{name:'enabled'}),new Cancellation())).content,'Enabled instructions');
   await assert.rejects(skillTools.execute(call('read_skill',{name:'disabled'}),new Cancellation()), error => error.code==='TOOL_UNAVAILABLE');
   assert.equal(JSON.parse(await skillTools.execute(call('list_skills'),new Cancellation())).find(skill => skill.name==='disabled').enabled,false);
-  const { seedBuiltinSkills } = load(root + '/main/ets/model/BuiltinSkills');
+  const { seedBuiltinSkills } = load('model/BuiltinSkills');
   const bundled = seed().extensions;
   seedBuiltinSkills(bundled);
   const nativeResources = path.resolve(root, 'main/resources/rawfile/skills');
@@ -273,15 +259,15 @@ async function main() {
   const memoryData = seed(); memoryData.productivity.options.autoMemory = true;
   memoryData.threads[0].agentMode='custom'; memoryData.threads[0].disabledTools=['memory'];
   const memory = fixture(memoryData); await memory.session.initialize(); await memory.session.setDisabledTools(optional);
-  let reviews=0; memory.session.reviewMemory = async () => { reviews++; };
   memory.provider.respond = async index => index===0 ? reply(call('memory',{operations:[]})) : reply();
   memory.session.setDraft('remember this'); await memory.session.send();
   assert.ok(memory.provider.requests[0].tools.some(tool => tool.function.name==='memory'));
-  assert.equal(memory.session.active.messages.at(-1).steps[0].tools[0].status,'complete'); assert.equal(reviews,1);
+  assert.equal(memory.session.active.messages.at(-1).steps[0].tools[0].status,'complete');
+  assert.equal(memory.session.active.memoryPending?.length, 1, 'Short conversations queue a later review');
   await memory.session.setSettingsToggle('autoMemory',false);
   memory.provider.respond=async()=>reply(); memory.session.setDraft('memory off'); await memory.session.send();
   assert.ok(!memory.provider.requests.at(-1).tools.some(tool => tool.function.name==='memory'));
-  assert.equal(reviews,1);
+  assert.ok(!memory.session.active.memoryPending?.length, 'Disabling autoMemory clears pending reviews and queues no new work');
   assert.equal(memory.session.active.messages.at(-1).status, 'complete');
   console.log('PASS autoMemory is the single switch for memory tools/background review, including legacy overrides and all optional capabilities off');
 }

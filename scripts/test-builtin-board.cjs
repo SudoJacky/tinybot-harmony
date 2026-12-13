@@ -1,11 +1,10 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),ets=path.join(root,'entry/src/main/ets');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(path.join(studio,'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const modules=new Map(),cards=new Map(),boards=[];let publishes=[],creates=0,failId='',accounts=[];
 const copy=value=>JSON.parse(JSON.stringify(value));
 function load(name){name=path.posix.normalize(name);if(modules.has(name))return modules.get(name);const exports={};modules.set(name,exports);
- vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(ets,name+'.ets'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,
+ vm.runInNewContext(compileModule(fs.readFileSync(path.join(ets,name+'.ets'),'utf8')),
  {exports,Date,TextDecoder,require:id=>id.startsWith('@kit.')?id==='@kit.ArkTS'?{util:{TextDecoder:{create:()=>({decodeToString:bytes=>new TextDecoder().decode(bytes)})}}}:{}:load(path.posix.join(path.posix.dirname(name),id))});return exports;}
 modules.set('model/WorkspaceStore',{WorkspaceStore:class{async ensureThread(id){assert.equal(id,'tinybot-builtins');}}});
 modules.set('services/ProviderBalanceSource',{ProviderBalanceSource:{accounts:()=>copy(accounts)}});

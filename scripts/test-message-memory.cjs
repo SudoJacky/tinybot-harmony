@@ -1,14 +1,11 @@
 // Run after a debug build. Test the actual callbacks without a keyboard, a provider, or persistent storage.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
-const ts = require(path.join(process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio'),
-  'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const compilerOptions = { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS };
+const { ts, compileModule } = require('./arkts-test.cjs');
 const t = (text, args = []) => text.replace('{0}', args[0]);
 const helpers = {};
 for (const file of ['model/MemorySuggestions', 'common/EditorDiscard']) {
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('entry/src/main/ets/' + file + '.ets', 'utf8'),
-    { compilerOptions }).outputText, { exports: helpers, require: () => ({ t }), $r: key => key });
+  vm.runInNewContext(compileModule(fs.readFileSync('entry/src/main/ets/' + file + '.ets', 'utf8')), { exports: helpers, require: () => ({ t }), $r: key => key });
 }
 
 const logs = [];
@@ -18,8 +15,7 @@ function panel(file, name, keys, props) {
   const cls = tree.statements.find(item => ts.isClassDeclaration(item) && item.name.text === name);
   const methods = keys.map(key => cls.members.find(item => item.name?.getText(tree) === key).getText(tree));
   const out = {};
-  vm.runInNewContext(ts.transpileModule('class Probe {' + methods.join('\n') + '} exports.Probe = Probe;',
-    { compilerOptions }).outputText, { exports: out, ...helpers, t, Space: { sm: 8 }, Diagnostics: { log: (...args) => logs.push(args) } });
+  vm.runInNewContext(compileModule('class Probe {' + methods.join('\n') + '} exports.Probe = Probe;'), { exports: out, ...helpers, t, Space: { sm: 8 }, Diagnostics: { log: (...args) => logs.push(args) } });
   return Object.assign(new out.Probe(), props);
 }
 

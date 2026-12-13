@@ -2,12 +2,9 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021
-} }).outputText;
+const compile = source => compileModule(source);
 const serviceCode = compile(fs.readFileSync(path.join(root, 'services/CloudBackup.ets'), 'utf8'));
 const snapshots = {};
 vm.runInNewContext(compile(fs.readFileSync(path.join(root, 'model/BackupSnapshots.ets'), 'utf8')), { exports: snapshots });

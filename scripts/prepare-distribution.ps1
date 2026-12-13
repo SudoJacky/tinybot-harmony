@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$StudioRoot = $env:DEVECO_STUDIO_HOME,
     [string]$OutputDirectory,
@@ -13,12 +13,7 @@ if (-not $StudioRoot) {
 $projectRoot = Split-Path $PSScriptRoot -Parent
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-function Read-ZipText($Archive, [string]$Name) {
-    $entry = $Archive.GetEntry($Name)
-    if ($null -eq $entry) { throw "Missing archive entry: $Name" }
-    $reader = New-Object System.IO.StreamReader($entry.Open())
-    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
-}
+. (Join-Path $PSScriptRoot 'release-hap.ps1')
 
 function Read-NativeBuildId([string]$ReadElf, [string]$Path) {
     $notes = & $ReadElf -n $Path
@@ -30,11 +25,8 @@ function Read-NativeBuildId([string]$ReadElf, [string]$Path) {
 
 Push-Location $projectRoot
 try {
-    $nodePath = Join-Path $StudioRoot 'tools/node/node.exe'
-    $json5Path = Join-Path $StudioRoot 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/json5'
-    $sourceJson = & $nodePath -e 'const fs=require(''fs'');const j=require(process.argv[1]);process.stdout.write(JSON.stringify(j.parse(fs.readFileSync(process.argv[2],''utf8''))));' $json5Path (Join-Path $projectRoot 'AppScope/app.json5')
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot read source app configuration.' }
-    $sourceApp = ($sourceJson | ConvertFrom-Json).app
+    $sourceApp = Read-TinybotSourceApp $projectRoot $StudioRoot
+    if ($sourceApp.bundleName -ne 'com.sudojacky.tinybot') { throw 'Bundle name mismatch.' }
     $baseName = "Tinybot-$($sourceApp.versionName)-$($sourceApp.versionCode)-release-UNSIGNED"
     if (-not $OutputDirectory) {
         $OutputDirectory = Join-Path $projectRoot "artifacts/distribution/Tinybot-$($sourceApp.versionName)-$($sourceApp.versionCode)-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
@@ -65,77 +57,33 @@ try {
     foreach ($required in @($appPath, $symbolsPath)) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing build output: $required" }
     }
-    $hapBytes = $null
-    $nativeLibraries = @()
+    $release = Read-TinybotReleaseApp $appPath $sourceApp
+    $pack = $release.Pack
+    $manifest = $release.Manifest
+    $abi = 'arm64-v8a'
+    $nativeHash = $release.SandboxHash
     $readElf = Join-Path $StudioRoot 'sdk/default/openharmony/native/llvm/bin/llvm-readelf.exe'
-    $appArchive = [IO.Compression.ZipFile]::OpenRead($appPath)
-    try {
-        $pack = (Read-ZipText $appArchive 'pack.info') | ConvertFrom-Json
-        $hapEntries = @($appArchive.Entries | Where-Object { $_.FullName.EndsWith('.hap') })
-        if ($hapEntries.Count -ne 1) { throw 'Expected exactly one HAP. Update this script for additional modules.' }
-        foreach ($entry in $appArchive.Entries) {
-            if ($entry.FullName -notin @('entry-default.hap', 'pack.info', 'pac.json')) { throw "Unexpected APP entry: $($entry.FullName)" }
-        }
-        $hapBytes = New-Object IO.MemoryStream
-        $hapStream = $hapEntries[0].Open()
-        try { $hapStream.CopyTo($hapBytes) } finally { $hapStream.Dispose() }
-        $hapBytes.Position = 0
-        $hapArchive = [IO.Compression.ZipArchive]::new($hapBytes, [IO.Compression.ZipArchiveMode]::Read, $true)
-        try {
-            $manifest = (Read-ZipText $hapArchive 'module.json') | ConvertFrom-Json
-            if ($manifest.app.debug -ne $false) { throw 'Refusing to distribute a debug build.' }
-            if ($manifest.app.bundleName -ne 'com.sudojacky.tinybot' -or $manifest.app.bundleName -ne $sourceApp.bundleName) { throw 'Bundle name mismatch.' }
-            if ($manifest.app.versionCode -ne $sourceApp.versionCode -or $manifest.app.versionName -ne $sourceApp.versionName) { throw 'Version mismatch: rebuild first.' }
-            if ($pack.summary.app.bundleName -ne $sourceApp.bundleName -or $pack.summary.app.version.code -ne $sourceApp.versionCode) { throw 'APP and HAP metadata disagree.' }
-            if ($pack.summary.modules[0].apiVersion.releaseType -ne 'Release') { throw 'Expected a Release SDK package.' }
-            foreach ($entry in $hapArchive.Entries) {
-                if ($entry.FullName -match '(?i)(\.(p12|p7b|pem|key|keystore)$|(^|/)(\.env|build-profile\.json5)$)') { throw "Unexpected sensitive file in HAP: $($entry.FullName)" }
-            }
-            if (-not ($hapArchive.Entries | Where-Object { $_.FullName.EndsWith('/THIRD_PARTY_NOTICES.txt') })) { throw 'Third-party notices missing from HAP.' }
-            $packagedAbis = @($hapArchive.Entries | Where-Object { $_.FullName -match '^libs/[^/]+/[^/]+\.so$' } |
-                ForEach-Object { $_.FullName.Split('/')[1] } | Sort-Object -Unique)
-            if ($packagedAbis.Count -ne 1 -or $packagedAbis[0] -ne 'arm64-v8a') {
-                throw 'Expected an arm64-only release package.'
-            }
-            # Preserve matching unstripped binaries for the architectures actually shipped.
-            foreach ($abi in $packagedAbis) {
-                $library = "libs/$abi/libtinybot_sandbox.so"
-                $nativeEntry = $hapArchive.GetEntry($library)
-                if ($null -eq $nativeEntry) { throw "Native sandbox missing from HAP: $library" }
-                $nativeStream = $nativeEntry.Open()
-                $hasher = [Security.Cryptography.SHA256]::Create()
-                try { $nativeHash = [BitConverter]::ToString($hasher.ComputeHash($nativeStream)).Replace('-', '').ToLowerInvariant() }
-                finally { $hasher.Dispose(); $nativeStream.Dispose() }
-                $strippedPath = Join-Path $projectRoot "entry/build/default/intermediates/stripped_native_libs/default/$abi/libtinybot_sandbox.so"
-                $symbolPath = Join-Path $projectRoot "entry/build/default/intermediates/cmake/default/obj/$abi/libtinybot_sandbox.so"
-                if ((Get-FileHash -LiteralPath $strippedPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $nativeHash) {
-                    throw "Packaged native library is stale: $abi"
-                }
-                $buildId = Read-NativeBuildId $readElf $strippedPath
-                if ((Read-NativeBuildId $readElf $symbolPath) -ne $buildId) { throw "Native symbols do not match HAP: $abi" }
-                $sections = & $readElf -S $symbolPath
-                if ($LASTEXITCODE -ne 0 -or ($sections -join "`n") -notmatch '\.debug_info\s') { throw "Native debug symbols missing: $abi" }
-                $nativeLibraries += [ordered]@{ abi = $abi; path = $library; sha256 = $nativeHash; buildId = $buildId }
-            }
-        } finally { $hapArchive.Dispose() }
-
-        foreach ($folder in @('packages', 'symbols', 'assets', 'screenshots', 'licenses', 'policies')) {
-            New-Item -ItemType Directory -Path (Join-Path $OutputDirectory $folder) -Force | Out-Null
-        }
-        Copy-Item -LiteralPath $appPath -Destination (Join-Path $OutputDirectory "packages/$baseName.app")
-        [IO.File]::WriteAllBytes((Join-Path $OutputDirectory "packages/$baseName.hap"), $hapBytes.ToArray())
-    } finally {
-        $appArchive.Dispose()
-        if ($null -ne $hapBytes) { $hapBytes.Dispose() }
+    $strippedPath = Join-Path $projectRoot "entry/build/default/intermediates/stripped_native_libs/default/$abi/libtinybot_sandbox.so"
+    $symbolPath = Join-Path $projectRoot "entry/build/default/intermediates/cmake/default/obj/$abi/libtinybot_sandbox.so"
+    if ((Get-FileHash -LiteralPath $strippedPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $nativeHash) {
+        throw "Packaged native library is stale: $abi"
     }
+    $buildId = Read-NativeBuildId $readElf $strippedPath
+    if ((Read-NativeBuildId $readElf $symbolPath) -ne $buildId) { throw "Native symbols do not match HAP: $abi" }
+    $sections = & $readElf -S $symbolPath
+    if ($LASTEXITCODE -ne 0 -or ($sections -join "`n") -notmatch '\.debug_info\s') { throw "Native debug symbols missing: $abi" }
+    $nativeLibraries = @([ordered]@{ abi = $abi; path = "libs/$abi/libtinybot_sandbox.so"; sha256 = $nativeHash; buildId = $buildId })
 
+    foreach ($folder in @('packages', 'symbols', 'assets', 'screenshots', 'licenses', 'policies')) {
+        New-Item -ItemType Directory -Path (Join-Path $OutputDirectory $folder) -Force | Out-Null
+    }
+    Copy-Item -LiteralPath $appPath -Destination (Join-Path $OutputDirectory "packages/$baseName.app")
+    [IO.File]::WriteAllBytes((Join-Path $OutputDirectory "packages/$baseName.hap"), $release.HapBytes)
+    $release = $null
     Copy-Item -LiteralPath $symbolsPath -Destination (Join-Path $OutputDirectory 'symbols/app-symbol.zip')
-    foreach ($library in $nativeLibraries) {
-        $abi = $library.abi
-        $nativeDestination = Join-Path $OutputDirectory "symbols/native/$abi"
-        New-Item -ItemType Directory -Path $nativeDestination -Force | Out-Null
-        Copy-Item -LiteralPath (Join-Path $projectRoot "entry/build/default/intermediates/cmake/default/obj/$abi/libtinybot_sandbox.so") -Destination $nativeDestination
-    }
+    $nativeDestination = Join-Path $OutputDirectory "symbols/native/$abi"
+    New-Item -ItemType Directory -Path $nativeDestination -Force | Out-Null
+    Copy-Item -LiteralPath $symbolPath -Destination $nativeDestination
     Copy-Item -LiteralPath 'AppScope/resources/base/media/tinybot_icon.png' -Destination (Join-Path $OutputDirectory 'assets/tinybot-icon.png')
     Copy-Item -Path 'docs/distribution/*.txt' -Destination $OutputDirectory
     Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $OutputDirectory 'licenses/APACHE-2.0.txt')

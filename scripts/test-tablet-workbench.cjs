@@ -1,13 +1,11 @@
 // Build first: exercise production window callbacks and emitted editor/preview handlers.
+const { load, Fixture } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 function sourceModule(file, globals = {}) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-  } }).outputText, { exports, ...globals });
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, file), 'utf8')), { exports, ...globals });
   return exports;
 }
 const { WorkbenchLayout } = sourceModule('entry/src/main/ets/model/WorkbenchLayout.ets');
@@ -28,9 +26,7 @@ function probe(file, name, methods, globals = {}, constants = []) {
     node.declarationList.declarations.some(declaration => constants.includes(declaration.name.getText(tree))));
   const source = `${declarations.map(n => n.getText(tree)).join('\n')}
 class Probe { ${selected.map(n => n.getText(tree)).join('\n')} } exports.Probe = Probe;`;
-  vm.runInNewContext(ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports, ...globals });
+  vm.runInNewContext(compileScript(source), { exports, ...globals });
   return exports.Probe;
 }
 
@@ -1049,9 +1045,7 @@ function visit(node) {
 }
 visit(cls); assert.ok(handler, 'Locate the actual side-preview interaction handler');
 const previewExports = {};
-vm.runInNewContext(ts.transpileModule('exports.bind = function() { return (' + handler + '); };', {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: previewExports });
+vm.runInNewContext(compileScript('exports.bind = function() { return (' + handler + '); };'), { exports: previewExports });
 let interaction;
 const preview = { threadId: 'owner-thread', messageId: 'owner-message', app: { active: { id: 'different-thread' },
   interactUi(...args) { interaction = args; } } };
@@ -1258,9 +1252,7 @@ function findInlineCard(node) {
 }
 findInlineCard(bubble.cls); assert.ok(inlineArguments, 'Locate the actual final-answer preview card');
 const inlineExports = {};
-vm.runInNewContext(ts.transpileModule('exports.bind = function(entry, partIndex) { return (' + inlineArguments + '); };', {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: inlineExports });
+vm.runInNewContext(compileScript('exports.bind = function(entry, partIndex) { return (' + inlineArguments + '); };'), { exports: inlineExports });
 let inspectedTarget;
 const inlineBubble = { message: { id: 'answer' }, previewInspectable: true, inspectedPreviewId: 'final-preview',
   answerParts: () => [{ preview: { id: 'final-preview' } }], onInspectPreview: (...args) => { inspectedTarget = args; } };
@@ -1271,26 +1263,9 @@ console.log('PASS emitted final-answer preview wires side-panel availability, ac
 
 
 // Use the real session/runtime and a gated streaming provider, without any network or credentials.
-const modules = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (modules.has(file)) return modules.get(file);
-  const exports = {}; modules.set(file, exports);
-  let content = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) content += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(content, { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, setTimeout, clearTimeout, console, require: id => {
-    if (id === '@ohos/hypium') return {};
-    if (!id.startsWith('.')) throw Error('Unexpected dependency ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
 (async () => {
-  const { Fixture } = load(path.join(root, 'entry/src/test/SessionService.test'));
-  const { ChatViewModel } = load(path.join(root, 'entry/src/main/ets/viewmodel/ChatViewModel'));
-  const { stepPreviews } = load(path.join(root, 'entry/src/main/ets/model/PublishedPreview'));
+  const { ChatViewModel } = load('viewmodel/ChatViewModel');
+  const { stepPreviews } = load('model/PublishedPreview');
   const SidePreview = probe('views/PreviewPanel', 'PreviewPanel', ['message', 'previews'], { stepPreviews });
   const publishedStep = { content: '', tools: [{ status: 'complete', call: { id: 'publish', function: { name: 'publish_preview' } },
     output: JSON.stringify({ path: 'demo.html', title: 'Demo', previewId: 'pv_final', reference: '[[tinybot-preview:pv_final]]' }),

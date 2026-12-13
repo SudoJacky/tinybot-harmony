@@ -1,31 +1,10 @@
 // View-model regression checks; ArkUI rendering is verified separately on device.
 // Run: node scripts/test-chat-disclosures.cjs
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || 'D:/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src/main/ets');
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {};
-  cache.set(file, exports);
-  const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText;
-  vm.runInNewContext(compiled, { exports, Observed: cls => cls,
-    require: id => {
-      if (!id.startsWith('.')) throw Error('Unexpected platform dependency: ' + id);
-      return load(path.resolve(path.dirname(file), id));
-    }
-  }, { filename: file });
-  return exports;
-}
-const { ThreadViewModel } = load(path.join(root, 'viewmodel/SessionViewModels'));
-const { buildTimeline } = load(path.join(root, 'model/ProcessPresentation'));
+const { createEtsLoader } = require('./arkts-test.cjs');
+const load = createEtsLoader({ decorators: true });
+const { ThreadViewModel } = load('viewmodel/SessionViewModels');
+const { buildTimeline } = load('model/ProcessPresentation');
 const call = id => ({ call: { id, type: 'function', function: { name: 'read_file', arguments: '{}' } }, status: 'running', output: '' });
 const message = id => ({ id, role: 'assistant', content: '', error: '', status: 'generating',
   steps: [{ content: '', reasoningContent: 'Inspecting files', tools: [call('read-1')] }] });
@@ -84,8 +63,8 @@ assert.equal(reloaded.messages[0].disclosures.get('tool-read-1').detailPage, 0);
 assert.equal(Object.hasOwn(data.messages[0], 'disclosures'), false);
 console.log('PASS message isolation and compact history defaults without persisted UI state');
 
-const { summarizeUsage } = load(path.join(root, 'model/MessageUsage'));
-const { UsageStream } = load(path.join(root, 'model/Usage'));
+const { summarizeUsage } = load('model/MessageUsage');
+const { UsageStream } = load('model/Usage');
 const usageRecord = tokens => ({ id: 'u', provider: 'p', model: 'm', startedAt: 1, durationMs: 800, status: 'complete', tokens });
 // Unequal inputs must be weighted by tokens, not averaged across requests.
 const combined = summarizeUsage([

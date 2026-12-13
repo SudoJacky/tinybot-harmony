@@ -1,15 +1,12 @@
 // Source-only behavioral regressions: real session/runtime/viewmodel, deterministic network and ordered storage.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
 function load(name) {
   const file = path.resolve(name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true,
-  } }).outputText, { exports, console, setTimeout, clearTimeout, Observed: x => x,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, console, setTimeout, clearTimeout, Observed: x => x,
     require: id => id.startsWith('@kit.') ? {} : load(path.resolve(path.dirname(file), id)) }, { filename: file });
   return exports;
 }
@@ -1191,6 +1188,8 @@ async function main() {
     const f = await fixture(), a = await start(f, 'a'); await until(() => f.requests.length === 1);
     const b = await start(f, 'b'); await until(() => f.requests.length === 2);
     const barrier = gate(); let writing = false;
+    let fullUpdates = 0;
+    f.session.subscribe(event => { if (event.data) fullUpdates++; });
     f.repository.beforeSave = async value => {
       if (!writing && value.extensions.skills.some(s => s.name === 'from-a')) { writing = true; await barrier.promise; }
     };
@@ -1202,6 +1201,9 @@ async function main() {
     const saved = JSON.parse(f.repository.saved);
     assert.ok(saved.extensions.skills.some(s => s.name === 'from-a')); assert.ok(saved.extensions.skills.some(s => s.name === 'from-b'));
     assert.equal(saved.extensions.browserPolicy, 'enabled');
+    assert.equal(fullUpdates, 0, 'Tool resource saves publish only settings');
+    assert.ok(f.app.extensions.skills.some(s => s.name === 'from-a'));
+    assert.ok(f.app.extensions.skills.some(s => s.name === 'from-b'));
     for (const id of ['a', 'b']) assert.equal(thread(f, id).messages.at(-1).steps[0].tools[0].status, 'complete');
     console.log('PASS concurrent tool resource writes and browser preference commit serialize without lost updates');
   }

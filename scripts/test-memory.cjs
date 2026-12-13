@@ -1,17 +1,7 @@
 // Real session/runtime code with scripted providers: no network, device or paid model requests.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText,
-    { exports, setTimeout, clearTimeout, console, Date, require: id => load(path.resolve(path.dirname(file), id)) }, { filename: file });
-  return exports;
-}
-const from = name => load(path.join(root, name));
+const assert = require('node:assert/strict');
+const { createEtsLoader } = require('./arkts-test.cjs');
+const from = createEtsLoader({ globals: { setTimeout, clearTimeout, console, Date } });
 const { applyMemoryOperations, parseMemoryOperations, MEMORY_REVIEW_PROMPT, memoryReviewTurns } = from('model/MemoryMaintenance');
 const { emptyData, parseAppData } = from('model/Conversation');
 const { defaultAssistantOptions } = from('model/AssistantOptions');

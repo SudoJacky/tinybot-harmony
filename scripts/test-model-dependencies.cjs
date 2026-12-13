@@ -1,7 +1,6 @@
 // Guard value dependencies after type erasure; interfaces may refer to each other freely.
 const fs = require('node:fs'), path = require('node:path');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const moduleExtensions = ['.ets', '.js'];
 function filesIn(directory) {
@@ -12,9 +11,7 @@ function filesIn(directory) {
 }
 const files = filesIn(root), graph = new Map(files.map(file => [file, []]));
 for (const file of files) {
-  const emitted = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText;
+  const emitted = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
   const tree = ts.createSourceFile(file + '.js', emitted, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   function imports(node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require' &&

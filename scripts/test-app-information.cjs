@@ -1,13 +1,10 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 let metadataError;
 let request;
 const exported = {};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'entry/src/main/ets/services/AppInformation.ets'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: exported, encodeURIComponent, require: id => {
+vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, 'entry/src/main/ets/services/AppInformation.ets'), 'utf8')), { exports: exported, encodeURIComponent, require: id => {
   if (id === '@kit.AppGalleryKit') return { commentManager: { showCommentDialog: context => request(context) } };
   assert.equal(id, '@kit.AbilityKit');
   return { bundleManager: { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 }, getBundleInfoForSelfSync: () => {
@@ -22,9 +19,7 @@ const ui = {};
 const context = { requestAppReview: exported.requestAppReview, t: (text, values = []) => text.replace('{0}', values[0] ?? ''),
   Diagnostics: { log() {} },
   $r: value => value, exports: ui };
-vm.runInNewContext(ts.transpileModule('export class Probe {\n' + source.slice(start, end) + '\n}', {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, context);
+vm.runInNewContext(compileModule('export class Probe {\n' + source.slice(start, end) + '\n}'), context);
 async function main() {
   const probe = new ui.Probe(); probe.appearance = { surface: 0 }; probe.ratingOpen = false;
   const requests = [], dialogs = []; let finish, failure, stopped = 0;

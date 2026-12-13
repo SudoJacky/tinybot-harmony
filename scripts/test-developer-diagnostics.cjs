@@ -1,14 +1,11 @@
 // Production collector, native adapter and compiled UI callbacks with observable platform effects.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 function evaluate(file, dependencies = {}, globals = {}) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, file + '.ets'), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true }
-  }).outputText, { exports, ...globals, require: id => {
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, file + '.ets'), 'utf8'), { decorators: true }), { exports, ...globals, require: id => {
     if (id in dependencies) return dependencies[id];
     if (id.startsWith('.')) return evaluate(path.relative(root, path.resolve(root, path.dirname(file), id)).replaceAll('\\', '/'), {}, globals);
     throw Error('Unmocked dependency ' + id);
@@ -65,8 +62,8 @@ const declaration = tree.statements.find(n => ts.isClassDeclaration(n) && n.name
 let polls = 0; const panelTimers = new Set();
 const uiContext = { exports: {}, t: (_key, args) => args.join('|'),
   setInterval: () => { panelTimers.add(++polls); return polls; }, clearInterval: id => panelTimers.delete(id) };
-vm.runInNewContext(ts.transpileModule('class Panel {' + declaration.members.filter(n => ['value', 'metricLine', 'syncTimer'].includes(n.name?.getText(tree)))
-  .map(n => n.getText(tree)).join('\n') + '} exports.Panel = Panel;', { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, uiContext);
+vm.runInNewContext(compileScript('class Panel {' + declaration.members.filter(n => ['value', 'metricLine', 'syncTimer'].includes(n.name?.getText(tree)))
+  .map(n => n.getText(tree)).join('\n') + '} exports.Panel = Panel;'), uiContext);
 const ui = new uiContext.exports.Panel();
 ui.stats = { metrics: [{ name: 'markdown.parse', count: 1, sum: 1, max: 1, p95Upper: 1, unit: 'ms' }] };
 const retainedRender = () => ui.metricLine('markdown.parse'); assert.match(retainedRender(), /^1\|/);
@@ -284,8 +281,7 @@ const settle = async () => { for (let i = 0; i < 2000; i++) await Promise.resolv
     if (file.endsWith('Diagnostics.ets')) return { Diagnostics: productionPerf };
     if (cache.has(file)) return cache.get(file);
     const exports = {}; cache.set(file, exports);
-    vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2021,
-      module: ts.ModuleKind.CommonJS, experimentalDecorators: true } }).outputText, { exports, setTimeout, clearTimeout,
+    vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, setTimeout, clearTimeout,
       Observed: x => x, require: id => id in native ? native[id] : loadProduction(path.resolve(path.dirname(file), id)) });
     return exports;
   }

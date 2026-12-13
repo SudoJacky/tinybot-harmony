@@ -1,8 +1,7 @@
 // Replay a newer snapshot through the current reader, real store and session commits.
 const fs = require('node:fs'), fsp = fs.promises, path = require('node:path'), os = require('node:os');
 const vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
 const io = {
   access: async file => { try { await fsp.access(file); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } },
@@ -12,9 +11,7 @@ function load(name) {
   const file = path.resolve(name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Error, console, setTimeout, clearTimeout, Observed: cls => cls, Concurrent: fn => fn,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Error, console, setTimeout, clearTimeout, Observed: cls => cls, Concurrent: fn => fn,
     require: id => {
       if (id === '@kit.CoreFileKit') return { fileIo: io };
       if (id === '@kit.ArkTS') return { util: { generateRandomUUID: require('node:crypto').randomUUID },

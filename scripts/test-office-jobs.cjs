@@ -5,8 +5,7 @@ const vm = require('node:vm');
 const { crc32, inflateRawSync } = require('node:zlib');
 const { randomUUID, createHash } = require('node:crypto');
 
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main');
 const library = fs.readFileSync(path.join(root, 'resources/rawfile/office/office.bundle.js'), 'utf8');
 const cache = new Map();
@@ -16,9 +15,7 @@ function load(name) {
   if (cache.has(file)) return cache.get(file);
   const exports = {};
   cache.set(file, exports);
-  const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true },
-  }).outputText;
+  const source = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
   vm.runInNewContext(source, { exports, setTimeout, clearTimeout, Observed: (type) => type, require: (id) => {
     if (id === '@kit.CryptoArchitectureKit') return { cryptoFramework: { createMd() {
       const hash = createHash('sha256');

@@ -3,8 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || 'C:/Program Files/Huawei/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const file = path.resolve(__dirname, '../entry/src/main/ets/entryability/EntryAbility.ets');
 const colors = [], failures = []; let dark = false, pc = false;
 let privacyAllowed = false, privacyChanged;
@@ -38,9 +37,7 @@ const kits = {
   '../services/LaunchActions': { LaunchActions: { receive: noOp, setForeground: noOp } }
 };
 const exportsObject = {};
-const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021
-} }).outputText;
+const compiled = compileModule(fs.readFileSync(file, 'utf8'));
 vm.runInNewContext(compiled, { AppStorage: { get: key => storage.get(key) ?? dark, setOrCreate: (key, value) => storage.set(key, value) },
   exports: exportsObject, require: id => kits[id] }, { filename: file });
 const ability = new exportsObject.default();

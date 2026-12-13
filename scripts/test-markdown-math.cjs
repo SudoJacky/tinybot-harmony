@@ -1,12 +1,9 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 function load(name, modules = {}) {
   const file = path.join(root, 'entry/src/main/ets', name + '.ets'), exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports, setTimeout, clearTimeout,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8')), { exports, setTimeout, clearTimeout,
     require: id => modules[id] || load(path.posix.join(path.posix.dirname(name), id), modules) });
   return exports;
 }

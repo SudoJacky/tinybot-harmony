@@ -1,12 +1,9 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 function load(file) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'entry/src/main/ets', file + '.ets'), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true }
-  }).outputText, { exports, Observed: value => value, require: id => load(path.posix.normalize(path.posix.join(path.posix.dirname(file), id))) });
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, 'entry/src/main/ets', file + '.ets'), 'utf8'), { decorators: true }), { exports, Observed: value => value, require: id => load(path.posix.normalize(path.posix.join(path.posix.dirname(file), id))) });
   return exports;
 }
 (async () => {
@@ -153,7 +150,7 @@ const source = methods('MarkdownView', 'DocumentView', ['refresh', 'syncChunks',
     'textOptions', 'textLayout', 'initialRender', 'invalidateMeasure', 'codeBlock', 'codeShown', 'codeLines', 'columnWidths', 'afterRender',
     'setVisibility', 'image', 'imageAlt', 'imageUrl', 'imagePreviewBuilder', 'aboutToAppear', 'aboutToDisappear']) + '\n' +
   methods('ChatPanel', 'ChatLayout', ['messageAreaChanged']);
-vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
+vm.runInNewContext(compileScript(source), sandbox);
 const releaseFrames = [];
 const makeBlock = block => Object.assign(new sandbox.exports.BlockView(), {
   getUIContext: () => ({ postFrameCallback: frame => releaseFrames.push(frame) }), visibilityRequest: 0,

@@ -1,9 +1,9 @@
 // Run after devecocli build. Retain keyed groups and execute the actual emitted update callbacks.
+const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const source = path.join(root, 'entry/src/main/ets/views/ThreadList.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/ThreadList.ts');
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build before testing');
@@ -78,16 +78,14 @@ globals.Checkbox = new Proxy({}, { get: (_, key) => key === 'select' ? value => 
   key === 'onChange' ? callback => { checkboxChange = callback; } : () => {} });
 // Execute the actual emitted custom content: a no-op stub would hide a missing Builder receiver.
 const menuSource = fs.readFileSync(path.join(path.dirname(emitted), '../common/MaterialMenu.ts'), 'utf8');
-vm.runInNewContext(ts.transpileModule(menuSource, { compilerOptions: {
-  target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-} }).outputText, globals);
+vm.runInNewContext(compileModule(menuSource), globals);
 globals.materialMenuContent = globals.exports.materialMenuContent;
-const names = ['filtered','threadProject','sections','section','sectionThreads','sectionTitle','groupOpen','visibleCount','onActivePath','lastBranch','loadMore','toggleGroup','sectionHeader','projectActions',
+const names = ['filtered','grouped','matchesFilter','threadProject','sections','section','sectionThreads','sectionTitle','groupOpen','visibleCount','onActivePath','lastBranch','loadMore','toggleGroup','sectionHeader','projectActions',
   'updateQuery','setScope','cloudPickerDisabled','loadWebDavConnections','openCloudPicker','projectSheetDisappeared',
   'locked','endSelection','selectThread','allSelected','selectAll','archiveSelected','confirmDeleteSelected'];
 const menuGeometry = tree.statements.filter(node => ts.isVariableStatement(node) &&
   node.declarationList.declarations.some(decl => ['THREAD_ROW_HEIGHT', 'ROW_MENU_SIZE', 'ROW_MENU_RIGHT_INSET'].includes(decl.name.getText(tree))));
-vm.runInNewContext(ts.transpileModule(`${menuGeometry.map(node => node.getText(tree)).join('\n')}
+vm.runInNewContext(compileScript(`${menuGeometry.map(node => node.getText(tree)).join('\n')}
 ${cls('ThreadSection').getText(tree)}
 class Sidebar extends ViewPU { ${cls('ThreadList').members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
 mount() { ${mount}; } saveFromEditor() { return (${saveProject})(); } }
@@ -98,7 +96,7 @@ mountSelection() { ${checkboxUpdate}; } selectFromRow() { return (${rowClick})()
 longPress() { (${rowLongPress})(); } dismissMenu() { (${rowMenuOptions}).onDisappear(); }
 shadow() { return ${rowShadow}; }
 }
-exports.Sidebar = Sidebar; exports.RowProbe = RowProbe;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
+exports.Sidebar = Sidebar; exports.RowProbe = RowProbe;`), globals);
 {
   const row = Object.assign(new globals.exports.RowProbe(), { workbench: false, query: ' 鸭川 ',
     searchExcerpt: '请安排三天的京都旅行，想去哲学之道和鸭川。' });
@@ -110,24 +108,9 @@ exports.Sidebar = Sidebar; exports.RowProbe = RowProbe;`, { compilerOptions: { t
   assert.equal(row.matchPrefix(), '很久以前🌱123456789');
   console.log('PASS mobile search keeps matches near the start, preserves code points and leaves desktop context intact');
 }
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let content = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) content += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText,
-    { exports, Observed: cls => cls, setTimeout, clearTimeout, console, require: id => {
-      if (id === '@ohos/hypium') return {};
-      if (!id.startsWith('.')) throw Error('Unexpected dependency ' + id);
-      return load(path.resolve(path.dirname(file), id));
-    } }, { filename: file }); return exports;
-}
-const { Fixture, seed } = load(path.join(root, 'entry/src/test/SessionService.test'));
-const { ChatViewModel } = load(path.join(root, 'entry/src/main/ets/viewmodel/ChatViewModel'));
-globals.DEEPSEEK_IMPORT_GROUP = load(path.join(root, 'entry/src/main/ets/model/DeepSeekImport')).DEEPSEEK_IMPORT_GROUP;
-globals.MAX_PROJECT_SHARED_FOLDERS = load(path.join(root, 'entry/src/main/ets/model/SharedFolders')).MAX_PROJECT_SHARED_FOLDERS;
+const { ChatViewModel } = load('viewmodel/ChatViewModel');
+globals.DEEPSEEK_IMPORT_GROUP = load('model/DeepSeekImport').DEEPSEEK_IMPORT_GROUP;
+globals.MAX_PROJECT_SHARED_FOLDERS = load('model/SharedFolders').MAX_PROJECT_SHARED_FOLDERS;
 (async () => {
   const data = seed();
   data.projects = [{ id: 'project', name: 'Original project', instructions: '', workspaceId: 'project-workspace', createdAt: 1, updatedAt: 1 }];
@@ -238,10 +221,8 @@ globals.MAX_PROJECT_SHARED_FOLDERS = load(path.join(root, 'entry/src/main/ets/mo
   const iconChildren = new Map();
   let accessibilityLabel, buttonBackground, buttonBorder, buttonAnimation, backgroundAnimation;
   const materialAttributes = { exports: {} };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,
-    'entry/src/main/ets/common/MaterialAttributes.ets'), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, materialAttributes);
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(root,
+    'entry/src/main/ets/common/MaterialAttributes.ets'), 'utf8')), materialAttributes);
   class Property {
     constructor(value) { this.value = value; }
     get() { if (current !== undefined) readers.add(current); return this.value; }
@@ -263,9 +244,7 @@ globals.MAX_PROJECT_SHARED_FOLDERS = load(path.join(root, 'entry/src/main/ets/mo
     Button: new Proxy({}, { get: (_, key) => key === 'accessibilityText' ? value => { accessibilityLabel = value; } :
       key === 'backgroundColor' ? value => { buttonBackground = value; backgroundAnimation = buttonAnimation; } :
       key === 'border' ? value => { buttonBorder = value; } : () => {} }) };
-  vm.runInNewContext(ts.transpileModule(icon.getText(widgetTree) + '\n' + animated.getText(animatedTree), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021
-  } }).outputText, widgets);
+  vm.runInNewContext(compileModule(icon.getText(widgetTree) + '\n' + animated.getText(animatedTree)), widgets);
   widgets.AnimatedIcon = widgets.exports.AnimatedIcon;
   const button = new widgets.exports.IconButton(undefined, { label: '新对话 · Original' }); button.initialRender();
   assert.equal(accessibilityLabel, '新对话 · Original');

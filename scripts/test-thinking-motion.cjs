@@ -1,16 +1,15 @@
 // Build first. Exercise the emitted native component lifecycle with controllable animator frames.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 const emitted = debugArtifact('common/Widgets');
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'ThinkingLine');
 const names = ['aboutToAppear','aboutToDisappear','stopLoop','stopSettle','syncMotion','syncState','visibilityChanged','sheenColor'];
 const globals = { exports: {}, ColorMetrics: { resourceColor: () => ({ red: 30, green: 40, blue: 35, alpha: 255 }),
   rgba: (_r, _g, _b, alpha) => ({ color: alpha }) } };
-vm.runInNewContext(ts.transpileModule(`class Probe { ${component.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} }
-exports.Probe = Probe;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
+vm.runInNewContext(compileScript(`class Probe { ${component.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} }
+exports.Probe = Probe;`), globals);
 function mount(working, label) {
   const animations = [];
   const value = Object.assign(new globals.exports.Probe(), { working, label, mounted: false, visible: false,

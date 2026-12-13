@@ -1,9 +1,7 @@
 // Validate the schemas sent to providers and execute the same native parameter shapes.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const loader = path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader');
-const ts = require(path.join(loader, 'node_modules/typescript'));
+const { loader, compileModule } = require('./arkts-test.cjs');
 const Ajv = require(require.resolve('ajv', { paths: [loader] }));
 const ajv = new Ajv({ strict: true });
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
@@ -11,9 +9,7 @@ function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, console, setTimeout, clearTimeout, require: id => {
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Observed: cls => cls, console, setTimeout, clearTimeout, require: id => {
     if (id.endsWith('/I18n')) return { t: (key, values = []) => key.replace(/\{(\d+)\}/g, (_, n) => values[n]) };
     if (!id.startsWith('.')) throw Error('Unexpected native dependency: ' + id);
     return load(path.resolve(path.dirname(file), id));

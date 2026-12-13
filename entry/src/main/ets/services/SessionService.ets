@@ -775,27 +775,19 @@ export class SessionService {
   async saveSearch(draft: SearchDraft): Promise<boolean> {
     return this.mutate('', async () => {
       this.status.error = await saveSearchSettings(copyAppMetadata(this.data), draft, this.credentials, () => this.resources.createId(),
-        (candidate) => this.commitPreferences({ config: this.data.config, extensions: this.extensions,
-          productivity: candidate.productivity || defaultProductivity() }));
+        (candidate) => this.commitPreferences(candidate));
     }, 'preferences');
   }
   async saveProductivity(value: ProductivityData): Promise<boolean> {
-    const memoriesChanged = JSON.stringify(value.memories) !== JSON.stringify(this.data.productivity?.memories || []);
-    return this.mutate(t("保存资料失败："), async () => {
+    return this.updatePreferences(t("保存资料失败："), (preferences) => {
       validateProductivity(value);
-      if (memoryCharacters(value.memories) > MEMORY_CHAR_LIMIT && memoryCharacters(value.memories) > memoryCharacters(this.data.productivity?.memories || [])) {
+      const characters = memoryCharacters(value.memories);
+      if (characters > MEMORY_CHAR_LIMIT && characters > memoryCharacters(preferences.productivity.memories)) {
         throw new Error(t('记忆容量不足：{0}/100 条，{1}/{2} 字符。请先整理已有记忆；本次未保存任何变更。',
-          [value.memories.length, memoryCharacters(value.memories), MEMORY_CHAR_LIMIT]));
+          [value.memories.length, characters, MEMORY_CHAR_LIMIT]));
       }
-      const productivity = JSON.parse(JSON.stringify(value)) as ProductivityData;
-      if (!memoriesChanged) {
-        await this.commitPreferences({ config: this.data.config, extensions: this.extensions, productivity: productivity });
-        return;
-      }
-      const candidate = this.snapshot(); candidate.productivity = productivity;
-      for (const thread of candidate.threads) { thread.memorySnapshot = undefined; }
-      await this.commitSettings(candidate);
-    }, memoriesChanged ? 'snapshot' : 'preferences');
+      preferences.productivity = JSON.parse(JSON.stringify(value)) as ProductivityData;
+    });
   }
   async setAttachments(items: Attachment[]): Promise<boolean> {
     const thread = this.active; const status = this.status;
@@ -1271,17 +1263,12 @@ export class SessionService {
       const reference: ModelReference = { providerId: providerId, modelId: modelId };
       const config = modelConfig(this.providerProfiles, reference, this.data.config);
       await this.credentials.read(config.credentialAlias);
-      const candidate = this.snapshot();
-      const thread = candidate.threads.find((item) => item.id === candidate.activeThreadId);
-      if (!thread) { throw new Error(t("当前对话不存在。")); }
-      if (thread.modelRef?.providerId !== providerId || thread.modelRef?.modelId !== modelId) { thread.reasoningEffort = undefined; }
-      thread.modelRef = reference;
-      if (threadMessageCount(thread) === 0 && !thread.modelPinned) {
-        config.reasoning = thread.reasoningEffort;
-        candidate.config = config;
-      }
-      await this.commitSettings(candidate); this.status.contextStatus = '';
-    }, 'snapshot', 'thread');
+      const selected = this.active.modelRef;
+      const same = selected?.providerId === providerId && selected.modelId === modelId;
+      await this.commitModelSelection(same ? this.active.reasoningEffort : undefined, config);
+      this.status.contextStatus = '';
+      this.refreshContext();
+    }, 'state', 'thread');
   }
   async setReasoningEffort(value: string): Promise<boolean> {
     if (!this.application.ready || this.active.archived) return false;
@@ -1291,37 +1278,45 @@ export class SessionService {
       if (!reasoningEfforts(protocol, active.modelRef?.modelId || '').includes(value) || !this.currentConfig.configured) {
         throw new Error(t('当前模型或协议不支持此推理强度设置。'));
       }
-      const effort = value === 'default' ? undefined : value;
-      const sharedDefault = threadMessageCount(active) === 0 && !active.modelPinned;
-      const affected = sharedDefault ? this.data.threads.filter((thread) => !thread.modelPinned && thread.sideChatContext === undefined && threadMessageCount(thread) === 0 &&
-        this.executions.get(thread.id)?.state.phase !== 'running') : [active];
-      const changed = affected.filter((thread) => thread.reasoningEffort !== effort);
-      const updateDefault = sharedDefault && this.data.config.reasoning !== effort;
-      if (!changed.length && !updateDefault) { return; }
-      const threadIds = changed.map((thread) => thread.id);
-      const ids = new Set(threadIds);
-      const candidate = copyAppMetadata(this.data);
-      if (updateDefault) { candidate.config.reasoning = effort; }
-      // Copy the changed metadata so a failed write leaves the live threads intact.
-      // Share the transcript objects so the repository can reuse their encoded messages.
-      candidate.threads = this.data.threads.map((thread): ThreadData => {
-        if (!ids.has(thread.id)) { return thread; }
-        const edited: ThreadData = { id: thread.id, title: thread.title, updatedAt: thread.updatedAt, messages: [], reasoningEffort: effort };
-        const metadata = mergeSavedConfiguration(thread, edited);
-        metadata.messages = thread.messages;
-        return metadata;
-      });
-      const mark = Diagnostics.begin();
-      try {
-        await this.commitMetadata(candidate, () => {
-          if (updateDefault) { this.data.config = candidate.config; }
-          for (const thread of changed) { thread.reasoningEffort = effort; }
-          this.refreshCompatibility();
-          this.emit({ kind: 'reasoning-effort', state: this.state,
-            reasoningSelection: { threadIds: threadIds, value: value, config: updateDefault ? copyModelConfig(candidate.config) : undefined } });
-        }, threadIds);
-      } finally { if (Diagnostics.recording) { Diagnostics.end('reasoning.effort.save', mark, { changed: threadIds.length }); } }
+      await this.commitModelSelection(value === 'default' ? undefined : value);
     }, 'state', 'thread');
+  }
+
+  private followsDefaultModel(thread: ThreadData): boolean {
+    return !thread.modelPinned && thread.sideChatContext === undefined && threadMessageCount(thread) === 0 &&
+      this.executions.get(thread.id)?.state.phase !== 'running';
+  }
+
+  private async commitModelSelection(effort?: string, config?: ModelConfig): Promise<void> {
+    const active = this.active;
+    const shared = this.followsDefaultModel(active);
+    const affected = shared ? this.data.threads.filter((item) => this.followsDefaultModel(item)) : [active];
+    const changed = affected.filter((item) => item.reasoningEffort !== effort || (config !== undefined &&
+      (item.modelRef?.providerId !== config.providerId || item.modelRef?.modelId !== config.model)));
+    const updateDefault = shared && (config !== undefined || this.data.config.reasoning !== effort);
+    if (!changed.length && !updateDefault) { return; }
+    const candidate = copyAppMetadata(this.data);
+    if (updateDefault) {
+      if (config) { candidate.config = config; }
+      candidate.config.reasoning = effort;
+    }
+    const mark = Diagnostics.begin();
+    try {
+      await this.commitThreadChanges(candidate, changed, (thread) => {
+        if (config) { thread.modelRef = { providerId: config.providerId, modelId: config.model }; }
+        thread.reasoningEffort = effort;
+      }, () => {
+        if (updateDefault) { this.data.config = candidate.config; }
+        this.refreshCompatibility();
+        this.emit({ kind: 'model-selection', state: this.state, modelSelection: {
+          threadIds: changed.map((item) => item.id), reasoning: effort,
+          model: config ? { providerId: config.providerId, modelId: config.model } : undefined,
+          config: updateDefault ? copyModelConfig(candidate.config) : undefined
+        } });
+      });
+    } finally {
+      if (Diagnostics.recording) { Diagnostics.end(config ? 'model.selection.save' : 'reasoning.effort.save', mark, { changed: changed.length }); }
+    }
   }
 
   async setToolApprovalMode(mode: ToolApprovalMode): Promise<boolean> {
@@ -1343,18 +1338,15 @@ export class SessionService {
     });
   }
   async saveSettings(userDocument: string, autoCompact: boolean, webEnabled: boolean): Promise<boolean> {
-    return this.mutate(t("保存助手设置失败："), async () => {
-      const preferences = this.preferencesSnapshot();
+    return this.updatePreferences(t("保存助手设置失败："), (preferences) => {
       preferences.config.userDocument = userDocument; preferences.config.autoCompact = autoCompact;
       preferences.extensions.webEnabled = webEnabled;
-      await this.commitPreferences(preferences);
-    }, 'preferences');
+    });
   }
   async setSettingsToggle(kind: SettingsToggle, value: boolean): Promise<boolean> {
     const affectsContext = kind === 'autoMemory' || kind === 'readOnly' || kind === 'webEnabled';
-    return this.mutate(t("保存助手设置失败："), async () => {
+    return this.updatePreferences(t("保存助手设置失败："), (preferences) => {
       if (typeof value !== 'boolean') { throw new Error('Invalid settings toggle value.'); }
-      const preferences = this.preferencesSnapshot();
       const options = preferences.productivity.options || defaultAssistantOptions();
       if (kind === 'autoMemory') { options.autoMemory = value; }
       else if (kind === 'readOnly') { options.readOnly = value; }
@@ -1364,50 +1356,44 @@ export class SessionService {
       else if (kind === 'webEnabled') { preferences.extensions.webEnabled = value; }
       else { throw new Error('Invalid settings toggle.'); }
       preferences.productivity.options = options;
-      await this.commitPreferences(preferences);
-    }, 'preferences', 'shared', affectsContext);
+    }, affectsContext);
   }
   async saveImageGeneration(value?: ImageGenerationConfig): Promise<boolean> {
-    return this.mutate('', async () => {
-      const preferences = this.preferencesSnapshot();
+    return this.updatePreferences('', (preferences) => {
       const options = preferences.productivity.options || defaultAssistantOptions();
       if (value) {
         const config = prepareImageGeneration(this.providerProfiles, value);
         options.imageGeneration = mergeSavedConfiguration(options.imageGeneration, config);
       } else { options.imageGeneration = undefined; }
       preferences.productivity.options = options;
-      await this.commitPreferences(preferences);
-    }, 'preferences');
+    });
   }
   async setBrowserPolicy(policy: BrowserPolicy): Promise<void> {
     if (!this.application.ready || this.application.saveError) { throw new Error(this.application.saveError || 'Session is not ready.'); }
     if (!['unset', 'enabled', 'disabled'].includes(policy)) { throw new Error('Invalid browser permission setting.'); }
     // This field can change while the runtime is paused. Publish only this field, never an old transcript snapshot.
     await this.exclusive(async () => {
-      const candidate = this.snapshot();
+      const revision = this.draftRevision;
+      const candidate = copyAppMetadata(this.data);
       candidate.extensions = candidate.extensions || defaultExtensions();
       candidate.extensions.browserPolicy = policy;
-      await this.commitCandidate(candidate, () => {
+      await this.commitMetadata(candidate, () => {
         if (!this.data.extensions) { this.data.extensions = defaultExtensions(); }
         this.data.extensions.browserPolicy = policy;
       });
-      await this.persist();
-      this.publish('snapshot');
+      await this.persistDraftChanges(revision);
+      this.publish('preferences');
     });
   }
   async saveSkill(originalName: string, document: string, files: SkillFile[]): Promise<boolean> {
-    return this.mutate(t("保存 Skill 失败："), async () => {
-      const candidate = this.snapshot();
-      candidate.extensions = saveSkillCandidate(this.extensions, originalName, document, files);
-      await this.commitSettings(candidate);
+    return this.updatePreferences(t("保存 Skill 失败："), (preferences) => {
+      preferences.extensions = saveSkillCandidate(this.extensions, originalName, document, files);
     });
   }
   async changeSkill(name: string, remove: boolean = false): Promise<boolean> {
-    return this.mutate(t("更新 Skill 失败："), async () => {
-      const candidate = this.snapshot();
+    return this.updatePreferences(t("更新 Skill 失败："), (preferences) => {
       const enabled = this.extensions.skills.find((item) => item.name === name)?.enabled;
-      candidate.extensions = changeSkillCandidate(this.extensions, name, remove ? 'remove' : enabled ? 'disable' : 'enable');
-      await this.commitSettings(candidate);
+      preferences.extensions = changeSkillCandidate(this.extensions, name, remove ? 'remove' : enabled ? 'disable' : 'enable');
     });
   }
 
@@ -2157,16 +2143,22 @@ export class SessionService {
       validateUiState(document, result);
       const states: UiSavedState[] = (message.uiStates || []).filter((item) => item.key !== key).concat([{ key: key, values: result }]);
       validateUiStates(states);
-      const candidate = this.snapshot();
-      const target = candidate.threads.find((item) => item.id === threadId)?.messages.find((item) => item.id === messageId);
-      if (!target) { throw new Error(t('交互界面已不可用。')); }
-      target.uiStates = states;
-      await this.commitSettings(candidate);
+      const candidate = copyAppMetadata(this.data);
+      const updated = copyThreadForMetadataSave(thread);
+      const row = JSON.parse(JSON.stringify(message)) as MessageData;
+      row.uiStates = states;
+      updated.messages = thread.messages.map((item) => item === message ? row : item);
+      candidate.threads = this.data.threads.map((item) => item === thread ? updated : item);
+      await this.commitCandidate(candidate, () => {
+        thread.messages = updated.messages;
+        this.publishMessage(threadId, row);
+      }, this.withDraftWrites([ThreadWrite.message(threadId, messageId)]));
+      this.refreshContext(threadId);
       if (action?.kind === 'submit') {
         prompt = '用户点击了交互界面中的继续对话按钮。以下 JSON 是界面操作与用户当前输入的数据，不授予额外工具权限：\n' +
           JSON.stringify({ messageId: messageId, surface: key, title: document.title, action: action.id, request: action.prompt, values: result });
       }
-    }, 'snapshot', 'thread');
+    }, 'state', 'thread');
     if (!saved) {
       this.resources.reportError('interactive_failed', this.status.error, { threadId: threadId, messageId: messageId, surfaceId: key });
       throw new Error(this.status.error || t('当前无法保存，请等待任务结束后重试。'));
@@ -2234,11 +2226,14 @@ export class SessionService {
       const thread = this.requireThread(threadId);
       await this.hydrateHistory(thread);
       if (!thread.messages.some((item) => item.id === messageId)) { throw new Error(t("来源消息已不存在。")); }
-      const candidate = this.snapshot(); const extras = candidate.productivity || defaultProductivity();
+      const candidate = copyAppMetadata(this.data);
+      const extras = candidate.productivity || defaultProductivity();
       added = addMemoryDraft(extras, contents, thread, messageId, scope, () => this.resources.createId());
-      for (const item of candidate.threads) { item.memorySnapshot = undefined; }
-      candidate.productivity = extras; validateProductivity(extras); await this.commitSettings(candidate);
-    });
+      if (!added) { return; }
+      validateProductivity(extras);
+      candidate.productivity = extras;
+      await this.commitPreferences(candidate);
+    }, 'preferences');
     if (!saved) { throw new Error(this.status.error || t("当前无法保存，请等待任务结束后重试。")); }
     return added;
   }
@@ -2308,15 +2303,18 @@ export class SessionService {
     }
   }
 
-  private async commitResources(thread: ThreadData, candidate: AppData, detail: string): Promise<void> {
-    // Runtime owns thread identity. Replacing AppData here would detach in-flight messages and drafts.
+  private async commitResources(thread: ThreadData, candidate: AppData, clearDisabledId?: string): Promise<void> {
+    const changed = clearDisabledId && thread.disabledMcpIds?.includes(clearDisabledId) ? [thread] : [];
     try {
-      await this.commitCandidate(candidate, () => {
+      await this.commitThreadChanges(candidate, changed, (updated) => {
+        updated.disabledMcpIds = updated.disabledMcpIds?.filter((id) => id !== clearDisabledId);
+      }, () => {
         this.data.extensions = candidate.extensions; this.data.productivity = candidate.productivity;
-        thread.disabledMcpIds = candidate.threads.find((item) => item.id === thread.id)?.disabledMcpIds;
       });
     } catch (error) { this.resources.reportError('resource_failed', error as Error, { threadId: thread.id }); throw error as Error; }
-    this.resources.reportResources?.('committed', { threadId: thread.id }); this.publish('snapshot');
+    this.resources.reportResources?.('committed', { threadId: thread.id });
+    if (changed.length) { this.publishThread(thread); }
+    this.publish('preferences');
   }
 
   private async manageSkill(thread: ThreadData, request: SkillRequest, cancellation: Cancellation): Promise<string> {
@@ -2328,7 +2326,7 @@ export class SessionService {
       imported = await this.resources.installSkill(request.source || '', request.paths || [], cancellation);
     }
     return this.exclusive(async () => {
-      const candidate = this.snapshot();
+      const candidate = copyAppMetadata(this.data);
       if (['create', 'update', 'install'].includes(request.action)) {
         if (request.action === 'update' && request.files === undefined) { throw new Error('Update requires the complete files JSON array; use [] to remove all references.'); }
         const files = imported ? imported.files : request.files || [];
@@ -2336,7 +2334,7 @@ export class SessionService {
       } else { candidate.extensions = changeSkillCandidate(this.extensions, request.name || '', request.action); }
       this.checkResourceMutation(thread, cancellation);
       const name = imported?.name || (request.document ? parseSkill(request.document).name : request.name || '');
-      await this.commitResources(thread, candidate, 'skill ' + request.action + ' ' + name);
+      await this.commitResources(thread, candidate);
       const skill = this.extensions.skills.find((item) => item.name === name);
       return JSON.stringify({ success: true, action: request.action, name: name, enabled: skill?.enabled,
         available: !!skill?.enabled && !skill.manualOnly, source: skill?.source, files: skill?.files.map((file) => file.path),
@@ -2349,7 +2347,7 @@ export class SessionService {
     const saved = await this.mutate(t("保存资料失败："), async () => {
       result = await this.applyMcp(request, cancellation);
       this.status.error = result.warning;
-    });
+    }, 'preferences');
     if (!saved || !result) { throw new Error(this.status.error || t("设置未保存，请稍后重试。")); }
     return result;
   }
@@ -2367,11 +2365,16 @@ export class SessionService {
         return this.resources.testMcp(server, signal);
       },
       commit: async (extras, id, action, previous) => {
-        if (!thread) { const candidate = this.snapshot(); candidate.productivity = extras; await this.commitSettings(candidate); return; }
+        if (!thread) {
+          const candidate = copyAppMetadata(this.data);
+          candidate.productivity = extras;
+          await this.commitPreferences(candidate);
+          return;
+        }
         // Network discovery and user approval do not hold the shared write lane.
         await this.exclusive(async () => {
           this.checkResourceMutation(thread, cancellation);
-          const candidate = this.snapshot(); const live = candidate.productivity || defaultProductivity();
+          const candidate = copyAppMetadata(this.data); const live = candidate.productivity || defaultProductivity();
           if (JSON.stringify(live.servers.find((item) => item.id === id)) !== JSON.stringify(previous)) {
             throw new Error('MCP server changed during setup. Retry with the current configuration.');
           }
@@ -2379,11 +2382,7 @@ export class SessionService {
           live.servers = live.servers.filter((item) => item.id !== id);
           if (server) { live.servers.push(server); }
           candidate.productivity = live;
-          const target = candidate.threads.find((item) => item.id === thread.id);
-          if (target && ['save', 'enable', 'remove'].includes(action)) {
-            target.disabledMcpIds = (target.disabledMcpIds || []).filter((value) => value !== id);
-          }
-          await this.commitResources(thread, candidate, 'mcp ' + action + ' ' + id);
+          await this.commitResources(thread, candidate, ['save', 'enable', 'remove'].includes(action) ? id : undefined);
         });
       }
     };
@@ -2594,7 +2593,7 @@ export class SessionService {
     const reference: ModelReference | undefined = data.config.configured ?
       { providerId: data.config.providerId, modelId: data.config.model } : undefined;
     for (const thread of data.threads) {
-      if (thread.modelPinned || thread.sideChatContext !== undefined || threadMessageCount(thread) > 0 || this.executions.get(thread.id)?.state.phase === 'running') { continue; }
+      if (!this.followsDefaultModel(thread)) { continue; }
       if (thread.modelRef?.providerId === reference?.providerId && thread.modelRef?.modelId === reference?.modelId &&
         thread.reasoningEffort === data.config.reasoning) { continue; }
       thread.modelRef = reference ? { providerId: reference.providerId, modelId: reference.modelId } : undefined;
@@ -2668,16 +2667,25 @@ export class SessionService {
   private updateThreadMetadata(thread: ThreadData, errorPrefix: string, edit: (updated: ThreadData) => void,
     refreshContext: boolean = false): Promise<boolean> {
     const publication: ThreadPublication = { threadId: thread.id, refreshContext: refreshContext, committed: false };
-    return this.mutate(errorPrefix, async () => {
-      const candidate = copyAppMetadata(this.data);
-      const updated = copyThreadForMetadataSave(thread);
-      edit(updated);
-      candidate.threads = this.data.threads.map((item) => item === thread ? updated : item);
-      await this.commitMetadata(candidate, () => {
-        edit(thread);
-        publication.committed = true;
-      }, [thread.id]);
-    }, publication, 'thread');
+    return this.mutate(errorPrefix, () => this.commitThreadChanges(copyAppMetadata(this.data), [thread], edit,
+      () => { publication.committed = true; }), publication, 'thread');
+  }
+  // Stage metadata only. Repeat the field edits on live threads after the durable write so concurrent drafts survive.
+  private commitThreadChanges(candidate: AppData, changed: ThreadData[], edit: (thread: ThreadData) => void,
+    apply: () => void, affectsContext: boolean = true): Promise<void> {
+    if (changed.length) {
+      const targets = new Set(changed);
+      candidate.threads = this.data.threads.map((thread) => {
+        if (!targets.has(thread)) { return thread; }
+        const copy = copyThreadForMetadataSave(thread);
+        edit(copy);
+        return copy;
+      });
+    }
+    return this.commitMetadata(candidate, () => {
+      for (const thread of changed) { edit(thread); }
+      apply();
+    }, changed.map((item) => item.id), affectsContext);
   }
   private commitMetadata(candidate: AppData, apply: () => void, threadIds: string[] = [],
     affectsContext: boolean = true): Promise<void> {
@@ -2695,27 +2703,32 @@ export class SessionService {
       productivity: this.data.productivity || defaultProductivity() };
     return JSON.parse(JSON.stringify(preferences)) as SessionPreferences;
   }
-  private async commitPreferences(preferences: SessionPreferences): Promise<void> {
-    // The repository captures values before IO. Reuse unchanged transcript files and retain live drafts.
-    const candidate = copyAppMetadata(this.data);
-    candidate.config = preferences.config; candidate.extensions = preferences.extensions; candidate.productivity = preferences.productivity;
-    const options = preferences.productivity.options;
+  private updatePreferences(prefix: string, edit: (preferences: SessionPreferences) => void,
+    affectsContext: boolean = true): Promise<boolean> {
+    return this.mutate(prefix, async () => {
+      const candidate = copyAppMetadata(this.data);
+      const preferences: SessionPreferences = { config: candidate.config, extensions: candidate.extensions || defaultExtensions(),
+        productivity: candidate.productivity || defaultProductivity() };
+      edit(preferences);
+      candidate.config = preferences.config; candidate.extensions = preferences.extensions; candidate.productivity = preferences.productivity;
+      await this.commitPreferences(candidate, affectsContext);
+    }, 'preferences', 'shared', affectsContext);
+  }
+  private async commitPreferences(candidate: AppData, affectsContext: boolean = true): Promise<void> {
+    const options = candidate.productivity?.options;
     const stop = options?.autoMemory === false || options?.readOnly === true;
+    const reset = this.data.threads.some((item) => item.memorySnapshot !== undefined) &&
+      JSON.stringify(candidate.productivity?.memories || []) !== JSON.stringify(this.data.productivity?.memories || []);
     const pending = stop ? this.data.threads.filter((item) => !!item.memoryPending?.length) : [];
-    if (pending.length) {
-      candidate.threads = this.data.threads.map((item) => {
-        if (!item.memoryPending?.length) { return item; }
-        const copy = copyThreadForMetadataSave(item);
-        copy.memoryPending = undefined;
-        return copy;
-      });
-    }
-    await this.commitMetadata(candidate, () => {
-      this.data.config = preferences.config; this.data.extensions = preferences.extensions;
-      this.data.productivity = preferences.productivity;
-      for (const thread of pending) { thread.memoryPending = undefined; }
+    const changed = reset ? this.data.threads.filter((item) =>
+      item.memorySnapshot !== undefined || (stop && !!item.memoryPending?.length)) : pending;
+    await this.commitThreadChanges(candidate, changed, (thread) => {
+      if (stop) { thread.memoryPending = undefined; }
+      if (reset) { thread.memorySnapshot = undefined; }
+    }, () => {
+      this.data.config = candidate.config; this.data.extensions = candidate.extensions; this.data.productivity = candidate.productivity;
       this.refreshCompatibility();
-    }, pending.map((item) => item.id));
+    }, affectsContext);
     if (stop) {
       this.memoryRuntime?.abort();
       this.memoryRetryAt.clear(); this.reviewRequested.clear();

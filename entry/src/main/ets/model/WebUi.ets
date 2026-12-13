@@ -86,7 +86,7 @@ export const WEB_UI_ORIGIN: string = 'https://tinybot-ui.invalid/';
 export function webUiHost(runtime: string, library: string, browserScript: string = ''): string {
   const config = JSON.stringify({ library: library, browserScript: browserScript }).replace(/</g, '\\u003c');
   return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;unsafe-inline&#39;; style-src &#39;unsafe-inline&#39;; img-src data: blob:; frame-src about:; connect-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;unsafe-inline&#39;; style-src &#39;unsafe-inline&#39;; img-src data: blob:; font-src data:; frame-src about:; connect-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">' +
     '<style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}</style></head><body>' +
     '<script id="vendor" type="application/json">' + config + '</script><script>' + runtime.replace(/<\/script/gi, '<\\/script') + '</script></body></html>';
 }

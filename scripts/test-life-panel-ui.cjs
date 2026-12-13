@@ -1,7 +1,6 @@
 // Run after devecocli build. Exercise emitted native lifecycle and interaction code without a device.
 const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm'), assert=require('node:assert/strict');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(path.join(studio,'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root=path.resolve(__dirname,'..');
 function emitted(relative) {
   const input=path.join(root,'entry/src/main/ets',relative+'.ets');
@@ -10,7 +9,7 @@ function emitted(relative) {
   return ts.createSourceFile(built,fs.readFileSync(built,'utf8'),ts.ScriptTarget.Latest,true);
 }
 function compile(source, globals={}) {
-  const exports={};vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2021,module:ts.ModuleKind.CommonJS}}).outputText,
+  const exports={};vm.runInNewContext(compileModule(source),
     {exports,console,Date,Math,Object,Map,Set,Error,...globals});return exports;
 }
 const modelCache=new Map();

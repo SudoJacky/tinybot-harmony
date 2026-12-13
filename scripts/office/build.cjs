@@ -1,5 +1,5 @@
 // Regenerate the checked-in QuickJS asset with npm ci && npm run build.
-const assert = require('node:assert/strict');
+const { writeGenerated } = require('../generated.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
@@ -78,14 +78,7 @@ async function main() {
     ['office/preview.bundle.js', preview.outputFiles[0].text],
     ['licenses/office-bundle.txt', licenses.join('\n---\n\n')],
   ];
-  for (const [name, data] of outputs) {
-    const target = path.join(rawfile, name);
-    if (process.argv.includes('--check')) {
-      if (Buffer.isBuffer(data)) assert.deepEqual(await fs.readFile(target), data, name + ' is stale');
-      else assert.equal((await fs.readFile(target, 'utf8')).replace(/\r\n/g, '\n'), data, name + ' is stale');
-    }
-    else await fs.writeFile(target, data);
-  }
+  for (const [name, data] of outputs) writeGenerated(path.join(rawfile, name), data);
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

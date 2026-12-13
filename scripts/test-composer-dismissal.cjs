@@ -1,8 +1,7 @@
 // Build first. Replay the real reference-button handler while native dismissal is still pending.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 const source = path.join(root, 'entry/src/main/ets/views/ChatPanel.ets');
 const built = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/ChatPanel.ts');
 assert.ok(fs.statSync(built).mtimeMs >= fs.statSync(source).mtimeMs, 'Rebuild ChatPanel');
@@ -38,13 +37,12 @@ function fixture() {
   const ForEach = node();
   let dismissed = false;
   const helpers = tree.statements.filter(n => ts.isClassDeclaration(n) && n.name.text === 'ChatLayoutFrame');
-  vm.runInNewContext(ts.transpileModule(helpers.map(n => n.getText(tree)).join('\n') +
+  vm.runInNewContext(compileScript(helpers.map(n => n.getText(tree)).join('\n') +
     `class Panel { ${methods.map(n => n.getText(tree)).join('\n')} }
      exports.Panel = Panel; exports.click = function() { return (${click.getText(tree)})(); };
      exports.menuClick = function() { return (${menuClick.getText(tree)})(); };
      exports.menuClosed = function() { return (${menuClosed.getText(tree)})(); };
-     exports.options = function() { return (${sheet.getText(tree)}); };`,
-    { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText,
+     exports.options = function() { return (${sheet.getText(tree)}); };`),
     { exports, FrameCallback: class {}, setTimeout: fn => timers.push(fn), clearTimeout() {},
       Diagnostics: { acceptsLog: () => true, log: (...args) => logs.push(args) },
       fileSize: n => n + ' B', MAX_MESSAGE_ATTACHMENTS: 10, Scroll: node(), Flex: node(), ForEach, If: node(),

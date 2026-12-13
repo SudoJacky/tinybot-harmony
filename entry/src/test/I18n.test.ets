@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from '@ohos/hypium';
 import { getLocale, languagePreference, resolveLocale, setLocale, t } from '../main/ets/model/I18n';
 import { teamStatus } from '../main/ets/model/Team';
-import { EN_MESSAGES, ZH_MESSAGES } from '../main/ets/model/LocaleCatalog';
+import { EN_MESSAGES, ZH_OVERRIDES } from '../main/ets/model/LocaleCatalog';
 
 export default function i18nTests(): void {
   describe('I18n', () => {
@@ -31,8 +31,12 @@ export default function i18nTests(): void {
       expect(t('Unknown message {0}')).assertEqual('Unknown message {0}');
     });
     it('hasCompleteBilingualCatalogs', 0, () => {
-      expect(Object.keys(EN_MESSAGES).length).assertEqual(Object.keys(ZH_MESSAGES).length);
-      for (const key of Object.keys(ZH_MESSAGES)) {
+      expect(t('周日简称')).assertEqual('日');
+      for (const key of Object.keys(ZH_OVERRIDES)) {
+        expect(typeof EN_MESSAGES[key]).assertEqual('string');
+        expect(ZH_OVERRIDES[key] === key).assertFalse();
+      }
+      for (const key of Object.keys(EN_MESSAGES)) {
         expect(typeof EN_MESSAGES[key]).assertEqual('string');
         expect(/[\u4e00-\u9fff]/.test(EN_MESSAGES[key])).assertFalse();
       }

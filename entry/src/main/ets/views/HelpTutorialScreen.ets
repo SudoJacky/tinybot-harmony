@@ -3,7 +3,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { AnimatedIconName } from '../common/IconArtwork';
 import { TutorialControl, TutorialScreen, TUTORIAL_WIDTH, TUTORIAL_HEIGHT, tutorialRect } from '../model/HelpTutorial';
-import { EN_MESSAGES, ZH_MESSAGES } from '../model/LocaleCatalog';
+import { EN_MESSAGES, ZH_OVERRIDES } from '../model/LocaleCatalog';
 import { SpeechOrb } from '../common/SpeechOrb';
 import { Font, Radius } from '../common/Theme';
 import { SwitchSize } from '../common/SwitchSize';
@@ -11,9 +11,9 @@ import { NavRow } from '../common/Widgets';
 import { providerLogo } from '../common/ProviderBrand';
 
 export function tutorialText(key: string, locale: string): string {
-  const value = (locale === 'en' ? EN_MESSAGES : ZH_MESSAGES)[key];
-  if (value === undefined) { throw new Error('Missing tutorial translation: ' + key); }
-  return value;
+  const english = EN_MESSAGES[key];
+  if (typeof english !== 'string') { throw new Error('Missing tutorial translation: ' + key); }
+  return locale === 'en' ? english : (ZH_OVERRIDES[key] ?? key);
 }
 
 // Reproduce the native pages, using their icons, row widget, colors and control sizes.

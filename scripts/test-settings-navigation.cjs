@@ -2,22 +2,8 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: value => value, $r: key => key, require: id => {
-    if (!id.startsWith('.')) throw Error('Unexpected dependency ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
-const model = name => load(path.join(root, 'entry/src/main/ets', name));
+const { ts, compileScript, createEtsLoader } = require('./arkts-test.cjs');
+const model = createEtsLoader({ decorators: true, globals: { $r: key => key } });
 const { t } = model('model/I18n');
 const { defaultProductivity, validateProductivity } = model('model/Productivity');
 const { ProviderEditorViewModel } = model('viewmodel/ProviderEditorViewModel');
@@ -30,9 +16,9 @@ function controller(name, names, globals = {}, className = name) {
   const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
   const sandbox = { exports: {}, t, ...globals };
-  vm.runInNewContext(ts.transpileModule(`class Page {
+  vm.runInNewContext(compileScript(`class Page {
     ${component.members.filter(node => names.includes(node.name?.getText(tree))).map(node => node.getText(tree)).join('\n')}
-  } exports.Page = Page;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
+  } exports.Page = Page;`), sandbox);
   return sandbox.exports.Page;
 }
 const ui = { getHostContext: () => ({}), getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
