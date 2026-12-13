@@ -8,7 +8,8 @@ import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
 import { Attachment } from '../model/Productivity';
-import { FileAnnotation, FileAnnotationInput, fileAnnotationLabel, FileAnnotationTarget, SlideBounds, SlideInsert } from '../model/FileAnnotation';
+import { FileAnnotation, FileAnnotationInput, fileAnnotationLabel, FileAnnotationTarget, MAX_FILE_ANNOTATIONS,
+  SlideBounds, SlideFocusRequest, SlideInsert } from '../model/FileAnnotation';
 import { Cancellation } from '../services/Cancellation';
 import { PresentationImage } from '../services/PresentationImage';
 import { Attachments } from '../services/Attachments';
@@ -62,6 +63,7 @@ interface OfficeAnnotationMark {
   comment: string;
   slide?: number;
   slideId?: string;
+  objectId?: string;
   bounds?: SlideBounds;
   insert?: SlideInsert;
 }
@@ -112,6 +114,32 @@ interface OfficePreviewLabels {
 
 function editorLabels(): Record<string, string> {
   return {
+    'saveQueueShort': t('保存并加入'), 'copyQueueShort': t('另存并加入'),
+    'zoomSlide': t('放大幻灯片'), 'fitSlide': t('适应窗口'),
+    'duplicateObject': t('复制元素'), 'deleteObject': t('删除元素'), 'protectedObject': t('这个元素关联了连接线或动画，请先在原文稿中解除关联。'),
+    'unsupportedCopy': t('暂不支持复制这个元素。'),
+    'inDraft': t('已加入'), 'needsReview': t('待核对'),
+    'draftCheck': t('核对消息草稿'), 'draftOld': t('草稿中有 {0} 条批注引用了旧版'), 'draftMoved': t('更新至当前版本'),
+    'draftSave': t('保存后核对'), 'draftMissing': t('找不到原目标，请在消息草稿中移除这条批注并重新选择。'), 'draftSynced': t('已更新消息草稿'),
+    'inspectLayout': t('检查排版'), 'inspectClear': t('未发现明显的排版问题'), 'inspectProgress': t('已检查 {0} / {1} 页'),
+    'inspectOff': t('超出页面'), 'inspectText': t('文字超出文本框'), 'inspectTable': t('内容超出表格'), 'inspectSmall': t('正文字号偏小'),
+    'inspectOverlap': t('内容可能重叠'), 'inspectComment': t('转为批注'), 'inspectFocus': t('查看位置'),
+    'inspectImage': t('图片无法显示'), 'writeTitle': t('添加标题'), 'composePage': t('和助手一起写'),
+    'pagePrompt': t('想在这页讲什么？可以写下主题、要点或参考文件。'),
+    'cellLimit': t('每个单元格最多 5000 个字符。'), 'dataEditFailed': t('未能应用数据，请检查表格内容。'),
+    'finishBackground': t('请先应用或取消背景预览。'),
+    'directInsert': t('直接插入'), 'askInsert': t('交给助手'), 'insertionMode': t('插入方式'), 'saveAndQueue': t('保存并加入消息'),
+    'copyAndQueue': t('另存副本并加入消息'), 'editData': t('编辑数据'), 'chartTitle': t('图表标题'), 'chartLegend': t('显示图例'),
+    'category': t('类别'), 'series': t('系列'), 'addRow': t('添加行'), 'removeRow': t('移除末行'), 'addColumn': t('添加列'),
+    'removeColumn': t('移除末列'), 'chartType': t('图表类型'), 'dataLabel': t('请输入类别和系列名。'),
+    'numberRequired': t('请为每个类别填写数字。'), 'doughnutLimit': t('环形图需要一列非负数，至少有一个正数。'),
+    'tableLimit': t('表格最多 100 行、32 列。'), 'chartLimit': t('图表最多 30 个类别、6 个系列。'), 'cell': t('第 {0} 行，第 {1} 列'),
+    'externalChart': t('仅支持编辑 Tinybot 创建的图表数据。'), 'complexTable': t('暂不支持编辑含合并单元格或字段的表格。'),
+    'chartPreview': t('图表预览'), 'invalidPaste': t('请粘贴行列数一致的数据。'),
+    'thisPage': t('本页'), 'wholeDeck': t('全稿'), 'openComments': t('待处理'), 'resolved': t('已解决'),
+    'selectedComments': t('已选'), 'scope': t('批注范围'), 'status': t('批注状态'), 'selectAllComments': t('全选待处理批注'),
+    'showAllComments': t('查看本页所有批注'), 'noOpenComments': t('没有待处理的批注'), 'noResolvedComments': t('没有已解决的批注'),
+    'queueLimit': t('消息草稿还可加入 {0} 条批注。'),
     'format': t('格式与样式'), 'formatSelection': t('设置所选元素格式'), 'comments': t('批注列表'),
     'expandPanel': t('展开编辑面板'), 'collapsePanel': t('缩小编辑面板'), 'save': t('保存'), 'saveCopy': t('保存可编辑副本'),
     'undo': t('撤销'), 'redo': t('重做'), 'move': t('移动'), 'shape': t('形状'), 'position': t('位置和尺寸'),
@@ -158,6 +186,7 @@ export struct OfficePreview {
   @StorageProp('tinybot.appearance.dark') @Watch('updateTheme') private dark: boolean = false;
   source: OfficePreviewSource = { path: '', threadId: '', format: '', encoded: '', version: '' };
   @Prop @Watch('updateMarks') annotations: FileAnnotation[] = [];
+  @Prop @Watch('focusSlide') focusRequest: SlideFocusRequest | undefined = undefined;
   @Prop @Watch('updateAssets') imagePaths: string[] = [];
   onAnnotation: (target: FileAnnotationTarget, comment: string) => Promise<void> = async () => {};
   onSlideSave?: (bytes: Uint8Array) => Promise<OfficeFileVersion> = undefined;
@@ -184,6 +213,8 @@ export struct OfficePreview {
   private timer: number = -1;
   private assetRequest?: Cancellation;
   private savedSlides?: OfficeFileVersion;
+  private focusedRequest: number = -1;
+  private renderedMarks: string = '';
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -239,17 +270,56 @@ export struct OfficePreview {
     } catch (error) { this.fail('load_failed', error as Error); }
   }
 
+  private async focusSlide(): Promise<void> {
+    const focus = this.focusRequest;
+    const source = this.savedSlides ?? this.source;
+    if (!this.mounted || !this.ready || !focus || this.source.format !== 'pptx' || focus.requestId === this.focusedRequest ||
+      focus.threadId !== this.source.threadId || focus.annotation.path !== source.path) { return; }
+    this.focusedRequest = focus.requestId;
+    try {
+      const status = await this.viewString('window.focusOfficeSlide(' + JSON.stringify(focus.annotation) + ',' +
+        (source.version === focus.annotation.version) + ')');
+      if (!this.mounted || status === 'ok') { return; }
+      const message = status === 'changed' ? t('文稿有变化，已定位到对应页。') :
+        status === 'missingObject' ? t('原批注的元素已变化，已打开对应页。') :
+          status === 'missingPage' ? t('找不到原批注所在的幻灯片，请检查当前版本。') : t('请先完成当前编辑，再查看批注位置。');
+      this.notice(message);
+    } catch (error) {
+      this.notice(this.slideFailure('focus_slide_failed', error as Error));
+    }
+  }
+
+  private notice(message: string): void {
+    if (!this.mounted) { return; }
+    try {
+      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message });
+    } catch (error) {
+      Diagnostics.log('warn', 'office_preview', 'notice_failed', { format: this.source.format }, error as Error);
+    }
+  }
+
   private async updateMarks(): Promise<void> {
     if (!this.mounted || !this.ready) { return; }
     const source = this.savedSlides ?? this.source;
     const marks: OfficeAnnotationMark[] = [];
+    const outdated: FileAnnotation[] = [];
     this.annotations.forEach((item, index) => {
       if (item.path === source.path && item.version === source.version) {
         marks.push({ number: index + 1, label: fileAnnotationLabel(item), location: item.location, comment: item.comment,
-          slide: item.slide, slideId: item.slideId, bounds: item.bounds, insert: item.insert });
+          slide: item.slide, slideId: item.slideId, objectId: item.objectId, bounds: item.bounds, insert: item.insert });
+      } else if (item.path === source.path && item.kind === 'slide') {
+        outdated.push(item);
       }
     });
-    try { await this.controller.runJavaScript('window.updateOfficeAnnotations(' + JSON.stringify(marks) + ')'); }
+    const remaining = Math.max(0, MAX_FILE_ANNOTATIONS - this.annotations.length);
+    // The chat can refresh while a marker or an editing menu is open.
+    const script = 'window.updateOfficeAnnotations(' + JSON.stringify(marks) + ',' + remaining +
+      ',' + JSON.stringify(outdated) + ')';
+    if (script === this.renderedMarks) { return; }
+    this.renderedMarks = script;
+    try {
+      await this.controller.runJavaScript(script);
+    }
     catch (error) { this.fail('update_annotations_failed', error as Error); }
   }
 
@@ -361,7 +431,7 @@ export struct OfficePreview {
         }
       } catch (error) {
         this.queuedSlideColor = '';
-        this.getUIContext().getPromptAction().showToast({ message: this.slideFailure('slide_color_failed', error as Error) });
+        this.notice(this.slideFailure('slide_color_failed', error as Error));
       } finally {
         this.deliveringSlideColor = false;
       }
@@ -374,7 +444,7 @@ export struct OfficePreview {
       await this.colorDelivery;
       if (this.mounted) { await this.controller.runJavaScript('window.finishOfficeSlideColor("")'); }
     } catch (error) {
-      this.getUIContext().getPromptAction().showToast({ message: this.slideFailure('slide_color_failed', error as Error) });
+      this.notice(this.slideFailure('slide_color_failed', error as Error));
     } finally {
       this.pendingColor = false;
     }
@@ -426,9 +496,11 @@ export struct OfficePreview {
         this.onReview(JSON.parse(result.getString()) as string);
       } else if (event.type === 'ready') {
         clearTimeout(this.timer);
+        this.renderedMarks = '';
         this.ready = true;
         await this.updateTheme();
         await this.updateMarks();
+        await this.focusSlide();
         await this.updateAssets();
       } else if (event.type === 'error') {
         this.fail('render_failed', new Error(event.message || t('无法渲染 Office 文件。')));
@@ -455,7 +527,7 @@ export struct OfficePreview {
         }
         catch (error) {
           if (!this.mounted) { return; }
-          this.getUIContext().getPromptAction().showToast({ message: (error as Error).message });
+          this.notice((error as Error).message);
           Diagnostics.log('warn', 'office_preview', 'annotation_failed', { format: this.source.format }, error as Error);
         }
         if (this.mounted) { await this.controller.runJavaScript('window.ackOfficeAnnotation(' + saved + ')'); }

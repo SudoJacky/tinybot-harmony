@@ -22,6 +22,7 @@ import { UiValues } from '../model/InteractiveUi';
 import { AnswerReferenceParser } from '../model/AnswerReferences';
 import { DocumentPreview } from './DocumentPreview';
 import { FileAnnotationList } from './FileAnnotationList';
+import { FileAnnotation } from '../model/FileAnnotation';
 import { BrowserAnnotationCard } from './BrowserAnnotationCard';
 import { DataViewCard } from './DataViewCard';
 import { Attachment } from '../model/Productivity';
@@ -278,7 +279,7 @@ export struct MessageBubble {
   @Prop webEnabled: boolean = false;
   @Prop workspaceRoot: string = '';
   readImageReference?: (path: string, signal: Cancellation) => Promise<Uint8Array>;
-  onOpenFile: (path: string) => void = () => {};
+  onOpenFile?: (path: string, annotation?: FileAnnotation) => void = undefined;
   onOpenImage: (path: string) => void = () => {};
   onOpenImageReference: (path: string) => void = () => {};
   @Prop previewInspectable: boolean = false;
@@ -736,12 +737,12 @@ export struct MessageBubble {
         .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
         .constraintSize({ maxWidth: 240 })
         .onClick(() => {
-          if (item.original) { this.onOpenFile(item.path); return; }
+          if (item.original) { this.onOpenFile?.(item.path); return; }
           this.selectingText = false; this.documentName = item.name; this.documentText = item.text || ''; this.documentOpen = true;
         })
       }, (item: Attachment) => item.id)
       if (this.message.annotations.length > 0) {
-        FileAnnotationList({ items: this.message.annotations })
+        FileAnnotationList({ items: this.message.annotations, onOpenFile: this.onOpenFile })
       }
       if (this.message.content.length > 0) {
         Text(undefined, this.promptText) {
@@ -790,7 +791,7 @@ export struct MessageBubble {
         } else { Text(item.name).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')) }
       }, (item: Attachment) => item.id)
       if (this.message.stepViews[index]?.steering?.annotations?.length) {
-        FileAnnotationList({ items: this.message.stepViews[index]?.steering?.annotations || [] })
+        FileAnnotationList({ items: this.message.stepViews[index]?.steering?.annotations || [], onOpenFile: this.onOpenFile })
       }
       if (this.message.stepViews[index]?.steering?.text) {
         Text(this.message.stepViews[index]?.steering?.text || '').fontFamily(this.appearance.fontFamily).fontSize(15).lineHeight(22)
@@ -982,7 +983,7 @@ export struct MessageBubble {
             }.width('100%').padding(14)
           }.width('100%')
         }.fontFamily(this.appearance.fontFamily).width('100%').type(ButtonType.Normal).borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
-        .id('deliverable-' + this.message.id + '-' + file.path).onClick(() => this.onOpenFile(file.path))
+        .id('deliverable-' + this.message.id + '-' + file.path).onClick(() => this.onOpenFile?.(file.path))
       }, (file: PresentedFile) => file.path)
       if (this.message.error.length > 0) {
         Text(this.message.error).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(20).width('100%')

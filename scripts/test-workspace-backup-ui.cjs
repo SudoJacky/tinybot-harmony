@@ -29,7 +29,7 @@ class ViewPU {
 const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
   KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 1 },
   Edge: { Top: 0 }, Scroller: class { scrollEdge(edge) { this.lastEdge = edge; } scrollToIndex(index) { this.index = index; } },
-  SynchedPropertyNesedObjectPU: Property, SynchedPropertySimpleOneWayPU: Property,
+  SynchedPropertyNesedObjectPU: Property, SynchedPropertySimpleOneWayPU: Property, SynchedPropertyObjectOneWayPU: Property,
   ObservedPropertySimplePU: Property, ObservedPropertyObjectPU: Property,
   require: id => {
     if (id === '@ohos:multimodalInput.keyCode') return { KeyCode: { KEYCODE_ESCAPE: 27, KEYCODE_S: 83 } };
@@ -57,6 +57,55 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
 };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compilerOptions }).outputText, globals, { filename: emitted });
 (async () => {
+  const focusPanel = new globals.exports.WorkspacePanel(undefined, { app: { activeWorkspaceId: 'project', active: { id: 'chat' } } });
+  const request = { threadId: 'chat', requestId: 3, annotation: { path: 'report.pptx', slideId: '258' } };
+  Object.assign(focusPanel, { previewing: true, ownerWorkspaceId: 'project', initialFocus: request, requestId: 3,
+    selected: 'report.pptx', initialPath: 'report.pptx', officeDirty: true, officeSource: { threadId: 'chat', format: 'pptx' },
+    leave() { assert.fail('A comment jump must not replace a dirty editor'); } });
+  focusPanel.openRequested();
+  assert.equal(focusPanel.slideFocus, request);
+  assert.equal(focusPanel.officeDirty, true);
+  focusPanel.requestId++;
+  assert.equal(focusPanel.requestedSlide(), undefined);
+  focusPanel.requestId--;
+  focusPanel.app.active.id = 'other';
+  assert.equal(focusPanel.requestedSlide(), undefined, 'Shared projects do not share pending draft navigation');
+  focusPanel.app.active.id = 'chat';
+  focusPanel.initialPath = 'second.pptx';
+  assert.equal(focusPanel.requestedSlide(), undefined);
+  console.log('PASS presentation jumps preserve dirty editors and match the request, thread and path');
+
+  const creator = new globals.exports.WorkspacePanel(undefined, { app: { busy: false } });
+  const blank = fs.readFileSync('entry/src/main/resources/rawfile/office/blank.pptx');
+  const created = [], opened = [];
+  context.resourceManager = { getRawFileContent: async name => { assert.equal(name, 'office/blank.pptx'); return blank; } };
+  creator.files = {
+    canReplacePresentation: p => p.startsWith('drafts/'),
+    async createJobOutput(p, bytes, cancel, expectedVersion) {
+      assert.equal(bytes, blank);
+      assert.equal(expectedVersion, undefined, 'Creating a presentation must not replace another file');
+      created.push(p);
+    },
+    directoryEntries: async () => created.map(p => ({ name: path.basename(p), kind: 'file' }))
+  };
+  creator.open = async entry => { assert.equal(creator.busy, false); opened.push(entry.name); };
+  creator.directory = 'shared/Team';
+  await creator.newPresentation();
+  assert.equal(created.length, 0);
+  creator.directory = 'drafts';
+  creator.fileQuery = 'unrelated';
+  await Promise.all([creator.newPresentation(), creator.newPresentation()]);
+  assert.equal(creator.fileQuery, '');
+  assert.equal(created.length, 1);
+  assert.match(created[0], /^drafts\/演示稿-\d+-\d+\.pptx$/);
+  assert.equal(opened[0], path.basename(created[0]));
+  assert.equal(creator.uniqueName(opened[0], new Set(opened)), opened[0].replace('.pptx', ' (2).pptx'));
+  creator.files.createJobOutput = async () => { throw new Error('could not write presentation'); };
+  await creator.newPresentation();
+  assert.equal(creator.error, 'could not write presentation');
+  assert.equal(opened.length, 1);
+  assert.equal(creator.busy, false);
+  console.log('PASS new PowerPoint workspace access, double tap, safe naming, automatic opening and failed creation');
   const panel = new globals.exports.WorkspacePanel(undefined, { app: { busy: false } });
   panel.directory = 'shared/Vault';
   const backup = { path: 'shared/Vault/note.md', existed: true, content: '原始内容', sourceUri: 'file://docs/Vault/note.md' };

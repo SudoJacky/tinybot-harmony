@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { runInNewContext } = require('node:vm');
 const { build } = require('esbuild');
 const { strFromU8, strToU8, unzipSync, zipSync } = require('fflate');
 const PptxGenJS = require('pptxgenjs');
@@ -66,7 +67,13 @@ async function main() {
     const license = await fs.readFile(path.join(__dirname, 'node_modules', name, 'LICENSE'), 'utf8');
     return name + '\n\n' + license.replace(/\r\n/g, '\n').trim() + '\n';
   }));
+  // The workspace can start a deck offline, before the preview WebView exists.
+  const createDeck = runInNewContext('Uint8Array.fromBase64 = value => new Uint8Array(decode(value));\n' +
+    result.outputFiles[0].text + '\nOfficeJob.pptx', { decode: value => Buffer.from(value, 'base64') });
+  const blank = createDeck({ theme: { name: 'Tinybot', fontFace: 'Microsoft YaHei', text: '193541',
+    muted: '53707A', accent: '147768', accent2: 'CE6837' }, slides: [{ elements: [] }] });
   const outputs = [
+    ['office/blank.pptx', Buffer.from(blank)],
     ['office/office.bundle.js', result.outputFiles[0].text],
     ['office/preview.bundle.js', preview.outputFiles[0].text],
     ['licenses/office-bundle.txt', licenses.join('\n---\n\n')],
@@ -74,7 +81,8 @@ async function main() {
   for (const [name, data] of outputs) {
     const target = path.join(rawfile, name);
     if (process.argv.includes('--check')) {
-      assert.equal((await fs.readFile(target, 'utf8')).replace(/\r\n/g, '\n'), data, name + ' is stale');
+      if (Buffer.isBuffer(data)) assert.deepEqual(await fs.readFile(target), data, name + ' is stale');
+      else assert.equal((await fs.readFile(target, 'utf8')).replace(/\r\n/g, '\n'), data, name + ' is stale');
     }
     else await fs.writeFile(target, data);
   }

@@ -4,7 +4,73 @@ const corners = { nw: [-1, -1], ne: [1, -1], sw: [-1, 1], se: [1, 1] };
 const edges = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
 const sizeLimit = (size) => Math.max(.08, Math.min(112, size));
 
-export function bindObjectHandles({ canvas, node, outline, item, width, height, desktop, label, complete, positionTools }) {
+// Store the visual edges, including rotation. All distances here use slide units, not CSS pixels.
+function visualBounds(item, width, height) {
+  const angle = item.rotation * Math.PI / 180;
+  const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+  const w = item.w * width, h = item.h * height;
+  const x = item.x * width + w / 2, y = item.y * height + h / 2;
+  const dx = (w * cos + h * sin) / 2, dy = (w * sin + h * cos) / 2;
+  return { x: [x - dx, x, x + dx], y: [y - dy, y, y + dy] };
+}
+
+// Look for the nearest free slot in the same row or column. Include rotation
+// and reserve a small gutter, so the copy can be picked up independently.
+export function copyPosition(item, shapes, width, height) {
+  const origin = visualBounds(item, width, height);
+  const occupied = shapes.filter(shape => shape === item ||
+    !(shape.x <= 0 && shape.y <= 0 && shape.x + shape.w >= 1 && shape.y + shape.h >= 1))
+    .map(shape => visualBounds(shape, width, height));
+  const gap = .16;
+  let nearest = Infinity, travel = Infinity, position;
+  const x = item.x * width, y = item.y * height;
+  for (const [axis, other, length, cross] of [['x','y',width,height], ['y','x',height,width]]) {
+    const [start,,end] = origin[axis], [top,,bottom] = origin[other];
+    if (top < 0 || bottom > cross) continue;
+    const spans = occupied.filter(box => box[other][0] < bottom + gap && box[other][2] > top - gap)
+      .map(box => box[axis]).sort((a, b) => a[0] - b[0]);
+    spans.push([length, length, length]);
+    let cursor = gap;
+    for (const [left,,right] of spans) {
+      if (left - gap - cursor >= end - start) {
+        const shift = cursor > start ? cursor - start : left - gap - end;
+        // Prefer adjacent edges over jumping past another object.
+        const distance = Math.abs(shift) - (end - start);
+        if (distance < nearest - 1e-6 || (Math.abs(distance - nearest) < 1e-6 && Math.abs(shift) <= travel)) {
+          nearest = distance;
+          travel = Math.abs(shift);
+          position = axis === 'x' ? { x: x + shift, y } : { x, y: y + shift };
+        }
+      }
+      cursor = Math.max(cursor, right + gap);
+    }
+  }
+  if (position) return position;
+  // On a packed slide, keep the usual small offset within the page.
+  function offset(value, size, length) {
+    const limit = Math.max(0, (1 - size) * length);
+    return Math.max(0, Math.min(limit, value + (value + .24 <= limit ? .24 : -.24)));
+  }
+  return { x: offset(x, item.w, width), y: offset(y, item.h, height) };
+}
+
+function alignment(value, anchors, targets, threshold) {
+  let distance = threshold, snap;
+  for (const target of targets) {
+    for (const [index, anchor] of anchors.entries()) {
+      for (const [other, position] of target.entries()) {
+        if ((index === 1) !== (other === 1)) continue;
+        const delta = position - anchor - value;
+        if (Math.abs(delta) >= distance) continue;
+        distance = Math.abs(delta);
+        snap = { position, offset: position - anchor };
+      }
+    }
+  }
+  return snap;
+}
+
+export function bindObjectHandles({ canvas, node, outline, item, shapes, width, height, desktop, label, complete, positionTools }) {
   const base = { x: item.x * width, y: item.y * height, w: item.w * width, h: item.h * height };
   const radians = item.rotation * Math.PI / 180;
   const cos = Math.cos(radians), sin = Math.sin(radians);
@@ -12,10 +78,40 @@ export function bindObjectHandles({ canvas, node, outline, item, width, height, 
   const options = { signal: listeners.signal };
   let drag;
 
+  function translate(event, dx, dy) {
+    if (event.shiftKey) {
+      if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+      else dx = 0;
+    }
+    if (!drag.guides) {
+      const peers = shapes.filter((s) => s !== item && s.w > 0 && s.h > 0).map((s) => visualBounds(s, width, height));
+      const bounds = visualBounds(item, width, height);
+      drag.guides = {};
+      for (const [axis, length] of [['x', width], ['y', height]]) {
+        const line = document.createElement('div');
+        line.className = 'slide-guide slide-guide-' + axis;
+        line.setAttribute('aria-hidden', 'true');
+        canvas.append(line);
+        drag.guides[axis] = { line, anchors: bounds[axis],
+          targets: [[0, length / 2, length], ...peers.map((s) => s[axis])] };
+      }
+    }
+    function project(axis, value, length, pixels, side) {
+      const { line, anchors, targets } = drag.guides[axis];
+      const threshold = (event.pointerType === 'touch' ? 5 : 4) * length / pixels;
+      const snap = !event.altKey && value !== 0 && alignment(value, anchors, targets, threshold);
+      line.hidden = !snap;
+      if (!snap) return base[axis] + value;
+      line.style[side] = snap.position * 100 / length + '%';
+      return base[axis] + snap.offset;
+    }
+    return { x: project('x', dx, width, drag.bounds.width, 'left'), y: project('y', dy, height, drag.bounds.height, 'top') };
+  }
+
   function geometry(event) {
     const dx = (event.clientX - drag.x) * width / drag.bounds.width;
     const dy = (event.clientY - drag.y) * height / drag.bounds.height;
-    if (!drag.direction) return { x: base.x + dx, y: base.y + dy };
+    if (!drag.direction) return translate(event, dx, dy);
     const [horizontal, vertical] = drag.direction;
     let w = horizontal ? sizeLimit(base.w + horizontal * (dx * cos + dy * sin)) : base.w;
     let h = vertical ? sizeLimit(base.h + vertical * (-dx * sin + dy * cos)) : base.h;
@@ -47,6 +143,7 @@ export function bindObjectHandles({ canvas, node, outline, item, width, height, 
   function stop(changes) {
     if (!drag) return false;
     const { handle, pointer, moved } = drag;
+    if (drag.guides) for (const guide of Object.values(drag.guides)) guide.line.remove();
     drag = undefined;
     if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
     node.removeAttribute('data-slide-dragging');
@@ -105,6 +202,12 @@ export function bindObjectHandles({ canvas, node, outline, item, width, height, 
   }
 
   const move = grip('slide-edit-move');
+  // Keep the centre grip reachable for objects that end close to the slide edge.
+  if (!item.rotation && item.h > 0) {
+    const edge = (1 - item.y) / item.h * 100;
+    const space = desktop ? 24 : 0;
+    move.style.top = 'min(calc(100% + ' + space + ' * var(--slide-pixel)), calc(' + edge + '% - 15 * var(--slide-pixel)))';
+  }
   move.append(slideIcon('move'));
   move.title = label;
   bind(move);

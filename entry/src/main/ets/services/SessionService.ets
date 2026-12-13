@@ -861,11 +861,24 @@ export class SessionService {
     if (this.active.id !== threadId || !this.canQueueInput) { throw new Error(t('当前无法保存批注。')); }
     validateFileAnnotations(items);
     const thread = this.active;
-    thread.annotations = items.slice();
+    const previous = thread.annotations;
+    const pending = items.slice();
+    thread.annotations = pending;
     this.draftRevision++;
     this.dirtyDrafts.add(threadId);
     this.publishThread(thread);
-    await this.persist(ThreadWrite.metadata(threadId));
+    try {
+      await this.persist(ThreadWrite.metadata(threadId));
+    } catch (error) {
+      // Keep the editor's retry safe without undoing a later draft change.
+      if (thread.annotations === pending) {
+        thread.annotations = previous;
+        this.draftRevision++;
+        this.dirtyDrafts.add(threadId);
+        this.publishThread(thread);
+      }
+      throw error as Error;
+    }
     this.refreshContext(threadId);
   }
   async addFileAnnotation(threadId: string, path: string, version: string, target: FileAnnotationTarget, comment: string): Promise<void> {
@@ -873,6 +886,26 @@ export class SessionService {
   }
   async addFileAnnotations(threadId: string, path: string, version: string, inputs: FileAnnotationInput[]): Promise<void> {
     const items = this.requireThread(threadId).annotations || [];
+    if (inputs.some((input: FileAnnotationInput) => !!input.revision)) {
+      const revised = items.slice();
+      for (const input of inputs) {
+        const target = input.target;
+        const revision = input.revision;
+        const index = revised.findIndex((item) => item.id === revision?.id);
+        const saved = revised[index];
+        if (!revision || !saved || saved.kind !== 'slide' || saved.path !== path || saved.version !== revision.version ||
+          saved.version === version || saved.comment !== input.comment || target.kind !== 'slide' || !saved.slideId ||
+          saved.slideId !== target.slideId || saved.objectId !== target.objectId || saved.elementId !== target.elementId) {
+          throw new Error(t('草稿或批注目标已变化，请重新核对。'));
+        }
+        // Only refresh the reviewed location and excerpt. Keep the original intent and target identity.
+        revised[index] = { id: saved.id, path: path, version: version, kind: 'slide', slide: target.slide,
+          slideId: saved.slideId, objectId: saved.objectId, elementId: saved.elementId, bounds: saved.bounds,
+          insert: saved.insert, comment: saved.comment, location: target.location, excerpt: target.excerpt };
+      }
+      await this.setFileAnnotations(threadId, revised);
+      return;
+    }
     if (items.length + inputs.length > MAX_FILE_ANNOTATIONS) { throw new Error(t('每条消息最多 {0} 条批注。', [MAX_FILE_ANNOTATIONS])); }
     const next = inputs.map((input: FileAnnotationInput): FileAnnotation => {
       const target = input.target;
@@ -891,7 +924,7 @@ export class SessionService {
     if (comment === undefined) { next.splice(index, 1); }
     else {
       next[index] = { id: item.id, path: item.path, version: item.version, kind: item.kind, location: item.location,
-        excerpt: item.excerpt, slide: item.slide, elementId: item.elementId, objectId: item.objectId,
+        excerpt: item.excerpt, slide: item.slide, slideId: item.slideId, elementId: item.elementId, objectId: item.objectId,
         insert: item.insert, bounds: item.bounds, comment: comment };
     }
     await this.setFileAnnotations(threadId, next);

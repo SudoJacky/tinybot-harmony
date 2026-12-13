@@ -131,6 +131,9 @@ export class ChatViewModel {
   saveError: string = '';
   compatibilityWarnings: string[] = [];
   draft: string = '';
+  // Like draft text, annotation updates must reach workspace views observing the app, even
+  // when the active thread, its hasDraft flag and the number of annotations stay the same.
+  draftAnnotations: FileAnnotation[] = [];
   contextTokens: number = 0;
   contextItems: ContextTokenItem[] = [];
   private readonly draftContextCache: DraftContextCache = {};
@@ -274,6 +277,7 @@ export class ChatViewModel {
     if (moveToFront) { this.threads = [view].concat(this.threads.filter((item) => item !== view)); }
     if (view === this.active) {
       this.draft = view.draft;
+      if (this.draftAnnotations.length || view.annotations.length) { this.draftAnnotations = view.annotations; }
       if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) {
         this.clearMessageLocation();
       }
@@ -318,6 +322,7 @@ export class ChatViewModel {
     if (active) {
       if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.clearMessageLocation(); }
       this.active = active; this.draft = active.draft;
+      this.draftAnnotations = active.annotations;
       this.selectedConfig = this.requireSession().currentConfig;
     }
   }

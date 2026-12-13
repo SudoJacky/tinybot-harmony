@@ -163,7 +163,8 @@ Debug 和 Release 组要求已有相应构建产物；浏览器组不属于默�
 | `test-tool-responsiveness.cjs` | 工具事件、投影与持久化路径的响应 |
 | `test-usage-filter-sheet.cjs` | 用量筛选弹层的编译后方法 |
 | `test-web-ui-browser.cjs` | ArkWeb 隔离宿主的浏览器集成（Playwright） |
-| `test-office-preview-browser.cjs` | Office 预览与批注、PPT 按页截图、渐变和阴影保存重开、2in1 缩略图排序与元素拖动、四边缩放、图层和右键菜单 |
+| `test-office-preview-browser.cjs` | Office 预览与批注、PPT 新建和保存重开、数据粘贴、图表和表格、全稿审阅与版本核对、聊天跳转、按页截图、渐变和阴影、缩放和平移、2in1 缩略图排序与元素拖动、四边缩放、复制删除、图层和右键菜单 |
+| `test-office-jobs.cjs` | 工作区 Office 文件读写、版本检查与交付、PPT 原始页锚点、表格样式和合并单元格保护、图表副本及内嵌工作簿、删除对象后的引用完整性 |
 | `test-device-group-renderer.cjs` | 设备组页面与邀请入口、在线设备选择和全离线时的标题栏显示规则 |
 | `test-web-ui-preflight.cjs` | UI 预检、修复轮次与探针生命周期 |
 

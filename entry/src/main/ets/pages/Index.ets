@@ -26,6 +26,7 @@ import { OfficeReviewHost } from '../views/OfficeReviewHost';
 import { BrowserPanel } from '../views/BrowserPanel';
 import { BrowserSession } from '../services/BrowserSession';
 import { AnnotationPage } from '../model/BrowserAnnotation';
+import { FileAnnotation, SlideFocusRequest } from '../model/FileAnnotation';
 import { browserAnnotationContent } from '../model/BrowserAnnotationContent';
 import { BrowserStartPreview } from '../model/BrowserAddress';
 import { stepPreviews } from '../model/PublishedPreview';
@@ -167,6 +168,7 @@ struct Index {
   private browserClosing: boolean = false;
   private workspaceOwnerId: string = '';
   @State private workspacePath: string = '';
+  @State private workspaceFocus: SlideFocusRequest | undefined = undefined;
   @State private workspaceRequest: number = 0;
   @State private workspaceSearchRequest: number = 0;
   @State private workspaceCloseRequest: number = 0;
@@ -1795,8 +1797,9 @@ struct Index {
     } finally { this.ratingOpen = false; }
   }
 
-  private openFiles(path: string = ''): void {
+  private openFiles(path: string = '', annotation?: FileAnnotation): void {
     this.getUIContext().getFocusController().clearFocus();
+    this.workspaceFocus = annotation ? { requestId: this.workspaceRequest + 1, threadId: this.app.active.id, annotation: annotation } : undefined;
     this.workspacePath = path; this.workspaceRequest++; this.workspaceOpen = true;
     this.openDetailTab('files');
   }
@@ -2545,7 +2548,8 @@ struct Index {
                 onHistoryDragUpdate: (event: GestureEvent) => this.updateDrawerDrag(event),
                 onHistoryDragEnd: (event: GestureEvent) => this.endDrawerDrag(event),
                 onHistoryDragCancel: () => this.cancelDrawerDrag(),
-                onFiles: () => { if (!remote) { this.addFilesTab(); } }, onOpenFile: (path: string) => { if (!remote) { this.openFiles(path); } },
+                onFiles: () => { if (!remote) { this.addFilesTab(); } },
+                onOpenFile: (path: string, annotation?: FileAnnotation) => { if (!remote) { this.openFiles(path, annotation); } },
                 onOpenImage: (path: string) => { if (!remote) { this.openImageFile(path); } },
                 previewInspectable: !remote, inspectedPreviewId: !remote && this.hasPreview() ? this.previewId : '',
                 onInspectPreview: (messageId: string, previewId: string) => this.openPreview(messageId, previewId) })
@@ -2653,7 +2657,7 @@ struct Index {
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('files'), retained: this.workspaceOpen,
               onPresenceChanged: (present: boolean) => { this.workspacePresent = present; } }) {
               WorkspacePanel({ app: this.app, desktop: this.desktop, embedded: true, tabbed: this.largeScreen || this.workbench().docked,
-                initialPath: this.workspacePath, requestId: this.workspaceRequest, searchRequest: this.workspaceSearchRequest,
+                initialPath: this.workspacePath, initialFocus: this.workspaceFocus, requestId: this.workspaceRequest, searchRequest: this.workspaceSearchRequest,
                 closeRequest: this.workspaceCloseRequest, tabCloseRequest: this.workspaceTabCloseRequest,
                 onWorkspaceBound: (workspaceId: string) => { this.workspaceOwnerId = workspaceId; },
                 onClose: () => this.workspaceClosed() })

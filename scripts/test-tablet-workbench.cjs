@@ -237,6 +237,16 @@ const page = Object.assign(new Page(), { app: { active }, session, browser, wind
     animateTo(_options, update) { update(); if (_options.onFinish) { _options.onFinish(); } } }),
   setDrawer() {} });
 const imageRoutes = [];
+const jumpPage = Object.assign(new Page(), { app: { active }, workspaceRequest: 0, getUIContext: page.getUIContext, openDetailTab() {} });
+const jump = { id: 'comment', path: 'review.pptx', slideId: '258', kind: 'slide' };
+jumpPage.openFiles(jump.path, jump);
+assert.equal(jumpPage.workspaceFocus.threadId, active.id);
+assert.equal(jumpPage.workspaceFocus.annotation, jump);
+assert.equal(jumpPage.workspaceFocus.requestId, jumpPage.workspaceRequest);
+jumpPage.openFiles(jump.path, jump);
+assert.equal(jumpPage.workspaceFocus.requestId, 2, 'A second click must return to the same slide again');
+jumpPage.openFiles('different.pptx');
+assert.equal(jumpPage.workspaceFocus, undefined, 'Ordinary file opens must not reuse an annotation');
 page.paths = { pushPath(route) { imageRoutes.push({ ...route }); } };
 page.openImageFile('generated-images/preview.png');
 assert.deepEqual(imageRoutes, [{ name: 'image-file', param: 'generated-images/preview.png' }]);
@@ -994,7 +1004,8 @@ assert.equal(storedResult.excerpt, 'database results');
 console.log('PASS desktop command filtering, message targets and same-conversation jumps');
 
 const dialogs = [], toasts = [];
-const Editor = probe('views/WorkspacePanel', 'WorkspacePanel', ['dirty', 'fileName', 'leave', 'requestClose', 'backRequested', 'openRequested', 'reference', 'ownerName', 'showOwner', 'previewCaption', 'closePreview'], { t: value => value, $r: value => value });
+const Editor = probe('views/WorkspacePanel', 'WorkspacePanel', ['dirty', 'fileName', 'leave', 'requestClose', 'backRequested',
+  'requestedSlide', 'openRequested', 'reference', 'ownerName', 'showOwner', 'previewCaption', 'closePreview'], { t: value => value, $r: value => value });
 let closed = 0, rebound = 0;
 const editor = Object.assign(new Editor(), { embedded: true, busy: false, editing: true, previewing: true,
   content: 'unsaved edit', original: 'original', selected: 'note.md', directory: '', ownerWorkspaceId: 'project-one',

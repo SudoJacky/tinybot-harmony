@@ -23,7 +23,7 @@ import { MarkdownView } from './MarkdownView';
 import { DataTable } from './DataTable';
 import { OfficeFileVersion, OfficePreview, OfficePreviewSource, OfficeSlideAssetRequest } from './OfficePreview';
 import { MAX_PRESENTATION_BYTES } from '../services/OfficeLayoutReview';
-import { FileAnnotationInput, FileAnnotationTarget } from '../model/FileAnnotation';
+import { FileAnnotationInput, FileAnnotationTarget, SlideFocusRequest } from '../model/FileAnnotation';
 import { generatePresentationImage, pickPresentationImage, PresentationImage, presentationImage } from '../services/PresentationImage';
 import { MAX_IMAGE_BYTES } from '../services/ImageGenerationTools';
 import { FileGlyph } from '../common/FileArtwork';
@@ -75,6 +75,7 @@ class WorkspaceEntrySource implements IDataSource {
 export struct WorkspacePanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop initialPath: string = '';
+  @Prop initialFocus: SlideFocusRequest | undefined = undefined;
   @Prop directImage: boolean = false;
   @Prop embedded: boolean = false;
   @Prop desktop: boolean = false;
@@ -121,6 +122,7 @@ export struct WorkspacePanel {
   @State private imagePath: string = '';
   @State private imageDecoded: boolean = false;
   @State private officeSource: OfficePreviewSource | undefined = undefined;
+  @State private slideFocus: SlideFocusRequest | undefined = undefined;
   @State private officeDirty: boolean = false;
   private officeVersion: string = '';
   @State private previewError: string = '';
@@ -184,7 +186,7 @@ export struct WorkspacePanel {
     if (this.initialPath) {
       const slash = this.initialPath.lastIndexOf('/');
       this.directory = slash < 0 ? '' : this.initialPath.slice(0, slash);
-      this.open({ name: this.initialPath.slice(slash + 1), kind: 'file' });
+      this.open({ name: this.initialPath.slice(slash + 1), kind: 'file' }, this.requestedSlide());
     }
     if (!this.directImage) { this.refresh(); }
   }
@@ -203,9 +205,21 @@ export struct WorkspacePanel {
         if (this.desktop && this.editing && this.previewing) { this.focusWorkspaceField('workspace-content'); }
       } });
   }
+  private requestedSlide(): SlideFocusRequest | undefined {
+    const focus = this.initialFocus;
+    return focus && focus.requestId === this.requestId && focus.threadId === this.app.active.id &&
+      focus.annotation.path === this.initialPath ? focus : undefined;
+  }
+
   private openRequested(): void {
-    if (this.previewing && this.initialPath === this.selected && this.ownerWorkspaceId === this.app.activeWorkspaceId &&
-      (this.editing || this.officeDirty)) { return; }
+    if (this.previewing && this.initialPath === this.selected && this.ownerWorkspaceId === this.app.activeWorkspaceId) {
+      const focus = this.requestedSlide();
+      if (focus && this.officeSource?.format === 'pptx' && this.officeSource.threadId === focus.threadId) {
+        this.slideFocus = focus;
+        return;
+      }
+      if (this.editing || this.officeDirty) { return; }
+    }
     this.leave(() => this.bindWorkspace());
   }
 
@@ -466,7 +480,7 @@ export struct WorkspacePanel {
     else { this.csvSortColumn = -1; this.csvAscending = true; }
   }
 
-  private async open(entry: WorkspaceEntry): Promise<void> {
+  private async open(entry: WorkspaceEntry, focus?: SlideFocusRequest): Promise<void> {
     if (!this.files || this.busy || entry.kind === 'symlink') { return; }
     if (this.fileSearchFocused && (!this.desktop || entry.kind !== 'directory')) {
       this.getUIContext().getFocusController().clearFocus();
@@ -477,6 +491,7 @@ export struct WorkspacePanel {
     const threadId = office || HTML_FILE.test(path) ? this.app.active.id : '';
     this.busy = true;
     this.resetPreview(path);
+    this.slideFocus = focus;
     this.fileThreadId = threadId;
     try {
       this.baseline = await this.files.baseline(path);
@@ -705,11 +720,38 @@ export struct WorkspacePanel {
     finally { this.busy = false; await this.refresh(); }
   }
 
+  private newFileName(prefix: string, extension: string): string {
+    const now = new Date();
+    const name = prefix + (now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + extension;
+    return this.uniqueName(name, new Set<string>(this.directoryEntries.map((entry) => entry.name)));
+  }
+
+  private canCreatePresentation(): boolean {
+    return !!this.files?.canReplacePresentation(this.join('blank.pptx'));
+  }
+
+  private async newPresentation(): Promise<void> {
+    const files = this.files;
+    if (!files || this.locked() || this.listingPending || !this.canCreatePresentation()) { return; }
+    const name = this.newFileName(t('演示稿-'), '.pptx');
+    const path = this.join(name);
+    this.busy = true; this.error = '';
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const bytes = await context.resourceManager.getRawFileContent('office/blank.pptx');
+      await files.createJobOutput(path, bytes, new Cancellation());
+      this.filterFiles('');
+      await this.refresh();
+    } catch (error) {
+      this.error = this.mutationError(error as Error);
+      return;
+    } finally { this.busy = false; }
+    await this.open({ name: name, kind: 'file' });
+  }
+
   private async newNote(): Promise<void> {
     if (!this.files || this.locked()) { return; }
-    const now = new Date();
-    const name = t("笔记-") + (now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.md';
-    const path = this.join(this.uniqueName(name, new Set<string>(this.directoryEntries.map((entry) => entry.name))));
+    const path = this.join(this.newFileName(t('笔记-'), '.md'));
     this.busy = true; this.error = '';
     try {
       const saved = await this.files.write(path, '', new Cancellation(), { version: null });
@@ -1132,7 +1174,8 @@ export struct WorkspacePanel {
       } else if (this.officeSource) {
         ForEach([this.officeSource], (source: OfficePreviewSource) => {
           Column() {
-            OfficePreview({ source: source, annotations: this.app.active.annotations,
+            OfficePreview({ source: source, annotations: source.threadId === this.app.active.id ? this.app.draftAnnotations : [],
+              focusRequest: this.slideFocus,
               imagePaths: this.directoryEntries.filter((entry: WorkspaceEntry) => entry.kind === 'file' && IMAGE_FILE.test(entry.name))
                 .map((entry: WorkspaceEntry) => this.join(entry.name)),
               onAnnotation: (target, comment) => this.annotateOffice(source, target, comment),
@@ -1229,6 +1272,11 @@ export struct WorkspacePanel {
         .enabled(!this.locked() && !this.listingPending).backgroundColor(this.appearance.accentContainer)
         .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
         .accessibilityText(t('新建笔记')).onClick(() => this.newNote())
+      if (this.canCreatePresentation()) {
+        IconButton({ icon: $r('sys.symbol.display'), label: t('新建演示稿'), compId: 'workspace-new-pptx',
+          diameter: 32, iconSize: 17, ghost: true, disabled: this.locked() || this.listingPending,
+          onTap: () => this.newPresentation() })
+      }
       if (!this.files?.isCloudPath(this.directory)) {
         IconButton({ icon: $r('sys.symbol.square_and_arrow_down'), label: t('导入文件'),
           compId: 'workspace-import', diameter: 32, iconSize: 17, ghost: true, disabled: this.locked() || this.listingPending,
@@ -1322,7 +1370,8 @@ export struct WorkspacePanel {
                   } else {
                     EmptyState({ icon: $r('sys.symbol.folder'), title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
                       caption: this.files?.isCloudPath(this.directory) ? t('在此新建的笔记会保存到 WebDAV。') :
-                        t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
+                        this.canCreatePresentation() ? t('导入文件，或创建笔记与演示稿。') :
+                          t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
                   }
                 }
               }
@@ -1360,7 +1409,14 @@ export struct WorkspacePanel {
         if (!this.desktop) {
           BottomBar() {
             Row({ space: Space.md }) {
-              if (!this.files?.isCloudPath(this.directory)) {
+              if (this.canCreatePresentation()) {
+                IconButton({ icon: $r('sys.symbol.square_and_arrow_down'), label: t('导入文件'), compId: 'workspace-import',
+                  diameter: 48, iconSize: 20, fill: $r('app.color.surface_variant'), disabled: this.locked() || this.listingPending,
+                  onTap: () => this.importFiles() })
+                Button(t('新建 PPT')).fontFamily(this.appearance.fontFamily).id('workspace-new-pptx')
+                  .attributeModifier(Btn.tonal).height(48).layoutWeight(1).accessibilityText(t('新建演示稿'))
+                  .enabled(!this.locked() && !this.listingPending).onClick(() => this.newPresentation())
+              } else if (!this.files?.isCloudPath(this.directory)) {
                 Button(this.busy ? t("处理中…") : t("导入文件")).fontFamily(this.appearance.fontFamily).id('workspace-import')
                   .attributeModifier(Btn.tonal).height(48).layoutWeight(1)
                   .enabled(!this.locked() && !this.listingPending).onClick(() => this.importFiles())

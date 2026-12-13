@@ -205,6 +205,30 @@ async function main() {
   {
     const f = await fixture();
     const app = f.app;
+    const thread = app.active.id;
+    const target = { kind:'slide', slide:1, slideId:'256', location:'Slide 1' };
+    app.setDraft('Keep this text');
+    await app.addFileAnnotation(thread, 'report.pptx', 'v1', target, 'Shorten');
+    const initial = app.draftAnnotations;
+    assert.equal(initial.length, 1);
+    await app.addFileAnnotations(thread, 'report.pptx', 'v2', [{
+      target: { ...target, slide:3, location:'Slide 3' }, revision:{ id:initial[0].id, version:'v1' }, comment:'Shorten'
+    }]);
+    assert.notEqual(app.draftAnnotations, initial);
+    assert.equal(app.draftAnnotations[0].version, 'v2');
+    assert.equal(app.draftAnnotations[0].slide, 3);
+    await app.selectThread('b');
+    assert.equal(app.draftAnnotations.length, 0);
+    await app.selectThread(thread);
+    assert.equal(app.draftAnnotations[0].version, 'v2');
+    await app.editFileAnnotation(thread, initial[0].id);
+    assert.equal(app.draftAnnotations.length, 0);
+    assert.equal(app.draft, 'Keep this text');
+    console.log('PASS workspace draft projection follows revisions, deletion and thread selection without changing text');
+  }
+  {
+    const f = await fixture();
+    const app = f.app;
     const first = app.active;
     const revision = app.historyStatusRevision;
     assert.equal(first.hasDraft, false);

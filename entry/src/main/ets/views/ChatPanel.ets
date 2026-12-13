@@ -2,6 +2,7 @@ import { ReplyScroll } from '../common/ReplyScroll';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { FileAnnotationList } from './FileAnnotationList';
+import { FileAnnotation } from '../model/FileAnnotation';
 import { filePreviewIcon } from '../common/FileArtwork';
 import { KeyCode } from '@kit.InputKit';
 import { TextMatchLayout } from '../common/TextMatchLayout';
@@ -351,7 +352,7 @@ export struct ChatPanel {
   onHistoryDragEnd: (event: GestureEvent) => void = () => {};
   onHistoryDragCancel: () => void = () => {};
   onFiles: () => void = () => {};
-  onOpenFile: (path: string) => void = () => {};
+  onOpenFile: (path: string, annotation?: FileAnnotation) => void = () => {};
   onOpenImage: (path: string) => void = () => {};
   @Prop previewInspectable: boolean = false;
   @Prop inspectedPreviewId: string = '';
@@ -1613,7 +1614,7 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
-            MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.onOpenFile,
+            MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
               located: this.app.searchMessageId === message.id,
               findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
               hitAnchor: this.app.searchMessageId === message.id ? this.hitAnchor() : '',
@@ -2822,6 +2823,7 @@ export struct ChatPanel {
         ForEach([this.thread.id], (threadId: string) => {
           Row() {
             FileAnnotationList({ items: this.thread.annotations, editable: true, disabled: !this.app.canQueueInput,
+              onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
               onChange: (id, comment) => this.app.editFileAnnotation(threadId, id, comment) })
           }.width('100%')
         }, (threadId: string) => threadId)

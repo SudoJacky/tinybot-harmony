@@ -10,6 +10,7 @@ export struct FileAnnotationList {
   @Prop items: FileAnnotation[] = [];
   @Prop editable: boolean = false;
   @Prop disabled: boolean = false;
+  onOpenFile?: (path: string, annotation?: FileAnnotation) => void = undefined;
   onChange: (id: string, comment?: string) => Promise<void> = async () => {};
   @State private expanded: boolean = false;
   @State private editing: string = '';
@@ -28,17 +29,35 @@ export struct FileAnnotationList {
   }
 
   @Builder
+  private reference(item: FileAnnotation, index: number, linked: boolean) {
+    Row({ space: 6 }) {
+      Text(String(index + 1)).fontSize(12).fontWeight(FontWeight.Medium).width(24).height(24)
+        .borderRadius(8).textAlign(TextAlign.Center).backgroundColor(this.appearance.accentContainer).fontColor(this.appearance.onAccentContainer)
+      Column({ space: 2 }) {
+        Text(fileAnnotationLabel(item)).fontSize(13).fontWeight(FontWeight.Medium)
+          .fontColor(linked ? this.appearance.accent : $r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(item.path.split('/').pop()).fontSize(11).fontColor($r('app.color.text_secondary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      if (linked) {
+        SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize(12).fontColor([this.appearance.accent]).accessibilityLevel('no')
+      }
+    }.width('100%')
+  }
+
+  @Builder
   private entry(item: FileAnnotation, index: number) {
     Column({ space: Space.sm }) {
       Row({ space: 6 }) {
-        Text(String(index + 1)).fontSize(12).fontWeight(FontWeight.Medium).width(24).height(24)
-          .borderRadius(8).textAlign(TextAlign.Center).backgroundColor(this.appearance.accentContainer).fontColor(this.appearance.onAccentContainer)
-        Column({ space: 2 }) {
-          Text(fileAnnotationLabel(item)).fontSize(13).fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(item.path.split('/').pop()).fontSize(11).fontColor($r('app.color.text_secondary'))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        if (this.onOpenFile && item.kind === 'slide' && item.slide && /\.pptx$/i.test(item.path)) {
+          Button({ type: ButtonType.Normal }) { this.reference(item, index, true) }
+            .id('slide-annotation-link-' + item.id).backgroundColor(Color.Transparent).padding(0)
+            .constraintSize({ minHeight: 40 }).layoutWeight(1).borderRadius(8).hoverEffect(HoverEffect.Highlight)
+            .accessibilityText(t('查看批注位置') + ' · ' + item.path + ' · ' + fileAnnotationLabel(item))
+            .enabled(!this.saving && !this.editing).onClick(() => this.onOpenFile?.(item.path, item))
+        } else {
+          Column() { this.reference(item, index, false) }.layoutWeight(1)
+        }
         if (this.editable) {
           IconButton({ icon: $r('sys.symbol.square_and_pencil'), label: t('编辑批注'), iconSize: 15,
             disabled: this.disabled || this.saving, onTap: () => { this.editing = item.id; this.comment = item.comment; } })
@@ -72,7 +91,7 @@ export struct FileAnnotationList {
                 Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: Space.md, right: Space.md })
               }
               this.entry(item, index)
-            }, (item: FileAnnotation, index: number) => item.id + ':' + index + ':' + item.comment)
+            }, (item: FileAnnotation, index: number) => item.id + ':' + index + ':' + item.version + ':' + item.comment)
           }.width('100%')
         }.constraintSize({ maxHeight: 238 }).scrollBar(BarState.Auto).width('100%')
           .backgroundColor($r('app.color.surface')).borderRadius(Radius.md)

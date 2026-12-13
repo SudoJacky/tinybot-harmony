@@ -33,7 +33,7 @@
 | --- | --- |
 | 添加图片或文档，接收其他应用分享的内容 | [附件、图片与画板](/getting-started/first-chat#附件、图片与画板) |
 | 找刚生成的文件，看看改了什么，保存到自己的文件夹 | [文件与工作区](/guide/files) |
-| 怎么编辑 PPT 的背景、位置和图层，或让助手交付前检查指定页面？ | [编辑 PowerPoint](/guide/files#编辑-powerpoint)、[让助手检查幻灯片截图](/guide/files#让助手检查幻灯片截图) |
+| 怎么新建 PPT、改图表和版式，或和助手一起审稿？ | [编辑 PowerPoint](/guide/files#编辑-powerpoint)、[和助手一起审演示稿](/guide/annotations#和助手一起审演示稿)、[让助手检查幻灯片截图](/guide/files#让助手检查幻灯片截图) |
 | 指着 Word 的一句话、表格的一个数或网页的一个按钮提问 | [给文件和网页加批注](/guide/annotations) |
 | 让几条聊天共用一套资料，挂上本机或 NAS 文件夹 | [项目与共享工作区](/guide/projects)、[连接 WebDAV 文件夹](/guide/projects#把-webdav-文件夹放进项目) |
 | 查网页、找最新资料，或者用自己的 Skill 教助手做事 | [网页、搜索与 Skills](/guide/web-and-skills) |
