@@ -355,7 +355,6 @@ scrollingCard.detail=false;scrollingCard.layoutAction='resize';scrollingCard.scr
 assert.equal(scrollCalls.length,4);assert.equal(flings.length,1,'Detail and resize gestures cannot move the board');
 const scrollGesture={getTag:()=> 'panel-scroll'};
 card.view.viewHeight=0;
-web.onHeight(192); assert.equal(card.view.contentHeight,192,'Resizing starts from the measured HTML content');
 let opened=0; card.view.onOpen=()=>opened++;
 const cardRoot = [...card.attributes.values()].find(a=>'bindContextMenu' in a);
 assert.equal(cardRoot.onGestureRecognizerJudgeBegin({},scrollGesture),0,'Chat previews do not capture page pans');
@@ -389,10 +388,10 @@ console.log('PASS published HTML cards mount real content automatically, retain 
 
 const corner = renderer('LifePanelCard').view, gestureCalls = [];
 Object.assign(corner, { panel: initialCard.panel, onBoard: true, interactive: true, detail: false, editing: false,
-  cardWidth: 340, cardHeight: 220, contentHeight: 220, layoutAction: '', menuVisible: false,
+  cardWidth: 340, cardHeight: 220, layoutAction: '', menuVisible: false,
   onMoveStart: e => gestureCalls.push(['start', e]), onMoveUpdate: e => gestureCalls.push(['move', e]),
   onMoveEnd: e => gestureCalls.push(['drop', e]), onMoveCancel: () => gestureCalls.push(['cancel']),
-  onResize: (e, finished, height) => gestureCalls.push(['resize', e, finished, height]) });
+  onResize: (e, finished) => gestureCalls.push(['resize', e, finished]) });
 const point = (x, y) => ({ fingerList: [{ localX: x, localY: y, globalX: x + 100, globalY: y + 400 }] });
 const topLeft=point(24,24), bottomRight=point(320,200), center=point(170,110);
 corner.beginPress(topLeft); assert.equal(corner.layoutAction,'move'); assert.equal(corner.menuVisible,false);
@@ -401,7 +400,7 @@ assert.deepEqual(gestureCalls.map(c=>c[0]),['start','move','drop']); assert.equa
 gestureCalls.length=0;corner.beginPress(bottomRight);
 assert.equal(gestureCalls.length,0,'A resize press alone does not persist or invent pan offsets');
 corner.panLayout(center,false); corner.panLayout(center,true);
-assert.deepEqual(gestureCalls.map(c=>[c[0],c[2],c[3]]),[['resize',false,220],['resize',true,220]]);
+assert.deepEqual(gestureCalls, [['resize', center, false], ['resize', center, true]]);
 gestureCalls.length=0;corner.beginPress(topLeft);corner.cancelPress();
 assert.deepEqual(gestureCalls.map(c=>c[0]),['start','cancel']);assert.equal(corner.layoutAction,'');
 corner.beginPress(center);assert.equal(corner.menuVisible,true);assert.equal(corner.layoutAction,'');

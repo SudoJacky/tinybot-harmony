@@ -314,12 +314,12 @@ layout.messageAreaChanged('new', { height: 10 }, { height: 20 }); assert.equal(f
 const callbacks = [], rendered = [];
 Object.assign(row, { appearance: {}, observeComponentCreation2: fn => { callbacks.push(fn); fn(1, true); },
   forEachUpdateFunction: (_id, spans) => rendered.push(spans), ifElseBranchUpdateFunction: (_id, fn) => fn() });
-row.prose('STALE captured text', 16, false, {}, '0');
+row.prose(16, false, {}, '0');
 row.model.update(markdownBlocks('changed **bold** text')); row.refresh();
 rendered.length = 0; callbacks.forEach(fn => fn(1, false));
 assert.equal(rendered.at(-1).map(x => x.text).join(''), 'changed bold text', 'retained prose callback must display the complete current block');
 row.model.update(markdownBlocks('Name|Value\n---|---\nA|initial')); row.refresh();
-callbacks.length = 0; row.prose('STALE table cell', 14, false, {}, '0:1:1');
+callbacks.length = 0; row.prose(14, false, {}, '0:1:1');
 row.model.update(markdownBlocks('Name|Value\n---|---\nA|completed cell')); row.refresh();
 rendered.length = 0; callbacks.forEach(fn => fn(1, false));
 assert.equal(rendered.at(-1).map(x => x.text).join(''), 'completed cell');

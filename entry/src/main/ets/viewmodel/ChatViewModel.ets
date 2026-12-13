@@ -22,12 +22,12 @@ import { ExtensionSettings, SkillData, defaultExtensions, expandSkillCommand } f
 import { SkillQuery, skillDraft } from '../model/SkillCompletion';
 import { chatTurnInput } from '../services/SessionContext';
 import { InputMode } from '../model/PendingInput';
-import { compareThreadOrder, searchMessages, searchThread, ThreadSearchMatch } from '../model/SessionManagement';
+import { compareThreadOrder, searchMessages, ThreadSearchMatch } from '../model/SessionManagement';
 import { SessionEvent, SessionPhase, SessionState, SettingsToggle, TranscriptUpdate } from '../services/SessionContracts';
 import { SessionService } from '../services/SessionService';
 import { ProviderEditorViewModel } from './ProviderEditorViewModel';
 import { SkillEditorViewModel } from './SkillEditorViewModel';
-import { MessageViewModel, ThreadViewModel } from './SessionViewModels';
+import { ThreadViewModel } from './SessionViewModels';
 
 export { AgentStepViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
@@ -420,7 +420,9 @@ export class ChatViewModel {
   private searchHit(thread: ThreadViewModel, cache: ThreadListCache): ThreadSearchMatch | null {
     const cached = cache.matches.get(thread.id);
     if (cached !== undefined) { return cached; }
-    const match = searchThread(thread.title, [], [], cache.query) || this.contentMatch(thread, cache.query) || null;
+    // Only visible rows need an excerpt when the title already matches.
+    const match: ThreadSearchMatch | null = thread.title.toLocaleLowerCase().includes(cache.query) ?
+      { messageId: '', excerpt: '', titleOnly: true } : this.contentMatch(thread, cache.query) || null;
     cache.matches.set(thread.id, match);
     return match;
   }

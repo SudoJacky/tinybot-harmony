@@ -4,7 +4,6 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
-const t = (key, values = []) => key.replace(/\{(\d+)\}/g, (_, i) => String(values[i]));
 const compile = source => compileModule(source, { decorators: true });
 
 // --- fake native HTTP surface -------------------------------------------------------------

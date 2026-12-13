@@ -1,6 +1,5 @@
 import { PageStyles } from '../common/PageStyles';
 import { util } from '@kit.ArkTS';
-import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Motion, Btn, Space, Styles } from '../common/Theme';
 import { Banner, GroupCard, NavRow, SectionHeader, SwitchRow, BottomBar, EmptyState } from '../common/Widgets';
 import { MailAccount } from '../model/Mail';
@@ -11,7 +10,6 @@ import { MailService } from '../services/MailService';
 import { Cancellation } from '../services/Cancellation';
 @Component
 export struct MailSettingsPanel {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @StorageProp('tinybot.foreground') @Watch('activityChanged') private foreground: boolean = true;
   @State private accounts: MailAccount[] = [];
   @State private editing: boolean = false;

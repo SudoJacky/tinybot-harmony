@@ -26,8 +26,8 @@ import { PanelConnectionPanel } from './PanelConnectionPanel';
 import { PanelTaskPanel } from './PanelTaskPanel';
 import { LifeBoards } from '../services/LifeBoards';
 import { PanelChanges } from '../services/PanelChanges';
-import { BoardEntry, BoardItem, boardLayoutKey, boardLayoutItems, PanelTarget, parsePanelTarget, referenceKey } from '../model/LifeBoard';
-import { PanelRecord, PanelRun } from '../model/LifePanel';
+import { BoardEntry, BoardItem, boardLayoutKey, boardLayoutItems, parsePanelTarget, referenceKey } from '../model/LifeBoard';
+import { PanelRun } from '../model/LifePanel';
 import { WebUiStorage } from '../model/WebUi';
 import { builtinWidget } from '../model/BuiltinWidgets';
 import { BuiltinWidgets } from '../services/BuiltinWidgets';
@@ -346,7 +346,7 @@ export struct LifePanelsPanel {
   private layouts(): PanelRect[] {
     const entries = this.visible();
     if (this.currentBoard()) { return entries.map((entry: PanelEntry) => gridPixels(this.gridRect(this.entryKey(entry)), this.boardWidth)); }
-    return panelMasonry(this.boardWidth, this.boardWidth >= 720 ? 2 : 1, entries.map(() => 1), entries.map((entry: PanelEntry) => this.cardHeights[this.entryKey(entry)] || 180));
+    return panelMasonry(this.boardWidth, entries.map((entry: PanelEntry) => this.cardHeights[this.entryKey(entry)]));
   }
   private rect(key: string): PanelRect { return this.layouts()[this.visible().findIndex((entry: PanelEntry) => this.entryKey(entry) === key)]; }
   private boardHeight(): number {
@@ -522,7 +522,7 @@ export struct LifePanelsPanel {
       onRuntimeError: (message: string, revision: number) => { const entry = this.entryFor(key); this.panels().repository(entry.workspaceId).recordRuntimeError(entry.panel.id, revision, message).catch((error: Error) => this.report(error)); },
       onMoveStart: (event: GestureEvent) => this.startMove(key, event), onMoveUpdate: (event: GestureEvent) => this.moveCard(event),
       onMoveEnd: (event: GestureEvent) => { this.dropCard(event); }, onMoveCancel: () => this.resetGesture(),
-      onResize: (event: GestureEvent, finished: boolean, height: number) => { this.resizeCard(key, event, finished); },
+      onResize: (event: GestureEvent, finished: boolean) => { this.resizeCard(key, event, finished); },
       onOpen: () => this.setCardDetail(key), onRefresh: () => { this.refresh(this.entryFor(key)); },
       onToggle: (node: string, item: string, done: boolean) => { this.change(this.entryFor(key), 'toggle', node, item, done); },
       onArchive: () => { this.change(this.entryFor(key), 'archive'); },

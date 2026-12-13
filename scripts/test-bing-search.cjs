@@ -162,7 +162,11 @@ function fixture(policy = 'enabled') {
   {
     const f = fixture('unset'); const pending = f.search(); await settle();
     assert.equal(f.browser.permissionPending, true); assert.equal(f.driver.navigations.length, 0);
-    f.browser.cancelPermission(); await assert.rejects(pending, error => error.code === 'USER_DENIED'); f.browser.release(f.cancellation);
+    await f.browser.setEnabled(false);
+    await assert.rejects(pending, error => error.code === 'USER_DENIED');
+    assert.equal(f.browser.permissionPending, false);
+    assert.equal(f.driver.navigations.length, 0);
+    f.browser.release(f.cancellation);
   }
   {
     const f = fixture(); f.browser.openForUser(); f.driver.url = 'https://example.com/user-work';

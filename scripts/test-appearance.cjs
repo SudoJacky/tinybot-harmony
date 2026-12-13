@@ -158,10 +158,10 @@ async function testAppearanceSelections() {
   await preferences.select(model.defaultAppearance());
   assert.equal(currentAppearanceStyle().accent, '#216451');
   assert.equal(currentAppearanceStyle().effectStrength, 1);
-  for (const [level, controlStyle, surfaceStyle] of [
-    [uiMaterial.MaterialLevel.EXQUISITE, uiMaterial.ImmersiveStyle.ULTRA_THIN, uiMaterial.ImmersiveStyle.THIN],
-    [uiMaterial.MaterialLevel.GENTLE, uiMaterial.ImmersiveStyle.THIN, uiMaterial.ImmersiveStyle.THICK],
-    [uiMaterial.MaterialLevel.SMOOTH, uiMaterial.ImmersiveStyle.THICK, uiMaterial.ImmersiveStyle.THICK]
+  for (const [level, controlStyle] of [
+    [uiMaterial.MaterialLevel.EXQUISITE, uiMaterial.ImmersiveStyle.ULTRA_THIN],
+    [uiMaterial.MaterialLevel.GENTLE, uiMaterial.ImmersiveStyle.THIN],
+    [uiMaterial.MaterialLevel.SMOOTH, uiMaterial.ImmersiveStyle.THICK]
   ]) {
     deviceLevel = level;
     const before = levelReads;
@@ -172,10 +172,10 @@ async function testAppearanceSelections() {
     assert.equal(AppMaterials.surface, Material.empty, 'Overlays stay solid at every device material level');
     assert.equal(AppMaterials.surface, AppMaterials.surface, 'Reuse the expanded-surface material');
     assert.equal(levelReads, before + 1, 'All roles share one device capability query');
-    for (const [effect, control, surface] of [
-      ['vivid', uiMaterial.ImmersiveStyle.ULTRA_THIN, uiMaterial.ImmersiveStyle.THIN],
-      ['standard', uiMaterial.ImmersiveStyle.THIN, uiMaterial.ImmersiveStyle.THICK],
-      ['gentle', uiMaterial.ImmersiveStyle.THICK, uiMaterial.ImmersiveStyle.THICK]
+    for (const [effect, control] of [
+      ['vivid', uiMaterial.ImmersiveStyle.ULTRA_THIN],
+      ['standard', uiMaterial.ImmersiveStyle.THIN],
+      ['gentle', uiMaterial.ImmersiveStyle.THICK]
     ]) {
       const previous = AppMaterials.surface;
       AppMaterials.configure(effect, '#216451');

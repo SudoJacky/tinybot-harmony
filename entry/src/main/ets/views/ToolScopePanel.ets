@@ -1,4 +1,3 @@
-import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Space, systemInsets } from '../common/Theme';
 import { GroupCard, NavRow, RowDivider } from '../common/Widgets';
 import { AgentMode, AGENT_MODES, agentModeName } from '../model/AgentMode';
@@ -7,7 +6,6 @@ import { CustomToolsPanel } from './CustomToolsPanel';
 
 @Component
 export struct ToolScopePanel {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink app: ChatViewModel;
   @ObjectLink thread: ThreadViewModel;
   @State private insetBottom: number = 0;

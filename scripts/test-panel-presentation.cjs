@@ -7,7 +7,7 @@ function load(name) {
   const code = compileModule(fs.readFileSync(path.join(root, name + '.ets'), 'utf8'));
   vm.runInNewContext(code, { exports, Date, require: id => load(path.basename(id)) }); return exports;
 }
-const { panelMasonry, panelDropTarget, panelRunLabel, panelErrorText } = load('PanelPresentation');
+const { panelMasonry, panelRunLabel, panelErrorText } = load('PanelPresentation');
 const { setLocale } = load('I18n');
 const { validateMailAccount } = load('Mail');
 const account = { id:'test',name:'Work',host:'imap.example.com',port:993,username:'me@example.com',enabled:false,allowBody:false };
@@ -25,22 +25,23 @@ assert.ok(panelRunLabel(run).includes(new Date(run.startedAt).toLocaleString('zh
 assert.match(panelRunLabel(run),/自动触发/);
 assert.match(panelRunLabel({...run,trigger:'manual'}),/手动触发/);
 assert.match(panelRunLabel({...run,trigger:undefined}),/未记录/, 'Do not invent a trigger for historical runs');
-const layout = panelMasonry(360,2,[1,1,2,1],[120,240,100,150]);
-assert.equal(layout[0].width,174);assert.equal(layout[1].x,186);
-assert.equal(layout[2].y,252);assert.equal(layout[3].y,364);
-const shrunk = panelMasonry(360,2,[1,1,2,1],[120,130,100,150]);
-assert.equal(shrunk[2].y,142,'Cards below must follow measured content shrinkage');
-for (let i=0;i<layout.length;i++) for(let j=i+1;j<layout.length;j++) {
-  const a=layout[i],b=layout[j];
-  assert.ok(a.x+a.width<=b.x || b.x+b.width<=a.x || a.y+a.height<=b.y || b.y+b.height<=a.y,'Measured cards must never overlap');
+const stacked = panelMasonry(719, [120, 0, 90]);
+assert.equal(stacked[0].width, 719);
+assert.equal(stacked[1].height, 180, 'A card without a measurement has a provisional height');
+assert.equal(stacked[2].y, 324);
+const layout = panelMasonry(720, [120, 240, 100, 150]);
+assert.equal(layout[0].width, 354);
+assert.equal(layout[1].x, 366);
+assert.equal(layout[2].x, 0);
+assert.equal(layout[2].y, 132, 'Fill the shorter column first');
+assert.equal(layout[3].y, 244);
+const shrunk = panelMasonry(720, [120, 80, 100, 150]);
+assert.equal(shrunk[2].y, 92);
+assert.equal(shrunk[2].x, 366, 'Measured height changes can move a card to the other column');
+for (const rects of [stacked, layout, shrunk]) {
+  for (const [i, a] of rects.entries()) for (const b of rects.slice(i + 1)) {
+    assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
+      'Measured cards must never overlap');
+  }
 }
-assert.equal(panelMasonry(360,2,[2],[90])[0].height,90,'Short cards retain their measured height');
-const abc = panelMasonry(360,2,[1,1,2],[150,150,200]);
-assert.equal(panelDropTarget(abc,270,100),1,'B remains in place while over its own slot');
-assert.equal(panelDropTarget(abc,270,280),2,'B can move after the full-width C');
-assert.equal(panelDropTarget(abc,270,390),3,'The blank area below C is an explicit end position');
-assert.equal(panelDropTarget(abc,180,158),2,'The gap above C is a drop target, not a dead zone');
-const acb = panelMasonry(360,2,[1,2,1],[150,200,150]);
-assert.ok(acb[2].y >= acb[1].y + acb[1].height,'After reordering A,C,B, B renders below C without changing its width');
-assert.equal(acb[2].width,abc[1].width);
 console.log('PASS localized field errors, historical API errors, locale-aware run dates/triggers, adaptive masonry packing and reflow');

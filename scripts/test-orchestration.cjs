@@ -22,7 +22,7 @@ function load(file) {
   return exports;
 }
 const { OrchestrationTools } = load(root + '/services/OrchestrationTools');
-const { executeToolBatch, ToolPersistenceError } = load(root + '/services/ToolExecution');
+const { executeToolBatch } = load(root + '/services/ToolExecution');
 const { runAgentLoop } = load(root + '/services/AgentLoop');
 const { RuleTools } = load(root + '/services/RuleTools');
 const { TeamTools, TeamToolLane } = load(root + '/services/TeamToolLane');

@@ -656,12 +656,12 @@ async function test(name, run) {
   });
   await test('large workspace tools page Unicode without loss, search the tail and restore full baselines',async()=>{
     const {WorkspaceTools}=load(path.join(source,'services/WorkspaceTools'));
-    const {importTextFile}=load(path.join(source,'services/TextFiles'));
     const root='/sandbox/workspace/large';fs.mkdirSync(nativePath(root),{recursive:true});
     const files=new NativeWorkspaceFiles(root),tools=new WorkspaceTools(files),signal=new Cancellation();
     const invoke=async(name,args)=>JSON.parse(await tools.execute({id:name,function:{name,arguments:JSON.stringify(args)}},signal));
     const content=Array.from({length:2300},(_,i)=>`${i}: 中文资料🙂`).join('\n')+'\n'+'长行🙂'.repeat(18000)+'\nTAIL-MARKER';
-    fs.writeFileSync(nativePath(root+'/input.txt'),content);assert.equal(await importTextFile(root+'/input.txt'),content);
+    fs.writeFileSync(nativePath(root+'/input.txt'),content);
+    assert.equal((await files.read('input.txt',signal)).content,content);
     await invoke('write_file',{path:'large.txt',content});assert.equal((await files.read('large.txt',signal)).content,content);
     let joined='',offset=1,column=1,pages=0;
     while(true){const result=await invoke('read_file',{path:'large.txt',offset,column});joined+=result.content;pages++;
@@ -2419,7 +2419,7 @@ async function test(name, run) {
     const {defaultExtensions}=load(path.join(source,'model/Skills'));
     const {defaultProductivity}=load(path.join(source,'model/Productivity'));
     const {defaultAssistantOptions}=load(path.join(source,'model/AssistantOptions'));
-    const {availableModels,availableImageModels}=load(path.join(source,'model/ProviderProfiles'));
+    const {availableModels,imageProviders,imageModelsForProtocol}=load(path.join(source,'model/ProviderProfiles'));
     const {ProfileSettings}=load(path.join(source,'services/ProfileSettings'));
     const {deliveredFiles}=load(path.join(source,'model/Deliverables'));
     const {ApprovalTools}=load(path.join(source,'services/ApprovalTools'));
@@ -2442,7 +2442,10 @@ async function test(name, run) {
     }));
     resources.configureProviders(profiles);
     assert.equal(availableModels(profiles).length,0);
-    assert.equal(availableImageModels(profiles).length,4);
+    assert.equal(imageProviders(profiles).length, 4);
+    for (const profile of imageProviders(profiles)) {
+      assert.deepEqual(Array.from(imageModelsForProtocol(profile, profile.protocol)), ['image-test']);
+    }
     assert.equal(registry.list().length,0);
     const settings=new ProfileSettings(new CredentialStore(),()=>crypto.randomUUID());
     const saved=model.emptyData();
@@ -2451,7 +2454,10 @@ async function test(name, run) {
       apiKey:'',noApiKey:true,enabled:true,models:'image-test',contextWindow:''};
     await settings.save(saved,draft,async()=>{});
     assert.equal(saved.config.configured,false);
-    assert.equal(availableImageModels(saved.providerProfiles).length,1);
+    const imageOptions = imageProviders(saved.providerProfiles);
+    assert.equal(imageOptions.length, 1);
+    assert.deepEqual(Array.from(imageModelsForProtocol(imageOptions[0], 'openai-images')), ['image-test']);
+    assert.equal(imageModelsForProtocol(imageOptions[0], 'gemini-images').length, 0);
     await settings.save(saved,{...draft,name:'Chat service',protocol:'chat-completions',models:'chat-test'},async()=>{});
     assert.equal(saved.config.configured,true);
     assert.equal(saved.config.model,'chat-test');

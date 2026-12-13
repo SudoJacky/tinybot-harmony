@@ -4,7 +4,7 @@ import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t, getLocale } from '../model/I18n';
 import { RequestUsage, UsageOrigin, UsageToolActivity } from '../model/Usage';
-import { UsageActivity, UsageDay, UsageGroup, UsageModel, UsagePeriod, UsageSession, UsageStatistics, UsageFilter, reportedTokens } from '../model/UsageStatistics';
+import { UsageActivity, UsageDay, UsageGroup, UsageModel, UsagePeriod, UsageStatistics, UsageFilter, reportedTokens } from '../model/UsageStatistics';
 import { UsageCursor, UsageQuery } from '../model/UsageQuery';
 import { UsageLedger } from '../services/UsageLedger';
 import { ContributionCell, ContributionWeek, UsageContributions, usageContributions } from '../model/UsageContributions';
@@ -63,7 +63,7 @@ export struct UsagePanel {
   private providers: string[] = [];
   private models: string[] = [];
   @State private threadFilter: string = '';
-  private sessionOptions: UsageSession[] = [];
+  private sessionOptions: UsageGroup[] = [];
   @State private tab: number = 0;
   @State private expandedSession: string = '';
   @State private expandedTurn: string = '';
@@ -178,7 +178,7 @@ export struct UsagePanel {
     try {
       const query = this.queryFor(UsageLedger.revision);
       const options = await query.options(filter.provider, current);
-      const summary = await query.summary(filter, '', current);
+      const summary = await query.summary(filter, current);
       if (!current()) { return; }
       this.providers = options.providers; this.models = options.models; this.sessionOptions = options.sessions;
       this.fullStats = summary; this.turnCacheKey = ''; this.applyPages();
@@ -570,7 +570,7 @@ export struct UsagePanel {
   @Builder
   sessions() {
     SectionHeader({ title: t('会话用量排行') })
-    ForEach(this.stats.sessions, (session: UsageSession, index: number) => {
+    ForEach(this.stats.sessions, (session: UsageGroup, index: number) => {
       GroupCard() {
         Column() {
           NavRow({ title: (this.sessionPage * 10 + index + 1) + '. ' + this.sessionName(session.key), subtitle: this.groupCaption(session),
@@ -605,7 +605,7 @@ export struct UsagePanel {
         }
       }
       Blank().height(Space.sm)
-    }, (session: UsageSession) => session.key + ':' + this.revisionKey)
+    }, (session: UsageGroup) => session.key + ':' + this.revisionKey)
     if (this.sessionCount > 10) { this.pager(this.sessionPage, (this.sessionPage + 1) * 10 < this.sessionCount, () => { this.sessionPage--; this.expandedSession = ''; this.expandedTurn = ''; this.applyPages(); }, () => { this.sessionPage++; this.expandedSession = ''; this.expandedTurn = ''; this.applyPages(); }) }
   }
 

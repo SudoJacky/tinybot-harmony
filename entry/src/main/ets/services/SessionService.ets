@@ -40,7 +40,7 @@ import { SubagentArgs, SubagentOperations, SubagentTools, SHARED_TASK_GUIDE, SUB
 import { ToolFailure } from '../model/ToolFailure';
 import { TeamTools, TeamToolLane } from './TeamToolLane';
 import type { CompactionData } from '../model/Conversation';
-import { Attachment, MemoryEntry, MemoryScope, McpServer, ProductivityData, defaultProductivity, validateAttachments, validateProductivity, supportedMcpAuth } from '../model/Productivity';
+import { Attachment, MemoryEntry, MemoryScope, ProductivityData, defaultProductivity, validateAttachments, validateProductivity, supportedMcpAuth } from '../model/Productivity';
 import { defaultAssistantOptions } from '../model/AssistantOptions';
 import { validateMemorySuggestions } from '../model/MemorySuggestions';
 import { memoryContext, visibleMemories } from '../model/MemoryRecall';
@@ -59,7 +59,7 @@ import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelReference, ProviderProfile, availableModels, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
 import { defaultSearchConfig, isSupportedSearchProvider } from '../model/WebSearch';
 import { InputMode, MAX_INPUT_TEXT, PendingInput, nextPendingInput, validatePendingInputs } from '../model/PendingInput';
-import { BrowserPolicy, ExtensionSettings, SkillData, SkillFile, defaultExtensions, explicitSkill, expandSkillCommand, parseSkill, validateExtensions } from '../model/Skills';
+import { BrowserPolicy, ExtensionSettings, SkillData, SkillFile, defaultExtensions, explicitSkill, expandSkillCommand, parseSkill } from '../model/Skills';
 import { seedBuiltinSkills } from '../model/BuiltinSkills';
 import { replaceTurnPath } from '../model/TurnVersions';
 import { threadTitle } from '../model/SessionManagement';
@@ -71,7 +71,7 @@ import { CredentialVault, ProfileSettings, ProviderDraft } from './ProfileSettin
 import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, TranscriptMessage, TranscriptUpdate } from './SessionContracts';
 import { SessionWrite, SessionWrites, ThreadWrite } from './SessionWrites';
 import { ChatTurnInput, chatTurnInput, prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
-import { PromptSection, renderPrompt } from '../model/ContextProjection';
+import { PromptSection } from '../model/ContextProjection';
 interface UiComputeReceipt { status: string; result: UiValues; error: string; resultTruncated: boolean; }
 interface ChatPrompt {
   shared: PromptSection[];

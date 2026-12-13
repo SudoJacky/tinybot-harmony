@@ -1,7 +1,7 @@
 // Build first. Exercise emitted ArkUI bindings and controllers without installing a HAP.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { ts, compileScript, createEtsLoader } = require('./arkts-test.cjs');
-const root = path.resolve(__dirname, '..'), plain = v => JSON.parse(JSON.stringify(v));
+const root = path.resolve(__dirname, '..');
 const from = createEtsLoader({ decorators: true });
 const editor = from('model/SearchEditor'), search = from('model/WebSearch');
 let nodes = [], components = [], stack = [];

@@ -1,7 +1,7 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Keycap } from '../common/Keycap';
 import { ShortcutGroup, ShortcutHint, shortcutGroups } from '../common/KeyboardShortcuts';
-import { Font, Radius, Space } from '../common/Theme';
+import { Font, Space } from '../common/Theme';
 import { t } from '../model/I18n';
 
 @CustomDialog

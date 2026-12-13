@@ -5,7 +5,7 @@ import { LifePanels } from './LifePanels';
 import { providerBalanceCatalog } from './ProviderBalanceCatalog';
 import { panelId, parsePanelSpec, PanelListQuery, PanelSpec } from '../model/LifePanel';
 import { panelSkillCatalog } from '../model/PanelSkillCatalog';
-import { webUiPage, WebUiStorage, WebUiSnapshot, WebUiPanelContext } from '../model/WebUi';
+import { webUiPage, WebUiStorage, WebUiPanelContext } from '../model/WebUi';
 import { PanelValidationStorage } from './PanelValidationStorage';
 import { PanelProbeOptions, PanelInputs, reconcilePanelInputs } from '../model/PanelContract';
 import { PanelTaskFailure } from './PanelTaskFailure';

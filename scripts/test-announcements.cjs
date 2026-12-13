@@ -49,7 +49,6 @@ const { Announcements } = load('services/Announcements.ets', {
   './CompatHttp': { CompatHttp: compatHttp }
 });
 const fresh = () => new Announcements('https://notices.example/feed.json');
-const tick = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   const service = fresh(); await service.checkOnStartup({}); assert.equal(requests, 0, 'Consent precedes network');
   privacy.allowed = true;

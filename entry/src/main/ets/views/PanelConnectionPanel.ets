@@ -1,5 +1,4 @@
 import { common } from '@kit.AbilityKit';
-import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Motion, Btn } from '../common/Theme';
 import { Banner } from '../common/Widgets';
 import { PanelEntry } from '../model/LifePanel';
@@ -10,7 +9,6 @@ import { t } from '../model/I18n';
 
 @Component
 export struct PanelConnectionPanel {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop entry: PanelEntry;
   onConnected: () => void = () => {};
   @State private secret: string = '';

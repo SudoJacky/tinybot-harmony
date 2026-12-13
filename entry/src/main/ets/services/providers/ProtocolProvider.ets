@@ -15,7 +15,7 @@ import { ChatStream } from '../ChatStream';
 import { ModelStream, ResponsesStream, AnthropicStream } from './EventStreams';
 import { GeminiStream } from './GeminiStream';
 import { geminiRequest, geminiStreamUrl } from './GeminiProtocol';
-import { protocolHeaders, responsesRequest, anthropicRequest, ResponsesRequest } from './WireProtocols';
+import { protocolHeaders, responsesRequest, anthropicRequest } from './WireProtocols';
 import { protocolUrl } from '../../model/ProviderEndpoint';
 import { ModelProvider, ProviderRequest, ProviderEffects } from './Provider';
 import { ChatCompletionsOptions, chatRequest, ChatRequest } from './ChatCompletionsProtocol';

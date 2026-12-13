@@ -1,5 +1,5 @@
 // Run after a Debug build. Exercise the actual search and emitted sheet callbacks.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
 const { ts, compileModule } = require('./arkts-test.cjs');
 const logic = {};

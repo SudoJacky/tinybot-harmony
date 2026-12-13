@@ -1,5 +1,5 @@
 // Build first. Exercise the emitted native component lifecycle with controllable animator frames.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
 const { ts, compileScript } = require('./arkts-test.cjs');
 const emitted = debugArtifact('common/Widgets');

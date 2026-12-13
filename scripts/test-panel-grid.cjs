@@ -15,7 +15,10 @@ assert.deepEqual(plain(gridSnap(origin,-10000,-10000,360,true)),{x:0,y:0,w:2,h:2
 assert.deepEqual(plain(gridSnap(origin,10000,10000,360,true)),{x:0,y:0,w:12,h:33});
 assert.equal(gridSnap({x:8,y:2,w:4,h:3},1000,0,360,true).w,4);
 const abc=[{x:0,y:0,w:6,h:5},{x:6,y:0,w:6,h:5},{x:0,y:5,w:12,h:7}];
-assert.deepEqual(plain(gridPlace(abc,1,{x:0,y:12,w:6,h:5})),[abc[0],{x:0,y:12,w:6,h:5},abc[2]]);
+assert.deepEqual(plain(gridSnap(abc[1], 0, 0, 360, false)), abc[1]);
+const below = gridSnap(abc[1], -6 * gridStep(360), 12 * GRID_ROW_STEP, 360, false);
+assert.deepEqual(plain(below), { x: 0, y: 12, w: 6, h: 5 });
+assert.deepEqual(plain(gridPlace(abc, 1, below)), [abc[0], plain(below), abc[2]], 'Drag to the empty row below the board');
 assert.deepEqual(plain(gridPlace(abc,1,{x:0,y:0,w:6,h:5})),[{...abc[0],y:5},{x:0,y:0,w:6,h:5},{...abc[2],y:10}]);
 const gaps=[{x:0,y:3,w:6,h:4},{x:6,y:8,w:6,h:6},{x:0,y:19,w:12,h:3},{x:0,y:30,w:6,h:2}];
 const gapInput=JSON.stringify(gaps),compacted=gridCompact(gaps);

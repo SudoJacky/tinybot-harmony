@@ -1,5 +1,5 @@
 // Run after a debug build. Test the actual callbacks without a keyboard, a provider, or persistent storage.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
 const { ts, compileModule } = require('./arkts-test.cjs');
 const t = (text, args = []) => text.replace('{0}', args[0]);

@@ -28,7 +28,7 @@ async function main(){
   reset();let state=new StartupBackup(context);assert.equal(saved.get('startupBackupState'),'pending');
   // Session initialization creates a manifest, but first-run identity has already been captured.
   files.add('/app/sessions-v2/index.json');working=new Map(saved);state=new StartupBackup(context);
-  assert.equal((await state.find(isStartupBackupCandidate(fresh()))).name,'tinybot-latest.tinybot');assert.equal(syncs,1);
+  assert.equal((await state.find(isStartupBackupCandidate(fresh()))).name,'tinybot-latest.tinybot');assert.equal(syncs,1);assert.equal(listings,1);
   items.unshift({name:'tinybot-auto-11111111-1111-4111-8111-111111111111.tinybot',createdAt:200,size:100,location:2});
   assert.equal((await state.find(isStartupBackupCandidate(fresh()))).name,items[0].name,'Newest automatic backup is preferred over an older manual backup');
   state.finish();working=new Map(saved);state=new StartupBackup(context);assert.equal(await state.find(isStartupBackupCandidate(fresh())),undefined);assert.equal(syncs,2);
@@ -53,6 +53,7 @@ async function main(){
   }
   reset();state=new StartupBackup(context);items=[];assert.equal(await state.find(isStartupBackupCandidate(fresh())),undefined);assert.equal(saved.get('startupBackupState'),'done');
   reset();state=new StartupBackup(context);items=[];synced=false;await state.find(isStartupBackupCandidate(fresh()));assert.equal(saved.get('startupBackupState'),'pending','incomplete sync can retry later');
+  assert.equal(listings,0,'Never offer a stale directory while waiting for cloud sync');
   syncError=Error('cloud unavailable');await assert.rejects(state.find(isStartupBackupCandidate(fresh())),/cloud unavailable/);assert.equal(saved.get('startupBackupState'),'pending');
   reset();failFlush=true;assert.throws(()=>new StartupBackup(context),/flush failed/);assert.equal(working.get('startupBackupState'),'');
   failFlush=false;state=new StartupBackup(context);failFlush=true;assert.throws(()=>state.finish(),/flush failed/);assert.equal(working.get('startupBackupState'),'pending');

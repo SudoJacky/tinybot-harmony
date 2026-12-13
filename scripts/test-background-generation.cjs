@@ -303,7 +303,9 @@ async function advance(ms) {
   const secondSignal = new Cancellation(), endSecond = await NetworkTransfers.begin(secondSignal);
   f.complete(); await pending; await settle(); assert.equal(leases.size, 0, 'Session ending releases even an abandoned child scope');
   assert.equal(secondSignal.cancelled, true, 'Session teardown cancels independent child network signals');
+  const releases = stopCalls;
   await endSecond(); await endSecond(); assert.equal(leases.size, 0);
+  assert.equal(stopCalls, releases, 'Ending an abandoned child twice must not stop the native task again');
   console.log('PASS parallel request scopes and idempotent end callbacks do not lose native ownership');
 
   f = await fixture(); ({ pending } = await send(f)); const firstComplete = f.complete;

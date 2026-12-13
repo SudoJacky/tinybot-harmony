@@ -47,7 +47,7 @@ const {BuiltinBoard}=load('services/BuiltinBoard'),{BuiltinWidgets}=load('servic
  assert.doesNotMatch(cards.get('user/wallet').panel.definition.view.html,/id="privacy"/);
  assert.deepEqual(cards.get('user/wallet').panel.data,saved.data);assert.deepEqual(cards.get('user/wallet').panel.viewState,saved.viewState);
  assert.equal(cards.get('user/wallet').panel.definition.title,'Existing wallet');
- const before=copy(boards[0]);boards[0].board.items[0].y=50;const changed=copy(boards[0]);
+ boards[0].board.items[0].y=50;const changed=copy(boards[0]);
  const guideEntry=cards.get('tinybot-builtins/panel-guide-resize'),guide=guideEntry.panel;
  guide.definition.view.html=guide.definition.view.html.replace('height:var(--tinybot-card-height,auto)','height:100vh');
  guide.definition.view.height=503;guide.data={saved:42};guide.viewState={value:{custom:true},revision:'kept'};

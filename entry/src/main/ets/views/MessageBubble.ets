@@ -15,7 +15,6 @@ import { Cancellation } from '../services/Cancellation';
 import { turnFileChanges } from '../model/TurnFileChanges';
 import { TurnChangesCard } from './TurnChangesCard';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { MarkdownView } from './MarkdownView';
 import { ImageViewer } from './ImageViewer';
 import { InteractiveAnswer } from './InteractiveAnswer';
 import { UiValues } from '../model/InteractiveUi';
@@ -203,7 +202,6 @@ struct ToolRow {
 // The turn header owns process folding; groups only preserve chronological order.
 @Component
 struct ProcessGroup {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop webEnabled: boolean = false;
   @ObjectLink message: MessageViewModel;
   @Prop groupKey: string = '';

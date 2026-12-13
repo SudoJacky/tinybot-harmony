@@ -42,7 +42,6 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
     if (id.includes('/CodeHighlight&')) return model('CodeHighlight');
     if (id.includes('ToolFailure&')) return { ToolFailure };
     if (id.includes('Diagnostics&')) return { Diagnostics: { log: (...args) => logs.push(args) } };
-    if (id.includes('TextFiles&')) return { importTextFile: async () => 'imported text' };
     if (id === '@ohos:file.picker') return { default: { DocumentViewPicker: class {
       async select(options) { pickerOptions = options; return picked; }
     } } };

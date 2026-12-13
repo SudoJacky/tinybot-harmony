@@ -144,6 +144,7 @@ assert.equal(mascot.dragging, true); assert.equal(mascot.dragX, -64,
   'Expression changes must preserve a held gesture and the same animation instance');
 mascot.mood = 'surprised'; mascot.moodChanged(); const wideEye = mascot.eyeScaleY();
 mascot.mood = 'focused'; mascot.moodChanged(); assert.equal(mascot.expression(), 'surprised', 'Dragging takes precedence over the background mood');
+assert.equal(mascot.eyeScaleY(), wideEye, 'A held expression keeps its eye height');
 mascot.mood = 'happy'; mascot.moodChanged(); assert.equal(mascot.smileOpacity(), 0, 'Held drag keeps its surprised expression');
 mascot.mood = 'neutral'; mascot.moodChanged(); assert.equal(mascot.smileOpacity(), 0);
 assert.equal(animations.length, 1, 'A mood change must not recreate the continuous animator');

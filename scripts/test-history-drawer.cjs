@@ -68,7 +68,7 @@ let buttonId, rowId, inputChanged, requestFrame;
 const uiGlobals = {
   t: (value, args = []) => value.replace(/\{(\d+)\}/g, (_, index) => args[index]),
   gradientColor: (color, opacity) => ({ color, opacity }),
-  ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_LARGE_SCREEN: true, IS_PC: false, Diagnostics: { log() {} },
+  ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_PC: false, Diagnostics: { log() {} },
   ThreadSearchFrame: class { constructor(action) { this.action = action; } },
   IconButton: class { constructor(_parent, props) { icons.set(props.compId, props); } },
   AnimatedIcon: class {},

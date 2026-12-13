@@ -40,7 +40,6 @@ const { Cancellation } = load('services/Cancellation');
 const { validatePanelSource } = load('model/PanelSource');
 const { RuleTools } = load('services/RuleTools');
 const { SelectedTools } = load('services/SelectedTools');
-const { ImapClient } = load('services/ImapClient');
 const { NetworkTransfers } = load('services/NetworkTransfers');
 const header = 'From: sender@example.com\r\nTo: user@example.com\r\nSubject: =?UTF-8?B?' + Buffer.from('订单已发货').toString('base64') + '?=\r\nDate: Thu, 5 Nov 2026 12:00:00 +0800\r\n\r\n';
 const body = header.trimEnd() + '\r\nContent-Type: multipart/alternative; boundary="abc"\r\n\r\n--abc\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n' + Buffer.from('包裹明天送达').toString('base64') + '\r\n--abc\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Ignored alternate</p>\r\n--abc--\r\n';

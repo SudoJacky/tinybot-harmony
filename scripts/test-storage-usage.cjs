@@ -114,7 +114,6 @@ const data = {
   assert.equal(plan.storageSize(9_500_000), '9.5 MB');
   assert.equal(plan.storageSize(0), '0 B');
   assert.deepEqual(plan.orphanAttachmentPaths(['a.jpg', 'b.jpg'], ['a.jpg']), ['b.jpg']);
-  assert.deepEqual(plan.orphanWorkspaceIds(['thread-1', 'project-1', 'orphan'], ['thread-1'], ['project-1']), ['orphan']);
   assert.equal(plan.isStaleTemporary('.tinybot-x.tmp', now - 2 * 60 * 60 * 1000, now), true);
   assert.equal(plan.isStaleTemporary('.tinybot-x.tmp', now - 1000, now), false);
   assert.equal(plan.isStaleTemporary('notes.md', now - 60 * 60 * 1000, now), false);
@@ -151,6 +150,11 @@ const data = {
   assert.equal(report.tempBytes, 10);
   assert.equal(report.orphanAttachments, 1);
   assert.equal(report.orphanWorkspaces, 1);
+  const withProject = await StorageUsage.scan(context, { ...data, projects: [
+    { id: 'project-1', name: 'Existing project', workspaceId: 'orphan' }
+  ] });
+  assert.equal(withProject.orphanWorkspaces, 0, 'Both chat and project workspaces are retained');
+  assert.equal(withProject.orphanWorkspaceBytes, 0);
   assert.equal(report.safeBytes, 750, 'a leftover folder with edit baselines is not counted as cleanable');
   assert.equal(report.incomplete, false);
   assert.equal(report.freeBytes, 8000);

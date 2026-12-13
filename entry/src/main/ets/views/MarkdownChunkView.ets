@@ -315,7 +315,7 @@ export struct MarkdownChunkView {
 
   // Keyed builders retain their original arguments; read changing text from the model.
   @Builder
-  prose(text: string, size: number, bold: boolean, color: ResourceColor, key: string) {
+  prose(size: number, bold: boolean, color: ResourceColor, key: string) {
     if (this.proseHasMath(key)) {
       MathView({ onOpenLink: (url: string) => this.open(url), content: this.proseText(key), inlineSpans: (source: string) => this.inlineSpans(source),
         fontSize: size, bold: bold, color: color, selectable: this.selectable })
@@ -420,7 +420,7 @@ export struct MarkdownChunkView {
   }
 
   @Builder
-  codeBlock(block: MarkdownBlock, index: number) {
+  codeBlock(index: number) {
     Column() {
       this.codeHeader(index)
       if (this.wrapped.includes(index)) {
@@ -453,13 +453,13 @@ export struct MarkdownChunkView {
   }
 
   @Builder
-  table(block: MarkdownBlock, blockIndex: number) {
+  table(blockIndex: number) {
     Scroll(this.horizontalScroller(blockIndex)) {
       Column() {
         ForEach(this.model.blocks[blockIndex].rows, (row: string[], index: number) => {
           Row() {
-            ForEach(row, (cell: string, column: number) => {
-              Column() { this.prose(cell, 14, index === 0, $r('app.color.text_primary'), `${blockIndex}:${index}:${column}`) }
+            ForEach(row, (_cell: string, column: number) => {
+              Column() { this.prose(14, index === 0, $r('app.color.text_primary'), `${blockIndex}:${index}:${column}`) }
                 .id(this.hitBlock === blockIndex && this.hitRow === index && this.hitColumn === column ? this.hitAnchor : undefined)
                 .width(this.tableWidths[blockIndex][column] || 88).padding({ left: 8, right: 8, top: 9, bottom: 9 })
             })
@@ -514,11 +514,11 @@ export struct MarkdownChunkView {
     Column() {
       if (this.visible || this.measuredHeight === 0 || this.hitBlock >= 0) {
         Column({ space: this.chatSpacing ? Space.lg : 10 }) {
-          ForEach(this.model.blocks, (block: MarkdownBlock, index: number) => {
+          ForEach(this.model.blocks, (_block: MarkdownBlock, index: number) => {
             if (isMermaidBlock(this.model.blocks[index])) {
               this.mermaidBlock(index)
             } else if (this.model.blocks[index].kind === 'code') {
-              this.codeBlock(this.model.blocks[index], index)
+              this.codeBlock(index)
             } else if (this.model.blocks[index].kind === 'math') {
               MathView({ content: this.model.blocks[index].text, display: true, fontSize: this.fontSize, selectable: this.selectable })
                 .margin({ top: this.chatSpacing ? 6 : 0, bottom: this.chatSpacing ? 6 : 0 })
@@ -526,13 +526,13 @@ export struct MarkdownChunkView {
               Text(this.model.blocks[index].text).fontSize(this.fontSize).fontColor($r('app.color.text_primary'))
                 .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None)
             } else if (this.model.blocks[index].kind === 'table') {
-              this.table(this.model.blocks[index], index)
+              this.table(index)
             } else if (this.model.blocks[index].kind === 'image') {
               this.image(index)
             } else if (this.model.blocks[index].kind === 'rule') {
               Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ top: 4, bottom: 4 })
             } else if (this.model.blocks[index].kind === 'quote') {
-              Column() { this.prose(this.model.blocks[index].text, this.fontSize - 1, false, $r('app.color.text_secondary'), `${index}`) }
+              Column() { this.prose(this.fontSize - 1, false, $r('app.color.text_secondary'), `${index}`) }
                 .width('100%').padding({ left: Space.md, right: Space.md, top: 9, bottom: 9 })
                 .border({ width: { left: 3 }, color: this.appearance.accentOutline })
                 .borderRadius({ topLeft: 2, bottomLeft: 2, topRight: Radius.sm, bottomRight: Radius.sm })
@@ -542,13 +542,13 @@ export struct MarkdownChunkView {
                 Text(this.model.blocks[index].rows[0][0]).fontFamily(this.appearance.fontFamily).fontSize(this.model.blocks[index].rows[0][0] === '•' ? this.fontSize + 2 : this.fontSize)
                   .lineHeight(Math.round(this.fontSize * 1.62)).constraintSize({ minWidth: 22 })
                   .fontColor(this.model.blocks[index].rows[0][0] === '☑' ? this.appearance.accent : $r('app.color.text_secondary'))
-                Column() { this.prose(this.model.blocks[index].text, this.fontSize, false, $r('app.color.text_primary'), `${index}`) }.layoutWeight(1)
+                Column() { this.prose(this.fontSize, false, $r('app.color.text_primary'), `${index}`) }.layoutWeight(1)
               }.width('100%').alignItems(VerticalAlign.Top).padding({ left: this.model.blocks[index].level * 18 }).margin({ top: -4 })
             } else if (this.model.blocks[index].kind === 'heading') {
-              Column() { this.prose(this.model.blocks[index].text, this.headingSize(this.model.blocks[index].level), true, $r('app.color.text_primary'), `${index}`) }
+              Column() { this.prose(this.headingSize(this.model.blocks[index].level), true, $r('app.color.text_primary'), `${index}`) }
                 .margin({ top: this.blockOffset + index === 0 ? 0 : this.chatSpacing && this.model.blocks[index].level <= 2 ? Space.md : 6 })
             } else {
-              this.prose(this.model.blocks[index].text, this.fontSize, false, $r('app.color.text_primary'), `${index}`)
+              this.prose(this.fontSize, false, $r('app.color.text_primary'), `${index}`)
             }
           }, (_block: MarkdownBlock, index: number) => `${index}`)
         }.width('100%').alignItems(HorizontalAlign.Start)
