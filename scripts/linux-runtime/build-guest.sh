@@ -16,9 +16,9 @@ trap 'rm -rf -- "$b"' EXIT
 mkdir -p "$out" "$b/root" "$b/keys"
 cd "$b"
 main=https://dl-cdn.alpinelinux.org/alpine/v3.22/main
-curl -fsSL --retry 2 "$main/x86_64/apk-tools-static-2.14.13-r0.apk" -o apk.tar.gz
+curl -fsSL --retry 2 "$main/x86_64/apk-tools-static-2.14.14-r0.apk" -o apk.tar.gz
 curl -fsSL --retry 2 "$main/aarch64/alpine-keys-2.5-r0.apk" -o keys.tar.gz
-echo 'd78d2a9ebadc8179b3b9063c3316e948f594c833db51eaeabe67f1d044245527  apk.tar.gz
+echo 'f2d3e4815cb92e3be16e0fed045e183f02536eb3cfef0c54cab37b077117f559  apk.tar.gz
 2e4c85ae16cabeb53b4145006f883bf8e57d454bd3faff14d35ec7d8a0d05b1a  keys.tar.gz' | sha256sum -c -
 tar -xzf apk.tar.gz sbin/apk.static
 tar -xzf keys.tar.gz etc/apk/keys

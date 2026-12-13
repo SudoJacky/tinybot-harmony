@@ -1,4 +1,8 @@
 {
+  "允许助手操作当前终端？": "Allow the assistant to control this terminal?",
+  "仅允许本次执行。命令可以读取和修改当前终端的环境。": "Allow this command once. It can read and change the live shell environment.",
+  "Linux 自检结果异常。": "The Linux self-test returned an unexpected result.",
+  "独立工作区 · Python 与 SQLite 自检通过 · {0} ms": "Isolated workspace · Python and SQLite passed · {0} ms",
   "Tinybot 的电脑": "Tinybot’s computer",
   "终端": "Terminal",
   "退出码 {0}": "Exit code {0}",

@@ -104,14 +104,17 @@ export default function testsuite() {
         await linuxRuntime.input('\x03');
         await linuxRuntime.input('printf "caught-%s\\n" interrupt\r');
         await waitFor(() => output.includes('caught-interrupt'));
-        const job: LinuxJob = { language: 'shell', source:
+        const isolated = await linuxRuntime.runTool(context, { language: 'shell', source: 'echo "$PWD:${TB_TEST-unset}"' },
+          new NativeWorkspaceFiles(context.cacheDir), new Cancellation());
+        expect(isolated.stdout.trim()).assertEqual('/work:unset');
+        const job: LinuxJob = { session: 'terminal', language: 'shell', source:
           "sh -c 'kill -PIPE $$; exit 99'; test $? -eq 141 && " +
           'test "$(id -u):$(id -g):$(id -un)" = 0:0:root && test "$TB_TEST:$PWD" = shared:/tmp && ' +
           'export TB_FROM_CHAT=ok && cat /proc/sys/kernel/random/boot_id' };
         const receipt = await linuxRuntime.runTool(context, job, new NativeWorkspaceFiles(context.cacheDir), new Cancellation());
         const bootId = receipt.stdout.trim();
         expect(bootId.length).assertEqual(36);
-        const flood: LinuxJob = { language: 'shell',
+        const flood: LinuxJob = { session: 'terminal', language: 'shell',
           source: 'printf "live-output-start\\n"; sleep 2; dd if=/dev/zero bs=64k count=512 2>/dev/null && printf done >&2' };
         let finished = false;
         const producing = linuxRuntime.runTool(context, flood, new NativeWorkspaceFiles(context.cacheDir), new Cancellation())

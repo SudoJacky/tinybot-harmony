@@ -1,6 +1,8 @@
 import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
 import { ToolCall, ToolDefinition, ToolProperty } from '../model/Agent';
+import { t } from '../model/I18n';
+import { ToolApproval } from './ToolApproval';
 import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
 import { AgentTools, ToolInvocationContext } from './AgentLoop';
 import { Cancellation } from './Cancellation';
@@ -13,11 +15,13 @@ export class LinuxTools implements AgentTools {
   private context: common.Context;
   private files: FileJobWorkspace;
   private scope?: LinuxWorkspaceScope;
+  private approval?: ToolApproval;
 
-  constructor(context: common.Context, files: FileJobWorkspace, scope?: LinuxWorkspaceScope) {
+  constructor(context: common.Context, files: FileJobWorkspace, scope?: LinuxWorkspaceScope, approval?: ToolApproval) {
     this.context = context;
     this.files = files;
     this.scope = scope;
+    this.approval = approval;
   }
 
   definitions(): ToolDefinition[] {
@@ -27,15 +31,16 @@ export class LinuxTools implements AgentTools {
     const properties: Record<string, ToolProperty> = {
       'language': { type: 'string', description: 'Interpreter.', enum: ['shell', 'python'] },
       'source': { type: 'string', description: 'Program source.' },
-      'session': { type: 'string', enum: ['terminal', 'workspace'],
-        description: 'Default terminal uses the user’s live interactive shell. Select workspace for project files and mounted folders.' }
+      'session': { type: 'string', enum: this.approval ? ['workspace', 'terminal'] : ['workspace'],
+        description: 'Default workspace runs an isolated task. Use terminal only when asked to operate the user’s live shell.' }
     };
     const network = (runtime.networkInUse ?? settings.allowNetwork) ? 'Sandbox network access is enabled. ' : 'The sandbox is offline. ';
     let description = 'Run shell or Python in the app’s single ARM64 Alpine Linux. ' + network +
-      'By default shell source executes in the ' +
-      'live terminal as sandbox root (UID 0 in its user namespace): cd, exported variables and shell PID are shared with the user and other chats. Python inherits that environment. ' +
-      'If the user is typing or running a foreground command, wait. The workspace session runs a private task in /work in the same Linux; ' +
-      'inputPath or outputPath automatically select workspace. Python sqlite3 and the sqlite3 CLI are installed. ';
+      'Each workspace task starts fresh as an unprivileged user in /work. No variables or current directory carry over. ' +
+      'Python sqlite3 and the sqlite3 CLI are installed. ';
+    if (this.approval) {
+      description += 'Explicit terminal access requires confirmation for each command, shares the interactive shell state and cannot transfer files. ';
+    }
     if (settings.allowInput) {
       properties.inputPath = { type: 'string', description: 'Optional private input file.' };
       description += 'Optional inputPath copies one private workspace file (up to 1 MiB) to /work/input. ';
@@ -76,6 +81,12 @@ export class LinuxTools implements AgentTools {
     const job: LinuxJob = { language: args.language, source: args.source, session: args.session,
       inputPath: args.inputPath === undefined ? undefined : workspaceRelativePath(args.inputPath, false),
       outputPath: args.outputPath === undefined ? undefined : workspaceRelativePath(args.outputPath, false) };
+    if (job.session === 'terminal') {
+      if (!this.approval) { throw new ToolFailure('PERMISSION_DENIED', 'Interactive terminal approval unavailable.', 'use_workspace'); }
+      await this.approval.request(t('允许助手操作当前终端？'),
+        t('仅允许本次执行。命令可以读取和修改当前终端的环境。') + '\n\n' + job.language + '\n' + job.source, cancellation);
+      cancellation.check();
+    }
     if (!context) { return JSON.stringify(await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope)); }
     // Tool execution starts after approval, including for commands that never print.
     context.execution.linuxTranscript = '';

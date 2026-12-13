@@ -368,7 +368,13 @@ class LinuxRuntime {
     } finally { this.terminals.delete(events); }
   }
 
-  input(text: string): Promise<void> { return this.settings.enabled ? this.serial.input(text) : Promise.resolve(); }
+  input(text: string): Promise<void> {
+    if (this.terminalInUse) {
+      if (text === '\x03') { this.stop(); return Promise.resolve(); }
+      return Promise.reject(new ToolFailure('BUSY', t('助手正在执行命令'), 'wait_then_check'));
+    }
+    return this.settings.enabled ? this.serial.input(text) : Promise.resolve();
+  }
   resize(columns: number, rows: number): Promise<void> { return this.serial.resize(columns, rows); }
 
   async imageSize(context: common.Context): Promise<number> {
@@ -378,6 +384,9 @@ class LinuxRuntime {
   runTool(context: common.Context, job: LinuxJob, files: FileJobWorkspace, parent: Cancellation,
     scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void): Promise<LinuxReceipt> {
     return this.withRuntime<LinuxReceipt>(parent, async (signal) => {
+      if (job.session === 'terminal' && (job.inputPath !== undefined || job.outputPath !== undefined)) {
+        throw new ToolFailure('INVALID_ARGUMENTS', 'File transfers require a workspace task.', 'use_workspace');
+      }
       if (job.inputPath !== undefined && (!this.settings.allowInput || !files)) {
         throw new ToolFailure('PERMISSION_DENIED', t('Linux 沙盒未获准从工作区导入文件。'), 'check_permissions');
       }
@@ -385,6 +394,22 @@ class LinuxRuntime {
         throw new ToolFailure('PERMISSION_DENIED', t('Linux 沙盒未获准向工作区导出文件。'), 'check_permissions');
       }
       return this.execute(context, job, signal, files, scope, output);
+    });
+  }
+
+  // Exercise the same serial channel as AI tasks without opening a user's workspace or shell.
+  async selfTest(context: common.Context): Promise<number> {
+    const job: LinuxJob = { language: 'python', source:
+      'import os, sqlite3\nassert os.getuid() != 0 and os.getcwd() == "/work"\n' +
+      'print(sqlite3.connect(":memory:").execute("select 6 * 7").fetchone()[0])' };
+    return this.withRuntime<number>(new Cancellation(), async (signal) => {
+      await this.warmUp(context, signal);
+      const start = Date.now();
+      const receipt = await this.execute(context, job, signal);
+      if (receipt.stdout.trim() !== '42') { throw new Error(t('Linux 自检结果异常。')); }
+      const elapsed = Date.now() - start;
+      Diagnostics.log('info', 'linux-runtime', 'self_test_passed', { elapsedMs: elapsed, isolated: this.separateProcess });
+      return elapsed;
     });
   }
 
@@ -407,7 +432,9 @@ class LinuxRuntime {
     let message: string = '';
     try {
       this.publish();
-      return await operation(signal);
+      const result = await operation(signal);
+      Diagnostics.log('info', 'linux-runtime', 'job_finished', { elapsedMs: Date.now() - started, isolated: this.separateProcess });
+      return result;
     } catch (error) {
       const failure = error as Error;
       outcome = failure instanceof RunCancelledError ? 'cancelled' : 'failed';
@@ -436,7 +463,7 @@ class LinuxRuntime {
       const bytes = await files.readJobInput(job.inputPath, FILE_LIMIT, signal);
       request.input = bytes.length > 0 ? new util.Base64Helper().encodeToStringSync(bytes) : '';
     }
-    const shared = job.session !== 'workspace' && job.inputPath === undefined && job.outputPath === undefined;
+    const shared = job.session === 'terminal';
     const workspace = !shared && scope ? new LinuxWorkspace(context, scope) : undefined;
     await this.warmUp(context, signal);
     signal.check();

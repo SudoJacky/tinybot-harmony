@@ -68,7 +68,7 @@ function executeGuest(disk) {
     inspectTree(disk, TREE_OFFSET + (request.projectBytes ?? 0), request.mountBytes);
   requests.push({ ...request, project, mounts });
   const failed = request.source === 'fail';
-  const result = { exitCode: failed ? 1 : 0, stdout: 'ok\n', stderr: '', truncated: false };
+  const result = { exitCode: failed ? 1 : 0, stdout: request.source.includes('select 6 * 7') ? '42\n' : 'ok\n', stderr: '', truncated: false };
   if (request.collect && !failed) result.artifact = Buffer.from('exported').toString('base64');
   if (project !== undefined) {
     const state = failed || request.source === 'new-value' ? record('discarded', Buffer.from('bad')) :
@@ -312,11 +312,33 @@ async function main() {
   await Promise.all([boot, next]);
   assert.equal(boots.length, 1);
   assert.equal(requests.length, 1);
+  assert.equal(jobs.at(-1).shared, false, 'Default AI tasks cannot see or change the live shell');
+  await assert.rejects(catalog.execute(call({ session: 'terminal' }), new Cancellation()), { code: 'PERMISSION_DENIED' });
+  let allow = false, confirmed = 0;
+  const handoff = new LinuxTools(context, workspace, undefined, {
+    async request(title, details) {
+      confirmed++;
+      assert.ok(details.endsWith('shell\npwd'));
+      if (!allow) throw Object.assign(new Error('denied'), { code: 'USER_DENIED' });
+    }
+  });
+  const interactive = () => handoff.execute(call({ session: 'terminal', source: 'pwd' }), new Cancellation());
+  await assert.rejects(interactive(), { code: 'USER_DENIED' });
+  assert.equal(jobs.length, 1);
+  allow = true;
+  await interactive();
+  assert.equal(confirmed, 2);
   assert.equal(jobs.at(-1).shared, true);
+  await assert.rejects(handoff.execute(call({ session: 'terminal', inputPath: 'a' }), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
+  assert.equal(confirmed, 2);
+  assert.ok(await linuxRuntime.selfTest(context) >= 0);
+  assert.equal(jobs.at(-1).shared, false);
+  assert.equal(requests.at(-1).projectBytes, undefined);
+  assert.equal(requests.at(-1).mountBytes, undefined);
   assert.equal(boots[0].memoryMiB, 256);
   assert.equal(boots[0].bootHeader, '00000000');
   assert.equal(linuxRuntime.snapshot().history[0].kind, 'tool');
-  assert.equal(linuxRuntime.snapshot().history[1].kind, 'warm-up');
+  assert.equal(linuxRuntime.snapshot().history[3].kind, 'warm-up');
   await linuxRuntime.save({ timeoutSeconds: 60 });
   await catalog.execute(call({}), new Cancellation());
   assert.equal(jobs.at(-1).seconds, 60);

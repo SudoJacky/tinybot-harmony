@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { LengthMetrics } from '@kit.ArkUI';
 import { picker } from '@kit.CoreFileKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
@@ -27,6 +28,7 @@ export struct SandboxManagementPanel {
   @State private picking: boolean = false;
   @State private folderSupported: boolean = false;
   @State private assetBytes: number = 0;
+  @State private testMs: number = -1;
   @State private editingMemory: boolean = false;
   @State private memoryDraft: string = '';
   private unsubscribe?: () => void;
@@ -170,6 +172,17 @@ export struct SandboxManagementPanel {
     this.save({ memoryMiB: Number(this.memoryDraft) });
   }
 
+  private async selfTest(): Promise<void> {
+    this.testMs = -1;
+    this.error = '';
+    try {
+      const elapsed = await linuxRuntime.selfTest(this.host());
+      if (this.unsubscribe) { this.testMs = elapsed; }
+    } catch (error) {
+      if (this.unsubscribe && !(error instanceof RunCancelledError)) { this.error = (error as Error).message; }
+    }
+  }
+
   private async warmUp(): Promise<void> {
     this.error = '';
     try { await linuxRuntime.warmUp(this.host()); }
@@ -197,7 +210,11 @@ export struct SandboxManagementPanel {
                 Text(t('内核与镜像 {0} MiB', [(this.assetBytes / 1048576).toFixed(1)])).fontFamily(this.appearance.fontFamily)
                   .fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
               }
-              Row({ space: Space.sm }) {
+              if (this.testMs >= 0) {
+                Text(t('独立工作区 · Python 与 SQLite 自检通过 · {0} ms', [this.testMs])).id('linux-self-test-result')
+                  .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.accent'))
+              }
+              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(Space.sm) } }) {
                 Button(t('打开终端')).id('linux-runtime-open-console').attributeModifier(Btn.primary)
                   .enabled(this.runtime.ready && this.runtime.settings.enabled && !this.runtime.fault)
                   .onClick(this.onConsole)
@@ -209,6 +226,11 @@ export struct SandboxManagementPanel {
                     .attributeModifier(Btn.tonal)
                     .enabled(!this.locked() && this.runtime.settings.enabled && !this.runtime.fault)
                     .onClick(() => this.warmUp())
+                }
+                if (!this.runtime.active) {
+                  Button(t('运行自检')).id('linux-self-test').attributeModifier(Btn.textSmall)
+                    .enabled(!this.locked() && this.runtime.settings.enabled && !this.runtime.fault)
+                    .onClick(() => this.selfTest())
                 }
               }
             }
