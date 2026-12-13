@@ -39,7 +39,36 @@ body {
   touch-action: manipulation;
 }
 
-#latest:focus-visible { outline: 2px solid #a5c9ff; }
+#find:not([hidden]) {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(380px, calc(100% - 24px));
+  padding: 4px;
+  border: 1px solid #52605b;
+  border-radius: 12px;
+  background: #28302d;
+  box-shadow: 0 8px 28px #050c064d;
+  font: 12px system-ui, sans-serif;
+  color: #b7d9ca;
+}
+
+#find input, #find button {
+  background: transparent;
+  color: #f2f0eb;
+  border: 0;
+  border-radius: 8px;
+  font: 14px system-ui, sans-serif;
+  height: 36px;
+}
+
+#find input { flex: 1; padding: 0 8px; min-width: 0; }
+#find button { width: 36px; cursor: pointer; font-size: 18px; }
+#find button:hover { background: #ffffff17; }
+#find :focus-visible, #latest:focus-visible { outline: 2px solid #a5c9ff; }
 
 @media (min-width: 700px) {
   body { padding: 10px 16px; }

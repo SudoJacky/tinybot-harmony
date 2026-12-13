@@ -61,7 +61,7 @@ import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
 import { MemoryDraftPanel, MessageMemories } from './MemoryDraftPanel';
 import { ConversationNavigator, MessageLocationBar } from './ConversationNavigator';
-import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
+import { ChatViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
 import { UiValues } from '../model/InteractiveUi';
 import { BubbleAnchor, TurnEditor } from './TurnEditor';
 import { MemoryAction, MessageBubble } from './MessageBubble';
@@ -292,6 +292,8 @@ export struct ChatPanel {
   @Prop @Watch('openNavigator') navigatorRequest: number = 0;
   @State private showNavigator: boolean = false;
   private focusNavigatorSearch: boolean = false;
+  @Prop linuxFocus: boolean = false;
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
   @Prop @Watch('openModelList') modelPickerRequest: number = 0;
@@ -1071,8 +1073,9 @@ export struct ChatPanel {
   }
 
   private shortcutAvailable(action: ChatShortcutAction): boolean {
+    if (this.linuxFocus && action !== 'linux-console') { return false; }
     const menuAction = this.desktop && (action === 'attach' || action === 'workspace');
-    return this.chatShortcutsAvailable(menuAction) && (!this.shortcutsCovered || (this.commandSearch && action === 'search'));
+    return this.chatShortcutsAvailable(menuAction) && (!this.shortcutsCovered || (this.commandSearch && (action === 'search' || action === 'linux-console')));
   }
 
   @Builder
@@ -1615,7 +1618,7 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
-            MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
+            MessageBubble({ onGuideLink: this.onGuideLink, onLinuxTask: this.onLinuxTask, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
               located: this.app.searchMessageId === message.id,
               findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
               hitAnchor: this.app.searchMessageId === message.id ? this.hitAnchor() : '',
@@ -3186,7 +3189,7 @@ export struct ChatPanel {
         }
         if (!this.remoteSession && this.workbench && this.thread.records.length === 0) { this.workbenchContext() }
         ForEach([this.thread], (thread: ThreadViewModel) => {
-          ComposerLinuxCard({ thread: thread })
+          ComposerLinuxCard({ thread: thread, onOpen: this.onLinuxTask })
         }, (thread: ThreadViewModel) => thread.id)
         this.composer()
         Row() {

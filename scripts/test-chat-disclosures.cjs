@@ -109,6 +109,31 @@ assert.equal(projectedSheet.status, 'complete');
 assert.equal(linuxThread.activeLinux, undefined);
 console.log('PASS Linux composer activity, scoped receipts, team retries and lazy transcript updates keep the open sheet live');
 
+const { LinuxWorkbenchState, linuxRecords, linuxArtifacts } = load('viewmodel/LinuxWorkbenchState');
+const archive = new ThreadViewModel({ ...data, messages: Array.from({length: 40}, (_, index) => {
+  const row = message('linux-' + index);
+  row.steps[0].tools.push(linux('done', 'complete', '{"exitCode":0}'));
+  return row;
+}) });
+const desk = new LinuxWorkbenchState();
+const recent = linuxRecords(archive.records);
+assert.equal(recent.length, 32);
+assert.equal(recent[0].index, 39);
+assert.equal(recent.at(-1).index, 8);
+assert.equal(new Set(recent.map(record => record.id)).size, 32);
+desk.select(archive, recent[0]);
+assert.equal(desk.tab, 'tasks');
+assert.equal(desk.selected, archive.messageAt(39).stepViews[0].tools[1]);
+desk.bind(archive.id);
+assert.ok(desk.selected, 're-rendering the same conversation must retain the open receipt');
+desk.bind('another');
+assert.equal(desk.selected, undefined);
+assert.deepEqual(Array.from(linuxArtifacts('{"exitCode":0,"outputPath":"a.txt","bytes":0}'), f => f.path), ['a.txt']);
+assert.deepEqual(Array.from(linuxArtifacts('{"exitCode":0,"outputs":[{"path":"a","bytes":5},{"path":"b","bytes":-1},null]}'), f => f.path), ['a']);
+assert.equal(linuxArtifacts('{"exitCode":2,"outputPath":"not-committed","bytes":7}').length, 0);
+assert.equal(linuxArtifacts('broken').length, 0);
+console.log('PASS scoped Linux workbench selection, bounded history and published outputs');
+
 const { summarizeUsage } = load('model/MessageUsage');
 const { UsageStream } = load('model/Usage');
 const usageRecord = tokens => ({ id: 'u', provider: 'p', model: 'm', startedAt: 1, durationMs: 800, status: 'complete', tokens });

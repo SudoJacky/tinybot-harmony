@@ -658,12 +658,14 @@ async function testUtilityMenu() {
   });
   const opened = [];
   const routes = [];
+  const docked = [];
   let choice = -1;
   const page = Object.assign(new MenuPage(), {
     app: { ready: true, active: { records: [] } }, foreground: true, browser: {}, canCreateSideChat: () => false,
-    desktop: true, largeScreen: true, remoteChat: {}, detailCoversChat: () => false,
+    desktop: false, largeScreen: false, remoteChat: {}, detailCoversChat: () => false,
+    linuxDesk: { bind() {} }, openDetailTab: tab => docked.push(tab),
     detailOpen: () => !opened.includes(false), setDetailPane: open => opened.push(open), openBrowser: () => opened.push('browser'),
-    paths: { pushPath: ({ name }, options) => {
+    paths: { size: () => routes.length, pushPath: ({ name }, options) => {
       assert.equal(options.launchMode, 'singleton');
       if (routes.includes(name)) routes.splice(routes.indexOf(name) + 1);
       else routes.push(name);
@@ -682,13 +684,22 @@ async function testUtilityMenu() {
   assert.deepEqual(opened, ['browser', false]);
   assert.deepEqual(routes, ['linux-console']);
   routes.length = 0;
+  page.desktop = true;
+  page.largeScreen = true;
   const commands = page.desktopCommands();
   for (const action of ['focus', 'model', 'linux-console']) assert.ok(commands.some(item => item.action === action));
   const [terminal] = desktopCommandResults(commands, '> Linux', [], [], '');
   assert.equal(terminal.action, 'linux-console');
   await page.runDesktopCommand(terminal);
-  assert.deepEqual(routes, ['linux-console']);
-  console.log('PASS utility menu and searchable workbench command open the Linux console');
+  assert.deepEqual(routes, []);
+  assert.deepEqual(docked, ['linux']);
+  page.desktop = false;
+  page.openLinuxConsole();
+  assert.deepEqual(docked, ['linux', 'linux']);
+  routes.push('sandbox-management');
+  page.openLinuxConsole();
+  assert.deepEqual(routes, ['sandbox-management', 'linux-console']);
+  console.log('PASS Linux is docked on tablets and desktops and stays in phone or settings navigation otherwise');
 }
 
 // The tablet plus opens the add menu in place, while the phone opens a sheet.

@@ -1,0 +1,91 @@
+// Read logical lines from xterm's scrollback. Only translate cell positions
+// for the chosen match. A CJK character can span two columns and a grapheme
+// can contain multiple JS code units.
+(() => {
+  function cellRange(buffer, cols, first, end, offset, length) {
+    let count = 0, start;
+    for (let row = first; row < end; ++row) {
+      const line = buffer.getLine(row);
+      for (let col = 0; col < cols; ++col) {
+        const cell = line.getCell(col);
+        if (!cell || !cell.getWidth()) continue;
+        const pos = row * cols + col;
+        count += (cell.getChars() || ' ').length;
+        if (count > offset && start === undefined) start = pos;
+        if (count >= offset + length) return [start % cols, Math.floor(start / cols), pos + cell.getWidth() - start];
+      }
+    }
+  }
+
+  window.terminalFind = (terminal, field, counter, previous, next, close) => {
+    const panel = field.parentElement;
+    let selected = -1, timer;
+    function search(direction) {
+      clearTimeout(timer);
+      const query = field.value;
+      const buffer = terminal.buffer.active;
+      if (direction === 0) selected = -1;
+      const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+      const matches = [];
+      if (query) {
+        for (let row = 0; row < buffer.length;) {
+          const first = row;
+          let text = '', wrapped;
+          do {
+            const line = buffer.getLine(row++);
+            wrapped = row < buffer.length && buffer.getLine(row).isWrapped;
+            text += line.translateToString(!wrapped);
+          } while (wrapped);
+          for (const match of text.matchAll(pattern)) {
+            matches.push([first, row, match.index, match[0].length]);
+            if (matches.length >= 5000) break;
+          }
+          if (matches.length >= 5000) break;
+        }
+      }
+      const count = matches.length;
+      if (count) {
+        selected = selected < 0 ? count - 1 : (selected + direction + count) % count;
+        const range = cellRange(buffer, terminal.cols, ...matches[selected]);
+        if (range) {
+          terminal.select(...range);
+          terminal.scrollToLine(Math.max(0, range[1] - Math.floor(terminal.rows / 2)));
+        }
+      } else {
+        selected = -1;
+        terminal.clearSelection();
+      }
+      counter.textContent = query ? (selected + 1) + '/' + count + (count >= 5000 ? '+' : '') : '';
+    }
+
+    function hide() {
+      clearTimeout(timer);
+      panel.hidden = true;
+      terminal.clearSelection();
+      terminal.focus();
+    }
+    field.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => search(0), 100);
+    });
+    field.addEventListener('keydown', event => {
+      if (event.isComposing) return;
+      if (event.key === 'Escape') { event.stopPropagation(); hide(); }
+      if (event.key === 'Enter') { event.preventDefault(); search(event.shiftKey ? -1 : 1); }
+    });
+    previous.onclick = () => search(-1);
+    next.onclick = () => search(1);
+    close.onclick = hide;
+    return () => {
+      const zh = document.documentElement.lang.startsWith('zh');
+      field.placeholder = zh ? '查找终端输出' : 'Find in terminal';
+      previous.setAttribute('aria-label', zh ? '上一个' : 'Previous');
+      next.setAttribute('aria-label', zh ? '下一个' : 'Next');
+      close.setAttribute('aria-label', zh ? '关闭' : 'Close');
+      panel.hidden = false;
+      field.focus();
+      field.select();
+      search(0);
+    };
+  };
+})();

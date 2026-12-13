@@ -69,8 +69,25 @@
     window.addEventListener('resize', scheduleFit);
   }
   terminal.onData((text) => host().consoleInput(text));
-  let agentRunning = false;
+  let agentRunning = false, openSearch;
+  function find() {
+    const byId = id => document.getElementById(id);
+    openSearch ??= window.terminalFind(terminal, byId('find-text'), byId('find-count'),
+      byId('find-prev'), byId('find-next'), byId('find-close'));
+    openSearch();
+  }
   terminal.attachCustomKeyEventHandler(event => {
+    if (event.type === 'keydown' && event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
+      const key = event.key.toLowerCase();
+      if ((key === 'f' && !event.shiftKey) || (key === 'c' && event.shiftKey)) {
+        event.preventDefault();
+        if (!event.repeat) {
+          if (key === 'f') find();
+          else window.tinybotTerminal.copy();
+        }
+        return false;
+      }
+    }
     if (!agentRunning || event.type !== 'keydown' || event.key.toLowerCase() !== 'c' ||
         !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return true;
     // Read-only input suppresses xterm's normal Ctrl+C while the agent owns the shell.
@@ -93,6 +110,7 @@
   });
 
   window.tinybotTerminal = {
+    find,
     configure(label, language, latestLabel, focusInput) {
       document.documentElement.lang = language;
       surface.setAttribute('aria-label', label);

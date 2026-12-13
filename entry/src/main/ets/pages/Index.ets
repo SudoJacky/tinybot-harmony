@@ -16,7 +16,7 @@ import { KeyboardShortcutsDialog } from '../views/KeyboardShortcutsDialog';
 import lazy { DesktopCommandDialog } from '../views/DesktopCommandDialog';
 import { DesktopCommandItem } from '../model/DesktopCommandPalette';
 import { SideChatPanel } from '../views/SideChatPanel';
-import { ThreadViewModel } from '../viewmodel/SessionViewModels';
+import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionViewModels';
 import { deliveredFiles, PresentedFile } from '../model/Deliverables';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
 import { WebUiPreflightHost } from '../views/WebUiPreflightHost';
@@ -24,7 +24,8 @@ import { BoardWidgetHost } from '../views/BoardWidgetHost';
 import { PreviewCaptureHost } from '../views/PreviewCaptureHost';
 import { OfficeReviewHost } from '../views/OfficeReviewHost';
 import { BrowserPanel } from '../views/BrowserPanel';
-import { LinuxConsolePanel } from '../views/LinuxConsolePanel';
+import lazy { LinuxWorkbenchPanel } from '../views/LinuxWorkbenchPanel';
+import { LinuxWorkbenchState } from '../viewmodel/LinuxWorkbenchState';
 import { BrowserSession } from '../services/BrowserSession';
 import { AnnotationPage } from '../model/BrowserAnnotation';
 import { FileAnnotation, SlideFocusRequest } from '../model/FileAnnotation';
@@ -256,6 +257,9 @@ struct Index {
   @State private providerEditorActive: boolean = false;
   @State private settingsActive: boolean = false;
   @State private linuxConsoleShown: boolean = false;
+  @State private linuxSheetOpen: boolean = false;
+  @State private linuxFocus: boolean = false;
+  @State private linuxDesk: LinuxWorkbenchState = new LinuxWorkbenchState();
   private toolMenuOpen: boolean = false;
   @State private rootSection: string = '';
   private toolsOrigin: string = 'productivity';
@@ -565,6 +569,7 @@ struct Index {
       this.detailAnim++; this.detailPaneOpen = false; this.detailReveal = 0; this.detailClosing = false;
       this.detailMaximized = false; this.showDetailContext = false;
       this.detailClosingLauncher = false; this.detailTabs = []; this.activeDetailTab = '';
+      this.linuxSheetOpen = false; this.linuxDesk = new LinuxWorkbenchState();
       this.workspacePresent = false; this.previewPresent = false; this.browserPresent = false; this.browserClosing = false;
     }
   }
@@ -861,6 +866,7 @@ struct Index {
   // A tab is available while its panel owns content. A preview whose conversation
   // changed keeps its order slot but leaves the strip until that chat returns.
   private detailTabPresent(tab: string): boolean {
+    if (tab === 'linux') { return true; }
     if (tab === 'files') { return this.workspaceOpen; }
     if (tab === 'preview') { return this.previewVisible && this.hasPreview(); }
     if (tab === 'browser') { return this.browser.open; }
@@ -886,7 +892,9 @@ struct Index {
   private detailTabItems(): DetailTabItem[] {
     const items: DetailTabItem[] = [];
     for (const tab of this.detailTabsAvailable()) {
-      if (tab === 'files') {
+      if (tab === 'linux') {
+        items.push(new DetailTabItem('linux', t('Tinybot 的电脑'), 'code'));
+      } else if (tab === 'files') {
         items.push(new DetailTabItem('files', t('工作区文件'), 'folder'));
       } else if (tab === 'preview') {
         items.push(new DetailTabItem('preview', t('预览'), 'document'));
@@ -945,6 +953,7 @@ struct Index {
       } else { this.removeDetailTab(tab); }
       return;
     }
+    if (tab === 'linux') { this.removeDetailTab(tab); return; }
     if (tab === 'browser') { this.closeBrowser(); return; }
     if (tab === 'preview') { this.closePreview(); return; }
     if (tab === 'files') { this.workspaceTabCloseRequest++; }
@@ -1217,6 +1226,10 @@ struct Index {
       case 'settings':
         if (this.drawerOpen) { this.setDrawer(false); }
         this.openSettings();
+        break;
+      case 'linux-console':
+        if (this.detailTabVisible('linux')) { this.setDetailPane(false); }
+        else { this.openLinuxConsole(); }
         break;
       case 'workspace':
         if (!this.app.busy) {
@@ -1495,8 +1508,43 @@ struct Index {
   }
 
   private openLinuxConsole(): void {
+    this.linuxDesk.bind(this.app.active.id);
+    this.linuxDesk.tab = 'terminal';
+    if (this.largeScreen && !this.paths.size() && !this.remoteChat.device) {
+      this.openDetailTab('linux');
+      return;
+    }
     if (this.detailOpen()) { this.setDetailPane(false); }
     this.paths.pushPath({ name: 'linux-console' }, { launchMode: LaunchMode.POP_TO_SINGLETON });
+  }
+
+  private inspectLinuxTask(execution: ToolExecutionViewModel): void {
+    this.linuxDesk.inspect(this.app.active.id, execution);
+    if (this.largeScreen) { this.openDetailTab('linux'); }
+    else { this.linuxSheetOpen = true; }
+  }
+
+  @Builder
+  private linuxPanel(place: string) {
+    LinuxWorkbenchPanel({ desk: this.linuxDesk, thread: this.app.active, sheet: place === 'sheet',
+      onFocusChange: (focused: boolean) => { this.linuxFocus = focused; },
+      tabbed: place === 'detail' && (this.largeScreen || this.workbench().docked),
+      active: this.foreground && (place === 'page' ? this.linuxConsoleShown :
+        place === 'sheet' ? this.linuxSheetOpen : this.detailTabVisible('linux') && !this.paths.size() && !this.linuxSheetOpen),
+      onBack: () => {
+        if (place === 'sheet') { this.linuxSheetOpen = false; }
+        else if (place === 'page') { this.paths.pop(); }
+        else { this.setDetailPane(false); }
+      },
+      onManage: () => {
+        this.linuxSheetOpen = false;
+        this.paths.pushPath({ name: 'sandbox-management' }, { launchMode: LaunchMode.POP_TO_SINGLETON });
+      },
+      onFile: (path: string) => {
+        this.linuxSheetOpen = false;
+        if (place === 'page') { this.returnFromSettings(false, () => { this.revealChat(); this.openFiles(path); }); }
+        else { this.openFiles(path); }
+      } })
   }
 
   private openBrowser(): void {
@@ -2092,8 +2140,7 @@ struct Index {
         .onDisAppear(() => this.syncNavigationLocale())
     } else if (name === 'linux-console') {
       NavDestination() {
-        LinuxConsolePanel({ active: this.linuxConsoleShown && this.foreground, onBack: () => { this.paths.pop(); },
-          onManage: () => { this.paths.pushPath({ name: 'sandbox-management' }); } })
+        this.linuxPanel('page')
       }
         .hideTitleBar(true).backgroundColor($r('app.color.console_canvas'))
         .onShown(() => { this.linuxConsoleShown = true; })
@@ -2528,6 +2575,10 @@ struct Index {
 
   build() {
     Stack() {
+      Column().width(0).height(0).accessibilityLevel('no')
+        .bindSheet($$this.linuxSheetOpen, this.linuxPanel('sheet'), { radius: Radius.sheet, preferType: SheetType.BOTTOM,
+          height: SheetSize.MEDIUM, detents: [SheetSize.MEDIUM, SheetSize.LARGE], showClose: false, dragBar: true,
+          maskColor: '#33000000', backgroundColor: $r('app.color.console_canvas') })
       Column().width('100%').height('100%').backgroundColor($r('app.color.page_background'))
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]).hitTestBehavior(HitTestMode.None)
       if (!this.privacyAllowed) {
@@ -2589,13 +2640,15 @@ struct Index {
                 enterToSend: this.enterToSend, onEnterToSend: (enabled: boolean) => this.setEnterToSend(enabled),
                 shortcutsEnabled: !remote && this.chatVisible && !this.rootSection && !this.onboardingActive && !this.showToolScope &&
                   !this.keyboardShortcutsOpen && !this.desktopCommandsOpen && !this.historyProjectSheetOpen,
-                shortcutsCovered: this.detailCoversChat(),
+                linuxFocus: this.linuxFocus && this.detailTabVisible('linux'),
+                shortcutsCovered: this.detailCoversChat() || this.linuxSheetOpen,
                 messageSearchRequest: this.app.messageSearchRequest,
                 navigatorRequest: this.navigatorRequest, modelPickerRequest: this.modelPickerRequest,
                 onNavigationShortcut: (action: NavigationShortcut) => this.runNavigationShortcut(action),
                 onToolScope: () => { this.showToolScope = true; }, approval: this.approval, browser: this.browser, account: this.account,
                 onAccount: () => { this.paths.pushPath({ name: 'account' }); },
                 onBrowser: () => this.revealBrowserTab(),
+                onLinuxTask: remote ? undefined : (execution: ToolExecutionViewModel) => this.inspectLinuxTask(execution),
                 onSettings: () => this.openSettings(),
                 topInset: this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
                 voiceRequest: this.voiceRequest, onVoiceShortcutConsumed: () => { this.voiceRequest = ''; },
@@ -2706,11 +2759,16 @@ struct Index {
               onClose: (id: string) => this.closeDetailTab(id),
               onAddFiles: () => this.addFilesTab(),
               onAddBrowser: () => this.openBrowser(),
+              onAddConsole: () => this.openLinuxConsole(),
               onAddSideChat: () => this.createSideChat(),
               onCollapse: () => { this.setDetailPane(false); } })
               .opacity(this.workbench().docked ? 1 : this.detailReveal)
           }
           Stack() {
+            AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('linux'),
+              retained: this.detailTabs.includes('linux'), vertical: !this.largeScreen }) {
+              this.linuxPanel('detail')
+            }
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('files'), retained: this.workspaceOpen,
               onPresenceChanged: (present: boolean) => { this.workspacePresent = present; } }) {
               WorkspacePanel({ app: this.app, desktop: this.desktop, embedded: true, tabbed: this.largeScreen || this.workbench().docked,

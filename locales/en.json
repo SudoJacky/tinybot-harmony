@@ -1,4 +1,11 @@
 {
+  "排队中 · 第 {0} 项": "Queued · {0} in line",
+  "取消排队": "Cancel queued task",
+  "查看当前任务": "View current task",
+  "当前对话还没有 Linux 任务": "No Linux tasks in this chat yet",
+  "查找终端输出": "Find in terminal",
+  "跟随键盘自动切换": "Switch automatically with keyboard",
+  "离线模式": "Offline mode",
   "独立任务": "Isolated task",
   "运行中 · {0} 项排队": "Running · {0} queued",
   "允许助手操作当前终端？": "Allow the assistant to control this terminal?",

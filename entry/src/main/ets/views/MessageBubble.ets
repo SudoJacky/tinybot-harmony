@@ -130,6 +130,7 @@ struct ToolRow {
   @ObjectLink @Watch('statusChanged') execution: ToolExecutionViewModel;
   @ObjectLink disclosure: DisclosureState;
   onInspect: () => void = () => {};
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
   @State private glyphShift: number = 0;
   @State private glyphOpacity: number = 1;
   private lastStatus: string = '';
@@ -156,7 +157,7 @@ struct ToolRow {
       if (this.name() === 'run_linux') {
         LinuxToolRow({ rowId: 'tool-' + this.execution.call.id, argumentsText: this.execution.call.function.arguments,
           output: this.execution.output, status: this.execution.status, transcript: this.execution.linuxTranscript,
-          onInspect: this.onInspect })
+          onInspect: this.onInspect, onOpen: this.onLinuxTask ? () => this.onLinuxTask?.(this.execution) : undefined })
       } else {
         Row({ space: 6 }) {
           if (this.name() === 'read_web' && this.execution.status === 'complete') {
@@ -216,6 +217,7 @@ struct ProcessGroup {
   @Prop richOnly: boolean = false;
   onResume: (id: string) => void = () => {};
   onInspect: () => void = () => {};
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
 
   // Resolved from the message on every render so a growing group never shows a stale snapshot.
   private items(): ProcessItem[] {
@@ -247,7 +249,7 @@ struct ProcessGroup {
               disclosure: this.message.disclosures.get('thinking-' + item.step), streaming: this.thinkingNow(item.step),
               identity: this.message.id + '-' + item.step, onInspect: () => { this.message.processOpen = true; this.onInspect(); } })
           } else if (this.toolAt(item)) {
-            ToolRow({ execution: this.toolAt(item) as ToolExecutionViewModel, webEnabled: this.webEnabled,
+            ToolRow({ execution: this.toolAt(item) as ToolExecutionViewModel, webEnabled: this.webEnabled, onLinuxTask: this.onLinuxTask,
               disclosure: this.message.disclosures.get('tool-' + (this.toolAt(item) as ToolExecutionViewModel).call.id),
               onInspect: () => { this.message.processOpen = true; this.onInspect(); } })
           }
@@ -308,6 +310,7 @@ export struct MessageBubble {
   onReference: (text: string) => void = () => {};
   onResume: (id: string) => void = () => {};
   onInspect: () => void = () => {};
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
   @State private documentOpen: boolean = false;
   private pendingSelection: string = '';
   @State private documentName: string = '';
@@ -927,7 +930,7 @@ export struct MessageBubble {
                   }, (preview: PublishedPreview) => preview.id)
               } else {
                 ProcessGroup({ message: this.message, webEnabled: this.webEnabled, groupKey: entry.key, richOnly: this.folded(),
-                  onResume: this.onResume, onInspect: this.onInspect })
+                  onResume: this.onResume, onInspect: this.onInspect, onLinuxTask: this.onLinuxTask })
               }
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }.width('100%').alignItems(VerticalAlign.Top)

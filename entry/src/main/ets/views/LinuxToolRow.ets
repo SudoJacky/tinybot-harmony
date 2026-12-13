@@ -3,6 +3,7 @@ import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
 import { webview } from '@kit.ArkWeb';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Chevron } from '../common/Chevron';
+import { LinuxResult, commandFrom, commandPreview, resultFrom } from '../viewmodel/LinuxWorkbenchState';
 import { Radius } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
 import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionViewModels';
@@ -12,25 +13,9 @@ import { toolStatusLabel, toolTitle } from '../model/ToolPresentation';
 const PAGE = 'resource://rawfile/linux-console/transcript.html';
 const SURFACE = '#1C1E20';
 
-interface LinuxCommand { language?: string; source?: string; }
-interface LinuxResult { exitCode?: number; stdout?: string; stderr?: string; truncated?: boolean; error?: string; }
-
-function commandFrom(text: string): LinuxCommand {
-  try { return (JSON.parse(text) as LinuxCommand) || {}; } catch (_) { return {}; }
-}
-
-function commandPreview(text: string): string {
-  const source = commandFrom(text).source;
-  return typeof source === 'string' ? source.trimStart().split('\n', 1)[0] : '';
-}
-
-function resultFrom(text: string): LinuxResult {
-  if (!text) { return {}; }
-  try { return (JSON.parse(text) as LinuxResult) || {}; } catch (_) { return { error: text }; }
-}
-
 @Component
-struct LinuxToolSheet {
+export struct LinuxToolSheet {
+  @Prop embedded: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop argumentsText: string = '';
   @Prop @Watch('receiptChanged') output: string = '';
@@ -108,13 +93,15 @@ struct LinuxToolSheet {
 
   build() {
     Column({ space: 10 }) {
-      Row({ space: 10 }) {
-        LinuxComputerIcon({ status: this.status, iconSize: 64 })
-        Text(t('Tinybot 的电脑')).id('linux-receipt-title').fontFamily(this.appearance.fontFamily)
-          .fontSize(21).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).layoutWeight(1)
-          .accessibilityDescription(t('只读') + ' · ' + toolStatusLabel(this.status))
-        IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭'), compId: 'linux-receipt-close', onTap: this.onClose })
-      }.width('100%')
+      if (!this.embedded) {
+        Row({ space: 10 }) {
+          LinuxComputerIcon({ status: this.status, iconSize: 64 })
+          Text(t('Tinybot 的电脑')).id('linux-receipt-title').fontFamily(this.appearance.fontFamily)
+            .fontSize(21).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).layoutWeight(1)
+            .accessibilityDescription(t('只读') + ' · ' + toolStatusLabel(this.status))
+          IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭'), compId: 'linux-receipt-close', onTap: this.onClose })
+        }.width('100%')
+      }
       Column() {
         Row({ space: 8 }) {
           Text(this.language).fontFamily('monospace').fontSize(13).fontColor('#D1DBD7').layoutWeight(1)
@@ -153,7 +140,7 @@ struct LinuxToolSheet {
           .width('100%').fontSize(12).fontColor($r('app.color.text_secondary')).copyOption(CopyOptions.LocalDevice)
       }
     }.width('100%').height('100%').alignItems(HorizontalAlign.Start)
-      .padding({ left: 16, right: 16, top: 6, bottom: 20 })
+      .padding(this.embedded ? 0 : { left: 16, right: 16, top: 6, bottom: 20 })
   }
 }
 
@@ -165,6 +152,7 @@ export struct LinuxToolRow {
   @Prop status: string = '';
   @Prop transcript: string | undefined = undefined;
   rowId: string = '';
+  onOpen?: () => void;
   onInspect: () => void = () => {};
   @State private open: boolean = false;
   @State private preview: string = '';
@@ -196,7 +184,10 @@ export struct LinuxToolRow {
       Chevron({ pointing: 'right', subtle: true })
     }.id(this.rowId).width('100%').constraintSize({ minHeight: 44 })
       .accessibilityText(t('Tinybot 的电脑') + ' · ' + toolTitle('run_linux') + ' · ' + toolStatusLabel(this.status))
-      .onClick(() => { this.onInspect(); this.open = true; })
+      .onClick(() => {
+        this.onInspect();
+        if (this.onOpen) { this.onOpen(); } else { this.open = true; }
+      })
       .bindSheet($$this.open, this.sheet(), { radius: Radius.sheet, preferType: SheetType.BOTTOM,
         height: '90%', dragBar: true, showClose: false, backgroundColor: $r('app.color.page_background') })
   }
@@ -215,6 +206,7 @@ struct ComposerLinuxSheet {
 
 @Component
 export struct ComposerLinuxCard {
+  onOpen?: (execution: ToolExecutionViewModel) => void;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink thread: ThreadViewModel;
   @State private open: boolean = false;
@@ -242,7 +234,10 @@ export struct ComposerLinuxCard {
           }.id('composer-linux-computer').width('100%').type(ButtonType.Normal).padding(0)
             .backgroundColor($r('app.color.surface_variant')).borderRadius(12)
             .onClick(() => {
-              if (this.thread.activeLinux) { this.selected = this.thread.activeLinux; this.open = true; }
+              if (this.thread.activeLinux) {
+                if (this.onOpen) { this.onOpen(this.thread.activeLinux); }
+                else { this.selected = this.thread.activeLinux; this.open = true; }
+              }
             })
         }
       }.width('100%')

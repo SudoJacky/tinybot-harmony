@@ -178,7 +178,8 @@ function testScreenCopy() {
   window.tinybotTerminal.setConnected(true);
   assert.equal(handleKey(ctrlC), true);
   window.tinybotTerminal.setConnected(true, true);
-  assert.equal(handleKey({ ...ctrlC, shiftKey: true }), true);
+  assert.equal(handleKey({ ...ctrlC, shiftKey: true }), false);
+  assert.deepEqual(copies.pop(), ['wide  猫', true], 'Ctrl+Shift+C copies while Ctrl+C still interrupts');
   assert.equal(handleKey(ctrlC), false);
   assert.equal(handleKey({ ...ctrlC, repeat: true }), false);
   window.tinybotTerminal.setConnected(false);
@@ -198,6 +199,28 @@ function testScreenCopy() {
   selected = 'xterm selection';
   window.tinybotTerminal.copy();
   assert.deepEqual(copies, [['wide  猫', true], ['touch selection', false], ['xterm selection', false]]);
+
+  const cells = [[['猫', 2], ['', 0], ['[', 1], ['.', 1]], [['*', 1], [']', 1], ['a', 1], ['b', 1]]];
+  const lines = cells.map((line, i) => ({ isWrapped: i === 1, translateToString: () => line.map(c => c[0]).join(''),
+    getCell: col => ({ getChars: () => line[col][0], getWidth: () => line[col][1] }) }));
+  const findTerm = { cols: 4, rows: 2, buffer: { active: { length: 2, getLine: i => lines[i] } },
+    select: (...range) => selected = range, clearSelection: () => selected = null, scrollToLine() {}, focus() {} };
+  const field = { parentElement: {}, value: '猫[.*]', addEventListener() {}, focus() {}, select() {} };
+  const counter = {}, button = { setAttribute() {} };
+  document.documentElement = { lang: 'en' };
+  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-find.js'), 'utf8'),
+    { window, document, clearTimeout });
+  const showFind = window.terminalFind(findTerm, field, counter, button, button, button);
+  showFind();
+  assert.deepEqual(selected, [0, 0, 6]);
+  assert.equal(counter.textContent, '1/1');
+  field.value = '[.*]AB';
+  showFind();
+  assert.deepEqual(selected, [2, 0, 6]);
+  field.value = 'absent';
+  showFind();
+  assert.equal(selected, null);
+  assert.equal(counter.textContent, '0/0');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
