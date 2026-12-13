@@ -1,27 +1,17 @@
 // Exercise real session completion signals, installation-local history and the invitation controller.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-} }).outputText;
+const { compileModule, createEtsLoader } = require('./arkts-test.cjs');
+const root = path.resolve(__dirname, '../entry/src/main/ets');
 let disk = new Map(), working = new Map(), failFlush = false;
 const store = {
   getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
   putSync: (key, value) => working.set(key, value),
   flushSync() { if (failFlush) throw Error('disk failure'); disk = new Map(working); }
 };
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(compile(fs.readFileSync(file, 'utf8')), { exports, setTimeout, clearTimeout,
-    require: id => id === '@kit.ArkData' ? { preferences: { getPreferencesSync: () => store } } : load(path.resolve(path.dirname(file), id))
-  }, { filename: file });
-  return exports;
-}
-const from = name => load(path.join(root, name));
+const from = createEtsLoader({
+  globals: { setTimeout, clearTimeout },
+  kits: { '@kit.ArkData': { preferences: { getPreferencesSync: () => store } } }
+});
 const { ReviewPreferences } = from('services/ReviewPreferences');
 const history = () => new ReviewPreferences({});
 const reset = () => { disk.clear(); working.clear(); failFlush = false; };
@@ -62,7 +52,7 @@ class Controller {
   open() { if (failOpen) throw Error('No window'); dialogs.push(this); }
   close() { this.closed = true; this.options.onDidDisappear(); }
 }
-vm.runInNewContext(compile('export class Probe {\n' + methods + '\n}'), {
+vm.runInNewContext(compileModule('export class Probe {\n' + methods + '\n}'), {
   exports: exportsUI, ReviewPreferences, ReviewInvitationDialog: props => props,
   CustomDialogController: Controller, DialogAlignment: { Center: 0 }, WorkbenchLayout: { dialogWidth: () => 0 },
   ShareInbox: { peek: () => false }, announcements, Diagnostics: { log: (...args) => logs.push(args) },
@@ -73,7 +63,7 @@ vm.runInNewContext(compile('export class Probe {\n' + methods + '\n}'), {
 function page() {
   return Object.assign(new exportsUI.Probe(), {
     privacy: { allowed: true }, foreground: true, chatVisible: true, reviewDisposed: false,
-    reviewTimer: -1, paths: { size: () => 0 }, appearance: {}, windowWidth: 390, approval: {},
+    reviewTimer: -1, paths: { size: () => 0 }, appearance: {}, windowWidth: 390, approval: {}, detailTabs: [],
     app: { ready: true, busy: false, draft: '', active: { id: 'chat', attachments: [], references: [], pendingInputs: [] } },
     getUIContext: () => ({ getHostContext: () => ({}), getPromptAction: () => ({ showToast() {} }) }),
     openSupport: name => { assert.equal(name, 'rating'); systemRequests++; }, offerAnnouncement() {}, offerStartupBackup() {}
@@ -87,7 +77,7 @@ assert.equal(dialogs.length, 0, 'Constructing/restoring the page cannot prompt')
 p.foregroundChanged(); fireTimers(); assert.equal(dialogs.length, 0, 'Foreground entry cannot prompt');
 for (const [target, key, value] of [
   [p, 'foreground', false], [p, 'reviewDisposed', true], [p, 'chatVisible', false], [p, 'onboardingActive', true],
-  [p, 'browserExpanded', true], [p, 'detailPaneOpen', true], [p, 'drawerOpen', true], [p, 'showToolScope', true],
+  [p, 'detailTabs', ['browser']], [p, 'detailPaneOpen', true], [p, 'drawerOpen', true], [p, 'showToolScope', true],
   [p, 'ratingOpen', true], [p, 'announcementDialog', {}], [p, 'voiceRequest', 'voice'],
   [p, 'startupBackupDialog', {}], [p, 'startupBackupRestoring', true],
   [p.app, 'busy', true], [p.app, 'error', 'failed'], [p.app, 'saveError', 'disk'], [p.app, 'draft', 'typing'],

@@ -1,8 +1,7 @@
 // Deterministic integration checks: real request/context code, scripted providers, no network or device.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
-const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map(), logs = [], usage = [];
+const assert = require('node:assert/strict');
+const { createEtsLoader } = require('./arkts-test.cjs');
+const logs = [], usage = [];
 let httpScript = () => { throw Error('Unexpected network request'); };
 class Decoder {
   decoder = new TextDecoder();
@@ -18,19 +17,7 @@ const kits = {
         emit: (name, text) => { if (!closed) handlers[name]?.(name === 'dataReceive' ? new TextEncoder().encode(text).buffer : text); } }) };
   } } }
 };
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText,
-    { exports, setTimeout, clearTimeout, console, Error, Uint8Array, Observed: cls => cls, require: id => {
-      if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id));
-      if (!kits[id]) throw Error('Unexpected import: ' + id);
-      return kits[id];
-    } }, { filename: file });
-  return exports;
-}
-const from = name => load(path.join(root, name));
+const from = createEtsLoader({ decorators: true, kits, globals: { setTimeout, clearTimeout, console, Error, Uint8Array } });
 const { parseSkill, expandSkillCommand } = from('model/Skills');
 const { emptyData, parseAppData, requestHistory } = from('model/Conversation');
 const { planContextCompaction } = from('model/ConversationContext');
@@ -69,7 +56,7 @@ function answerVersionCheckpoint() {
   capture.capture(data);
   const fresh = { ...thread.messages[1], id: 'alternate' };
   replaceTurnPath(thread, thread.messages[1], [fresh]);
-  const saved = capture.capture(data, [thread.id], { threadId: thread.id, messageId: fresh.id });
+  const saved = capture.capture(data, [thread.id], [{ threadId: thread.id, messageId: fresh.id }]);
   const restored = restore(JSON.parse(saved.threads.get(thread.id)));
   assert.equal(restored.messages[0].replyVersions.selected, 1);
   const { ThreadViewModel } = from('viewmodel/SessionViewModels');

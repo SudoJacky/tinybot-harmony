@@ -5,8 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const studio = process.env.DEVECO_STUDIO_HOME || 'D:/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets/services');
 const cache = new Map();
 let active; let cancels = []; let submissions = 0;
@@ -23,9 +22,7 @@ function load(name) {
   const file = path.resolve(root, name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
-  }).outputText;
+  const compiled = compileModule(fs.readFileSync(file, 'utf8'));
   vm.runInNewContext(compiled, { exports, require: id => {
     if (id === 'libtinybot_sandbox.so') return { default: native };
     if (id === '@kit.ArkTS') return { util: { generateRandomUUID: crypto.randomUUID } };
@@ -118,7 +115,7 @@ async function main() {
   assert.ok(!JSON.stringify(logs).includes(failure.message), 'diagnostics do not retain arbitrary native error text');
   console.log('PASS native failures preserve their cause and emit sanitized diagnostics without leaking listeners');
 
-  const { TeamToolLane } = load('TeamCoordinator');
+  const { TeamToolLane } = load('TeamToolLane');
   const lane = new TeamToolLane();
   const nativeTools = new CodeExecutionTools(executor);
   const firstSignal = new Cancellation();

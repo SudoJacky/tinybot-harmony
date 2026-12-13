@@ -1,4 +1,4 @@
-import { EN_MESSAGES, ZH_MESSAGES } from './LocaleCatalog';
+import lazy { EN_MESSAGES, ZH_OVERRIDES } from './LocaleCatalog';
 
 export type AppLanguage = 'system' | 'zh-CN' | 'en';
 let currentLocale: string = 'zh-CN';
@@ -16,8 +16,8 @@ export function getLocale(): string { return currentLocale; }
 // Translate only application-owned message IDs. Never pass user text or model responses here.
 // A replacement callback keeps '$&', braces and other characters in arguments literal.
 export function t(message: string, values: (string | number)[] = [], locale: string = currentLocale): string {
-  const catalog = locale === 'zh-CN' ? ZH_MESSAGES : EN_MESSAGES;
-  const text = catalog[message] !== undefined ? catalog[message] : ZH_MESSAGES[message] !== undefined ? ZH_MESSAGES[message] : message;
+  const value = (locale === 'zh-CN' ? ZH_OVERRIDES : EN_MESSAGES)[message];
+  const text = typeof value === 'string' ? value : message;
   return text.replace(/\{(\d+)\}/g, (match: string, index: string): string => {
     const value = values[Number(index)];
     return value === undefined ? match : String(value);

@@ -17,8 +17,6 @@ import { Diagnostics } from '../model/Diagnostics';
 
 import { BackupExtensionAbility, BundleVersion } from '@kit.CoreFileKit';
 
-const DOMAIN = 0x0000;
-
 export default class EntryBackupAbility extends BackupExtensionAbility {
   async onBackup() {
     configureNativeDiagnosticLog();

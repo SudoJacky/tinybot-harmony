@@ -5,8 +5,7 @@ const vm = require('node:vm');
 const { crc32, inflateRawSync } = require('node:zlib');
 const { randomUUID, createHash } = require('node:crypto');
 
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main');
 const library = fs.readFileSync(path.join(root, 'resources/rawfile/office/office.bundle.js'), 'utf8');
 const cache = new Map();
@@ -16,9 +15,7 @@ function load(name) {
   if (cache.has(file)) return cache.get(file);
   const exports = {};
   cache.set(file, exports);
-  const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true },
-  }).outputText;
+  const source = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
   vm.runInNewContext(source, { exports, setTimeout, clearTimeout, Observed: (type) => type, require: (id) => {
     if (id === '@kit.CryptoArchitectureKit') return { cryptoFramework: { createMd() {
       const hash = createHash('sha256');
@@ -214,6 +211,9 @@ async function main() {
   const slideIds = (content, prefix) => [...content.matchAll(new RegExp(`<${prefix}:sldId id="(\\d+)"`, 'g'))].map((match) => match[1]);
   assert.deepEqual(slideIds(newOrder, 'p'), [second, first]);
   assert.deepEqual(slideIds(newOrder, 'p14'), [second, first]);
+  const movedPage = success(await run('return office.inspectPptx(await workspace.read("sections-reordered.pptx"),2);', {})).result;
+  assert.equal(movedPage.slideId, first);
+  assert.equal(movedPage.slideCount, 2);
   assert.match(newOrder, /name="First"[^>]*><p14:sldIdLst\s*\/>/);
   for (const name of ['ppt/_rels/presentation.xml.rels', 'ppt/slides/slide1.xml', 'ppt/slides/slide2.xml']) {
     assert.equal(reordered.get(name), sectionDeck.get(name).toString('utf8'));
@@ -328,6 +328,24 @@ async function main() {
     return office.inspectPptx(bytes,4).elements[4].rows;
   `, {})).result;
   assert.deepEqual(tableEdit, [['Revised'],['24']]);
+  const styledCells = parts(files.get('batch.pptx'), true);
+  const tablePath = [...styledCells.keys()].find(path =>
+    /^ppt\/slides\/slide\d+\.xml$/.test(path) && styledCells.get(path).includes('name="prices"'));
+  const styledTable = styledCells.get(tablePath).toString('utf8')
+    .replace(/<a:gridCol w="\d+"\/><a:gridCol w="\d+"\/>/, '<a:gridCol w="914400"/><a:gridCol w="1828800"/>')
+    .replace('val="dk1"/></a:solidFill></a:rPr><a:t>20', 'val="accent2"/></a:solidFill></a:rPr><a:t>20');
+  styledCells.set(tablePath, Buffer.from(styledTable));
+  files.set('styled-table.pptx', storedZip(styledCells));
+  const editTable = 'office.editPptx(await workspace.read("styled-table.pptx"),[{slide:4,element:"prices",' +
+    'changes:{w:8,h:2,rows:[["Plan","Price"],["A & B",26]]}}])';
+  success(await write('revised-table.pptx', editTable));
+  const tableXml = get('revised-table.pptx', tablePath);
+  assert.match(tableXml, /<a:gridCol w="2438400"\/><a:gridCol w="4876800"\/>/);
+  assert.match(tableXml, /<a:tr h="914400">.*A &amp; B.*val="accent2"\/><\/a:solidFill><\/a:rPr><a:t[^>]*>26<\/a:t>/s);
+  styledCells.set(tablePath, Buffer.from(styledTable.replace('<a:tc>', '<a:tc gridSpan="2">')));
+  files.set('styled-table.pptx', storedZip(styledCells));
+  failure(await write('bad-table.pptx', editTable), /without losing its structure/);
+  console.log('PASS PowerPoint table run styles, unequal cell dimensions and merged-cell protection');
   console.log('PASS all six PPT insertions, original slide anchors, editable tables and stale review protection');
   const theme = get('styled.pptx', 'ppt/theme/theme1.xml');
   assert.match(theme, /<a:accent1><a:srgbClr val="50C8AD"/);
@@ -337,6 +355,19 @@ async function main() {
   const inspected = success(await run('return office.inspectPptx(await workspace.read("styled.pptx"),1);', {})).result;
   assert.deepEqual(inspected.elements.map(item => item.id), ['badge', 'heading', 'illustration']);
   assert.equal(inspected.elements[0].rotate, 15);
+  success(await write('shared-image.pptx', `office.editPptx(await workspace.read("styled.pptx"),[
+    {slide:1,element:"illustration",changes:{duplicate:{id:"photo_copy",x:5,y:1}}},
+    {slide:1,element:"illustration",changes:{remove:true}}])`));
+  const shared = 'ppt/media/slide1-4-1.png';
+  const links = 'ppt/slides/_rels/slide1.xml.rels';
+  assert.deepEqual(parts(files.get('shared-image.pptx'), true).get(shared), parts(files.get('styled.pptx'), true).get(shared));
+  assert.match(get('shared-image.pptx', 'ppt/slides/slide1.xml'), /name="photo_copy".*r:embed="rIdTinybotImage1"/);
+  assert.match(get('shared-image.pptx', links), /slide1-4-1\.png/);
+  success(await write('no-photo.pptx', `office.editPptx(await workspace.read("shared-image.pptx"),[
+    {slide:1,element:"photo_copy",changes:{remove:true}}])`));
+  assert.doesNotMatch(get('no-photo.pptx', links), /slide1-4-1\.png/);
+  assert.equal(parts(files.get('no-photo.pptx')).has(shared), false);
+  console.log('PASS shared slide images remain accessible until the last picture is removed');
   success(await write('styled-edited.pptx', `office.editPptx(await workspace.read("styled.pptx"),[
     {slide:1,element:"badge",changes:{x:2,shape:"diamond",fill:"accent2"}},
     {slide:1,element:"heading",changes:{text:"Updated & ready",color:"text"}},
@@ -368,10 +399,35 @@ async function main() {
   const charts = success(await run('return office.inspectPptx(await workspace.read("charts.pptx"),1);', {})).result.elements;
   assert.deepEqual(charts.map((item) => [item.id, item.chart]), [['revenue','bar'],['trend','line'],['mix','doughnut']]);
   assert.deepEqual(charts[0].series[1].values, [-3,10]);
+  success(await write('chart-copy.pptx', `office.editPptx(await workspace.read("charts.pptx"),[
+    {slide:1,element:"revenue",changes:{duplicate:{id:"revenue_copy",x:1.1,y:0.9}}},
+    {slide:1,element:"revenue_copy",changes:{title:"Copy only",series:[{name:"Copy",values:[4,15]}]}}])`));
+  const copies = parts(files.get('chart-copy.pptx'), true);
+  assert.doesNotMatch(get('chart-copy.pptx', slideChart(2)), /Copy only/);
+  assert.match(get('chart-copy.pptx', slideChart(5)), /Copy only/);
+  assert.match(parts(copies.get('ppt/embeddings/tinybot-slide1-5.xlsx')).get('xl/worksheets/sheet1.xml'), /<v>15<\/v>/);
+  success(await write('chart-remove.pptx', `office.editPptx(await workspace.read("chart-copy.pptx"),[
+    {slide:1,objectId:"5",changes:{remove:true}}])`));
+  const removedChart = parts(files.get('chart-remove.pptx'), true);
+  for (const path of [slideChart(5),'ppt/embeddings/tinybot-slide1-5.xlsx','ppt/charts/_rels/tinybot-slide1-5.xml.rels'])
+    assert.ok(!removedChart.has(path), path);
+  assert.doesNotMatch(get('chart-remove.pptx','ppt/slides/_rels/slide1.xml.rels'), /tinybot-slide1-5/);
+  assert.doesNotMatch(get('chart-remove.pptx','[Content_Types].xml'), /tinybot-slide1-5/);
+  const afterDelete = success(await run(`
+    const restored = office.editPptx(await workspace.read('chart-remove.pptx'),[
+      {slide:1,insert:[{type:'text',id:'newTitle',text:'Next',x:1,y:1,w:1,h:1}]}]);
+    return office.inspectPptx(restored,1).elements.map(x=>x.objectId);`, {})).result;
+  assert.deepEqual(afterDelete, ['2','3','4','6'], 'A saved annotation must never point to a later object');
+  failure(await write('bad-copy.pptx', `office.editPptx(await workspace.read("charts.pptx"),[
+    {slide:1,element:"revenue",changes:{duplicate:{id:"mix",x:1,y:1}}}])`), /unique ID/);
   success(await write('chart-revised.pptx', `office.editPptx(await workspace.read("charts.pptx"),[
     {slide:1,element:"revenue",changes:{x:2,title:"Revised",colors:["4472C4"],
       series:[{name:"East",values:[10,15]}]}}])`));
   assert.match(get('chart-revised.pptx', slideChart(2)), /Revised.*4472C4/s);
+  const revisedSheet = parts(parts(files.get('chart-revised.pptx'), true).get('ppt/embeddings/tinybot-slide1-2.xlsx'))
+    .get('xl/worksheets/sheet1.xml');
+  assert.match(revisedSheet, /<c r="B2" t="n"><v>10<\/v>.*<c r="B3" t="n"><v>15<\/v>/s);
+  assert.doesNotMatch(revisedSheet, /<c r="C[123]"/);
   assert.equal(get('chart-revised.pptx', slideChart(3)), chartParts.get(slideChart(3)));
   const updatedCharts = success(await run('return office.inspectPptx(await workspace.read("chart-revised.pptx"),1);', {})).result.elements;
   assert.equal(updatedCharts[0].x, 2);

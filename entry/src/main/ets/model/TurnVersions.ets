@@ -13,7 +13,11 @@ export function storedContinuations(thread: ThreadData): TurnContinuation[] {
   return paths;
 }
 
-export function replaceTurnPath(thread: ThreadData, source: MessageData, destination: number | MessageData[]): void {
+export function hasLegacyTeamHistory(thread: ThreadData): boolean {
+  return !!thread.teams?.length || storedContinuations(thread).some((path) => !!path.teams?.length);
+}
+
+export function replaceTurnPath(thread: ThreadData, source: MessageData, destination: number | MessageData[]): number {
   const start = thread.messages.indexOf(source);
   const isAnswer = source.role === 'assistant';
   const prompt = isAnswer ? thread.messages[start - 1] : source;
@@ -38,9 +42,12 @@ export function replaceTurnPath(thread: ThreadData, source: MessageData, destina
   thread.teams = teams.filter((run) => !ids.has(run.ownerMessageId || '')).concat(next.teams || []);
   thread.compaction = undefined;
   thread.memorySnapshot = undefined;
+  thread.lastMemoryVersions = undefined;
+  thread.memoryPending = thread.memoryPending?.filter((turn) => !ids.has(turn.userId) && !ids.has(turn.answerId));
   if (thread.memoryReviewedMessageId && (ids.has(thread.memoryReviewedMessageId) || thread.memoryReviewedMessageId === prompt.id)) {
     thread.memoryReviewedMessageId = undefined;
   }
   if (thread.pendingInputs?.length) { thread.queuePaused = true; }
   thread.updatedAt = Date.now();
+  return start;
 }

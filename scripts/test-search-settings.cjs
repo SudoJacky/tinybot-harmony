@@ -1,21 +1,8 @@
 // Real settings persistence with an in-memory credential vault; no device or network.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, require: id => {
-    assert.ok(id.startsWith('.'), 'Unexpected native dependency ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
-const from = name => load(path.join(root, name)), plain = value => JSON.parse(JSON.stringify(value));
+const assert = require('node:assert/strict');
+const { createEtsLoader } = require('./arkts-test.cjs');
+const from = createEtsLoader({ decorators: true });
+const plain = value => JSON.parse(JSON.stringify(value));
 const { saveSearchSettings } = from('services/SearchSettings');
 const diagnosticLogs = [];
 from('model/Diagnostics').Diagnostics.configureLogSink(data => diagnosticLogs.push(data));

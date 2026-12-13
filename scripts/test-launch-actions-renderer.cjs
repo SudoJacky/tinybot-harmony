@@ -3,8 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || 'C:/Program Files/Huawei/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 let intent, notificationThreadId, sharedInput, foreground = true;
 const launch = { take: () => { const result = intent; intent = undefined; return result; }, isForeground: () => foreground,
@@ -17,9 +16,7 @@ function controller(file, name, methods, extra = {}) {
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === name);
   const body = methods.map(method => component.members.find(node => node.name?.getText(tree) === method).getText(tree)).join('\n');
   const globals = { exports: {}, LaunchActions: launch, AppMaterials: { surface: {} }, t: text => text, Error, ...extra };
-  vm.runInNewContext(ts.transpileModule(`class Probe { ${body} } exports.Probe = Probe;`, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, globals);
+  vm.runInNewContext(compileModule(`class Probe { ${body} } exports.Probe = Probe;`), globals);
   return new globals.exports.Probe();
 }
 function page() {
@@ -28,6 +25,7 @@ function page() {
   });
   page.events = []; page.voiceRequest = ''; page.appearance = { surface: {} };
   page.privacy = { allowed: true };
+  page.remoteChat = { close() {} };
   page.app = { busy: false, canNavigate: true, saveError: '', error: '', active: { id: 'old', projectId: 'project' },
     flushDraft: async () => page.events.push('saved'),
     newThread: async project => { page.events.push(['new', project]); page.app.active.id = 'new'; return true; }
@@ -148,7 +146,7 @@ function card(wide) {
   console.log('PASS voice waits for the target chat and visible page; consumed or background requests cannot record again');
 
   const providerExports = {}, launchExports = {};
-  const compile = source => ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText;
+  const compile = source => compileModule(source);
   vm.runInNewContext(compile(fs.readFileSync(path.join(root, 'entry/src/main/ets/entryformability/TinybotFormAbility.ets'), 'utf8')), {
     exports: providerExports, require: id => {
       assert.equal(id, '@kit.FormKit', 'Card provider must not load application services');

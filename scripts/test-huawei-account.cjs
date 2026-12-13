@@ -1,8 +1,7 @@
 // Exercise the real account/vault and model/session boundaries with controlled system Account Kit responses.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src'), cache = new Map(), secrets = new Map();
 const alias = 'tinybot.huawei.account.v1';
 let privacyAgreed = true;
@@ -45,9 +44,7 @@ function load(file) {
   const exports = {}; cache.set(file, exports);
   let source = fs.readFileSync(file, 'utf8');
   if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: value => value, setTimeout, clearTimeout, console, require: id => {
+  vm.runInNewContext(compileModule(source, { decorators: true }), { exports, Observed: value => value, setTimeout, clearTimeout, console, require: id => {
     if (id === '@kit.AccountKit') return { authentication };
     if (id === './HostedPrivacy') return { hostedPrivacy: { requireConsent() { if (!privacyAgreed) throw Error('System privacy consent required'); } } };
     if (id === '@kit.AssetStoreKit') return { asset };

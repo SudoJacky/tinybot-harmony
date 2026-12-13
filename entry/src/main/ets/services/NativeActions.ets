@@ -1,8 +1,8 @@
 import { t } from '../model/I18n';
 import { common, Want } from '@kit.AbilityKit';
 import { fileIo as fs, picker, fileUri } from '@kit.CoreFileKit';
-import { photoAccessHelper } from '@kit.MediaLibraryKit';
-import { systemShare } from '@kit.ShareKit';
+import lazy { photoAccessHelper } from '@kit.MediaLibraryKit';
+import lazy { systemShare } from '@kit.ShareKit';
 import { util } from '@kit.ArkTS';
 import { Attachment, MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
 import { Attachments, readBounded, writeBytes } from './Attachments';

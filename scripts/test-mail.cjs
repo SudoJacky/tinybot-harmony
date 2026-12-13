@@ -2,8 +2,7 @@
 // Only Harmony secure assets/TLS are replaced; no real mailbox or credentials are used.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), crypto = require('node:crypto');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map(), assets = new Map(), diagnostics = [];
 const timers = new Map();
 const util = {
@@ -25,7 +24,7 @@ function load(name) {
   const file = path.resolve(root, name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS } }).outputText;
+  const code = compileModule(fs.readFileSync(file, 'utf8'));
   vm.runInNewContext(code, { exports, console, Uint8Array, ArrayBuffer, Map, Set,
     setTimeout: (callback, delay) => { const id = setTimeout(() => { timers.delete(id); callback(); }, delay); timers.set(id, callback); return id; },
     clearTimeout: id => { timers.delete(id); clearTimeout(id); },
@@ -41,7 +40,6 @@ const { Cancellation } = load('services/Cancellation');
 const { validatePanelSource } = load('model/PanelSource');
 const { RuleTools } = load('services/RuleTools');
 const { SelectedTools } = load('services/SelectedTools');
-const { ImapClient } = load('services/ImapClient');
 const { NetworkTransfers } = load('services/NetworkTransfers');
 const header = 'From: sender@example.com\r\nTo: user@example.com\r\nSubject: =?UTF-8?B?' + Buffer.from('订单已发货').toString('base64') + '?=\r\nDate: Thu, 5 Nov 2026 12:00:00 +0800\r\n\r\n';
 const body = header.trimEnd() + '\r\nContent-Type: multipart/alternative; boundary="abc"\r\n\r\n--abc\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n' + Buffer.from('包裹明天送达').toString('base64') + '\r\n--abc\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Ignored alternate</p>\r\n--abc--\r\n';

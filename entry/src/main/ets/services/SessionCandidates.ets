@@ -21,6 +21,8 @@ const LEGACY_BUILTIN_TEMPLATES: PromptTemplate[] = [
 export function importedSessionCandidate(local: AppData, imported: AppData, createId: () => string): SessionImportCandidate {
   const candidate = JSON.parse(JSON.stringify(local)) as AppData;
   const restored = JSON.parse(JSON.stringify(imported)) as AppData;
+  // Backup history must not schedule new model requests on the receiving device.
+  for (const thread of restored.threads) { thread.memoryPending = undefined; }
   for (const project of restored.projects || []) {
     if (project.sharedFolders) { project.sharedFolders = project.sharedFolders.filter((folder) => folder.webDavConnectionId === undefined); }
   }
@@ -105,7 +107,7 @@ export function forkedThreadCandidate(source: ThreadData, createThread: () => Th
   branch.parentThreadId = source.id; branch.parentMessageId = index >= 0 ? source.messages[index].id : undefined;
   branch.modelRef = source.modelRef; branch.projectId = source.projectId; branch.reasoningEffort = source.reasoningEffort;
   branch.toolApprovalMode = source.toolApprovalMode;
-  branch.teamEnabled = source.teamEnabled; branch.agentMode = selection.agentMode; branch.disabledTools = selection.disabledTools;
+  branch.agentMode = selection.agentMode; branch.disabledTools = selection.disabledTools;
   branch.disabledMcpIds = source.disabledMcpIds?.slice();
   branch.messages = JSON.parse(JSON.stringify(source.messages.slice(0, end))) as MessageData[];
   for (const message of branch.messages) { message.versions = undefined; message.replyVersions = undefined; }

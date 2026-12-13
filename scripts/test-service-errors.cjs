@@ -1,9 +1,7 @@
 // Native errors and remote failures through the real discovery/settings services.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const root = path.resolve(__dirname, '../entry/src/main/ets');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const cache = new Map(), logs = [];
+const assert = require('node:assert/strict');
+const { createEtsLoader } = require('./arkts-test.cjs');
+const logs = [];
 let networkError, keyError, streamError, streamThrows = false, response = { responseCode: 200, result: '{"data":[]}' };
 const kits = {
   '@kit.BasicServicesKit': { deviceInfo: { sdkApiVersion: 26 } }, '@kit.RemoteCommunicationKit': { rcp: {} },
@@ -18,18 +16,7 @@ const kits = {
   '@kit.ArkTS': { util: { generateRandomUUID: () => 'request', TextEncoder: class { encodeInto(s) { return new TextEncoder().encode(s); } },
     TextDecoder: class { decodeToString(b) { return new TextDecoder().decode(b); } } } }
 };
-function load(name) {
-  const file = path.resolve(root, name.endsWith('.ets') ? name : name + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, setTimeout, clearTimeout, Observed: cls => cls, require: id => {
-    if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id));
-    assert.ok(kits[id], id); return kits[id];
-  } }, { filename: file });
-  return exports;
-}
+const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, clearTimeout } });
 const { discoverModels } = load('services/ModelDiscovery');
 const { ProfileSettings } = load('services/ProfileSettings');
 const { CredentialStore } = load('services/CredentialStore');
@@ -84,7 +71,7 @@ async function rejected(action) { try { await action(); } catch (error) { return
   const cases = [];
   kits['@ohos/hypium'] = { describe: (_name, run) => run(), it: (name, _flags, run) => cases.push({ name, run }),
     expect: value => ({ assertEqual: expected => assert.equal(value, expected), assertTrue: () => assert.equal(value, true), assertFalse: () => assert.equal(value, false) }) };
-  load(path.resolve(root, '../../test/ProviderProfiles.test')).default();
+  load('../../test/ProviderProfiles.test').default();
   for (const test of cases) await test.run();
   console.log('PASS existing provider profile/protocol contracts: ' + cases.length + ' cases');
   assert.ok(!JSON.stringify(logs).includes('PRIVATE_'));

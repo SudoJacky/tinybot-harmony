@@ -3,7 +3,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { AnimatedIconName } from '../common/IconArtwork';
 import { TutorialControl, TutorialScreen, TUTORIAL_WIDTH, TUTORIAL_HEIGHT, tutorialRect } from '../model/HelpTutorial';
-import { EN_MESSAGES, ZH_MESSAGES } from '../model/LocaleCatalog';
+import { EN_MESSAGES, ZH_OVERRIDES } from '../model/LocaleCatalog';
 import { SpeechOrb } from '../common/SpeechOrb';
 import { Font, Radius } from '../common/Theme';
 import { SwitchSize } from '../common/SwitchSize';
@@ -11,9 +11,9 @@ import { NavRow } from '../common/Widgets';
 import { providerLogo } from '../common/ProviderBrand';
 
 export function tutorialText(key: string, locale: string): string {
-  const value = (locale === 'en' ? EN_MESSAGES : ZH_MESSAGES)[key];
-  if (value === undefined) { throw new Error('Missing tutorial translation: ' + key); }
-  return value;
+  const english = EN_MESSAGES[key];
+  if (typeof english !== 'string') { throw new Error('Missing tutorial translation: ' + key); }
+  return locale === 'en' ? english : (ZH_OVERRIDES[key] ?? key);
 }
 
 // Reproduce the native pages, using their icons, row widget, colors and control sizes.
@@ -135,7 +135,7 @@ export struct HelpTutorialScreen {
     if (this.screen === 'team') {
       Row({ space: 8 }) {
         this.glyph($r('sys.symbol.person_2'), 18)
-        Text(this.text('团队模式')).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+        Text(this.text('共享任务板')).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
       }.padding(12).borderRadius(22).backgroundColor($r('app.color.surface')).position({ x: 16, y: 580 })
     }
     this.card(16, this.screen === 'draft' ? 584 : 638, 328, this.screen === 'draft' ? 110 : 56)

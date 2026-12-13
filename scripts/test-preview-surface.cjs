@@ -1,8 +1,7 @@
 // Build first. Exercise the emitted owner against a stateful native-node adapter.
 // This verifies node identity and lifecycle; it does not replace ArkWeb device validation.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(path.join(studio,'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root=path.resolve(__dirname,'..');
 const source=path.join(root,'entry/src/main/ets/views/PreviewSurface.ets');
 const built=path.join(root,'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/PreviewSurface.ts');
@@ -23,7 +22,7 @@ class Builder {
  dispose(){disposals++;this.frame.page.disposed=true;if(this.frame.parent)this.frame.parent.children=this.frame.parent.children.filter(child=>child!==this.frame);}
 }
 const exportsObject={};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(built,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,{
+vm.runInNewContext(compileModule(fs.readFileSync(built,'utf8')),{
  exports:exportsObject,wrapBuilder:builder=>({builder}),require:id=>{
   if(id==='@ohos:arkui.node')return {BuilderNode:Builder,NodeController:class{},typeNode:{createNode(){return new Frame();}}};
   if(id.endsWith('/Diagnostics&'))return {Diagnostics:{log:(...args)=>logs.push(args)}};

@@ -1,19 +1,8 @@
 // Build first. Exercise emitted ArkUI bindings and controllers without installing a HAP.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '..'), cache = new Map(), plain = v => JSON.parse(JSON.stringify(v));
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, require: id => {
-    assert.ok(id.startsWith('.')); return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file }); return exports;
-}
-const from = name => load(path.join(root, 'entry/src/main/ets', name));
+const { ts, compileScript, createEtsLoader } = require('./arkts-test.cjs');
+const root = path.resolve(__dirname, '..');
+const from = createEtsLoader({ decorators: true });
 const editor = from('model/SearchEditor'), search = from('model/WebSearch');
 let nodes = [], components = [], stack = [];
 function native(kind) {
@@ -46,8 +35,7 @@ function controller(name) {
   const tree = emitted('views/' + name), component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === name);
   const methods = component.members.filter(n => ts.isMethodDeclaration(n) && !['rerender','aboutToBeDeleted','setInitiallyProvidedValue','updateStateVars','purgeVariableDependenciesOnElmtId'].includes(n.name.getText(tree)));
   const sandbox = { ...globals, exports: {} };
-  vm.runInNewContext(ts.transpileModule(`class Page { ${methods.map(n => n.getText(tree)).join('\n')} } exports.Page = Page;`,
-    { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
+  vm.runInNewContext(compileScript(`class Page { ${methods.map(n => n.getText(tree)).join('\n')} } exports.Page = Page;`), sandbox);
   return sandbox.exports.Page;
 }
 const List = controller('SearchSettingsPanel'), Detail = controller('SearchProviderPanel');
@@ -137,8 +125,7 @@ const node = id => { const found = nodes.find(n => n.id === id); assert.ok(found
   }
   visit(tree); assert.ok(listProps && detailProps);
   const routeContext = { exports: {} };
-  vm.runInNewContext(ts.transpileModule(`class Routes { list() { return ${listProps}; } detail(param) { return ${detailProps}; } } exports.Routes = Routes;`,
-    { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, routeContext);
+  vm.runInNewContext(compileScript(`class Routes { list() { return ${listProps}; } detail(param) { return ${detailProps}; } } exports.Routes = Routes;`), routeContext);
   let route, result; const routes = Object.assign(new routeContext.exports.Routes(), { app, paths: {
     pushPath: value => route = value, pop: value => route.onPop({ result: value })
   } });

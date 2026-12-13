@@ -2,8 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 function probe(file, name, methods, globals = {}) {
   const src = path.join(root, 'entry/src/main/ets', file + '.ets');
   const compiled = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets', file + '.ts');
@@ -13,16 +12,14 @@ function probe(file, name, methods, globals = {}) {
   const selected = cls.members.filter(n => methods.includes(n.name?.getText(tree)));
   assert.equal(selected.length, methods.length);
   const context = { exports: {}, ...globals };
-  vm.runInNewContext(ts.transpileModule('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, context);
+  vm.runInNewContext(compileScript('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;'), context);
   return context.exports.Probe;
 }
 const Page = probe('pages/Index', 'Index', ['setDrawer', 'startDrawerDrag', 'updateDrawerDrag', 'endDrawerDrag', 'cancelDrawerDrag'], {
-  Motion: { drawer: 260, drawerCurve: 'ease' }
+  Motion: { drawer: 260, fast: 160, drawerCurve: 'ease' }
 });
 const animations = [];
-const page = Object.assign(new Page(), { app: { ready: true }, drawerOpen: false, drawerDragging: false,
+const page = Object.assign(new Page(), { app: { ready: true }, appearance: { effectStrength: 1 }, drawerOpen: false, drawerDragging: false,
   workbench: () => ({ historyWidth: 0 }),
   drawerContentActive: false, drawerAnimation: 0, drawerReveal: 0, drawerWidth: 340,
   getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }),
@@ -66,17 +63,27 @@ console.log('PASS inactive history skips its content while preserving search and
 
 // Run the emitted toolbar through its collapsed, expanded and multiselect states.
 const icons = new Map(), buttonActions = new Map(), widths = new Map(), labels = [], menuChoices = [];
+let toggleId, toggleAction, toggleMaterial, toggleRole;
 let buttonId, rowId, inputChanged, requestFrame;
 const uiGlobals = {
   t: (value, args = []) => value.replace(/\{(\d+)\}/g, (_, index) => args[index]),
-  ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_LARGE_SCREEN: true, Diagnostics: { log() {} },
+  gradientColor: (color, opacity) => ({ color, opacity }),
+  ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_PC: false, Diagnostics: { log() {} },
   ThreadSearchFrame: class { constructor(action) { this.action = action; } },
   IconButton: class { constructor(_parent, props) { icons.set(props.compId, props); } },
+  AnimatedIcon: class {},
   Row: new Proxy({}, { get: (_, key) => key === 'create' ? () => { rowId = undefined; } :
     key === 'id' ? id => { rowId = id; } :
     key === 'width' ? width => { if (rowId) widths.set(rowId, width); } : () => {} }),
   Button: new Proxy({}, { get: (_, key) => key === 'id' ? id => { buttonId = id; } :
     key === 'onClick' ? action => { buttonActions.set(buttonId, action); } : () => {} }),
+  Toggle: new Proxy({
+    id: id => { toggleId = id; },
+    onClick: action => { toggleAction = action; },
+    attributeModifier: material => { toggleMaterial = material; },
+    accessibilityRole: role => { toggleRole = role; }
+  }, { get: (attrs, key) => attrs[key] || (() => {}) }),
+  ToggleType: { Button: 'button' }, AccessibilityRoleType: { BUTTON: 'button' }, systemMaterialAttribute: material => material,
   TextInput: new Proxy({}, { get: (_, key) => key === 'onChange' ? handler => { inputChanged = handler; } : () => {} }),
   Text: new Proxy({}, { get: (_, key) => key === 'create' ? value => labels.push(value) : () => {} }),
   MenuItem: new Proxy({}, { get: (_, key) => key === 'create' ? item => { if (typeof item === 'function') item(); } : () => {} }),
@@ -86,11 +93,15 @@ const uiGlobals = {
   },
   SymbolGlyphModifier: class {}
 };
-for (const name of ['If','Stack','Blank','SymbolGlyph','__Common__','ViewStackProcessor','Menu','MenuItemGroup','ForEach']) uiGlobals[name] = noop;
+for (const name of ['If','Stack','Column','Blank','SymbolGlyph','__Common__','ViewStackProcessor','Menu','MenuItemGroup','ForEach']) uiGlobals[name] = noop;
 for (const name of ['Alignment','Space','Font','FontWeight','TextOverflow','Color','ButtonType','Visibility','Motion',
-  'Radius','SheetSize','SheetKeyboardAvoidMode']) {
+  'Radius','HoverEffect','SheetType','SheetSize','SheetKeyboardAvoidMode','FlexAlign','ShadowStyle','GradientDirection','HitTestMode']) {
   uiGlobals[name] = {};
 }
+const fadeDirections = [];
+uiGlobals.GradientDirection = { Top: 'top', Bottom: 'bottom' };
+uiGlobals.Column = new Proxy({}, { get: (_, key) => key === 'linearGradient'
+  ? gradient => { fadeDirections.push(gradient.direction); } : () => {} });
 const Pill = probe('common/SearchPill', 'SearchPill', ['launcher', 'initialRender'], {
   ...uiGlobals, Flex: uiGlobals.Row, FlexDirection: { Row: 'right', RowReverse: 'left' }, ItemAlign: {}, EnterKeyType: {}
 });
@@ -102,19 +113,27 @@ uiGlobals.SearchPill = class extends Pill {
   }
 };
 uiGlobals.ViewPU.create = component => { if (component instanceof Pill) component.initialRender(); };
-const Toolbar = probe('views/ThreadList', 'ThreadList', ['historyToolbar','scopeMenu','searchControl','searchRequested','closeSearch',
-  'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',
-  'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek'],
-  { ...uiGlobals, DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
+function loadToolbar(isPc) {
+  return probe('views/ThreadList', 'ThreadList', ['historyToolbar','desktopFooter','scopeMenu','searchControl','searchRequested','closeSearch',
+    'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',
+    'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','historyFade','updateHistoryTopFade',
+    'showFloatingNewChat','createNewChat','newChatButton','newChatButtonContent'],
+    { ...uiGlobals, IS_PC: isPc, NEW_CHAT_FOOTER_HEIGHT: 84, HISTORY_TOP_FADE_HEIGHT: 36,
+      DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
+}
+const Toolbar = loadToolbar(false);
 const focus = [], newChats = [];
 let boardOpens = 0;
+let historyOffset = 0;
 const toolbar = Object.assign(new Toolbar(), {
   active: true, mounted: true, foreground: true, searchOpen: false, toolbarWidth: 280, workbench: true,
   query: '', visibleCounts: {}, focusRequest: 0, searchInputRevision: 0, selecting: false, selectedIds: [], archived: false, projectFilter: null,
+  historyTopFade: 0, historyScroller: { currentOffset: () => ({ yOffset: historyOffset }) },
   appearance: {}, app: { ready: true, activeProject: { id: 'current' }, projects: [{ id: 'project', name: 'Project' }], threads: [], filteredThreads: () => [
     { id: 'one', projectId: 'project' }, { id: 'two' }, { id: 'old', projectId: 'deleted' }
   ] },
-  locked: () => false, onNewChat: projectId => newChats.push(projectId), onLifePanels: () => boardOpens++,
+  locked: () => false, sections: () => [], remoteRows: () => [],
+  onNewChat: projectId => newChats.push(projectId), onLifePanels: () => boardOpens++,
   getUIContext: () => ({
     postFrameCallback(frame) { requestFrame = frame.action; },
     getFocusController: () => ({ requestFocus: id => focus.push(id), clearFocus: () => focus.push(null) })
@@ -145,8 +164,17 @@ function renderToolbar() {
 }
 renderToolbar();
 assert.equal(widths.get('thread-search-pill'), 44);
-assert.deepEqual([...icons.keys()], ['open-life-panels', 'workbench-new-chat']);
-icons.get('workbench-new-chat').onTap();
+assert.deepEqual([...icons.keys()], ['open-life-panels']);
+assert.equal(buttonActions.has('workbench-new-chat'), false);
+toolbar.historyItems();
+assert.ok(labels.includes('新建'));
+assert.deepEqual(fadeDirections.splice(0), ['bottom'], 'The first history row stays fully visible at the top');
+historyOffset = 18;
+toolbar.updateHistoryTopFade();
+assert.equal(toolbar.historyTopFade, 0.5);
+toolbar.historyItems();
+assert.deepEqual(fadeDirections.splice(0), ['top', 'bottom'], 'Scrolling fades the upper edge without removing the bottom fade');
+buttonActions.get('workbench-new-chat')();
 assert.deepEqual(newChats, ['current']);
 assert.equal(labels.includes('对话'), false);
 icons.get('open-life-panels').onTap();
@@ -155,6 +183,12 @@ buttonActions.get('thread-search-toggle')();
 renderToolbar();
 assert.equal(widths.get('thread-search-pill'), 280);
 assert.equal(buttonActions.has('thread-search-toggle'), false);
+toolbar.historyItems();
+assert.equal(buttonActions.has('workbench-new-chat'), false, 'Keep search results clear while searching');
+assert.deepEqual(fadeDirections.splice(0), [], 'Search results stay clear of both fades');
+historyOffset = -8;
+toolbar.updateHistoryTopFade();
+assert.equal(toolbar.historyTopFade, 0, 'Overscroll returns the top edge to full visibility');
 requestFrame();
 assert.deepEqual(focus, ['search-threads']);
 inputChanged('test');
@@ -171,7 +205,8 @@ toolbar.scopeMenu();
 assert.deepEqual(menuChoices.filter(item => item.selected).map(item => item.label), ['对话','Project']);
 assert.ok(menuChoices.some(item => item.label === '已归档 · 3'));
 renderToolbar();
-icons.get('workbench-new-chat').onTap();
+toolbar.historyItems();
+buttonActions.get('workbench-new-chat')();
 assert.deepEqual(newChats, ['current', 'project']);
 toolbar.setScope(true, '');
 assert.deepEqual(toolbar.filtered().map(thread => thread.id), ['two','old']);
@@ -179,6 +214,8 @@ toolbar.selecting = true;
 toolbar.selectThread('two', true);
 renderToolbar();
 assert.ok(labels.includes('已选中 1 个会话'));
+toolbar.historyItems();
+assert.equal(buttonActions.has('workbench-new-chat'), false, 'Keep the batch toolbar clear while selecting');
 toolbar.selectAll();
 assert.deepEqual(Array.from(toolbar.selectedIds), ['two','old']);
 toolbar.selectAll();
@@ -193,6 +230,97 @@ toolbar.endSelection();
 icons.get('thread-selection-cancel').onTap();
 assert.equal(toolbar.selecting, false);
 console.log('PASS search morph, focus and close, project scope, scoped new chat and multiselect');
+
+const Groups = probe('views/ThreadList', 'ThreadList',
+  ['grouped', 'groupOpen', 'sections', 'section', 'threadProject', 'toggleFilter', 'matchesFilter',
+    'filtered', 'filterChip', 'updateQuery', 'toggleGroup', 'closeSearch', 'remoteRows', 'setScope'],
+  { ...uiGlobals, DEEPSEEK_IMPORT_GROUP: '@imported', Edge: { Top: 0 },
+    ThreadSection: class {
+      constructor(id, title) { Object.assign(this, { id, title, threads: [], positions: new Map() }); }
+    } });
+const history = [
+  { id: 'a', projectId: 'p', hasDraft: true, pinned: false, pendingInputs: [] },
+  { id: 'b', projectId: 'p', hasDraft: false, pinned: false, pendingInputs: [{}] },
+  { id: 'c', hasDraft: true, pinned: true, pendingInputs: [] },
+  { id: 'd', hasDraft: true, pinned: false, pendingInputs: [] },
+];
+const group = Object.assign(new Groups(), { app: { historyStatusRevision: 0, projects: [{ id: 'p', name: 'P' }],
+  filteredThreads: query => query ? history.slice(0, 1) : history }, query: '', historyFilter: '', archived: false,
+  searchOpen: true, projectFilter: null, remoteHistory: [{ id: 'remote', title: 'R' }], appearance: {},
+  collapsedProjects: ['p'], collapsedMatches: [], historyScroller: { scrollEdge() {} },
+  getUIContext: () => ({ animateTo: (_, cb) => cb(), getFocusController: () => ({ clearFocus() {} }) }),
+  observeComponentCreation2: toolbar.observeComponentCreation2, ifElseBranchUpdateFunction: toolbar.ifElseBranchUpdateFunction });
+const shownIds = () => Array.from(group.sections()).flatMap(section => Array.from(section.threads, thread => thread.id));
+assert.equal(group.grouped(), group.grouped(), 'Unchanged sections are reused');
+assert.equal(group.grouped().drafts, 3);
+const patches = [];
+group.observeComponentCreation2 = callback => { patches.push(callback); callback(1, true); };
+group.filterChip('draft', 'Draft', {}, () => group.grouped().drafts);
+assert.equal(labels.at(-1), '3');
+group.toggleFilter('draft');
+assert.deepEqual(shownIds(), ['a', 'c', 'd']);
+assert.equal(group.remoteRows().length, 0);
+assert.ok(group.groupOpen('p'));
+group.toggleGroup('p'); assert.equal(group.groupOpen('p'), false);
+group.updateQuery('moss');
+patches.forEach(callback => callback(1, false));
+assert.equal(labels.at(-1), '1', 'A retained filter chip reads the new count');
+assert.ok(group.groupOpen('p'));
+assert.deepEqual(shownIds(), ['a']);
+group.updateQuery('');
+patches.forEach(callback => callback(1, false));
+assert.equal(labels.at(-1), '3');
+group.toggleFilter('queued'); assert.deepEqual(shownIds(), ['b']);
+group.toggleFilter('pinned'); assert.deepEqual(shownIds(), ['c']);
+group.setScope(false, 'p'); assert.deepEqual(shownIds(), []);
+group.toggleFilter('draft'); assert.deepEqual(shownIds(), ['a']);
+history[1].hasDraft = true; group.app.historyStatusRevision++;
+assert.deepEqual(shownIds(), ['a', 'b']);
+assert.deepEqual(group.filtered().map(item => item.id), ['a', 'b']);
+group.closeSearch();
+assert.equal(group.historyFilter, '');
+assert.equal(group.groupOpen('p'), false, 'The main tree retains its own collapsed state');
+assert.equal(group.projectFilter, 'p');
+console.log('PASS live counts, queued/pinned/draft filters, scope, bulk selection and independent search folding');
+
+const material = {};
+for (const workbench of [false, true]) {
+  const target = Object.assign(new Toolbar(), toolbar, {
+    workbench, projectFilter: null, appearance: { materialEnabled: true, control: material }
+  });
+  target.newChatButton();
+  assert.equal(toggleId, 'workbench-new-chat-material');
+  assert.equal(toggleMaterial, material);
+  assert.equal(toggleRole, 'button');
+  toggleAction();
+  assert.equal(newChats.pop(), workbench ? 'current' : undefined);
+  toggleAction = undefined;
+  for (const appearance of [{ materialEnabled: true }, { materialEnabled: false, control: material }]) {
+    target.appearance = appearance;
+    buttonActions.clear();
+    target.newChatButton();
+    assert.equal(typeof buttonActions.get('workbench-new-chat'), 'function');
+    assert.equal(toggleAction, undefined, 'Use a plain capsule when material is unavailable or disabled');
+  }
+}
+const PcToolbar = loadToolbar(true);
+const pcToolbar = Object.assign(new PcToolbar(), toolbar, { desktop: true, projectFilter: null });
+icons.clear(); buttonActions.clear(); labels.length = 0;
+pcToolbar.historyToolbar();
+assert.ok(labels.includes('新建对话'));
+buttonActions.get('workbench-new-chat')();
+assert.equal(newChats.pop(), 'current');
+let memoryOpens = 0;
+Object.assign(pcToolbar, { app: { ...pcToolbar.app, productivity: { memories: [{}, {}] } }, onMemory: () => memoryOpens++ });
+pcToolbar.desktopFooter();
+assert.ok(labels.includes('记忆与工具') && labels.includes('2'));
+buttonActions.get('sidebar-memory')(); assert.equal(memoryOpens, 1);
+assert.ok(icons.get('open-settings').label.includes('Ctrl+,'));
+buttonActions.clear();
+pcToolbar.historyItems();
+assert.equal(buttonActions.has('workbench-new-chat'), false);
+assert.equal(labels.includes('新建'), false);
+console.log('PASS phone and tablet use the floating button with supported material, and 2-in-1 uses the toolbar');
 
 // Exercise both initial and retained sidebar props emitted by ArkUI.
 const compiledPage = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/pages/Index.ts');
@@ -211,12 +339,10 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(pageTree); assert.ok(initialProps && updatedProps);
-const sidebarProps = vm.runInNewContext(ts.transpileModule(
-  `(function(initial) { return initial ? (${initialProps}) : (${updatedProps}); })`,
-  { compilerOptions: { target: ts.ScriptTarget.ES2021 } }
-).outputText);
+const sidebarProps = vm.runInNewContext(compileScript(`(function(initial) { return initial ? (${initialProps}) : (${updatedProps}); })`));
 for (const initial of [true, false]) {
-  const state = { app: {}, workbench: () => ({expanded: true}), onboardingActive: false, chatVisible: false, drawerContentActive: false };
+  const state = { app: {}, remoteChat: { history: [], historyError: '', device: undefined },
+    workbench: () => ({expanded: true}), onboardingActive: false, chatVisible: false, drawerContentActive: false };
   assert.equal(sidebarProps.call(state, initial).active, true, 'Settings must retain the expanded sidebar');
   state.workbench = () => ({expanded: false});
   assert.equal(sidebarProps.call(state, initial).active, false, 'A hidden phone drawer must stay inactive');
@@ -225,7 +351,7 @@ for (const initial of [true, false]) {
   state.onboardingActive = true;
   assert.equal(sidebarProps.call(state, initial).active, false, 'Initial setup keeps history inactive');
 }
-const NavigationPage = probe('pages/Index', 'Index', ['createChat', 'revealChat'], {t: value => value, Diagnostics: { log() {} }});
+const NavigationPage = probe('pages/Index', 'Index', ['createChat', 'revealChat', 'leaveRemoteChat'], {t: value => value, Diagnostics: { log() {} }});
 (async () => {
   await Promise.resolve();
   assert.equal(toolbar.query, '', 'A closed field must ignore late text updates');
@@ -245,6 +371,7 @@ const NavigationPage = probe('pages/Index', 'Index', ['createChat', 'revealChat'
   const nav = Object.assign(new NavigationPage(), {paths: {clear(){cleared++; destinations=0;}, size: () => destinations}, appearance: {},
     getUIContext: () => ({ getPromptAction: () => ({ showToast: value => toasts.push(value.message) }) }),
     app: {canNavigate:true,active:{id:'old'},async newThread(){created++;this.active.id='new';return true;}},
+    remoteChat: { history: [], historyError: '', device: undefined, close() {} },
     workbench:()=>({expanded:true,docked:true}),setDrawer(open){assert.equal(open,false);drawerClosed++;},
     setDetailPane(open){assert.equal(open,false);detailClosed++;}});
   sidebarProps.call(nav,true).onSelected();

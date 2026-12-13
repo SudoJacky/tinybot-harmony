@@ -1,7 +1,6 @@
 // Exercise the real service and ability lifecycle with controlled AppGallery responses.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const state = new Map();
 const link = { type: 1, id: 'policy', versionCode: 2, url: 'https://example.com/policy?v=2' };
@@ -40,9 +39,7 @@ const commonEventManager = {
 };
 function load(file, imports) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: value => value, console,
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, file), 'utf8'), { decorators: true }), { exports, Observed: value => value, console,
     setTimeout: (callback, delay) => { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
     clearTimeout: id => timers.delete(id),
     AppStorage: { setOrCreate: (k, v) => state.set(k, v), get: k => state.get(k) },
@@ -311,12 +308,13 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const stage = { loadContent(_page, callback) { loads++; callback({ code: 0 }); },
     getMainWindowSync: () => ({ setWindowBackgroundColor: () => {}, setWindowSystemBarProperties: () => Promise.resolve() }) };
   const ability = new EntryAbility(); ability.context = context;
-  ability.onCreate({ uri: 'initial' }, {}); await tick();
+  const sharedAction = 'ohos.want.action.sendData';
+  ability.onCreate({ action: sharedAction, uri: 'initial' }, {}); await tick();
   assert.deepEqual(bootOrder, ['logging', 'language', 'appearance'], 'Early settings failures already have a native diagnostic sink');
-  ability.onForeground(); ability.onNewWant({ uri: 'shared' }, {});
-  assert.deepEqual(renderLifecycle.slice(-2), [['preflight', true], ['capture', true]]);
+  ability.onForeground(); ability.onNewWant({ action: sharedAction, uri: 'shared' }, {});
+  assert.deepEqual(renderLifecycle, [], 'Render services wait for privacy authorization');
   ability.onBackground();
-  assert.deepEqual(renderLifecycle.slice(-2), [['preflight', false], ['capture', false]]);
+  assert.deepEqual(renderLifecycle, [], 'A pre-consent background event does not load render services');
   ability.onForeground();
   ability.onWindowStageCreate(stage); await tick();
   assert.equal(requests, beforeStartupRequests, 'AppGallery owns the startup dialog; do not stack an explicit request');
@@ -325,6 +323,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   failure = { code: 1006700003 };
   hostedPrivacy.onPageShow();
   assert.equal(initialized, 1); assert.equal(engines, 0); assert.equal(wants.length, 2);
+  assert.deepEqual(renderLifecycle.slice(-2), [['preflight', true], ['capture', true]]);
   assert.equal(requests, beforeStartupRequests, 'An inconclusive startup leaves the dialog to AppGallery');
   failure = undefined;
   records = agreed(); nextRetry(500);
@@ -333,7 +332,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(initialized, 1); assert.equal(engines, 0); assert.equal(wants.length, 2);
   ability.onForeground(); notify(null, {}); assert.equal(engines, 0); assert.equal(loads, 1);
   hostedPrivacy.revokeConsent(); assert.equal(stops, 1);
-  ability.onForeground(); ability.onNewWant({ uri: 'blocked' }, {});
+  ability.onForeground(); ability.onNewWant({ action: sharedAction, uri: 'blocked' }, {});
   assert.equal(wants.length, 2);
   records = agreed(); notify(null, {}); assert.equal(wants.length, 2); assert.equal(engines, 0);
   ability.onDestroy(); assert.equal(subscriptions, 0);
@@ -355,16 +354,19 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(initialized, 2, 'Existing consent is not queried before root onPageShow');
   hostedPrivacy.onPageShow();
   assert.equal(requests, beforeAgreedRequests, 'An accepted cold start enters directly');
-  assert.equal(initialized, 3); accepted.onDestroy();
+  assert.equal(initialized, 3);
+  accepted.onForeground();
+  assert.deepEqual(renderLifecycle.slice(-2), [['preflight', true], ['capture', true]]);
+  accepted.onBackground();
+  assert.deepEqual(renderLifecycle.slice(-2), [['preflight', false], ['capture', false]]);
+  accepted.onDestroy();
   console.log('PASS actual EntryAbility starts during retries, reopens after refusal, and starts directly with existing consent');
 
   // Run the real Index action handler; viewing must be direct and revocation must require confirmation.
   const indexSource = fs.readFileSync(path.join(root, 'pages/Index.ets'), 'utf8');
   const handler = indexSource.slice(indexSource.indexOf('  private async openSupport('), indexSource.indexOf('  private openFiles('));
   const uiExports = {}, dialogs = [], toasts = [];
-  vm.runInNewContext(ts.transpileModule('export class Probe {\n' + handler + '\n}', { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-  } }).outputText, { exports: uiExports, t: key => key, $r: key => key });
+  vm.runInNewContext(compileModule('export class Probe {\n' + handler + '\n}'), { exports: uiExports, t: key => key, $r: key => key });
   records = agreed(); const uiPrivacy = new HostedPrivacy(); await initializeVisible(uiPrivacy, context, () => {});
   const probe = Object.assign(new uiExports.Probe(), { privacy: uiPrivacy, appearance: { surface: 0 },
     getUIContext: () => ({ showAlertDialog: dialog => dialogs.push(dialog), getHostContext: () => context,
@@ -418,8 +420,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
   const beforeDebugServices = [initialized, engines, wants.length];
   const debugAbility = new EntryAbility(); debugAbility.context = debugContext;
-  debugAbility.onCreate({ uri: 'debug-initial' }, {}); debugAbility.onWindowStageCreate(stage);
-  await tick(); debugAbility.onForeground(); debugAbility.onNewWant({ uri: 'debug-shared' }, {});
+  debugAbility.onCreate({ action: sharedAction, uri: 'debug-initial' }, {}); debugAbility.onWindowStageCreate(stage);
+  await tick(); debugAbility.onForeground(); debugAbility.onNewWant({ action: sharedAction, uri: 'debug-shared' }, {});
   assert.deepEqual([initialized, engines, wants.length], beforeDebugServices, 'Business and pending intents wait for the first page');
   hostedPrivacy.onPageShow();
   await tick();
@@ -428,7 +430,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   debugAbility.onForeground();
   assert.equal(engines, beforeDebugServices[1], 'Native startup never preloads ArkWeb');
   hostedPrivacy.revokeConsent(); assert.equal(hostedPrivacy.allowed, false);
-  const afterRevokeWants = wants.length; debugAbility.onNewWant({ uri: 'blocked-debug' }, {});
+  const afterRevokeWants = wants.length; debugAbility.onNewWant({ action: sharedAction, uri: 'blocked-debug' }, {});
   assert.equal(wants.length, afterRevokeWants); debugAbility.onDestroy();
   assert.deepEqual([privacyReads, requests, revocations, subscriptions], counts);
   console.log('PASS emulator Debug auto-entry, first-page lifecycle, policy viewing, exit and cold restart');

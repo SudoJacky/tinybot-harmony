@@ -1,8 +1,7 @@
 // Deterministic provider clocks: no network, device, or build required.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
 let now = 0, frames = [];
 class Clock extends Date { static now() { return now; } }
@@ -27,9 +26,7 @@ function load(name) {
   const file = path.resolve(root, name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Date: Clock, setTimeout, clearTimeout, Observed: cls => cls,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Date: Clock, setTimeout, clearTimeout, Observed: cls => cls,
     require: id => {
       if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id));
       assert.ok(kits[id], 'Unexpected import: ' + id); return kits[id];
@@ -50,7 +47,8 @@ const cases = [
   ['chat-completions', [
     [1100, chat({ role: 'assistant', content: '' })],
     [2000, chat({ reasoning_content: 'Thinking' })], [4000, chat({ content: 'Done' })],
-    [4900, { choices: [{ index: 0, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 60 } }], [4900, '[DONE]']
+    [4900, { choices: [{ index: 0, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 60,
+      prompt_cache_hit_tokens: 7, prompt_cache_miss_tokens: 3 } }], [4900, '[DONE]']
   ]],
   ['chat-completions', [
     [1100, chat({ role: 'assistant' })],
@@ -106,6 +104,11 @@ const cases = [
       messages: [{ role: 'user', content: 'Test' }], tools: [] }, new Cancellation(), () => {});
     assert.equal(result.usage.firstTokenMs, 1000, protocol + ': thinking/tools start the clock; metadata does not');
     assert.equal(result.usage.durationMs, 4000);
+    if (events.at(-1)[1].usage?.prompt_cache_hit_tokens !== undefined) {
+      assert.equal(result.usage.tokens.input, 10, 'DeepSeek prompt_tokens already includes cache hits');
+      assert.equal(result.usage.tokens.cached, 7);
+      assert.equal(summarizeUsage([result.usage]).cacheHitRate.toFixed(1), '70.0');
+    }
     assert.equal(outputTokensPerSecond(result.usage), 20);
     assert.equal(logs.at(-1).fields.firstTokenMs, 1000);
     assert.equal(logs.at(-1).fields.outputTokens, 60);

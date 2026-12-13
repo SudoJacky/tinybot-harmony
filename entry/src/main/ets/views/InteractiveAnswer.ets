@@ -6,7 +6,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { t } from '../model/I18n';
 import { UiCompiler, UiNode, UiPart, UiSavedState, UiValue, UiValues,
-  copyUiValues, uiNodeText, uiNodeVisible, uiStepValue, uiText, uiParts, validateUiState } from '../model/InteractiveUi';
+  copyUiValues, uiNodeText, uiNodeVisible, uiStepValue, uiText, UiPartParser, validateUiState } from '../model/InteractiveUi';
 import { Motion, Btn, Radius, Space, Styles } from '../common/Theme';
 import { Segmented } from '../common/Widgets';
 import { NumericSlider } from '../common/NumericSlider';
@@ -306,23 +306,29 @@ export struct InteractiveAnswer {
   @Prop selectable: boolean = true;
   @Prop allowSurface: boolean = false;
   @Prop chatSpacing: boolean = false;
+  @Prop findText: string = '';
+  @Prop hitAnchor: string = '';
+  onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
   @Prop validation: string = '';
   @Prop @Watch('refresh') content: string = '';
   @Prop @Watch('refresh') streaming: boolean = false;
+  @Prop interrupted: boolean = false;
   @Prop available: boolean = false;
   step: number = 0;
   saved: UiSavedState[] = [];
   onInteract: (key: string, values: UiValues, action: string) => Promise<UiValues> = async () => { throw new Error('Interactive UI handler is not connected'); };
   @State private parts: UiPart[] = [];
+  private parser: UiPartParser = new UiPartParser();
   aboutToAppear(): void { this.refresh(); }
-  private refresh(): void { this.parts = uiParts(this.content, this.streaming); }
+  private refresh(): void { this.parts = this.parser.update(this.content, this.streaming); }
   build() {
     Column({ space: Space.md }) {
       // ForEach retains keyed item closures. Read the current state by index so reused children receive new chunks.
       ForEach(this.parts, (part: UiPart, index: number) => {
         if (part.kind === 'text') {
-          MarkdownView({ onGuideLink: this.onGuideLink, content: this.parts[index].content, streaming: this.streaming, selectable: this.selectable,
-            chatSpacing: this.chatSpacing })
+          MarkdownView({ onGuideLink: this.onGuideLink, content: this.parts[index].content, streaming: this.streaming,
+            interrupted: this.interrupted && index === this.parts.length - 1, selectable: this.selectable,
+            chatSpacing: this.chatSpacing, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout })
         }
         else if (!this.allowSurface) {
           Text('Unsupported preview format: tinybot-ui / JSONL. Use publish_preview with a .js, .html or .svg file.').fontFamily(this.appearance.fontFamily)

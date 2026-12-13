@@ -32,10 +32,6 @@ export class UsageGroup extends UsageTotals {
   key: string = '';
   label: string = '';
   startedAt: number = 0;
-  records: RequestUsage[] = [];
-}
-export class UsageSession extends UsageGroup {
-  turns: UsageGroup[] = [];
 }
 export class UsagePeriod extends UsageGroup {
   purposes: UsageGroup[] = [];
@@ -52,8 +48,7 @@ export class UsageStatistics {
   totals: UsageTotals = new UsageTotals();
   days: UsageDay[] = [];
   models: UsageModel[] = [];
-  records: RequestUsage[] = [];
-  sessions: UsageSession[] = [];
+  sessions: UsageGroup[] = [];
   purposes: UsageGroup[] = [];
   weeks: UsagePeriod[] = [];
   tools: UsageActivity[] = [];
@@ -61,12 +56,11 @@ export class UsageStatistics {
   peak: number = 1;
 }
 
-function group(items: UsageGroup[], index: Map<string, UsageGroup>, indexKey: string, key: string, label: string, item: RequestUsage, details: boolean): UsageGroup {
+export function addUsageGroup(items: UsageGroup[], index: Map<string, UsageGroup>, key: string, label: string,
+  item: RequestUsage, indexKey: string = key): void {
   let found = index.get(indexKey);
   if (!found) { found = new UsageGroup(); found.key = key; found.label = label; items.push(found); index.set(indexKey, found); }
   add(found, item); found.startedAt = Math.max(found.startedAt, item.startedAt);
-  if (details) { found.records.push(item); }
-  return found;
 }
 
 function activity(items: UsageActivity[], index: Map<string, UsageActivity>, key: string, label: string, failed: boolean, duration: number): void {
@@ -119,24 +113,22 @@ export function matchesUsage(item: RequestUsage, filter: UsageFilter, start: num
     (!filter.model || item.model === filter.model) && (!filter.threadId || (item.origin?.threadId || 'unassigned') === filter.threadId);
 }
 
-// A compact accumulator retains counters only. Request bodies and per-turn groups
-// are collected only by explicitly requested detail queries.
+// Request pages and turn breakdowns are queried separately.
 export class UsageAccumulator {
   result: UsageStatistics = new UsageStatistics();
   private days: Map<string, UsageDay> = new Map();
   private models: Map<string, UsageModel> = new Map();
-  private sessions: Map<string, UsageSession> = new Map();
+  private sessions: Map<string, UsageGroup> = new Map();
   private weeks: Map<string, UsagePeriod> = new Map();
   private groups: Map<string, UsageGroup> = new Map();
   private tools: Map<string, UsageActivity> = new Map();
   private skills: Map<string, UsageActivity> = new Map();
   private skillTurns: Set<string> = new Set();
-  private filter: UsageFilter;
-  private details: boolean;
-  private turnThread: string;
-  private start: number;
-  constructor(filter: UsageFilter, details: boolean = false, turnThread: string = '') {
-    this.filter = filter; this.details = details; this.turnThread = turnThread; this.start = usageStart(filter);
+  private calendarStart: number = Number.NaN;
+  private calendarEnd: number = Number.NaN;
+  private calendarDay: string = '';
+  private calendarWeek: string = '';
+  constructor(filter: UsageFilter) {
     const count = filter.range === 0 ? 1 : filter.range === 1 ? 7 : filter.range === 3 ? 365 : 30;
     const start = new Date(filter.now); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - count + 1);
     for (let index = 0; index < count; index++) {
@@ -146,31 +138,37 @@ export class UsageAccumulator {
     }
   }
   push(item: RequestUsage): void {
-    if (!matchesUsage(item, this.filter, this.start)) { return; }
     const result = this.result;
-    if (this.details) { result.records.push(item); }
     add(result.totals, item);
-    const day = this.days.get(usageDate(item.startedAt)); if (day) { add(day, item); }
+    if (!(item.startedAt >= this.calendarStart && item.startedAt < this.calendarEnd)) {
+      const boundary = new Date(item.startedAt);
+      boundary.setHours(0, 0, 0, 0);
+      this.calendarStart = boundary.getTime();
+      this.calendarDay = usageDate(item.startedAt);
+      this.calendarWeek = usageWeek(item.startedAt);
+      // Advancing the local calendar date also handles days shortened or
+      // lengthened by a clock change.
+      boundary.setDate(boundary.getDate() + 1);
+      boundary.setHours(0, 0, 0, 0);
+      this.calendarEnd = boundary.getTime();
+    }
+    const day = this.days.get(this.calendarDay); if (day) { add(day, item); }
     const key = JSON.stringify([item.provider, item.model]);
     let model = this.models.get(key);
     if (!model) { model = new UsageModel(); model.key = key; model.provider = item.provider; model.model = item.model; this.models.set(key, model); result.models.push(model); }
     add(model, item);
     const origin = item.origin; const purpose = origin?.purpose || 'unclassified';
-    group(result.purposes, this.groups, 'purpose:' + purpose, purpose, purpose, item, this.details);
+    addUsageGroup(result.purposes, this.groups, purpose, purpose, item, 'purpose:' + purpose);
     const sessionKey = origin?.threadId || 'unassigned';
     let session = this.sessions.get(sessionKey);
-    if (!session) { session = new UsageSession(); session.key = sessionKey; this.sessions.set(sessionKey, session); result.sessions.push(session); }
+    if (!session) { session = new UsageGroup(); session.key = sessionKey; this.sessions.set(sessionKey, session); result.sessions.push(session); }
     if (item.startedAt >= session.startedAt && origin?.threadTitle) { session.label = origin.threadTitle; }
     add(session, item); session.startedAt = Math.max(session.startedAt, item.startedAt);
-    if (this.details) { session.records.push(item); }
-    if (this.details || this.turnThread === sessionKey) {
-      const turnKey = origin?.turnId || 'unassigned';
-      group(session.turns, this.groups, JSON.stringify(['turn', sessionKey, turnKey]), turnKey, origin?.turnLabel || '', item, this.details);
-    }
-    const week = usageWeek(item.startedAt);
+    const week = this.calendarWeek;
     let period = this.weeks.get(week);
     if (!period) { period = new UsagePeriod(); period.key = week; this.weeks.set(week, period); result.weeks.push(period); }
-    add(period, item); group(period.purposes, this.groups, JSON.stringify(['week', week, purpose]), purpose, purpose, item, this.details);
+    add(period, item);
+    addUsageGroup(period.purposes, this.groups, purpose, purpose, item, JSON.stringify(['week', week, purpose]));
     const skills = new Set<string>();
     if (origin?.skill) { skills.add(origin.skill); }
     for (const tool of item.tools || []) {
@@ -187,14 +185,9 @@ export class UsageAccumulator {
   }
   finish(): UsageStatistics {
     const result = this.result;
-    result.records.sort(compareUsage);
     result.models.sort((a, b) => b.total - a.total || b.calls - a.calls || a.key.localeCompare(b.key));
     result.peak = Math.max(1, ...result.days.map((day: UsageDay) => day.total));
     result.sessions.sort((a, b) => b.total - a.total || b.startedAt - a.startedAt || a.key.localeCompare(b.key));
-    for (const session of result.sessions) {
-      session.turns.sort((a, b) => b.startedAt - a.startedAt || a.key.localeCompare(b.key));
-      for (const turn of session.turns) { turn.records.sort(compareUsage); }
-    }
     result.purposes.sort((a, b) => b.total - a.total || b.calls - a.calls);
     result.weeks.sort((a, b) => b.key.localeCompare(a.key));
     result.tools.sort((a, b) => b.calls - a.calls || a.key.localeCompare(b.key));
@@ -205,12 +198,4 @@ export class UsageAccumulator {
 
 export function compareUsage(a: RequestUsage, b: RequestUsage): number {
   return b.startedAt - a.startedAt || a.id.localeCompare(b.id);
-}
-
-// Synchronous compatibility helper for small fixtures and callers needing all details.
-export function summarizeUsage(records: RequestUsage[], range: number = 2, provider: string = '',
-  model: string = '', now: number = Date.now(), threadId: string = ''): UsageStatistics {
-  const builder = new UsageAccumulator({ range: range, provider: provider, model: model, now: now, threadId: threadId }, true);
-  for (const item of records) { builder.push(item); }
-  return builder.finish();
 }

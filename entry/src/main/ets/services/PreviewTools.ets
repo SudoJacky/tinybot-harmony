@@ -84,11 +84,15 @@ export class PreviewTools implements AgentTools {
       const document = new UiCompiler().update(wire, true);
       const content = '```tinybot-ui\n' + wire + '\n```';
       validateUiAnswer(content);
-      phase = 'WEB_STARTUP_FAILED';
-      await this.preflight(content, cancellation);
-      cancellation.check();
-      phase = 'SCREENSHOT_FAILED';
-      const captured = this.capture ? await this.capture(content, cancellation, imagePath !== undefined) : undefined;
+      let captured: PreviewCaptureResult | undefined;
+      if (this.capture) {
+        // The capture host waits for startup validation on the same Web surface it snapshots.
+        phase = 'SCREENSHOT_FAILED';
+        captured = await this.capture(content, cancellation, imagePath !== undefined);
+      } else {
+        phase = 'WEB_STARTUP_FAILED';
+        await this.preflight(content, cancellation);
+      }
       cancellation.check();
       const screenshot: PreviewScreenshot | undefined = captured?.png ? { image: captured.image, width: captured.width,
         height: captured.height, viewportWidth: captured.viewportWidth } : captured;

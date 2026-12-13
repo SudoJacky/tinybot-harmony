@@ -120,7 +120,7 @@ scripts/               构建辅助、自动化测试与冒烟服务
 | `services/HuaweiAccount.ets` | 华为账号登录、状态校验与 `requireLogin()` |
 | `services/Backup.ets` / `CloudBackup.ets` | 本机导出与华为云备份 |
 | `services/StorageUsage.ets` | Ability/Application 双私有目录扫描、分类计数、孤儿附件与残留工作区识别、读取失败标记、部分删除按实际字节统计 |
-| `services/BackupArchive.ets` | v3 二进制归档、256 KiB 分块、整包 SHA-256 与临时解包 |
+| `services/BackupArchive.ets` | v3 二进制归档、256 KiB 分块、整包 SHA-256 与按需暂存 |
 | `services/BackupKeys.ets` / `BackupKeyRestore.ets` | OpenID 派生密钥、API Key 认证加密与安全存储恢复 |
 | `services/StartupBackup.ets` | 新安装识别、云端最新备份查询与一次性提示记录 |
 | `services/MiniApps.ets` / `MiniAppTools.ets` | 小程序发布、数据版本、归档与工具入口 |
@@ -198,12 +198,12 @@ scripts/               构建辅助、自动化测试与冒烟服务
 
 | 类别 | 代表文件 | 用途 |
 | --- | --- | --- |
-| 测试入口 | `test.ps1` | 依次运行词条校验、批量 `.cjs` 测试与 Hypium 用例；可用 `DEVECO_STUDIO_HOME` 指定 SDK |
+| 测试入口 | `test.ps1`、`run-tests.cjs`、`arkts-test.cjs` | 运行词条校验、分组脚本与 Hypium。并行脚本仅共享转译缓存，可用 `DEVECO_STUDIO_HOME` 指定 SDK |
 | 构建后校验 | `test-usage-performance.cjs`、`test-tool-schemas.cjs`、`test-tool-catalog.cjs`、`test-markdown-performance.cjs` | 针对实际编译产物验证协议、性能与渲染回调 |
 | 界面与功能 | `test-tablet-workbench.cjs`、`test-productivity-native.cjs`、`test-file-attachments.cjs` | 窗口断点与分栏、命令面板、图片附件与生成、看板与邮件等原生适配 |
 | 模拟服务 | `request-context-smoke-server.cjs`、`team-smoke-server.cjs`、`interactive-ui-smoke-server.cjs`、`web-ui-preflight-smoke-server.cjs` | 本地起服务，验证流式协议、团队与预览路径 |
-| 资源生成 | `build-locales.cjs`、`build-builtin-skills.cjs`、`build-app-icons.cjs`、`build-web-ui-vendor.cjs` | 由源文件生成词条、内置 Skill、图标与 Web 运行库 |
-| 发布 | `prepare-distribution.ps1`、`check-release-package.ps1` | 整理分发目录与检查发布包 |
+| 资源生成 | `generated.cjs`、`build-locales.cjs`、`build-builtin-skills.cjs`、`build-web-ui-vendor.cjs` | 生成和校验词条、内置 Skill 与 Web 运行库。图标由 `build-app-icons.cjs` 独立生成 |
+| 发布 | `prepare-distribution.ps1`、`release-hap.ps1`、`check-release-package.ps1` | 整理分发目录，校验 APP、内嵌 HAP 与签名后的 HAP |
 
 测试命令与环境见[测试与冒烟验证](/dev/testing)。
 

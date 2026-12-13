@@ -30,7 +30,7 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '长期记忆模型 memory model', requiresEditable: true },
   { id: 'model-title', section: 'models', group: '模型分工与能力', title: '会话起名', route: 'model-settings',
     keywords: '会话命名 对话命名 自动标题 title model conversation naming', requiresEditable: true },
-  { id: 'model-team-worker', section: 'models', group: '模型分工与能力', title: '团队执行', route: 'model-settings',
+  { id: 'model-team-worker', section: 'models', group: '模型分工与能力', title: '子智能体默认模型', route: 'model-settings',
     keywords: '子 Agent 团队模型 worker model', requiresEditable: true },
   { id: 'capability-images', section: 'models', group: '模型分工与能力', title: '支持图片输入', route: 'model-settings',
     keywords: '识图 视觉 多模态 vision image input', requiresEditable: true },
@@ -117,6 +117,17 @@ const ITEMS: SettingsSearchItem[] = [
 export const GUIDE_SETTINGS: SettingsSearchItem[] = ITEMS.filter((item: SettingsSearchItem) =>
   item.id !== 'open-developer' && item.id !== 'open-rating' && item.id !== 'open-startup-guide');
 
+// Short labels double as search terms. Keep routes, parameters and edit guards on the original items.
+export const SHORTCUT_LABELS: Record<string, string> = {
+  'open-memory': '记忆', 'open-model-settings': '模型分工', 'open-user-document': '偏好',
+  'open-appearance': '外观', 'open-language': '语言', 'open-usage': '用量',
+  'open-skills': 'Skills', 'open-search-settings': '搜索服务', 'open-backup': '备份'
+};
+const shortcutOrder = Object.keys(SHORTCUT_LABELS);
+export const SETTINGS_SHORTCUTS: SettingsSearchItem[] = GUIDE_SETTINGS
+  .filter((item) => shortcutOrder.includes(item.id))
+  .sort((a, b) => shortcutOrder.indexOf(a.id) - shortcutOrder.indexOf(b.id));
+
 interface SearchMatch { item: SettingsSearchItem; rank: number; }
 
 function searchable(text: string): string {
@@ -162,6 +173,10 @@ export function findSettings(query: string, profiles: ProviderProfile[], develop
   const matches: SearchMatch[] = [];
   for (const item of entries) {
     const titles = [item.title, item.route === 'provider' ? item.title : EN_MESSAGES[item.title] || item.title].map(searchable);
+    const shortcut = SHORTCUT_LABELS[item.id];
+    if (shortcut && shortcut !== item.title) {
+      titles.push(searchable(shortcut), searchable(EN_MESSAGES[shortcut] || shortcut));
+    }
     const group = item.group || '';
     const section = SECTION_TITLES[item.section];
     const keywords = searchable(item.keywords || '');

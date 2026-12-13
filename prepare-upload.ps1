@@ -16,9 +16,8 @@ if (-not $TargetProjectRoot) {
 }
 $TargetProjectRoot = (Resolve-Path -LiteralPath $TargetProjectRoot).Path
 if (-not $StudioRoot) { $StudioRoot = Join-Path $env:ProgramFiles 'Huawei/DevEco Studio' }
-$sourceJson = & (Join-Path $StudioRoot 'tools/node/node.exe') -e 'const fs=require(''fs'');const j=require(process.argv[1]);process.stdout.write(JSON.stringify(j.parse(fs.readFileSync(process.argv[2],''utf8''))));' (Join-Path $StudioRoot 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/json5') (Join-Path $TargetProjectRoot 'AppScope/app.json5')
-if ($LASTEXITCODE -ne 0) { throw 'Cannot read the main checkout app configuration.' }
-$expected = ($sourceJson | ConvertFrom-Json).app
+. (Join-Path $PSScriptRoot 'scripts/release-hap.ps1')
+$expected = Read-TinybotSourceApp $TargetProjectRoot $StudioRoot
 
 if (-not $DistributionDirectory) {
     $distributionRoot = Join-Path $TargetProjectRoot 'artifacts/distribution'
@@ -59,45 +58,7 @@ foreach ($relative in @($appRelative, $symbolRelative)) {
 }
 
 $appPath = Join-Path $DistributionDirectory $appRelative
-$archive = [IO.Compression.ZipFile]::OpenRead($appPath)
-try {
-    $expectedEntries = @('entry-default.hap', 'pack.info', 'pac.json')
-    $actualEntries = @($archive.Entries | ForEach-Object FullName)
-    if ($actualEntries.Count -ne $expectedEntries.Count -or (Compare-Object $expectedEntries $actualEntries -CaseSensitive)) {
-        throw 'Expected an APP with only the entry module, pack.info, and pac.json.'
-    }
-    $metadata = @{}
-    foreach ($name in @('pack.info', 'pac.json')) {
-        $entry = $archive.GetEntry($name)
-        if ($null -eq $entry) { throw "Missing APP metadata: $name" }
-        $reader = [IO.StreamReader]::new($entry.Open())
-        try { $metadata[$name] = $reader.ReadToEnd() } finally { $reader.Dispose() }
-    }
-    $packApp = ($metadata['pack.info'] | ConvertFrom-Json).summary.app
-    if ($packApp.bundleName -ne $expected.bundleName -or $packApp.version.name -ne $expected.versionName -or
-        $packApp.version.code -ne $expected.versionCode) { throw 'APP metadata does not match the main checkout.' }
-    $hapEntry = $archive.GetEntry('entry-default.hap')
-    if ($null -eq $hapEntry) { throw 'Missing entry-default.hap in APP.' }
-    $hapBytes = [IO.MemoryStream]::new()
-    $hapStream = $hapEntry.Open()
-    try { $hapStream.CopyTo($hapBytes) } finally { $hapStream.Dispose() }
-    $hapBytes.Position = 0
-    $hapArchive = [IO.Compression.ZipArchive]::new($hapBytes, [IO.Compression.ZipArchiveMode]::Read)
-    try {
-        $moduleEntry = $hapArchive.GetEntry('module.json')
-        if ($null -eq $moduleEntry) { throw 'Missing HAP manifest.' }
-        $reader = [IO.StreamReader]::new($moduleEntry.Open())
-        try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-        $app = $manifest.app
-        if ($manifest.module.name -ne 'entry' -or $manifest.module.type -ne 'entry') {
-            throw 'Embedded HAP is not the entry module.'
-        }
-        if ($app.bundleName -ne $expected.bundleName -or $app.versionName -ne $expected.versionName -or
-            $app.versionCode -ne $expected.versionCode -or $app.buildMode -ne 'release' -or $app.debug -ne $false) {
-            throw 'Embedded HAP must match the main checkout and be a non-debug Release build.'
-        }
-    } finally { $hapArchive.Dispose(); $hapBytes.Dispose() }
-} finally { $archive.Dispose() }
+$metadata = (Read-TinybotReleaseApp $appPath $expected).Metadata
 
 $outputRoot = [IO.Path]::GetFullPath((Join-Path $TargetProjectRoot 'build/outputs/default'))
 $stagingRoot = Join-Path $TargetProjectRoot ('build/outputs/upload-' + [guid]::NewGuid().ToString('N'))

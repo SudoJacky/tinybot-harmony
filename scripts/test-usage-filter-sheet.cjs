@@ -1,15 +1,14 @@
 // Build first. Exercise the emitted page methods and actual bindSheet callbacks.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'entry/src/main/ets/views/UsagePanel.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/UsagePanel.ts');
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build UsagePanel before testing');
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'UsagePanel');
-const names = ['openFilter', 'closeFilter', 'filterDidClose', 'chooseFilter', 'filterOptions', 'moveFilter', 'aboutToDisappear'];
+const names = ['openFilter', 'closeFilter', 'filterDidClose', 'chooseFilter', 'filterOptions', 'moveFilter', 'aboutToDisappear', 'queryFor'];
 const methods = names.map(name => component.members.find(node => node.name?.getText(tree) === name).getText(tree)).join('\n');
 let sheetCall;
 function visit(node) {
@@ -22,15 +21,19 @@ let binding;
 const sandbox = { exports: {}, clearTimeout, Radius: { sheet: {} }, SheetSize: { FIT_CONTENT: 0 }, List: {
   bindSheet: (visible, builder, options) => { binding = { visible, options }; }
 } };
-vm.runInNewContext(ts.transpileModule(`class Page { ${methods}
+let snapshots = 0;
+sandbox.UsageLedger = { isReady: true, list() { snapshots++; return []; } };
+sandbox.UsageQuery = class { cancel() { this.cancelled = true; } };
+vm.runInNewContext(compileScript(`class Page { ${methods}
   bind() { ${sheetCall}; }
-} exports.Page = Page;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
+} exports.Page = Page;`), sandbox);
 function page() {
   return Object.assign(new sandbox.exports.Page(), {
     mounted: true, showFilter: false, filterClosing: false, pendingFilter: '', filterKind: 'provider',
     provider: '', model: '', threadFilter: '', providers: ['service'], models: ['model'], sessionOptions: [{ key: 'thread' }],
     appearance: {}, filterTitle() { return this.filterKind; }, filterSheet() {}, filter() { this.refreshes++; },
-    refreshes: 0, generation: 0, detailGeneration: 0, refreshTimer: -1
+    refreshes: 0, generation: 0, detailGeneration: 0, refreshTimer: -1, legacy: new Map(),
+    app: { attributeUsage: records => records }
   });
 }
 const live = page();
@@ -58,3 +61,13 @@ live.aboutToDisappear(); binding.options.onDisappear();
 assert.equal(live.showFilter, false, 'leaving the page cancels any queued opening');
 assert.equal(live.pendingFilter, '');
 console.log('PASS emitted filter sheet: rapid switching, latest request, selection, dismissal and page disposal');
+const usage = page();
+const firstQuery = usage.queryFor(1);
+assert.equal(usage.queryFor(1), firstQuery, 'Filter changes reuse the same ledger snapshot');
+assert.equal(snapshots, 1);
+const newQuery = usage.queryFor(2);
+assert.notEqual(newQuery, firstQuery);
+assert.equal(firstQuery.cancelled, true);
+usage.aboutToDisappear();
+assert.equal(newQuery.cancelled, true);
+console.log('PASS emitted usage page reuses indexes until the ledger revision changes');

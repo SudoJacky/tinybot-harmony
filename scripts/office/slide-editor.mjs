@@ -1,7 +1,8 @@
 import { editPptxEntries } from './presentation.mjs';
 import { readPptxPreview, readPptxSlideIds } from './preview.mjs';
 import { zip } from './package.mjs';
-import { slideIcon } from './slide-controls.mjs';
+import { presetKey, slideIcon } from './slide-controls.mjs';
+import { draftMatch, placeSlidePins, reviewDrafts, reviewLayout } from './slide-review.mjs';
 import { cropModel, dragCrop, trimPicture } from './slide-picture-crop.mjs';
 import { initialDraftBounds } from './slide-draft.mjs';
 import { slideTextPatch } from './slide-elements.mjs';
@@ -10,7 +11,8 @@ import { alignments, borderPatterns, fontPicker, fontSizeInput, formatPanels, fo
 import { animateSlideChange, moveLiquidIndicator, revealSlideSurface } from './slide-motion.mjs';
 import { buildNumberAdjustment } from './slide-number-adjustment.mjs';
 import { DEFAULT_SHADOW, gradientImage, slideShadow } from './slide-appearance.mjs';
-import { bindObjectHandles } from './slide-object-controls.mjs';
+import { bindObjectHandles, copyPosition } from './slide-object-controls.mjs';
+import { editSlideData } from './slide-data-editor.mjs';
 
 const EMU = 914400;
 const FILE_LIMIT = 20 * 1024 * 1024;
@@ -61,6 +63,9 @@ function compactEdits(sequence) {
       const key = 'background:' + edit.slideId;
       if (seen.has(key)) continue;
       seen.add(key);
+    } else if (edit.changes?.duplicate) {
+      // The copy needs the picture as it was at this point in the timeline.
+      seen.delete(edit.slideId + ':' + edit.objectId);
     } else if (edit.changes?.data) {
       const key = edit.slideId + ':' + edit.objectId;
       if (seen.has(key)) {
@@ -122,6 +127,12 @@ export function buildSlideEditor(view) {
   const typeIcon = create('span', context, undefined, 'slide-inspector-type');
   const heading = create('h2', context);
   heading.tabIndex = -1;
+  const scope = create('div', header, undefined, 'slide-switch slide-review-scope');
+  scope.setAttribute('role', 'group');
+  scope.setAttribute('aria-label', strings.scope);
+  const scopeIndicator = create('span', scope, undefined, 'slide-switch-indicator');
+  const pageScope = control(scope, strings.thisPage, () => switchScope(false));
+  const deckScope = control(scope, strings.wholeDeck, () => switchScope(true));
   const actions = create('div', header, undefined, 'slide-inspector-actions');
   const notice = create('div', panel, undefined, 'slide-editor-status');
   notice.setAttribute('role', 'status');
@@ -131,6 +142,10 @@ export function buildSlideEditor(view) {
   const footer = create('footer', panel);
   const quick = create('div', canvas.closest('.stage'), undefined, 'slide-selection-tools');
   quick.hidden = true;
+  const starter = create('div', quick.parentElement, undefined, 'slide-starter');
+  labeledControl(starter, strings.writeTitle, () => insert('text', active(), 'title'), 'text');
+  labeledControl(starter, strings.composePage, (event) => view.composePage(event.currentTarget), 'generate');
+  starter.hidden = true;
   const contextMenu = view.desktop ? create('div', workbench, undefined, 'slide-object-menu') : undefined;
   if (contextMenu) {
     contextMenu.setAttribute('popover', 'auto');
@@ -161,6 +176,13 @@ export function buildSlideEditor(view) {
   const backgroundDrafts = new Map();
   let nextElement = 1;
   const queued = new Set();
+  let remaining = 20;
+  let wholeDeck = false;
+  let deckFilter = 'open';
+  let pendingBatch;
+  let currentDrafts = [];
+  let outdated = [];
+  let revisionResult;
   let showDirty = false;
   let entries = base.entries;
   let comments = data.comments;
@@ -173,6 +195,8 @@ export function buildSlideEditor(view) {
   let detailRange;
   let quickContext;
   let adjustmentDraft;
+  let editingData = false;
+  let dataDirty = false;
   const adjustment = buildNumberAdjustment({
     parent: workbench.parentElement, panel, frame: canvas.parentElement, strings, cancelLabel: labels.cancel, create, control,
     onClose: () => {
@@ -185,6 +209,11 @@ export function buildSlideEditor(view) {
   const formatButton = control(tools, strings.format, (event) => toggle('format', event.detail === 0), 'format');
   const commentsButton = control(tools, strings.comments, (event) => toggle('comments', event.detail === 0), 'annotate');
   const quickSave = control(tools, strings.save, () => save(), 'save');
+  const quickHistory = create('div', view.desktop ? tools : toolbar.querySelector('.slide-navigation'), undefined, 'slide-quick-history');
+  const quickUndo = control(quickHistory, strings.undo, () => step(-1), 'undo');
+  const quickRedo = control(quickHistory, strings.redo, () => step(1), 'redo');
+  quickUndo.setAttribute('aria-keyshortcuts', 'Control+Z');
+  quickRedo.setAttribute('aria-keyshortcuts', 'Control+Y Control+Shift+Z');
   const layerButton = control(actions, strings.layers, (event) => {
     if (!inline.finish()) return;
     discardBackground();
@@ -196,6 +225,13 @@ export function buildSlideEditor(view) {
   }, 'layers');
   const backgroundButton = control(actions, strings.background, () => select(undefined), 'background');
   const areaButton = control(actions, strings.areaComment, () => areaMode(), 'place');
+  const inspectButton = control(actions, strings.inspectLayout, inspectLayout, 'checkLayout');
+  const reviewUi = { create, control, labels };
+  const draftBar = control(toolbar, strings.draftCheck, () => save(checkDrafts), 'sync');
+  draftBar.className = 'slide-draft-warning';
+  const draftLabel = create('span', draftBar);
+  const draftAction = create('strong', draftBar);
+  toolbar.after(draftBar);
   const sizeButton = control(actions, strings.expandPanel, () => {
     const expanded = workbench.classList.toggle('with-large-editor-panel');
     const label = expanded ? strings.collapsePanel : strings.expandPanel;
@@ -225,6 +261,8 @@ export function buildSlideEditor(view) {
   const quickCommands = create('div', quick, undefined, 'slide-format-commands');
   const quickPanels = formatPanels(quick, positionQuickTools);
   const quickEdit = control(quickCommands, strings.editText, () => editText(selected), 'edit');
+  const quickData = labeledControl(quickCommands, strings.editData, () => editData(shape()), 'table');
+  quickData.className = 'slide-edit-data';
   const quickStyle = control(quickCommands, strings.textStyle, undefined, 'textStyle');
   const quickCrop = control(quickCommands, strings.cropPicture, openCrop, 'crop');
   const quickTextColor = quickColor(quickCommands, strings.textColor, (item) => {
@@ -278,7 +316,9 @@ export function buildSlideEditor(view) {
   for (const [axis, keys] of [['x', ['left', 'center', 'right']], ['y', ['top', 'middle', 'bottom']]]) {
     keys.forEach((key, index) => control(quickShapeAlignment, strings[key], () => alignObject(axis, index), key));
   }
-  new ResizeObserver(positionQuickTools).observe(canvas.parentElement);
+  // Position against the final canvas geometry, before its zoom animation starts.
+  view.zoom.selected = shape;
+  view.zoom.onchange = positionQuickTools;
   window.visualViewport?.addEventListener('resize', positionQuickTools);
   window.visualViewport?.addEventListener('scroll', positionQuickTools);
   document.addEventListener('pointerdown', ({ target }) => { if (!quick.contains(target)) quickPanels.close(); });
@@ -292,10 +332,21 @@ export function buildSlideEditor(view) {
     } });
 
   function dirty() { return cursor !== saved.length || saved.some((operation, index) => operation !== history[index]); }
-  function status(message = '') { notice.textContent = message; notice.hidden = !message; }
-  function error(reason) { status(reason instanceof Error ? reason.message : String(reason)); }
+  let noticeTimer;
+  function status(message = '') {
+    clearTimeout(noticeTimer);
+    notice.textContent = message;
+    notice.hidden = !message;
+    if (message && [strings.saved, strings.queued, strings.draftSynced].includes(message)) noticeTimer = setTimeout(() => status(), 2600);
+  }
+  function error(reason) {
+    if (reason?.code === 'protectedObject' || reason?.code === 'unsupportedCopy') {
+      if (!section) open('format');
+      status(strings[reason.code]);
+    } else status(reason instanceof Error ? reason.message : String(reason));
+  }
   function signal() {
-    const changed = dirty() || inline.dirty() || !!backgroundDraft?.value;
+    const changed = dirty() || inline.dirty() || dataDirty || !!backgroundDraft?.value;
     if (showDirty !== changed) {
       showDirty = changed;
       report('slideDirty', { dirty: changed });
@@ -305,6 +356,14 @@ export function buildSlideEditor(view) {
     quickSave.disabled = saveButton.disabled;
     undoButton.disabled = (cursor === 0 && !backgroundDraft?.value) || !!saving || locked;
     redoButton.disabled = cursor === history.length || !!backgroundDraft?.value || !!saving || locked;
+    // Finishing inline text on pointerdown must not shift the pager before its click.
+    quickHistory.hidden = !!section || locked || (!history.length && !inline.dirty());
+    quickUndo.disabled = undoButton.disabled && !inline.dirty();
+    quickRedo.disabled = redoButton.disabled;
+    draftBar.hidden = !outdated.length || locked || !!pendingBatch || inline.active() || selectingArea;
+    draftBar.disabled = !!saving;
+    draftLabel.textContent = strings.draftOld.replace('{0}', outdated.length);
+    draftAction.textContent = changed ? strings.draftSave : strings.draftCheck;
     view.setMoveControls(locked || !!saving);
     annotateButton.hidden = section !== 'format' || !selected;
     annotateButton.disabled = locked || !!saving;
@@ -313,11 +372,33 @@ export function buildSlideEditor(view) {
     updateQueueAction();
   }
 
+  function requestAction(compact = false) {
+    if (!dirty()) return labels.toDraft;
+    if (compact) return readOnly ? strings.copyQueueShort : strings.saveQueueShort;
+    return readOnly ? strings.copyAndQueue : strings.saveAndQueue;
+  }
+
   function updateQueueAction() {
     queueButton.hidden = section !== 'comments' || !queued.size;
-    queueButton.disabled = !!pendingBatch || !!saving || locked;
+    queueButton.disabled = !!pendingBatch || !!saving || locked || queued.size > remaining;
     footer.classList.toggle('has-comment-queue', !queueButton.hidden);
-    queueLabel.textContent = queued.size ? labels.toDraft + ' (' + queued.size + ')' : labels.toDraft;
+    const count = queued.size ? ' (' + queued.size + ')' : '';
+    const action = requestAction() + count;
+    queueLabel.textContent = requestAction(true) + count;
+    queueButton.title = queueButton.dataset.tip = action;
+    queueButton.setAttribute('aria-label', action);
+    const selectedCount = body.querySelector('[data-filter="selected"]');
+    if (selectedCount) {
+      selectedCount.hidden = !queued.size;
+      selectedCount.lastElementChild.textContent = queued.size;
+    }
+    const bulk = body.querySelector('.slide-review-filters input');
+    if (bulk) {
+      const selectable = body.querySelectorAll('.slide-comment-target input').length;
+      bulk.disabled = !selectable;
+      bulk.checked = !!selectable && selectable === queued.size;
+      bulk.indeterminate = !!queued.size && !bulk.checked;
+    }
   }
 
   function applyTimeline(next, count, edit, forward = true, live) {
@@ -361,7 +442,9 @@ export function buildSlideEditor(view) {
     entries = nextEntries;
     comments = nextComments;
     for (const id of queued) {
-      if (!comments.some((comment) => comment.id === id && !comment.resolved)) queued.delete(id);
+      const entry = comments.find((comment) => comment.id === id && !comment.resolved);
+      const target = entry && locate(entry);
+      if (!target || target.missing || draftFor(entry)) queued.delete(id);
     }
     history = next;
     cursor = count;
@@ -374,7 +457,7 @@ export function buildSlideEditor(view) {
   }
 
   function commit(operation, live) {
-    if (saving || locked) return false;
+    if (saving || locked || pendingBatch) return false;
     try {
       const previous = history[cursor - 1];
       const replace = !!live?.key && previous?.group === live.key && previous !== saved[cursor - 1];
@@ -412,9 +495,25 @@ export function buildSlideEditor(view) {
   }
 
   function save(after) {
-    if (saving || locked) return;
+    if (saving || locked || pendingBatch) return;
     if (body.contains(document.activeElement) && document.activeElement.matches('input[type="number"]')) document.activeElement.blur();
     if (!inline.finish() || !applyBackground()) return;
+    persist(after);
+  }
+
+  function prepareRequest() {
+    if (locked || saving || pendingBatch || !inline.finish()) return false;
+    if (backgroundDraft?.value) { status(strings.finishBackground); return false; }
+    if (remaining === 0) {
+      open('comments');
+      status(strings.queueLimit.replace('{0}', remaining));
+      return false;
+    }
+    return true;
+  }
+
+  // A request locks the canvas. Persist that exact revision before resolving its native path and digest.
+  function persist(after, failed) {
     if (!dirty()) { after?.(); return; }
     try {
       const output = { ...entries };
@@ -425,11 +524,16 @@ export function buildSlideEditor(view) {
       }
       const bytes = zip(output);
       if (bytes.length > FILE_LIMIT) throw new Error(strings.fileLimit);
-      saving = { bytes, after };
+      saving = { bytes, after, failed };
       refresh();
       status(strings.saving);
       report('slideSave', { length: bytes.length });
-    } catch (reason) { saving = undefined; open(section || 'format'); error(reason); }
+    } catch (reason) {
+      saving = undefined;
+      if (failed) { failed(reason.message); return; }
+      open(section || 'format');
+      error(reason);
+    }
   }
 
   function saveChunk(offset) {
@@ -442,16 +546,19 @@ export function buildSlideEditor(view) {
 
   function acknowledgeSave(message) {
     if (!saving) return;
-    const after = saving.after;
+    const { after, failed } = saving;
     saving = undefined;
     if (!message) {
       saved = history.slice(0, cursor);
       readOnly = false;
     }
-    if (message && !section) open('format');
+    if (message && !section && !failed) open('format');
     refresh();
-    status(message || strings.saved);
-    if (!message) after?.();
+    if (message && failed) failed(message);
+    else {
+      status(message || strings.saved);
+      if (!message) after?.();
+    }
     applyReadyAsset();
   }
 
@@ -475,7 +582,7 @@ export function buildSlideEditor(view) {
     status();
     if (next === 'format' && section !== next && inline.active()) { showFormatDetails(); return; }
     open(section === next ? undefined : next);
-    if (section && fromKeyboard) heading.focus();
+    if (section && fromKeyboard) (section === 'comments' ? (wholeDeck ? deckScope : pageScope) : heading).focus();
   }
   function showFormatDetails() {
     const range = inline.range();
@@ -487,7 +594,6 @@ export function buildSlideEditor(view) {
   function slide() { return data.slides[active()]; }
   function shape() { return slide().shapes.find((item) => item.id === selected); }
   function selectionNode() { return selected && canvas.querySelector('[data-object="' + CSS.escape(selected) + '"]'); }
-  function title(item) { return item.alt || item.label || strings.shape; }
   function objectIcon(item) {
     if (!item) return 'background';
     if (item.picture) return 'image';
@@ -498,7 +604,7 @@ export function buildSlideEditor(view) {
   function inspectorTitle(item) {
     const kind = objectIcon(item);
     const caption = item.alt || item.chart?.title || (kind === 'text' ? textOf(item).split('\n', 1)[0].trim() : '');
-    return caption || (item.label === kind ? labels.kinds[kind] : item.label) || labels.kinds[kind] || strings.shape;
+    return caption || (item.label === kind || /^tinybot-\w+-\d+$/.test(item.label) ? labels.kinds[kind] : item.label) || labels.kinds[kind] || strings.shape;
   }
   function change(changes, item = shape(), index = active(), group) {
     return !!item && commit({ edit: { slideId: data.slides[index].id, objectId: item.id, changes } }, group);
@@ -536,12 +642,11 @@ export function buildSlideEditor(view) {
     return true;
   }
 
-  function insertElement(type, payload, page = active(), aspect) {
+  function insertElement(type, payload, page = active(), aspect, position) {
     const target = data.slides[page];
     const slideWidth = data.width / EMU, slideHeight = data.height / EMU;
-    let id;
-    do { id = 'tinybot-' + type + '-' + nextElement++; } while (target.shapes.some((item) => item.label === id));
-    const bounds = initialDraftBounds(type, undefined, target, slideWidth / slideHeight);
+    const id = objectName(type, target);
+    const bounds = position ?? initialDraftBounds(type, payload.shape || payload.chart, target, slideWidth / slideHeight);
     let w = bounds.w * slideWidth, h = bounds.h * slideHeight;
     if (aspect) { w = Math.min(w, h * aspect); h = w / aspect; }
     const element = { type, id, ...payload, w, h,
@@ -550,13 +655,80 @@ export function buildSlideEditor(view) {
     if (!commit({ edit: { slideId: target.id, insert: [element] } })) return false;
     if (active() !== page) return true;
     const inserted = slide().shapes.find((item) => item.label === id);
+    if (section === 'comments') open(undefined);
+    view.zoom.reveal(inserted);
     if (type === 'text') inline.begin(inserted.id);
     else select(inserted.id);
     return true;
   }
 
-  function insert(type, page = active()) {
+  function objectName(type, target) {
+    let id;
+    do { id = 'tinybot-' + type + '-' + nextElement++; } while (target.shapes.some(item => item.label === id));
+    return id;
+  }
+
+  function duplicateObject() {
+    const item = shape();
+    if (!item || !inline.finish()) return;
+    const id = objectName(objectIcon(item), slide());
+    const position = copyPosition(item, slide().shapes, data.width / EMU, data.height / EMU);
+    const scroll = body.scrollTop;
+    if (!change({ duplicate: { id, ...position } }, item)) return;
+    const copy = slide().shapes.find(candidate => candidate.label === id);
+    view.zoom.reveal(copy);
+    select(copy.id);
+    if (section === 'format') body.scrollTop = scroll;
+    selectionNode()?.focus({ preventScroll: true });
+    revealSlideSurface(canvas.querySelector('.slide-edit-outline'));
+  }
+
+  function deleteObject() {
+    if (!shape() || !inline.finish() || !change({ remove: true })) return;
+    select(undefined);
+    if (section === 'format') open(undefined);
+    canvas.focus({ preventScroll: true });
+  }
+
+  function editData(item, type = objectIcon(item), preset) {
+    if (locked || saving || editingData || !inline.finish()) return;
+    if (item && !item.dataEditable) { select(item.id, true); return; }
+    if (item && !select(item.id)) return;
+    const page = active();
+    editingData = true;
+    editSlideData({ type, preset, item, labels, theme: data.theme, create, control,
+      apply: (payload) => item ? change(payload, item, page) : insertElement(type, payload, page),
+      changed: (value) => {
+        if (dataDirty === value) return;
+        dataDirty = value;
+        signal();
+      },
+      closed: (saveDocument) => {
+        editingData = false;
+        dataDirty = false;
+        signal();
+        if (saveDocument) save();
+        if (assetRequest?.ready) applyReadyAsset();
+      }
+    });
+  }
+
+  function insert(type, page = active(), preset) {
     if (locked || saving || !inline.finish()) return;
+    if (selectingArea) areaMode();
+    if (backgroundDraft?.value) { status(strings.finishBackground); return; }
+    view.zoom.reset();
+    if (type === 'chart' || type === 'table') { editData(undefined, type, preset); return; }
+    if (type === 'text' && preset === 'title') {
+      const title = { text: '', fontSize: 36, bold: true, color: 'text', align: 'center', verticalAlign: 'middle' };
+      if (!insertElement('text', title, page, undefined, { x: .09, y: .33, w: .82, h: .24 })) open('format');
+      return;
+    }
+    if (type === 'shape') {
+      const paint = preset === 'line' ? { stroke: 'accent', strokeWidth: 2 } : { fill: 'accent' };
+      if (!insertElement(type, { shape: preset, ...paint })) open('format');
+      return;
+    }
     if (type === 'image') requestAsset('pick', {}, { slideId: slide().id, insert: true });
     else if (!(type === 'text' ? insertElement(type, { text: '', fontSize: 24 }) :
       commit({ edit: { slideId: data.slides[page].id, insertSlide: { blank: true } } }))) open('format');
@@ -569,7 +741,7 @@ export function buildSlideEditor(view) {
     return false;
   }
 
-  function select(id, reveal = false) {
+  function select(id, reveal = false, focusText = reveal) {
     if (!inline.finish()) return false;
     if (id) discardBackground();
     showLayers = false;
@@ -579,13 +751,14 @@ export function buildSlideEditor(view) {
     highlightBounds = undefined;
     if (reveal) open('format');
     else refresh();
-    if (reveal) body.querySelector('textarea')?.focus();
+    if (focusText) body.querySelector('textarea')?.focus();
     return true;
   }
 
   function editText(id, point) {
     if (selectingArea || locked || saving) return;
     const item = slide().shapes.find((candidate) => candidate.id === id);
+    if (item?.chart || item?.table) { editData(item); return; }
     if (item?.paragraphs.length && !item.paragraphs.some((paragraph) => paragraph.runs.some((run) => run.field))) inline.begin(id, point);
     else select(id, true);
   }
@@ -636,6 +809,7 @@ export function buildSlideEditor(view) {
       button.setAttribute('role', 'menuitem');
       button.tabIndex = -1;
       button.disabled = disabled;
+      return button;
     }
     if (!item) {
       command(contextMenu, strings.background, 'background', showFormatDetails);
@@ -643,6 +817,7 @@ export function buildSlideEditor(view) {
     } else {
       command(contextMenu, strings.format, 'format', showFormatDetails);
       if (objectIcon(item) === 'text') command(contextMenu, strings.editText, 'edit', () => editText(id));
+      if (item.dataEditable) command(contextMenu, strings.editData, 'table', () => editData(item));
       if (item.photo?.source && !selectionNode()?.dataset.imageIssue) {
         command(contextMenu, strings.cropPicture, 'crop', openCrop);
       }
@@ -656,6 +831,11 @@ export function buildSlideEditor(view) {
         }, disabled);
       }
       command(contextMenu, strings.addComment, 'annotate', () => commentTarget(id));
+      const copies = command(contextMenu, strings.duplicateObject, 'duplicate', duplicateObject, !!item.chart && !item.dataEditable);
+      const remove = command(contextMenu, strings.deleteObject, 'delete', deleteObject);
+      remove.className = 'slide-delete-object';
+      create('kbd', copies, 'Ctrl+D').setAttribute('aria-hidden', 'true');
+      create('kbd', remove, 'Del').setAttribute('aria-hidden', 'true');
     }
     contextMenu.showPopover();
     const viewport = window.visualViewport;
@@ -725,6 +905,7 @@ export function buildSlideEditor(view) {
     }
     if (!quick.hidden) {
       const kind = objectIcon(item);
+      quickData.hidden = !item.dataEditable;
       quickCrop.hidden = !item.photo?.source || !!node.dataset.imageIssue;
       quickStyle.hidden = quickEdit.hidden = quickTextColor.node.hidden = quickTextAlign.hidden = kind !== 'text';
       quickFill.hidden = quickBorder.hidden = kind !== 'shape';
@@ -768,13 +949,13 @@ export function buildSlideEditor(view) {
     const { left, top, width, height, transform } = node.style;
     Object.assign(outline.style, { left, top, width, height, transform });
     outline.dataset.editObject = item.id;
-    if (showLayers || locked || saving || selectingArea || inline.active() ||
-        (section !== 'format' && (!view.desktop || section))) return;
+    if (showLayers || locked || saving || selectingArea || inline.active() || (section && section !== 'format')) return;
     if (item.photo?.source && body.querySelector('details[data-picture-crop][open]')) {
       bindCropHandles(outline, item);
       return;
     }
-    objectHandles = bindObjectHandles({ canvas, node, outline, item, width: data.width / EMU, height: data.height / EMU,
+    objectHandles = bindObjectHandles({ canvas, node, outline, item, shapes: slide().shapes,
+      width: data.width / EMU, height: data.height / EMU,
       desktop: view.desktop, label: strings.move, positionTools: positionQuickTools,
       complete: (changes) => {
         suppressSlideClick = true;
@@ -1095,7 +1276,7 @@ export function buildSlideEditor(view) {
   function applyReadyAsset() {
     const target = assetRequest;
     const focused = document.activeElement;
-    if (!target?.ready || locked || saving || colorRequest || inline.active() || adjustment.active() ||
+    if (!target?.ready || locked || saving || editingData || colorRequest || inline.active() || adjustment.active() ||
         (body.contains(focused) && focused.matches('textarea, input[type="text"], input[type="number"]'))) return;
     assetRequest = undefined;
     const page = data.slides.findIndex((item) => item.id === target.slideId);
@@ -1185,12 +1366,12 @@ export function buildSlideEditor(view) {
       { color: solid, offset: 0 }, { color: '#8cabc8', offset: 100 }
     ] };
     const bar = existingKinds?.parentElement ?? create('div', body, undefined, 'slide-background-bar');
-    const type = existingKinds ?? create('div', bar, undefined, 'slide-background-kinds');
+    const type = existingKinds ?? create('div', bar, undefined, 'slide-switch slide-background-kinds');
     const kinds = [['solid', strings.solid], ['gradient', strings.gradient], ['image', labels.kinds.image]];
     if (!existingKinds) {
       type.setAttribute('role', 'group');
       type.setAttribute('aria-label', strings.fill);
-      create('span', type, undefined, 'slide-background-indicator').setAttribute('aria-hidden', 'true');
+      create('span', type, undefined, 'slide-switch-indicator slide-background-indicator').setAttribute('aria-hidden', 'true');
       for (const [key, label] of kinds) {
         const button = control(type, label);
         button.dataset.kind = key;
@@ -1218,7 +1399,7 @@ export function buildSlideEditor(view) {
     function show(kind, previous = fields.dataset.fill) {
       fields.dataset.fill = kind;
       const slot = kinds.findIndex(([key]) => key === kind);
-      const move = () => type.style.setProperty('--background-slot', slot);
+      const move = () => type.style.setProperty('--slot', slot);
       if (previous && previous !== kind) moveLiquidIndicator(indicator, move);
       else move();
       choices.forEach((button, index) => button.setAttribute('aria-pressed', String(index === slot)));
@@ -1647,7 +1828,14 @@ export function buildSlideEditor(view) {
     layerButton.removeAttribute('aria-controls');
     if (!item) { backgroundFields(previousFill, backgroundKinds); return; }
     if (item.picture) pictureFields(item);
-    else if (!item.chart && !item.table) {
+    else if (item.chart || item.table) {
+      if (item.dataEditable) {
+        const button = labeledControl(body, strings.editData, () => editData(item), 'table');
+        button.className = 'slide-data-action';
+        const count = item.chart ? [item.chart.categories.length, item.chart.series.length] : [item.table.length, item.table[0].length];
+        create('span', button, count.join(' × '));
+      } else create('div', body, item.chart ? strings.externalChart : strings.complexTable, 'slide-data-unavailable');
+    } else {
       if (item.paragraphs.length) textFields(item);
       paintFields(item);
     }
@@ -1664,6 +1852,10 @@ export function buildSlideEditor(view) {
       button.dataset.layer = layer;
       button.disabled = disabled;
     }
+    const commands = fieldsGrid(body);
+    commands.classList.add('slide-object-actions');
+    labeledControl(commands, strings.duplicateObject, duplicateObject, 'duplicate').disabled = !!item.chart && !item.dataEditable;
+    labeledControl(commands, strings.deleteObject, deleteObject, 'delete').className = 'slide-delete-object';
   }
 
   function locate(entry) {
@@ -1673,24 +1865,52 @@ export function buildSlideEditor(view) {
     return { page, item, missing: !!entry.objectId && !item };
   }
 
+  function focusSlide(entry, current) {
+    if (locked || saving || pendingBatch || selectingArea || backgroundDraft?.value || adjustment.active() ||
+        document.querySelector('dialog[open]') || !inline.finish()) return 'busy';
+    // Page numbers and rectangles from an older version can point to unrelated content.
+    const exact = current && !dirty();
+    const slideId = entry.slideId || (exact && data.slides[entry.slide - 1]?.id);
+    const target = locate({ ...entry, slideId });
+    if (!target) return 'missingPage';
+    view.zoom.reset();
+    if (target.page !== active()) navigate(target.page);
+    if (target.page !== active()) return 'busy';
+    const missing = target.missing || (entry.elementId && entry.elementId !== target.item?.label);
+    selected = missing ? undefined : target.item?.id;
+    highlightBounds = !missing && exact ? entry.bounds : undefined;
+    highlighted = entry.id;
+    detailRange = undefined;
+    open(undefined);
+    (selectionNode() || canvas).focus({ preventScroll: true });
+    return missing ? 'missingObject' : exact ? 'ok' : 'changed';
+  }
+
   function focusComment(entry) {
     const target = locate(entry);
     if (!target) return;
-    navigate(target.page);
+    view.zoom.reset();
+    if (target.page !== active()) navigate(target.page);
+    if (target.page !== active()) return;
     selected = target.item?.id;
     highlightBounds = entry.bounds;
     highlighted = target.missing ? undefined : entry.id;
     refresh();
-    Array.from(body.querySelectorAll('[data-comment-id]')).find((node) => node.dataset.commentId === entry.id)?.focus({ preventScroll: true });
+    const link = body.querySelector('[data-comment-id="' + entry.id + '"]');
+    link?.focus({ preventScroll: true });
+    link?.closest('article').scrollIntoView({ block: 'nearest' });
   }
 
   function drawPins() {
     const frame = canvas.parentElement;
     frame.querySelectorAll('.slide-review-pin').forEach((pin) => pin.remove());
-    if (locked) return;
+    const openPages = new Set(comments.filter((entry) => !entry.resolved).map((entry) => entry.slideId));
+    commentsButton.toggleAttribute('data-has-comments', openPages.size > 0);
+    view.thumbnails.forEach((node, i) => node.toggleAttribute('data-has-comments', openPages.has(data.slides[i].id)));
+    if (locked || section === 'format' || inline.active() || (!section && selected)) return;
     const groups = new Map();
     for (const entry of comments) {
-      if (entry.slideId !== slide().id || entry.resolved) continue;
+      if (entry.slideId !== slide().id || entry.resolved || draftMatch(entry, currentDrafts)) continue;
       const { item, missing } = locate(entry);
       if (missing) continue;
       const anchor = item || entry.bounds;
@@ -1700,17 +1920,15 @@ export function buildSlideEditor(view) {
     }
     for (const { anchor, entries: group } of groups.values()) {
       const pin = control(frame, strings.comments + ' (' + group.length + ')', () => {
+        wholeDeck = false;
         open('comments');
         focusComment(group[0]);
       }, 'annotate');
       pin.className = 'slide-review-pin';
       if (group.length > 1) create('span', pin, String(group.length));
-      if (!anchor) continue;
-      const pinCoordinate = (fraction) => 'clamp(0px, ' + fraction * 100 + '%, calc(100% - var(--tool-size)))';
-      pin.style.left = pinCoordinate(anchor.x);
-      pin.style.top = pinCoordinate(anchor.y);
-      pin.style.right = 'auto';
+      pin.anchor = anchor;
     }
+    placeSlidePins(frame);
   }
 
   function addComment(target, text) {
@@ -1726,30 +1944,106 @@ export function buildSlideEditor(view) {
     return false;
   }
 
+  function pageOrder(items) {
+    const order = new Map(data.slides.map((item, index) => [item.id, index]));
+    return items.sort((a, b) => (order.get(a.slideId) ?? Infinity) - (order.get(b.slideId) ?? Infinity));
+  }
+
+  function excerpt(item) {
+    if (item.chart) return [item.chart.title, ...item.chart.series.map((series) => series.name)].filter(Boolean).join(' · ');
+    if (item.table) return item.table[0]?.join(' · ') || '';
+    return item.alt || textOf(item);
+  }
+
+  function describeTarget(entry) {
+    const target = locate(entry);
+    if (!target || target.missing) return;
+    const { item, page } = target;
+    const { bounds, insert } = entry;
+    const pageLabel = (insert?.type === 'slide' ? labels.afterPage : labels.page).replace('{0}', page + 1);
+    const shapes = data.slides[page].shapes;
+    const content = item ? excerpt(item) : !bounds ? shapes.map(excerpt).find(Boolean)?.slice(0, 180) : shapes.filter((shape) =>
+      shape.x < bounds.x + bounds.w && shape.x + shape.w > bounds.x &&
+      shape.y < bounds.y + bounds.h && shape.y + shape.h > bounds.y).map(excerpt).filter(Boolean).join('\n');
+    const detail = item ? inspectorTitle(item) : insert && insert.type !== 'slide' ?
+      labels.insert + ' ' + labels.kinds[presetKey(insert.type, insert.preset)] : bounds ? strings.areaComment : undefined;
+    return { kind: 'slide', slide: page + 1, slideId: entry.slideId, objectId: item?.id,
+      elementId: item?.label && item.label.length <= 256 ? item.label : undefined, excerpt: content?.slice(0, 1000) || undefined,
+      bounds, insert, location: (detail ? pageLabel + ' · ' + detail : pageLabel).slice(0, 1000) };
+  }
+
+  function checkDrafts() {
+    if (!outdated.length) return;
+    reviewDrafts(reviewUi, outdated, (entry) => {
+      const target = entry.slideId && describeTarget(entry);
+      if (!target || target.elementId !== entry.elementId) return;
+      return { revision: { id: entry.id, version: entry.version }, target, comment: entry.comment };
+    }, (items, finish) => {
+      revisionResult = finish;
+      deliver(items);
+    });
+  }
+
+  function inspectLayout() {
+    const object = (page, id) => data.slides[page - 1].shapes.find((shape) => shape.id === id);
+    const title = (page, id) => id === 'background' ? strings.background :
+      object(page, id) ? inspectorTitle(object(page, id)) : labels.page.replace('{0}', page);
+    const describe = (page, issue) => [issue.element, issue.with].filter(Boolean).map(id => title(page, id)).join(' / ');
+    reviewLayout(reviewUi, view.measure, describe, (page, issue) => {
+      view.zoom.reset();
+      navigate(page - 1);
+      select(object(page, issue.element)?.id, true, false);
+      (selectionNode() || canvas).focus({ preventScroll: true });
+    }, (page, issue, comment) => {
+      if (!canComment()) return false;
+      const target = { slideId: data.slides[page - 1].id, objectId: object(page, issue.element)?.id };
+      const id = addComment(target, comment.slice(0, 2000));
+      if (!id) return false;
+      deckFilter = 'open';
+      focusComment({ ...target, id });
+      return true;
+    });
+  }
+
   function send() {
-    const items = comments.filter((comment) => queued.has(comment.id) && !comment.resolved)
-      .flatMap((comment) => {
-        const target = locate(comment);
-        if (!target || target.missing) return [];
-        const { item, page } = target;
-        const pageLabel = labels.page.replace('{0}', page + 1);
-        return [{ comment: comment.comment, target: { kind: 'slide', slide: page + 1, slideId: comment.slideId, objectId: item?.id,
-          elementId: item?.label, excerpt: item ? (item.alt || textOf(item)).slice(0, 1000) : undefined,
-          bounds: comment.bounds, location: (item ? pageLabel + ' · ' + title(item) : pageLabel).slice(0, 1000) } }];
-      });
-    if (!items.length) return;
+    const items = [];
+    for (const entry of pageOrder(comments.filter((item) => queued.has(item.id)))) {
+      if (draftFor(entry)) continue;
+      const target = describeTarget(entry);
+      if (!target || entry.resolved) { error(strings.missingElement); return; }
+      items.push({ comment: entry.comment, target });
+    }
+    if (items.length) deliver(items);
+  }
+
+  function deliver(items) {
     pendingBatch = items;
-    updateQueueAction();
+    toolbar.inert = workbench.inert = true;
+    refresh();
     report('slideCommentBatch', {});
   }
 
-  let pendingBatch;
-  function queueComments() { save(() => send()); }
+  function queueComments() {
+    if (!queued.size || pendingBatch || queued.size > remaining) return;
+    save(send);
+  }
   function acknowledgeBatch(message) {
+    if (!pendingBatch) return;
+    const finish = revisionResult;
+    revisionResult = undefined;
+    if (finish && !message) {
+      const ids = new Set(pendingBatch.map((input) => input.revision.id));
+      outdated = outdated.filter((entry) => !ids.has(entry.id));
+    }
     pendingBatch = undefined;
-    if (!message) queued.clear();
+    toolbar.inert = workbench.inert = false;
+    if (!message && !finish) {
+      queued.clear();
+      if (deckFilter === 'selected') deckFilter = 'open';
+    }
     refresh();
-    status(message || strings.queued);
+    finish?.(message);
+    status(message || (finish ? strings.draftSynced : strings.queued));
   }
 
   function pageCommentField() {
@@ -1769,6 +2063,12 @@ export function buildSlideEditor(view) {
       else pageCommentDrafts.delete(slideId);
       check.disabled = !input.value.trim();
     };
+    input.onkeydown = (event) => {
+      if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    };
     form.onsubmit = (event) => {
       event.preventDefault();
       const text = input.value.trim();
@@ -1786,13 +2086,99 @@ export function buildSlideEditor(view) {
     };
   }
 
+  function switchScope(deck) {
+    if (wholeDeck === deck) return;
+    wholeDeck = deck;
+    if (deck && selectingArea) areaMode();
+    status();
+    moveLiquidIndicator(scopeIndicator, () => refresh());
+  }
+
+  function setQueued(ids, checked) {
+    if (checked && ids.filter((id) => !queued.has(id)).length + queued.size > remaining) {
+      status(strings.queueLimit.replace('{0}', remaining));
+      return false;
+    }
+    status();
+    for (const id of ids) {
+      if (checked) queued.add(id);
+      else queued.delete(id);
+    }
+    if (deckFilter === 'selected' && wholeDeck) refresh();
+    else updateQueueAction();
+    return true;
+  }
+
+  function draftFor(entry) {
+    return draftMatch(entry, currentDrafts) || draftMatch(entry, outdated);
+  }
+
+  function showDraftState(row, entry) {
+    const draft = draftFor(entry);
+    row.querySelector('.slide-draft-state, .slide-editor-field')?.remove();
+    if (draft) {
+      const current = currentDrafts.includes(draft);
+      const text = current ? strings.inDraft + ' #' + draft.number : strings.needsReview;
+      const state = create('span', row, text, 'slide-draft-state');
+      state.toggleAttribute('data-outdated', !current);
+      state.title = current ? strings.queued : strings.draftCheck;
+      return;
+    }
+    const checkbox = field(row, strings.queueComment, 'checkbox', queued.has(entry.id), (checked) => setQueued([entry.id], checked));
+    checkbox.setAttribute('aria-label', strings.queueComment);
+  }
+
+  function deckComments() {
+    if (deckFilter === 'selected' && !queued.size) deckFilter = 'open';
+    const filters = create('div', body, undefined, 'slide-review-filters');
+    filters.setAttribute('role', 'group');
+    filters.setAttribute('aria-label', strings.status);
+    const open = comments.filter((entry) => !entry.resolved);
+    for (const [key, label, count] of [['open', strings.openComments, open.length],
+      ['resolved', strings.resolved, comments.length - open.length], ['selected', strings.selectedComments, queued.size]]) {
+      const button = control(filters, '', (event) => {
+        if (deckFilter === key) return;
+        deckFilter = key;
+        refresh();
+        if (!event.detail) body.querySelector('[data-filter="' + key + '"]').focus({ preventScroll: true });
+      });
+      create('span', button, label);
+      create('span', button, count);
+      button.dataset.filter = key;
+      button.setAttribute('aria-pressed', String(deckFilter === key));
+    }
+    if (deckFilter === 'open') {
+      const all = field(filters, strings.selectAllComments, 'checkbox', false, (checked) => {
+        const ids = Array.from(body.querySelectorAll('.slide-comment-target:has(input) .slide-comment-jump'),
+          link => link.dataset.commentId);
+        if (!setQueued(ids, checked)) return false;
+        for (const input of body.querySelectorAll('.slide-comment-target input')) input.checked = checked;
+      });
+      all.setAttribute('aria-label', strings.selectAllComments);
+      all.title = strings.selectAllComments;
+    }
+    const visible = deckFilter === 'selected' ? open.filter((entry) => queued.has(entry.id)) :
+      deckFilter === 'open' ? open : comments.filter((entry) => entry.resolved);
+    if (!visible.length) create('div', body, deckFilter === 'open' ? strings.noOpenComments : strings.noResolvedComments, 'slide-review-empty');
+    return pageOrder(visible);
+  }
+
   function renderComments() {
-    heading.textContent = strings.comments;
-    heading.removeAttribute('title');
-    typeIcon.replaceChildren(slideIcon('annotate'));
+    pageScope.setAttribute('aria-pressed', String(!wholeDeck));
+    deckScope.setAttribute('aria-pressed', String(wholeDeck));
+    scope.style.setProperty('--slot', wholeDeck ? 1 : 0);
     layerButton.hidden = backgroundButton.hidden = true;
-    pageCommentField();
-    const visible = comments.filter((comment) => comment.slideId === slide().id && (!selected || comment.objectId === selected))
+    if (!wholeDeck) {
+      pageCommentField();
+      if (selected && shape()) {
+        const clear = labeledControl(body, inspectorTitle(shape()), () => select(undefined), objectIcon(shape()));
+        clear.className = 'slide-review-object';
+        clear.setAttribute('aria-label', strings.showAllComments);
+        clear.title = strings.showAllComments;
+        clear.append(slideIcon('close'));
+      }
+    }
+    const visible = wholeDeck ? deckComments() : comments.filter((comment) => comment.slideId === slide().id && (!selected || comment.objectId === selected))
       .sort((a, b) => Number(a.resolved) - Number(b.resolved));
     const layout = visible.map((entry) => entry.id + ':' + entry.resolved).join(',');
     const changed = body.dataset.commentLayout !== undefined && body.dataset.commentLayout !== layout;
@@ -1810,22 +2196,18 @@ export function buildSlideEditor(view) {
       link.disabled = !target;
       if (highlighted === entry.id) link.setAttribute('aria-current', 'true');
       if (target && !target.missing && !entry.resolved) {
-        const checkbox = field(targetRow, strings.queueComment, 'checkbox', queued.has(entry.id), (checked) => {
-          if (checked) queued.add(entry.id);
-          else queued.delete(entry.id);
-          updateQueueAction();
-        });
-        checkbox.setAttribute('aria-label', strings.queueComment);
+        showDraftState(targetRow, entry);
       }
       const message = create('p', article, entry.comment);
       const actions = create('div', article, undefined, 'slide-comment-actions');
+      if (entry.resolved) create('span', actions, strings.resolved, 'slide-resolved-label');
       control(actions, entry.resolved ? strings.reopen : strings.resolve, () => {
         queued.delete(entry.id);
-        commit({ comments: comments.map((item) => item === entry ? { ...item, resolved: !item.resolved } : item) });
+        commit({ comments: comments.map((item) => item.id === entry.id ? { ...item, resolved: !item.resolved } : item) });
       }, entry.resolved ? 'reset' : 'check');
       control(actions, strings.edit, () => {
         const input = create('textarea', article);
-        input.value = entry.comment;
+        input.value = message.textContent;
         input.maxLength = 2000;
         input.setAttribute('aria-label', strings.edit);
         liveText(input, (value, group) => {
@@ -1834,7 +2216,12 @@ export function buildSlideEditor(view) {
           commit({ comments: comments.map((item) => item.id === entry.id ? { ...item, comment } : item) }, group);
         });
         input.addEventListener('blur', () => {
-          message.textContent = comments.find((item) => item.id === entry.id)?.comment ?? entry.comment;
+          const current = comments.find((item) => item.id === entry.id) || entry;
+          message.textContent = current.comment;
+          if (target && !target.missing && !current.resolved && draftFor(entry) !== draftFor(current)) {
+            showDraftState(targetRow, current);
+            updateQueueAction();
+          }
           message.hidden = actions.hidden = false;
           input.remove();
         });
@@ -1845,18 +2232,27 @@ export function buildSlideEditor(view) {
       }, 'edit');
       control(actions, strings.delete, () => {
         queued.delete(entry.id);
-        commit({ comments: comments.filter((item) => item !== entry) });
+        commit({ comments: comments.filter((item) => item.id !== entry.id) });
       }, 'delete').className = 'slide-delete-comment';
     }
+    updateQueueAction();
     return changed;
   }
 
   function refresh(fields = true) {
     closeObjectMenu();
-    areaButton.hidden = section !== 'comments';
+    scope.hidden = section !== 'comments';
+    context.hidden = !scope.hidden;
+    scope.inert = locked || !!saving || !!pendingBatch;
+    areaButton.hidden = section !== 'comments' || wholeDeck;
+    inspectButton.hidden = section !== 'comments' || !wholeDeck;
     areaButton.setAttribute('aria-pressed', String(selectingArea));
     workbench.classList.toggle('with-layer-list', showLayers);
     signal();
+    const wasHidden = starter.hidden;
+    starter.hidden = !!section || locked || !!saving || selectingArea || !!slide().layerCount ||
+      slide().background.type !== 'solid' || comments.some((item) => item.slideId === slide().id && !item.resolved);
+    if (wasHidden && !starter.hidden) revealSlideSurface(starter);
     drawSelection();
     drawPins();
     const caption = readOnly ? strings.saveCopy : strings.save;
@@ -1866,7 +2262,8 @@ export function buildSlideEditor(view) {
     quickSave.setAttribute('aria-label', caption);
     saveLabel.textContent = caption;
     if (!section || !fields) return;
-    const contextKey = (showLayers ? 'layers' : section) + ':' + slide().id + ':' + (selected || '');
+    const contextKey = section === 'comments' && wholeDeck ? 'deck:' + deckFilter :
+      (showLayers ? 'layers' : section) + ':' + slide().id + ':' + (selected || '');
     const sameContext = previousContext === contextKey;
     previousContext = contextKey;
     const scroll = sameContext ? body.scrollTop : 0;
@@ -1886,15 +2283,16 @@ export function buildSlideEditor(view) {
       const previous = sameContext ? expanded.get(group.firstElementChild.textContent) : undefined;
       group.open = previous ?? group.dataset.defaultOpen === 'true';
     }
-    body.inert = locked || !!saving;
+    body.inert = locked || !!saving || !!pendingBatch;
     body.scrollTop = scroll;
     if (!sameContext || commentLayoutChanged) animateSlideChange(body, { opacity: .35 }, { opacity: 1 });
     closeButton.disabled = locked;
     actions.inert = locked || !!saving;
   }
 
-  workbench.onkeydown = (event) => {
-    if (locked || event.defaultPrevented) return;
+  // A toolbar click or a repaint can leave focus outside the workbench.
+  document.onkeydown = (event) => {
+    if (locked || saving || pendingBatch || event.defaultPrevented || event.target.closest('dialog') || adjustment.active()) return;
     if (inline.key(event) || event.isComposing) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
@@ -1903,6 +2301,30 @@ export function buildSlideEditor(view) {
       return;
     }
     if (event.target.closest('textarea,input,select,[contenteditable]')) return;
+    if (view.zoom.key(event)) return;
+    if (view.desktop && selected && !selectingArea && section !== 'comments' && !event.altKey && !event.shiftKey &&
+        (event.target === document.body || event.target === canvas || event.target === selectionNode())) {
+      const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && event.key.toLowerCase() === 'd') {
+        event.preventDefault();
+        if (!event.repeat) duplicateObject();
+        return;
+      }
+      if (!modifier && event.key === 'Delete') {
+        event.preventDefault();
+        if (!event.repeat) deleteObject();
+        return;
+      }
+    }
+    if (view.desktop && !event.altKey && !event.ctrlKey && !event.metaKey && ['PageDown', 'PageUp'].includes(event.key)) {
+      event.preventDefault();
+      const index = active() + (event.key === 'PageDown' ? 1 : -1);
+      if (data.slides[index]) {
+        navigate(index);
+        canvas.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (event.key === 'Escape') {
       if (objectHandles?.cancel()) { event.preventDefault(); return; }
       if (quickPanels.close(quick.contains(event.target))) { event.preventDefault(); return; }
@@ -1924,19 +2346,47 @@ export function buildSlideEditor(view) {
       selectionNode()?.focus({ preventScroll: true });
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
       event.preventDefault();
-      step(event.shiftKey ? 1 : -1);
+      step(key === 'y' || event.shiftKey ? 1 : -1);
     }
   };
   open(undefined);
   return { select, insert, moveSlide, refresh, saveChunk, acknowledgeSave, receiveAsset, addComment, acknowledgeBatch,
+    prepareRequest, persist, focusSlide,
+    requestAction,
     openObjectMenu,
     finishText: inline.finish,
     editText,
     getBatch: () => pendingBatch,
     canComment,
-    showComments: () => open('comments'),
+    showComments: () => { wholeDeck = false; open('comments'); },
+    setDrafts: (marks, value, stale) => {
+      currentDrafts = marks;
+      if (Number.isInteger(value)) remaining = value;
+      outdated = stale;
+      // Native persistence may still roll back. Keep the pending selection for retry.
+      if (!pendingBatch) {
+        for (const entry of comments) if (queued.has(entry.id) && draftFor(entry)) queued.delete(entry.id);
+        if (queued.size > remaining) status(strings.queueLimit.replace('{0}', remaining));
+      }
+      if (section === 'comments' && !body.querySelector('textarea:focus')) {
+        refresh();
+        return;
+      }
+      // Updating the other rows must not replace a focused input or interrupt IME composition.
+      if (section === 'comments') {
+        const entries = new Map(comments.map(entry => [entry.id, entry]));
+        for (const row of body.querySelectorAll('.slide-comment-target')) {
+          if (!row.querySelector('.slide-editor-field, .slide-draft-state')) continue;
+          const entry = entries.get(row.querySelector('.slide-comment-jump').dataset.commentId);
+          if (entry) showDraftState(row, entry);
+        }
+      }
+      signal();
+      drawPins();
+    },
     objectTitle: (id) => {
       const item = slide().shapes.find((candidate) => candidate.id === id);
       return item ? inspectorTitle(item) : undefined;

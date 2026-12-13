@@ -1,11 +1,8 @@
 // Exercise real preference persistence and emitted native UI/controller lifecycles.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-} }).outputText;
+const { ts, compileModule } = require('./arkts-test.cjs');
+const compile = source => compileModule(source, { decorators: true });
 let disk = new Map(), working = new Map(), failFlush = false;
 const store = { getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
   putSync: (key, value) => working.set(key, value), flushSync() {
@@ -24,10 +21,11 @@ function load(relative) {
   return exports;
 }
 const Preferences = load('services/OnboardingPreferences').OnboardingPreferences;
+const { isOnboardingCandidate } = load('model/Onboarding');
 const fresh = () => ({ config: { configured: false }, threads: [], projects: [], providerProfiles: [] });
 const ready = { ...fresh(), config: { configured: true }, providerProfiles: [{ id: 'saved' }] };
 let preferences = new Preferences({});
-assert.equal(preferences.resumeStep(fresh()), 1);
+assert.equal(preferences.resumeStep(isOnboardingCandidate(fresh())), 1);
 for (const data of [
   ready, { ...fresh(), providerProfiles: [{ id: 'saved' }] }, { ...fresh(), projects: [{ id: 'project' }] },
   { ...fresh(), threads: [{ messages: [{ content: 'saved chat' }] }] },
@@ -37,33 +35,33 @@ for (const data of [
   ...['archived', 'pinned', 'titleEdited', 'parentThreadId'].map(key => ({ ...fresh(), threads: [{ messages: [], [key]: true }] })),
   { ...fresh(), threads: [{ messages: [], references: [{ threadId: 'source' }] }] },
   { ...fresh(), threads: [{ messages: [] }, { messages: [] }] }
-]) assert.equal(preferences.resumeStep(data), 0, 'Returning users and unsent work must be left alone');
+]) assert.equal(preferences.resumeStep(isOnboardingCandidate(data)), 0, 'Returning users and unsent work must be left alone');
 preferences.reach(3);
-assert.equal(preferences.resumeStep(ready), 0, 'A manual walkthrough does not enroll returning users');
+assert.equal(preferences.resumeStep(isOnboardingCandidate(ready)), 0, 'A manual walkthrough does not enroll returning users');
 failFlush = true;
 assert.throws(() => preferences.begin(), /preference write failed/);
-assert.equal(preferences.resumeStep(ready), 0);
+assert.equal(preferences.resumeStep(isOnboardingCandidate(ready)), 0);
 failFlush = false;
 preferences.begin();
 preferences.reach(2);
 failFlush = true;
 assert.throws(() => preferences.reach(3), /preference write failed/);
-assert.equal(preferences.resumeStep(fresh()), 2);
+assert.equal(preferences.resumeStep(isOnboardingCandidate(fresh())), 2);
 failFlush = false;
 preferences.reach(4);
 preferences.reach(2);
 working = new Map(disk);
 preferences = new Preferences({});
-assert.equal(preferences.resumeStep(ready), 4, 'Restart after provider save keeps the completion page pending');
+assert.equal(preferences.resumeStep(isOnboardingCandidate(ready)), 4, 'Restart after provider save keeps the completion page pending');
 failFlush = true;
 assert.throws(() => preferences.complete(), /preference write failed/);
-assert.equal(preferences.resumeStep(ready), 4);
+assert.equal(preferences.resumeStep(isOnboardingCandidate(ready)), 4);
 failFlush = false;
 preferences.complete();
 working = new Map(disk);
-assert.equal(new Preferences({}).resumeStep(fresh()), 0);
+assert.equal(new Preferences({}).resumeStep(isOnboardingCandidate(fresh())), 0);
 working = new Map([['onboardingComplete', true]]);
-assert.equal(new Preferences({}).resumeStep(fresh()), 0, 'Existing completed installations upgrade without prompting');
+assert.equal(new Preferences({}).resumeStep(isOnboardingCandidate(fresh())), 0, 'Existing completed installations upgrade without prompting');
 console.log('PASS first-use and upgrade gating, durable checkpoints, provider-ready resumption, and failed-write rollback');
 
 
@@ -146,6 +144,7 @@ assert.equal(mascot.dragging, true); assert.equal(mascot.dragX, -64,
   'Expression changes must preserve a held gesture and the same animation instance');
 mascot.mood = 'surprised'; mascot.moodChanged(); const wideEye = mascot.eyeScaleY();
 mascot.mood = 'focused'; mascot.moodChanged(); assert.equal(mascot.expression(), 'surprised', 'Dragging takes precedence over the background mood');
+assert.equal(mascot.eyeScaleY(), wideEye, 'A held expression keeps its eye height');
 mascot.mood = 'happy'; mascot.moodChanged(); assert.equal(mascot.smileOpacity(), 0, 'Held drag keeps its surprised expression');
 mascot.mood = 'neutral'; mascot.moodChanged(); assert.equal(mascot.smileOpacity(), 0);
 assert.equal(animations.length, 1, 'A mood change must not recreate the continuous animator');
@@ -257,7 +256,7 @@ function page() {
   const view = Object.assign(probe('pages/Index', 'Index',
     ['offerOnboarding', 'openOnboarding', 'moveOnboarding', 'closeOnboarding', 'syncNavigationLocale'],
     { ShareInbox: { peek: () => undefined } }), {
-    app: { ready: true, exportSnapshot: fresh },
+    app: { ready: true, onboardingCandidate: true },
     onboardingPreferences: () => store,
     getUIContext: () => ({ getHostContext: () => ({}) }),
     refreshModelCatalogs: () => events.push('catalog'),
@@ -425,7 +424,7 @@ function testPreferenceMotion() {
   const { SegmentedMotion } = load('common/SegmentedMotion');
   const segmented = Object.assign(probe('common/Widgets', 'Segmented', [
     'stopAnimation', 'target', 'resetGeometry', 'syncSelection', 'motionChanged'
-  ], { SegmentedMotion }), {
+  ], { SegmentedMotion, IS_PC: false }), {
     options: ['跟随系统', '简体中文', 'English'], selected: 0,
     gap: 0, trackWidth: 300, segmentWidth: 0, generation: 0, appearance: { effectStrength: 1 },
     getUIContext: () => ({ createAnimator() {
@@ -460,6 +459,22 @@ function testPreferenceMotion() {
   assert.equal(frames.length, 2, 'Effects-off selection completes without an animator');
   assert.deepEqual([segmented.thumbLeft, segmented.thumbRight], [0, 100]);
   console.log('PASS preference selection motion survives relabeling, rapid retargeting and effects-off mode');
+  const from = { left: 100, right: 198 }, to = { left: 5, right: 103 };
+  assert.equal(SegmentedMotion.duration(true, 0), 0);
+  assert.ok(SegmentedMotion.duration(true, 1) < SegmentedMotion.duration(false, 1));
+  assert.ok(SegmentedMotion.duration(false, 0.35) < SegmentedMotion.duration(true, 1));
+  let prev = from;
+  for (let i = 1; i <= 40; i++) {
+    const next = SegmentedMotion.sample(from, to, i / 40, false);
+    assert.ok(Math.abs(next.right - next.left - 98) < 1e-6);
+    assert.ok(next.left <= prev.left && next.left >= to.left);
+    prev = next;
+  }
+  const interrupted = SegmentedMotion.sample(from, to, 0.2);
+  assert.ok(interrupted.right - interrupted.left > 98);
+  assert.deepEqual({ ...SegmentedMotion.sample(interrupted, from, 0, false) }, { ...interrupted });
+  assert.deepEqual({ ...SegmentedMotion.sample(interrupted, from, 1, false) }, from);
+  console.log('PASS fixed-width desktop and gentle segments move monotonically and accept interrupted touch frames');
 }
 
 function testCelebration() {

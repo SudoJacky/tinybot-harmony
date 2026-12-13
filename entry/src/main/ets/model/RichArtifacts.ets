@@ -88,3 +88,28 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
   if (rows.length > 200 || rows.some((item) => item.length > 50)) { throw new Error(t("表格预览最多 200 行、50 列，请缩小文件或查看源码。")); }
   return rows;
 }
+
+// Do not coerce identifiers such as 0012, or call an empty column numeric.
+export function numericDelimitedColumns(grid: string[][]): boolean[] {
+  return (grid[0] || []).map((_label: string, index: number) => {
+    let present = false;
+    for (let row = 1; row < grid.length; row++) {
+      const value = grid[row][index]?.trim();
+      if (!value) { continue; }
+      if (!/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(Number(value))) { return false; }
+      present = true;
+    }
+    return present;
+  });
+}
+
+export function sortedDelimitedRows(grid: string[][], column: number, ascending: boolean, numeric: boolean[]): string[][] {
+  const rows = grid.slice(1);
+  if (column < 0) { return rows; }
+  return rows.sort((left, right) => {
+    const a = left[column]?.trim() || '';
+    const b = right[column]?.trim() || '';
+    if (!a || !b) { return Number(!a) - Number(!b); }
+    return (ascending ? 1 : -1) * (numeric[column] ? Number(a) - Number(b) : a.localeCompare(b));
+  });
+}

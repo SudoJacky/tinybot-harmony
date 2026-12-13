@@ -5,7 +5,10 @@ import { isConfigurationName } from './ConfigurationValue';
 export type AgentMode = 'full' | 'custom';
 export const AGENT_MODES: AgentMode[] = ['full', 'custom'];
 // Tools that no longer exist but may still appear in saved selections.
-export const REMOVED_TOOL_NAMES: string[] = ['generate_image', 'read_tool_result', 'publish_data_view', 'run_job', 'list_mini_apps', 'publish_mini_app'];
+const RETIRED_TEAM_TOOLS: string[] = ['team_recruit', 'team_wait', 'team_inspect', 'team_read_result', 'team_control', 'team_resume',
+  'team_complete_task', 'team_list_messages', 'team_read_message'];
+export const REMOVED_TOOL_NAMES: string[] = ['generate_image', 'read_tool_result', 'publish_data_view', 'run_job', 'list_mini_apps', 'publish_mini_app']
+  .concat(RETIRED_TEAM_TOOLS);
 export interface ToolSelection { agentMode?: string; disabledTools?: string[]; }
 
 export function validateAgentMode(mode: string): void {
@@ -41,7 +44,8 @@ export function toolEnabled(name: string, selection: ToolSelection): boolean {
 export function normalizeDisabledTools(names: string[]): string[] {
   // The retired chart tool shared the preview switch; retain that denial on upgrade.
   const migrated = names.concat(names.includes('publish_data_view') ? ['publish_preview'] : [],
-    names.includes('run_job') ? ['execute_code'] : []);
+    names.includes('run_job') ? ['execute_code'] : [],
+    names.some((name) => RETIRED_TEAM_TOOLS.includes(name)) ? ['team_task_list'] : []);
   return names.filter((name) => !knownDisabledTool(name)).concat(TOOL_CAPABILITIES.filter((capability) => capability.tools.some((name) => migrated.includes(name)))
     .flatMap((capability) => capability.tools));
 }

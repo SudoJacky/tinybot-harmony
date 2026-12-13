@@ -1,16 +1,13 @@
 // Build first: exercise the emitted ArkUI lifecycle methods, with deterministic visibility and timers.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const srcRoot = path.join(root, 'entry/src/main/ets'), cache = new Map();
 function load(name) {
   const file = path.resolve(name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: c => c, DataOperationType: { ADD: 'add', DELETE: 'delete', RELOAD: 'reload' },
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Observed: c => c, DataOperationType: { ADD: 'add', DELETE: 'delete', RELOAD: 'reload' },
     require: id => load(path.resolve(path.dirname(file), id)) });
   return exports;
 }
@@ -24,9 +21,7 @@ function native(file, name, methods, context) {
   const selected = component.members.filter(n => methods.includes(n.name?.getText(tree)));
   assert.equal(selected.length, methods.length);
   context.exports = {};
-  vm.runInNewContext(ts.transpileModule('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, context);
+  vm.runInNewContext(compileScript('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;'), context);
   return context.exports.Probe;
 }
 const { uiParts, UiCompiler, copyUiValues, validateUiState } = from('model/InteractiveUi');
@@ -61,6 +56,31 @@ assert.equal(latestPreviewIds(revisions).length, 1);
 assert.equal(revisions.flatMap(m => stepPreviews(m.id, m.steps[0], 0, latestPreviewIds(revisions))).filter(p => !p.superseded).length, 1);
 assert.equal(stepPreviews('c', messages[2].steps[0], 0, latest).length, 0);
 console.log('PASS repeated and failed publications, distinct artifacts, immutable history and original multi-surface state keys');
+
+{
+  const view = new ThreadViewModel({ id: 'published', title: 'Published', updatedAt: 0, messages: structuredClone(messages).map(m =>
+    ({ ...m, role: 'assistant', content: '', status: 'complete', error: '' })) });
+  const oldReceipt = view.messages[0].steps[0].tools[0];
+  const output = oldReceipt.output;
+  let historicalReads = 0;
+  Object.defineProperty(oldReceipt, 'output', { get() { historicalReads++; return output; } });
+  const latest = view.latestPreviewIds;
+  const call = { id: 'script', type: 'function', function: { name: 'execute_code', arguments: '{}' } };
+  const container = { call, status: 'running', output: '' };
+  const data = { id: 'd', role: 'assistant', content: '', error: '', status: 'generating', steps: [{ content: '', tools: [container] }] };
+  view.updateTranscript({ start: 3, moveToFront: false, messages: [{ data, selected: 0, count: 1 }] });
+  for (let index = 0; index < 50; index++) view.updateMessage({ ...data, content: 'Narration ' + index });
+  assert.equal(view.latestPreviewIds, latest);
+  const nested = { call: { ...call, id: 'nested' }, status: 'complete', output: '',
+    children: [publication('v4', 'art.svg', surface('Nested'))] };
+  view.updateMessageTool('d', 0, nested, 'script');
+  assert.deepEqual(Array.from(view.latestPreviewIds), ['d:v4', 'a:other']);
+  assert.ok(view.messages.at(-1).timeline.some(entry => entry.kind === 'text'), 'A nested publication adds its preview timeline entry');
+  view.updateTranscript({ start: 3, moveToFront: false, messages: [] });
+  assert.deepEqual(Array.from(view.latestPreviewIds), ['b:v2', 'a:other'], 'Removing the suffix restores the last visible revision');
+  assert.equal(historicalReads, 0, 'Current-row updates never parse retained publication receipts again');
+  console.log('PASS preview revisions follow nested tool completion and suffix changes without rereading historical receipts');
+}
 
 const data = { id: 'thread', title: 'Test', updatedAt: 0, messages: messages.map(m => ({ ...m, role: 'assistant', content: '', status: 'complete', error: '' })) };
 const thread = new ThreadViewModel(data), source = new MessageListSource();
@@ -100,7 +120,8 @@ console.log('PASS lazy row identity, retained disclosure/height state, thread sw
   const shared = thread.messages[1];
   shared.processOpen = true;
   source.update(thread.id, thread.messages, 2);
-  thread.applyTurnVersion({ start: 2, updatedAt: 2, queuePaused: true, messages: [
+  thread.updateMetadata({ ...data, updatedAt: 2, queuePaused: true });
+  thread.updateTranscript({ start: 2, moveToFront: false, messages: [
     { data: message('revision'), selected: 1, count: 2 }, { data: message('followup'), selected: 0, count: 1 }
   ] });
   source.update(thread.id, thread.messages, 3, true);
@@ -111,7 +132,8 @@ console.log('PASS lazy row identity, retained disclosure/height state, thread sw
   assert.equal(source.getData(1).versionIndex, 1);
   assert.equal(source.getData(1).versionCount, 2);
   assert.equal(thread.queuePaused, true);
-  thread.applyTurnVersion({ start: 2, updatedAt: 3, queuePaused: true, messages: [
+  thread.updateMetadata({ ...data, updatedAt: 3, queuePaused: true });
+  thread.updateTranscript({ start: 2, moveToFront: false, messages: [
     { data: message('original'), selected: 0, count: 2 }
   ] });
   source.update(thread.id, thread.messages, 2, true);
@@ -119,6 +141,18 @@ console.log('PASS lazy row identity, retained disclosure/height state, thread sw
   assert.equal(source.getData(0), shared);
   assert.equal(source.getData(1).id, 'original');
   console.log('PASS version changes replace only the displayed suffix, including longer and shorter continuations');
+}
+
+{
+  const row = id => ({ id, role: 'assistant', content: id, status: 'complete', error: '' });
+  const thread = new ThreadViewModel({ ...data, messages: [row('before')] });
+  const source = new MessageListSource();
+  const project = (index, record) => thread.messageAt(index, record);
+  source.update(thread.id, thread.records, 1, false, 1, project);
+  thread.updateTranscript({ start: 0, messages: [{ data: row('after'), selected: 0, count: 1 }] });
+  assert.equal(source.getData(0).id, 'before', 'An outgoing source never projects the replacement under the old row');
+  source.update(thread.id, thread.records, 1, true, 1, project);
+  assert.equal(source.getData(0).id, 'after');
 }
 
 {
@@ -154,9 +188,7 @@ console.log('PASS lazy row identity, retained disclosure/height state, thread sw
     clearTimeout(id) { timers.delete(id); } };
   const frame = () => { for (const [id, timer] of [...timers]) { if (timer.delay === 16) { timers.delete(id); timer.fn(); } } };
   const resources = { exports: {}, require: () => ({ Diagnostics: { log() {} } }), ...clock };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(srcRoot, 'services/MermaidResources.ets'), 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS }
-  }).outputText, resources);
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(srcRoot, 'services/MermaidResources.ets'), 'utf8')), resources);
   const { mermaidStartup, mermaidPreviews, mermaidPreviewHasContent } = resources.exports;
   const Mermaid = native('MermaidView', 'MermaidView', ['aboutToAppear', 'activate', 'aboutToDisappear', 'available', 'snapshotKey', 'releasePreview'], {
     mermaidStartup, mermaidPreviews, ...clock,
@@ -220,7 +252,7 @@ const logs = [], context = { Diagnostics: from('model/Diagnostics').Diagnostics,
   webview: { WebviewController: class { constructor() { controllers++; this.activations = 0; this.pauses = 0; }
     onActive() { this.activations++; } onInactive() { this.pauses++; }
     loadData() { this.loads = (this.loads || 0) + 1; } } },
-  webUiAssets: async () => ['fixture runtime', ''],
+  webUiAssets: async () => ({ runtime: 'fixture runtime', three: '' }),
   setTimeout(fn, delay) { const id = ++sequence; timers.set(id, { fn, at: now + delay }); return id; },
   clearTimeout(id) { timers.delete(id); }
 };
@@ -421,16 +453,17 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
   const deferred = make({ visible: true, attached: true,
     getUIContext: () => ({ getHostContext: () => ({}) }) });
   deferred.aboutToAppear();
+  const originalAssets = context.webUiAssets;
   let assetsReady;
   context.webUiAssets = () => new Promise(resolve => { assetsReady = resolve; });
   const preparing = deferred.restart();
   for (let i = 0; i < 4; i++) { await Promise.resolve(); }
   assert.ok(assetsReady);
   deferred.scrolling = true; deferred.visibilityChanged();
-  assetsReady(['fixture runtime', '']); await preparing;
+  assetsReady(await originalAssets()); await preparing;
   assert.equal(deferred.controller.loads || 0, 0, 'Scrolling that starts during asset IO must defer loadData');
   assert.equal(deferred.reloadPending, true);
-  context.webUiAssets = async () => ['fixture runtime', ''];
+  context.webUiAssets = originalAssets;
   deferred.scrolling = false; deferred.visibilityChanged();
   for (let i = 0; i < 8; i++) { await Promise.resolve(); }
   assert.equal(deferred.controller.loads, 1); assert.equal(deferred.reloadPending, false);

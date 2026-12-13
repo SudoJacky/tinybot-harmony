@@ -2,8 +2,7 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const assert = require('node:assert/strict'), zlib = require('node:zlib');
 const { TextEncoder, TextDecoder } = require('node:util');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const files = new Map(), writes = [], removed = [], released = [], draws = [], captureOrder = [];
 const exportLogs = [];
 const encoded = [], decoded = [];
@@ -51,8 +50,7 @@ function load(name) {
   };
   const exports = {}; cache.set(name, exports);
   const source = fs.readFileSync(path.join(root, 'entry/src/main/ets', name + '.ets'), 'utf8');
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2021 } }).outputText, {
+  vm.runInNewContext(compileModule(source), {
     exports, Uint8Array, ArrayBuffer, DataView, console,
     require: id => native[id] || load(path.posix.normalize(path.posix.join(path.posix.dirname(name), id)))
   }, { filename: name });
@@ -139,6 +137,18 @@ function crc32(bytes) {
   assert.equal(selectable.messages[0].content, 'first', 'export snapshot cannot mutate source messages');
   assert.throws(() => selectedConversation(selectable, []), /请至少选择/);
   assert.throws(() => selectedConversation(selectable, ['missing']), /请至少选择/);
+  const manyMessages = Array.from({ length: 2000 }, (_, index) => ({ id: String(index), role: 'user', content: 'text' }));
+  let selectionReads = 0;
+  const manyIds = new Proxy(manyMessages.map(message => message.id).reverse(), {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) selectionReads++;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const longSelection = selectedConversation({ ...selectable, messages: manyMessages }, manyIds);
+  assert.equal(longSelection.messages.length, 2000);
+  assert.equal(longSelection.messages[0].id, '0');
+  assert.equal(selectionReads, 2000, 'each selection ID is read once');
   assert.equal(conversationFileName('a/b:c', 'png'), 'a_b_c.png');
   const processMessage = { id: 'answer', role: 'assistant', status: 'complete', error: 'PRIVATE diagnostic',
     content: 'PRIVATE narration\n\nFinal body', steps: [
@@ -222,6 +232,21 @@ function crc32(bytes) {
   assert.equal(decoded.length, 2, 'only sections beyond the memory budget need decoding');
   assert.deepEqual(draws.slice(longExportStart).map(rect => rect.top), [0, 3000, 6000]);
   assert.ok(decoded.every(path => !files.has(path)));
+  const { Cancellation } = load('services/Cancellation');
+  const cancellation = new Cancellation(), progress = [];
+  const releasesBeforeCancel = released.length;
+  const filesBeforeCancel = [...files.keys()];
+  const logsBeforeCancel = exportLogs.length;
+  let captured = 0;
+  await assert.rejects(conversationImage(context, sections, async () => {
+    if (++captured === 3) cancellation.cancel();
+    return { getImageInfo: async () => ({ size: { width: 720, height: 3000 } }),
+      getPixelBytesNumber: () => 720 * 3000 * 4, release: async () => released.push('cancelled-capture') };
+  }, undefined, { cancellation, onProgress: (completed, total) => progress.push([completed, total]) }), { code: 'CANCELLED' });
+  assert.deepEqual(progress, [0, 1, 2].map(completed => [completed, sections.length * 2 + 1]));
+  assert.equal(released.slice(releasesBeforeCancel).filter(entry => entry === 'cancelled-capture').length, 3);
+  assert.deepEqual([...files.keys()], filesBeforeCancel, 'cancellation removes the spilled section');
+  assert.equal(exportLogs.length, logsBeforeCancel);
   files.delete(longExport.path);
 
   captureFailure = true;

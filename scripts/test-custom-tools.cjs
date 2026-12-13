@@ -1,35 +1,17 @@
-// Exercise real SessionService, AgentRuntime, tool dispatch and team workers.
+// Exercise real SessionService, AgentRuntime, tool dispatch and delegated sessions.
+const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
-const root = path.resolve('entry/src'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  if (file.endsWith('ChatTeamTools.ets')) source += '\nexport { EmployeeTools };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText,
-    { exports, Observed: cls => cls, setTimeout, clearTimeout, console, require: id => {
-      if (id === '@ohos/hypium') return {};
-      if (!id.startsWith('.')) throw Error('Unexpected platform dependency ' + id);
-      return load(path.resolve(path.dirname(file), id));
-    } }, { filename: file });
-  return exports;
-}
-const { Fixture, seed } = load(root + '/test/SessionService.test');
-const { ChatViewModel } = load(root + '/main/ets/viewmodel/ChatViewModel');
-const { TOOL_GROUPS, BASIC_FILE_TOOLS, TOOL_CAPABILITIES, OPTIONAL_TOOL_NAMES, MANAGED_TOOL_NAMES } = load(root + '/main/ets/model/ToolGroups');
-const { SkillTools } = load(root + '/main/ets/services/SkillTools');
-const { validateToolSelection, toolEnabled, normalizeDisabledTools } = load(root + '/main/ets/model/AgentMode');
-const { SelectedTools } = load(root + '/main/ets/services/SelectedTools');
-const { RuleTools } = load(root + '/main/ets/services/RuleTools');
-const { Cancellation } = load(root + '/main/ets/services/Cancellation');
-const { AgentRuntime } = load(root + '/main/ets/services/AgentRuntime');
-const { EmployeeTools } = load(root + '/main/ets/services/ChatTeamTools');
-const { ProviderRegistry } = load(root + '/main/ets/services/providers/ProviderRegistry');
-const { parseAppData } = load(root + '/main/ets/model/Conversation');
+const root = path.resolve('entry/src');
+const { ChatViewModel } = load('viewmodel/ChatViewModel');
+const { TOOL_GROUPS, BASIC_FILE_TOOLS, TOOL_CAPABILITIES, OPTIONAL_TOOL_NAMES, MANAGED_TOOL_NAMES } = load('model/ToolGroups');
+const { SkillTools } = load('services/SkillTools');
+const { validateToolSelection, toolEnabled, normalizeDisabledTools } = load('model/AgentMode');
+const { SelectedTools } = load('services/SelectedTools');
+const { RuleTools } = load('services/RuleTools');
+const { Cancellation } = load('services/Cancellation');
+const { AgentRuntime } = load('services/AgentRuntime');
+const { ProviderRegistry } = load('services/providers/ProviderRegistry');
+const { parseAppData } = load('model/Conversation');
 const clean = value => JSON.parse(JSON.stringify(value));
 const all = Array.from(TOOL_GROUPS.flatMap(group => group.tools));
 const optional = Array.from(OPTIONAL_TOOL_NAMES);
@@ -44,8 +26,9 @@ const executor = { async execute(code, catalog, invoke) {
 function fixture(data = seed()) {
   data.threads[0].titleEdited = true;
   const f = new Fixture(data), calls = [];
-  // These tools are added by SessionService/AgentRuntime or belong to workers.
-  const owned = ['memory', 'skill_manage', 'mcp_manage', 'orchestrate'];
+  // SessionService and AgentRuntime supply these definitions.
+  const owned = MANAGED_TOOL_NAMES.filter(name => !['search_user_guide', 'list_skills', 'read_skill'].includes(name))
+    .concat(['mcp_manage', 'orchestrate', 'session_search']);
   f.resources.agentTools = { definitions: () => all.filter(name => !name.startsWith('team_') && !owned.includes(name)).map(def),
     execute: async incoming => { calls.push(incoming.function.name); return JSON.stringify({ ok: true, content: '[1,2]' }); } };
   const registry = new ProviderRegistry(); registry.register(f.provider);
@@ -53,8 +36,10 @@ function fixture(data = seed()) {
   f.calls = calls; return f;
 }
 async function main() {
-  assert.equal(all.length, 66); assert.equal(new Set(all).size, 66); assert.equal(BASIC_FILE_TOOLS.length, 6);
-  assert.equal(optional.length, 55);
+  assert.equal(new Set(all).size, all.length, 'Each tool belongs to one permission group');
+  assert.deepEqual(all.slice().sort(), [...BASIC_FILE_TOOLS, ...MANAGED_TOOL_NAMES, ...optional].sort());
+  assert.equal(BASIC_FILE_TOOLS.length, 6);
+  assert.equal(optional.length, 51);
   for (const name of ['list_mail_accounts', 'search_mail', 'read_mail']) assert.ok(all.includes(name));
   assert.ok(!all.includes('list_mini_apps')); assert.ok(!all.includes('publish_mini_app'));
   const retiredApps = seed(); retiredApps.productivity.options.miniAppsEnabled = true;
@@ -78,7 +63,7 @@ async function main() {
   const legacyMixed = seed(); legacyMixed.threads[0].agentMode = 'custom';
   legacyMixed.threads[0].disabledTools = ['read_tool_result', 'read_attachment'];
   assert.deepEqual(Array.from(parseAppData(JSON.stringify(legacyMixed)).threads[0].disabledTools).sort(),
-    ['read_attachment', 'read_reference', 'view_image']);
+    ['read_attachment', 'read_reference', 'session_search', 'view_image']);
   const covered = Array.from(TOOL_CAPABILITIES.flatMap(capability => capability.tools));
   assert.equal(TOOL_CAPABILITIES.length, 15);
   assert.equal(new Set(covered).size, optional.length); assert.deepEqual(covered.slice().sort(), optional.slice().sort());
@@ -92,7 +77,7 @@ async function main() {
   assert.equal(JSON.parse(await skillTools.execute(call('read_skill',{name:'enabled'}),new Cancellation())).content,'Enabled instructions');
   await assert.rejects(skillTools.execute(call('read_skill',{name:'disabled'}),new Cancellation()), error => error.code==='TOOL_UNAVAILABLE');
   assert.equal(JSON.parse(await skillTools.execute(call('list_skills'),new Cancellation())).find(skill => skill.name==='disabled').enabled,false);
-  const { seedBuiltinSkills } = load(root + '/main/ets/model/BuiltinSkills');
+  const { seedBuiltinSkills } = load('model/BuiltinSkills');
   const bundled = seed().extensions;
   seedBuiltinSkills(bundled);
   const nativeResources = path.resolve(root, 'main/resources/rawfile/skills');
@@ -159,8 +144,9 @@ async function main() {
   const readOnly = new RuleTools(selected, true);
   for (const name of ['memory','skill_manage']) assert.ok(!readOnly.definitions().some(tool => tool.function.name===name));
   await assert.rejects(readOnly.execute(call('write_file'), new Cancellation()), error => error.code === 'PERMISSION_DENIED');
-  assert.equal(toolEnabled('team_recruit', { agentMode: 'custom', disabledTools: ['team_complete_task'] }), false);
-  assert.equal(toolEnabled('team_resume', { agentMode: 'custom', disabledTools: ['team_complete_task'] }), false);
+  const legacyTeamDenial = { agentMode: 'custom', disabledTools: normalizeDisabledTools(['team_complete_task']) };
+  assert.equal(toolEnabled('team_task_create', legacyTeamDenial), false);
+  assert.equal(toolEnabled('subagent', legacyTeamDenial), true);
   console.log('PASS validated inventory, mandatory file tools, immutable selection, direct dispatch and permission intersection');
 
   const f = fixture(), app = new ChatViewModel(); await app.initialize(f.session);
@@ -209,7 +195,7 @@ async function main() {
   await sdk.session.setDisabledTools(optional); sdk.session.setDraft('basic files only'); await sdk.session.send();
   const basic = sdk.provider.requests.at(-1).tools;
   assert.deepEqual(Array.from(basic, item => item.function.name).sort(),
-    ['list_files','find_files','read_file','search_file_content','write_file','edit_file','search_user_guide','list_skills','read_skill','skill_manage'].sort());
+    Array.from(BASIC_FILE_TOOLS).concat(MANAGED_TOOL_NAMES.filter(name => name !== 'memory')).sort());
   for (const name of ['list_files', 'find_files', 'search_file_content']) assert.ok(basic.some(tool => tool.function.name === name));
   console.log('PASS SDK children respect custom selection and disabling orchestration retains direct file tools');
 
@@ -234,17 +220,6 @@ async function main() {
   assert.equal(persisted.threads[0].messages.at(-1).steps[0].tools[0].children[0].children[0].status, 'complete');
   console.log('PASS nested workspace receipts reach the live chat and survive persistence');
 
-  const base = { definitions: () => [def('execute_code')], execute: async (_call, _signal, context) => context.workspaceWrite };
-  for (const [role, expected] of [['execution', undefined], ['research', 'text'], ['review', 'none']]) {
-    const worker = new EmployeeTools(base, role, null, null, null);
-    const scope = { execution: {}, executeChild: async () => {} };
-    assert.equal(await worker.execute(call('execute_code'), new Cancellation(), scope), expected);
-    assert.equal(await worker.execute(call('execute_code'), new Cancellation(), { ...scope, workspaceWrite: 'none' }), 'none');
-    const gated = new EmployeeTools(new RuleTools(base, true), role, null, null, null);
-    assert.equal(await gated.execute(call('execute_code'), new Cancellation(), scope), 'none');
-  }
-  console.log('PASS workspace script access is narrowed by both Team role and global read-only mode');
-
   const frozen = fixture(); await frozen.session.initialize(); await frozen.session.setToolEnabled('read_web', false);
   let enter, release; const entered = new Promise(resolve => { enter = resolve; }); const held = new Promise(resolve => { release = resolve; });
   frozen.provider.respond = async () => { enter(); await held; return reply(); };
@@ -253,40 +228,46 @@ async function main() {
   release(); await running; assert.ok(frozen.session.active.disabledTools.includes('read_web'));
   console.log('PASS a running task cannot change mode or tool selection');
 
-  const team = fixture(); await team.session.initialize(); await team.session.setTeamEnabled(true);
+  const team = fixture(); await team.session.initialize();
   await team.session.setToolEnabled('execute_code', false); await team.session.setToolEnabled('orchestrate', false);
   let parentCalls = 0, workerCalls = 0;
   team.provider.respond = async index => {
     const request = team.provider.requests[index], names = request.tools.map(item => item.function.name);
-    if (names.includes('team_complete_task')) {
-      workerCalls++; assert.ok(!names.includes('execute_code')); assert.ok(!names.includes('orchestrate'));
-      return workerCalls === 1 ? reply(call('team_complete_task', { summary: 'reviewed', unresolved: [], artifacts: [] })) : reply();
+    if (request.usageOrigin.threadId !== team.session.active.id) {
+      workerCalls++;
+      assert.ok(!names.includes('execute_code') && !names.includes('orchestrate'));
+      assert.ok(names.includes('team_task_list'));
+      return { content: 'Reviewed files', toolCalls: [] };
     }
-    if (parentCalls++ === 0) return reply(call('team_recruit', { goal: 'review', members: [{ id: 'worker', instructions: 'Read and report', toolProfile: 'research' }],
-      tasks: [{ id: 'task', memberId: 'worker', title: 'Review', instructions: 'Read and report', dependencies: [] }] }));
-    if (parentCalls === 2) return reply(call('team_wait', { runId: team.session.active.teams[0].id, waitFor: 'all_tasks' }));
+    if (parentCalls++ === 0) return reply(call('subagent', { name: 'worker', prompt: 'Read and report' }));
+    if (!request.messages.some(message => message.content.includes('Reviewed files'))) {
+      return reply(call('wait_agent', { timeout_ms: 10000 }));
+    }
     return reply();
   };
-  team.session.setDraft('review with team'); await team.session.send();
-  assert.equal(workerCalls, 2); assert.equal(team.session.active.teams[0].status, 'completed');
-  await team.session.setToolEnabled('team_complete_task', false);
-  team.provider.respond = async () => reply(); team.session.setDraft('handoff disabled'); await team.session.send();
+  team.session.setDraft('review with team'); await team.session.send(); await team.session.waitForIdle();
+  assert.equal(workerCalls, 1); assert.equal(team.session.active.subagentIds.length, 1);
+  assert.ok(team.provider.requests.some(request => request.usageOrigin.threadId === team.session.active.id &&
+    request.messages.some(message => message.content.includes('Reviewed files'))));
+  await team.session.setToolEnabled('team_task_list', false);
+  team.provider.respond = async () => reply(); team.session.setDraft('task board hidden'); await team.session.send();
   const catalog = team.provider.requests.at(-1).tools.map(item => item.function.name);
-  assert.ok(!catalog.includes('team_recruit')); assert.ok(!catalog.includes('team_resume'));
-  console.log('PASS real team workers inherit tool selection and required handoff gates team dispatch');
+  assert.ok(!catalog.includes('team_task_list') && !catalog.includes('team_task_create'));
+  assert.ok(catalog.includes('subagent') && catalog.includes('wait_agent'));
+  console.log('PASS real subagents inherit tool selection and the task board can be disabled independently');
 
   const memoryData = seed(); memoryData.productivity.options.autoMemory = true;
   memoryData.threads[0].agentMode='custom'; memoryData.threads[0].disabledTools=['memory'];
   const memory = fixture(memoryData); await memory.session.initialize(); await memory.session.setDisabledTools(optional);
-  let reviews=0; memory.session.reviewMemory = async () => { reviews++; };
   memory.provider.respond = async index => index===0 ? reply(call('memory',{operations:[]})) : reply();
   memory.session.setDraft('remember this'); await memory.session.send();
   assert.ok(memory.provider.requests[0].tools.some(tool => tool.function.name==='memory'));
-  assert.equal(memory.session.active.messages.at(-1).steps[0].tools[0].status,'complete'); assert.equal(reviews,1);
+  assert.equal(memory.session.active.messages.at(-1).steps[0].tools[0].status,'complete');
+  assert.equal(memory.session.active.memoryPending?.length, 1, 'Short conversations queue a later review');
   await memory.session.setSettingsToggle('autoMemory',false);
   memory.provider.respond=async()=>reply(); memory.session.setDraft('memory off'); await memory.session.send();
   assert.ok(!memory.provider.requests.at(-1).tools.some(tool => tool.function.name==='memory'));
-  assert.equal(reviews,1);
+  assert.ok(!memory.session.active.memoryPending?.length, 'Disabling autoMemory clears pending reviews and queues no new work');
   assert.equal(memory.session.active.messages.at(-1).status, 'complete');
   console.log('PASS autoMemory is the single switch for memory tools/background review, including legacy overrides and all optional capabilities off');
 }

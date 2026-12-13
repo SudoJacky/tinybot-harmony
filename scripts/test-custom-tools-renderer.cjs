@@ -1,19 +1,14 @@
 // Run after devecocli build. Exercise emitted ArkUI callbacks with keyed reuse.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve('entry/src/main/ets');
 const source = root + '/views/CustomToolsPanel.ets';
 const emitted = path.resolve('entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/CustomToolsPanel.ts');
 assert.ok(fs.existsSync(emitted) && fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build CustomToolsPanel before this test.');
 const groups = {};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(root + '/model/ToolGroups.ets', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: groups });
+vm.runInNewContext(compileModule(fs.readFileSync(root + '/model/ToolGroups.ets', 'utf8')), { exports: groups });
 const mode = {};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(root + '/model/AgentMode.ets', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: mode, require: id => id.includes('ToolGroups') ? groups : { t: text => text } });
+vm.runInNewContext(compileModule(fs.readFileSync(root + '/model/AgentMode.ets', 'utf8')), { exports: mode, require: id => id.includes('ToolGroups') ? groups : { t: text => text } });
 let serial = 0, current;
 class Property { constructor(value) { this.value = value; } get() { return this.value; } set(value) { this.value = value; } }
 class ViewPU {
@@ -56,9 +51,7 @@ const globals = { exports: {}, ViewPU, SynchedPropertyNesedObjectPU: Property, O
   }
 };
 for (const kind of ['Scroll', 'Column', 'Row', 'Text', 'Button', 'ForEach', 'If', 'Blank', '__Common__']) globals[kind] = ui(kind);
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, globals, { filename: emitted });
+vm.runInNewContext(compileModule(fs.readFileSync(emitted, 'utf8')), globals, { filename: emitted });
 const thread = { agentMode: 'custom', disabledTools: [], archived: false }, app = { busy: false, saveError: '',
   setToolEnabled: async (name, enabled) => {
     const members = groups.TOOL_CAPABILITIES.find(capability => capability.tools.includes(name)).tools;
@@ -110,9 +103,7 @@ const button = id => [...buttons.values()].find(value => value.id === id);
     if (id.includes('CustomToolsPanel&')) return { CustomToolsPanel: Child };
     return originalRequire(id);
   } };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(scopeEmitted, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, scopeGlobals, { filename: scopeEmitted });
+  vm.runInNewContext(compileModule(fs.readFileSync(scopeEmitted, 'utf8')), scopeGlobals, { filename: scopeEmitted });
   const currentThread = { id: 'current', agentMode: 'full', archived: false, disabledTools: ['read_web'] };
   const calls = [];
   const scopeApp = { ready: true, busy: false, saveError: '', active: currentThread,

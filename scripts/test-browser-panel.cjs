@@ -1,7 +1,6 @@
 // Run after devecocli build; exercise the actual emitted address callbacks and system-back handler.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 function emitted(relative) {
   const source = path.join(root, 'entry/src/main/ets', relative + '.ets');
@@ -30,12 +29,10 @@ function findPresentation(node) {
 }
 findPresentation(indexTree); assert.ok(presentCallback, 'Preview capture must be able to present the browser');
 const presentationExports = {};
-vm.runInNewContext(ts.transpileModule('export function callback(){return (' + presentCallback + ');}', {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: presentationExports });
-const presented = { owner: 'agent', expanded: false, tab: '', setBrowserExpanded(value) { this.expanded = value; }, openDetailTab(value) { this.tab = value; } };
+vm.runInNewContext(compileModule('export function callback(){return (' + presentCallback + ');}'), { exports: presentationExports });
+const presented = { owner: 'agent', tab: '', revealBrowserTab() { this.tab = 'browser'; } };
 presentationExports.callback.call(presented)();
-assert.equal(presented.expanded, true); assert.equal(presented.tab, 'browser'); assert.equal(presented.owner, 'agent');
+assert.equal(presented.tab, 'browser'); assert.equal(presented.owner, 'agent');
 console.log('PASS emitted preview presentation expands the browser and selects its tab without taking control');
 const back = index.members.find(n => n.name?.getText(indexTree) === 'onBackPress').body.getText(indexTree);
 const navigate = panelClass.members.find(n => n.name?.getText(panelTree) === 'navigate').body.getText(panelTree);
@@ -50,9 +47,7 @@ feedback(panelTree);
 assert.equal(feedbackStatements.length, 1);
 const feedbackExports = {}, marker = {};
 const markerUi = new Proxy({}, { get: (_, name) => (...args) => { marker[name] = args[0]; } });
-vm.runInNewContext(ts.transpileModule(`export function marker() { return (${feedbackStatements[0]}); }`, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: feedbackExports, Stack: markerUi, Circle: new Proxy({}, { get: () => () => {} }),
+vm.runInNewContext(compileModule(`export function marker() { return (${feedbackStatements[0]}); }`), { exports: feedbackExports, Stack: markerUi, Circle: new Proxy({}, { get: () => () => {} }),
   HitTestMode: { None: 'pass-through' }, Motion: {},
   TransitionEffect: { OPACITY: { combine() { return this; }, animation() { return this; } }, scale() {}, asymmetric() {} } });
 const markerView = { webWidth: 400, webHeight: 600, appearance: {}, observeComponentCreation2(callback) { callback(1, true); } };
@@ -61,12 +56,12 @@ assert.equal(marker.position.x, 84); assert.equal(marker.position.y, 284);
 assert.equal(marker.hitTestBehavior, 'pass-through'); assert.equal(marker.accessibilityLevel, 'no');
 console.log('PASS emitted operation cue maps normalized coordinates onto the Web viewport and passes through input');
 const compiled = {};
-vm.runInNewContext(ts.transpileModule(`export function callbacks() {
+vm.runInNewContext(compileModule(`export function callbacks() {
   return { focus: ${handlers['TextInput.onFocus']}, blur: ${handlers['TextInput.onBlur']},
     change: ${handlers['TextInput.onChange']}, loaded: ${handlers['Web.onPageEnd']}, display: () => (${handlers['TextInput.create']}).text };
 }
 export function back() ${back}
-export function navigate() ${navigate}`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText,
+export function navigate() ${navigate}`),
   { exports: compiled, t: value => value, browserAddress: value => value });
 const browser = { url: 'https://example.com/', editingAddress: false, takeovers: 0, takeOver() { this.takeovers++; } };
 let navigated;
@@ -92,9 +87,9 @@ events.change('https://example.com/edited'); events.blur(); compiled.navigate.ca
 assert.equal(navigated, 'https://example.com/edited', 'The Go button must use the draft even after blur');
 events.loaded({ url: navigated }); assert.equal(panel.addressDirty, false); assert.equal(events.display(), navigated);
 let backwards = 0, collapsed = 0, cleared = 0;
-const view = { browserExpanded: true, detailPaneOpen: true, currentDetailTab: () => 'browser',
+const view = { detailPaneOpen: true, currentDetailTab: () => 'browser',
   browser: { editingAddress: false, owner: 'agent', userBack() { backwards++; return true; } },
-  hideBrowserTab() { collapsed++; this.browserExpanded = false; },
+  hideBrowserTab() { collapsed++; },
   getUIContext() { return { getFocusController() { return { clearFocus() { cleared++; } }; } }; } };
 assert.equal(compiled.back.call(view), true); assert.equal(backwards, 0); assert.equal(collapsed, 1);
 view.browser.owner = 'user'; compiled.back.call(view);
@@ -109,37 +104,33 @@ console.log('PASS emitted system back: dismiss editing, navigate user history, c
 const browserMethods = ['openBrowser', 'enableAndOpenBrowser'].map(name =>
   index.members.find(node => node.name?.getText(indexTree) === name).getText(indexTree)).join('\n');
 const pageExports = {};
-vm.runInNewContext(ts.transpileModule(`export class Page { ${browserMethods} }`, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: pageExports, t: value => value });
+vm.runInNewContext(compileModule(`export class Page { ${browserMethods} }`), { exports: pageExports, t: value => value });
 function page(policy) {
   const view = new pageExports.Page(), events = [];
   view.appearance = { surface: {} };
   view.browser = { policy, permissionSaving: false, openForUser() { events.push('open'); },
     report(message) { events.push(['report', message]); },
     async setEnabled() { events.push('save'); this.policy = 'enabled'; } };
-  view.setBrowserExpanded = value => events.push(['expanded', value]);
-  // Permission behavior is under test here; the tab side effect has its own suite.
-  view.openDetailTab = () => {};
+  view.revealBrowserTab = () => events.push('reveal');
   view.getUIContext = () => ({ showAlertDialog(dialog) { view.dialog = dialog; },
     getPromptAction: () => ({ showToast: value => events.push(['toast', value.message]) }) });
   return { view, events };
 }
 (async () => {
   let { view, events } = page('enabled'); view.openBrowser();
-  assert.deepEqual(events, ['open', ['expanded', true]]); assert.equal(view.dialog, undefined);
+  assert.deepEqual(events, ['open', 'reveal']); assert.equal(view.dialog, undefined);
   for (const policy of ['unset', 'disabled']) {
     ({ view, events } = page(policy)); view.openBrowser();
     assert.equal(events.length, 0); assert.ok(view.dialog);
     view.dialog.primaryButton.action(); assert.equal(events.length, 0);
     await view.dialog.secondaryButton.action();
-    assert.deepEqual(events, ['save', 'open', ['expanded', true]]);
+    assert.deepEqual(events, ['save', 'open', 'reveal']);
   }
   ({ view, events } = page('unset')); let saved;
   view.browser.setEnabled = async () => { await new Promise(resolve => { saved = resolve; }); view.browser.policy = 'enabled'; };
   view.openBrowser(); const enabling = view.dialog.secondaryButton.action();
   assert.equal(events.length, 0, 'Do not mount the browser before permission persists');
-  saved(); await enabling; assert.deepEqual(events, ['open', ['expanded', true]]);
+  saved(); await enabling; assert.deepEqual(events, ['open', 'reveal']);
   ({ view, events } = page('disabled'));
   view.browser.setEnabled = async () => { throw Error('permission disk error'); };
   view.openBrowser(); await view.dialog.secondaryButton.action();
@@ -156,15 +147,11 @@ const annotationClass = annotationTree.statements.find(node => ts.isClassDeclara
 function probe(tree, component, names, globals = {}) {
   const body = names.map(name => component.members.find(node => node.name?.getText(tree) === name).getText(tree)).join('\n');
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(`export class Probe { ${body} }`, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports, t: value => value, ...globals });
+  vm.runInNewContext(compileModule(`export class Probe { ${body} }`), { exports, t: value => value, ...globals });
   return new exports.Probe();
 }
 const annotationExports = {};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'entry/src/main/ets/model/BrowserAnnotation.ets'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true }
-}).outputText, { exports: annotationExports, Observed: value => value, require: () => ({ t: value => value }) });
+vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, 'entry/src/main/ets/model/BrowserAnnotation.ets'), 'utf8'), { decorators: true }), { exports: annotationExports, Observed: value => value, require: () => ({ t: value => value }) });
 const TouchType = { Down: 0, Move: 1, Up: 2, Cancel: 3 };
 (async () => {
   const geometry = [], logs = [];
@@ -174,9 +161,7 @@ const TouchType = { Down: 0, Move: 1, Up: 2, Cancel: 3 };
     const methods = workflowTree.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text));
     assert.equal(methods.length, names.length);
     const exports = {};
-    vm.runInNewContext(ts.transpileModule(methods.map(node => node.getText(workflowTree)).join('\n'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-    }).outputText, { exports, Diagnostics, renderBrowserAnnotation, BrowserAnnotation: annotationExports.BrowserAnnotation });
+    vm.runInNewContext(compileModule(methods.map(node => node.getText(workflowTree)).join('\n')), { exports, Diagnostics, renderBrowserAnnotation, BrowserAnnotation: annotationExports.BrowserAnnotation });
     return exports;
   }
   const areaHandlers = {};
@@ -188,9 +173,9 @@ const TouchType = { Down: 0, Move: 1, Up: 2, Cancel: 3 };
   }
   areas(annotationTree);
   const areaExports = {};
-  vm.runInNewContext(ts.transpileModule(`export function areaCallbacks() { return {
+  vm.runInNewContext(compileModule(`export function areaCallbacks() { return {
     frame: ${areaHandlers['Stack.onAreaChange']}, canvas: ${areaHandlers['Canvas.onAreaChange']}
-  }; }`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText, { exports: areaExports });
+  }; }`), { exports: areaExports });
   const layout = { captureWidth: 900, captureHeight: 1200, frameWidth: 0, frameHeight: 0, draw() {} };
   const area = areaExports.areaCallbacks.call(layout);
   area.frame({}, { width: 300, height: 600 }); area.canvas({}, { width: 0, height: 0 });

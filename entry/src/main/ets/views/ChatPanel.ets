@@ -1,8 +1,12 @@
+import { ReplyScroll } from '../common/ReplyScroll';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { FileAnnotationList } from './FileAnnotationList';
+import { FileAnnotation } from '../model/FileAnnotation';
 import { filePreviewIcon } from '../common/FileArtwork';
 import { KeyCode } from '@kit.InputKit';
+import { TextMatchLayout } from '../common/TextMatchLayout';
+import { Keycap } from '../common/Keycap';
 import { ChatShortcut, ChatShortcutAction, NavigationShortcut, chatShortcuts, handleDraftEnter } from '../common/KeyboardShortcuts';
 import { AdaptiveUi } from '../model/AdaptiveUi';
 import { materialMenuContent, materialMenuHeader } from '../common/MaterialMenu';
@@ -52,19 +56,23 @@ import { ToolApproval } from '../services/ToolApproval';
 import { BrowserSession } from '../services/BrowserSession';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
-import { ChatTeamCard } from './ChatTeamCard';
+import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
-import { MemoryDraftPanel } from './MemoryDraftPanel';
+import { MemoryDraftPanel, MessageMemories } from './MemoryDraftPanel';
+import { ConversationNavigator, MessageLocationBar } from './ConversationNavigator';
 import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { UiValues } from '../model/InteractiveUi';
 import { BubbleAnchor, TurnEditor } from './TurnEditor';
-import { MessageBubble } from './MessageBubble';
+import { MemoryAction, MessageBubble } from './MessageBubble';
 import { ImageViewer } from './ImageViewer';
 import { InputQueuePanel } from './InputQueuePanel';
 import { ContextDetails } from './ContextDetails';
-import { Btn, Font, Motion, Radius, Space, fileSize } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, fileSize, gradientColor, shortTime } from '../common/Theme';
+import { ChatHorizon } from './ChatHorizon';
+import { ProviderGlyph } from '../common/ProviderBrand';
 import { Banner, IconBadge, IconButton } from '../common/Widgets';
 import { WindowViewport } from '../viewmodel/WindowViewport';
+import { MessageData } from '../model/Conversation';
 import { MessageListSource } from '../viewmodel/MessageListSource';
 import { SendFrame, SendOrigin } from '../common/SendBubbleMotion';
 
@@ -77,7 +85,8 @@ class ChatLayoutFrame extends FrameCallback {
 
 interface PendingComposerAction { owner: number; threadId: string; run: () => void; }
 interface HistoryPageAnchor { threadId: string; messageId: string; y: number; }
-interface VersionEntrance { messages: MessageViewModel[]; ids: Set<string>; }
+interface ScrollSample { threadId: string; lifecycle: number; reachedEnd: boolean; resized: boolean; }
+interface VersionEntrance { messages: MessageData[]; ids: Set<string>; }
 
 const PHONE_COMPOSER_ACTION_SIZE: number = 44;
 const PHONE_COMPOSER_EDITOR_MIN_HEIGHT: number = 52;
@@ -133,12 +142,26 @@ export struct ChatPanel {
   private messageSource: MessageListSource = new MessageListSource();
   private messageSyncRevision: number = 0;
   private positionedThreadId: string = '';
+  private greetedThreadId: string = '';
+  @State private workspaceScale: number = 1;
   private transcriptAttached: boolean = false;
   private earlierAnchor?: HistoryPageAnchor;
+  private loadingEarlierHistory: boolean = false;
   private versionEntrance?: VersionEntrance;
 
+  private historyEnd(): number { return Math.min(this.app.historyWindowEnd || this.thread.records.length, this.thread.records.length); }
+  private hasEarlierMessages(): boolean {
+    return this.app.visibleMessageCount < this.historyEnd() || (this.thread.historySize ?? 0) > this.thread.records.length;
+  }
+  private hasNewerMessages(): boolean { return this.historyEnd() < this.thread.records.length; }
+  private updateMessageSource(replaceSuffix: boolean = false): void {
+    const thread = this.thread;
+    this.messageSource.update(thread.id, thread.records, this.app.visibleMessageCount, replaceSuffix, this.historyEnd(),
+      (index, record) => thread.messageAt(index, record));
+  }
+
   private loadEarlierMessages(): void {
-    if (this.app.visibleMessageCount >= this.thread.messages.length) { return; }
+    if (!this.hasEarlierMessages() || this.loadingEarlierHistory) { return; }
     const first = this.messageSource.getData(0);
     if (first) {
       const rect = this.scroller.getItemRect(1); // The earlier-history button occupies index zero.
@@ -147,7 +170,30 @@ export struct ChatPanel {
     }
     this.followOutput = false;
     clearTimeout(this.scrollTimer); this.scrollTimer = -1;
-    this.app.visibleMessageCount = Math.min(this.thread.messages.length, this.app.visibleMessageCount + 60);
+    const end = this.historyEnd();
+    const visible = this.app.visibleMessageCount;
+    if (end < visible + 60 && (this.thread.historySize ?? 0) > this.thread.records.length) {
+      const id = this.thread.id;
+      this.loadingEarlierHistory = true;
+      this.app.visibleMessageCount = visible + 60;
+      this.app.loadEarlierHistory(id).then(() => {
+        if (this.thread.id === id) { this.app.visibleMessageCount = Math.min(this.historyEnd(), visible + 60); }
+      }).catch((error: Error) => {
+        if (this.thread.id === id) { this.app.visibleMessageCount = visible; this.earlierAnchor = undefined; }
+        this.app.error = error.message;
+      }).finally(() => { this.loadingEarlierHistory = false; });
+      return;
+    }
+    this.app.visibleMessageCount = Math.min(end, visible + 60);
+  }
+
+  private loadNewerMessages(): void {
+    const end = this.historyEnd();
+    const next = Math.min(this.thread.records.length, end + 60);
+    const start = Math.max(0, end - this.app.visibleMessageCount);
+    this.app.visibleMessageCount = next - start;
+    this.app.historyWindowEnd = next === this.thread.records.length ? 0 : next;
+    this.syncMessages();
   }
 
   private syncMessages(): void {
@@ -158,17 +204,17 @@ export struct ChatPanel {
       let editedSuffix = false;
       if (this.editingMessage && this.editTargetId !== this.editingMessage.id) {
         const previous = this.messageSource.indexOf(this.editingMessage.id);
-        const replacement = this.thread.messages.findIndex((message) => message.id === this.editTargetId);
+        const replacement = this.thread.records.findIndex((message) => message.id === this.editTargetId);
         if (previous >= 0 && replacement >= 0) {
           const hidden = replacement - previous;
-          this.app.visibleMessageCount = hidden > 0 ? this.thread.messages.length - hidden :
-            Math.max(this.app.visibleMessageCount, this.thread.messages.length);
+          this.app.historyWindowEnd = 0;
+          this.app.visibleMessageCount = hidden > 0 ? this.thread.records.length - hidden :
+            Math.max(this.app.visibleMessageCount, this.thread.records.length);
           editedSuffix = true;
         }
       }
       const entrance = this.versionEntrance;
-      this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount,
-        editedSuffix || entrance?.messages === this.thread.messages);
+      this.updateMessageSource(editedSuffix || entrance?.messages === this.thread.records);
       if (entrance) {
         this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
           if (entrance === this.versionEntrance) { this.versionEntrance = undefined; }
@@ -181,13 +227,14 @@ export struct ChatPanel {
         if (anchor.threadId === this.thread.id) {
           const index = this.messageSource.indexOf(anchor.messageId);
           if (index >= 0) {
-            const destination = index + (visibleCount < this.thread.messages.length ? 1 : 0);
+            const destination = index + (this.hasEarlierMessages() ? 1 : 0);
             const lifetime = this.lifecycle;
-            const messages = this.thread.messages;
+            const messages = this.thread.records;
+            const searchRequest = this.messageSearchRequest;
             // Anchor to the previous message, even when the button itself stayed visible.
             this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
               if (!this.composerMounted || this.lifecycle !== lifetime || this.thread.id !== anchor.threadId ||
-                this.thread.messages !== messages || this.messageSource.totalCount() !== visibleCount || this.app.searchMessageId) { return; }
+                this.thread.records !== messages || this.messageSource.totalCount() !== visibleCount || this.messageSearchRequest !== searchRequest) { return; }
               const rect = this.scroller.getItemRect(destination);
               if (rect.height <= 0 || Math.abs(rect.y - anchor.y) > 1) {
                 this.scroller.scrollToIndex(destination, false, ScrollAlign.START,
@@ -202,6 +249,11 @@ export struct ChatPanel {
         this.showBrowserAnnotations = false;
       }
       if (this.positionedThreadId === this.thread.id) { return; }
+      if (this.positionedThreadId && this.foreground && !this.app.searchMessageId) {
+        Motion.swap(this.getUIContext(), this.appearance.effectStrength, this.desktop, (value: number) => {
+          this.transcriptShift = value;
+        });
+      }
       this.positionedThreadId = this.thread.id;
       this.inspectingOutput = false;
       this.followOutput = !this.app.searchMessageId;
@@ -227,13 +279,21 @@ export struct ChatPanel {
   @Prop workbench: boolean = false;
   @Prop desktop: boolean = false;
   @Prop commandSearch: boolean = false;
+  @Prop enterToSend: boolean = false;
+  onEnterToSend: (enabled: boolean) => void = () => {};
   @State private completionIndex: number = 0;
   @State private completionDismissed: string = '';
+  private skillScroller: Scroller = new Scroller();
+  private referenceScroller: Scroller = new Scroller();
   @Prop shortcutsEnabled: boolean = false;
   @Prop shortcutsCovered: boolean = false;
   @Prop @Watch('messageSearchChanged') messageSearchRequest: number = 0;
+  @Prop @Watch('openNavigator') navigatorRequest: number = 0;
+  @State private showNavigator: boolean = false;
+  private focusNavigatorSearch: boolean = false;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
+  @Prop @Watch('openModelList') modelPickerRequest: number = 0;
   @State private panelHeight: number = 0;
   @State private panelWidth: number = 0;
   @State private panelTop: number = 0;
@@ -292,7 +352,7 @@ export struct ChatPanel {
   onHistoryDragEnd: (event: GestureEvent) => void = () => {};
   onHistoryDragCancel: () => void = () => {};
   onFiles: () => void = () => {};
-  onOpenFile: (path: string) => void = () => {};
+  onOpenFile: (path: string, annotation?: FileAnnotation) => void = () => {};
   onOpenImage: (path: string) => void = () => {};
   @Prop previewInspectable: boolean = false;
   @Prop inspectedPreviewId: string = '';
@@ -311,7 +371,7 @@ export struct ChatPanel {
   @State private attachmentFolderLeft: number = 0;
   @State private attachmentFolderTop: number = 0;
   private pendingPlusAction?: PendingComposerAction;
-  private plusMenuTimer: number = -1;
+  @State private plusButtonTop: number = 0;
   // Tablets open the add actions as a menu above the plus; phones keep the sheet.
   @State private showPlusMenu: boolean = false;
   @State private showModelMenu: boolean = false;
@@ -339,12 +399,20 @@ export struct ChatPanel {
   @State private previewing: boolean = false;
   @State private previewPath: string = '';
   private inspectingOutput: boolean = false;
-  @State private followOutput: boolean = true;
+  // Scroll intent is consumed by layout callbacks. Only atBottom drives rendered controls.
+  private followOutput: boolean = true;
   @State private atBottom: boolean = true;
+  @State private transcriptShift: number = 0;
   @State private showContext: boolean = false;
   @State private showQueue: boolean = false;
+  private afterQueue?: () => void;
   @State private showSummary: boolean = false;
   @State private showMemoryDraft: boolean = false;
+  @State private memoryAction: MemoryAction = 'extract';
+  @State private compactMemory: boolean = false;
+  @State private memoryDetailTitle: string = '';
+  private dismissMemoryDetail?: () => void;
+  private memorySelection: string = '';
   @State private memoryMessageId: string = '';
   @State private memoryThreadId: string = '';
   @State private composerFocused: boolean = false;
@@ -368,29 +436,159 @@ export struct ChatPanel {
   private isLive(id: string): boolean {
     if (this.baselineThread !== this.thread.id) {
       this.baselineThread = this.thread.id;
-      this.baseline = new Set<string>(this.thread.messages.map((item: MessageViewModel) => item.id));
+      this.baseline = new Set<string>(this.thread.records.map((item) => item.id));
     }
     return !this.baseline.has(id);
   }
   // The user's turn lifts in first; the answer follows a beat later.
   private messageEnter(message: MessageViewModel): TransitionEffect {
     if (message.id === this.editTargetId) { return TransitionEffect.IDENTITY; }
-    if (this.versionEntrance?.messages === this.thread.messages && this.versionEntrance.ids.has(message.id)) {
+    if (this.versionEntrance?.messages === this.thread.records && this.versionEntrance.ids.has(message.id)) {
       return this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(
         TransitionEffect.opacity(0.65).animation({ duration: Motion.fast, curve: Motion.enter }),
         TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY;
     }
     if (message.id === this.sendingMessageId) { return TransitionEffect.IDENTITY; }
     if (!this.isLive(message.id)) { return TransitionEffect.IDENTITY; }
-    return message.role === 'user' ? Motion.rise(0, 16) : Motion.rise(2, 10);
+    if (this.desktop) { return Motion.rise(0, 5); }
+    return message.role === 'user' ? Motion.rise(0, 16) : Motion.rise(1, 10);
   }
+  private pendingHit: string = '';
+
+  // A recycled row can keep its old frame node while the next result is being
+  // measured. Each jump needs its own anchor, including a new query in the same row.
+  private hitAnchor(): string {
+    return 'conversation-hit-' + this.getUniqueId() + '-' + this.messageSearchRequest;
+  }
+
+  private measuredRow(row: number): RectResult | undefined {
+    try { return this.scroller.getItemRect(row); }
+    catch (error) {
+      Diagnostics.log('warn', 'navigation', 'message_row_measure_failed', { threadId: this.thread.id }, error as Error);
+      return undefined;
+    }
+  }
+
   private locate(): void {
     const index = this.messageSource.indexOf(this.app.searchMessageId);
-    if (index >= 0) { this.followOutput = false; this.scroller.scrollToIndex(index + (this.thread.messages.length > this.app.visibleMessageCount ? 1 : 0), false, ScrollAlign.CENTER); }
+    if (index < 0) { return; }
+    this.followOutput = false;
+    this.pendingHit = !this.app.memorySearch && this.app.searchQuery ? this.app.searchMessageId : '';
+    const row = index + (this.hasEarlierMessages() ? 1 : 0);
+    if (this.pendingHit) {
+      const rect = this.measuredRow(row);
+      if (!rect) { return; }
+      // Centering a multi-screen answer first would flash an unrelated paragraph.
+      if (rect.height > 0 && this.positionHit(rect.height)) { return; }
+    }
+    this.scroller.scrollToIndex(row, false, ScrollAlign.CENTER);
+    if (this.pendingHit) { this.alignHit(this.pendingHit); }
+  }
+
+  // Long answers mount in batches. Once the matched paragraph is measured, bring it
+  // into the unobstructed viewport without taking over a scroll the reader has begun.
+  private alignHit(id: string, reflow: boolean = false): void {
+    const context = this.getUIContext();
+    const request = this.messageSearchRequest;
+    context.postFrameCallback(new ChatLayoutFrame(() => {
+      if (!this.composerMounted || this.pendingHit !== id || this.app.searchMessageId !== id ||
+        request !== this.messageSearchRequest || this.thread.id !== this.app.active.id) { return; }
+      // Collapsing a long code block can move its entire row out of the mounted list.
+      if (!this.positionHit() && reflow) { this.locate(); }
+    }));
+  }
+
+  private codeLayoutChanged(id: string, selected: boolean, collapsedTop?: number): void {
+    // Move the header into view in the same frame that removes the extra lines.
+    // Waiting until the shorter row is laid out can expose the following message.
+    if (collapsedTop !== undefined) {
+      const list = this.getUIContext().getFrameNodeById('message-list');
+      const index = this.messageSource.indexOf(id);
+      if (list && index >= 0) {
+        const top = collapsedTop - list.getPositionToWindow().y;
+        if (top < this.topInset + Space.md) {
+          const row = index + (this.hasEarlierMessages() ? 1 : 0);
+          const rect = this.measuredRow(row);
+          if (!rect) { return; }
+          // Only the content below the header shrinks. Its offset within the row is stable.
+          this.scroller.scrollToIndex(row, false, ScrollAlign.START,
+            { extraOffset: LengthMetrics.vp(top - rect.y + Space.sm - Space.md) });
+        }
+      }
+    }
+    if (!selected || id !== this.app.searchMessageId || this.app.memorySearch || !this.app.searchQuery) { return; }
+    this.pendingHit = id;
+    this.alignHit(id, true);
+  }
+
+  private positionHit(mountedRowHeight: number = 0): boolean {
+    const context = this.getUIContext();
+    const list = context.getFrameNodeById('message-list');
+    if (!list) { return false; }
+    // FrameNode positions use vp, measured sizes use px.
+    const top = this.topInset + Space.md;
+    const bottom = context.px2vp(list.getMeasuredSize().height) - Space.md;
+    if (bottom <= top || (mountedRowHeight > 0 && mountedRowHeight <= bottom - top)) { return false; }
+    const target = context.getFrameNodeById(this.hitAnchor()) ||
+      context.getFrameNodeById('turn-message-bubble-' + this.pendingHit);
+    if (!target || !target.getMeasuredSize().height) { return false; }
+    let y = target.getPositionToWindow().y - list.getPositionToWindow().y;
+    let height = context.px2vp(target.getMeasuredSize().height);
+    const viewport = context.getFrameNodeById(this.hitAnchor() + '-viewport');
+    const pixel = context.px2vp(1);
+    if (height > bottom - top || viewport) {
+      const match = target.getCustomProperty('conversation-text') as TextMatchLayout | undefined;
+      const box = match?.firstLine()?.rect;
+      if (match && box && height > bottom - top) {
+        y += match.inset + context.px2vp(box.top);
+        height = context.px2vp(box.bottom - box.top);
+      }
+      if (viewport) {
+        const scroll = viewport.getCustomProperty('conversation-scroll') as Scroller;
+        const available = context.px2vp(viewport.getMeasuredSize().width);
+        // Code uses the glyph range inside the scroll view. A table cell has its own frame.
+        const x = box ? context.px2vp(box.left) + Space.md - scroll.currentOffset().xOffset :
+          target.getPositionToWindow().x - viewport.getPositionToWindow().x;
+        const width = context.px2vp(box ? box.right - box.left : target.getMeasuredSize().width);
+        if (x < -pixel || x + width > available + pixel) { scroll.scrollBy(x - Math.max(0, (available - width) / 2), 0); }
+      }
+    }
+    this.pendingHit = '';
+    if (y < top - pixel || y + height > bottom + pixel) {
+      const desired = top + Math.max(0, (bottom - top - height) / 2);
+      this.scroller.scrollBy(0, y - desired);
+    }
+    return true;
+  }
+
+  private openNavigator(): void {
+    this.presentNavigator(false);
+  }
+
+  private presentNavigator(focusSearch: boolean): void {
+    if (this.remoteSession || !this.app.ready || !this.thread.records.length || this.showNavigator) { return; }
+    this.getUIContext().getFocusController().clearFocus();
+    this.focusNavigatorSearch = focusSearch;
+    this.showNavigator = true;
+  }
+
+  @Builder
+  navigatorSheet() {
+    ConversationNavigator({ app: this.app, saved: this.app.sourceMemories(this.thread.id),
+      focusMessages: this.focusNavigatorSearch, desktop: this.desktop,
+      bottomInset: this.viewport.keyboardHeight > 0 ? Space.sm : AdaptiveUi.bottomControlPadding(this.viewport.bottom, Space.md, true),
+      onClose: () => { this.showNavigator = false; },
+      onPick: (id: string, query: string, memoryId: string) => {
+        this.getUIContext().getFocusController().clearFocus();
+        this.showNavigator = false;
+        this.app.revealMessage(id, query, memoryId);
+      }
+    })
   }
 
   private messageSearchChanged(): void {
     if (!this.app.searchMessageId) { return; }
+    this.syncMessages();
     const request = this.messageSearchRequest;
     const threadId = this.app.active.id;
     this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
@@ -403,14 +601,14 @@ export struct ChatPanel {
     this.composerMounted = true;
     // The initial index must refer to rows already present in the data source.
     if (this.thread.id === this.app.active.id) {
-      this.messageSource.update(this.thread.id, this.thread.messages, this.app.visibleMessageCount);
+      this.updateMessageSource();
     }
     this.syncMessages();
     this.messageSearchChanged();
     this.viewport.onKeyboard = (shown: boolean): void => {
       this.keyboardVisibilityChanged(shown);
       this.afterRender(() => {
-        if (shown && this.composerFocused) { this.inspectingOutput = false; this.followOutput = true; this.follow(); }
+        if (shown && this.composerFocused) { this.follow(); }
       });
     };
     this.viewport.observe(this.getUIContext());
@@ -443,7 +641,8 @@ export struct ChatPanel {
     this.viewport.dispose();
     this.endSpeech();
     this.reading.stop();
-    clearTimeout(this.scrollTimer);
+    clearTimeout(this.scrollTimer); this.scrollTimer = -1;
+    this.scrollSample = undefined;
   }
 
   private setScrollActivity(scrolling: boolean): void {
@@ -484,6 +683,8 @@ export struct ChatPanel {
     const threadId = this.activeThreadId;
     this.afterRender(() => {
       if (this.activeThreadId !== threadId) { return; }
+      this.completionDismissed = '';
+      this.completionIndex = 0;
       this.cancelPlusAction(); this.cancelAttachmentDrop();
       if (this.editingMessage) { this.finishTurnEditor(false); }
       if (this.showAttachments) { this.showAttachments = false; }
@@ -511,7 +712,7 @@ export struct ChatPanel {
   }
   private readAnswer(id: string): void {
     if (this.reading.messageId === id) { this.reading.stop(); return; }
-    const message = this.thread.messages.find((item: MessageViewModel) => item.id === id);
+    const message = this.thread.records.find((item) => item.id === id);
     if (!message || message.role !== 'assistant' || message.status === 'generating' || !this.speechEnabled) { return; }
     this.endSpeech();
     this.reading.start(this.getUIContext().getHostContext() as common.UIAbilityContext, id, message.content);
@@ -536,7 +737,7 @@ export struct ChatPanel {
     this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
       if (request !== this.keyboardFocusRequest || !this.composerActionCurrent(owner, threadId) ||
         this.showPlus || this.showPlusMenu || this.showDrawing || this.previewing || this.editingMessage ||
-        this.showAttachments || this.showContext || this.showQueue || this.showSummary || this.showMemoryDraft ||
+        this.showAttachments || this.showContext || this.showQueue || this.showSummary || this.showMemoryDraft || this.showNavigator ||
         this.showModelMenu || this.showToolApprovalMode || (expectedDraft !== undefined && this.app.draft !== expectedDraft) ||
         this.thread.archived || this.voiceMode || this.speechActive()) { return; }
       if (expectedDraft === undefined && Diagnostics.acceptsLog('debug')) {
@@ -641,33 +842,69 @@ export struct ChatPanel {
     else { this.speech.error = ''; }
   }
 
-  private follow(): void {
-    if (!this.followOutput || this.editingMessage || this.sendingMessageId || this.scrollTimer !== -1) {
-      return;
+  private readingScroll(offset: number, source: ScrollSource): void {
+    if (!offset || !ReplyScroll.userInput(source)) { return; }
+    this.pendingHit = '';
+    this.inspectingOutput = false;
+    if (offset < 0) {
+      this.followOutput = false;
+      clearTimeout(this.scrollTimer); this.scrollTimer = -1;
+      if (this.scrollSample) { this.scrollSample.reachedEnd = false; }
     }
+  }
+
+  private canFollowOutput(): boolean {
+    return this.followOutput && !this.hasNewerMessages() && !this.app.searchMessageId && !this.editingMessage && !this.sendingMessageId;
+  }
+
+  private follow(growth: number = 0): void {
+    if (!this.canFollowOutput() || this.scrollTimer !== -1) { return; }
+    const owner = this.thread.id;
     this.scrollTimer = setTimeout(() => {
       this.scrollTimer = -1;
-      if (this.followOutput && !this.editingMessage && this.thread.messages.length > 0) {
-        if (Diagnostics.recording) { Diagnostics.event('scroll.follow'); }
-        this.scroller.scrollEdge(Edge.Bottom);
-      }
-    }, 80);
+      if (!this.composerMounted || this.thread.id !== owner || !this.canFollowOutput() || !this.thread.records.length) { return; }
+      if (Diagnostics.recording) { Diagnostics.event('scroll.follow'); }
+      ReplyScroll.toEnd(this.scroller, growth, this.app.generating && this.appearance.effectStrength > 0);
+    }, 40);
   }
+
+  private transcriptAreaChanged(previous: Area, current: Area): void {
+    // A resize can move the last row offscreen without scrolling or resizing the row itself.
+    if (previous.width === current.width && previous.height === current.height) { return; }
+    if (Number(previous.height) <= 0 || Number(current.height) <= 0 || Number(current.width) <= 0) { return; }
+    this.updateScrollState(false, true);
+  }
+
   private messageAreaChanged(id: string, previous: Area, current: Area): void {
+    if (this.pendingHit === id && previous.height !== current.height) { this.alignHit(id); }
     if (Diagnostics.recording) {
       Diagnostics.measure('layout.messageCallback', 1, 'count');
       if (previous.height !== current.height || previous.width !== current.width) {
         Diagnostics.event('layout.message', { previousHeightVp: Number(previous.height), heightVp: Number(current.height), following: this.followOutput ? 1 : 0 });
       }
     }
-    if (previous.height !== current.height && id === this.thread.messages[this.thread.messages.length - 1]?.id) {
-      this.follow();
+    if (previous.height !== current.height && id === this.thread.records[this.thread.records.length - 1]?.id) {
+      if (!this.followOutput && this.atBottom) { this.updateScrollState(); }
+      this.follow(Number(previous.height) > 0 ? Number(current.height) - Number(previous.height) : 0);
     }
   }
 
   private scrollToLatest(smooth: boolean = true): void {
+    this.pendingHit = '';
+    this.app.clearMessageLocation();
+    if (this.hasNewerMessages()) {
+      this.app.historyWindowEnd = 0;
+      this.app.visibleMessageCount = 60;
+      const threadId = this.thread.id;
+      this.updateMessageSource();
+      this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
+        if (this.composerMounted && this.thread.id === threadId && !this.app.searchMessageId) { this.scrollToLatest(false); }
+      }));
+      return;
+    }
     const lastIndex = this.lastMessageListIndex();
     if (lastIndex < 0) { return; }
+    if (this.appearance.effectStrength === 0) { smooth = false; }
     if (smooth) {
       const tail = this.scroller.getItemRect(lastIndex);
       // ArkUI measures every row crossed by an animated scrollToIndex.
@@ -681,20 +918,39 @@ export struct ChatPanel {
   }
   private lastMessageListIndex(): number {
     const visible = this.messageSource.totalCount();
-    const earlier = visible < this.thread.messages.length ? 1 : 0;
-    const team = this.app.teams.some((run) => !run.ownerMessageId) ? 1 : 0;
-    return earlier + visible + team - 1;
+    const earlier = this.hasEarlierMessages() ? 1 : 0;
+    return earlier + visible - 1;
   }
 
-  private updateScrollState(reachedEnd: boolean = false): void {
-    const threadId = this.thread.id;
-    // Native layout/snapshot flushes can invoke scrolling callbacks inside a render.
-    Promise.resolve().then(() => {
-      if (!this.composerMounted || this.thread.id !== threadId) { return; }
-      const atEnd = this.scroller.isAtEnd();
-      if (this.atBottom !== atEnd) { this.atBottom = atEnd; }
-      if (reachedEnd && atEnd && !this.inspectingOutput && !this.followOutput) { this.followOutput = true; }
-    });
+  private scrollSample?: ScrollSample;
+  private updateScrollState(reachedEnd: boolean = false, resized: boolean = false): void {
+    // ArkUI may flush microtasks inside a render when replacing the transcript.
+    // Sample the final position once after layout, keeping any reach-end signal.
+    if (this.scrollSample?.threadId === this.thread.id && this.scrollSample.lifecycle === this.lifecycle) {
+      this.scrollSample.reachedEnd = this.scrollSample.reachedEnd || reachedEnd;
+      this.scrollSample.resized = this.scrollSample.resized || resized;
+      return;
+    }
+    const sample: ScrollSample = { threadId: this.thread.id, lifecycle: this.lifecycle, reachedEnd, resized };
+    this.scrollSample = sample;
+    this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
+      if (this.scrollSample !== sample) { return; }
+      this.scrollSample = undefined;
+      if (!this.composerMounted || this.thread.id !== sample.threadId || this.lifecycle !== sample.lifecycle) { return; }
+      const atEnd = !this.hasNewerMessages() && this.scroller.isAtEnd();
+      // A resize can unmount the tail of the lazy list. Align the new layout before showing the return button.
+      if (sample.resized && !atEnd && this.canFollowOutput() && this.transcriptAttached && this.messageSource.totalCount() > 0) {
+        clearTimeout(this.scrollTimer); this.scrollTimer = -1;
+        this.scroller.scrollToIndex(this.lastMessageListIndex(), false, ScrollAlign.END);
+        return;
+      }
+      // A taller viewport can expose the last row without the reader scrolling to it.
+      if (sample.reachedEnd && !sample.resized && atEnd && !this.inspectingOutput && !this.app.searchMessageId) {
+        this.followOutput = true;
+      }
+      const caughtUp = atEnd || (this.followOutput && this.app.generating && !this.hasNewerMessages());
+      if (this.atBottom !== caughtUp) { this.atBottom = caughtUp; }
+    }));
   }
   private uiHandler(threadId: string, messageId: string): (key: string, values: UiValues, action: string) => Promise<UiValues> {
     return (key: string, values: UiValues, action: string) => this.app.interactUi(threadId, messageId, key, values, action);
@@ -702,6 +958,7 @@ export struct ChatPanel {
   private send(): void {
     if (this.speechActive() || !this.app.canNavigateNow) { return; }
     if (!this.remoteSession && !this.account.signedIn) { this.onAccount(); return; }
+    if (this.hasNewerMessages() || this.app.searchMessageId) { this.scrollToLatest(false); }
     this.inspectingOutput = false; this.followOutput = true;
     const context = this.getUIContext();
     const composer = context.getComponentUtils().getRectangleById('composer');
@@ -711,13 +968,14 @@ export struct ChatPanel {
       height: context.px2vp(composer.size.height),
       viewportHeight: this.centeredWelcome() ? this.panelHeight : context.px2vp(viewport.size.height) };
     const threadId = this.thread.id;
-    const previous = new Set(this.thread.messages.map((message: MessageViewModel) => message.id));
+    const previous = new Set(this.thread.records.map((message) => message.id));
     let accepted = false;
     this.app.send(() => {
       if (!this.composerMounted || (!this.remoteSession && this.thread.id !== threadId)) { return; }
       const sendThreadId = this.thread.id;
       if (!accepted) {
-        const message = this.thread.messages.find((item: MessageViewModel) => item.role === 'user' && !previous.has(item.id));
+        const lastUser = this.thread.records[this.thread.records.length - 2];
+        const message = lastUser?.role === 'user' && !previous.has(lastUser.id) ? lastUser : undefined;
         if (this.remoteSession || message) {
           this.keyboardFocusRequest++;
           context.getFocusController().clearFocus(); this.composerFocused = false;
@@ -744,10 +1002,25 @@ export struct ChatPanel {
     return this.app.draft.trim().length > 0 || this.thread.attachments.length > 0 || this.thread.references.length > 0 || this.thread.annotations.length > 0;
   }
 
+  private shortDesktopWindow(): boolean {
+    return this.desktop && this.panelHeight > 0 && this.panelHeight < 420;
+  }
+
   private composerExpanded(): boolean {
-    return this.workbench || this.composerActiveInLayout() || this.app.draft.length > 0 || this.hasDraft() || this.importing ||
-      this.app.generating || this.thread.pendingInputs.length > 0 || this.showPlus || this.showPlusMenu || this.showContext ||
-      this.showQueue;
+    return (this.workbench && !this.shortDesktopWindow()) || this.composerActiveInLayout() ||
+      this.app.draft.length > 0 || this.hasDraft() || this.importing || this.app.generating ||
+      this.thread.pendingInputs.length > 0 || this.showContext || this.showQueue;
+  }
+
+  private composerEditorSize(): ConstraintSizeOptions {
+    const expanded = this.composerExpanded();
+    if (!this.workbench) {
+      return { minHeight: PHONE_COMPOSER_EDITOR_MIN_HEIGHT, maxHeight: expanded ? 160 : PHONE_COMPOSER_EDITOR_MIN_HEIGHT };
+    }
+    if (!expanded) { return { minHeight: 44, maxHeight: 44 }; }
+    // Reserve space for the transcript, actions and footer even with a multiline draft.
+    if (this.shortDesktopWindow()) { return { minHeight: 44, maxHeight: Math.max(44, Math.min(160, this.panelHeight - 220)) }; }
+    return { minHeight: this.voiceMode ? 44 : this.desktop ? 64 : 88, maxHeight: 160 };
   }
 
   private canSend(): boolean {
@@ -755,14 +1028,23 @@ export struct ChatPanel {
       !this.app.busy && !this.importing && !this.thread.archived && this.hasDraft() && this.app.saveError.length === 0;
   }
 
-  private chatShortcutsAvailable(): boolean {
+  private chatShortcutsAvailable(plusMenuAction: boolean = false): boolean {
     return this.shortcutsEnabled && this.foreground && !this.editingMessage && !this.showDrawing && !this.previewing &&
-      !this.showPlus && !this.showPlusMenu && !this.showAttachments && !this.showContext && !this.showQueue && !this.showMemoryDraft &&
+      !this.showPlus && (!this.showPlusMenu || plusMenuAction) && !this.showAttachments && !this.showContext && !this.showQueue && !this.showMemoryDraft && !this.showNavigator &&
       !this.showModelMenu && !this.showToolApprovalMode && !this.voiceOverlayVisible();
   }
 
   private runChatShortcut(action: ChatShortcutAction): void {
     if (!this.shortcutAvailable(action)) { return; }
+    if (this.showPlusMenu) {
+      if (action === 'attach' && this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS) {
+        this.queuePlusAction(() => this.attach('file'));
+      } else if (action === 'workspace' && !this.app.busy) {
+        this.showPlusMenu = false;
+        this.onFiles();
+      }
+      return;
+    }
     switch (action) {
       case 'focus':
         if (this.speechEnabled && !this.composerFocused && !this.thread.archived) { this.showSpeechKeyboard(); }
@@ -770,8 +1052,14 @@ export struct ChatPanel {
       case 'attach':
         if (this.speechEnabled) { this.attach('file'); }
         break;
+      case 'model':
+        this.openModelList();
+        break;
+      case 'find':
+        this.presentNavigator(true);
+        break;
       case 'latest':
-        if (this.speechEnabled && !this.atBottom) { this.scrollToLatest(); }
+        if (this.speechEnabled && (!this.atBottom || this.app.searchMessageId)) { this.scrollToLatest(); }
         break;
       case 'stop':
         if (this.app.generating) { this.app.stop(); }
@@ -782,13 +1070,14 @@ export struct ChatPanel {
   }
 
   private shortcutAvailable(action: ChatShortcutAction): boolean {
-    return this.chatShortcutsAvailable() && (!this.shortcutsCovered || (this.commandSearch && action === 'search'));
+    const menuAction = this.desktop && (action === 'attach' || action === 'workspace');
+    return this.chatShortcutsAvailable(menuAction) && (!this.shortcutsCovered || (this.commandSearch && action === 'search'));
   }
 
   @Builder
   shortcutBindings() {
     // ArkUI also dispatches to retained nodes, so disable the bindings while another surface owns the chat.
-    ForEach(chatShortcuts(this.commandSearch), (shortcut: ChatShortcut) => {
+    ForEach(chatShortcuts(this.desktop, this.commandSearch), (shortcut: ChatShortcut) => {
       Column().width(0).height(0).accessibilityLevel('no').enabled(this.shortcutAvailable(shortcut.action))
         .keyboardShortcut(shortcut.key, shortcut.modifiers, () => this.runChatShortcut(shortcut.action))
     }, (shortcut: ChatShortcut) => shortcut.action)
@@ -865,9 +1154,18 @@ export struct ChatPanel {
     } catch (error) { this.app.error = (source === 'camera' ? t('拍照失败：') : '') + (error as Error).message; }
     finally { this.importing = false; }
   }
-  private remember(messageId: string): void {
-    if (this.app.busy || this.app.saveError) { this.app.error = t("请等待当前任务完成并保存后再提炼记忆。"); return; }
+  private remember(messageId: string, action: MemoryAction, selection: string = ''): void {
+    if (this.remoteSession || this.thread.id !== this.app.active.id || this.showMemoryDraft) { return; }
+    if (selection && !this.thread.records.some((item) => item.id === messageId && item.content.includes(selection))) { return; }
+    if (action !== 'review' && (this.app.busy || this.app.saveError)) {
+      this.app.error = t("请等待当前任务完成并保存后再提炼记忆。"); return;
+    }
     this.getUIContext().getFocusController().clearFocus();
+    this.memoryAction = action;
+    this.memoryDetailTitle = '';
+    this.dismissMemoryDetail = undefined;
+    this.compactMemory = action === 'review' && this.app.sourceMemories(this.thread.id, messageId).length === 1;
+    this.memorySelection = selection;
     this.memoryMessageId = messageId; this.memoryThreadId = this.thread.id; this.showMemoryDraft = true;
   }
   private async openDrawing(): Promise<void> {
@@ -928,11 +1226,22 @@ export struct ChatPanel {
   }
   @Builder
   memoryDraftSheet() {
-    MemoryDraftPanel({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId, onClose: () => { this.showMemoryDraft = false; } })
+    if (this.memoryAction === 'review') {
+      MessageMemories({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId,
+        desktop: this.desktop, keyboardVisible: this.viewport.keyboardHeight > 0,
+        onDetail: (title: string, close?: () => void) => {
+          this.memoryDetailTitle = title; this.dismissMemoryDetail = close;
+        } })
+    } else {
+      MemoryDraftPanel({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId,
+        desktop: this.desktop, manual: this.memoryAction === 'manual', selection: this.memorySelection,
+        onReady: (close: () => void) => { this.dismissMemoryDetail = close; },
+        onClose: () => { this.showMemoryDraft = false; } })
+    }
   }
   private openTurnEditor(id: string): void {
-    const source = this.thread.messages.find((item) => item.id === id && item.role === 'user');
-    if (!source || this.editingMessage || this.thread.archived || this.app.busy || this.app.saveError) { return; }
+    const source = this.thread.message(id);
+    if (!source || source.role !== 'user' || this.editingMessage || this.thread.archived || this.app.busy || this.app.saveError) { return; }
     this.editAnchor = this.turnBubbleAnchor(source);
     if (!this.editAnchor) { Diagnostics.log('warn', 'composer', 'edit_bubble_origin_unavailable', { messageId: id }); }
     this.editTargetId = id;
@@ -962,7 +1271,7 @@ export struct ChatPanel {
   private closeTurnEditor(): void {
     const source = this.editingMessage;
     if (!source || this.editClosing || (this.submittingEdit && this.editTargetId === source.id)) { return; }
-    const target = this.thread.messages.find((item) => item.id === this.editTargetId);
+    const target = this.thread.message(this.editTargetId);
     this.editReturnAnchor = target ? this.turnBubbleAnchor(target) : undefined;
     this.editClosing = true;
   }
@@ -1007,7 +1316,7 @@ export struct ChatPanel {
 
   private changeTurnVersion(id: string, version: number): void {
     const threadId = this.thread.id;
-    const previous = this.thread.messages;
+    const previous = this.thread.records;
     const position = previous.findIndex((item) => item.id === id);
     const index = this.messageSource.indexOf(id);
     if (position < 0 || index < 0) { return; }
@@ -1015,7 +1324,7 @@ export struct ChatPanel {
     const rect = this.scroller.getItemRect(index + (hidden > 0 ? 1 : 0));
     // The service publishes the selected path synchronously and saves it in the background.
     this.app.selectTurnVersion(threadId, id, version);
-    const current = this.thread.messages;
+    const current = this.thread.records;
     if (current === previous) { return; }
     this.reading.stop(); this.followOutput = false;
     clearTimeout(this.scrollTimer); this.scrollTimer = -1;
@@ -1026,6 +1335,7 @@ export struct ChatPanel {
     }
     this.versionEntrance = { messages: current, ids: ids };
     // Keep the same history window so the shared prefix stays in the list when the suffix changes length.
+    this.app.historyWindowEnd = 0;
     this.app.visibleMessageCount = hidden > 0 ? current.length - hidden : Math.max(this.app.visibleMessageCount, current.length);
     if (rect.height > 0) {
       this.earlierAnchor = { threadId: threadId, messageId: current[position].id, y: Math.max(rect.y, this.topInset + Space.sm) };
@@ -1050,17 +1360,17 @@ export struct ChatPanel {
     return !this.speechActive() && !this.app.busy && !this.importing && !this.thread.archived && this.app.saveError.length === 0;
   }
   // A fixed delay can expire while the native sheet still owns the focus scope.
-  // Consume the action only from bindSheet's animation-complete onDisappear callback.
-  private fromSheet(action: () => void): void {
+  // Let the native sheet or popup release focus before the next surface or editor takes it.
+  private queuePlusAction(action: () => void): void {
     this.pendingPlusAction = { owner: this.focusOwner, threadId: this.thread.id, run: action };
     Diagnostics.log('info', 'composer', 'sheet_action_queued');
-    this.showPlus = false;
+    this.showPlus = false; this.showPlusMenu = false;
   }
   private finishPlusAction(): void {
     const action = this.pendingPlusAction;
     this.pendingPlusAction = undefined;
     if (!action) { return; }
-    if (this.showPlus || !this.composerActionCurrent(action.owner, action.threadId) || !this.canAttach()) {
+    if (this.showPlus || this.showPlusMenu || !this.composerActionCurrent(action.owner, action.threadId) || !this.canAttach()) {
       Diagnostics.log('info', 'composer', 'sheet_action_cancelled');
       return;
     }
@@ -1068,27 +1378,26 @@ export struct ChatPanel {
     action.run();
   }
   private cancelPlusAction(): void {
-    clearTimeout(this.plusMenuTimer); this.plusMenuTimer = -1;
     if (this.pendingPlusAction) { Diagnostics.log('info', 'composer', 'sheet_action_cancelled'); }
     this.pendingPlusAction = undefined;
   }
   private addThreadReference(): void {
+    this.completionDismissed = '';
+    this.completionIndex = 0;
     if (referenceQuery(this.app.draft) === undefined) { this.app.setDraft(this.app.draft + (this.app.draft ? ' @' : '@')); }
     this.showSpeechKeyboard();
   }
 
-  // The popup delay must never carry an action into another route or conversation.
-  private dismissPlusMenu(action: () => void): void {
-    clearTimeout(this.plusMenuTimer);
-    const owner = this.focusOwner;
-    const threadId = this.thread.id;
-    this.showPlusMenu = false;
-    this.plusMenuTimer = setTimeout(() => {
-      this.plusMenuTimer = -1;
-      if (!this.composerActionCurrent(owner, threadId) || this.showPlusMenu || !this.canAttach()) { return; }
-      action();
-    }, 250);
+  private startSkill(): void {
+    if (this.app.draft || !this.canAttach()) { return; }
+    this.completionDismissed = '';
+    this.completionIndex = 0;
+    this.app.setDraft('$');
+    this.composerSelectionStart = 1;
+    this.composerSelectionEnd = 1;
+    this.queueComposerFocus(1, '$');
   }
+
   private async removeAttachment(id: string): Promise<void> {
     const threadId = this.thread.id;
     if (this.app.active.id !== threadId || !this.canAttach()) { return; }
@@ -1096,7 +1405,7 @@ export struct ChatPanel {
     const saved = await this.app.setAttachments(remaining);
     if (this.app.active.id !== threadId) { return; }
     if (saved) {
-      if (remaining.length === 0) { this.showAttachments = false; }
+      if (!remaining.some((item) => !item.browserAnnotation)) { this.showAttachments = false; }
     } else if (this.showAttachments && (this.app.saveError || this.app.error)) {
       this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || this.app.error });
     }
@@ -1124,7 +1433,7 @@ export struct ChatPanel {
   }
 
   private emptyConversation(): boolean {
-    return this.thread.messages.length === 0 && this.app.teams.length === 0;
+    return this.thread.records.length === 0;
   }
 
   private centeredWelcome(): boolean {
@@ -1133,9 +1442,18 @@ export struct ChatPanel {
   }
 
   private async switchWorkspace(projectId?: string): Promise<void> {
-    if (!await this.app.switchThreadWorkspace(this.thread.id, projectId)) {
+    const id = this.thread.id;
+    if (projectId === this.thread.projectId) { return; }
+    const changed = await this.app.switchThreadWorkspace(id, projectId);
+    if (!this.composerMounted || id !== this.thread.id) { return; }
+    if (!changed) {
       this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
         message: this.app.saveError || this.app.error || t('切换工作区失败。') });
+    } else if (!this.workbench && this.appearance.effectStrength > 0) {
+      this.getUIContext().keyframeAnimateTo({}, [
+        { duration: 100, curve: Motion.standard, event: () => { this.workspaceScale = 1 + this.appearance.effectStrength * 0.19; } },
+        { duration: 210, curve: Motion.standard, event: () => { this.workspaceScale = 1; } }
+      ]);
     }
   }
 
@@ -1148,19 +1466,13 @@ export struct ChatPanel {
   projectMenu() {
     Menu() {
       MenuItemGroup({ header: this.projectMenuHeader }) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('普通聊天') })).onClick(() => { this.switchWorkspace(); })
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('普通聊天'), icon: $r('sys.symbol.text_bubble_left_2'),
+          selected: !this.thread.projectId })).onClick(() => { this.switchWorkspace(); })
         ForEach(this.app.projects, (project: ProjectData) => {
-          MenuItem(() => materialMenuContent.bind(this)({ label: project.name })).onClick(() => { this.switchWorkspace(project.id); })
+          MenuItem(() => materialMenuContent.bind(this)({ label: project.name, icon: $r('sys.symbol.folder'),
+            selected: this.thread.projectId === project.id })).onClick(() => { this.switchWorkspace(project.id); })
         }, (project: ProjectData) => project.id)
       }
-    }
-  }
-
-  @Builder
-  workbenchModeMenu() {
-    Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('标准模式') })).onClick(() => this.toggleTeam(false))
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('团队模式') })).onClick(() => this.toggleTeam(true))
     }
   }
 
@@ -1176,17 +1488,27 @@ export struct ChatPanel {
       }.id('workbench-project-picker').height(40).padding({ left: 10, right: 10 }).borderRadius(10)
         .backgroundColor(Color.Transparent).fontColor($r('app.color.text_primary')).enabled(!this.app.busy && !this.app.saveError)
         .bindMenu(this.projectMenu, { systemMaterial: this.appearance.menu, mask: false })
-      Button() {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.person_2')).fontSize(17).fontColor([$r('app.color.text_secondary')])
-          Text(this.thread.teamEnabled ? t('团队模式') : t('标准模式')).fontSize(14)
-          Chevron({ pointing: 'down', tint: $r('app.color.text_secondary') })
-        }
-      }.id('workbench-team-mode').height(40).padding({ left: 10, right: 10 }).borderRadius(10)
-        .backgroundColor(Color.Transparent).fontColor($r('app.color.text_secondary'))
-        .enabled(!this.app.busy && !this.thread.archived && !this.app.saveError)
-        .bindMenu(this.workbenchModeMenu, { systemMaterial: this.appearance.menu, mask: false })
     }.width('100%').padding({ left: 6, bottom: 4 })
+  }
+
+  @Builder
+  phoneWorkspace() {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.thread.projectId ? $r('sys.symbol.folder') : $r('sys.symbol.text_bubble_left_2'))
+          .fontSize(15).fontColor([this.appearance.accent])
+          .scale({ x: this.workspaceScale, y: this.workspaceScale })
+        Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
+          .fontColor(this.appearance.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: Math.max(100, Math.min(220, this.panelWidth - 140)) })
+        Chevron({ pointing: 'down', tint: this.appearance.accent, subtle: true })
+      }
+    }.id('phone-project-picker').height(36).padding({ left: 13, right: 12 })
+    .backgroundColor(gradientColor(this.appearance.accent, 0.085))
+    .enabled(!this.app.busy && !this.app.saveError)
+    .accessibilityText(t('工作区') + ' · ' + (this.app.activeProject?.name || t('普通聊天')))
+    .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+    .bindMenu(this.projectMenu, { systemMaterial: this.appearance.menu, mask: false })
   }
 
   @Builder
@@ -1204,30 +1526,45 @@ export struct ChatPanel {
       }.id('workbench-welcome').width('100%').layoutWeight(this.centeredWelcome() ? 0 : 1).justifyContent(FlexAlign.Center)
         .padding({ left: 20, right: 20, bottom: this.centeredWelcome() ? Space.lg : 0 })
     } else {
-    Scroll() {
-      Column({ space: Space.md }) {
-        if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
-        Image($r('app.media.tinybot')).width(56).height(56)
-          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.6, y: 0.6 }))
-            .animation({ curve: curves.springMotion(0.5, 0.7) }))
-        Text(t("今天想一起做点什么？")).fontFamily(this.appearance.fontFamily).fontSize(Font.headline).fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary')).textAlign(TextAlign.Center)
-          .margin({ bottom: Space.md }).transition(Motion.rise(1))
-        if (!this.app.configured) {
-          Column({ space: 10 }) {
-            Text(t("先连接一个模型服务")).fontFamily(this.appearance.fontFamily).fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.appearance.onAccentContainer)
-            Text(t("支持 OpenAI、Anthropic 等协议，密钥保存在系统安全存储中。")).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19)
-              .textAlign(TextAlign.Center).fontColor(this.appearance.onAccentContainer)
-            Button(t("连接你的模型")).fontFamily(this.appearance.fontFamily).id('setup-model').attributeModifier(Btn.primary).width('100%')
-              .onClick(() => this.onSettings())
-          }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor(this.appearance.accentContainer)
-          .transition(Motion.rise(3))
-        }
-        if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
-      }.width('100%').constraintSize({ minHeight: this.centeredWelcome() ? 0 : '100%' })
-      .padding({ left: 20, right: 20, top: this.centeredWelcome() ? 0 : this.topInset + Space.lg, bottom: Space.md })
-    }.layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
+      Scroll() {
+        Column({ space: Space.md }) {
+          if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
+          if (this.centeredWelcome() && this.panelHeight >= 620) {
+            ChatHorizon({ playEntrance: this.greetedThreadId !== this.thread.id,
+              onEntered: () => { this.greetedThreadId = this.thread.id; } })
+              .width('88%').constraintSize({ maxWidth: 270 }).height(this.panelHeight >= 700 ? 136 : 106)
+          } else if (!this.keyboardVisibleInLayout()) {
+            Image($r('app.media.tinybot')).width(48).height(48)
+          }
+          Text(t("今天想一起做点什么？")).fontFamily(this.appearance.fontFamily).fontSize(Font.headline).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary')).textAlign(TextAlign.Center)
+            .transition(this.appearance.effectStrength > 0 ? Motion.rise(1) : TransitionEffect.IDENTITY)
+          if (!this.remoteSession && this.app.projects.length > 0 && !this.keyboardVisibleInLayout()) {
+            if (!this.hasDraft() && !this.app.draft.length && this.app.canSwitchThreadWorkspace(this.thread.id)) {
+              this.phoneWorkspace()
+            } else if (this.thread.projectId) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.folder')).fontSize(15).fontColor([$r('app.color.text_secondary')])
+                Text(this.app.activeProject?.name).fontFamily(this.appearance.fontFamily).fontSize(13)
+                  .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }.height(36).constraintSize({ maxWidth: '90%' })
+            }
+          }
+          if (!this.app.configured) {
+            Column({ space: 10 }) {
+              Text(t("先连接一个模型服务")).fontFamily(this.appearance.fontFamily).fontSize(15).fontWeight(FontWeight.Medium)
+                .fontColor(this.appearance.onAccentContainer)
+              Text(t("支持 OpenAI、Anthropic 等协议，密钥保存在系统安全存储中。")).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19)
+                .textAlign(TextAlign.Center).fontColor(this.appearance.onAccentContainer)
+              Button(t("连接你的模型")).fontFamily(this.appearance.fontFamily).id('setup-model').attributeModifier(Btn.primary).width('100%')
+                .onClick(() => this.onSettings())
+            }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor(this.appearance.accentContainer)
+            .transition(this.appearance.effectStrength > 0 ? Motion.rise(2) : TransitionEffect.IDENTITY)
+          }
+          if (!this.centeredWelcome()) { Blank().layoutWeight(1) }
+        }.width('100%').constraintSize({ minHeight: this.centeredWelcome() ? 0 : '100%' })
+        .padding({ left: 20, right: 20, top: this.centeredWelcome() ? 0 : this.topInset + Space.lg, bottom: Space.md })
+      }.layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
     }
   }
 
@@ -1238,8 +1575,15 @@ export struct ChatPanel {
   }
 
   private imageAttachments(): Attachment[] {
-    return this.thread.messages.flatMap((message) =>
-      message.attachments.concat(...message.steps.map((step) => step.steering?.attachments || [])));
+    return this.thread.records.flatMap((message) =>
+      (message.attachments || []).concat(...(message.steps || []).map((step) => step.steering?.attachments || [])));
+  }
+
+  private latestPlanMessage(): MessageViewModel[] {
+    const index = this.thread.records.length - 1;
+    if (this.thread.records[index]?.role !== 'assistant') { return []; }
+    const view = this.thread.messageAt(index);
+    return view ? [view] : [];
   }
 
   private openImageReference(path: string): void {
@@ -1262,7 +1606,7 @@ export struct ChatPanel {
     Stack({ alignContent: Alignment.Bottom }) {
       List({ space: 22, scroller: this.scroller,
         initialIndex: this.app.searchMessageId ? 0 : Math.max(0, this.lastMessageListIndex()) }) {
-        if (this.app.visibleMessageCount < this.thread.messages.length) {
+        if (this.hasEarlierMessages()) {
           ListItem() {
             Button(t("加载更早的消息")).fontFamily(this.appearance.fontFamily).id('load-earlier-messages').attributeModifier(Btn.textSmall)
               .onClick(() => this.loadEarlierMessages())
@@ -1270,7 +1614,11 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
-            MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.onOpenFile,
+            MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
+              located: this.app.searchMessageId === message.id,
+              findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
+              hitAnchor: this.app.searchMessageId === message.id ? this.hitAnchor() : '',
+              onCodeLayout: (selected: boolean, top?: number) => this.codeLayoutChanged(message.id, selected, top),
               workspaceRoot: this.messageWorkspaceRoot(),
               readImageReference: this.remoteSession ? undefined : (path: string, signal: Cancellation) => this.readImageReference(this.messageWorkspaceRoot(), path, signal),
               onOpenImage: this.onOpenImage, onOpenImageReference: (path: string) => this.openImageReference(path),
@@ -1282,22 +1630,23 @@ export struct ChatPanel {
               canEdit: !this.remoteSession && !this.thread.archived, onEdit: (id: string) => this.openTurnEditor(id),
               editBubbleHidden: this.editBubbleLifted && this.editTargetId === message.id,
               onVersion: (id: string, version: number) => this.changeTurnVersion(id, version),
-              actionsEnabled: !this.remoteSession && !this.app.busy && !this.app.saveError, onRegenerate: (id: string) => this.regenerate(id),
-              onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); }, onRemember: (id: string) => { this.remember(id); },
+              actionsEnabled: !this.remoteSession && !this.app.busy && !this.app.saveError && this.thread.subagent?.mode !== 'history',
+              onRegenerate: (id: string) => this.regenerate(id),
+              onUi: this.uiHandler(this.thread.id, message.id), onFork: (id: string) => { this.fork(id); },
+              savedMemoryCount: this.remoteSession ? 0 : this.app.sourceMemories(this.thread.id, message.id).length,
+              onRemember: (id: string, action: MemoryAction, selection?: string) => { this.remember(id, action, selection); },
               onInspect: () => { this.inspectingOutput = true; this.followOutput = false; clearTimeout(this.scrollTimer); this.scrollTimer = -1; },
-              onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id),
-              hasExtra: message.role === 'assistant' && this.app.teams.some((run) => run.ownerMessageId === message.id) }) {
-              ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, messageId: message.id, onFiles: this.onFiles })
-            }
+              onReference: (text: string) => this.app.setDraft(this.app.draft + text), onResume: (id: string) => this.app.resumeForm(message.id, id) })
           }
             .onAreaChange((previous: Area, current: Area) => this.messageAreaChanged(message.id, previous, current))
-            .backgroundColor(this.app.searchMessageId === message.id ? this.appearance.accentContainer : Color.Transparent)
-            .animation({ duration: Motion.medium, curve: Motion.standard })
             .transition(this.messageEnter(message))
             .onAppear(() => { this.baseline.add(message.id); })
         }, (message: MessageViewModel) => this.thread.id + ":" + message.id)
-        if (this.app.teams.some((run) => !run.ownerMessageId)) {
-          ListItem() { ChatTeamCard({ onGuideLink: this.onGuideLink, app: this.app, onFiles: this.onFiles }) }.width('100%')
+        if (this.hasNewerMessages()) {
+          ListItem() {
+            Button(t('加载更多')).fontFamily(this.appearance.fontFamily).id('load-newer-messages').attributeModifier(Btn.textSmall)
+              .onClick(() => this.loadNewerMessages())
+          }.width('100%')
         }
       }
       .id('message-list').width('100%').height('100%').clip(!this.sendingMessageId)
@@ -1313,24 +1662,40 @@ export struct ChatPanel {
       .onDisAppear(() => { this.transcriptAttached = false; })
       .onScrollStart(() => this.setScrollActivity(true))
       .onScrollStop(() => this.stopScrollActivity())
-      .onTouch((event: TouchEvent) => { if (event.type === TouchType.Down) { this.followOutput = false; } })
+      .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource) => this.readingScroll(offset, source))
       .onReachEnd(() => this.updateScrollState(true))
       .onDidScroll(() => this.updateScrollState())
-      .onAreaChange((previous: Area, current: Area) => {
-        // RESIZE moves the composer but does not scroll the List. Follow its final viewport size.
-        if (previous.height !== current.height && this.composerFocused && this.viewport.keyboardHeight > 0) { this.follow(); }
-      })
-      if (!this.atBottom) {
+      .onAreaChange((previous: Area, current: Area) => this.transcriptAreaChanged(previous, current))
+      if (this.topInset > 0) {
+        Column().width('100%').height(this.topInset + 14).position({ x: 0, y: 0 })
+          .linearGradient({ direction: GradientDirection.Bottom, colors: [
+            [$r('app.color.page_background'), 0], [gradientColor($r('app.color.page_background'), 0.97), 0.58],
+            [gradientColor($r('app.color.page_background'), 0), 1]
+          ] }).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+      }
+      if (!this.app.searchMessageId && (!this.atBottom || this.hasNewerMessages())) {
         // Toggle supports native immersive material outside navigation bars; expose this momentary action as a button.
         Toggle({ type: ToggleType.Button, isOn: false }) {
-          SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(18).fontColor([$r('sys.color.font_primary')])
-        }.id('scroll-to-latest').width(38).height(38).padding(0).borderRadius(19)
-        .backgroundColor(this.appearance.controlBackground).selectedColor(this.appearance.controlBackground)
+          Stack({ alignContent: Alignment.TopEnd }) {
+            SymbolGlyph($r('sys.symbol.arrow_down')).fontSize(18).fontColor([this.appearance.accent])
+            if (this.app.generating) {
+              Circle().width(7).height(7).fill(this.appearance.accent).offset({ x: 4, y: -3 })
+                .transition(this.appearance.effectStrength > 0 ? Motion.pop() : TransitionEffect.IDENTITY)
+            }
+          }.hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
+        }.id('scroll-to-latest').width(this.desktop ? 34 : 44).height(this.desktop ? 34 : 44).padding(0).borderRadius(22)
+        .backgroundColor($r('app.color.surface')).selectedColor($r('app.color.surface'))
+        .border({ width: 0.5, color: $r('app.color.divider') })
+        .shadow({ radius: 10, offsetY: 3, color: '#15000000' })
         .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.appearance.control))
-        .accessibilityText(t("查看最新消息")).accessibilityRole(AccessibilityRoleType.BUTTON)
+        .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .bindTips(this.desktop ? t('查看最新消息') + ' · Ctrl+Shift+J' : t('查看最新消息'), { appearingTime: 500 })
+        .accessibilityText(t('查看最新消息') + (this.app.generating ? ' · ' + t('正在生成回答') : ''))
+        .accessibilityRole(AccessibilityRoleType.BUTTON)
         .onClick(() => { this.scrollToLatest(); })
         .margin({ bottom: Space.md })
-        .transition(Motion.pop())
+        .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 8),
+          TransitionEffect.OPACITY.animation({ duration: Motion.desktop })) : TransitionEffect.IDENTITY)
       }
     }.layoutWeight(1).width('100%')
   }
@@ -1363,15 +1728,52 @@ export struct ChatPanel {
     }.width('100%').height('100%').scrollBar(BarState.Off)
   }
 
+  private editQueuedDraft(id: string, text: string): void {
+    if (!this.showQueue || this.thread.id !== id || this.app.draft !== text) { return; }
+    this.afterQueue = () => { if (this.thread.id === id) { this.queueComposerFocus(text.length, text); } };
+    this.showQueue = false;
+  }
+
+  private queueDismissed(): void {
+    const next = this.afterQueue;
+    this.afterQueue = undefined;
+    next?.();
+  }
+
   @Builder
   queueSheet() {
-    InputQueuePanel({ app: this.app, thread: this.thread,
+    InputQueuePanel({ app: this.app, thread: this.thread, desktop: this.desktop, panelHeight: this.panelHeight,
       onContinue: () => {
         this.showQueue = false;
         this.followOutput = true;
         this.app.resumeQueue(() => this.follow());
       },
-      onEdited: () => { this.showQueue = false; } })
+      onEdited: (id: string, text: string) => this.editQueuedDraft(id, text) })
+  }
+
+  @Builder
+  shortcutMenu() {
+    Menu() {
+      MenuItem({ content: t('按 Alt+Enter 发送') }).id('pc-send-alt-enter').selected(!this.enterToSend).selectIcon(true)
+        .onClick(() => this.onEnterToSend(false))
+      MenuItem({ content: t('按 Enter 发送') }).id('pc-send-enter').selected(this.enterToSend).selectIcon(true)
+        .onClick(() => this.onEnterToSend(true))
+    }
+  }
+
+  @Builder
+  sendShortcut() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 5 }) {
+        Keycap({ chord: this.enterToSend ? 'Enter' : 'Alt+Enter' })
+        Chevron({ pointing: 'down', subtle: true })
+      }.accessibilityLevel('no-hide-descendants')
+    }.id('pc-send-shortcut').height(32).padding({ left: 7, right: 7 }).borderRadius(Radius.sm)
+      .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText(t('发送快捷键') + ' · ' + (this.enterToSend ? t('按 Enter 发送') : t('按 Alt+Enter 发送')))
+      .bindTips(t('发送快捷键'), { appearingTime: 450 }).focusOnTouch(false)
+      .bindMenu(this.shortcutMenu, { systemMaterial: this.appearance.menu, mask: false })
   }
 
   @Builder
@@ -1380,22 +1782,27 @@ export struct ChatPanel {
       MenuItem(() => materialMenuContent.bind(this)({ label: t("加入队列"), icon: $r('sys.symbol.text_and_plus') }))
         .enabled(this.app.canQueueInput && this.hasDraft())
         .onClick(() => this.app.enqueueInput('followUp'))
+      if (this.desktop) {
+        MenuItem({ content: t('发送快捷键'), builder: this.shortcutMenu })
+      }
     }
   }
 
   @Builder
-  plusTile(icon: Resource, label: string, compId: string, enabled: boolean, action: () => void) {
+  plusTile(icon: Resource, tint: ResourceColor, label: string, compId: string, enabled: boolean, action: () => void) {
     Column({ space: 8 }) {
-      Column() {
-        SymbolGlyph(icon).fontSize(24).fontColor([this.appearance.accent])
-      }.width(56).height(56).borderRadius(Radius.lg).justifyContent(FlexAlign.Center)
-      .backgroundColor($r('app.color.surface'))
-      Text(label).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-        .maxLines(2).textAlign(TextAlign.Center)
+      Stack() {
+        SymbolGlyph(icon).fontSize(23).fontColor([tint])
+      }.width(50).height(50).borderRadius(17)
+        .linearGradient({ angle: 145, colors: [[gradientColor(tint, 0.075), 0], [gradientColor(tint, 0.16), 1]] })
+        .border({ width: 0.5, color: gradientColor(tint, 0.08) })
+      Text(label).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary'))
+        .maxLines(2).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .id(compId).layoutWeight(1).opacity(enabled ? 1 : 0.4).enabled(enabled)
+    .id(compId).layoutWeight(1).padding({ top: 8, bottom: 8, left: 4, right: 4 }).borderRadius(Radius.lg)
+    .opacity(enabled ? 1 : 0.4).enabled(enabled).accessibilityGroup(true).accessibilityText(label)
     .hoverEffect(enabled ? HoverEffect.Highlight : HoverEffect.None)
-    .clickEffect(enabled && this.appearance.effectStrength > 0 ? Motion.press : null)
+    .clickEffect(enabled && this.appearance.effectStrength > 0 ? Motion.pressSmall : null)
     .onClick(action)
   }
 
@@ -1407,11 +1814,14 @@ export struct ChatPanel {
       Text(label).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         .fontColor(enabled ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
-      if (withChevron) {
+      if (this.desktop && (compId === 'plus-menu-workspace' || compId === 'plus-menu-text')) {
+        Keycap({ chord: compId === 'plus-menu-text' ? 'Ctrl+O' : 'Ctrl+Shift+F' })
+      } else if (withChevron) {
         Chevron({ pointing: 'right' })
       }
     }
-    .id(compId).width('100%').height(46).padding({ left: 10, right: 8 }).borderRadius(10)
+    .id(compId).width('100%').height(this.desktop ? 36 : 46).padding({ left: 10, right: 8 }).borderRadius(10)
+    .focusable(enabled).focusOnTouch(false).accessibilityGroup(true).accessibilityText(label)
     .hoverEffect(enabled ? HoverEffect.Highlight : HoverEffect.None)
     .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor(Color.Transparent) } })
     .opacity(enabled ? 1 : 0.45).enabled(enabled).onClick(action)
@@ -1422,33 +1832,36 @@ export struct ChatPanel {
     Column({ space: 2 }) {
       if (this.devicesOnline) {
         this.plusMenuRow($r('sys.symbol.connection'), t('在其他设备执行'), 'plus-menu-device', this.canRouteText(), true,
-          () => this.dismissPlusMenu(() => this.onDeviceGroup(this.app.draft)))
+          () => this.queuePlusAction(() => this.onDeviceGroup(this.app.draft)))
       }
       if (AdaptiveUi.compactComposer(this.panelWidth)) {
         this.plusMenuRow($r('sys.symbol.wrench_and_screwdriver'), t('工具范围'), 'plus-menu-tools', !this.app.busy, true,
-          () => this.dismissPlusMenu(this.onToolScope))
+          () => this.queuePlusAction(this.onToolScope))
       }
       this.plusMenuRow($r('sys.symbol.picture'), t('图片'), 'plus-menu-photo',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
-        () => this.dismissPlusMenu(() => this.attach('photo')))
+        () => this.queuePlusAction(() => this.attach('photo')))
       this.plusMenuRow($r('sys.symbol.camera'), t('拍照'), 'plus-menu-camera',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
-        () => this.dismissPlusMenu(() => this.attach('camera')))
+        () => this.queuePlusAction(() => this.attach('camera')))
       this.plusMenuRow($r('sys.symbol.doc_text'), t('文本文件'), 'plus-menu-text',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
-        () => this.dismissPlusMenu(() => this.attach('file')))
+        () => this.queuePlusAction(() => this.attach('file')))
       this.plusMenuRow($r('sys.symbol.pencil_tip'), t('画板'), 'plus-menu-drawing',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
-        () => this.dismissPlusMenu(() => this.openDrawing()))
+        () => this.queuePlusAction(() => this.openDrawing()))
       Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: 10, right: 10, top: 4, bottom: 4 })
       this.plusMenuRow($r('sys.symbol.folder'), t('工作区'), 'plus-menu-workspace', !this.app.busy, true,
         () => { this.showPlusMenu = false; this.onFiles(); })
       Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: 10, right: 10, top: 4, bottom: 4 })
       this.plusMenuRow($r('sys.symbol.link'), t('引用其他会话'), 'plus-menu-reference',
-        this.canAttach() && this.thread.references.length < 4, false, () => this.dismissPlusMenu(() => this.addThreadReference()))
-      Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS]))
-        .fontFamily(this.appearance.fontFamily).fontSize(11).lineHeight(16).fontColor($r('app.color.text_tertiary'))
-        .width('100%').padding({ left: 10, right: 10, top: 6, bottom: 8 })
+        this.canAttach() && this.thread.references.length < 4, false, () => this.queuePlusAction(() => this.addThreadReference()))
+      if (!this.desktop || this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
+        Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) :
+          t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS]))
+          .fontFamily(this.appearance.fontFamily).fontSize(11).lineHeight(16).fontColor($r('app.color.text_tertiary'))
+          .width('100%').padding({ left: 10, right: 10, top: 6, bottom: 8 })
+      }
     }.width('100%')
   }
 
@@ -1456,37 +1869,40 @@ export struct ChatPanel {
   plusMenu() {
     Scroll() {
       this.plusRootPane()
-    }.width(320).constraintSize({ maxHeight: this.popupHeightLimit(this.composerWindowTop, 480) })
-      .scrollBar(BarState.Auto).align(Alignment.Top).padding(4).borderRadius(20).clip(true)
+    }.width(this.desktop ? 268 : 320).constraintSize({ maxHeight: this.popupHeightLimit(this.plusButtonTop, 480) })
+      .scrollBar(BarState.Auto).edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+      .align(Alignment.Top).padding(this.desktop ? 6 : 4).borderRadius(this.desktop ? 16 : 20).clip(true)
+      .onDisAppear(() => this.finishPlusAction())
   }
 
   @Builder
   plusSheet() {
-    Scroll() {
-      Column({ space: Space.lg }) {
-        Row() {
-          this.plusTile($r('sys.symbol.picture'), t("图片"), 'attach-photo',
-            this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('photo')))
-          this.plusTile($r('sys.symbol.camera'), t('拍照'), 'attach-camera',
-            this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('camera')))
-          this.plusTile($r('sys.symbol.doc_text'), t("文本文件"), 'attach-text',
-            this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.attach('file')))
-          this.plusTile($r('sys.symbol.pencil_tip'), t('画板'), 'attach-drawing',
-            this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.fromSheet(() => this.openDrawing()))
-          this.plusTile($r('sys.symbol.folder'), t("工作区"), 'open-workspace', !this.app.busy,
-            () => { this.showPlus = false; this.onFiles(); })
-        }.width('100%').alignItems(VerticalAlign.Top)
-        Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
-          .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%').textAlign(TextAlign.Center)
-        if (this.devicesOnline) {
-          Button(t('在其他设备执行')).attributeModifier(Btn.tonal).width('100%').enabled(this.canRouteText())
-            .onClick(() => this.fromSheet(() => this.onDeviceGroup(this.app.draft)))
-        }
-        Button(t('引用其他会话')).fontFamily(this.appearance.fontFamily).id('add-thread-reference').attributeModifier(Btn.tonal).width('100%')
-          .enabled(this.canAttach() && this.thread.references.length < 4)
-          .onClick(() => this.fromSheet(() => this.addThreadReference()))
-      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
-    }.width('100%').scrollBar(BarState.Off).align(Alignment.Top)
+    Column({ space: Space.md }) {
+      Row({ space: 10 }) {
+        this.plusTile($r('sys.symbol.picture'), $r('app.color.model_image_ink'), t("图片"), 'attach-photo',
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('photo')))
+        this.plusTile($r('sys.symbol.camera'), this.appearance.accent, t('拍照'), 'attach-camera',
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('camera')))
+        this.plusTile($r('sys.symbol.doc_text'), $r('app.color.model_text_ink'), t("文本文件"), 'attach-text',
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('file')))
+      }.width('100%').alignItems(VerticalAlign.Top)
+        .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 6), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
+      Row({ space: 10 }) {
+        this.plusTile($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'attach-drawing',
+          this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.openDrawing()))
+        this.plusTile($r('sys.symbol.folder'), $r('app.color.model_text_ink'), t("工作区"), 'open-workspace', !this.app.busy,
+          () => { this.showPlus = false; this.onFiles(); })
+        this.plusTile($r('sys.symbol.link'), this.appearance.accent, t('引用对话'), 'add-thread-reference',
+          this.canAttach() && this.thread.references.length < 4, () => this.queuePlusAction(() => this.addThreadReference()))
+      }.width('100%').alignItems(VerticalAlign.Top)
+        .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(1, 8), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
+      Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
+        .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%').textAlign(TextAlign.Center)
+      if (this.devicesOnline) {
+        Button(t('在其他设备执行')).attributeModifier(Btn.tonal).width('100%').enabled(this.canRouteText())
+          .onClick(() => this.queuePlusAction(() => this.onDeviceGroup(this.app.draft)))
+      }
+    }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
   }
 
   @Builder
@@ -1530,7 +1946,8 @@ export struct ChatPanel {
       }.id('draft-browser-annotations').attributeModifier(Btn.tonalSmall)
         .accessibilityText((this.showBrowserAnnotations ? t('收起') : t('展开')) + ' ' + t('{0} 条网页批注', [items.length]))
         .onClick(() => {
-          this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.standard }, () => {
+          this.getUIContext().animateTo({ duration: this.appearance.effectStrength === 0 ? 0 :
+            this.desktop ? Motion.desktop : Motion.medium, curve: Motion.standard }, () => {
             this.showBrowserAnnotations = !this.showBrowserAnnotations;
           });
         })
@@ -1577,8 +1994,8 @@ export struct ChatPanel {
             .linearGradient({ direction: GradientDirection.Bottom, colors: [
               [this.appearance.accentOutline, 0], [this.appearance.accentContainer, 1]
             ] }).position({ x: 9, y: 20 })
-        }.width('100%').height('100%').translate({ y: this.showAttachments ? -3 : 0 })
-          .animation({ duration: Motion.medium, curve: Motion.standard })
+        }.width('100%').height('100%').translate({ y: this.showAttachments ? -3 * this.appearance.effectStrength : 0 })
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
         ForEach(this.regularAttachments().slice(0, 3), (item: Attachment, index: number) => {
           Stack() {
             this.attachmentThumbnail(item, 25, 4)
@@ -1586,11 +2003,12 @@ export struct ChatPanel {
             .border({ width: 0.5, color: $r('app.color.divider') })
             .shadow({ radius: 3, color: '#20000000', offsetY: 2 })
             .position({ x: 17 + index * 20, y: index === 1 ? 5 : 10 })
-            .translate({ x: this.showAttachments ? (index - 1) * 4 : 0, y: this.showAttachments ? -14 : 0 })
-            .rotate({ angle: (index - 1) * (this.showAttachments ? 14 : 8) })
+            .translate({ x: this.showAttachments ? (index - 1) * 4 * this.appearance.effectStrength : 0,
+              y: this.showAttachments ? -14 * this.appearance.effectStrength : 0 })
+            .rotate({ angle: (index - 1) * (this.showAttachments ? 8 + 6 * this.appearance.effectStrength : 8) })
             .opacity(this.showAttachments ? 0 : 1)
-            .animation({ duration: this.showAttachments ? 150 : 160, delay: this.showAttachments ? index * 12 : 48,
-              curve: Motion.standard })
+            .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast,
+              delay: this.appearance.effectStrength > 0.35 ? (this.showAttachments ? index * 12 : 48) : 0, curve: Motion.standard } : null)
         }, (item: Attachment, index: number) => item.id + ':' + index)
         Row({ space: 6 }) {
           Text(t('附件')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontWeight(FontWeight.Medium)
@@ -1605,12 +2023,12 @@ export struct ChatPanel {
           ] }).border({ width: 0.5, color: $r('app.color.divider') })
           .shadow({ radius: 7, color: '#21000000', offsetY: 3 })
           .position({ x: 0, y: 29 })
-          .rotate({ x: 1, y: 0, z: 0, angle: this.showAttachments ? -31 : -6, centerY: '100%' })
-          .animation({ duration: Motion.medium, curve: ATTACHMENT_FLAP_SPRING })
+          .rotate({ x: 1, y: 0, z: 0, angle: this.showAttachments ? -6 - 25 * this.appearance.effectStrength : -6, centerY: '100%' })
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: ATTACHMENT_FLAP_SPRING } : null)
       }.width('100%').height('100%').accessibilityLevel('no-hide-descendants')
     }.id('draft-attachment-folder').width(ATTACHMENT_FOLDER_WIDTH).height(ATTACHMENT_FOLDER_HEIGHT).padding(0)
       .borderRadius(Radius.md)
-      .backgroundColor(Color.Transparent).clickEffect(Motion.press)
+      .backgroundColor(Color.Transparent).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .accessibilityText(t('附件') + ' · ' + t('{0} 项', [this.regularAttachments().length]))
       .enabled(!this.app.busy)
       .onAreaChange((_old: Area, area: Area) => {
@@ -1630,6 +2048,10 @@ export struct ChatPanel {
   }
 
   private attachmentPopupMotion(): TransitionEffect {
+    if (!this.appearance.effectStrength) { return TransitionEffect.IDENTITY; }
+    if (this.appearance.effectStrength <= 0.35) {
+      return TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard });
+    }
     // The native popup runs its transition in window coordinates.
     const centerX = this.attachmentFolderLeft + ATTACHMENT_FOLDER_WIDTH / 2;
     const centerY = this.attachmentFolderTop + 16;
@@ -1641,6 +2063,7 @@ export struct ChatPanel {
   }
 
   private floatingAttachmentMotion(index: number): TransitionEffect {
+    if (this.appearance.effectStrength <= 0.35) { return TransitionEffect.IDENTITY; }
     return TransitionEffect.asymmetric(
       TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: index % 2 === 0 ? 5 : -14, y: 22 }))
         .combine(TransitionEffect.rotate({ angle: index % 2 === 0 ? -5 : 5, centerY: '100%' }))
@@ -1689,10 +2112,69 @@ export struct ChatPanel {
       .scrollBar(BarState.Auto).align(Alignment.Top)
   }
 
+  private attachmentCellWidth(): Length {
+    if (this.panelWidth < 408) { return '100%'; }
+    return this.panelWidth < 622 ? 'calc(50% - 3vp)' : 'calc(33.33% - 4vp)';
+  }
+
+  private attachmentDetail(item: Attachment): string {
+    const size = fileSize(item.size);
+    if (this.panelWidth >= 408) { return size; }
+    const items = this.regularAttachments();
+    const index = items.findIndex((attachment) => attachment.id === item.id);
+    return items.length > 1 && index >= 0 ? size + '   ·   ' + (index + 1) + ' / ' + items.length : size;
+  }
+
+  @Builder
+  desktopAttachment(item: Attachment) {
+    Row({ space: 4 }) {
+      Row({ space: 8 }) {
+        this.attachmentThumbnail(item, 30, 7)
+        Column({ space: 1 }) {
+          Text(item.name).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_primary'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(EllipsisMode.CENTER)
+          Text(this.attachmentDetail(item))
+            .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(1)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.layoutWeight(1).height(38).padding({ left: 4 }).borderRadius(8)
+        .bindTips(item.name, { appearingTime: 500 }).accessibilityGroup(true).accessibilityText(item.name + ' · ' + fileSize(item.size))
+        .focusable(item.mime === 'image/jpeg').focusOnTouch(false)
+        .hoverEffect(item.mime === 'image/jpeg' ? HoverEffect.Highlight : HoverEffect.None)
+        .onClick(item.mime === 'image/jpeg' ? () => this.previewAttachment(item) : undefined)
+      IconButton({ icon: $r('sys.symbol.xmark'), label: t('移除 ') + item.name, compId: 'remove-attachment-' + item.id,
+        ghost: true, diameter: 28, iconSize: 14, tint: $r('app.color.text_secondary'), disabled: !this.canAttach(),
+        onTap: () => this.removeAttachment(item.id) })
+    }.id('draft-attachment-' + item.id).width(this.attachmentCellWidth())
+      .height(44).padding({ left: 3, right: 5 }).borderRadius(Radius.sm)
+      .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+      .transition(this.controlMenuMotion() || TransitionEffect.IDENTITY)
+  }
+
+  @Builder
+  desktopAttachments() {
+    Scroll() {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+        // Read the observed thread in the ForEach update, not a builder snapshot from the first render.
+        ForEach(this.regularAttachments(), (item: Attachment) => {
+          this.desktopAttachment(item)
+        }, (item: Attachment) => item.id)
+        if (this.importing) {
+          Column() { ShuffleLoader({ diameter: 20, label: t('等待中') }) }
+            .width(44).height(44).justifyContent(FlexAlign.Center).borderRadius(Radius.sm)
+            .backgroundColor($r('app.color.surface_variant'))
+        }
+      }.width('100%').padding({ left: 2, right: 6, top: 2, bottom: 2 })
+    }.id('draft-attachments').width('100%').constraintSize({ maxHeight: this.panelHeight >= 520 ? 98 : 48 })
+      .margin({ top: Space.sm }).padding({ left: 10, right: 6 }).scrollBar(BarState.On).edgeEffect(EdgeEffect.None)
+      .scrollSnap({ snapAlign: ScrollSnapAlign.START, snapPagination: 50 })
+  }
+
   @Builder
   attachmentStrip() {
     Column() {
-      if (this.regularAttachments().length > 0 || this.importing) {
+      if (this.desktop && (this.regularAttachments().length > 0 || this.importing)) {
+        this.desktopAttachments()
+      } else if (this.regularAttachments().length > 0 || this.importing) {
         Row({ space: Space.sm }) {
           if (this.regularAttachments().length > 1 || (this.regularAttachments().length === 1 && this.showAttachments)) {
             this.attachmentFolder()
@@ -1714,13 +2196,6 @@ export struct ChatPanel {
     ImageViewer({ source: 'file://' + this.previewPath, onClose: () => { this.previewing = false; } })
   }
 
-  private async toggleTeam(enabled: boolean): Promise<void> {
-    await this.app.setTeamEnabled(enabled);
-  }
-
-  private teamSuggested(): boolean {
-    return this.commandSuggested('/team') && !this.thread.teamEnabled;
-  }
   private commandSuggested(command: string): boolean {
     const draft = this.app.draft.trim().toLowerCase();
     return !this.speechActive() && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0 && draft.startsWith('/') && command.startsWith(draft);
@@ -1747,10 +2222,17 @@ export struct ChatPanel {
     this.composerSelectionStart = next.caret; this.composerSelectionEnd = next.caret;
     this.queueComposerFocus(next.caret, next.text);
   }
+  private canReference(item: ThreadViewModel): boolean {
+    if (item.sideChat || item.id === this.thread.id || this.thread.references.some((ref) => ref.threadId === item.id)) {
+      return false;
+    }
+    // Older turns may still be on disk. referenceThread hydrates and checks the selected transcript.
+    return (item.historySize || 0) > item.records.length ||
+      item.records.some((message) => message.role === 'assistant' && message.status === 'complete');
+  }
   private referenceMatches(): ThreadViewModel[] {
     const query = (referenceQuery(this.app.draft) || '').trim().toLowerCase();
-    return this.app.threads.filter((item) => !item.sideChat && item.id !== this.thread.id && item.messages.some((message) => message.role === 'assistant' && message.status === 'complete') &&
-      !this.thread.references.some((ref) => ref.threadId === item.id) && item.title.toLowerCase().includes(query))
+    return this.app.threads.filter((item) => item.title.toLowerCase().includes(query) && this.canReference(item))
       .sort((a, b) => Number(!!this.thread.projectId && b.projectId === this.thread.projectId) -
         Number(!!this.thread.projectId && a.projectId === this.thread.projectId) || b.updatedAt - a.updatedAt).slice(0, 6);
   }
@@ -1758,43 +2240,100 @@ export struct ChatPanel {
   private completionCount(): number {
     if (this.skillSuggested()) { return this.skillMatches().length; }
     if (this.referenceSuggested()) { return this.referenceMatches().length; }
-    return Number(this.teamSuggested()) + Number(this.commandSuggested('/compact'));
+    return Number(this.commandSuggested('/compact'));
   }
 
   private completionKey(event: KeyEvent): boolean {
     if (!this.commandSearch || event.type !== KeyType.Down || this.composerHasPreview ||
       this.completionDismissed === this.app.draft || event.getModifierKeyState?.(['Alt']) ||
       event.getModifierKeyState?.(['Ctrl']) || event.getModifierKeyState?.(['Shift']) || event.metaKey) { return false; }
-    const count = this.completionCount();
-    if (!count) { return false; }
-    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) { this.completionDismissed = this.app.draft; return true; }
-    if (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN || event.keyCode === KeyCode.KEYCODE_DPAD_UP) {
-      this.completionIndex = (this.completionIndex + (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN ? 1 : count - 1)) % count;
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE && (this.skillSuggested() || this.referenceSuggested() ||
+      this.commandSuggested('/compact'))) {
+      this.completionDismissed = this.app.draft;
       return true;
     }
-    if (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_NUMPAD_ENTER) { return false; }
-    const index = Math.min(this.completionIndex, count - 1);
+    if (event.keyCode !== KeyCode.KEYCODE_DPAD_DOWN && event.keyCode !== KeyCode.KEYCODE_DPAD_UP) { return false; }
+    const count = this.completionCount();
+    if (!count) { return false; }
+    this.completionIndex = (this.completionIndex + (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN ? 1 : count - 1)) % count;
+    if (this.skillSuggested()) { this.skillScroller.scrollToIndex(this.completionIndex, false, ScrollAlign.AUTO); }
+    else if (this.referenceSuggested()) { this.referenceScroller.scrollToIndex(this.completionIndex, false, ScrollAlign.AUTO); }
+    return true;
+  }
+
+  private editorActive(threadId: string): boolean {
+    return this.composerMounted && this.thread.id === threadId && this.app.active.id === threadId && !this.voiceMode &&
+      !this.shortcutsCovered && (this.remoteSession || (this.chatShortcutsAvailable() && this.speechEnabled));
+  }
+
+  private draftEnterType(): EnterKeyType {
+    if (!this.remoteSession && this.commandSearch && this.completionDismissed !== this.app.draft && this.completionCount()) {
+      return EnterKeyType.Go;
+    }
+    return this.desktop && this.enterToSend && !this.app.generating ? EnterKeyType.Send : EnterKeyType.NEW_LINE;
+  }
+
+  private editorKey(threadId: string, event: KeyEvent, phase: 'beforeIme' | 'afterIme'): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    if (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_NUMPAD_ENTER) {
+      return phase === 'afterIme' && !this.remoteSession && (event.keyCode === KeyCode.KEYCODE_ESCAPE ||
+        event.keyCode === KeyCode.KEYCODE_DPAD_UP || event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) &&
+        this.editorActive(threadId) && this.completionKey(event);
+    }
+    if ((phase === 'afterIme' && !(this.desktop && this.enterToSend)) || !this.editorActive(threadId)) { return false; }
+    return handleDraftEnter(event, this.composerController, this.composerHasPreview, () => {
+      if (!this.app.generating && this.canSend()) { this.send(); }
+    }, phase);
+  }
+
+  private submitDraft(threadId: string, action: EnterKeyType, event?: SubmitEvent): void {
+    event?.keepEditableState();
+    if (!this.editorActive(threadId) || this.composerHasPreview || (event && event.text !== this.app.draft) ||
+      action !== this.draftEnterType()) { return; }
+    if (action === EnterKeyType.Send && this.canSend()) { this.send(); }
+    if (action !== EnterKeyType.Go) { return; }
+    const index = Math.min(this.completionIndex, this.completionCount() - 1);
     if (this.skillSuggested()) { this.selectSkill(this.skillMatches()[index].name); }
     else if (this.referenceSuggested()) { this.app.referenceThread(this.referenceMatches()[index].id); }
-    else if (index === 0 && this.teamSuggested()) { this.app.setTeamEnabled(true).then((ok) => { if (ok) { this.app.setDraft(''); } }); }
     else { this.app.setDraft('/compact'); this.send(); }
-    return true;
+  }
+
+  private closeSuggestions(): void {
+    this.completionIndex = 0;
+    if (this.app.draft === '@' || this.app.draft === '$') {
+      this.app.setDraft('');
+    } else {
+      this.completionDismissed = this.app.draft;
+    }
+  }
+
+  @Builder
+  suggestionHeader(label: string) {
+    Row() {
+      Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_secondary')).layoutWeight(1)
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([$r('app.color.text_secondary')])
+      }.id('close-suggestions').width(36).height(36).padding(0).backgroundColor(Color.Transparent)
+        .accessibilityText(t('关闭')).focusOnTouch(false).onClick(() => this.closeSuggestions())
+    }.width('100%').padding({ left: 12, right: 2 })
   }
 
   @Builder
   skillSuggestions() {
-    Column({ space: 2 }) {
-      Text(t('选择 Skill · 输入 $ 后搜索')).fontFamily(this.appearance.fontFamily).fontSize(12)
-        .fontColor($r('app.color.text_secondary')).padding(8)
+    Column() {
+      this.suggestionHeader(t('技能'))
       if (this.skillMatches().length === 0) {
         Text(t('没有匹配的已启用 Skill')).fontFamily(this.appearance.fontFamily).fontSize(13)
           .fontColor($r('app.color.text_tertiary')).padding(12)
       }
-      Scroll() {
-        Column() {
-          ForEach(this.skillMatches(), (skill: SkillData, index: number) => {
+      List({ scroller: this.skillScroller }) {
+        ForEach(this.skillMatches(), (skill: SkillData, index: number) => {
+          ListItem() {
             Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(16).fontColor([this.appearance.accent])
+              Stack() {
+                SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(16).fontColor([this.appearance.accent])
+              }.width(32).height(32).borderRadius(11).backgroundColor(gradientColor(this.appearance.accent, 0.09))
               Column({ space: 2 }) {
                 Text(skillDisplayName(skill)).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
@@ -1802,40 +2341,55 @@ export struct ChatPanel {
                   .fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }.id('mention-skill-' + skill.name).height(56).width('100%').padding({ left: 12, right: 12 })
+              .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
               .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
+              .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
               .onClick(() => this.selectSkill(skill.name))
-          }, (skill: SkillData) => skill.name)
-        }.width('100%')
+          }
+        }, (skill: SkillData, index: number) => index + ':' + skill.name)
       }.width('100%').constraintSize({ maxHeight: 176 }).scrollBar(BarState.Auto)
     }.id('skill-suggestions').width('100%').alignItems(HorizontalAlign.Start)
+      .padding({ left: 4, right: 4, bottom: 4 })
       .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
       .border({ width: 0.5, color: $r('app.color.divider') })
+      .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 6), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
   }
 
   @Builder
   referenceSuggestions() {
-    Column({ space: 2 }) {
-      Text(t('引用会话 · 输入 @ 后搜索标题')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).padding(8)
+    Column() {
+      this.suggestionHeader(t('引用对话'))
       if (this.referenceMatches().length === 0) {
         Text(t('没有可引用的匹配会话')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_tertiary')).padding(12)
       }
-      Scroll() {
-        Column() {
-          ForEach(this.referenceMatches(), (item: ThreadViewModel, index: number) => {
+      List({ scroller: this.referenceScroller }) {
+        ForEach(this.referenceMatches(), (item: ThreadViewModel, index: number) => {
+          ListItem() {
             Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.ellipsis_message')).fontSize(16).fontColor([this.appearance.accent])
+              SymbolGlyph(item.projectId ? $r('sys.symbol.folder') : $r('sys.symbol.ellipsis_message'))
+                .fontSize(16).fontColor([item.projectId ? $r('app.color.model_text_ink') : this.appearance.accent])
               Text(item.displayTitle).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontColor($r('app.color.text_primary')).layoutWeight(1)
-              if (item.archived) { Text(t('已归档')).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary')) }
+              if (item.projectId) {
+                Text(this.app.projects.find((project: ProjectData) => project.id === item.projectId)?.name || '')
+                  .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.model_text_ink'))
+                  .constraintSize({ maxWidth: '23%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              Text(item.archived ? t('已归档') : shortTime(item.updatedAt)).fontFamily(this.appearance.fontFamily)
+                .fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(1)
             }.id('mention-thread-' + item.id).height(44).width('100%').padding({ left: 12, right: 12 })
+              .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
               .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
-            .onClick(() => { this.app.referenceThread(item.id); })
-          }, (item: ThreadViewModel) => item.id)
-        }.width('100%')
+              .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+              .onClick(() => { this.app.referenceThread(item.id); })
+          }
+        }, (item: ThreadViewModel, index: number) => index + ':' + item.id)
       }.width('100%').constraintSize({ maxHeight: 176 }).scrollBar(BarState.Auto)
     }.id('reference-suggestions').width('100%').alignItems(HorizontalAlign.Start)
-    .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
-    .border({ width: 0.5, color: $r('app.color.divider') })
+      .padding({ left: 4, right: 4, bottom: 4 })
+      .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
+      .border({ width: 0.5, color: $r('app.color.divider') })
+      .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 6), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
   }
 
   @Builder
@@ -1847,63 +2401,39 @@ export struct ChatPanel {
         Text(t('压缩较早对话，保留完整记录')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.id('slash-compact').width('100%').padding(12).borderRadius(Radius.lg)
-    .backgroundColor(this.commandSearch && this.completionIndex === Number(this.teamSuggested()) ? $r('app.color.selection') : $r('app.color.surface'))
+    .backgroundColor(this.commandSearch && this.completionIndex === 0 ? $r('app.color.selection') : $r('app.color.surface'))
     .border({ width: 0.5, color: $r('app.color.divider') })
     .onClick(() => { this.app.setDraft('/compact'); this.send(); })
-  }
-
-  @Builder
-  teamToggle() {
-    // Toggle supports native material in the content area; ordinary Button and Chip do not.
-    Toggle({ type: ToggleType.Button, isOn: this.thread.teamEnabled }) {
-      Row({ space: 6 }) {
-        SymbolGlyph($r('sys.symbol.person_2')).fontSize(16)
-          .fontColor([this.thread.teamEnabled ? this.appearance.onAccent : $r('sys.color.font_primary')])
-        Text(t('团队模式')).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
-          .fontColor(this.thread.teamEnabled ? this.appearance.onAccent : $r('sys.color.font_primary'))
-      }
-    }.id('composer-team-toggle').height(32).padding({ left: 12, right: 12 }).borderRadius(16)
-      .margin({ left: 14, bottom: Space.sm })
-      .backgroundColor(this.appearance.controlBackground).selectedColor(this.appearance.accent)
-      .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.thread.teamEnabled ? this.appearance.accentControl : this.appearance.control))
-      .enabled(this.app.ready && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0)
-      .accessibilityText(t('团队模式'))
-      .accessibilityDescription(this.thread.teamEnabled ? t('关闭团队模式') : t('开启团队模式'))
-      .onChange((enabled: boolean) => {
-        if (enabled !== this.thread.teamEnabled) { this.toggleTeam(enabled); }
-      })
-  }
-
-  // Slash-command suggestion shown while the draft is a prefix of /team.
-  @Builder
-  commandSuggestion() {
-    Row({ space: Space.md }) {
-      IconBadge({ icon: $r('sys.symbol.person_2'), diameter: 36 })
-      Column({ space: 2 }) {
-        Row({ space: 6 }) {
-          Text('/team').fontSize(14).fontWeight(FontWeight.Medium).fontFamily('monospace').fontColor($r('app.color.text_primary'))
-          Text(t("Agent 团队")).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
-        }
-        Text(t("主 Agent 自主招募员工、并行分工并汇总结果")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Chevron({ pointing: 'right' })
-    }
-    .id('slash-team').width('100%').padding({ left: Space.md, right: Space.md, top: 10, bottom: 10 })
-    .borderRadius(Radius.lg).backgroundColor(this.commandSearch && this.completionIndex === 0 ? $r('app.color.selection') : $r('app.color.surface'))
-    .border({ width: 0.5, color: $r('app.color.divider') }).shadow({ radius: 12, color: '#0F000000', offsetY: 2 })
-    .clickEffect(Motion.press).accessibilityText(t("开启团队模式"))
-    .transition(Motion.rise(0, 12))
-    .onClick(async () => { if (await this.app.setTeamEnabled(true)) { this.app.setDraft(''); } })
   }
 
   private selectedProvider(): ProviderProfile | undefined {
     return this.app.providerProfiles.find((item) => item.id === this.thread.modelRef?.providerId);
   }
 
+  private canChooseModel(): boolean {
+    return this.app.ready && !this.app.busy && !this.thread.archived && !this.app.saveError &&
+      (!this.remoteSession || (this.app.canNavigate && !this.app.generating));
+  }
+
+  private hasEffortPage(): boolean {
+    return !this.remoteSession && this.app.configured && (!this.desktop ||
+      reasoningEfforts(this.selectedProvider()?.protocol || '', this.thread.modelRef?.modelId || '').length > 1);
+  }
+
+  private openModelList(): void {
+    if (!this.desktop || !this.canChooseModel() || this.remoteSession || this.showModelMenu) { return; }
+    this.showModelList = true;
+    this.showModelMenu = true;
+  }
+
   private toggleModelMenu(): void {
-    if (!this.showModelMenu) { this.showModelList = this.remoteSession || !this.app.configured; }
+    if (!this.showModelMenu) { this.showModelList = !this.hasEffortPage(); }
     this.showModelMenu = !this.showModelMenu;
+  }
+
+  private leaveModelList(): void {
+    if (this.hasEffortPage()) { this.setModelMenuPage(false); }
+    else { this.showModelMenu = false; }
   }
 
   private modelMenuMotion(): TransitionEffect {
@@ -1911,6 +2441,13 @@ export struct ChatPanel {
     // Native popup transitions use window coordinates, including the trigger's actual width.
     const centerX = this.modelButtonCenterX;
     const centerY = this.modelButtonTop + COMPOSER_FOOTER_CONTROL_HEIGHT / 2;
+    if (this.desktop || this.appearance.effectStrength <= 0.35) {
+      const size = 1 - this.appearance.effectStrength * 0.045;
+      return TransitionEffect.asymmetric(
+        TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: size, y: size, centerX: centerX, centerY: centerY }))
+          .animation({ duration: Motion.desktop, curve: Motion.enter }),
+        TransitionEffect.OPACITY.animation({ duration: 90, curve: Motion.standard }));
+    }
     const scale: ScaleOptions = { x: 0.44, y: 0.32, centerX: centerX, centerY: centerY };
     return TransitionEffect.asymmetric(
       TransitionEffect.OPACITY.combine(TransitionEffect.scale(scale)).animation({ curve: MODEL_MENU_EXPAND_SPRING }),
@@ -1923,12 +2460,17 @@ export struct ChatPanel {
       this.showModelList = models;
       return;
     }
-    this.getUIContext().animateTo({ curve: models ? MODEL_MENU_EXPAND_SPRING : MODEL_MENU_COLLAPSE_SPRING },
+    this.getUIContext().animateTo(this.desktop || this.appearance.effectStrength <= 0.35 ?
+      { duration: Motion.desktop, curve: Motion.standard } :
+      { curve: models ? MODEL_MENU_EXPAND_SPRING : MODEL_MENU_COLLAPSE_SPRING },
       () => { this.showModelList = models; });
   }
 
   private modelMenuPageMotion(): TransitionEffect {
     if (this.appearance.effectStrength === 0) { return TransitionEffect.IDENTITY; }
+    if (this.desktop || this.appearance.effectStrength <= 0.35) {
+      return TransitionEffect.OPACITY.animation({ duration: Motion.desktop, curve: Motion.standard });
+    }
     return TransitionEffect.asymmetric(
       TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.97, y: 0.92, centerX: '100%', centerY: '100%' }))
         .animation({ duration: Motion.fast, curve: Motion.enter }),
@@ -1940,23 +2482,24 @@ export struct ChatPanel {
     Column() {
       if (this.showModelList) {
         Column() {
-          ModelPickerPanel({ app: this.app, thread: this.thread, remote: this.remoteSession,
-            onSelected: () => { if (this.remoteSession) { this.showModelMenu = false; } else { this.setModelMenuPage(false); } },
+          ModelPickerPanel({ app: this.app, thread: this.thread, remote: this.remoteSession, desktop: this.desktop,
+            hasEffortPage: this.hasEffortPage(), onBack: () => this.leaveModelList(),
             onSettings: () => { this.showModelMenu = false; this.onSettings(); } })
         }.width('100%').height(this.modelMenuHeight()).transition(this.modelMenuPageMotion())
       } else {
         Column() {
-          ReasoningEffortPicker({ value: this.thread.reasoningEffort, modelName: this.thread.modelRef?.modelId || '',
+          ReasoningEffortPicker({ value: this.thread.reasoningEffort, desktop: this.desktop,
+            modelName: this.thread.modelRef?.modelId || '',
             providerPreset: this.selectedProvider()?.presetId || '',
             selectionKey: JSON.stringify([this.thread.id, this.thread.modelRef?.providerId, this.thread.modelRef?.modelId]),
             efforts: reasoningEfforts(this.selectedProvider()?.protocol || '', this.thread.modelRef?.modelId || ''),
-            disabled: this.app.busy || this.thread.archived || this.app.saveError.length > 0,
+            busy: this.app.busy, disabled: this.thread.archived || this.app.saveError.length > 0,
             onChooseModel: () => this.setModelMenuPage(true),
             onSelect: (value: string): Promise<boolean> => this.app.setReasoningEffort(value) })
         }.width('100%').transition(this.modelMenuPageMotion())
       }
-    }.width(Math.min(320, Math.max(240, this.panelWidth - 24)))
-      .backgroundColor($r('app.color.surface')).borderRadius(20).clip(true).renderFit(RenderFit.BOTTOM)
+    }.width(Math.min(this.desktop ? 352 : 320, Math.max(240, this.panelWidth - 24)))
+      .backgroundColor($r('app.color.surface')).borderRadius(this.desktop ? Radius.lg : 20).clip(true).renderFit(RenderFit.BOTTOM)
       .shadow({ radius: 12, color: '#1A000000', offsetY: 4 })
   }
 
@@ -1965,7 +2508,7 @@ export struct ChatPanel {
   private modelMenuHeight(): number {
     const choices = this.app.modelChoices;
     const providerCount = new Set(choices.map((choice) => choice.providerId)).size;
-    const height = choices.length === 0 ? 240 : 60 + providerCount * 26 + choices.length * 46;
+    const height = choices.length === 0 ? 240 : Math.max(188, 82 + providerCount * 38 + choices.length * 54);
     return Math.min(this.popupHeightLimit(this.modelButtonTop, 380), height + (this.app.error.length > 0 ? 56 : 0));
   }
 
@@ -1988,16 +2531,22 @@ export struct ChatPanel {
   @Builder
   modelButton() {
     Button({ type: ButtonType.Capsule }) {
-      Text(this.thread.modelRef?.modelId || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
-        .fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Row({ space: 6 }) {
+        ProviderGlyph({ preset: this.selectedProvider()?.presetId || '', iconSize: 15 })
+        Text(this.thread.modelRef?.modelId || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
+          .flexShrink(1).fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Chevron({ pointing: 'down', subtle: true, tint: $r('app.color.text_secondary') })
+          .rotate({ angle: this.showModelMenu ? 180 : 0 })
+          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
+      }
     }.id('composer-model-picker').height(COMPOSER_FOOTER_CONTROL_HEIGHT)
       .responseRegion(this.composerFooterTouchRegion())
       .constraintSize({ minWidth: 64, maxWidth: Math.max(64, Math.min(220, this.panelWidth / 2)) })
-      .padding({ left: 12, right: 12 }).backgroundColor(Color.Transparent)
+      .padding({ left: 10, right: 8 }).backgroundColor(this.showModelMenu ? this.appearance.accentTint : $r('app.color.surface'))
       .border({ width: 0.5, color: $r('app.color.divider') }).focusOnTouch(false)
       .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-      .enabled(this.app.ready && !this.app.busy && !this.thread.archived && !this.app.saveError &&
-        (!this.remoteSession || (this.app.canNavigate && !this.app.generating)))
+      .enabled(this.canChooseModel())
+      .bindTips(this.desktop && !this.remoteSession ? t('选择模型') + ' · Ctrl+Shift+M' : t('选择模型'), { appearingTime: 550 })
       .accessibilityText(this.thread.modelRef ? t('选择模型') + '：' + this.app.currentModelLabel : t('选择模型'))
       .onAreaChange((_previous: Area, current: Area) => {
         this.modelButtonTop = Number(current.globalPosition.y);
@@ -2006,8 +2555,8 @@ export struct ChatPanel {
       .onClick(() => this.toggleModelMenu())
       .bindPopup(this.showModelMenu, { builder: this.modelMenu, placement: Placement.TopRight, targetSpace: 4,
         popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE, shadow: { radius: 0, color: Color.Transparent },
-        radius: 20, enableArrow: false, autoCancel: true, mask: false, focusable: false, followTransformOfTarget: true,
-        transition: this.modelMenuMotion(),
+        radius: this.desktop ? Radius.lg : 20, enableArrow: false, autoCancel: true, mask: false,
+        focusable: this.desktop, followTransformOfTarget: true, transition: this.modelMenuMotion(),
         onStateChange: (event) => { if (!event.isVisible) { this.showModelMenu = false; } } })
   }
 
@@ -2083,18 +2632,14 @@ export struct ChatPanel {
       .bindTips(t('工具审批') + '：' + toolApprovalModeName(this.thread.toolApprovalMode), { appearingTime: 550 })
       .onClick(() => { this.showToolApprovalMode = !this.showToolApprovalMode; })
       .bindPopup(this.showToolApprovalMode, { builder: this.toolApprovalMenu, placement: Placement.Top,
-        systemMaterial: this.appearance.menu, popupColor: $r('app.color.surface'), radius: 20,
-        enableArrow: false, autoCancel: true, mask: false,
+        systemMaterial: this.appearance.menu, popupColor: $r('app.color.surface'), radius: this.desktop ? 16 : 20,
+        enableArrow: false, autoCancel: true, mask: false, focusable: this.desktop, transition: this.controlMenuMotion(),
         onStateChange: (event) => { this.showToolApprovalMode = event.isVisible; } })
   }
 
   @Builder
   composerOptions() {
     Menu() {
-      MenuItem({ content: this.thread.teamEnabled ? t('关闭团队模式') : t('开启团队模式'),
-        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.person_2')) }).id('composer-team-option')
-        .enabled(this.app.ready && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0)
-        .onClick(() => this.toggleTeam(!this.thread.teamEnabled))
       MenuItem({ content: t('工具范围'),
         symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.wrench_and_screwdriver')) }).id('composer-tool-scope-option')
         .enabled(this.app.ready && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0)
@@ -2135,12 +2680,27 @@ export struct ChatPanel {
       .padding(0).backgroundColor(Color.Transparent)
       .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .focusOnTouch(false).accessibilityText(this.app.contextLabel)
-      .onClick(() => { this.showContext = true; })
+      .onClick(() => {
+        if (this.remoteSession || this.thread.historySize === undefined) { this.showContext = true; return; }
+        const id = this.thread.id;
+        this.app.loadContextStatistics(id).then(() => {
+          if (this.thread.id === id) { this.showContext = true; }
+        }).catch((error: Error) => { this.app.error = error.message; });
+      })
       .bindSheet($$this.showContext, this.contextSheet(), { radius: Radius.sheet,
         title: { title: t('上下文') }, detents: [SheetSize.LARGE, SheetSize.MEDIUM],
         detentSelection: SheetSize.LARGE, preferType: this.workbench ? SheetType.CENTER : SheetType.BOTTOM,
         maskColor: '#33000000', dragBar: true, backgroundColor: $r('app.color.page_background'),
         onDisappear: () => { this.showSummary = false; } })
+  }
+
+  private controlMenuMotion(): TransitionEffect | undefined {
+    if (!this.appearance.effectStrength) { return TransitionEffect.IDENTITY; }
+    if (!this.desktop && this.appearance.effectStrength > 0.35) { return undefined; }
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 4 * this.appearance.effectStrength }))
+        .animation({ duration: Motion.desktop, curve: Motion.enter }),
+      TransitionEffect.OPACITY.animation({ duration: 90, curve: Motion.standard }));
   }
 
   @Builder
@@ -2155,10 +2715,12 @@ export struct ChatPanel {
           this.showPlusMenu = !this.showPlusMenu;
         } else { this.showPlus = true; }
       } })
+      .onAreaChange((_previous: Area, current: Area) => { this.plusButtonTop = Number(current.globalPosition.y); })
       .bindPopup(this.showPlusMenu, { builder: this.plusMenu, placement: Placement.TopLeft,
-        popupColor: $r('app.color.page_background'), backgroundBlurStyle: BlurStyle.NONE,
-        radius: 20, enableArrow: false, autoCancel: true, mask: false, targetSpace: 8,
-        onStateChange: (event) => { this.showPlusMenu = event.isVisible; } })
+        popupColor: this.desktop ? $r('app.color.surface') : $r('app.color.page_background'), backgroundBlurStyle: BlurStyle.NONE,
+        radius: this.desktop ? 16 : 20, enableArrow: false, autoCancel: true, mask: false, targetSpace: 8,
+        transition: this.controlMenuMotion(), focusable: this.desktop, followTransformOfTarget: true,
+        onStateChange: (event) => { if (!event.isVisible) { this.showPlusMenu = false; } } })
   }
 
   // TextArea can report text/selection synchronously while ArkUI rebuilds it.
@@ -2191,41 +2753,34 @@ export struct ChatPanel {
   composerEditor(threadId: string) {
       TextArea({ text: this.app.draft, controller: this.composerController,
         placeholder: this.speechActive() ? t('请说出要输入的内容') : this.thread.archived ? t("已归档的对话无法继续") : this.app.generating ? t("补充要求，或排队下一项任务…")
-          : this.remoteSession || !this.composerExpanded() ? t('输入消息…') : this.thread.teamEnabled ? t("描述目标，主 Agent 会按需组建团队…") : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
+          : this.remoteSession || !this.composerExpanded() ? t('输入消息…') : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
         .id('composer').fontSize(this.desktop ? 15 : Font.body).fontColor($r('app.color.text_primary'))
         .allowDrop(ATTACHMENT_DROP_TYPES.concat(['general.plain-text', 'general.hyperlink', 'general.html']))
         .onDrop((event: DragEvent) => this.composerDrop(event))
         .placeholderColor($r('app.color.text_tertiary')).backgroundColor(Color.Transparent)
         .width('100%')
-        .constraintSize({ minHeight: this.workbench && !this.voiceMode ? (this.desktop ? 64 : 88) :
-          this.workbench ? 44 : PHONE_COMPOSER_EDITOR_MIN_HEIGHT,
-          maxHeight: this.composerExpanded() ? 160 : this.workbench ? 44 : PHONE_COMPOSER_EDITOR_MIN_HEIGHT }).maxLength(24000)
-        .padding({ left: this.remoteSession || this.composerExpanded() ? 6 : this.workbench ? 46 : 54, right: this.composerExpanded() ? 6 : this.workbench ? 42 : 50,
+        .constraintSize(this.composerEditorSize()).maxLength(24000)
+        .padding({ left: this.remoteSession || this.composerExpanded() ? 6 : this.workbench ? 46 : 54,
+          right: this.composerExpanded() ? 6 : this.workbench ? (this.remoteSession ? 46 : 86) : 50,
           top: 10, bottom: this.composerExpanded() ? 4 : 10 }).borderRadius(0)
         .align(this.composerExpanded() ? Alignment.TopStart : Alignment.Start)
-        .animation({ duration: Motion.medium, curve: Motion.standard })
+        .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
         .visibility(this.voiceMode ? Visibility.Hidden : Visibility.Visible)
         .enabled(!this.thread.archived).focusable(!this.voiceMode && !this.speechActive()).enableKeyboardOnFocus(!this.voiceMode && !this.speechActive())
         .onWillChange((value: EditableTextChangeValue) => !this.speechActive() || value.content === this.app.draft)
-        .onKeyPreIme((event: KeyEvent) => {
-          if (this.remoteSession) {
-            return handleDraftEnter(event, this.composerController, this.composerHasPreview, () => {
-              if (this.canSend()) { this.send(); }
-            });
-          }
-          if (!this.chatShortcutsAvailable() || this.shortcutsCovered || !this.speechEnabled || this.voiceMode || this.app.active.id !== threadId) { return false; }
-          if (this.completionKey(event)) { return true; }
-          return handleDraftEnter(event, this.composerController, this.composerHasPreview, () => {
-            if (!this.app.generating && this.canSend()) { this.send(); }
-          });
-        })
+        // A desktop IME can consume Return without exposing PreviewText. Only modified chords
+        // run before the IME. Native submit and post-IME navigation leave candidates in control.
+        .enterKeyType(this.draftEnterType())
+        .onSubmit((action: EnterKeyType, event?: SubmitEvent) => this.submitDraft(threadId, action, event))
+        .onKeyPreIme((event: KeyEvent) => this.editorKey(threadId, event, 'beforeIme'))
+        .onKeyEvent((event: KeyEvent) => this.editorKey(threadId, event, 'afterIme'))
         .onChange((value: string, preview?: PreviewText) => {
           if (this.app.active.id === threadId) { this.composerHasPreview = !!preview?.value; }
           if (value !== this.app.draft) { this.completionIndex = 0; this.completionDismissed = ''; }
           this.composerChanged(threadId, value);
         })
         .onTextSelectionChange((start: number, end: number) => this.composerSelectionChanged(threadId, start, end))
-        .onFocus(() => { this.composerFocused = true; this.inspectingOutput = false; this.followOutput = true; this.follow(); })
+        .onFocus(() => { this.composerFocused = true; this.follow(); })
         .onBlur(() => { this.composerHasPreview = false; this.composerFocused = false; })
         .onEditChange((editing: boolean) => { this.composerFocused = editing; })
   }
@@ -2257,7 +2812,7 @@ export struct ChatPanel {
     Stack({ alignContent: Alignment.Bottom }) {
       if (this.highestEffort() && this.composerExpanded()) {
         ComposerGlow({ active: true })
-          .transition(TransitionEffect.OPACITY.animation({ duration: Motion.medium, curve: Motion.standard }))
+          .transition(TransitionEffect.OPACITY.animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard }))
       }
     // Keep the editor and toolbar mounted. Animate reserved space, never switch layout modes.
     Column() {
@@ -2268,6 +2823,7 @@ export struct ChatPanel {
         ForEach([this.thread.id], (threadId: string) => {
           Row() {
             FileAnnotationList({ items: this.thread.annotations, editable: true, disabled: !this.app.canQueueInput,
+              onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
               onChange: (id, comment) => this.app.editFileAnnotation(threadId, id, comment) })
           }.width('100%')
         }, (threadId: string) => threadId)
@@ -2290,13 +2846,13 @@ export struct ChatPanel {
             this.composerEditor(threadId)
           }, (threadId: string) => threadId)
         }.width('100%').padding({ bottom: this.composerExpanded() ? this.workbench ? 48 : 56 : COMPACT_COMPOSER_EDITOR_INSET })
-          .animation({ duration: Motion.medium, curve: Motion.standard })
+          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
         if (this.voiceMode) {
           this.voiceControls()
         }
       }.width('100%')
     }.width('100%').padding({ left: 8, right: 8, top: this.composerExpanded() ? 4 : COMPACT_COMPOSER_EDITOR_INSET })
-      .animation({ duration: Motion.medium, curve: Motion.standard })
+      .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
       if (!this.voiceMode) {
       Row() {
         if (this.remoteSession || this.speechActive()) {
@@ -2308,29 +2864,34 @@ export struct ChatPanel {
         this.contextUsageButton()
         this.composerOptionsButton()
         if (this.thread.pendingInputs.length > 0) {
-          Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.clock')).fontSize(14).fontColor([this.appearance.onAccentContainer])
-            Text(this.desktop && AdaptiveUi.compactComposer(this.panelWidth) ? String(this.thread.pendingInputs.length) :
-              `${this.thread.queuePaused ? t("已暂停") : t("待发送")} ${this.thread.pendingInputs.length}`).fontFamily(this.appearance.fontFamily)
-              .fontSize(Font.caption).fontWeight(FontWeight.Medium).fontColor(this.appearance.onAccentContainer)
-          }
-          .id('toggle-input-queue').height(30).padding({ left: 10, right: 12 }).borderRadius(15)
-          .backgroundColor(this.appearance.accentContainer)
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 4 }) {
+              SymbolGlyph(this.thread.queuePaused ? $r('sys.symbol.pause_circle') : $r('sys.symbol.clock'))
+                .fontSize(14).fontColor([this.appearance.onAccentContainer]).accessibilityLevel('no')
+              Text(this.desktop && AdaptiveUi.compactComposer(this.panelWidth) ? String(this.thread.pendingInputs.length) :
+                `${this.thread.queuePaused ? t("已暂停") : t("待发送")} ${this.thread.pendingInputs.length}`)
+                .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontWeight(FontWeight.Medium)
+                .maxLines(1).fontColor(this.appearance.onAccentContainer)
+            }
+          }.id('toggle-input-queue').height(this.desktop ? 30 : 34).padding({ left: 10, right: 12 })
+          .backgroundColor(this.appearance.accentContainer).hoverEffect(HoverEffect.Highlight)
+          .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).transition(Motion.pop())
           .accessibilityText(`${this.thread.queuePaused ? t('已暂停') : t('待发送')} ${this.thread.pendingInputs.length}`)
+          .bindTips(t('待发送队列'), { appearingTime: 550 })
           .onClick(() => { this.showQueue = true; })
-          .bindSheet($$this.showQueue, this.queueSheet(), { radius: Radius.sheet,
-            title: { title: t("待发送队列") }, detents: [SheetSize.MEDIUM, SheetSize.LARGE], dragBar: true,
-            backgroundColor: $r('app.color.page_background')
-          })
         }
         }
         }.constraintSize({ minWidth: 96 }).layoutWeight(1).margin({ left: 4 }).align(Alignment.Start).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
           .opacity(this.composerExpanded() ? 1 : 0)
           .translate({ y: this.composerExpanded() ? 0 : 4 })
-          .animation({ duration: Motion.fast, curve: Motion.standard })
+          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
           .enabled(this.composerExpanded())
           .accessibilityLevel(this.composerExpanded() ? 'auto' : 'no-hide-descendants')
           .hitTestBehavior(this.composerExpanded() ? HitTestMode.Default : HitTestMode.None)
+        }
+        if (this.desktop && this.composerExpanded() && !this.speechActive() && !this.app.generating &&
+          !AdaptiveUi.compactComposer(this.panelWidth) && !this.thread.pendingInputs.length) {
+          this.sendShortcut()
         }
         if (!this.remoteSession) {
         IconButton({ icon: $r('sys.symbol.mic'), label: t('切换到语音输入'), compId: 'start-speech',
@@ -2361,7 +2922,7 @@ export struct ChatPanel {
             diameter: this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE, iconSize: 14, fill: $r('app.color.text_primary'), tint: $r('app.color.page_background'),
             onTap: () => { this.app.stop(); } })
             .margin({ left: 4 })
-            .transition(Motion.pop())
+            .transition(this.appearance.effectStrength > 0 ? Motion.pop() : TransitionEffect.IDENTITY)
         } else {
           if (!this.speechActive() && this.thread.pendingInputs.length > 0 && this.hasDraft()) {
             Button(t("排队")).fontFamily(this.appearance.fontFamily).id('queue-message').attributeModifier(Btn.plainSmall)
@@ -2369,18 +2930,19 @@ export struct ChatPanel {
               .enabled(this.app.canQueueInput).onClick(() => this.app.enqueueInput('followUp'))
           }
           Row() {
-          IconButton({ animatedIcon: 'send', label: t('发送'), compId: 'send-message',
+          IconButton({ animatedIcon: 'send', label: this.desktop ?
+            t('发送') + (this.enterToSend ? ' · Enter' : ' · Alt+Enter') : t('发送'), compId: 'send-message',
             diameter: this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE, iconSize: 18,
             fill: this.canSend() ? this.appearance.accent : $r('app.color.surface_variant'),
             tint: this.canSend() ? this.appearance.onAccent : $r('app.color.text_tertiary'),
             disabled: !this.canSend(), onTap: () => this.send() })
-            .bindContextMenu(this.sendMenu, ResponseType.LongPress, {
+            .bindContextMenu(this.sendMenu, this.desktop ? ResponseType.RightClick : ResponseType.LongPress, {
               systemMaterial: this.appearance.menu, mask: false })
           }.width((this.workbench || this.hasDraft()) && !this.speechActive() ? this.workbench ? 40 : PHONE_COMPOSER_ACTION_SIZE + 4 : 0)
             .height(this.workbench ? 36 : PHONE_COMPOSER_ACTION_SIZE)
             .padding({ left: (this.workbench || this.hasDraft()) && !this.speechActive() ? 4 : 0 }).clip(true)
             .opacity((this.workbench || this.hasDraft()) && !this.speechActive() ? 1 : 0)
-            .animation({ duration: Motion.fast, curve: Motion.standard })
+            .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
             .hitTestBehavior((this.workbench || this.hasDraft()) && !this.speechActive() ? HitTestMode.Default : HitTestMode.None)
             .accessibilityLevel((this.workbench || this.hasDraft()) && !this.speechActive() ? 'auto' : 'no-hide-descendants')
         }
@@ -2388,7 +2950,7 @@ export struct ChatPanel {
         .padding({ left: Space.sm, right: Space.sm,
           top: this.workbench ? 0 : this.composerToolbarHeight() - PHONE_COMPOSER_ACTION_SIZE - this.composerToolbarBottomInset(),
           bottom: this.composerToolbarBottomInset() })
-        .animation({ duration: Motion.medium, curve: Motion.standard })
+        .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
         .hitTestBehavior(this.composerExpanded() ? HitTestMode.Default : HitTestMode.Transparent)
       }
     }.id('composer-shell').width('100%').borderRadius(this.composerCorners()).clip(true)
@@ -2399,11 +2961,11 @@ export struct ChatPanel {
     .shadow(this.desktop ? { radius: 8, color: '#0A000000', offsetY: 2 }
       : this.composerActiveInLayout() ? { radius: 28, color: this.appearance.accentGlow, offsetY: 4 }
         : { radius: 12, color: '#0A000000', offsetY: 2 })
-    .animation({ duration: Motion.medium, curve: Motion.standard })
+    .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
     // Anchor the sheet to the stable shell, not an add button that moves when the composer expands.
     .bindSheet($$this.showPlus, this.plusSheet(), { radius: Radius.sheet,
-      detents: [SheetSize.MEDIUM, SheetSize.LARGE], dragBar: true, showClose: false,
-      backgroundColor: $r('app.color.page_background'), onDisappear: () => this.finishPlusAction()
+      height: SheetSize.FIT_CONTENT, dragBar: true, showClose: false,
+      backgroundColor: $r('app.color.surface'), onDisappear: () => this.finishPlusAction()
     })
   }
 
@@ -2429,33 +2991,43 @@ export struct ChatPanel {
 
   @Builder
   approvalCard() {
-    Column({ space: 10 }) {
+    Column() {
+      Column({ space: Space.sm }) {
+        Row({ space: Space.sm }) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.lock')).fontSize(16).fontColor([this.appearance.accent])
+          }.width(32).height(32).borderRadius(Radius.sm).backgroundColor($r('app.color.surface_variant'))
+            .accessibilityLevel('no-hide-descendants')
+          Column({ space: Space.xs }) {
+            Text(t('允许调用工具？')).fontFamily(this.appearance.fontFamily)
+              .fontSize(Font.small).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+            Text(this.approval.title).fontFamily(this.appearance.fontFamily).id('approval-title').fontSize(Font.caption)
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Button(this.showApprovalDetails ? t("收起") : t("详情")).fontFamily(this.appearance.fontFamily)
+            .attributeModifier(Btn.textSmall).constraintSize({ minHeight: 44 })
+            .onClick(() => { this.showApprovalDetails = !this.showApprovalDetails; })
+        }.width('100%')
+        if (this.showApprovalDetails) {
+          Scroll() {
+            Text(this.approval.details).fontSize(Font.caption).lineHeight(18).fontFamily('monospace').width('100%')
+              .copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.text_secondary'))
+          }.constraintSize({ maxHeight: 160 }).width('100%').align(Alignment.TopStart).padding(Space.md)
+            .borderRadius(Radius.sm).backgroundColor($r('app.color.surface_variant'))
+        }
+      }.width('100%').padding({ left: Space.md, right: Space.md, top: Space.sm, bottom: Space.sm })
+      Divider().strokeWidth(0.5).color($r('app.color.divider'))
       Row({ space: Space.sm }) {
-        SymbolGlyph($r('sys.symbol.lock')).fontSize(20).fontColor([this.appearance.accent]).accessibilityLevel('no')
-        Column({ space: 2 }) {
-          Text(t('允许调用工具？')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-          Text(this.approval.title).fontFamily(this.appearance.fontFamily).id('approval-title').fontSize(15).fontWeight(FontWeight.Medium).maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Button(this.showApprovalDetails ? t("收起") : t("详情")).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.textSmall)
-          .onClick(() => { this.showApprovalDetails = !this.showApprovalDetails; })
-      }.width('100%')
-      if (this.showApprovalDetails) {
-        Scroll() {
-          Text(this.approval.details).fontSize(12).lineHeight(18).fontFamily('monospace').width('100%')
-            .copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.text_secondary'))
-        }.constraintSize({ maxHeight: 160 }).width('100%').align(Alignment.TopStart).padding(10)
-        .borderRadius(Radius.sm).backgroundColor($r('app.color.surface_variant'))
-      }
-      Row({ space: Space.sm }) {
-        Button(t("拒绝")).fontFamily(this.appearance.fontFamily).id('deny-tool').attributeModifier(Btn.plainSmall).height(40).layoutWeight(1)
+        Blank().layoutWeight(1)
+        Button(t("拒绝")).fontFamily(this.appearance.fontFamily).id('deny-tool').attributeModifier(Btn.plainSmall)
+          .constraintSize({ minHeight: 44 })
           .onClick(() => { this.showApprovalDetails = false; this.approval.respond(false); })
-        Button(t("允许本次")).fontFamily(this.appearance.fontFamily).id('approve-tool').attributeModifier(Btn.primarySmall).height(40).layoutWeight(1)
+        Button(t("允许本次")).fontFamily(this.appearance.fontFamily).id('approve-tool').attributeModifier(Btn.primarySmall)
+          .constraintSize({ minHeight: 44 })
           .onClick(() => { this.showApprovalDetails = false; this.approval.respond(true); })
-      }.width('100%')
-    }.width('100%').padding(Space.md).backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
-    .border({ width: 1, color: this.appearance.accentContainer })
-    .shadow({ radius: 16, color: '#1A000000', offsetY: 2 })
+      }.width('100%').padding(Space.sm)
+    }.width('100%').backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
+    .border({ width: 1, color: $r('app.color.divider') })
     .transition(Motion.rise(0, 24))
   }
 
@@ -2470,6 +3042,32 @@ export struct ChatPanel {
   }
 
   @Builder
+  quickAction(icon: Resource, tint: ResourceColor, label: string, id: string, action: () => void) {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 5 }) {
+        SymbolGlyph(icon).fontSize(15).fontColor([tint])
+        Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }.id(id).height(38).flexShrink(1).padding({ left: 11, right: 11 }).backgroundColor($r('app.color.surface'))
+      .border({ width: 0.5, color: $r('app.color.divider') }).accessibilityText(label)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(action)
+  }
+
+  @Builder
+  quickActions() {
+    Row({ space: 8 }) {
+      if (this.app.extensions.skills.some((item: SkillData) => item.enabled)) {
+        this.quickAction($r('sys.symbol.wand_and_stars'), $r('app.color.model_image_ink'), t('技能'), 'welcome-skills', () => this.startSkill())
+      }
+      this.quickAction($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'welcome-draw', () => this.openDrawing())
+      if (this.app.threads.some((item: ThreadViewModel) => this.canReference(item))) {
+        this.quickAction($r('sys.symbol.text_bubble_left_2'), this.appearance.accent, t('引用对话'), 'welcome-reference', () => this.addThreadReference())
+      }
+    }.width('100%').justifyContent(FlexAlign.Center).margin({ top: 12 })
+  }
+
+  @Builder
   chatBody() {
     Column() {
       this.historySwipeSpace()
@@ -2481,9 +3079,21 @@ export struct ChatPanel {
             this.messageList()
           }
         }.width('100%').height(this.centeredWelcome() ? 'auto' : '100%').zIndex(this.sendingMessageId ? 1 : 0)
-          .visibility(this.emptyConversation() && this.voiceOverlayVisible() ? Visibility.Hidden : Visibility.Visible)
-        if (this.thread.teamEnabled && this.keyboardVisibleInLayout() && !this.voiceMode && !this.voiceOverlayVisible()) { this.teamToggle() }
+          .opacity(1 - this.transcriptShift * (this.desktop ? 0.38 : 0.46))
+          .translate({ y: this.transcriptShift * (this.desktop ? 4 : 8) })
+          .visibility(this.emptyConversation() && (this.voiceOverlayVisible() ||
+            (!this.workbench && this.keyboardVisibleInLayout() && this.completionDismissed !== this.app.draft &&
+              (this.skillSuggested() || this.referenceSuggested()))) ?
+            Visibility.Hidden : Visibility.Visible)
       }.id('chat-swipe-area').layoutWeight(this.centeredWelcome() ? 0 : 1).width('100%').zIndex(this.sendingMessageId ? 1 : 0)
+      .bindSheet($$this.showNavigator, this.navigatorSheet(), { radius: Radius.sheet, title: { title: t('对话目录') },
+        preferType: this.workbench ? SheetType.CENTER : SheetType.BOTTOM, detents: [SheetSize.LARGE], dragBar: !this.desktop,
+        onAppear: () => {
+          if ((this.desktop || this.focusNavigatorSearch) && this.showNavigator) {
+            this.getUIContext().getFocusController().requestFocus('conversation-search');
+          }
+        },
+        keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY, backgroundColor: $r('app.color.page_background') })
       // Normal priority lets nested horizontal scrollers keep their gestures. The composer
       // stays outside this region so selecting or moving through draft text does not open history.
       .gesture(PanGesture({ fingers: 1, isFingerCountLimited: true, direction: PanDirection.Right, distance: 8 })
@@ -2492,7 +3102,21 @@ export struct ChatPanel {
         .onActionEnd((event: GestureEvent) => this.onHistoryDragEnd(event))
         .onActionCancel(() => this.onHistoryDragCancel()))
       Column({ space: Space.sm }) {
-        if (this.app.searchMessageId) { Banner({ text: this.app.searchQuery ? t("匹配：") + this.app.searchQuery : t("历史节点"), danger: false, actionLabel: t("定位"), onAction: () => this.locate() }) }
+        if (!this.remoteSession && (this.thread.subagent || this.thread.subagentIds.length > 0 || this.thread.visibleSharedTasks.length > 0)) {
+          SubagentPanel({ app: this.app, thread: this.thread })
+        }
+        if (this.app.searchMessageId) {
+          Row({ space: Space.sm }) {
+            MessageLocationBar({ app: this.app, owner: this.thread.id, query: this.app.searchQuery, messageId: this.app.searchMessageId,
+              byMemory: this.app.memorySearch, saved: this.app.memorySearch ? this.app.sourceMemories(this.thread.id) : [],
+              onOpen: () => this.openNavigator(), onLocate: () => this.locate(),
+              onDismiss: () => { this.pendingHit = ''; this.app.clearMessageLocation(); } }).layoutWeight(1)
+            if (!this.atBottom || this.hasNewerMessages()) {
+              IconButton({ icon: $r('sys.symbol.arrow_down'), iconSize: 18, label: t('查看最新消息'), compId: 'scroll-to-latest',
+                fill: $r('app.color.surface'), tint: this.appearance.accent, onTap: () => this.scrollToLatest() })
+            }
+          }.width('100%')
+        }
         if (!this.remoteSession && (this.browser.permissionPending || (this.browser.open && (this.browser.owner === 'agent' || this.browser.hasTask ||
           (this.browser.url !== '' && this.browser.url !== 'about:blank'))) || this.browser.error)) {
           BrowserStatusCard({ browser: this.browser, onOpen: this.onBrowser })
@@ -2501,10 +3125,12 @@ export struct ChatPanel {
         if (!this.remoteSession && this.approval.title) {
           this.approvalCard()
         }
-        if (this.thread.archived) {
+        if (this.thread.subagent?.mode === 'history') {
+          Banner({ text: t('历史团队') + ' · ' + t('只读'), danger: false })
+        } else if (this.thread.archived) {
           Banner({ text: t("这段对话已归档"), danger: false, actionLabel: t("恢复对话"), actionId: 'restore-thread',
             actionEnabled: !this.app.busy && this.app.saveError.length === 0,
-            onAction: () => { this.app.archiveThread(this.thread.id); } })
+            onAction: () => { this.app.archiveThread(this.thread.subagent?.rootId ?? this.thread.id); } })
         }
         if (this.app.compatibilityWarnings.length > 0) {
           Banner({ text: t('部分配置来自较新版本，相关功能暂不可用。原配置已保留。'), danger: false,
@@ -2534,8 +3160,8 @@ export struct ChatPanel {
           Banner({ text: this.app.saveError, actionLabel: t("重试保存"), actionId: 'retry-save',
             actionEnabled: !this.app.busy, onAction: () => { this.app.retrySave(); } })
         }
-        if (!this.remoteSession && !this.app.busy && this.thread.messages.length > 0
-          && this.thread.messages[this.thread.messages.length - 1].status !== 'complete') {
+        if (!this.remoteSession && !this.app.busy && this.thread.records.length > 0
+          && this.thread.records[this.thread.records.length - 1].status !== 'complete') {
           Button() {
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(15).fontColor([this.appearance.onAccentContainer])
@@ -2544,21 +3170,20 @@ export struct ChatPanel {
           }.fontFamily(this.appearance.fontFamily).id('retry-message').attributeModifier(Btn.tonalSmall).clickEffect(Motion.press)
           .transition(Motion.rise()).onClick(() => this.app.retryPrompt())
         }
-        if (!this.remoteSession && (!this.commandSearch || this.completionDismissed !== this.app.draft)) {
-          if (this.teamSuggested()) { this.commandSuggestion() }
+        if (!this.remoteSession && this.completionDismissed !== this.app.draft) {
           if (this.commandSuggested('/compact')) { this.compactSuggestion() }
           if (this.skillSuggested()) { this.skillSuggestions() }
           if (this.referenceSuggested()) { this.referenceSuggestions() }
         }
         // The latest turn's plan stays beside the composer, outside the scrolling transcript.
-        ForEach(this.thread.messages.slice(-1).filter((message) => message.role === 'assistant'), (message: MessageViewModel) => {
+        ForEach(this.latestPlanMessage(), (message: MessageViewModel) => {
           ChatPlanPanel({ plan: message.plan })
         }, (message: MessageViewModel) => this.thread.id + ':' + message.id)
         if (!this.remoteSession && this.account.ready && !this.account.signedIn && !this.workbench) {
           Banner({ text: t('登录华为账号后即可使用 AI 生成功能。'), danger: false, compId: 'chat-login-required',
             actionLabel: t('去登录'), actionId: 'chat-open-account', onAction: this.onAccount })
         }
-        if (!this.remoteSession && this.workbench && this.thread.messages.length === 0) { this.workbenchContext() }
+        if (!this.remoteSession && this.workbench && this.thread.records.length === 0) { this.workbenchContext() }
         this.composer()
         Row() {
           if (this.remoteSession && !this.app.chatControlsAvailable) {
@@ -2574,6 +3199,10 @@ export struct ChatPanel {
           .enabled(!this.voiceOverlayVisible())
           .hitTestBehavior(this.voiceOverlayVisible() ? HitTestMode.None : HitTestMode.Default)
           .accessibilityLevel(this.voiceOverlayVisible() ? 'no-hide-descendants' : 'auto')
+        if (!this.workbench && !this.remoteSession && this.centeredWelcome() && this.panelHeight >= 660 &&
+          this.panelWidth >= 316 && this.app.configured && !this.composerExpanded() && !this.voiceMode && this.canAttach()) {
+          this.quickActions()
+        }
         if (!this.remoteSession && this.workbench && this.account.ready && !this.account.signedIn) {
           Row({ space: 8 }) {
             Text(t('登录华为账号后即可使用 AI 生成功能。')).fontSize(12).fontColor($r('app.color.text_secondary')).layoutWeight(1)
@@ -2589,8 +3218,18 @@ export struct ChatPanel {
         .margin({ bottom: this.desktop ? Space.sm : AdaptiveUi.bottomControlPadding(this.viewport.bottom, Space.sm) })
         .visibility(this.keyboardVisibleInLayout() ? Visibility.None : Visibility.Visible)
     }.height('100%').width('100%').padding({ top: this.centeredWelcome() ? this.topInset : 0 })
-      .bindSheet($$this.showMemoryDraft, this.memoryDraftSheet(), { radius: Radius.sheet, title: { title: t("提炼并确认记忆") }, detents: [SheetSize.LARGE], dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
-        backgroundColor: $r('app.color.page_background') })
+      .bindSheet($$this.showMemoryDraft, this.memoryDraftSheet(), { radius: Radius.sheet,
+        title: { title: this.memoryAction === 'review' ? this.memoryDetailTitle || t('来自这条消息的记忆') :
+          this.memoryAction === 'manual' ? t('手动记下') : t('提炼并确认记忆') },
+        detents: this.shortDesktopWindow() ? [SheetSize.LARGE] :
+          this.memoryAction === 'review' ? [this.compactMemory ? 360 : SheetSize.MEDIUM, SheetSize.LARGE] :
+          this.memoryAction === 'manual' && this.viewport.keyboardHeight === 0 ? ['73%', SheetSize.LARGE] : [SheetSize.LARGE],
+        preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM, dragBar: !this.desktop,
+        onWillDismiss: (action: DismissSheetAction) => {
+          if (this.dismissMemoryDetail) { this.dismissMemoryDetail(); } else { action.dismiss(); }
+        },
+        onDisappear: () => { this.dismissMemoryDetail = undefined; },
+        keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY, backgroundColor: $r('app.color.page_background') })
   }
 
   build() {
@@ -2599,6 +3238,14 @@ export struct ChatPanel {
       ChatViewportLayout({ centeredHeight: this.centeredWelcome() ? this.panelHeight : 0,
         dockedHeight: this.keyboardVisibleInLayout() ? this.panelHeight : 0,
         content: () => { this.chatBody() } }).width('100%').height('100%')
+        // Keep the sheet alive while the last pending row is being saved or restored.
+        .bindSheet($$this.showQueue, this.queueSheet(), { radius: Radius.sheet,
+          title: { title: t('待发送队列') }, dragBar: !this.desktop,
+          height: this.desktop ? SheetSize.FIT_CONTENT : SheetSize.MEDIUM,
+          detents: this.desktop ? undefined : [SheetSize.MEDIUM, SheetSize.LARGE],
+          preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM,
+          backgroundColor: $r('app.color.page_background'), onDisappear: () => this.queueDismissed()
+        })
       this.shortcutBindings()
       if (this.voiceOverlayVisible()) {
         Column() {
@@ -2607,14 +3254,23 @@ export struct ChatPanel {
             onCancel: (): void => this.releaseSpeech('cancel'), onEdit: (): void => this.releaseSpeech('edit') })
         }.width(this.workbench ? 'calc(100% - 48vp)' : 'calc(100% - 20vp)')
           .position({ left: this.workbench ? 24 : 10, bottom: this.panelTop + this.panelHeight - this.composerWindowTop })
-          .zIndex(5).transition(TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }))
+          .zIndex(5).transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.animation({
+            duration: this.desktop ? Motion.desktop : Motion.fast, curve: Motion.standard }) : TransitionEffect.IDENTITY)
       }
       if (this.dropHover) {
         Column() {
-          Text(t('松开以添加到当前会话')).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
-            .fontColor($r('app.color.text_primary')).padding(20).backgroundColor($r('app.color.page_background')).borderRadius(Radius.xl)
-        }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor('#33000000')
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.folder')).fontSize(20).fontColor([this.appearance.accent]).accessibilityLevel('no')
+            Text(t('松开以添加到当前会话')).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 15 : Font.body)
+              .fontColor($r('app.color.text_primary')).flexShrink(1)
+          }.padding({ left: 18, right: 18, top: 14, bottom: 14 }).backgroundColor($r('app.color.surface'))
+            .borderRadius(Radius.lg).shadow({ radius: 18, offsetY: 6, color: '#18000000' })
+        }.width('100%').height('100%').justifyContent(FlexAlign.Center).padding(16)
+          .backgroundColor(gradientColor(this.appearance.accent, 0.08)).borderRadius(Radius.lg)
+          .border({ width: 1.5, color: this.appearance.accentOutline, style: BorderStyle.Dashed })
           .hitTestBehavior(HitTestMode.None).id('attachment-drop-hint')
+          .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.animation({
+            duration: Motion.desktop, curve: Motion.standard }) : TransitionEffect.IDENTITY)
       }
     }.width('100%').height('100%')
       .allowDrop(ATTACHMENT_DROP_TYPES)

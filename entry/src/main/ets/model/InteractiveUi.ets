@@ -3,6 +3,7 @@ import { parseUiJson } from './UiJson';
 import { UiDiagnosticError, locateUiError } from './UiRepair';
 import { parseDataView } from './RichArtifacts';
 import { parseUiScene } from './UiScene';
+import { StreamingLines } from './StreamingLines';
 // Platform-independent versioned JSONL UI protocol. Only complete records are applied.
 export type UiValue = string | number | boolean;
 export type UiValues = Record<string, UiValue>;
@@ -216,31 +217,47 @@ export class UiCompiler {
 // Other code fences are never interpreted as UI, including examples nested in longer fences.
 export function uiParts(content: string, streaming: boolean): UiPart[] {
   if (!content.includes('```')) { return content ? [{ kind: 'text', key: 'text-0', content: content, closed: true }] : []; }
-  const parts: UiPart[] = []; let plain = ''; let body = ''; let inUi = false; let otherFence = ''; let fenceLength = 0; let ordinal = 0;
-  const lines = content.split('\n');
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]; const newline = index < lines.length - 1 ? '\n' : ''; const complete = !!newline || !streaming;
-    if (inUi) {
-      if (!complete && /^`{1,3}\s*$/.test(line)) { continue; }
-      if (complete && /^```\s*$/.test(line)) { parts.push({ kind: 'ui', key: String(ordinal++), content: body, closed: true }); body = ''; inUi = false; }
-      else { body += line + newline; }
-      continue;
-    }
-    const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (!otherFence && complete && line.trimEnd() === '```tinybot-ui') {
-      if (plain) { parts.push({ kind: 'text', key: 'text-' + ordinal, content: plain, closed: true }); plain = ''; }
-      inUi = true; continue;
-    }
-    if (fence && complete) {
-      if (!otherFence) { otherFence = fence[1][0]; fenceLength = fence[1].length; }
-      else if (fence[1][0] === otherFence && fence[1].length >= fenceLength && !fence[2].trim()) { otherFence = ''; }
-    }
-    if (!complete && !otherFence && '```tinybot-ui'.startsWith(line) && line.startsWith('```')) { continue; }
-    plain += line + newline;
+  return new UiPartParser().update(content, streaming);
+}
+interface UiPartParse { parts: UiPart[]; plain: string; body: string; inUi: boolean; fence: string; fenceLength: number; ordinal: number; }
+function emptyUiParts(): UiPartParse {
+  return { parts: [], plain: '', body: '', inUi: false, fence: '', fenceLength: 0, ordinal: 0 };
+}
+function readUiLine(state: UiPartParse, line: string, newline: string, complete: boolean): void {
+  if (state.inUi) {
+    if (!complete && /^`{1,3}\s*$/.test(line)) { return; }
+    if (complete && /^```\s*$/.test(line)) {
+      state.parts.push({ kind: 'ui', key: String(state.ordinal++), content: state.body, closed: true });
+      state.body = ''; state.inUi = false;
+    } else { state.body += line + newline; }
+    return;
   }
-  if (inUi) { parts.push({ kind: 'ui', key: String(ordinal), content: body, closed: false }); }
-  if (plain) { parts.push({ kind: 'text', key: 'text-' + ordinal, content: plain, closed: true }); }
-  return parts;
+  const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  if (!state.fence && complete && line.trimEnd() === '```tinybot-ui') {
+    if (state.plain) { state.parts.push({ kind: 'text', key: 'text-' + state.ordinal, content: state.plain, closed: true }); state.plain = ''; }
+    state.inUi = true; return;
+  }
+  if (fence && complete) {
+    if (!state.fence) { state.fence = fence[1][0]; state.fenceLength = fence[1].length; }
+    else if (fence[1][0] === state.fence && fence[1].length >= state.fenceLength && !fence[2].trim()) { state.fence = ''; }
+  }
+  if (!complete && !state.fence && '```tinybot-ui'.startsWith(line) && line.startsWith('```')) { return; }
+  state.plain += line + newline;
+}
+export class UiPartParser {
+  private lines: StreamingLines = new StreamingLines();
+  private state: UiPartParse = emptyUiParts();
+
+  update(content: string, streaming: boolean): UiPart[] {
+    const tail = this.lines.update(content, () => { this.state = emptyUiParts(); },
+      (line) => readUiLine(this.state, line, '\n', true));
+    const result: UiPartParse = { parts: this.state.parts.slice(), plain: this.state.plain, body: this.state.body,
+      inUi: this.state.inUi, fence: this.state.fence, fenceLength: this.state.fenceLength, ordinal: this.state.ordinal };
+    readUiLine(result, tail, '', !streaming);
+    if (result.inUi) { result.parts.push({ kind: 'ui', key: String(result.ordinal), content: result.body, closed: false }); }
+    if (result.plain) { result.parts.push({ kind: 'text', key: 'text-' + result.ordinal, content: result.plain, closed: true }); }
+    return result.parts;
+  }
 }
 export function parseUiSurface(content: string, key: string): UiDocument {
   const part = uiParts(content, false).find((item) => item.kind === 'ui' && item.key === key);

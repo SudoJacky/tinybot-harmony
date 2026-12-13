@@ -11,9 +11,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const zlib = require('node:zlib');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { archive, zlib } = require('./zip-fixture.cjs');
+const { compileModule } = require('./arkts-test.cjs');
 const source = path.resolve(__dirname, '../entry/src/main/ets');
 const fixture = path.resolve(__dirname, '../.hvigor/native-productivity-' + crypto.randomUUID());
 fs.mkdirSync(fixture, { recursive: true });
@@ -45,7 +44,7 @@ const fileIo = {
     const h = await fs.promises.open(nativePath(p), mode).catch(error=>{if(error.code==='ENOENT')error.code=13900002;throw error;});
     handles.set(h.fd, h); handlePaths.set(h.fd, nativePath(p)); if(flags & 36)writableHandles.add(h.fd); return { fd: h.fd };
   },
-  read: async (fd, bytes) => (await handles.get(fd).read(new Uint8Array(bytes))).bytesRead,
+  read: async (fd, bytes, options) => (await handles.get(fd).read(new Uint8Array(bytes), 0, bytes.byteLength, options?.offset ?? null)).bytesRead,
   write: async (fd, bytes, options) => {
     if(cancelSharedWrite && handlePaths.get(fd).includes('external')) {
       await handles.get(fd).write(new Uint8Array(bytes).slice(0,3),0,3,options.offset);
@@ -172,14 +171,26 @@ const kits = {
         const tag = (event, name, depth, value = '') => emit(event, {
           getName: () => name, getNamespace: () => 'DAV:', getDepth: () => depth, getText: () => value
         });
+        const property = (name, value) => { tag(2, name, 5); tag(4, '', 5, value); tag(3, name, 5); };
+        const endProperties = (status) => {
+          tag(2, 'status', 4); tag(4, '', 4, 'HTTP/1.1 ' + status);
+          tag(3, 'status', 4); tag(3, 'propstat', 3);
+        };
         if (this.body.length > 1) {
           tag(2, 'multistatus', 1);
           for (const row of JSON.parse(this.body.toString('utf8'))) {
             tag(2, 'response', 2); tag(2, 'href', 3); tag(4, '', 3, row.href); tag(3, 'href', 3);
             tag(2, 'propstat', 3); tag(2, 'resourcetype', 5);
             if (row.directory) { tag(2, 'collection', 6); tag(3, 'collection', 6); }
-            tag(3, 'resourcetype', 5); tag(2, 'status', 4); tag(4, '', 4, 'HTTP/1.1 ' + (row.status || '200 OK'));
-            tag(3, 'status', 4); tag(3, 'propstat', 3); tag(3, 'response', 2);
+            tag(3, 'resourcetype', 5);
+            endProperties(row.status || '200 OK');
+            if (row.metadata) {
+              tag(2, 'propstat', 3);
+              property('getlastmodified', row.metadata.modifiedAt);
+              property('getcontentlength', row.metadata.bytes);
+              endProperties(row.metadata.status || '200 OK');
+            }
+            tag(3, 'response', 2);
           }
           tag(3, 'multistatus', 1);
           return;
@@ -194,12 +205,7 @@ const kits = {
     return work(...args);
   } }, util: { generateRandomUUID: () => crypto.randomUUID(), TextEncoder: Encoder, TextDecoder: Decoder,
     Base64Helper: class { async encodeToString(bytes) { return Buffer.from(bytes).toString('base64'); } encodeToStringSync(bytes) { return Buffer.from(bytes).toString('base64'); } decodeSync(text) { return Uint8Array.from(Buffer.from(text,'base64')); } } } },
-  '@kit.AssetStoreKit': { asset: {} }, '@kit.BasicServicesKit': { deviceInfo: { sdkApiVersion: 26 }, zlib: {
-    ReturnStatus: { STREAM_END: 1 }, CompressFlushMode: { FINISH: 4 }, createZipSync: () => { let current; return {
-      inflateInit2: async()=>{}, inflateEnd: async()=>{}, getZStream:async()=>current,
-      inflate:async stream=>{const bytes=zlib.inflateRawSync(Buffer.from(stream.nextIn),{maxOutputLength:stream.availableOut});new Uint8Array(stream.nextOut).set(bytes);current={totalOut:bytes.length};return 1;}
-    }; }
-  } },
+  '@kit.AssetStoreKit': { asset: {} }, '@kit.BasicServicesKit': { deviceInfo: { sdkApiVersion: 26 }, zlib },
   '@kit.PDFKit': { pdfService: {} },
   '@kit.CryptoArchitectureKit': { cryptoFramework: { ...backupCrypto, createRandom:()=>({generateRandom:async n=>({data:Uint8Array.from(crypto.randomBytes(n))})}),
     createMd:()=>{const hash=crypto.createHash('sha256');return{update:async blob=>hash.update(blob.data),digest:async()=>({data:Uint8Array.from(hash.digest())})};} } },
@@ -208,7 +214,7 @@ function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const compiled = ts.transpileModule(fs.readFileSync(file,'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText;
+  const compiled = compileModule(fs.readFileSync(file,'utf8'), { decorators: true });
   vm.runInNewContext(compiled, { exports, require: id => {
     if (id === '@kit.PDFKit') pdfKitLoads++;
     return id === './HuaweiAccount' ? { huaweiAccount: backupAccount } : id.startsWith('.') ? load(path.resolve(path.dirname(file), id)) : kits[id];
@@ -440,7 +446,7 @@ async function test(name, run) {
     const repository=new ConversationStore(root);await repository.save(data);
     const history=data.threads[0].messages[0],answer=data.threads[0].messages[1];
     Object.defineProperty(history,'content',{configurable:true,enumerable:true,get(){throw Error('Historical message reserialized');}});
-    const hint={threadId:'runtime',messageId:'answer'};
+    const hint=[{threadId:'runtime',messageId:'answer'}];
     answer.content='checkpoint';const saving=repository.save(data,['runtime'],hint);answer.content='later';await saving;
     let restored=await new ConversationStore(root).load();assert.equal(restored.threads[0].messages[1].content,'checkpoint');
     assert.equal(restored.threads[0].messages[0].content,'historical context');
@@ -463,6 +469,44 @@ async function test(name, run) {
     fs.writeFileSync(incoming,Buffer.from([0xff,0xff]));const binary=await Attachments.import(incoming,false);
     assert.deepEqual(fs.readFileSync(Attachments.path(binary)),Buffer.from([0xff,0xff]));
   });
+  await test('model image hydration reuses bounded payloads per run and checks cancellation', async () => {
+    const root = '/sandbox/model-image-cache';
+    Attachments.configure(root);
+    fs.mkdirSync(nativePath(root + '/attachments'), { recursive: true });
+    const bytes = Buffer.alloc(256 * 1024, 7);
+    const attachments = Array.from({ length: 3 }, (_, i) => {
+      const id = 'hydrated-' + i;
+      fs.writeFileSync(nativePath(root + '/attachments/' + id + '.jpg'), bytes);
+      return { id, name: id + '.jpg', mime: 'image/jpeg', path: id + '.jpg', size: bytes.length };
+    });
+    const messages = [{ role: 'user', content: 'Three images', attachments }];
+    const originalOpen = fileIo.open, originalRead = fileIo.read;
+    let opens = 0, requested = 0, openedHandle, stop;
+    fileIo.open = async (...args) => { opens++; const file = await originalOpen(...args); openedHandle = file.fd; return file; };
+    fileIo.read = async (fd, buffer) => {
+      requested += buffer.byteLength;
+      const count = await originalRead(fd, buffer);
+      stop?.cancel();
+      return count;
+    };
+    try {
+      const run = new Cancellation();
+      const expected = 'data:image/jpeg;base64,' + bytes.toString('base64');
+      for (let i = 0; i < 5; i++) {
+        const [hydrated] = await Attachments.hydrate(messages, run);
+        assert.deepEqual(Array.from(hydrated.images), [expected, expected, expected]);
+      }
+      assert.equal(opens, 3);
+      assert.ok(requested < 1024 * 1024, 'Read buffers follow actual file sizes');
+      stop = new Cancellation();
+      await assert.rejects(Attachments.hydrate(messages, stop), error => error.code === 'CANCELLED');
+      assert.equal(opens, 4, 'A different run reads fresh bytes and cancellation stops before the next image');
+      assert.equal(handles.has(openedHandle), false);
+    } finally {
+      fileIo.open = originalOpen; fileIo.read = originalRead; Attachments.configure(fixture);
+    }
+  });
+
   await test('drawing attachments encode, persist and hydrate images for all model protocols',async()=>{
     Attachments.configure(fixture);
     const previousImage=kits['@kit.ImageKit'].image;
@@ -560,9 +604,10 @@ async function test(name, run) {
     const {createBackupFile,readBackupFile}=load(path.join(source,'services/Backup'));
     const root='/sandbox/preview-backup';fs.mkdirSync(nativePath(root+'/attachments'),{recursive:true});fs.mkdirSync(nativePath(root+'/cache'));
     Attachments.configure(root);const bytes=Buffer.from('preview-jpeg');fs.writeFileSync(nativePath(root+'/attachments/shot.jpg'),bytes);
-    const shot={image:{id:'shot',name:'Preview.jpg',mime:'image/jpeg',path:'shot.jpg',size:bytes.length},width:100,height:80,viewportWidth:344};
+    // Old preview receipts can describe a snapshot larger than the resized JPEG.
+    const shot={image:{id:'shot',name:'Preview.jpg',mime:'image/jpeg',path:'shot.jpg',size:bytes.length},width:1204,height:1610,viewportWidth:344};
     const browserBytes=Buffer.from('browser-jpeg');fs.writeFileSync(nativePath(root+'/attachments/browser.jpg'),browserBytes);
-    const browserFrame={...shot,image:{id:'browser',name:'Browser.jpg',mime:'image/jpeg',path:'browser.jpg',size:browserBytes.length},elapsedMs:123,capturedAt:Date.now()};
+    const browserFrame={...shot,width:100,height:80,image:{id:'browser',name:'Browser.jpg',mime:'image/jpeg',path:'browser.jpg',size:browserBytes.length},elapsedMs:123,capturedAt:Date.now()};
     const data=model.emptyData();data.activeThreadId='preview-backup';data.threads=[{id:'preview-backup',title:'Preview',updatedAt:1,messages:[
       {id:'user',role:'user',content:'Create preview',status:'complete',error:''},
       {id:'assistant',role:'assistant',content:'',status:'complete',error:'',steps:[{content:'',tools:[{
@@ -576,6 +621,7 @@ async function test(name, run) {
     const backup=await createBackupFile(context,data);const envelope=legacyBackupFixture(fs.readFileSync(nativePath(backup)));
     assert.equal(envelope.attachments.length,2);
     const restored=await readBackupFile(context,backup,model.emptyData());const image=restored.threads[0].messages[1].steps[0].tools[0].previewScreenshot.image;
+    assert.equal(restored.threads[0].messages[1].steps[0].tools[0].previewScreenshot.height,1610);
     assert.notEqual(image.id,'shot');assert.deepEqual(fs.readFileSync(nativePath(Attachments.path(image))),bytes);
     const browserImage=restored.threads[0].messages[1].steps[0].tools[1].browserObservation.frames[0].image;
     assert.notEqual(browserImage.id,'browser');assert.deepEqual(fs.readFileSync(nativePath(Attachments.path(browserImage))),browserBytes);
@@ -583,14 +629,39 @@ async function test(name, run) {
     await assert.rejects(readBackupFile(context,backup,model.emptyData()),/备份缺少附件/);
     Attachments.configure(fixture);
   });
+  await test('long Unicode paths have distinct restorable baselines without renaming existing keys',async()=>{
+    const root='/sandbox/workspace/deep', files=new NativeWorkspaceFiles(root), signal=new Cancellation();
+    const folder='行程/备忘/街边随记/关西/京都/左京区/胶片摄影/哲学之道/';
+    const first=folder+'卷一.txt',second=folder+'卷二.txt';
+    assert.ok(encodeURIComponent(first).length+5>255);
+    const key=path.basename(await files.baselinePath(first));
+    assert.ok(Buffer.byteLength(key)<=255);
+    assert.notEqual(await files.baselinePath(first),await files.baselinePath(second));
+    assert.notEqual(await files.baselinePath(first),await files.baselinePath(key.slice(0,-5)));
+    const boundary='a'.repeat(250);
+    assert.equal(path.basename(await files.baselinePath(boundary)),boundary+'.json');
+    assert.equal(path.basename(await files.baselinePath('行程/书.md')),encodeURIComponent('行程/书.md')+'.json');
+    fs.mkdirSync(nativePath(root+'/'+folder),{recursive:true});
+    fs.writeFileSync(nativePath(root+'/'+first),'original');
+    const original=await files.read(first,signal);
+    await files.write(first,'edited',signal,{version:original.version});
+    await files.write(second,'new',signal,{version:null});
+    const reopened=new NativeWorkspaceFiles(root);
+    assert.equal((await reopened.baseline(first)).content,'original');
+    assert.equal((await reopened.baseline(second)).existed,false);
+    await reopened.restore(first,'edited');
+    assert.equal((await reopened.read(first,signal)).content,'original');
+    assert.equal(await reopened.baseline(first),undefined);
+    assert.equal((await reopened.read(second,signal)).content,'new');
+  });
   await test('large workspace tools page Unicode without loss, search the tail and restore full baselines',async()=>{
     const {WorkspaceTools}=load(path.join(source,'services/WorkspaceTools'));
-    const {importTextFile}=load(path.join(source,'services/TextFiles'));
     const root='/sandbox/workspace/large';fs.mkdirSync(nativePath(root),{recursive:true});
     const files=new NativeWorkspaceFiles(root),tools=new WorkspaceTools(files),signal=new Cancellation();
     const invoke=async(name,args)=>JSON.parse(await tools.execute({id:name,function:{name,arguments:JSON.stringify(args)}},signal));
     const content=Array.from({length:2300},(_,i)=>`${i}: 中文资料🙂`).join('\n')+'\n'+'长行🙂'.repeat(18000)+'\nTAIL-MARKER';
-    fs.writeFileSync(nativePath(root+'/input.txt'),content);assert.equal(await importTextFile(root+'/input.txt'),content);
+    fs.writeFileSync(nativePath(root+'/input.txt'),content);
+    assert.equal((await files.read('input.txt',signal)).content,content);
     await invoke('write_file',{path:'large.txt',content});assert.equal((await files.read('large.txt',signal)).content,content);
     let joined='',offset=1,column=1,pages=0;
     while(true){const result=await invoke('read_file',{path:'large.txt',offset,column});joined+=result.content;pages++;
@@ -1044,6 +1115,39 @@ async function test(name, run) {
     assert.ok(!toolMessage.content.includes('contextPreview'));
     assert.equal(invocations,1);
   });
+  await test('workspace sort orders the full directory before limiting the page', async () => {
+    const { workspacePage } = load(path.join(source, 'services/WorkspaceFiles'));
+    const root = '/sandbox/workspace/sort';
+    fs.mkdirSync(nativePath(root + '/z-folder'), { recursive: true });
+    for (let i = 0; i < 200; i++) {
+      fs.writeFileSync(nativePath(root + '/f' + String(i).padStart(3, '0') + '.txt'), '');
+    }
+    const newest = nativePath(root + '/z-newest.txt');
+    fs.writeFileSync(newest, 'large');
+    const future = new Date(Date.now() + 60_000);
+    fs.utimesSync(newest, future, future);
+    const files = new NativeWorkspaceFiles(root), signal = new Cancellation();
+    const plain = await files.list('.', signal);
+    assert.equal(plain.entries[0].name, 'f000.txt');
+    assert.equal(Object.hasOwn(plain.entries[0], 'bytes'), false);
+    assert.equal(plain.nextOffset, 200);
+    assert.equal((await files.list('.', signal, plain.nextOffset)).entries.length, 2);
+
+    const entries = await files.directoryEntries('.', signal);
+    assert.equal(entries.length, 202);
+    for (const field of ['name', 'modifiedAt', 'bytes']) {
+      const sort = { field, descending: true };
+      const first = workspacePage('.', entries, 0, sort);
+      assert.deepEqual(Array.from(first.entries.slice(0, 2), entry => entry.name), ['z-folder', 'z-newest.txt']);
+      assert.equal(first.nextOffset, 200);
+      const last = workspacePage('.', entries, first.nextOffset, sort);
+      assert.equal(last.entries.length, 2);
+      assert.equal(last.truncated, false);
+    }
+    const smallest = workspacePage('.', entries, 0, { field: 'bytes', descending: false });
+    assert.deepEqual(Array.from(smallest.entries.slice(0, 2), entry => entry.name), ['z-folder', 'f000.txt']);
+    assert.equal(smallest.entries[1].bytes, 0);
+  });
   await test('search discovers beyond directory caps, filters globs, pages matches and preserves context',async()=>{
     const {WorkspaceTools}=load(path.join(source,'services/WorkspaceTools'));
     const root='/sandbox/workspace/search-pages';fs.mkdirSync(nativePath(root),{recursive:true});fs.mkdirSync(nativePath(root+'/src'));
@@ -1179,14 +1283,48 @@ async function test(name, run) {
     const item={id,name:'image.jpg',mime:'image/jpeg',path:id+'.jpg',size:bytes.length};
     const output=await Attachments.hydrate([{role:'user',content:'look',attachments:[item]}]);assert.equal(output[0].images[0],'data:image/jpeg;base64,'+bytes.toString('base64'));
   });
-  await test('Office ZIP extraction is bounded and keeps paragraph and cell positions',async()=>{
-    function zip(name,text){const filename=Buffer.from(name),raw=Buffer.from(text),packed=zlib.deflateRawSync(raw);const local=Buffer.alloc(30);local.writeUInt32LE(0x04034b50);local.writeUInt16LE(8,8);local.writeUInt32LE(packed.length,18);local.writeUInt32LE(raw.length,22);local.writeUInt16LE(filename.length,26);
-      const directory=Buffer.alloc(46);directory.writeUInt32LE(0x02014b50);directory.writeUInt16LE(8,10);directory.writeUInt32LE(packed.length,20);directory.writeUInt32LE(raw.length,24);directory.writeUInt16LE(filename.length,28);
-      const end=Buffer.alloc(22);end.writeUInt32LE(0x06054b50);end.writeUInt16LE(1,8);end.writeUInt16LE(1,10);end.writeUInt32LE(directory.length+filename.length,12);end.writeUInt32LE(local.length+filename.length+packed.length,16);return Uint8Array.from(Buffer.concat([local,filename,packed,directory,filename,end])).buffer;}
-    const {officeText,zipEntries}=load(path.join(source,'services/DocumentText'));
-    assert.match(await officeText(zip('word/document.xml','<w:document><w:p><w:t>中文 &amp; text</w:t></w:p></w:document>')),/中文 & text/);
-    assert.match(await officeText(zip('xl/worksheets/sheet1.xml','<worksheet><row><c r="A1" t="inlineStr"><is><t>Title</t></is></c><c r="B1"><v>42</v></c></row></worksheet>')),/A1: Title\nB1: 42/);
-    assert.throws(()=>zipEntries(new ArrayBuffer(1)));
+  await test('Office ZIP extraction skips media, checks integrity and keeps paragraph, slide and cell positions', async () => {
+    const { readDocumentFile } = load(path.join(source, 'services/DocumentFiles'));
+    const before = pdfKitLoads;
+    let readBytes = 0;
+    async function extract(name, bytes, cancelAfterRead = false) {
+      const filePath = path.join(fixture, name);
+      fs.writeFileSync(filePath, bytes);
+      const file = await fileIo.open(filePath, fileIo.OpenMode.READ_ONLY);
+      const read = fileIo.read, signal = new Cancellation();
+      readBytes = 0;
+      fileIo.read = async (...args) => {
+        const count = await read(...args);
+        readBytes += count;
+        if (cancelAfterRead) signal.cancel();
+        return count;
+      };
+      try { return await readDocumentFile(file.fd, name, fixture, signal); }
+      finally { fileIo.read = read; await fileIo.close(file); }
+    }
+    const doc = archive([['word/document.xml', '<w:document><w:p><w:t>中文 &amp; text</w:t></w:p></w:document>', true]]);
+    assert.match(await extract('test.docx', doc), /中文 & text/);
+    const sheet = archive([
+      ['xl/worksheets/sheet1.xml', '<row><c r="A1" t="inlineStr"><is><t>Title</t></is></c><c r="B1"><v>42</v></c><c r="C1" t="s"><v>0</v></c></row>'],
+      ['xl/sharedStrings.xml', '<sst><si><t>Shared</t></si></sst>']
+    ]);
+    assert.match(await extract('test.xlsx', sheet), /A1: Title\nB1: 42\nC1: Shared/);
+    const slides = archive([
+      ['ppt/slides/slide10.xml', '<a:p>Last</a:p>'],
+      ['ppt/slides/slide2.xml', '<a:p>First</a:p>'],
+      ['ppt/media/large.png', Buffer.alloc(8 * 1024 * 1024), true]
+    ]);
+    assert.match(await extract('test.pptx', slides), /First[\s\S]*Last/);
+    assert.ok(readBytes < 1024, 'Reading the slide text should skip embedded media');
+    console.log('PPTX text extraction read ' + readBytes + ' of ' + slides.length + ' bytes');
+    const comment = Buffer.from('Exported with a ZIP comment');
+    slides.writeUInt16LE(comment.length, slides.length - 2);
+    assert.match(await extract('comment.pptx', Buffer.concat([slides, comment])), /First[\s\S]*Last/);
+    doc[doc.indexOf('text')] ^= 1;
+    await assert.rejects(extract('bad-crc.docx', doc), /ZIP/);
+    await assert.rejects(extract('invalid.xlsx', Buffer.alloc(1)), /ZIP/);
+    await assert.rejects(extract('cancel.xlsx', sheet, true), error => error.code === 'CANCELLED');
+    assert.equal(pdfKitLoads, before);
   });
   await test('OAuth validates resource, uses PKCE, binds tokens and refreshes securely',async()=>{
     const {McpOAuth}=load(path.join(source,'services/McpOAuth'));let challenge='',tokenRequests=0;
@@ -1282,6 +1420,7 @@ async function test(name, run) {
     const old=model.emptyData();old.version=1;delete old.projects;
     old.threads=[{id:'legacy',title:'original',updatedAt:1,messages:[]}];old.activeThreadId='legacy';
     await repository.save(old);const session=create();await session.initialize();assert.equal(session.state.ready,true,session.state.error);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/legacy')).isDirectory(), 'Opening a legacy standalone chat provisions its workspace');
     const before=session.snapshot();failManifest=true;
     assert.equal(await session.saveProject('Failed','do not publish'),false);failManifest=false;
     assert.equal(JSON.stringify(session.snapshot()),JSON.stringify(before));
@@ -1312,9 +1451,14 @@ async function test(name, run) {
     const restart=create();await restart.initialize();assert.equal(restart.state.ready,true,restart.state.error);
     assert.equal(await restart.newThread(project.id),true);
     assert.equal(restart.workspaceId,project.workspaceId);assert.equal(restart.snapshot().projects[0].name,'Renamed');
-    await restart.selectThread('legacy');await restart.forkThread();
-    const ordinary=restart.snapshot().threads.find(t=>t.id===restart.snapshot().activeThreadId);
+    assert.equal(await restart.selectThread('legacy'),true,restart.state.error);
+    assert.equal(await restart.forkThread(),true,restart.state.error);
+    const ordinary=restart.active;
     assert.equal(ordinary.projectId,undefined);assert.equal(restart.workspaceId,ordinary.id);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/'+ordinary.id)).isDirectory(), 'A standalone fork gets its own workspace');
+    assert.equal(await restart.newThread(),true,restart.state.error);
+    assert.notEqual(restart.active.id,ordinary.id);
+    assert.ok(fs.statSync(nativePath(root+'/workspace/'+restart.active.id)).isDirectory());
     await assert.rejects(Promise.resolve().then(()=>model.parseAppData(JSON.stringify({...data,projects:[],threads:[{...data.threads[0],projectId:project.id}]}))),/项目/);
     fs.renameSync(nativePath(root+'/workspace/'+project.workspaceId),nativePath(root+'/workspace/missing-project'));
     const missing=create();await missing.initialize();assert.equal(missing.state.ready,false);assert.match(missing.state.error,/项目工作区/);
@@ -1672,6 +1816,16 @@ async function test(name, run) {
               { href: 'https://other.example/dav/Bad/', directory: true },
               { href: '/dav/escape%2Fchild/', directory: true }, { href: '/elsewhere/', directory: true }
             ] : [{ href: '/dav/Docs/', directory: true }, { href: '/dav/Docs/note.txt', directory: false }];
+            if (request.content.includes('getlastmodified')) {
+              assert.match(request.content, /getcontentlength/);
+              entries[1].metadata = { modifiedAt: 'Fri, 01 Jan 2021 00:00:00 GMT', bytes: '0' };
+              entries.push(
+                { href: '/dav/Docs/a-unavailable.txt', directory: false,
+                  metadata: { modifiedAt: 'Sat, 01 Jan 2022 00:00:00 GMT', bytes: '0', status: '404 Not Found' } },
+                { href: '/dav/Docs/z-largest.txt', directory: false,
+                  metadata: { modifiedAt: 'Sun, 01 Jan 2023 00:00:00 GMT', bytes: '100' } }
+              );
+            }
             assert.equal(request.headers.Depth, '1');
             return { statusCode: 207, body: Uint8Array.from(Buffer.from(JSON.stringify(entries))).buffer };
           }
@@ -1715,6 +1869,12 @@ async function test(name, run) {
       const remotePath = 'shared/Cloud/note.txt';
       const call = (name, args) => ({ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } });
       assert.equal((await files.list('shared/Cloud', signal)).entries[0].name, 'note.txt');
+      const { workspacePage } = load(path.join(source, 'services/WorkspaceFiles'));
+      const cloudEntries = await files.directoryEntries('shared/Cloud', signal);
+      const bySize = workspacePage('shared/Cloud', cloudEntries, 0, { field: 'bytes', descending: false });
+      assert.deepEqual(Array.from(bySize.entries, entry => entry.name), ['note.txt', 'z-largest.txt', 'a-unavailable.txt']);
+      const byDate = workspacePage('shared/Cloud', cloudEntries, 0, { field: 'modifiedAt', descending: true });
+      assert.deepEqual(Array.from(byDate.entries, entry => entry.name), ['z-largest.txt', 'note.txt', 'a-unavailable.txt']);
       assert.equal(await tools.readTextForCode(remotePath, 20, signal), 'first');
       const before = sent.length;
       const write = call('write_file', { path: remotePath, content: 'next' });
@@ -2259,7 +2419,7 @@ async function test(name, run) {
     const {defaultExtensions}=load(path.join(source,'model/Skills'));
     const {defaultProductivity}=load(path.join(source,'model/Productivity'));
     const {defaultAssistantOptions}=load(path.join(source,'model/AssistantOptions'));
-    const {availableModels,availableImageModels}=load(path.join(source,'model/ProviderProfiles'));
+    const {availableModels,imageProviders,imageModelsForProtocol}=load(path.join(source,'model/ProviderProfiles'));
     const {ProfileSettings}=load(path.join(source,'services/ProfileSettings'));
     const {deliveredFiles}=load(path.join(source,'model/Deliverables'));
     const {ApprovalTools}=load(path.join(source,'services/ApprovalTools'));
@@ -2282,7 +2442,10 @@ async function test(name, run) {
     }));
     resources.configureProviders(profiles);
     assert.equal(availableModels(profiles).length,0);
-    assert.equal(availableImageModels(profiles).length,4);
+    assert.equal(imageProviders(profiles).length, 4);
+    for (const profile of imageProviders(profiles)) {
+      assert.deepEqual(Array.from(imageModelsForProtocol(profile, profile.protocol)), ['image-test']);
+    }
     assert.equal(registry.list().length,0);
     const settings=new ProfileSettings(new CredentialStore(),()=>crypto.randomUUID());
     const saved=model.emptyData();
@@ -2291,7 +2454,10 @@ async function test(name, run) {
       apiKey:'',noApiKey:true,enabled:true,models:'image-test',contextWindow:''};
     await settings.save(saved,draft,async()=>{});
     assert.equal(saved.config.configured,false);
-    assert.equal(availableImageModels(saved.providerProfiles).length,1);
+    const imageOptions = imageProviders(saved.providerProfiles);
+    assert.equal(imageOptions.length, 1);
+    assert.deepEqual(Array.from(imageModelsForProtocol(imageOptions[0], 'openai-images')), ['image-test']);
+    assert.equal(imageModelsForProtocol(imageOptions[0], 'gemini-images').length, 0);
     await settings.save(saved,{...draft,name:'Chat service',protocol:'chat-completions',models:'chat-test'},async()=>{});
     assert.equal(saved.config.configured,true);
     assert.equal(saved.config.model,'chat-test');
@@ -3033,25 +3199,234 @@ async function test(name, run) {
       { scope: 'thread', id: prior.id, text: JSON.stringify(prior) }]);
     let writes = [];
     const checkpointStore = () => new ArkDataConversationStore(async () => ({
-      read: (scope, id) => checkpointDb.read(scope, id), readScope: scope => checkpointDb.readScope(scope),
+      read: (scope, id) => checkpointDb.read(scope, id), readScope: (scope, ids) => checkpointDb.readScope(scope, ids),
+      readScopes: scopes => checkpointDb.readScopes(scopes),
       commit: async records => { writes = records; await checkpointDb.commit(records); }
     }));
     const store = checkpointStore(), data = await store.load(), chat = data.threads[0];
     chat.title = 'Converted'; await store.save(data, [chat.id]);
     const answer = chat.messages.at(-1); answer.content += '!';
-    await store.save(data, [chat.id], { threadId: chat.id, messageId: answer.id });
+    await store.save(data, [chat.id], [{ threadId: chat.id, messageId: answer.id }]);
     assert.deepEqual(Array.from(writes, row => row.id), [answer.id]);
     assert.equal(writes[0].text, JSON.stringify(answer));
     const checkpointBytes = Buffer.byteLength(writes[0].text);
     assert.ok(checkpointBytes < 9000);
     console.log('  200 x 8 KiB messages, one-byte edit: 1 message record, ' + checkpointBytes + ' payload bytes');
+    const watched = chat.messages[0], rowId = watched.id;
+    let oldIds = 0;
+    Object.defineProperty(watched, 'id', { enumerable: true, configurable: true, get() { oldIds++; return rowId; } });
+    const savedBodies = [];
+    const writesInFlight = [];
+    for (const suffix of ['first', 'second', 'third']) {
+      answer.content += suffix;
+      savedBodies.push(JSON.stringify(answer));
+      writesInFlight.push(store.save(data, [chat.id], [{ threadId: chat.id, messageId: answer.id }]));
+    }
+    await Promise.all(writesInFlight);
+    assert.deepEqual(Array.from(writes, row => row.text), [savedBodies.at(-1)]);
+    assert.equal(oldIds, 0, 'Steady checkpoints do not traverse the old message IDs');
+    Object.defineProperty(watched, 'id', { value: rowId, enumerable: true, configurable: true, writable: true });
+    const first = chat.messages[0], original = first.content;
+    let historicalReads = 0;
+    Object.defineProperty(first, 'content', { enumerable: true, get() { historicalReads++; return original; } });
+    chat.draft = 'Saved with the same transcript';
+    await store.save(data, [chat.id], [{ threadId: chat.id }]);
+    assert.equal(historicalReads, 0);
+    assert.deepEqual(Array.from(writes, row => [row.scope, row.id]), [['thread', chat.id]]);
     const reloaded = (await checkpointStore().load()).threads[0];
+    assert.equal(reloaded.draft, chat.draft);
     assert.deepEqual(JSON.parse(JSON.stringify(reloaded.messages)), JSON.parse(JSON.stringify(chat.messages)));
     const bytes = await checkpointDb.sizes('thread', 'thread-messages:');
     assert.ok(bytes[0].bytes > 200 * 8192);
     data.threads = []; data.activeThreadId = '';
     await store.save(data);
     assert.equal((await checkpointDb.readScope('thread-messages:' + chat.id)).size, 0);
+    const startupDb = await ArkDataRecords.open(context, 'startup-batched.db');
+    const startupData = model.emptyData();
+    startupData.threads = Array.from({ length: 100 }, (_, i) => ({
+      id: 'startup-' + i, title: 'Startup ' + i, updatedAt: i,
+      messages: [{ id: 'q', role: 'user', content: 'Question', status: 'complete', error: '' },
+        { id: 'a', role: 'assistant', content: 'Answer', status: 'complete', error: '' }]
+    }));
+    startupData.activeThreadId = startupData.threads[0].id;
+    await new ArkDataConversationStore(async () => startupDb).save(startupData);
+    const reads = [];
+    const startupStore = new ArkDataConversationStore(async () => ({
+      read: (scope, id) => { reads.push(scope); return startupDb.read(scope, id); },
+      readScope: (scope, ids) => { reads.push(scope); return startupDb.readScope(scope, ids); },
+      readScopes: scopes => { reads.push(scopes); return startupDb.readScopes(scopes); },
+      commit: changes => startupDb.commit(changes)
+    }));
+    const startup = await startupStore.load();
+    assert.deepEqual(Array.from(startup.threads, item => item.id), startupData.threads.map(item => item.id));
+    assert.deepEqual(JSON.parse(JSON.stringify(startup.threads.map(item => item.messages))), startupData.threads.map(item => item.messages));
+    assert.deepEqual(reads.slice(0, 2), ['app', 'thread']);
+    assert.deepEqual(reads.slice(2).filter(Array.isArray).map(scopes => scopes.length), [32, 32, 32, 4]);
+    assert.equal(reads.filter(scope => scope === 'thread-message-order').length, 4);
+    const unread = await startupStore.loadStartup();
+    delete unread.threads[1].deferredHistory;
+    await assert.rejects(startupStore.save(unread, ['startup-1']), /Cannot overwrite unloaded conversation/);
+    assert.equal((await startupDb.readScope('thread-messages:startup-1')).size, 2);
+    reads.length = 0;
+    const { SessionService: LazySession } = loadSource('services/SessionService');
+    const lazyVault = { read: async () => '', write: async () => {}, remove: async () => {} };
+    const startupFrames = [];
+    let nextId = 0;
+    const lazySession = new LazySession(startupStore, idleRuntime(lazyVault), lazyVault, {
+      createId: () => 'lazy-generated-' + ++nextId, ensureWorkspace: async () => {},
+      configureProviders: () => {}, reportError: (_event, error) => { throw error; },
+      tools: () => ({ definitions: () => [] })
+    }, undefined, undefined, callback => { startupFrames.push(callback); });
+    await lazySession.initialize(true);
+    assert.equal(lazySession.state.ready, true, lazySession.state.error);
+    assert.deepEqual(reads, ['app', 'thread', 'thread-message-order', 'thread-messages:startup-0']);
+    const summary = JSON.parse(await startupDb.read('thread', 'startup-1'));
+    assert.equal(summary.messageCount, 2);
+    assert.equal(summary.messageIds, undefined);
+    assert.equal(lazySession.snapshot().threads[1].deferredHistory.count, 2);
+    assert.equal(lazySession.state.contextTokens, 0);
+    assert.equal(startupFrames.length, 1);
+    startupFrames.shift()();
+    assert.ok(lazySession.state.contextTokens > 0);
+
+    assert.equal(await lazySession.renameThread('startup-1', 'First rename'), true, lazySession.state.error);
+    const untouched = startupStore.saved.get('startup-2');
+    const untouchedManifest = untouched.manifest;
+    let untouchedReads = 0;
+    Object.defineProperty(untouched, 'manifest', { get() { untouchedReads++; return untouchedManifest; } });
+    assert.equal(await lazySession.renameThread('startup-1', 'Renamed before reading'), true, lazySession.state.error);
+    assert.equal(untouchedReads, 0, 'A metadata save reuses the captured summary of other unopened chats');
+    assert.equal((await startupDb.readScope('thread-messages:startup-1')).size, 2);
+    assert.deepEqual(reads, ['app', 'thread', 'thread-message-order', 'thread-messages:startup-0'],
+      'Metadata edits must not load the transcript or message order');
+    assert.equal(await lazySession.selectThread('startup-1'), true, lazySession.state.error);
+    assert.equal(reads.at(-1), 'thread-messages:startup-1');
+    assert.equal(lazySession.snapshot().threads[1].messages[1].content, 'Answer');
+    assert.equal(lazySession.snapshot().threads[1].title, 'Renamed before reading');
+    assert.equal(await lazySession.deleteThread('startup-2'), true, lazySession.state.error);
+    assert.equal((await startupDb.readScope('thread-messages:startup-2')).size, 0);
+    assert.equal(await startupDb.read('thread-message-order', 'startup-2'), undefined);
+    assert.ok(!reads.includes('thread-messages:startup-2'), 'Deletion uses the stored message IDs');
+
+    const share = lazySession.activeSnapshot();
+    assert.equal(share.threads.length, 1);
+    assert.equal(share.threads[0].id, 'startup-1');
+    const full = await lazySession.completeSnapshot();
+    assert.equal(full.threads.length, 99);
+    assert.ok(full.threads.every(thread => thread.deferredHistory === undefined && thread.messages.length === 2));
+    console.log('  100 chat manifests, one startup transcript; unopened history survives metadata edits and complete export');
+
+    const pagingDb = await ArkDataRecords.open(context, 'startup-pagination.db');
+    const pagingData = model.emptyData();
+    pagingData.activeThreadId = 'long-chat';
+    pagingData.threads = [{
+      id: 'long-chat', title: 'Long chat', updatedAt: 1,
+      messages: Array.from({ length: 180 }, (_, i) => ({
+        id: 'page-' + i, role: i % 2 ? 'assistant' : 'user', content: 'Message ' + i, status: 'complete', error: ''
+      }))
+    }];
+    await new ArkDataConversationStore(async () => pagingDb).save(pagingData);
+    const pageReads = [];
+    const pagingStore = new ArkDataConversationStore(async () => ({
+      read: (scope, id) => pagingDb.read(scope, id),
+      readScope: (scope, ids) => {
+        if (scope.startsWith('thread-messages:')) { pageReads.push(ids?.length ?? 'full'); }
+        return pagingDb.readScope(scope, ids);
+      },
+      commit: changes => pagingDb.commit(changes)
+    }));
+    const pagingSession = new LazySession(pagingStore, idleRuntime(lazyVault), lazyVault, {
+      createId: () => 'page-generated-' + ++nextId, ensureWorkspace: async () => {},
+      configureProviders: () => {}, reportError: (_event, error) => { throw error; },
+      tools: () => ({ definitions: () => [] })
+    });
+    let shown = [];
+    pagingSession.subscribe(event => {
+      if (event.data) { shown = event.data.threads[0].messages; }
+      if (event.transcript) { shown = event.transcript.messages.map(message => message.data); }
+    });
+    await pagingSession.initialize(true);
+    assert.equal(pagingSession.state.ready, true, pagingSession.state.error);
+    assert.deepEqual(pageReads, [60]);
+    assert.equal(shown.length, 60);
+    assert.equal(shown[0].id, 'page-120');
+    assert.equal(pagingSession.snapshot().threads[0].messages.length, 0, 'A displayed page is not a save candidate');
+
+    const { Cancellation: SearchCancellation } = loadSource('services/Cancellation');
+    const matches = await pagingSession.searchDeferredHistories('message 17', new SearchCancellation());
+    assert.equal(matches.get('long-chat').messageId, 'page-17');
+    assert.match(matches.get('long-chat').excerpt, /Message 17/);
+    assert.deepEqual(pageReads, [60, 64], 'Search stops after the first matching batch');
+    assert.equal(shown.length, 60, 'Search does not publish or retain the transcript');
+    assert.equal(pagingSession.snapshot().threads[0].deferredHistory.count, 180);
+    const cancelled = new SearchCancellation(); cancelled.cancel();
+    await assert.rejects(pagingSession.searchDeferredHistories('message', cancelled), error => error.code === 'CANCELLED');
+    assert.deepEqual(pageReads, [60, 64]);
+
+    await pagingSession.loadEarlierHistory('long-chat');
+    assert.deepEqual(pageReads, [60, 64, 60]);
+    assert.equal(shown.length, 120);
+    assert.equal(shown[0].id, 'page-60');
+    await pagingSession.loadContextStatistics('long-chat');
+    assert.deepEqual(pageReads, [60, 64, 60, 'full']);
+    assert.equal(pagingSession.snapshot().threads[0].messages.length, 180);
+    assert.ok(pagingSession.state.contextTokens > 0);
+    console.log('  Long chats read one page at startup, prepend an older page and load the complete context on demand');
+
+    // Old manifests have no migration hint. Discover a parked Team after the first frame
+    // without opening the chat, and mark a clean inspected history without making it resident.
+    const olderId = 'startup-3', cleanId = 'startup-4';
+    const olderManifest = JSON.parse(await startupDb.read('thread', olderId));
+    const cleanManifest = JSON.parse(await startupDb.read('thread', cleanId));
+    olderManifest.version = 2;
+    olderManifest.messageIds = JSON.parse(await startupDb.read('thread-message-order', olderId));
+    delete olderManifest.messageCount;
+    delete olderManifest.legacyTeams;
+    delete cleanManifest.legacyTeams;
+    const question = JSON.parse(await startupDb.read('thread-messages:' + olderId, 'q'));
+    const task = { id: 'check', title: 'Check', memberId: 'reviewer', instructions: 'Check', dependencies: [] };
+    const team = { id: 'old-team', ownerMessageId: 'parked-a', sequence: 1, goal: 'Check older records',
+      members: [{ id: 'reviewer', name: 'Reviewer', instructions: 'Review' }], concurrency: 1, revision: 1,
+      model: { providerId: 'openai', modelId: 'test' }, status: 'planned', error: '', createdAt: 1, finalTaskId: '',
+      tasks: [{ task, status: 'pending', attempts: [] }], planning: { content: 'Old plan', steps: [] } };
+    question.replyVersions = { selected: 0, others: [{
+      messages: [{ id: 'parked-a', role: 'assistant', content: 'Older answer', status: 'complete', error: '' }],
+      teams: [team]
+    }] };
+    await startupDb.commit([
+      { scope: 'thread', id: olderId, text: JSON.stringify(olderManifest) },
+      { scope: 'thread-message-order', id: olderId },
+      { scope: 'thread', id: cleanId, text: JSON.stringify(cleanManifest) },
+      { scope: 'thread-messages:' + olderId, id: 'q', text: JSON.stringify(question) }
+    ]);
+    const compatibilityFrames = [];
+    const compatibilityStore = new ArkDataConversationStore(async () => startupDb);
+    const compatibilitySession = new LazySession(compatibilityStore, idleRuntime(lazyVault), lazyVault, {
+      createId: () => 'legacy-migration-' + ++nextId, ensureWorkspace: async () => {},
+      configureProviders: () => {}, reportError: (_event, error) => { throw error; },
+      tools: () => ({ definitions: () => [] })
+    }, undefined, undefined, callback => { compatibilityFrames.push(callback); });
+    await compatibilitySession.initialize(true);
+    assert.equal(compatibilitySession.snapshot().threads.find(thread => thread.id === olderId).deferredHistory.count, 2);
+    compatibilityFrames.shift()();
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (JSON.parse(await startupDb.read('thread', cleanId)).legacyTeams === false) break;
+      await new Promise(resolve => setTimeout(resolve, 4));
+    }
+    assert.equal(JSON.parse(await startupDb.read('thread', cleanId)).legacyTeams, false);
+    assert.equal(JSON.parse(await startupDb.read('thread', olderId)).version, 3);
+    assert.deepEqual(JSON.parse(await startupDb.read('thread-message-order', olderId)), olderManifest.messageIds);
+    const compatible = compatibilitySession.snapshot();
+    const historyArchive = compatible.threads.find(thread => thread.parentThreadId === olderId && thread.subagent?.mode === 'history');
+    assert.ok(historyArchive?.messages.some(message => message.content === 'Old plan'));
+    assert.equal(compatible.threads.find(thread => thread.id === cleanId).deferredHistory.count, 2);
+
+    const missingMessage = { scope: 'thread-messages:' + startupData.activeThreadId, id: 'a' };
+    await startupDb.commit([missingMessage]);
+    await assert.rejects(startupStore.load(), /message count does not match/);
+    await startupDb.commit([{ ...missingMessage, text: JSON.stringify(startupData.threads[0].messages[1]) }]);
+    await startupDb.commit([{ scope: 'thread', id: startupData.activeThreadId }]);
+    await assert.rejects(startupStore.load(), /ArkData conversation is missing/);
 
     const originalSql = databases.get(ability);
     const originalRows = originalSql.prepare('SELECT * FROM records ORDER BY scope, record_id, part').all();

@@ -125,7 +125,6 @@ export class BrowserSession implements ExecutionGate {
     this.permissionReason = ''; this.permissionUrl = '';
     answer?.(allowed); this.wake();
   }
-  cancelPermission(): void { this.answerPermission(false); }
   async wait(cancellation: Cancellation): Promise<void> {
     cancellation.check();
     while (this.lease === cancellation && this.paused) {

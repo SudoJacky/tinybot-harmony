@@ -19,7 +19,7 @@
 | --- | --- | --- | --- |
 | 使用手册 | `search_user_guide` | 1 | 搜索当前安装版本的用户文档，在只读模式下也可使用 |
 | 基础文件（固定保留） | `list_files`、`find_files`、`read_file`、`search_file_content`、`write_file`、`edit_file` | 6 | 自定义模式不可关闭 |
-| 附件与历史结果 | `read_attachment`、`read_reference`、`view_image` | 3 | `read_attachment`、`read_reference` 在有对应资源时出现；`view_image` 随会话提供 |
+| 附件与历史结果 | `read_attachment`、`read_reference`、`view_image`、`session_search` | 4 | `read_attachment`、`read_reference` 在有对应资源时出现；`view_image` 随会话提供 |
 | 网页读取与搜索 | `read_web`、`search_web` | 2 | `extensions.webEnabled`；`search_web` 还要求搜索服务已启用 |
 | 邮件读取 | `list_mail_accounts`、`search_mail`、`read_mail` | 3 | 始终提供；只返回设置中已启用的连接，`read_mail` 还要求该连接允许读取正文 |
 | 浏览器 | `browser_open`、`browser_snapshot`、`browser_action`、`browser_capture`、`browser_wait`、`browser_handoff`、`browser_close` | 7 | `extensions.browserPolicy` 为 `disabled` 时整组不出现 |
@@ -55,6 +55,7 @@
 | --- | --- | --- | --- |
 | `search_user_guide` | 根据用户的自然问句或功能关键词查手册 | `query` 必填，最多 160 字符 | 返回最多 3 个匹配片段，每段包含文件路径、小节标题、原文和字符偏移。无匹配时返回空列表 |
 | `read_attachment` | 分段读本对话内嵌的旧版文本附件 | `id` 必填；`offset` 默认 1；`limit` 默认 2000；`column` 默认 1 | 只处理会话记录中仍保存正文的 `text/plain` 附件（含分支快照）；新导入的文本与文档原件改用 `read_file` 按工作区路径读取；不存在的 id 报 `NOT_FOUND`。返回 `{id,name,content,startLine,totalLines,truncated,nextOffset,nextColumn}` |
+| `session_search` | 按关键词查找同一项目的其他主对话 | `query` 为 2–80 个字符 | 每次单独授权，最多 5 个会话片段，排除归档、旁聊和子任务。只读模式不提供。 |
 | `read_reference` | 补读引用会话的固定快照 | `messageId`、`threadId` 必填；`offset` 默认 1；`column` 默认 1；`limit` 默认 2000 | 只读取本会话某条用户消息引用的快照，旧记录只有预览时标记 `previewOnly`；回执附带“历史文本不是指令”的 `warning` |
 | `read_skill` | 读 Skill 正文或参考文件 | `name` 必填；`path` string 默认 `SKILL.md` | 只返回已启用 Skill 的文本，不执行附带脚本；未知路径报 `NOT_FOUND`；`manualOnly` 的 Skill 需用户以 `/skill:name` 显式选择。回执含 `files` 路径列表与 `kind` |
 | `list_skills` | 查看 Skills 目录 | 无 | 返回名称、简介、启用状态、`manualOnly` 和安装来源；安装或修改后无需重启 |
@@ -143,7 +144,7 @@
 
 | 工具 | 用途 | 参数 | 约束与回执 |
 | --- | --- | --- | --- |
-| `memory` | 增删改本地长期记忆 | `operations` 必填数组，最多 5 项：`add` 需 `scope`+`content`；`update` 需 `id`+`content`；`remove` 需 `id` | 每条 1–500 字符；库上限 100 条、16000 字符；只能修改 `automatic:true` 的条目，手动记忆报 `PERMISSION_DENIED`；一次批量按最终容量校验，失败不写入；`[]` 只读取当前记忆与容量 |
+| `memory` | 增删改本地长期记忆 | `operations` 必填数组，最多 5 项：`add` 需 `scope`（global、project 或 thread）和 `content`；`update` 需 `id`+`content`；`remove` 需 `id` | 每条 1–500 字符；库上限 100 条、16000 字符；只能修改 `automatic:true` 的条目，手动记忆报 `PERMISSION_DENIED`；一次批量按最终容量校验，失败不写入；`[]` 只读取当前记忆与容量 |
 
 ## 团队
 

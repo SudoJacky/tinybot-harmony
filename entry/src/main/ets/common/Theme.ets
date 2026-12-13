@@ -1,6 +1,6 @@
 import { t, getLocale } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
-import { ColorMetrics, curves, window } from '@kit.ArkUI';
+import { ColorMetrics, curves, LengthMetrics, UIContext, window } from '@kit.ArkUI';
 import { SwitchSize } from './SwitchSize';
 import { AppearanceStyle, currentAppearanceStyle } from './AppearanceStyle';
 import { loadingTransition } from './LoadingTransition';
@@ -37,16 +37,30 @@ export class Motion {
   static get loadingExit(): TransitionEffect { return Motion.loadingFade(false); }
   static get contentEnter(): TransitionEffect { return Motion.loadingFade(true); }
 
+  // Move only the incoming content. Keep the host, scroll position and focus intact.
+  static swap(ui: UIContext, strength: number, desktop: boolean, shift: (value: number) => void): void {
+    if (strength <= 0) { shift(0); return; }
+    ui.keyframeAnimateTo({}, [
+      { duration: 1, curve: Curve.Linear, event: () => shift(Math.min(1, strength)) },
+      { duration: desktop || strength <= 0.35 ? Motion.desktop : 180, curve: Motion.enter, event: () => shift(0) }
+    ]);
+  }
+
   // Fade up into place; index staggers siblings 40 ms apart (desktop list-enter).
   static rise(index: number = 0, distance: number = 8): TransitionEffect {
-    return TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: distance }))
-      .animation({ duration: Motion.medium, curve: Motion.enter, delay: index * 40 });
+    const strength = currentAppearanceStyle().effectStrength;
+    if (strength <= 0) { return TransitionEffect.IDENTITY; }
+    return TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: distance * strength }))
+      .animation({ duration: strength <= 0.35 ? Motion.fast : Motion.medium, curve: Motion.enter, delay: index * 40 * strength });
   }
 
   // Pops in from a slightly smaller size, for floating controls.
   static pop(): TransitionEffect {
-    return TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.8, y: 0.8 }))
-      .animation({ duration: Motion.fast, curve: Motion.standard });
+    const strength = currentAppearanceStyle().effectStrength;
+    if (strength <= 0) { return TransitionEffect.IDENTITY; }
+    const scale = 1 - 0.12 * strength;
+    return TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: scale, y: scale }))
+      .animation({ duration: strength <= 0.35 ? Motion.desktop : Motion.fast, curve: Motion.standard });
   }
 }
 
@@ -156,6 +170,30 @@ export class AreaStyle implements AttributeModifier<TextAreaAttribute> {
   }
 }
 
+class GhostControlStyle implements AttributeModifier<ButtonAttribute> {
+  private active: boolean;
+
+  constructor(active: boolean = false) {
+    this.active = active;
+  }
+
+  applyNormalAttribute(instance: ButtonAttribute): void {
+    instance.type(ButtonType.Normal).borderRadius(Radius.sm)
+      .backgroundColor(this.active ? $r('app.color.surface_variant') : Color.Transparent).opacity(1)
+      .hoverEffect(HoverEffect.Highlight).clickEffect(null)
+      .focusBox({ strokeWidth: LengthMetrics.vp(2), margin: LengthMetrics.vp(1),
+        strokeColor: ColorMetrics.resourceColor(currentAppearanceStyle().accent) });
+  }
+
+  applyPressedAttribute(instance: ButtonAttribute): void {
+    instance.backgroundColor($r('app.color.surface_variant'));
+  }
+
+  applyDisabledAttribute(instance: ButtonAttribute): void {
+    instance.opacity(0.45).hoverEffect(HoverEffect.None);
+  }
+}
+
 export class SwitchStyle implements AttributeModifier<ToggleAttribute> {
   applyNormalAttribute(instance: ToggleAttribute): void {
     const verticalInset = (SwitchSize.touchHeight - SwitchSize.nativeHeight) / 2;
@@ -170,6 +208,8 @@ export class Styles {
   static readonly input: InputStyle = new InputStyle();
   static readonly area: AreaStyle = new AreaStyle();
   static readonly toggle: SwitchStyle = new SwitchStyle();
+  static readonly ghost: AttributeModifier<ButtonAttribute> = new GhostControlStyle();
+  static readonly ghostActive: AttributeModifier<ButtonAttribute> = new GhostControlStyle(true);
 }
 
 const PROTOCOL_NAMES: Record<string, string> = {

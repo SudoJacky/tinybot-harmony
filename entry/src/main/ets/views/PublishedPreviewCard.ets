@@ -1,5 +1,6 @@
 import { Diagnostics } from '../model/Diagnostics';
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { IS_PC } from '../common/DeviceForm';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { PreviewFullscreenMotion, previewFullscreenMotion } from '../common/FullscreenTransition';
 import { t } from '../model/I18n';
@@ -21,7 +22,6 @@ const MODE_INSET: number = 3;
 @Component
 export struct PublishedPreviewCard {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @StorageProp('tinybot.freeWindow') private desktop: boolean = false;
   presentation?: UiPresentation;
   @Prop @Watch('revisionChanged') preview: PublishedPreview;
   @Prop @Watch('surfaceChanged') available: boolean = false;
@@ -145,7 +145,7 @@ export struct PublishedPreviewCard {
     Row() {
       this.previewModeControl()
       Blank()
-      if (this.desktop && this.inspectable) {
+      if (IS_PC && this.inspectable) {
         IconButton({ animatedIcon: 'dockRight', label: t('在侧栏打开预览'),
           compId: 'dock-preview-' + this.preview.id, diameter: 40, iconSize: 17,
           fill: $r('app.color.surface_variant'), tint: $r('app.color.text_secondary'), onTap: this.onInspect })

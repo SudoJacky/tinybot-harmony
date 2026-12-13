@@ -1,22 +1,25 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { Keycap } from '../common/Keycap';
 import { ShortcutGroup, ShortcutHint, shortcutGroups } from '../common/KeyboardShortcuts';
-import { Font, Radius, Space } from '../common/Theme';
+import { Font, Space } from '../common/Theme';
 import { t } from '../model/I18n';
 
 @CustomDialog
 export struct KeyboardShortcutsDialog {
   controller?: CustomDialogController;
   desktop: boolean = false;
+  commandSearch: boolean = false;
+  enterToSend: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @State private query: string = '';
   @State private groups: ShortcutGroup[] = [];
   private scroller: Scroller = new Scroller();
 
-  aboutToAppear(): void { this.groups = shortcutGroups('', this.desktop); }
+  aboutToAppear(): void { this.groups = shortcutGroups('', this.desktop, this.enterToSend, this.commandSearch); }
 
   private updateQuery(value: string): void {
     this.query = value;
-    this.groups = shortcutGroups(value, this.desktop);
+    this.groups = shortcutGroups(value, this.desktop, this.enterToSend, this.commandSearch);
     this.scroller.scrollEdge(Edge.Top);
   }
 
@@ -25,10 +28,7 @@ export struct KeyboardShortcutsDialog {
     Row({ space: Space.md }) {
       Text(shortcut.label).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
         .fontColor($r('app.color.text_secondary')).layoutWeight(1)
-      Text(shortcut.chord).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-        .fontColor($r('app.color.text_secondary')).maxLines(1)
-        .padding({ left: 7, right: 7, top: 2, bottom: 2 }).borderRadius(Radius.sm)
-        .backgroundColor($r('app.color.surface_variant'))
+      Keycap({ chord: shortcut.chord })
     }.id('keyboard-shortcut-' + shortcut.chord).width('100%').constraintSize({ minHeight: 36 })
       .padding({ top: Space.xs, bottom: Space.xs }).accessibilityGroup(true)
   }

@@ -1,8 +1,7 @@
 // Real AgentLoop/tool policies/receipts; JS execution here is a deterministic adapter double.
 // Native engine behavior is covered separately by cpp/tests/orchestration_test.cpp.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve('entry/src/main/ets'), cache = new Map();
 let nativeJob;
 const native = {
@@ -14,7 +13,7 @@ function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }),
     { exports, setTimeout, clearTimeout, console, Observed: cls => cls, require: id => {
       if(id==='libtinybot_sandbox.so')return {default:native};
       if(id==='@kit.ArkTS')return {util:{generateRandomUUID:require('node:crypto').randomUUID,TextEncoder:class {encodeInto(s){return Buffer.from(s);}}}};
@@ -23,13 +22,14 @@ function load(file) {
   return exports;
 }
 const { OrchestrationTools } = load(root + '/services/OrchestrationTools');
-const { executeToolBatch, ToolPersistenceError } = load(root + '/services/ToolExecution');
+const { executeToolBatch } = load(root + '/services/ToolExecution');
 const { runAgentLoop } = load(root + '/services/AgentLoop');
 const { RuleTools } = load(root + '/services/RuleTools');
-const { TeamTools, TeamToolLane } = load(root + '/services/TeamCoordinator');
+const { TeamTools, TeamToolLane } = load(root + '/services/TeamToolLane');
 const { Cancellation } = load(root + '/services/Cancellation');
 const { validateSteps, interruptTools, stepMessages } = load(root + '/model/Agent');
 const { stepEntry } = load(root + '/model/ContextProjection');
+const { UiDiagnosticError } = load(root + '/model/UiRepair');
 const { collectFileOperations } = load(root + '/model/FileOperations');
 const { emptyData, parseAppData } = load(root + '/model/Conversation');
 const executor = { async execute(code, catalog, invoke) {
@@ -210,9 +210,9 @@ async function visualizeScenarios() {
         return {path,version:versions.get(path),written:true,bytes:after.length,before,after};
       }
     };
-    const preview = new PreviewTools(store, async content => {
-      events.push('startup');if(content.includes('BROKEN'))throw Error('fixture startup failed');
-    }, async () => {
+    const preview = new PreviewTools(store, async () => assert.fail('Capture handles startup validation'), async content => {
+      events.push('startup');
+      if(content.includes('BROKEN'))throw new UiDiagnosticError('WEB_STARTUP_FAILED', 'fixture startup failed');
       events.push('capture');if(options.captureFailure)throw Error('fixture capture failed');
       return {image,width:360,height:240,viewportWidth:360};
     });

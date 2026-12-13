@@ -1,18 +1,20 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
+import { AnimatedIcon } from '../common/AnimatedIcon';
 import { Chevron } from '../common/Chevron';
+import { systemMaterialAttribute } from '../common/MaterialAttributes';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { SearchPill } from '../common/SearchPill';
 import { t } from '../model/I18n';
 import { CollaborationHistoryEntry } from '../model/DeviceCollaboration';
-import { deviceFormIcon } from '../common/DeviceForm';
+import { deviceFormIcon, IS_PC } from '../common/DeviceForm';
 import { ColorMetrics, FrameCallback, LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { Diagnostics } from '../model/Diagnostics';
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
-import { ChatViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
+import { ChatViewModel, HistoryFilter, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { ProjectData } from '../model/Project';
 import { DEEPSEEK_IMPORT_GROUP } from '../model/DeepSeekImport';
 import { chooseDeepSeekArchive, importDeepSeekArchive, PrepareImportedFiles } from '../services/DeepSeekArchive';
@@ -23,12 +25,14 @@ import { ProjectFolderAccess } from '../services/ProjectFolderAccess';
 import { Cancellation } from '../services/Cancellation';
 import { webDavSettings, webDavShareRoot, WebDavSettings } from '../services/WebDavConnection';
 import { listWebDavDirectory, WebDavDirectoryEntry } from '../services/WebDavWorkspaceFiles';
-import { Btn, Font, Motion, Radius, Space, Styles } from '../common/Theme';
+import { Btn, Font, Motion, Radius, Space, Styles, gradientColor, shortTime } from '../common/Theme';
 import { Banner, BottomBar, EmptyState, GroupCard, IconButton, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
 
 const ROW_MENU_SIZE: number = 32;
 const RENAME_CONTROL_HEIGHT: number = 36;
 const ROW_MENU_RIGHT_INSET: number = 4;
+const NEW_CHAT_FOOTER_HEIGHT: number = 84;
+const HISTORY_TOP_FADE_HEIGHT: number = 36;
 
 class ThreadSection {
   id: string;
@@ -46,6 +50,11 @@ interface ThreadSections {
   projects: ProjectData[];
   scope: string | null;
   hideEmpty: boolean;
+  filter: HistoryFilter;
+  revision: number;
+  drafts: number;
+  pinned: number;
+  queued: number;
   sections: ThreadSection[];
   byId: Map<string, ThreadSection>;
 }
@@ -54,6 +63,8 @@ interface ThreadSections {
 struct ThreadRow {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop query: string = '';
+  @Prop historyFilter: HistoryFilter = '';
+  @Prop searchExcerpt: string = '';
   @Prop workbench: boolean = false;
   @Prop desktop: boolean = false;
   @Prop lastBranch: boolean = false;
@@ -73,20 +84,63 @@ struct ThreadRow {
   @State private opening: boolean = false;
   @State private name: string = '';
   @State private hovered: boolean = false;
-  @State private focused: boolean = false;
-  @State private actionsFocused: boolean = false;
-  @State private keyboardMenu: boolean = false;
+  @State private menuOpen: boolean = false;
 
-  private rowMinHeight(): number { return this.desktop ? 36 : 38; }
+  private rowMinHeight(): number {
+    if (this.searchExcerpt) { return this.desktop ? 44 : this.workbench ? 46 : 52; }
+    return this.desktop ? 36 : this.workbench ? 38 : 44;
+  }
+  private showDraft(): boolean { return this.thread.hasDraft && this.historyFilter !== 'draft'; }
+
+  @Builder
+  unsent() {
+    Row({ space: 3 }) {
+      SymbolGlyph(this.showDraft() ? $r('sys.symbol.pencil_tip') : $r('sys.symbol.clock'))
+        .fontSize(12).fontColor([this.appearance.accent])
+      if (!this.workbench) {
+        Text(this.showDraft() ? t('草稿') : t('待发送') + ' ' + this.thread.pendingInputs.length)
+          .fontFamily(this.appearance.fontFamily).fontSize(11).fontWeight(FontWeight.Medium).maxLines(1)
+          .fontColor(this.appearance.accent)
+      }
+    }.id('thread-unsent-' + this.thread.id).height(22)
+      .padding({ left: this.workbench ? 2 : 6, right: this.workbench ? 2 : 6 }).borderRadius(11)
+      .backgroundColor(this.workbench ? Color.Transparent : gradientColor(this.appearance.accent, 0.08))
+      .accessibilityGroup(true).accessibilityText(this.showDraft() ? t('草稿') : t('待发送') + ' ' + this.thread.pendingInputs.length)
+      .transition(this.appearance.effectStrength > 0 ? Motion.pop() : TransitionEffect.IDENTITY)
+  }
+
+  private matchOffset(): number {
+    const needle = this.query.trim().toLocaleLowerCase();
+    return needle ? this.searchExcerpt.toLocaleLowerCase().indexOf(needle) : -1;
+  }
+
+  private matchPrefix(): string {
+    const prefix = this.searchExcerpt.slice(0, this.matchOffset());
+    if (this.workbench || prefix.length <= 11) { return prefix; }
+    const chars = Array.from(prefix);
+    return chars.length > 11 ? '…' + chars.slice(-10).join('').trimStart() : prefix;
+  }
+
+  @Builder
+  excerpt() {
+    Text() {
+      if (this.matchOffset() < 0) {
+        Span(this.searchExcerpt)
+      } else {
+        Span(this.matchPrefix())
+        Span(this.searchExcerpt.slice(this.matchOffset(), this.matchOffset() + this.query.trim().length))
+          .fontColor(this.appearance.accent).fontWeight(FontWeight.Bold)
+        Span(this.searchExcerpt.slice(this.matchOffset() + this.query.trim().length))
+      }
+    }.fontFamily(this.appearance.fontFamily).fontSize(12).lineHeight(17).fontColor($r('app.color.text_secondary'))
+      .width('100%').maxLines(this.workbench || !this.query.trim() ? 1 : 2).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .id('thread-match-' + this.thread.id)
+  }
 
   private rowKeyEvent(event: KeyEvent): void {
-    if (event.type !== KeyType.Down || this.selecting || this.locked() || this.editing) { return; }
-    if (event.keyCode === KeyCode.KEYCODE_F2) {
-      this.name = this.thread.title; this.editing = true;
-    } else if (event.keyCode === KeyCode.KEYCODE_MENU ||
-      (event.keyCode === KeyCode.KEYCODE_F10 && event.getModifierKeyState?.(['Shift']))) {
-      this.keyboardMenu = true;
-    } else { return; }
+    if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_F2 ||
+      this.selecting || this.locked() || this.editing) { return; }
+    this.name = this.thread.title; this.editing = true;
     event.stopPropagation();
   }
 
@@ -97,24 +151,14 @@ struct ThreadRow {
   private active(): boolean {
     return this.current;
   }
-  private matchId(): string { return this.thread.messages.find((item) => item.content.toLocaleLowerCase().includes(this.query.trim().toLocaleLowerCase()))?.id || ''; }
-  private matchExcerpt(): string {
-    const needle = this.query.trim().toLocaleLowerCase();
-    if (!needle) { return ''; }
-    const message = this.thread.messages.find((item) => item.content.toLocaleLowerCase().includes(needle));
-    if (!message) { return ''; }
-    const offset = message.content.toLocaleLowerCase().indexOf(needle);
-    const start = Math.max(0, offset - 18);
-    return (start ? '…' : '') + message.content.slice(start, offset + 60).replace(/\s+/g, ' ').trim();
-  }
+  private matchId(): string { return this.app.threadSearchMatch(this.thread, this.query, this.historyFilter)?.messageId || ''; }
 
   private async openThread(): Promise<void> {
     this.opening = true;
     try {
       const query = this.query.trim();
-      const opened = query ? await this.app.openMessage(this.thread.id, this.matchId(), query) :
-        await this.app.selectThread(this.thread.id);
-      if (opened) { this.onSelected(); }
+      if (query) { await this.app.openMessage(this.thread.id, this.matchId(), query, this.onSelected); }
+      else { await this.app.selectThread(this.thread.id, this.onSelected); }
     } finally { this.opening = false; }
   }
 
@@ -177,12 +221,12 @@ struct ThreadRow {
             Checkbox({ name: this.thread.id }).id('thread-select-' + this.thread.id).select(this.selected)
               .shape(CheckBoxShape.CIRCLE).selectedColor(this.appearance.accent).width(22).height(22)
               .margin(0).opacity(this.selecting ? 1 : 0)
-              .animation({ duration: Motion.fast, curve: Motion.standard, delay: this.selecting ? 60 : 0 })
+              .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard, delay: this.selecting ? 60 : 0 } : null)
               .enabled(this.selecting && !this.locked()).accessibilityText(this.thread.displayTitle)
               .accessibilityLevel(this.selecting ? 'auto' : 'no')
               .onChange((value: boolean) => { if (this.selecting && !this.locked()) { this.onSelectionChanged(value); } })
           }.width(this.selecting ? 30 : 0).height(32).clip(true)
-            .animation({ duration: Motion.medium, curve: Motion.standard })
+            .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
             .hitTestBehavior(this.selecting ? HitTestMode.Default : HitTestMode.None)
           Row({ space: 4 }) {
             if (this.running || this.opening) {
@@ -193,40 +237,29 @@ struct ThreadRow {
               SymbolGlyph($r('sys.symbol.pin_fill')).fontSize(13).fontColor([this.appearance.accent])
             }
             Column({ space: 2 }) {
-            Text(this.thread.displayTitle).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 13 : 15).maxLines(1).width('100%')
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontWeight(this.active() ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.workbench ? $r('app.color.text_primary') : this.active() ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
-            if (this.workbench && this.matchExcerpt()) {
-              Text(this.matchExcerpt()).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
+              Row({ space: 6 }) {
+                Text(this.thread.displayTitle).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 13 : 15).maxLines(1).layoutWeight(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontWeight(this.active() ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(!this.workbench && this.active() ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
+                if (!this.selecting && (this.showDraft() || (this.historyFilter !== 'queued' && this.thread.pendingInputs.length > 0))) {
+                  this.unsent()
+                } else if (!this.workbench && !this.selecting && this.thread.updatedAt > 0) {
+                  Text(shortTime(this.thread.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(11)
+                    .fontColor(this.active() ? this.appearance.accent : $r('app.color.text_secondary')).maxLines(1)
+                }
+              }.width('100%')
+              if (this.searchExcerpt) { this.excerpt() }
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           }.layoutWeight(1)
-          if (!this.selecting) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(16).fontColor([$r('app.color.text_tertiary')])
-            }.id('thread-actions-' + this.thread.id).fontFamily(this.appearance.fontFamily)
-            .width(32).height(32).margin({ left: Space.xs })
-            .backgroundColor(Color.Transparent).accessibilityText(t("对话管理"))
-            .hoverEffect(this.locked() ? HoverEffect.None : HoverEffect.Highlight)
-            .clickEffect(!this.locked() && this.appearance.effectStrength > 0 ? Motion.press : null)
-            .bindTips(t('对话管理') + ' · Shift+F10', { appearingTime: 550 })
-            .opacity(!this.desktop || this.active() || this.hovered || this.focused || this.actionsFocused ? 1 : 0)
-            .hitTestBehavior(!this.desktop || this.active() || this.hovered ? HitTestMode.Default : HitTestMode.None)
-            .onFocus(() => { this.actionsFocused = true; }).onBlur(() => { this.actionsFocused = false; })
-            .enabled(!this.locked()).bindMenu(this.actions, {
-              systemMaterial: this.appearance.menu, mask: false })
-          }
         }
-        .width('100%').padding({ left: this.workbench && !this.thread.parentThreadId ? 28 : Space.md, right: ROW_MENU_RIGHT_INSET,
+        .width('100%').padding({ left: this.workbench && !this.thread.parentThreadId ? 28 : Space.md, right: Space.md,
           top: this.desktop ? 2 : 3, bottom: this.desktop ? 2 : 3 }).constraintSize({ minHeight: this.rowMinHeight() })
         .focusable(!this.locked())
         .stateStyles({ pressed: { .opacity(this.locked() ? 1 : 0.75) }, normal: { .opacity(1) } })
         .accessibilitySelected(this.selecting ? this.selected : this.active())
         .focusOnTouch(false).focusBox({ strokeWidth: LengthMetrics.vp(2), strokeColor: ColorMetrics.resourceColor(this.appearance.accent),
           margin: LengthMetrics.vp(-2) })
-        .onFocus(() => { this.focused = true; }).onBlur(() => { this.focused = false; })
         .onKeyEvent((event: KeyEvent) => this.rowKeyEvent(event))
         .onClick(async (event: ClickEvent) => {
           if (!this.app.canNavigateNow) { return; }
@@ -236,17 +269,20 @@ struct ThreadRow {
           if (this.selecting) { this.onSelectionChanged(!this.selected); return; }
           await this.openThread();
         })
-        .bindContextMenu(this.actions, ResponseType.LongPress, {
-          systemMaterial: this.appearance.menu, mask: false })
+        .gesture(LongPressGesture().onAction(() => {
+          if (!this.selecting && !this.locked()) { this.menuOpen = true; }
+        }))
       }
     }
     .width(this.workbench && !this.thread.parentThreadId ? '100%' : 'calc(100% - 28vp)').borderRadius(this.workbench ? 10 : Radius.md)
-    .backgroundColor((this.selecting ? this.selected : this.active()) ? $r('app.color.selection')
-      : this.hovered && !this.locked() ? $r('app.color.surface_variant') : Color.Transparent)
+    .backgroundColor(this.menuOpen ? $r('app.color.surface')
+      : (this.selecting ? this.selected : this.active()) ? this.workbench ? $r('app.color.selection') : this.appearance.accentContainer
+        : this.hovered && !this.locked() ? $r('app.color.surface_variant') : Color.Transparent)
+    .shadow(this.menuOpen ? ShadowStyle.OUTER_DEFAULT_SM : undefined)
     .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
     .onHover((hovered: boolean) => { this.hovered = hovered; })
-    .bindMenu(this.keyboardMenu, this.actions, { systemMaterial: this.appearance.menu, mask: false,
-      onDisappear: () => { this.keyboardMenu = false; } })
+    .bindContextMenu(this.menuOpen, this.actions, { systemMaterial: this.appearance.menu, mask: false,
+      onDisappear: () => { this.menuOpen = false; } })
     .opacity(this.locked() && !this.active() ? 0.6 : 1)
     .onAreaChange((_old: Area, area: Area) => { this.rowHeight = Number(area.height); })
     Shape() {
@@ -255,14 +291,13 @@ struct ThreadRow {
       Path().commands(this.active() ? `M12 0 V${this.rowHeight / 2 - 8} Q12 ${this.rowHeight / 2} 20 ${this.rowHeight / 2} H28` : `M12 0 V${this.rowHeight}`)
         .stroke(this.appearance.accent).strokeDashArray([this.rowHeight + 28, this.rowHeight + 28])
         .strokeDashOffset(this.activePath ? 0 : this.rowHeight + 28)
-        .animation({ duration: Motion.drawer, curve: Motion.standard })
+        .animation({ duration: this.appearance.effectStrength > 0 ? Motion.drawer : 0, curve: Motion.standard })
     }.viewPort({ x: 0, y: 0, width: '28px', height: this.rowHeight + 'px' })
       .width(28).height(this.rowHeight).fill(Color.Transparent).strokeWidth('1.25px')
       .strokeLineCap(LineCapStyle.Round).position({ x: 0, y: 0 })
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
       .visibility(this.workbench && !this.thread.parentThreadId ? Visibility.None : Visibility.Visible)
     }.id('thread-row-' + this.thread.id).width('100%')
-      .bindContextMenu(this.actions, ResponseType.RightClick, { systemMaterial: this.appearance.menu, mask: false })
   }
 }
 
@@ -290,6 +325,9 @@ export struct ThreadList {
   @Prop @Watch('searchRequested') searchRequest: number = 0;
   @State @Watch('searchVisibilityChanged') private searchOpen: boolean = false;
   @State private toolbarWidth: number = 44;
+  @State private historyTopFade: number = 0;
+  @State private remoteMenuThread: string = '';
+  private historyScroller: Scroller = new Scroller();
   private mounted: boolean = false;
   private sectionCache?: ThreadSections;
   private focusRequest: number = 0;
@@ -299,11 +337,16 @@ export struct ThreadList {
   @ObjectLink app: ChatViewModel;
   onSelected: () => void = () => {};
   onSettings: () => void = () => {};
+  onMemory: () => void = () => {};
+  @State private overNewChat: boolean = false;
+  @State private overMemory: boolean = false;
   onConfigureWebDav: (onReturn: () => void) => void = () => {};
   onLifePanels: () => void = () => {};
   onFiles: () => void = () => {};
   onProjectSheetVisibility: (visible: boolean) => void = () => {};
   @State private query: string = '';
+  @State private historyFilter: HistoryFilter = '';
+  @State private collapsedMatches: string[] = [];
   @State private archived: boolean = false;
   @State private projectFilter: string | null = null;
   @State private importingDeepSeek: boolean = false;
@@ -381,6 +424,8 @@ export struct ThreadList {
   private closeSearch(): void {
     if (!this.searchOpen) { return; }
     this.searchOpen = false;
+    this.historyFilter = '';
+    this.collapsedMatches = [];
     this.getUIContext().getFocusController().clearFocus();
     this.updateQuery('');
   }
@@ -396,6 +441,10 @@ export struct ThreadList {
   private updateQuery(query: string): void {
     if (this.query === query) { return; }
     this.query = query;
+    this.collapsedMatches = [];
+    if (this.app.hasDeferredHistories || this.app.searchingHistories) {
+      this.app.searchConversationHistory(query).catch((error: Error) => { this.app.error = error.message; });
+    }
     this.visibleCounts = {};
     this.selectedIds = [];
     this.selectionAnchor = '';
@@ -411,11 +460,29 @@ export struct ThreadList {
   }
 
   private filtered(): ThreadViewModel[] {
-    const threads = this.app.filteredThreads(this.query, this.archived);
+    const all = this.app.filteredThreads(this.query, this.archived);
+    const threads = this.historyFilter ? all.filter((thread) => this.matchesFilter(thread)) : all;
     const project = this.projectFilter;
     if (project === null) { return threads; }
     const projectIds = new Set(this.app.projects.map((item) => item.id));
     return threads.filter((thread) => this.threadProject(thread, projectIds) === project);
+  }
+
+  private matchesFilter(thread: ThreadViewModel): boolean {
+    if (this.historyFilter === 'draft') { return thread.hasDraft; }
+    if (this.historyFilter === 'pinned') { return thread.pinned; }
+    if (this.historyFilter === 'queued') { return thread.pendingInputs.length > 0; }
+    return true;
+  }
+
+  private toggleFilter(filter: HistoryFilter): void {
+    if (this.selecting || !this.searchOpen) { return; }
+    this.historyFilter = this.historyFilter === filter ? '' : filter;
+    this.collapsedMatches = [];
+    this.visibleCounts = {};
+    this.selectedIds = [];
+    this.selectionAnchor = '';
+    this.historyScroller.scrollEdge(Edge.Top);
   }
 
   private threadProject(thread: ThreadViewModel, projects: Set<string>): string {
@@ -520,7 +587,9 @@ export struct ThreadList {
         action: async () => { if (await this.app.deleteThreads(ids)) { this.endSelection(); } } }
     });
   }
-  private groupOpen(id: string): boolean { return !!this.query.trim() || !this.collapsedProjects.includes(id); }
+  private groupOpen(id: string): boolean {
+    return !(this.query.trim() || this.historyFilter ? this.collapsedMatches : this.collapsedProjects).includes(id);
+  }
   private visibleCount(id: string): number { return this.visibleCounts[id] || 20; }
   private onActivePath(id: string, threadId: string): boolean {
     const section = this.section(id);
@@ -536,8 +605,7 @@ export struct ThreadList {
     return this.section(id)?.threads || [];
   }
   private section(id: string): ThreadSection | undefined {
-    this.sections();
-    return this.sectionCache?.byId.get(id);
+    return this.grouped().byId.get(id);
   }
   private sectionTitle(id: string): string {
     if (id === DEEPSEEK_IMPORT_GROUP) { return t('导入的会话'); }
@@ -550,8 +618,11 @@ export struct ThreadList {
     this.visibleCounts = next;
   }
   private toggleGroup(id: string): void {
-    this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.standard }, () => {
-      this.collapsedProjects = this.collapsedProjects.includes(id) ? this.collapsedProjects.filter((item) => item !== id) : this.collapsedProjects.concat(id);
+    this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard }, () => {
+      const searching = !!this.query.trim() || !!this.historyFilter;
+      const old = searching ? this.collapsedMatches : this.collapsedProjects;
+      const next = old.includes(id) ? old.filter((item) => item !== id) : old.concat(id);
+      if (searching) { this.collapsedMatches = next; } else { this.collapsedProjects = next; }
     });
   }
   private editProject(id: string = ''): void {
@@ -891,30 +962,44 @@ export struct ThreadList {
     }
   }
 
-  private sections(): ThreadSection[] {
+  private sections(): ThreadSection[] { return this.grouped().sections; }
+
+  private grouped(): ThreadSections {
     const threads = this.app.filteredThreads(this.query, this.archived);
     const projects = this.app.projects;
     const scope = this.projectFilter;
-    const hideEmpty = !!this.query.trim() || this.archived;
+    const hideEmpty = !!this.query.trim() || this.archived || !!this.historyFilter;
+    const revision = this.searchOpen ? this.app.historyStatusRevision : -1;
     const cached = this.sectionCache;
     if (cached && cached.threads === threads && cached.projects === projects && cached.scope === scope &&
-      cached.hideEmpty === hideEmpty) { return cached.sections; }
+      cached.filter === this.historyFilter && cached.revision === revision && cached.hideEmpty === hideEmpty) { return cached; }
     const result = projects.map((project) => new ThreadSection(project.id, project.name));
     const imported = new ThreadSection(DEEPSEEK_IMPORT_GROUP, t('导入的会话'));
     const ordinary = new ThreadSection('', t('普通聊天'));
     result.push(imported, ordinary);
     const byId = new Map<string, ThreadSection>();
     const projectIds = new Set(projects.map(project => project.id));
+    let drafts = 0;
+    let pinned = 0;
+    let queued = 0;
     for (const section of result) { byId.set(section.id, section); }
     for (const thread of threads) {
       const section = byId.get(this.threadProject(thread, projectIds)) || ordinary;
+      if (scope !== null && section.id !== scope) { continue; }
+      if (this.searchOpen) {
+        if (thread.hasDraft) { drafts++; }
+        if (thread.pinned) { pinned++; }
+        if (thread.pendingInputs.length) { queued++; }
+      }
+      if (!this.matchesFilter(thread)) { continue; }
       section.positions.set(thread.id, section.threads.length);
       section.threads.push(thread);
     }
     const sections = result.filter((section) => (scope === null || section.id === scope) &&
       ((!hideEmpty && section.id !== DEEPSEEK_IMPORT_GROUP) || section.threads.length > 0));
-    this.sectionCache = { threads: threads, projects: projects, scope: scope, hideEmpty: hideEmpty, sections: sections, byId: byId };
-    return sections;
+    this.sectionCache = { threads: threads, projects: projects, scope: scope, hideEmpty: hideEmpty, sections: sections, byId: byId,
+      filter: this.historyFilter, revision: revision, drafts: drafts, pinned: pinned, queued: queued };
+    return this.sectionCache;
   }
 
   @Builder
@@ -979,6 +1064,48 @@ export struct ThreadList {
   }
 
   @Builder
+  filterChip(filter: HistoryFilter, label: string, icon: Resource, count: () => number) {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 5 }) {
+        SymbolGlyph(icon).fontSize(13).fontColor([this.historyFilter === filter ? this.appearance.accent : $r('app.color.text_secondary')])
+        Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
+          .fontWeight(this.historyFilter === filter ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.historyFilter === filter ? this.appearance.accent : $r('app.color.text_primary'))
+        Text(count().toString()).fontSize(12).fontColor(this.historyFilter === filter ? this.appearance.accent : $r('app.color.text_secondary'))
+      }
+    }.id('history-filter-' + filter).height(32).padding({ left: 10, right: 10 })
+      .responseRegion({ x: 0, y: -4, width: '100%', height: 40 })
+      .backgroundColor(this.historyFilter === filter ? gradientColor(this.appearance.accent, 0.12) : $r('app.color.surface'))
+      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
+      .accessibilitySelected(this.historyFilter === filter).accessibilityText(label + ' ' + count())
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .onClick(() => this.toggleFilter(filter))
+  }
+
+  @Builder
+  searchFilters() {
+    Scroll() {
+      Row({ space: Space.sm }) {
+        if (this.archived) { this.activeScope(true) }
+        if (this.projectFilter !== null) { this.activeScope(false) }
+        if (this.searchOpen && !this.selecting) {
+          if (this.grouped().drafts || this.historyFilter === 'draft') {
+            this.filterChip('draft', t('草稿'), $r('sys.symbol.pencil_tip'), () => this.grouped().drafts)
+          }
+          if (this.grouped().pinned || this.historyFilter === 'pinned') {
+            this.filterChip('pinned', t('已置顶'), $r('sys.symbol.pin_fill'), () => this.grouped().pinned)
+          }
+          if (this.grouped().queued || this.historyFilter === 'queued') {
+            this.filterChip('queued', t('待发送'), $r('sys.symbol.clock'), () => this.grouped().queued)
+          }
+        }
+      }
+    }.width('100%').height(40).align(Alignment.Start).scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
+      .transition(this.appearance.effectStrength > 0 ? Motion.rise(0, -5) : TransitionEffect.IDENTITY)
+  }
+
+  @Builder
   historyToolbar() {
     if (this.selecting) {
       Row({ space: Space.sm }) {
@@ -990,7 +1117,8 @@ export struct ThreadList {
     } else {
       Stack({ alignContent: Alignment.Start }) {
         Row() {
-          Blank().layoutWeight(1)
+          if (this.desktop) { Blank().width(this.searchHeight() + 4) }
+          else { Blank().layoutWeight(1) }
           IconButton({ icon: $r('sys.symbol.square_grid_2x2'), label: t('生活看板'), compId: 'open-life-panels',
             diameter: this.searchHeight(), iconSize: 19, disabled: !this.app.ready, onTap: this.onLifePanels })
           Button({ type: ButtonType.Circle }) {
@@ -998,19 +1126,34 @@ export struct ThreadList {
               .fontColor([this.archived || this.projectFilter !== null ? this.appearance.accent : $r('app.color.text_secondary')])
           }.id('thread-scope-menu').width(this.searchHeight()).height(this.searchHeight())
             .backgroundColor(this.archived || this.projectFilter !== null ? this.appearance.accentContainer : Color.Transparent)
-            .accessibilityText(t('筛选对话')).enabled(!this.locked())
+            .accessibilityText(t('筛选对话')).enabled(!this.locked()).bindTips(t('筛选对话'), { appearingTime: 500 })
+            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.pressSmall : null)
             .bindMenu(this.scopeMenu, { systemMaterial: this.appearance.menu, mask: false })
-          IconButton({ animatedIcon: 'newChat', label: t('新建对话'), compId: 'workbench-new-chat',
-            diameter: this.searchHeight(), iconSize: 19, disabled: this.locked(), onTap: () => this.onNewChat(
-              this.projectFilter === null && this.workbench ? this.app.activeProject?.id :
-                this.projectFilter === DEEPSEEK_IMPORT_GROUP ? undefined : this.projectFilter || undefined) })
+          if (this.desktop) {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 6 }) {
+                AnimatedIcon({ iconName: 'newChat', iconSize: 17, tint: this.appearance.accent,
+                  interacting: this.overNewChat && !this.locked() })
+                Text(t('新建对话')).fontFamily(this.appearance.fontFamily).fontWeight(FontWeight.Medium)
+                  .fontColor(this.appearance.accent).fontSize(14).minFontSize(11).maxFontSize(14)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+              }.accessibilityLevel('no-hide-descendants')
+            }.id('workbench-new-chat').layoutWeight(1).height(34).padding({ left: 6, right: 6 }).margin({ left: 6 })
+              .borderRadius(Radius.md).backgroundColor(gradientColor(this.appearance.accent, this.overNewChat ? 0.14 : 0.08))
+              .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+              .hoverEffect(HoverEffect.None).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+              .accessibilityText(t('新建对话') + ' · Ctrl+N').bindTips(t('新建对话') + ' · Ctrl+N', { appearingTime: 500 })
+              .enabled(!this.locked()).onHover((over: boolean) => { this.overNewChat = over; })
+              .onClick(() => this.createNewChat())
+          }
         }.width('100%').height(this.searchHeight()).enabled(!this.searchOpen)
           .accessibilityLevel(this.searchOpen ? 'no-hide-descendants' : 'auto')
         this.searchControl()
       }.width('100%').height(this.searchHeight())
         .onAreaChange((_oldArea: Area, area: Area) => { this.toolbarWidth = Math.max(this.searchHeight(), Number(area.width)); })
         .bindSheet($$this.deepSeekImportOpen, this.deepSeekImportSheet(), { radius: Radius.sheet, title: { title: t('导入 DeepSeek 会话') },
-          height: SheetSize.FIT_CONTENT, dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+          height: SheetSize.FIT_CONTENT, preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM,
+          dragBar: !this.desktop, keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
           systemMaterial: this.appearance.surface, onWillAppear: () => this.onProjectSheetVisibility(true),
           onDisappear: () => this.deepSeekSheetClosed() })
     }
@@ -1025,18 +1168,20 @@ export struct ThreadList {
             if (this.workbench) {
               SymbolGlyph($r('sys.symbol.folder')).fontSize(18).fontColor([$r('app.color.text_tertiary')])
             } else {
-              Chevron({ pointing: 'down' })
+              SymbolGlyph(id ? $r('sys.symbol.folder') : $r('sys.symbol.text_bubble_left_2')).fontSize(17)
+                .fontColor([id ? $r('app.color.model_text_ink') : this.appearance.accent])
             }
           }.width(24).height(24)
-            .rotate({ angle: this.workbench || this.groupOpen(id) ? 0 : -90, centerX: '50%', centerY: '50%' })
-            .animation({ duration: Motion.medium, curve: Motion.standard })
+            .backgroundColor(this.workbench ? Color.Transparent : id ? $r('app.color.model_text_fill') : this.appearance.accentContainer)
+            .borderRadius(8)
           Text(this.sectionTitle(id)).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).maxLines(1).layoutWeight(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor((this.app.active.projectId || (this.app.active.importSource === 'deepseek' ? DEEPSEEK_IMPORT_GROUP : '')) === id ?
               this.appearance.accent : $r('app.color.text_secondary'))
-          if (this.desktop) {
+          if (this.desktop || !this.workbench) {
             Chevron({ pointing: 'down' })
               .rotate({ angle: this.groupOpen(id) ? 0 : -90 }).accessibilityLevel('no')
+              .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
           }
         }.width('100%')
       }.fontFamily(this.appearance.fontFamily).id('project-group-' + (id || 'ordinary')).layoutWeight(1).height((this.desktop ? 36 : 38)).padding({ right: 4 })
@@ -1083,7 +1228,7 @@ export struct ThreadList {
   }
 
   private remoteRows(): CollaborationHistoryEntry[] {
-    if (this.selecting || this.archived || this.projectFilter !== null) { return []; }
+    if (this.selecting || this.archived || this.projectFilter !== null || this.historyFilter) { return []; }
     const query = this.query.trim().toLowerCase();
     return this.remoteHistory.filter((entry) => !query ||
       (entry.title + ' ' + entry.deviceName).toLowerCase().includes(query));
@@ -1098,52 +1243,104 @@ export struct ThreadList {
 
   @Builder
   remoteHistoryRow(entry: CollaborationHistoryEntry) {
-    Row({ space: Space.xs }) {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: Space.sm }) {
-          SymbolGlyph(deviceFormIcon(entry.form)).fontSize(17)
-            .fontColor([this.remoteSelected === entry.id ? this.appearance.accent : $r('app.color.text_secondary')])
-            .accessibilityLevel('no')
-          Column({ space: 2 }) {
-            Text(entry.title).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
-              .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(entry.deviceName).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-              .fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        }.width('100%').padding({ left: Space.sm, right: Space.xs })
-      }.id('remote-thread-' + entry.id).height(this.desktop ? 44 : 50).layoutWeight(1)
-        .backgroundColor(Color.Transparent).padding(0).hoverEffect(HoverEffect.Highlight)
-        .onClick(() => { this.closeSearch(); this.onRemoteSelected(entry); })
-      IconButton({ icon: $r('sys.symbol.ellipsis_circle'), label: t('更多操作'), diameter: ROW_MENU_SIZE })
-        .bindMenu(this.remoteHistoryMenu(entry.id), { systemMaterial: this.appearance.menu, mask: false })
-    }.width('100%').borderRadius(Radius.md)
-      .backgroundColor(this.remoteSelected === entry.id ? this.appearance.accentContainer : Color.Transparent)
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Space.sm }) {
+        SymbolGlyph(deviceFormIcon(entry.form)).fontSize(17)
+          .fontColor([this.remoteSelected === entry.id ? this.appearance.accent : $r('app.color.text_secondary')])
+          .accessibilityLevel('no')
+        Column({ space: 2 }) {
+          Text(entry.title).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(entry.deviceName).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
+            .fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').padding({ left: Space.sm, right: Space.sm })
+    }.id('remote-thread-' + entry.id).height(this.desktop ? 44 : 50).width('100%').borderRadius(Radius.md)
+      .backgroundColor(this.remoteMenuThread === entry.id ? $r('app.color.surface') :
+        this.remoteSelected === entry.id ? this.appearance.accentContainer : Color.Transparent)
+      .shadow(this.remoteMenuThread === entry.id ? ShadowStyle.OUTER_DEFAULT_SM : undefined)
+      .padding(0).hoverEffect(HoverEffect.Highlight)
+      .onClick(() => { this.closeSearch(); this.onRemoteSelected(entry); })
+      .gesture(LongPressGesture().onAction(() => { this.remoteMenuThread = entry.id; }))
+      .bindContextMenu(this.remoteMenuThread === entry.id, this.remoteHistoryMenu(entry.id), {
+        systemMaterial: this.appearance.menu, mask: false,
+        onDisappear: () => { if (this.remoteMenuThread === entry.id) { this.remoteMenuThread = ''; } }
+      })
+  }
+
+  private showFloatingNewChat(): boolean { return !IS_PC && !this.selecting && !this.searchOpen; }
+
+  private createNewChat(): void {
+    this.onNewChat(this.projectFilter === null && this.workbench ? this.app.activeProject?.id :
+      this.projectFilter === DEEPSEEK_IMPORT_GROUP ? undefined : this.projectFilter || undefined);
+  }
+
+  private updateHistoryTopFade(): void {
+    const offset = this.historyScroller.currentOffset().yOffset;
+    this.historyTopFade = Math.min(1, Math.max(0, offset / HISTORY_TOP_FADE_HEIGHT));
   }
 
   @Builder
-  listContent() {
-    Column({ space: Space.sm }) {
-      this.historyToolbar()
-      if (this.archived || this.projectFilter !== null) {
-        Row({ space: Space.sm }) {
-          if (this.archived) {
-            Text(t('已归档')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-          }
-          if (this.projectFilter !== null) {
-            Text(this.sectionTitle(this.projectFilter)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-              .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-        }.width('100%').padding({ left: Space.sm, right: Space.sm })
-      }
+  newChatButtonContent(color: ResourceColor) {
+    Row({ space: Space.sm }) {
+      AnimatedIcon({ iconName: 'newChat', iconSize: 22, tint: color })
+      Text(t('新建')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+        .fontColor(color)
+    }.padding({ left: Space.lg, right: Space.lg })
+  }
+
+  @Builder
+  newChatButton() {
+    if (this.appearance.materialEnabled && this.appearance.control !== undefined) {
+      // Toggle supports native material in the drawer and exposes this action as a button.
+      Toggle({ type: ToggleType.Button, isOn: false }) {
+        this.newChatButtonContent($r('sys.color.font_primary'))
+      }.id('workbench-new-chat-material').height(52).constraintSize({ minWidth: 140 }).margin({ bottom: Space.sm })
+        .padding(0).borderRadius(26).backgroundColor(Color.Transparent).selectedColor(Color.Transparent)
+        .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.appearance.control))
+        .enabled(!this.locked()).accessibilityText(t('新建对话')).accessibilityRole(AccessibilityRoleType.BUTTON)
+        .onClick(() => this.createNewChat())
+    } else {
+      Button({ type: ButtonType.Capsule }) {
+        this.newChatButtonContent($r('app.color.text_primary'))
+      }.id('workbench-new-chat').height(52).constraintSize({ minWidth: 140 }).margin({ bottom: Space.sm })
+        .backgroundColor($r('app.color.surface'))
+        .shadow({ radius: 20, offsetY: 6, color: '#1A000000' }).enabled(!this.locked()).accessibilityText(t('新建对话'))
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .onClick(() => this.createNewChat())
+    }
+  }
+
+  @Builder
+  historyFade(direction: GradientDirection, height: number) {
+    Column().width('100%').height(height)
+      .position(direction === GradientDirection.Top ? { left: 0, top: 0 } : { left: 0, bottom: 0 })
+      .linearGradient({ direction: direction, colors: [
+        [gradientColor($r('app.color.page_background'), 0), 0],
+        [gradientColor($r('app.color.page_background'), 0.16), 0.28],
+        [gradientColor($r('app.color.page_background'), 0.82), 0.75],
+        [$r('app.color.page_background'), 1]
+      ] })
+      .opacity(direction === GradientDirection.Top ? this.historyTopFade : 1)
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+  }
+
+  @Builder
+  historyItems() {
+    Stack({ alignContent: Alignment.Bottom }) {
       if (this.sections().length === 0 && this.remoteRows().length === 0) {
         Column({ space: Space.sm }) {
-          SymbolGlyph(this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.ellipsis_message'))
-            .fontSize(32).fontColor([$r('app.color.text_tertiary')])
-          Text(this.query.trim().length > 0 ? t("没有匹配的对话") : this.archived ? t("没有归档的对话") : t("还没有对话")).fontFamily(this.appearance.fontFamily)
-            .fontSize(Font.small).fontColor($r('app.color.text_secondary'))
-        }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+          if (this.query.trim() && this.app.searchingHistories) {
+            LoadingProgress().width(24).height(24).color(this.appearance.accent)
+          } else {
+            SymbolGlyph(this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.ellipsis_message'))
+              .fontSize(32).fontColor([$r('app.color.text_tertiary')])
+            Text(this.query.trim().length > 0 || this.historyFilter ? t("没有匹配的对话") : this.archived ? t("没有归档的对话") : t("还没有对话")).fontFamily(this.appearance.fontFamily)
+              .fontSize(Font.small).fontColor($r('app.color.text_secondary'))
+          }
+        }.height('100%').width('100%').justifyContent(FlexAlign.Center)
       } else {
-        List({ space: 6 }) {
+        List({ space: 6, scroller: this.historyScroller }) {
           if (this.remoteRows().length > 0) {
             ListItemGroup({ header: this.remoteHistoryTitle, space: 2 }) {
               ForEach(this.remoteRows(), (entry: CollaborationHistoryEntry) => {
@@ -1159,14 +1356,17 @@ export struct ThreadList {
                   ForEach(this.sectionThreads(id).slice(0, this.visibleCount(id)), (thread: ThreadViewModel) => {
                     ListItem() { ThreadRow({ thread: thread, app: this.app, current: !this.remoteSelected && this.selectedSection === '' && this.app.active.id === thread.id,
                       navigationLocked: !this.app.canNavigate, running: this.app.runningThreadIds.includes(thread.id),
+                      historyFilter: this.historyFilter,
                       workbench: this.workbench, desktop: this.desktop, query: this.query, onSelected: () => { this.closeSearch(); this.onSelected(); },
+                      searchExcerpt: this.app.threadSearchMatch(thread, this.query, this.historyFilter)?.excerpt || '',
                       selecting: this.selecting, selected: this.selectedIds.includes(thread.id),
                       onSelectionChanged: (selected: boolean) => this.selectThread(thread.id, selected),
                       onModifiedSelection: (range: boolean, additive: boolean) => this.modifySelection(thread.id, range, additive,
                         range ? this.visibleThreadIds() : []),
                       lastBranch: this.lastBranch(id, thread.id),
                       activePath: this.onActivePath(id, thread.id) }) }
-                      .transition(TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }))
+                      .transition(this.appearance.effectStrength > 0 ?
+                        TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }) : TransitionEffect.IDENTITY)
                   }, (thread: ThreadViewModel) => thread.id)
                   if (this.sectionThreads(id).length === 0) {
                     ListItem() { Text(t('还没有对话')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
@@ -1181,9 +1381,79 @@ export struct ThreadList {
                 }
               }
             }, (id: string) => id || 'ordinary')
-        }.id('project-thread-tree').layoutWeight(1).width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
-        .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+        }.id('project-thread-tree').height('100%').width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
+          .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
+          .contentEndOffset(this.showFloatingNewChat() ? NEW_CHAT_FOOTER_HEIGHT : 0)
+          .onDidScroll(() => { if (!IS_PC) { this.updateHistoryTopFade(); } })
+          .onReachStart(() => { this.historyTopFade = 0; })
+          .onDisAppear(() => { this.historyTopFade = 0; })
       }
+      if (this.showFloatingNewChat()) {
+        if (this.historyTopFade > 0) { this.historyFade(GradientDirection.Top, HISTORY_TOP_FADE_HEIGHT); }
+        this.historyFade(GradientDirection.Bottom, NEW_CHAT_FOOTER_HEIGHT)
+        this.newChatButton()
+      }
+    }.layoutWeight(1).width('100%')
+  }
+
+  @Builder
+  activeScope(archive: boolean) {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 6 }) {
+        Text(archive ? t('已归档') : this.sectionTitle(this.projectFilter || '')).fontFamily(this.appearance.fontFamily)
+          .fontSize(Font.caption).fontColor(this.appearance.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 144 })
+        if (!this.selecting) {
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(10).fontColor([this.appearance.accent])
+        }
+      }
+    }.id(archive ? 'clear-archived-scope' : 'clear-project-scope').padding({ left: 10, right: 10 }).height(30)
+      .backgroundColor(gradientColor(this.appearance.accent, 0.1)).enabled(!this.selecting && !this.locked())
+      .responseRegion({ x: 0, y: -5, width: '100%', height: 40 })
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText(t('清除筛选：{0}', [archive ? t('已归档') : this.sectionTitle(this.projectFilter || '')]))
+      .onClick(() => { this.setScope(archive ? false : this.archived, archive ? this.projectFilter : null); })
+  }
+
+  @Builder
+  desktopFooter() {
+    Row({ space: 6 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.lightbulb')).fontSize(17)
+            .fontColor([this.selectedSection === 'productivity' || this.overMemory ? this.appearance.accent : $r('app.color.text_secondary')])
+          Text(t('记忆与工具')).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
+            .fontColor(this.selectedSection === 'productivity' ? this.appearance.accent : $r('app.color.text_primary'))
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          if (this.app.memoryReviewRunning && this.appearance.effectStrength > 0) {
+            LoadingProgress().width(15).height(15).color(this.appearance.accent)
+          } else if (this.app.productivity.memories.length) {
+            Text(String(this.app.productivity.memories.length)).fontFamily(this.appearance.fontFamily)
+              .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+          }
+        }.width('100%').accessibilityLevel('no-hide-descendants')
+      }.id('sidebar-memory').layoutWeight(1).height(36).padding({ left: 8, right: 10 }).borderRadius(Radius.md)
+        .accessibilityText(t('记忆与工具') + ' · ' + (this.app.memoryReviewRunning ? t('整理记忆中') : this.app.productivity.memories.length))
+        .accessibilitySelected(this.selectedSection === 'productivity').bindTips(t('记忆与工具'), { appearingTime: 500 })
+        .backgroundColor(this.selectedSection === 'productivity' ? gradientColor(this.appearance.accent, 0.1) : Color.Transparent)
+        .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+        .enabled(this.app.ready).hoverEffect(HoverEffect.Highlight).onHover((over: boolean) => { this.overMemory = over; })
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(this.onMemory)
+      IconButton({ animatedIcon: 'settings', label: t('设置') + ' · Ctrl+,', compId: 'open-settings',
+        diameter: 36, iconSize: 18, ghost: true, onTap: this.onSettings })
+    }.width('100%').padding({ top: 6 })
+      .border({ width: { top: 0.5 }, color: $r('app.color.divider') })
+  }
+
+  @Builder
+  listContent() {
+    Column({ space: Space.sm }) {
+      this.historyToolbar()
+      if (this.archived || this.projectFilter !== null || (this.searchOpen && !this.selecting &&
+        (this.historyFilter || this.grouped().drafts || this.grouped().pinned || this.grouped().queued))) {
+        this.searchFilters()
+      }
+      this.historyItems()
       if (this.remoteHistoryError) {
         Banner({ text: this.remoteHistoryError, compId: 'remote-history-error' })
       }
@@ -1197,8 +1467,8 @@ export struct ThreadList {
       } else if (this.app.error.length > 0) {
         Banner({ text: this.app.error })
       }
-      Divider().strokeWidth(0.5).color($r('app.color.divider'))
       if (this.selecting) {
+        Divider().strokeWidth(0.5).color($r('app.color.divider'))
         Row({ space: Space.sm }) {
           Button(this.allSelected() ? t('取消全选') : t('全选')).fontFamily(this.appearance.fontFamily).id('thread-select-all').attributeModifier(Btn.textSmall)
             .enabled(!this.locked() && this.filtered().length > 0).onClick(() => this.selectAll())
@@ -1208,17 +1478,20 @@ export struct ThreadList {
           Button(t('删除')).fontFamily(this.appearance.fontFamily).id('thread-batch-delete').attributeModifier(Btn.danger).layoutWeight(1)
             .enabled(!this.locked() && this.selectedIds.length > 0).onClick(() => this.confirmDeleteSelected())
         }.width('100%')
+      } else if (this.desktop) {
+        this.desktopFooter()
       } else {
         Row({ space: Space.sm }) {
           SymbolGlyph($r('sys.symbol.gearshape')).fontSize(20).fontColor([$r('app.color.text_secondary')])
-          Text(t('设置')).fontFamily(this.appearance.fontFamily).fontSize(15).layoutWeight(1)
+          Text(t('设置')).fontFamily(this.appearance.fontFamily).fontSize(15).flexShrink(0)
             .fontColor($r('app.color.text_primary')).maxLines(1)
           if (!this.workbench) {
             Text(t('已配置 {0} 个模型服务', [this.app.providerProfiles.length])).fontFamily(this.appearance.fontFamily)
+              .layoutWeight(1).textAlign(TextAlign.End).minFontSize(10).maxFontSize(Font.caption)
               .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             Chevron({ pointing: 'right' })
           }
-        }.id('open-settings').width('100%').height(this.desktop ? 36 : 48).padding({ left: Space.sm, right: Space.sm }).borderRadius(Radius.md)
+        }.id('open-settings').width('100%').height(48).padding({ left: Space.sm, right: Space.sm }).borderRadius(Radius.md)
           .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor(Color.Transparent) } })
           .onClick(this.onSettings)
       }
@@ -1233,7 +1506,8 @@ export struct ThreadList {
     .bindSheet($$this.projectEditing, this.projectEditor(), { radius: Radius.sheet, title: {
       title: this.cloudPath.length > 0 ? t('选择云端文件夹') : this.choosingCloudConnection ? t('选择 WebDAV 连接') :
         this.projectId ? t('编辑项目') : t('新建项目') },
-      detents: [SheetSize.LARGE], dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
+      detents: [SheetSize.LARGE], preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM,
+      dragBar: !this.desktop, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
       onWillAppear: () => this.onProjectSheetVisibility(true), onDisappear: () => this.projectSheetDisappeared() })
   }
 }

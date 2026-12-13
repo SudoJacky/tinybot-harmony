@@ -1,4 +1,4 @@
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import lazy { hilog } from '@kit.PerformanceAnalysisKit';
 import { Diagnostics } from '../model/Diagnostics';
 import { LogData } from '../model/DiagnosticLog';
 import { RecentDiagnosticLogs, RecentDiagnosticSnapshot } from '../model/RecentDiagnosticLog';

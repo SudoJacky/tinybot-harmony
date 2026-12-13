@@ -9,16 +9,16 @@ import { CONTENT_GUARD_PROMPT } from '../model/ContentGuard';
 import { PromptSection, threadEntries } from '../model/ContextProjection';
 import { ContextSource, RequestContext } from './RequestContext';
 
-export interface ChatTurnInput { text: string; skill: string; team: boolean; }
+export interface ChatTurnInput { text: string; skill: string; }
 
-export function chatTurnInput(text: string, sideChat: boolean, teamEnabled: boolean, availableSkills?: SkillData[]): ChatTurnInput {
+export function chatTurnInput(text: string, sideChat: boolean, availableSkills?: SkillData[]): ChatTurnInput {
   text = text.trim();
   const command = sideChat ? undefined : teamCommand(text);
   const body = command ?? text;
   const name = sideChat ? '' : explicitSkill(body);
   // An incomplete Skill name in the editor does not change the request catalog.
   const skill = name && availableSkills && !availableSkills.some((item) => item.enabled && item.name === name) ? '' : name;
-  return { text: body, skill: skill, team: !sideChat && (command !== undefined || teamEnabled) };
+  return { text: body, skill: skill };
 }
 
 export function sessionPromptSections(config: ModelConfig, extensions: ExtensionSettings, selected: string = ''): PromptSection[] {

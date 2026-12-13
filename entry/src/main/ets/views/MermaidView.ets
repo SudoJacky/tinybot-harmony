@@ -1,9 +1,10 @@
-import { webview } from '@kit.ArkWeb';
+import lazy { webview } from '@kit.ArkWeb';
 import { image } from '@kit.ImageKit';
 import { Motion, Space } from '../common/Theme';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
+import { bundledWebScript } from '../services/WebUiAssets';
 import { MAX_MERMAID_SNAPSHOT_PIXELS, MermaidPreview, mermaidPreviewHasContent, mermaidPreviews, mermaidStartup } from '../services/MermaidResources';
 
 const MERMAID_HOST: string = 'resource://rawfile/mermaid/index.html';
@@ -114,6 +115,22 @@ export struct MermaidView {
     Diagnostics.log('error', 'mermaid', event, { chars: this.content.length }, error);
   }
 
+  private async loadRenderer(): Promise<void> {
+    const controller = this.controller;
+    if (!controller || this.ready || this.hostFailed) { return; }
+    try {
+      // Only the packaged library goes through this path. Diagram input stays in render().
+      const script = await bundledWebScript(this.getUIContext().getHostContext()!, 'mermaid/mermaid.min.js');
+      if (this.controller !== controller || this.hostFailed) { return; }
+      await controller.runJavaScriptExt(script);
+      if (this.controller !== controller || this.hostFailed) { return; }
+      this.ready = true;
+      this.render();
+    } catch (error) {
+      if (this.controller === controller) { this.fail('script_failed', error as Error); }
+    }
+  }
+
   private async render(): Promise<void> {
     if (!this.mounted || !this.ready || this.hostFailed || !this.controller) { return; }
     const input: MermaidInput = { revision: ++this.revision, source: this.content, dark: this.dark,
@@ -222,11 +239,7 @@ export struct MermaidView {
             .onLoadIntercept((event) => {
               return event.data.isMainFrame() && (this.ready || event.data.getRequestUrl() !== MERMAID_HOST);
             })
-            .onPageEnd(() => {
-              if (!this.mounted || this.ready || this.hostFailed) { return; }
-              this.ready = true;
-              this.render();
-            })
+            .onPageEnd(() => { this.loadRenderer(); })
             .onTitleReceive((event) => this.receiveTitle(event.title))
             .onPermissionRequest((event) => event.request.deny())
             .onErrorReceive((event) => {

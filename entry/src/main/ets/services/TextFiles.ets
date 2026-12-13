@@ -4,11 +4,6 @@ import { t } from '../model/I18n';
 import { Cancellation } from './Cancellation';
 import { ToolFailure } from '../model/ToolFailure';
 
-export async function importTextFile(uri: string): Promise<string> {
-  const file = await fs.open(uri, fs.OpenMode.READ_ONLY);
-  try { return await readUtf8File(file.fd); } finally { await fs.close(file); }
-}
-
 // The chunk size bounds each I/O allocation, not the size of an accepted text file.
 export async function readUtf8File(fd: number, cancellation: Cancellation = new Cancellation(), maximum?: number): Promise<string> {
   const stat = await fs.stat(fd);

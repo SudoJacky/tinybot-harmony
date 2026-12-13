@@ -1,24 +1,6 @@
 // Source-level regressions for the actual event, projection and persistence paths. No device/App installation.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture };';
-  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText;
-  vm.runInNewContext(js, { exports, console, setTimeout, clearTimeout, Observed: cls => cls, require: id => {
-    if (id === '@ohos/hypium') return {};
-    if (!id.startsWith('.')) throw Error('Unexpected platform dependency: ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
-const from = file => load(path.join(root, 'main/ets', file));
+const { load, Fixture } = require('./session-fixture.cjs');
+const assert = require('node:assert/strict');
 const clone = value => JSON.parse(JSON.stringify(value));
 const tool = (id, name = 'read_file', status = 'running', output = '') => ({ call: { id, type: 'function',
   function: { name, arguments: '{"path":"notes.txt"}' } }, status, output });
@@ -29,7 +11,7 @@ let completed = false;
 process.on('beforeExit', () => { if (!completed) { console.error('Tool responsiveness regressions did not finish'); process.exitCode = 1; } });
 
 async function main() {
-  const { CheckpointQueue } = from('services/CheckpointQueue');
+  const { CheckpointQueue } = load('services/CheckpointQueue');
   let state = 0, active = 0, peak = 0; const saved = [], entered = gate(), release = gate();
   const queue = new CheckpointQueue(async () => {
     peak = Math.max(peak, ++active); saved.push(state);
@@ -49,8 +31,8 @@ async function main() {
   fail = false; await broken.save();
   console.log('PASS coalesced checkpoints: captured intents, ordered IO, failure propagation and queue recovery');
 
-  const { ConversationCapture } = from('model/ConversationCapture');
-  const { emptyData } = from('model/Conversation');
+  const { ConversationCapture } = load('model/ConversationCapture');
+  const { emptyData } = load('model/Conversation');
   const data = emptyData(); data.activeThreadId = 't';
   let oldReads = 0; const old = { id: 'old', role: 'user', status: 'complete', error: '',
     get content() { oldReads++; return 'large historical tool output'.repeat(10000); } };
@@ -61,7 +43,7 @@ async function main() {
   const initialReads = oldReads;
   answer.steps[0].tools[0].status = 'complete'; answer.steps[0].tools[0].output = 'committed';
   data.threads[0].title = 'After';
-  const snapshot = capture.capture(data, ['t'], { threadId: 't', messageId: 'answer' });
+  const snapshot = capture.capture(data, ['t'], [{ threadId: 't', messageId: 'answer' }]);
   assert.equal(oldReads, initialReads, 'runtime checkpoints never reserialize unchanged historical messages');
   answer.steps[0].tools[0].output = 'later'; data.threads[0].title = 'Later';
   const restored = JSON.parse(snapshot.threads.get('t'));
@@ -69,17 +51,17 @@ async function main() {
   assert.equal(restored.messages[1].steps[0].tools[0].output, 'committed', 'capture preserves call-time values');
   capture.capture(data, ['t']); assert.equal(oldReads, initialReads + 1, 'ordinary edits recapture all changed messages');
   data.threads[0].reasoningEffort = 'high';
-  const metadata = JSON.parse(capture.capture(data, ['t'], { threadId: 't' }).threads.get('t'));
+  const metadata = JSON.parse(capture.capture(data, ['t'], [{ threadId: 't' }]).threads.get('t'));
   assert.equal(oldReads, initialReads + 1, 'Metadata-only checkpoints reuse every cached message');
   assert.equal(metadata.reasoningEffort, 'high');
   assert.equal(metadata.messages[1].steps[0].tools[0].output, 'later');
   data.threads[0].messages.splice(0, 1);
-  assert.equal(JSON.parse(capture.capture(data, ['t'], { threadId: 't', messageId: 'answer' }).threads.get('t')).messages.length, 1);
-  capture.clear(); capture.capture(data, ['t'], { threadId: 't', messageId: 'answer' });
+  assert.equal(JSON.parse(capture.capture(data, ['t'], [{ threadId: 't', messageId: 'answer' }]).threads.get('t')).messages.length, 1);
+  capture.clear(); capture.capture(data, ['t'], [{ threadId: 't', messageId: 'answer' }]);
   data.threads = []; assert.equal(capture.capture(data).threads.size, 0);
   console.log('PASS transcript capture: history reuse, metadata preservation, detached snapshots, edits and deletion');
 
-  const { MessageViewModel } = from('viewmodel/SessionViewModels');
+  const { MessageViewModel } = load('viewmodel/SessionViewModels');
   const view = new MessageViewModel(message('reply', [tool('old', 'read_file', 'complete', 'unchanged'), tool('parent', 'orchestrate')]));
   const progress = view.plan, previousTool = view.stepViews[0].tools[0], timeline = view.timeline;
   const parent = view.stepViews[0].tools[1]; const child = tool('child');
@@ -96,8 +78,7 @@ async function main() {
   assert.equal(planned.plan.currentStep, 'Check'); assert.equal(planned.plan.expanded, true); assert.equal(planned.plan.running, true);
   console.log('PASS targeted projection: child upserts, retained identities/timeline, fail-fast mismatches and live plan updates');
 
-  const { Fixture } = load(path.join(root, 'test/SessionService.test'));
-  const { ChatViewModel } = from('viewmodel/ChatViewModel');
+  const { ChatViewModel } = load('viewmodel/ChatViewModel');
   const f = new Fixture(), app = new ChatViewModel(); const events = [];
   f.resources.agentTools = { definitions: () => [{ type: 'function', function: { name: 'read_file', description: 'read',
     parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } } }],
@@ -120,8 +101,8 @@ async function main() {
   assert.ok(app.active.messages.at(-1).stepViews[0].tools.every(item => item.output === 'result'));
   console.log('PASS actual AgentRuntime -> SessionService -> ChatViewModel tool events and observer isolation');
 
-  const { AgentRuntime } = from('services/AgentRuntime');
-  const { ProviderRegistry } = from('services/providers/ProviderRegistry');
+  const { AgentRuntime } = load('services/AgentRuntime');
+  const { ProviderRegistry } = load('services/providers/ProviderRegistry');
   const nested = new Fixture(), nestedApp = new ChatViewModel(), nestedEvents = [];
   const registry = new ProviderRegistry(); registry.register(nested.provider);
   nested.resources.agentTools = f.resources.agentTools;
@@ -145,9 +126,9 @@ async function main() {
   assert.equal(nestedView.children.length, 2); assert.ok(nestedView.children.every(child => child.status === 'complete'));
   console.log('PASS actual orchestration child IDs, parent routing and complete live child projection');
 
-  const { OrchestrationTools } = from('services/OrchestrationTools');
-  const { executeToolBatch } = from('services/ToolExecution');
-  const { Cancellation } = from('services/Cancellation');
+  const { OrchestrationTools } = load('services/OrchestrationTools');
+  const { executeToolBatch } = load('services/ToolExecution');
+  const { Cancellation } = load('services/Cancellation');
   const batchStep = { content: '', tools: [{ call: outerCall, status: 'pending', output: '' }] }, snapshots = [];
   const batchTools = new OrchestrationTools({ definitions: f.resources.agentTools.definitions,
     execute: async incoming => {
@@ -167,7 +148,7 @@ async function main() {
   assert.ok(snapshots.at(-1).tools[0].children.every(child => child.status === 'complete'));
   console.log('PASS 20 actual orchestration children: ' + snapshots.length + ' durable snapshots instead of 42, with every intent and result retained');
 
-  const { workspaceDiffs } = from('model/WorkspaceDiff');
+  const { workspaceDiffs } = load('model/WorkspaceDiff');
   const firstDiff = workspaceDiffs('a', 'old\n', 'new\n', 'old\n', false, false);
   assert.equal(firstDiff.current, firstDiff.cumulative, 'the first write computes its identical diff once');
   const nextDiff = workspaceDiffs('a', 'new\n', 'third\n', 'old\n', false, false);

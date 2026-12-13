@@ -1,51 +1,32 @@
 // Real runtime/request/dispatch tests, with local tool adapters and scripted model responses.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const { load, Fixture, seed } = require('./session-fixture.cjs');
+const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
-const root = path.resolve(__dirname, '../entry/src'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, setTimeout, clearTimeout, console, require: id => {
-    if (id === '@ohos/hypium') return {};
-    if (!id.startsWith('.')) throw Error('Unexpected platform dependency: ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
-const from = name => load(path.join(root, 'main/ets', name));
-const { ToolCatalog, orderedToolDefinitions } = from('services/ToolCatalog');
-const { ToolSet } = from('services/ToolSet');
-const { OrchestrationTools } = from('services/OrchestrationTools');
-const { AgentRuntime } = from('services/AgentRuntime');
-const { ProviderRegistry } = from('services/providers/ProviderRegistry');
-const { SelectedTools } = from('services/SelectedTools');
-const { RuleTools } = from('services/RuleTools');
-const { Cancellation } = from('services/Cancellation');
-const { WorkspaceTools } = from('services/WorkspaceTools');
-const { InteractionTools } = from('services/InteractionTools');
-const { CodeExecutionTools } = from('services/CodeExecutionTools');
-const { PreviewTools } = from('services/PreviewTools');
-const { PresentTools } = from('services/PresentTools');
-const { ResourceTools } = from('services/ResourceTools');
-const { MemoryTools } = from('services/MemoryTools');
-const { McpTools } = from('services/McpTools');
-const { WebTools } = from('services/WebTools');
-const { ToolApproval } = from('services/ToolApproval');
-const { RequestContext } = from('services/RequestContext');
-const { sessionPromptSections } = from('services/SessionContext');
-const { INTERACTIVE_UI_INSTRUCTIONS } = from('model/InteractiveUiInstructions');
-const { defaultConfig } = from('model/Conversation');
-const { defaultExtensions } = from('model/Skills');
-const { toolSchemas } = from('model/Agent');
-const { runAgentLoop } = from('services/AgentLoop');
-const { Fixture } = load(root + '/test/SessionService.test');
+const { ToolCatalog, orderedToolDefinitions } = load('services/ToolCatalog');
+const { ToolSet } = load('services/ToolSet');
+const { OrchestrationTools } = load('services/OrchestrationTools');
+const { AgentRuntime } = load('services/AgentRuntime');
+const { ProviderRegistry } = load('services/providers/ProviderRegistry');
+const { SelectedTools } = load('services/SelectedTools');
+const { RuleTools } = load('services/RuleTools');
+const { Cancellation } = load('services/Cancellation');
+const { WorkspaceTools } = load('services/WorkspaceTools');
+const { InteractionTools } = load('services/InteractionTools');
+const { CodeExecutionTools } = load('services/CodeExecutionTools');
+const { PreviewTools } = load('services/PreviewTools');
+const { PresentTools } = load('services/PresentTools');
+const { ResourceTools } = load('services/ResourceTools');
+const { MemoryTools } = load('services/MemoryTools');
+const { McpTools } = load('services/McpTools');
+const { WebTools } = load('services/WebTools');
+const { ToolApproval } = load('services/ToolApproval');
+const { RequestContext } = load('services/RequestContext');
+const { sessionPromptSections } = load('services/SessionContext');
+const { INTERACTIVE_UI_INSTRUCTIONS } = load('model/InteractiveUiInstructions');
+const { defaultConfig } = load('model/Conversation');
+const { defaultExtensions } = load('model/Skills');
+const { toolSchemas } = load('model/Agent');
+const { runAgentLoop } = load('services/AgentLoop');
 const plain = value => JSON.parse(JSON.stringify(value));
 const names = tools => Array.from(tools.definitions(), item => item.function.name);
 let sequence = 0;
@@ -105,7 +86,10 @@ async function main() {
   assert.ok(finished);
   console.log('PASS custom/readonly policy, mandatory files, independent delivery, live revocation and completion guards');
 
-  const f=new Fixture();
+  // Leave room for the full tool catalog and session prompt during dispatch.
+  const data = seed();
+  data.providerProfiles[0].contextWindow = 65536;
+  const f = new Fixture(data);
   f.resources.agentTools={definitions:()=>base.definitions().filter(t=>!['skill_manage','mcp_manage','memory'].includes(t.function.name)),
     execute:(incoming,cancellation,context)=>base.execute(incoming,cancellation,context)};
   const registry=new ProviderRegistry();registry.register(f.provider);
@@ -113,7 +97,8 @@ async function main() {
   await f.session.initialize();
   f.provider.respond=async index=>index===0?reply(call('execute_code',{code:'return input;',input:{values:[1,2]}})):reply();
   f.session.setDraft('Compute directly');await f.session.send();
-  assert.equal(f.session.active.messages.at(-1).status,'complete');
+  const firstAnswer = f.session.active.messages.at(-1);
+  assert.equal(firstAnswer.status, 'complete', firstAnswer.error);
   const first=f.provider.requests[0];assert.ok(first.tools.some(t=>t.function.name==='execute_code'));
   assert.ok(first.tools.some(t=>t.function.name==='read_web'));assert.ok(!first.tools.some(t=>t.function.name==='tool_search'));
   assert.deepEqual(plain(first.tools),plain(f.provider.requests[1].tools));

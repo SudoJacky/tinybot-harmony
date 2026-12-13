@@ -1,22 +1,20 @@
 // Build first. Verify native playback lifecycle and that every tap lands on its visible control.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(path.join(studio,'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const src=path.join(root,'entry/src/main/ets/views/HelpDemo.ets');
 const emitted=path.join(root,'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/HelpDemo.ts');
 assert.ok(fs.statSync(emitted).mtimeMs>=fs.statSync(src).mtimeMs,'Build before testing');
 const model={exports:{}};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,'entry/src/main/ets/model/HelpTutorial.ets'),'utf8'),{
- compilerOptions:{target:ts.ScriptTarget.ES2021,module:ts.ModuleKind.CommonJS}}).outputText,model);
+vm.runInNewContext(compileModule(fs.readFileSync(path.join(root,'entry/src/main/ets/model/HelpTutorial.ets'),'utf8')),model);
 const api=model.exports;
 const tree=ts.createSourceFile(emitted,fs.readFileSync(emitted,'utf8'),ts.ScriptTarget.Latest,true);
 const component=tree.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='HelpDemo');
 const methods=['aboutToAppear','aboutToDisappear','syncPlayback','navigation','focus','zoom','cameraRect','cameraOffset','cameraX','cameraY',
  'pointerX','pointerY','pointerAlpha','tap','ripple','stageAlpha','isOverlay','pageChange'];
 const context={exports:{},...api};
-vm.runInNewContext(ts.transpileModule(`class Probe { ${component.members.filter(n=>methods.includes(n.name?.getText(tree))).map(n=>n.getText(tree)).join('\n')} }
-exports.Probe=Probe;`,{compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText,context);
+vm.runInNewContext(compileScript(`class Probe { ${component.members.filter(n=>methods.includes(n.name?.getText(tree))).map(n=>n.getText(tree)).join('\n')} }
+exports.Probe=Probe;`),context);
 const animations=[];
 const probe=Object.assign(new context.exports.Probe(),{kind:'chat',foreground:true,mounted:false,visible:false,playing:false,index:0,phase:0,stageWidth:300,
  getUIContext:()=>({createAnimator:options=>{

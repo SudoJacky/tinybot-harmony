@@ -1,11 +1,8 @@
 // Exercise the real feed parser, native transport/preferences adapter and startup dialog handler.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-} }).outputText;
+const compile = source => compileModule(source, { decorators: true });
 function load(file, imports = {}) {
   const exports = {};
   vm.runInNewContext(compile(fs.readFileSync(path.join(root, file), 'utf8')), { exports, Observed: value => value,
@@ -52,7 +49,6 @@ const { Announcements } = load('services/Announcements.ets', {
   './CompatHttp': { CompatHttp: compatHttp }
 });
 const fresh = () => new Announcements('https://notices.example/feed.json');
-const tick = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   const service = fresh(); await service.checkOnStartup({}); assert.equal(requests, 0, 'Consent precedes network');
   privacy.allowed = true;
@@ -109,7 +105,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     AppStorage: { get: key => { assert.equal(key, 'tinybot.appearance.dark'); return dark; } }
   };
   vm.runInNewContext(compile('export class Probe {\n' + method + '\n}'), uiGlobals);
-  const probe = Object.assign(new exports.Probe(), { privacy, foreground: true, app: { ready: true }, onboardingChecked: true,
+  const probe = Object.assign(new exports.Probe(), { privacy, foreground: true, app: { ready: true }, onboardingChecked: true, detailTabs: [],
     paths: { size: () => depth }, appearance: { surface: 0, noMaterial: 'empty-material' }, windowWidth: 390 });
   for (const field of ['foreground', 'onboardingChecked']) {
     probe[field] = false; probe.offerAnnouncement(); probe[field] = true;
@@ -117,6 +113,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   probe.app.ready = false; probe.offerAnnouncement(); probe.app.ready = true;
   privacy.allowed = false; probe.offerAnnouncement(); privacy.allowed = true;
   depth = 1; probe.offerAnnouncement(); depth = 0;
+  probe.detailTabs = ['browser']; probe.offerAnnouncement(); probe.detailTabs = [];
   assert.equal(dialogs.length, 0, 'Wait for consent, foreground, local data and onboarding/navigation');
   failDialog = true; probe.offerAnnouncement(); assert.ok(uiService.pending(), 'Failed presentation cannot consume an announcement');
   failDialog = false; probe.offerAnnouncement(); probe.offerAnnouncement();

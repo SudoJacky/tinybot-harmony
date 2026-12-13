@@ -1,7 +1,6 @@
 // Drive real background backup and cancellation with controlled native task/cloud outcomes.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const file = path.resolve(__dirname, '../entry/src/main/ets/services/AutoCloudBackup.ets');
 const id = '11111111-1111-4111-8111-111111111111';
 const tick = async () => { for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve)); };
@@ -15,9 +14,7 @@ function checkCompiledPanel(f) {
   const nodes = new Map(), texts = [], exports = {};
   const widget = new Proxy({}, { get: (_, key) => (...args) => { if (key === 'create' && typeof args[0] === 'string') texts.push(args[0]); return widget; } });
   class Child { constructor(_parent, props) { if (props.compId) nodes.set(props.compId, props); props.content?.(); } }
-  vm.runInNewContext(ts.transpileModule('class Probe {' + methods.map(name => component.members.find(n => n.name?.getText(tree) === name).getText(tree)).join('\n') + '} exports.Probe=Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, { PageStyles: {form:{}}, exports, t: (s, args = []) => s.replace(/\{(\d+)\}/g, (_, i) => args[i]), getLocale: () => 'en-US',
+  vm.runInNewContext(compileScript('class Probe {' + methods.map(name => component.members.find(n => n.name?.getText(tree) === name).getText(tree)).join('\n') + '} exports.Probe=Probe;'), { PageStyles: {form:{}}, exports, t: (s, args = []) => s.replace(/\{(\d+)\}/g, (_, i) => args[i]), getLocale: () => 'en-US',
     Scroll: widget, Column: widget, Text: widget, Row: widget, If: widget, ForEach: widget, SymbolGlyph: widget, LoadingProgress: widget, __Common__: widget,
     SectionHeader: Child, GroupCard: Child, SwitchRow: Child, NavRow: Child, RowDivider: Child, Banner: Child, IconButton: Child,
     ViewPU: { create() {} }, Motion: { loadingExit: {}, contentEnter: {} }, Space: {}, Radius: {}, BarState: { Off: 0 }, Alignment: { Top: 0 }, VerticalAlign: { Top: 0 } });
@@ -61,9 +58,7 @@ function fixture() {
     async retryUpload(_context, options) { return cloud.sync(options.cancellation); },
     async sync(cancellation) { uploads++; if (failure) throw failure; cancellation.check(); return location === 3; } };
   const cancelExports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(path.dirname(file), 'Cancellation.ets'), 'utf8'), { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-  } }).outputText, { exports: cancelExports, require: () => ({ ToolFailure: class extends Error { constructor(code, message) { super(message); this.code = code; } } }) });
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(path.dirname(file), 'Cancellation.ets'), 'utf8')), { exports: cancelExports, require: () => ({ ToolFailure: class extends Error { constructor(code, message) { super(message); this.code = code; } } }) });
   const imports = {
     '../model/BackupChanges': { BackupChanges: changes },
     '@kit.ArkData': { preferences: { getPreferencesSync: () => store } }, '@kit.ArkTS': { util: { generateRandomUUID: () => id } },
@@ -80,9 +75,7 @@ function fixture() {
     './HuaweiAccount': { BackupLoginRequired, huaweiAccount: account }, './NativeWorkspaceFiles': { NativeWorkspaceFiles: workspace }, './Cancellation': cancelExports
   };
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: x => x,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Observed: x => x,
     setTimeout: () => { throw Error('Automatic backup must not schedule periodic work'); },
     require: id => { if (!(id in imports)) throw Error(id); return imports[id]; } });
   const service = new exports.AutoCloudBackup(), context = {};

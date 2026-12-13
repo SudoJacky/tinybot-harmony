@@ -1,7 +1,6 @@
 // Request-prefix regressions through the real runtime, persistence projection and protocol encoders.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src'), cache = new Map();
 const unitCases = [];
 const hypium = { describe: (_name, body) => body(), it: (name, _size, body) => unitCases.push({ name, body }),
@@ -12,10 +11,7 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
   let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('Team.test.ets')) source += '\nexport { Fixture };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Error, console, Observed: cls => cls, setTimeout, clearTimeout, require: id => {
+  vm.runInNewContext(compileModule(source, { decorators: true }), { exports, Error, console, Observed: cls => cls, setTimeout, clearTimeout, require: id => {
     if (id === '@ohos/hypium') return hypium;
     if (!id.startsWith('.')) throw Error('Unexpected platform dependency: ' + id);
     return load(path.resolve(path.dirname(file), id));
@@ -169,16 +165,6 @@ async function main() {
   assert.equal(retained.runtimeContext, undefined, 'Re-admitted state survives compaction and reopening');
   console.log('PASS real compaction preserves its routed prefix and restores current context after shadowing');
 
-  const { Fixture } = load(path.join(root, 'test/Team.test'));
-  const team = new Fixture(); team.options.contextSections = [{ name: 'workspace', content: 'Shared project' }];
-  await team.execute(); assert.equal(team.run.status, 'completed');
-  const [first, second] = team.provider.requests;
-  assert.equal(first.messages[0].content, second.messages[0].content);
-  assert.deepEqual(plain(first.messages[1]), plain(second.messages[1]));
-  assert.ok(first.messages[1].content.includes('Shared project'));
-  assert.ok(first.messages[2].content.includes('Researcher') && second.messages[2].content.includes('Analyst'));
-  console.log('PASS parallel teammates share system and project context while retaining distinct assignments');
-
   const anthropic = builtinProviderInfos().find(info => info.id === 'anthropic');
   assert.equal(anthropic.promptCaching, true);
   const cached = anthropicRequest('test', prefixMessages, prefixTools, 4096, true);
@@ -194,11 +180,11 @@ async function main() {
   assert.equal(tracker.observe(prefixMessages, prefixTools).change, 'system');
   assert.equal(tracker.observe(prefixMessages.slice(0, 2), prefixTools).change, 'history');
   console.log('PASS provider-scoped Anthropic cache boundaries, clean wire encoding and explicit prefix-change classification');
-  for (const name of ['Team', 'ChatTeam', 'ContextManagement', 'SessionService']) load(path.join(root, 'test', name + '.test')).default();
+  for (const name of ['Team', 'ContextManagement', 'SessionService']) load(path.join(root, 'test', name + '.test')).default();
   for (const test of unitCases) {
     try { await test.body(); }
     catch (error) { error.message = test.name + ': ' + error.message; throw error; }
   }
-  console.log(`PASS ${unitCases.length} existing Team, ChatTeam, ContextManagement and SessionService unit cases on the host`);
+  console.log(`PASS ${unitCases.length} Team data, ContextManagement and SessionService unit cases on the host`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

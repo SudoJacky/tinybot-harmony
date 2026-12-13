@@ -2,14 +2,14 @@ import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { Motion, Btn, Font, Space, Styles } from '../common/Theme';
-import { Banner, GroupCard, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
+import { Banner, FieldError, GroupCard, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
 import { getLocale, t } from '../model/I18n';
 import { BackupSnapshot } from '../model/BackupSnapshots';
 import { reviewBackupRestore } from './BackupRestoreReview';
 import { BackupLoginRequired, huaweiAccount } from '../services/HuaweiAccount';
 import { WebDavBackup } from '../services/WebDavBackup';
-import { clearWebDavConnection, saveWebDavConnection, webDavSettings, WebDavSettings } from '../services/WebDavConnection';
+import { clearWebDavConnection, saveWebDavConnection, webDavDirectoryUrl, webDavSettings, WebDavSettings } from '../services/WebDavConnection';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 
 @Component
@@ -27,6 +27,7 @@ export struct WebDavBackupPanel {
   @State private busy: boolean = true;
   @State private needsLogin: boolean = false;
   @State private error: string = '';
+  @State private directoryError: string = '';
   @State private status: string = '';
   @State private transferFeedback: boolean = false;
   @State private versions: BackupSnapshot[] = [];
@@ -48,6 +49,7 @@ export struct WebDavBackupPanel {
     this.password = '';
     this.dirty = false;
     this.error = '';
+    this.directoryError = '';
     this.status = '';
     this.needsLogin = false;
     this.transferFeedback = false;
@@ -84,6 +86,14 @@ export struct WebDavBackupPanel {
 
   private async save(clear: boolean): Promise<void> {
     if (this.busy) { return; }
+    if (!clear) {
+      try { webDavDirectoryUrl(this.directory); }
+      catch (error) {
+        this.directoryError = (error as Error).message;
+        this.getUIContext().getFocusController().requestFocus('webdav-directory');
+        return;
+      }
+    }
     this.busy = true;
     this.needsLogin = false;
     this.transferFeedback = false;
@@ -140,7 +150,7 @@ export struct WebDavBackupPanel {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       if (restore) {
-        const restored = await WebDavBackup.restore(context, this.app.exportSnapshot(), saved.id, name, 'copy');
+        const restored = await WebDavBackup.restore(context, await this.app.exportSnapshot(), saved.id, name, 'copy');
         if (!await reviewBackupRestore(this.getUIContext(), restored)) { this.status = ''; return; }
         if (!await this.app.importSnapshot(restored)) { throw new Error(this.app.error || this.app.saveError); }
         this.status = t('备份已恢复，已保留本机已有数据。');
@@ -202,7 +212,10 @@ export struct WebDavBackupPanel {
             this.fieldLabel(t('WebDAV 目录地址'))
             TextInput({ text: this.directory, placeholder: 'https://example.com/dav/tinybot/' })
               .id('webdav-directory').type(InputType.URL).attributeModifier(Styles.input).fontFamily(this.appearance.fontFamily)
-              .accessibilityText(t('WebDAV 目录地址')).onChange((value: string) => { this.directory = value; this.changed(); })
+              .border({ width: 1, color: this.directoryError ? $r('app.color.danger') : Color.Transparent })
+              .accessibilityText(t('WebDAV 目录地址')).accessibilityDescription(this.directoryError)
+              .onChange((value: string) => { this.directory = value; this.directoryError = ''; this.changed(); })
+            FieldError({ text: this.directoryError, compId: 'webdav-directory-error' })
           }.width('100%')
         }.width('100%')
         Divider().strokeWidth(0.5).color($r('app.color.divider'))

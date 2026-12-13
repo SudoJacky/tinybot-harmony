@@ -2,8 +2,7 @@
 // Method-only controller tests cannot detect stale objects captured by those rows.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 function renderer(name) {
   const input = path.join(root, 'entry/src/main/ets/views', name + '.ets');
@@ -46,9 +45,7 @@ function renderer(name) {
     NestedScrollMode: { PARENT_FIRST: 'parent', SELF_FIRST: 'self' }, BorderStyle: {}, PanelGridGuide: class {}, GestureMode: {}, PanDirection: { Vertical: 'vertical' }, ScrollDirection: {Vertical:1,None:0}, BarState: {}, FontWeight: {}, FlexAlign: {}, TextAlign: {}, HorizontalAlign: {}, Alignment: {TopStart:'top-start',BottomEnd:'bottom-end'},
     GesturePriority: {}, GestureMask: {}, GestureJudgeResult: { REJECT: 0, CONTINUE: 1 }, BarStyle: {}, SheetType: {}, SheetSize: {}, Gesture: element('gesture') };
   for (const name of ['__Common__','Column','Row','Scroll','Stack','Shape','Path','Button','Blank','Text','TextInput','If','ForEach','Checkbox','List','ListItem','Refresh','SymbolGlyph','LoadingProgress','Menu','MenuItem','MenuItemGroup','NavDestination']) globals[name] = element(name);
-  vm.runInNewContext(ts.transpileModule('export class Probe {' + methods + '}', { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-  } }).outputText, globals);
+  vm.runInNewContext(compileModule('export class Probe {' + methods + '}'), globals);
   const view = new globals.exports.Probe();
   const invoke = (id, callback, initial) => { const previous = active; active = id; try { callback(id, initial); } finally { active = previous; } };
   Object.assign(view, {
@@ -358,7 +355,6 @@ scrollingCard.detail=false;scrollingCard.layoutAction='resize';scrollingCard.scr
 assert.equal(scrollCalls.length,4);assert.equal(flings.length,1,'Detail and resize gestures cannot move the board');
 const scrollGesture={getTag:()=> 'panel-scroll'};
 card.view.viewHeight=0;
-web.onHeight(192); assert.equal(card.view.contentHeight,192,'Resizing starts from the measured HTML content');
 let opened=0; card.view.onOpen=()=>opened++;
 const cardRoot = [...card.attributes.values()].find(a=>'bindContextMenu' in a);
 assert.equal(cardRoot.onGestureRecognizerJudgeBegin({},scrollGesture),0,'Chat previews do not capture page pans');
@@ -392,10 +388,10 @@ console.log('PASS published HTML cards mount real content automatically, retain 
 
 const corner = renderer('LifePanelCard').view, gestureCalls = [];
 Object.assign(corner, { panel: initialCard.panel, onBoard: true, interactive: true, detail: false, editing: false,
-  cardWidth: 340, cardHeight: 220, contentHeight: 220, layoutAction: '', menuVisible: false,
+  cardWidth: 340, cardHeight: 220, layoutAction: '', menuVisible: false,
   onMoveStart: e => gestureCalls.push(['start', e]), onMoveUpdate: e => gestureCalls.push(['move', e]),
   onMoveEnd: e => gestureCalls.push(['drop', e]), onMoveCancel: () => gestureCalls.push(['cancel']),
-  onResize: (e, finished, height) => gestureCalls.push(['resize', e, finished, height]) });
+  onResize: (e, finished) => gestureCalls.push(['resize', e, finished]) });
 const point = (x, y) => ({ fingerList: [{ localX: x, localY: y, globalX: x + 100, globalY: y + 400 }] });
 const topLeft=point(24,24), bottomRight=point(320,200), center=point(170,110);
 corner.beginPress(topLeft); assert.equal(corner.layoutAction,'move'); assert.equal(corner.menuVisible,false);
@@ -404,7 +400,7 @@ assert.deepEqual(gestureCalls.map(c=>c[0]),['start','move','drop']); assert.equa
 gestureCalls.length=0;corner.beginPress(bottomRight);
 assert.equal(gestureCalls.length,0,'A resize press alone does not persist or invent pan offsets');
 corner.panLayout(center,false); corner.panLayout(center,true);
-assert.deepEqual(gestureCalls.map(c=>[c[0],c[2],c[3]]),[['resize',false,220],['resize',true,220]]);
+assert.deepEqual(gestureCalls, [['resize', center, false], ['resize', center, true]]);
 gestureCalls.length=0;corner.beginPress(topLeft);corner.cancelPress();
 assert.deepEqual(gestureCalls.map(c=>c[0]),['start','cancel']);assert.equal(corner.layoutAction,'');
 corner.beginPress(center);assert.equal(corner.menuVisible,true);assert.equal(corner.layoutAction,'');

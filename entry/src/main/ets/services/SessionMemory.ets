@@ -1,9 +1,10 @@
 import { t } from '../model/I18n';
 import { MessageData, ModelConfig, ThreadData } from '../model/Conversation';
-import { MemoryEntry, ProductivityData } from '../model/Productivity';
+import { MemoryEntry, MemoryScope, ProductivityData, appliesToMemoryScope } from '../model/Productivity';
 import { ModelMessage } from '../model/Agent';
-import { estimateContextTokens } from '../model/ConversationContext';
+import { estimateContextTokens, estimateTextTokens } from '../model/ConversationContext';
 import { contextSettings } from '../model/ContextSettings';
+import { visibleMemories, rankMemories } from '../model/MemoryRecall';
 import { memoryKey, parseMemorySuggestions } from '../model/MemorySuggestions';
 import { MEMORY_REVIEW_PROMPT, MEMORY_CHAR_LIMIT, MemoryOperation, memoryEvidence, memoryCharacters, parseMemoryOperations } from '../model/MemoryMaintenance';
 import { AgentRuntime } from './AgentRuntime';
@@ -13,7 +14,7 @@ import { ToolSet } from './ToolSet';
 export async function proposeSessionMemory(runtime: AgentRuntime, thread: ThreadData, source: MessageData,
   config: ModelConfig, memories: MemoryEntry[]): Promise<string[]> {
   const index = thread.messages.findIndex((item) => item.id === source.id);
-  const existing = memories.filter((item) => !item.threadId || item.threadId === thread.id);
+  const existing = visibleMemories(memories, thread);
   const previousUser = source.role === 'assistant' ? thread.messages.slice(0, index).reverse().find((item) => item.role === 'user')?.content || '' : '';
   const evidence: Record<string, string> = { 'selectedRole': source.role, 'selectedMessage': source.content.slice(0, 12000), 'precedingUserMessage': previousUser.slice(0, 6000) };
   let content = '';
@@ -32,15 +33,35 @@ export async function proposeSessionMemory(runtime: AgentRuntime, thread: Thread
   return parseMemorySuggestions(content).filter((item) => !known.has(memoryKey(item)));
 }
 
+// Split before invoking the provider. Leave the rest in the durable queue.
+export function fitReviewBatch(thread: ThreadData, turns: MessageData[], selected: ModelConfig): MessageData[] {
+  const budget = contextSettings(selected, 2000).inputBudget;
+  let length = turns.length;
+  while (length > 1) {
+    const text = JSON.stringify(memoryEvidence(thread, turns.slice(0, length)));
+    if (estimateTextTokens(MEMORY_REVIEW_PROMPT + text) + 128 <= budget) { break; }
+    length--;
+  }
+  return turns.slice(0, length);
+}
+
 export async function reviewSessionMemory(runtime: AgentRuntime, thread: ThreadData, user: MessageData,
   selected: ModelConfig, existing: MemoryEntry[], turns: MessageData[]): Promise<MemoryOperation[]> {
   const threadId = thread.id; const evidence = memoryEvidence(thread, turns); let content = '';
   const result = await runtime.run({ sessionId: threadId, config: selected, messages: [], contextOnly: true, tools: new ToolSet([]),
     usageOrigin: { threadId: threadId, threadTitle: thread.title, turnId: user.id, turnLabel: user.content.slice(0, 80), purpose: 'memory' } }, {
     prepare: async () => {}, checkpoint: async () => {}, prepareContext: async (model, _messages, cancellation) => {
+      const candidates = rankMemories(visibleMemories(existing, thread), turns.map((m) => m.content).join(' '));
+      const included: MemoryEntry[] = [];
       const messages: ModelMessage[] = [{ role: 'system', content: MEMORY_REVIEW_PROMPT },
-        { role: 'user', content: JSON.stringify({ conversation: evidence,
-          memories: existing.filter((item) => !item.threadId || item.threadId === threadId) }) }];
+        { role: 'user', content: JSON.stringify({ conversation: evidence, inProject: !!thread.projectId, memories: included }) }];
+      let room = contextSettings(selected, 2000).inputBudget - estimateContextTokens(messages);
+      for (const item of candidates) {
+        const cost = estimateTextTokens(JSON.stringify(item) + ',');
+        if (cost > room) { continue; }
+        room -= cost; included.push(item);
+      }
+      messages[1].content = JSON.stringify({ conversation: evidence, inProject: !!thread.projectId, memories: included });
       if (estimateContextTokens(messages) > contextSettings(selected, 2000).inputBudget) {
         throw new Error(t('记忆复盘材料超过模型窗口，请整理已有记忆或选择更大窗口的记忆模型。'));
       }
@@ -53,15 +74,18 @@ export async function reviewSessionMemory(runtime: AgentRuntime, thread: ThreadD
   return parseMemoryOperations(content);
 }
 
-export function addMemoryDraft(extras: ProductivityData, contents: string[], threadId: string,
-  messageId: string, global: boolean, createId: () => string): number {
+export function addMemoryDraft(extras: ProductivityData, contents: string[], thread: ThreadData,
+  messageId: string, scope: MemoryScope, createId: () => string): number {
   let added = 0;
-  const scope = global ? '' : threadId;
-  const known = new Set(extras.memories.filter((item) => !item.threadId || item.threadId === scope).map((item) => memoryKey(item.content)));
+  if (scope === 'project' && !thread.projectId) { throw new Error(t('此对话不属于项目。')); }
+  const threadId = scope === 'thread' ? thread.id : '';
+  const known = new Set(extras.memories.filter((item) =>
+    appliesToMemoryScope(item, threadId, scope === 'global' ? undefined : thread.projectId)).map((item) => memoryKey(item.content)));
   for (const content of contents) {
     const key = memoryKey(content); if (known.has(key)) { continue; }
-    extras.memories.push({ id: createId(), content: content, threadId: scope, updatedAt: Date.now(), automatic: false,
-      sourceThreadId: threadId, sourceMessageId: messageId }); known.add(key); added++;
+    extras.memories.push({ id: createId(), content: content, threadId: threadId, updatedAt: Date.now(), automatic: false,
+      projectId: scope === 'project' ? thread.projectId : undefined, sourceThreadId: thread.id, sourceMessageId: messageId });
+    known.add(key); added++;
   }
   if (extras.memories.length > 100) { throw new Error(t("记忆已达100条，请先整理已有记忆。")); }
   if (memoryCharacters(extras.memories) > MEMORY_CHAR_LIMIT && added > 0) {

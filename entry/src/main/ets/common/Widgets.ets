@@ -2,7 +2,7 @@ import { Chevron, CHEVRON_SIZE, ChevronDirection } from './Chevron';
 import { AppearanceStyle } from './AppearanceStyle';
 import { systemMaterialAttribute } from './MaterialAttributes';
 import { t } from '../model/I18n';
-import { Btn, Font, Motion, Radius, Space } from './Theme';
+import { Btn, Font, Motion, Radius, Space, Styles, gradientColor } from './Theme';
 import { LiquidToggle } from './LiquidToggle';
 import { AnimatorResult, ColorMetrics, uiMaterial } from '@kit.ArkUI';
 import { SegmentFrame, SegmentedMotion } from './SegmentedMotion';
@@ -19,6 +19,7 @@ export struct IconButton {
   @Prop chevron: ChevronDirection | undefined = undefined;
   @Prop tint: ResourceColor = $r('app.color.text_primary');
   @Prop fill: ResourceColor = Color.Transparent;
+  @Prop ghost: boolean = false;
   @Prop @Watch('disabledChanged') disabled: boolean = false;
   @Prop label: string = '';
   compId: string = '';
@@ -36,7 +37,7 @@ export struct IconButton {
   private pressed(): boolean { return !this.disabled && (this.mousePressed || this.touchPressed); }
 
   private iconScale(): number {
-    if (this.disabled) { return 1; }
+    if (this.disabled || this.ghost) { return 1; }
     return 1 + (this.pressed() ? -0.08 : this.iconHovered ? 0.045 : 0) * this.appearance.effectStrength;
   }
 
@@ -84,7 +85,7 @@ export struct IconButton {
     }.fontFamily(this.appearance.fontFamily)
     .id(this.compId).width(this.diameter).height(this.diameter)
     .backgroundColor(this.fill === Color.Transparent ? this.appearance.controlBackground : this.fill)
-    .border({ width: !this.appearance.materialEnabled && this.fill === Color.Transparent ? 0.5 : 0,
+    .border({ width: !this.ghost && !this.appearance.materialEnabled && this.fill === Color.Transparent ? 0.5 : 0,
       color: $r('app.color.divider') })
     // API 20 resets the native button color during repaint. Apply plain fills immediately so
     // draft/message updates cannot interpolate through the system's green accent color.
@@ -97,7 +98,7 @@ export struct IconButton {
     .enabled(!this.disabled).accessibilityText(this.label).onClick(() => this.onTap())
     .bindTips(this.label, { appearingTime: 550, disappearingTime: 80 })
     .borderRadius(this.diameter / 2)
-    .attributeModifier(systemMaterialAttribute<ButtonAttribute>(this.material))
+    .attributeModifier(this.ghost ? Styles.ghost : systemMaterialAttribute<ButtonAttribute>(this.material))
   }
 }
 
@@ -130,8 +131,22 @@ export struct GroupCard {
 
 @Component
 export struct RowDivider {
+  inset: number = Space.lg;
   build() {
-    Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: Space.lg })
+    Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: this.inset })
+  }
+}
+
+@Component
+export struct SettingsGlyph {
+  @Prop icon: Resource;
+  @Prop tint: ResourceColor;
+
+  build() {
+    Stack() {
+      SymbolGlyph(this.icon).fontSize(18).fontColor([this.tint])
+    }.width(30).height(30).borderRadius(10).backgroundColor(gradientColor(this.tint, 0.11))
+      .accessibilityLevel('no-hide-descendants')
   }
 }
 
@@ -142,6 +157,7 @@ export type RowTrailing = 'chevron' | 'select' | 'expand';
 // Tappable list row with a trailing value and mark.
 @Component
 export struct NavRow {
+  @Prop iconTint: ResourceColor | undefined = undefined;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop title: string = '';
   @Prop titleFont: string = '';
@@ -168,26 +184,29 @@ export struct NavRow {
 
   build() {
     Row({ space: Space.md }) {
-        if (this.image || this.icon || this.animatedIcon) {
-          Stack() {
-            if (this.animatedIcon) {
-              AnimatedIcon({ iconName: this.animatedIcon, iconSize: 20, tint: $r('app.color.text_secondary'),
-                interacting: !this.disabled && this.iconHovered, pressed: !this.disabled && this.iconPressed })
-            } else if (this.image) {
-              if (this.tintImage) {
-                Image(this.image).width(28).height(28).objectFit(ImageFit.Contain)
-                  .fillColor(this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_primary'))
-              } else {
-                Image(this.image).width(28).height(28).objectFit(ImageFit.Contain).opacity(this.muted ? 0.5 : 1)
-              }
-            } else if (this.icon) {
-              SymbolGlyph(this.icon).fontSize(20)
-                .fontColor([this.accent ? this.appearance.accent : this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_secondary')])
+      if (this.icon && this.iconTint && !this.image && !this.animatedIcon) {
+        SettingsGlyph({ icon: this.icon, tint: this.iconTint })
+      } else if (this.image || this.icon || this.animatedIcon) {
+        Stack() {
+          if (this.animatedIcon) {
+            AnimatedIcon({ iconName: this.animatedIcon, iconSize: 20, tint: $r('app.color.text_secondary'),
+              interacting: !this.disabled && this.iconHovered, pressed: !this.disabled && this.iconPressed })
+          } else if (this.image) {
+            if (this.tintImage) {
+              Image(this.image).width(28).height(28).objectFit(ImageFit.Contain)
+                .fillColor(this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_primary'))
+            } else {
+              Image(this.image).width(28).height(28).objectFit(ImageFit.Contain).opacity(this.muted ? 0.5 : 1)
             }
-          }.width(28).height(28).accessibilityLevel('no-hide-descendants')
+          } else if (this.icon) {
+            SymbolGlyph(this.icon).fontSize(20)
+              .fontColor([this.accent ? this.appearance.accent : this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_secondary')])
+          }
+        }.width(28).height(28).accessibilityLevel('no-hide-descendants')
       }
       Column({ space: 3 }) {
-        Text(this.title).fontFamily(this.titleFont || this.appearance.fontFamily).fontSize(Font.body).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.title).fontFamily(this.titleFont || this.appearance.fontFamily).fontSize(Font.body)
+          .maxLines(this.iconTint ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(this.accent ? this.appearance.accent : this.muted ? $r('app.color.text_secondary') : $r('app.color.text_primary'))
           .fontWeight(this.accent ? FontWeight.Medium : FontWeight.Normal)
         if (this.subtitle.length > 0) {
@@ -209,7 +228,8 @@ export struct NavRow {
         SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.appearance.accent]).opacity(this.active ? 1 : 0)
       } else if (this.trailing === 'expand') {
         Chevron({ pointing: 'down' })
-          .rotate({ angle: this.active ? 180 : 0 }).animation({ duration: Motion.fast, curve: Motion.standard })
+          .rotate({ angle: this.active ? 180 : 0 })
+          .animation(this.appearance.effectStrength > 0 ? { duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard } : null)
       } else if (!this.accent) {
         Chevron({ pointing: 'right' })
       }
@@ -240,6 +260,7 @@ export struct NavRow {
 
 @Component
 export struct SwitchRow {
+  @Prop iconTint: ResourceColor | undefined = undefined;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop title: string = '';
   @Prop titleFont: string = '';
@@ -253,7 +274,9 @@ export struct SwitchRow {
 
   build() {
     Row({ space: Space.md }) {
-      if (this.icon) {
+      if (this.icon && this.iconTint) {
+        SettingsGlyph({ icon: this.icon, tint: this.iconTint })
+      } else if (this.icon) {
         Stack() {
           SymbolGlyph(this.icon).fontSize(20).fontColor([$r('app.color.text_secondary')])
         }.width(28).height(28).accessibilityLevel('no-hide-descendants')
@@ -269,6 +292,20 @@ export struct SwitchRow {
     }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: Space.lg, right: Space.md, top: 10, bottom: 10 })
     .backgroundColor(this.highlighted ? this.appearance.accentTint : Color.Transparent)
     .opacity(this.disabled ? 0.4 : 1)
+  }
+}
+
+@Component
+export struct FieldError {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+  @Prop text: string = '';
+  @Prop compId: string = '';
+
+  build() {
+    if (this.text) {
+      Text(this.text).id(this.compId).width('100%').fontFamily(this.appearance.fontFamily)
+        .fontSize(Font.caption).lineHeight(18).fontColor($r('app.color.danger')).margin({ top: Space.xs })
+    }
   }
 }
 
@@ -300,8 +337,8 @@ export struct Banner {
     .width('100%').padding({ left: Space.md, right: Space.xs, top: 6, bottom: 6 }).constraintSize({ minHeight: 44 })
     .borderRadius(Radius.md)
     .backgroundColor(this.danger ? $r('app.color.danger_container') : $r('app.color.surface_variant'))
-    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 8 }))
-      .animation({ duration: Motion.medium, curve: Motion.enter }))
+    .transition(this.appearance.effectStrength > 0 ? (IS_PC ?
+      TransitionEffect.OPACITY.animation({ duration: Motion.desktop, curve: Motion.standard }) : Motion.rise()) : TransitionEffect.IDENTITY)
   }
 }
 
@@ -334,20 +371,35 @@ export struct EmptyState {
   @Prop icon: Resource = $r('sys.symbol.doc_text');
   @Prop title: string = '';
   @Prop caption: string = '';
+  @Prop compact: boolean = false;
+  @Prop actionLabel: string = '';
+  actionId: string = '';
+  onAction: () => void = () => {};
   animatedIcon?: AnimatedIconName;
 
   build() {
-    Column({ space: Space.md }) {
-      if (this.animatedIcon) {
-        AnimatedIcon({ iconName: this.animatedIcon, iconSize: 40, tint: $r('app.color.text_tertiary') })
-      } else {
-        SymbolGlyph(this.icon).fontSize(40).fontColor([$r('app.color.text_tertiary')]).accessibilityLevel('no')
+    Column({ space: Space.sm }) {
+      Stack() {
+        if (this.animatedIcon) {
+          AnimatedIcon({ iconName: this.animatedIcon, iconSize: this.compact ? 20 : 24, tint: $r('app.color.text_secondary') })
+        } else {
+          SymbolGlyph(this.icon).fontSize(this.compact ? 20 : 24).fontColor([$r('app.color.text_secondary')])
+        }
+      }.width(this.compact ? 40 : 48).height(this.compact ? 40 : 48).borderRadius(Radius.xl)
+        .backgroundColor($r('app.color.surface_variant'))
+        .accessibilityLevel('no-hide-descendants')
+      Text(this.title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+        .textAlign(TextAlign.Center).fontColor($r('app.color.text_primary'))
+      if (this.caption) {
+        Text(this.caption).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19).textAlign(TextAlign.Center)
+          .fontColor($r('app.color.text_secondary')).constraintSize({ maxWidth: 320 })
       }
-      Text(this.title).fontFamily(this.appearance.fontFamily).fontSize(15).fontColor($r('app.color.text_secondary'))
-      if (this.caption.length > 0) {
-        Text(this.caption).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19).textAlign(TextAlign.Center).fontColor($r('app.color.text_tertiary'))
+      if (this.actionLabel) {
+        Button(this.actionLabel).id(this.actionId).attributeModifier(Btn.tonal).margin({ top: Space.xs })
+          .onClick(() => this.onAction())
       }
-    }.width('100%').padding({ left: Space.xl, right: Space.xl, top: 56, bottom: 56 })
+    }.width('100%').padding({ left: Space.xl, right: Space.xl,
+      top: this.compact ? Space.md : 56, bottom: this.compact ? Space.md : 56 })
   }
 }
 
@@ -417,13 +469,14 @@ export struct Segmented {
     }
     if (Math.abs(from.left - target.left) + Math.abs(from.right - target.right) < 0.01) return;
     const generation = this.generation;
+    const stretch = !IS_PC && this.appearance.effectStrength > 0.35;
     const animator = this.getUIContext().createAnimator({
-      duration: SegmentedMotion.duration, easing: 'linear', delay: 0, fill: 'forwards',
+      duration: SegmentedMotion.duration(IS_PC, this.appearance.effectStrength), easing: 'linear', delay: 0, fill: 'forwards',
       direction: 'normal', iterations: 1, begin: 0, end: 1
     });
     animator.onFrame = (progress: number): void => {
       if (generation !== this.generation) return;
-      const frame = SegmentedMotion.sample(from, target, progress);
+      const frame = SegmentedMotion.sample(from, target, progress, stretch);
       this.thumbLeft = frame.left;
       this.thumbRight = frame.right;
     };
@@ -458,7 +511,9 @@ export struct Segmented {
             .fontWeight(index === this.selected ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(index === this.selected ?
               this.accentThumb ? this.appearance.onAccentContainer : $r('app.color.text_primary') : $r('app.color.text_secondary'))
-            .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
+            .animation(this.appearance.effectStrength > 0 ? { duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard } : null)
+            .borderRadius(this.trackRadius - SEGMENT_TRACK_INSET).focusable(true).focusOnTouch(false)
+            .hoverEffect(HoverEffect.Highlight).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .accessibilityText(this.options[index]).accessibilitySelected(index === this.selected)
             .onClick(() => this.onSelect(index))
         }, (index: number) => String(index))
@@ -585,7 +640,8 @@ export struct ThinkingLine {
     }
     .constraintSize({ maxWidth: '100%' }).flexShrink(1)
     .accessibilityText(this.label)
-    .transition(TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }))
+    .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.animation({
+      duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard }) : TransitionEffect.IDENTITY)
     .onVisibleAreaChange([0], (visible: boolean) => this.visibilityChanged(visible))
   }
 }

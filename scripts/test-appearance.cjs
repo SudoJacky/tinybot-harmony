@@ -1,7 +1,6 @@
 // Exercise the actual palette, material cache, and device-preference service without a UI emulator.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve('entry/src/main/ets'), modules = new Map(), storage = new Map(), events = [], logs = [];
 let disk = new Map(), working = new Map(), failFlush = false, failApply = false, deviceLevel = 0, levelReads = 0;
 let holdFlush;
@@ -31,9 +30,7 @@ function load(file, cache = modules) {
     AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) },
     require: name => kits[name] || load(path.resolve(path.dirname(file), name + '.ets'), cache) };
   cache.set(file, loaded.exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true }
-  }).outputText, loaded, { filename: file });
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), loaded, { filename: file });
   return loaded.exports;
 }
 load(root + '/model/Diagnostics.ets').Diagnostics.configureLogSink(data => logs.push(data));
@@ -161,10 +158,10 @@ async function testAppearanceSelections() {
   await preferences.select(model.defaultAppearance());
   assert.equal(currentAppearanceStyle().accent, '#216451');
   assert.equal(currentAppearanceStyle().effectStrength, 1);
-  for (const [level, controlStyle, surfaceStyle] of [
-    [uiMaterial.MaterialLevel.EXQUISITE, uiMaterial.ImmersiveStyle.ULTRA_THIN, uiMaterial.ImmersiveStyle.THIN],
-    [uiMaterial.MaterialLevel.GENTLE, uiMaterial.ImmersiveStyle.THIN, uiMaterial.ImmersiveStyle.THICK],
-    [uiMaterial.MaterialLevel.SMOOTH, uiMaterial.ImmersiveStyle.THICK, uiMaterial.ImmersiveStyle.THICK]
+  for (const [level, controlStyle] of [
+    [uiMaterial.MaterialLevel.EXQUISITE, uiMaterial.ImmersiveStyle.ULTRA_THIN],
+    [uiMaterial.MaterialLevel.GENTLE, uiMaterial.ImmersiveStyle.THIN],
+    [uiMaterial.MaterialLevel.SMOOTH, uiMaterial.ImmersiveStyle.THICK]
   ]) {
     deviceLevel = level;
     const before = levelReads;
@@ -175,10 +172,10 @@ async function testAppearanceSelections() {
     assert.equal(AppMaterials.surface, Material.empty, 'Overlays stay solid at every device material level');
     assert.equal(AppMaterials.surface, AppMaterials.surface, 'Reuse the expanded-surface material');
     assert.equal(levelReads, before + 1, 'All roles share one device capability query');
-    for (const [effect, control, surface] of [
-      ['vivid', uiMaterial.ImmersiveStyle.ULTRA_THIN, uiMaterial.ImmersiveStyle.THIN],
-      ['standard', uiMaterial.ImmersiveStyle.THIN, uiMaterial.ImmersiveStyle.THICK],
-      ['gentle', uiMaterial.ImmersiveStyle.THICK, uiMaterial.ImmersiveStyle.THICK]
+    for (const [effect, control] of [
+      ['vivid', uiMaterial.ImmersiveStyle.ULTRA_THIN],
+      ['standard', uiMaterial.ImmersiveStyle.THIN],
+      ['gentle', uiMaterial.ImmersiveStyle.THICK]
     ]) {
       const previous = AppMaterials.surface;
       AppMaterials.configure(effect, '#216451');

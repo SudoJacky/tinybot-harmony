@@ -4,7 +4,7 @@
 
 ## 版本与产物
 
-当前版本线为 `1.3.8` / `versionCode=1003008`，包名 `com.sudojacky.tinybot`，设备类型 `phone`、`tablet`、`2in1`。最低支持 HarmonyOS 6.0.0（API 20），目标 API 26。发布包使用 `arm64-v8a`，模拟器使用单独构建的调试包。
+当前版本线为 `1.3.10` / `versionCode=1003010`，包名 `com.sudojacky.tinybot`，设备类型 `phone`、`tablet`、`2in1`。最低支持 HarmonyOS 6.0.0（API 20），目标 API 26。发布包使用 `arm64-v8a`，模拟器使用单独构建的调试包。
 
 产物检查必须核对真实 HAP/APP 的 `minAPIVersion=60000020`、`targetAPIVersion=260000026`、版本号与 ABI，不能只检查模板文字。API 20 与 API 26 使用同一个包，发布说明必须同时写明两套系统的能力差异（沉浸光感材质、PDF 文字提取）。沉浸光感还需设备支持，API 26 本身不能证明材质可用。
 
@@ -27,7 +27,9 @@ pwsh -ExecutionPolicy Bypass -File scripts\prepare-distribution.ps1 -StudioRoot 
 | `RELEASE-NOTES.txt`、`STORE-LISTING.txt`、`CLOUD-TEST.txt`、`RELEASE-GAPS.txt` | 版本文案与验证资料 |
 | `package-info.json`、`SHA256SUMS.txt` | 从实际包读取的元数据、大小、原生 Build ID 与 SHA-256 |
 
-脚本先做 ArkTS 检查，再构建 Release；还需确认 APP 已使用 `assembleApp` 从本轮 Release 产物组装，验证版本、`app.debug=false`、包内容、arm64 沙箱库与符号 Build ID，最后产出目录和 ZIP。已有输出不覆盖；可用 `-OutputDirectory` 指定新目录。`-SkipBuild` 仅打包既有产物，仍校验结构与版本，但不能证明包含最新代码。
+脚本先做 ArkTS 检查，再构建 Release。请确认 APP 已通过 `assembleApp` 从本轮产物组装。交付和上传准备共用 `scripts/release-hap.ps1`，对照工程版本核验 APP 与内嵌的 HAP。交付目录直接保留该 HAP，并核对沙箱库的 SHA-256 和符号 Build ID。独立 HAP 检查也复用同一套规则，检查调试标志、arm64 库、离线脚本及旧资源残留。
+
+用 `-OutputDirectory` 指定新目录，已有目录和 ZIP 不会被覆盖。`-SkipBuild` 仅打包既有产物，仍校验结构与版本，但不能证明包含最新代码。
 
 当前独立 ArkTS 检查器可能无法解析构建生成的 `BuildProfile` 模块；完整 Debug / Release 构建可正常解析。遇到该错误时保留错误记录，先用 `devecocli build --product default --build-mode release` 完成真实构建与包检查，再运行 Hvigor `--mode project -p product=default -p buildMode=release assembleApp --no-daemon` 组装 APP，然后对本次产物使用 `prepare-distribution.ps1 -SkipBuild` 整理资料；不要复用旧版本产物或放宽隐私授权条件。此方式不代表独立检查器通过。
 

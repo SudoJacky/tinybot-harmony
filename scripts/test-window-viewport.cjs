@@ -2,8 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const callbacks = new Map(), errors = [], observedWrites = [], geometry = [];
 const none = {left:0,top:0,width:0,height:0};
 let keyboardArea = {bottomRect:none,topRect:none,leftRect:none,rightRect:none};
@@ -14,9 +13,7 @@ const host = {
 };
 const platform = {AvoidAreaType:{TYPE_NAVIGATION_INDICATOR:1,TYPE_KEYBOARD:2},getLastWindow:async()=>host};
 const exportsObject={};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../entry/src/main/ets/viewmodel/WindowViewport.ets'),'utf8'),{
-  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021,experimentalDecorators:true}
-}).outputText,{exports:exportsObject,Observed:cls=>class extends cls {
+vm.runInNewContext(compileModule(fs.readFileSync(path.resolve(__dirname,'../entry/src/main/ets/viewmodel/WindowViewport.ets'),'utf8'), { decorators: true }),{exports:exportsObject,Observed:cls=>class extends cls {
   constructor(...args) { super(...args); return new Proxy(this, {set(target,key,value,receiver) {
     observedWrites.push(key); return Reflect.set(target,key,value,receiver);
   }}); }
@@ -51,9 +48,7 @@ const emit=(name,value)=>callbacks.get(name).forEach(callback=>callback(value));
   assert.deepEqual(geometry.at(-1), { width: 0, height: 0 });
   assert.equal(chat.keyboardTop, -1);
   const adaptive={};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../entry/src/main/ets/model/AdaptiveUi.ets'),'utf8'),{
-    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}
-  }).outputText,{exports:adaptive});
+  vm.runInNewContext(compileModule(fs.readFileSync(path.resolve(__dirname,'../entry/src/main/ets/model/AdaptiveUi.ets'),'utf8')),{exports:adaptive});
   const {AdaptiveUi}=adaptive;
   for (const inset of [0, 12, 24, 36]) {
     const expected = Math.max(28, inset + 8);

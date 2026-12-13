@@ -15,14 +15,31 @@ export interface CompactionPlan {
   tokensBefore: number;
 }
 
-// A heuristic, not a tokenizer: count CJK/non-ASCII conservatively instead of dividing all text by four.
-export function estimateTextTokens(text: string): number {
+function asciiCharacters(text: string): number {
   let ascii = 0;
-  let other = 0;
   for (let index = 0; index < text.length; index++) {
-    if (text.charCodeAt(index) < 128) { ascii++; } else { other++; }
+    if (text.charCodeAt(index) < 128) { ascii++; }
   }
-  return Math.ceil(ascii / 3) + other * 2;
+  return ascii;
+}
+function estimatedTextTokens(length: number, ascii: number): number {
+  return Math.ceil(ascii / 3) + (length - ascii) * 2;
+}
+
+// A heuristic, not a tokenizer: count CJK/non-ASCII conservatively.
+export function estimateTextTokens(text: string): number {
+  return estimatedTextTokens(text.length, asciiCharacters(text));
+}
+
+export class TextTokenPrefix {
+  private length: number = 0;
+  private ascii: number = 0;
+
+  append(text: string): number {
+    this.length += text.length;
+    this.ascii += asciiCharacters(text);
+    return estimatedTextTokens(this.length, this.ascii);
+  }
 }
 
 export function estimateContextTokens(messages: ModelMessage[], tools: ToolDefinition[] = []): number {

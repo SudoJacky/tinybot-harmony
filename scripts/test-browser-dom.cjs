@@ -1,11 +1,10 @@
 // Execute the shipped browser scripts in a real browser. Requires Playwright (NODE_PATH may point to a cached install).
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const source = fs.readFileSync(path.resolve(__dirname, '../entry/src/main/ets/model/BrowserScripts.ets'), 'utf8');
 const exported = {};
-vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText,
+vm.runInNewContext(compileModule(source),
   { exports: exported, require: name => { throw Error('Unexpected runtime dependency ' + name); } });
 const { browserSnapshotScript, browserActionScript, browserInspectorScript } = exported;
 (async () => {

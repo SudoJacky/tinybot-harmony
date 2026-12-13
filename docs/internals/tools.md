@@ -51,6 +51,8 @@ SessionResources.tools()
       ToolCatalog         完整授权目录，稳定排序
 ```
 
+项目主对话可通过 `session_search` 申请搜索同项目历史，每次单独授权。只读模式不挂载此工具。
+
 会话层还会在外侧再包一层资源管理工具和记忆工具；它们受助手设置、Skills 页面与只读规则约束，不进入下面的可选能力开关。
 
 ## 工具分组
@@ -61,7 +63,7 @@ SessionResources.tools()
 | --- | --- | --- |
 | `workspace-read` | 是 | `list_files` `find_files` `read_file` `search_file_content` |
 | `workspace-write` | 否 | `write_file` `edit_file` |
-| `context-read` | 是 | `read_attachment` `read_reference` `view_image` |
+| `context-read` | 是 | `read_attachment` `read_reference` `view_image` `session_search` |
 | `web` | 是 | `read_web` `search_web` |
 | `mail` | 是 | `list_mail_accounts` `search_mail` `read_mail` |
 | `browser` | 是 | `browser_open` `browser_snapshot` `browser_action` `browser_capture` `browser_wait` `browser_handoff` `browser_close` |
@@ -84,7 +86,7 @@ SessionResources.tools()
 
 | 能力 | 分区 | 包含工具 |
 | --- | --- | --- |
-| `context-read` | 资料与检索 | `read_attachment` `read_reference` `view_image` |
+| `context-read` | 资料与检索 | `read_attachment` `read_reference` `view_image` `session_search` |
 | `web` | 资料与检索 | `read_web` `search_web` |
 | `mail` | 资料与检索 | `list_mail_accounts` `search_mail` `read_mail` |
 | `browser` | 资料与检索 | 浏览器 7 个入口 |

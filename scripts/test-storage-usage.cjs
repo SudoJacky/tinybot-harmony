@@ -1,16 +1,13 @@
 // Storage scan and safe-cleanup contract with a deterministic in-memory filesystem; no phone involved.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const sourceRoot = path.resolve(__dirname, '../entry/src/main/ets');
 const cache = new Map();
 function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText;
+  const js = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
   vm.runInNewContext(js, { exports, console, require: id => {
     if (id === '@kit.CoreFileKit') return { fileIo: fake, storageStatistics: stats };
     if (id === '@kit.AbilityKit') return {};
@@ -92,6 +89,7 @@ const { StorageUsage } = load(path.join(sourceRoot, 'services/StorageUsage'));
 const diagnosticLogs = [];
 load(path.join(sourceRoot, 'model/Diagnostics')).Diagnostics.configureLogSink(data => diagnosticLogs.push(data));
 const plan = load(path.join(sourceRoot, 'model/StoragePlan'));
+const { Cancellation } = load(path.join(sourceRoot, 'services/Cancellation'));
 const data = {
   version: 2, activeThreadId: 'thread-1', projects: [],
   config: {}, threads: [{
@@ -100,9 +98,13 @@ const data = {
       attachments: [
         { id: 'a', name: 'a.jpg', mime: 'image/jpeg', path: 'a.jpg', size: 30 }
       ],
-      steps: [{ content: '', tools: [{ browserObservation: { frames: [
-        { image: { id: 'c', name: '', mime: 'image/jpeg', path: 'c.jpg', size: 12 } }
-      ] } }] }]
+      versions: { selected: 1, others: [{ messages: [
+        { id: 'old-user', role: 'user', content: 'old question', status: 'complete', error: '' },
+        { id: 'old-answer', role: 'assistant', content: 'old answer', status: 'complete', error: '',
+          steps: [{ content: '', tools: [{ browserObservation: { frames: [
+            { image: { id: 'c', name: '', mime: 'image/jpeg', path: 'c.jpg', size: 12 } }
+          ] } }] }] }
+      ] }] }
     }], pendingInputs: []
   }]
 };
@@ -112,7 +114,6 @@ const data = {
   assert.equal(plan.storageSize(9_500_000), '9.5 MB');
   assert.equal(plan.storageSize(0), '0 B');
   assert.deepEqual(plan.orphanAttachmentPaths(['a.jpg', 'b.jpg'], ['a.jpg']), ['b.jpg']);
-  assert.deepEqual(plan.orphanWorkspaceIds(['thread-1', 'project-1', 'orphan'], ['thread-1'], ['project-1']), ['orphan']);
   assert.equal(plan.isStaleTemporary('.tinybot-x.tmp', now - 2 * 60 * 60 * 1000, now), true);
   assert.equal(plan.isStaleTemporary('.tinybot-x.tmp', now - 1000, now), false);
   assert.equal(plan.isStaleTemporary('notes.md', now - 60 * 60 * 1000, now), false);
@@ -120,7 +121,20 @@ const data = {
   assert.equal(plan.isCacheCleanable(now - 11 * 60 * 1000, now), true);
 
   const context = { filesDir: '/files', cacheDir: '/cache', getApplicationContext: () => ({ filesDir: '/app' }) };
+  const originalStat = fake.lstat;
+  const reads = new Map();
+  fake.lstat = async file => { reads.set(file, (reads.get(file) || 0) + 1); return originalStat(file); };
   const report = await StorageUsage.scan(context, data);
+  fake.lstat = originalStat;
+  for (const file of ['/app/workspace/thread-1/notes.md', '/app/workspace/orphan/old.md', '/cache/old.bin', '/app/attachments/b.jpg']) {
+    assert.equal(reads.get(file), 1, 'Totals and cleanup share the file stat for ' + file);
+  }
+  const cancellation = new Cancellation();
+  let visited = 0;
+  fake.lstat = async file => { visited++; cancellation.cancel(); return originalStat(file); };
+  try { await assert.rejects(StorageUsage.scan(context, data, cancellation), error => error.code === 'CANCELLED'); }
+  finally { fake.lstat = originalStat; }
+  assert.equal(visited, 1, 'Cancellation stops the inventory before the next file');
   assert.equal(report.categorizedBytes, 100 + 340 + 90 + 82 + 15 + 57 + 560 + 5);
   assert.equal(report.bundle.totalBytes, 2300, 'system data includes cache, so total adds only installation and data');
   assert.equal(report.bundle.appBytes, 300);
@@ -136,6 +150,11 @@ const data = {
   assert.equal(report.tempBytes, 10);
   assert.equal(report.orphanAttachments, 1);
   assert.equal(report.orphanWorkspaces, 1);
+  const withProject = await StorageUsage.scan(context, { ...data, projects: [
+    { id: 'project-1', name: 'Existing project', workspaceId: 'orphan' }
+  ] });
+  assert.equal(withProject.orphanWorkspaces, 0, 'Both chat and project workspaces are retained');
+  assert.equal(withProject.orphanWorkspaceBytes, 0);
   assert.equal(report.safeBytes, 750, 'a leftover folder with edit baselines is not counted as cleanable');
   assert.equal(report.incomplete, false);
   assert.equal(report.freeBytes, 8000);
@@ -144,8 +163,13 @@ const data = {
   const attachments = await StorageUsage.entries(context, data, 'attachments');
   assert.equal(attachments.entries.find(item => item.label === 'a.jpg').removable, false);
   assert.equal(attachments.entries.find(item => item.label === 'b.jpg').removable, true);
-  assert.equal(attachments.entries.find(item => item.label === 'c.jpg').removable, false, 'empty display names still count as referenced');
+  assert.equal(attachments.entries.find(item => item.label === 'c.jpg').removable, false, 'a parked reply still owns its screenshot');
   assert.equal(attachments.entries.find(item => item.label === 'c.jpg').detail, '使用中');
+  const staleAttachment = attachments.entries.find(item => item.label === 'b.jpg');
+  data.threads[0].attachments = [{ id: 'b', name: 'b.jpg', mime: 'image/jpeg', path: 'b.jpg', size: 40 }];
+  assert.equal((await StorageUsage.remove(context, [staleAttachment], data)).failed, 1);
+  assert.ok(files.has('/app/attachments/b.jpg'), 'A fresh reference protects the file from a stale removal dialog');
+  data.threads[0].attachments = [];
   const sessions = await StorageUsage.entries(context, data, 'sessions');
   assert.ok(sessions.entries.length === 1 && sessions.entries[0].removable === false && sessions.entries[0].label === 'Notes');
   const diagnostics = await StorageUsage.entries(context, data, 'diagnostics');
@@ -177,7 +201,7 @@ const data = {
   assert.equal(result.freedBytes, 750); assert.equal(result.removed, 4); assert.equal(result.failed, 0);
   assert.ok(files.has('/files/sessions-v2/index.json'), 'cleanup never touches conversation history');
   assert.ok(files.has('/app/workspace/thread-1/notes.md'), 'cleanup never touches workspace files');
-  assert.ok(files.has('/app/attachments/a.jpg') && files.has('/app/attachments/c.jpg'), 'referenced attachments stay');
+  assert.ok(files.has('/app/attachments/a.jpg') && files.has('/app/attachments/c.jpg'), 'current and parked attachments survive cleanup');
   assert.ok(files.has('/cache/new.bin'), 'recent cache stays');
   assert.ok(!files.has('/cache/old.bin') && !files.has('/app/attachments/b.jpg'));
   assert.ok(!files.has('/app/workspace/orphan/old.md'), 'leftover workspace without baselines is removed');

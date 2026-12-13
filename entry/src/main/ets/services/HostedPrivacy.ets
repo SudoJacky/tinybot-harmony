@@ -1,4 +1,4 @@
-import { privacyManager } from '@kit.AppGalleryKit';
+import lazy { privacyManager } from '@kit.AppGalleryKit';
 import { common } from '@kit.AbilityKit';
 import { BusinessError, commonEventManager, deviceInfo } from '@kit.BasicServicesKit';
 import { DEBUG, BUILD_MODE_NAME } from 'BuildProfile';

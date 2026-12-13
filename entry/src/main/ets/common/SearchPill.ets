@@ -8,7 +8,6 @@ import { t } from '../model/I18n';
 export struct SearchPill {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop open: boolean = false;
-  @Prop opensLeft: boolean = false;
   @Prop disabled: boolean = false;
   @Prop diameter: number = 44;
   @Prop expandedWidth: number = 44;
@@ -37,7 +36,7 @@ export struct SearchPill {
   }
 
   build() {
-    Flex({ direction: this.opensLeft ? FlexDirection.RowReverse : FlexDirection.Row, alignItems: ItemAlign.Center }) {
+    Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Center }) {
       this.launcher()
       if (this.open) {
         TextInput({ text: this.value, placeholder: this.label })
@@ -53,8 +52,13 @@ export struct SearchPill {
               event.stopPropagation();
             }
           })
-        IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭搜索'), compId: this.closeId,
-          diameter: this.diameter, iconSize: 15, onTap: this.onClose })
+        if (this.value) {
+          IconButton({ icon: $r('sys.symbol.xmark_circle_fill'), label: t('清空搜索'), compId: this.inputId + '-clear',
+            diameter: this.diameter, iconSize: 17, onTap: () => { this.onChange(''); } })
+        } else {
+          IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭搜索'), compId: this.closeId,
+            diameter: this.diameter, iconSize: 15, onTap: this.onClose })
+        }
       }
     }.id(this.pillId).width(this.open ? this.expandedWidth : this.diameter).height(this.diameter)
       .borderRadius(this.diameter / 2).clip(true).backgroundColor($r('app.color.surface_variant'))

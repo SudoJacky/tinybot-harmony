@@ -1,27 +1,18 @@
 // Deterministic request-boundary integration tests. No device, network or paid model calls.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
-const root = path.resolve('entry/src/main/ets'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText,
-    { exports, setTimeout, clearTimeout, console, require: id => load(path.resolve(path.dirname(file), id)) }, { filename: file });
-  return exports;
-}
-const { RequestContext } = load(root + '/services/RequestContext');
-const { draftBreakdown } = load(root + '/model/ContextBreakdown');
-const { threadEntries, projectedHistory } = load(root + '/model/ContextProjection');
-const { sessionContextSource } = load(root + '/services/SessionContext');
-const { estimateTextTokens, estimateContextTokens } = load(root + '/model/ConversationContext');
-const { validateCompaction } = load(root + '/model/ContextCheckpoint');
-const { emptyData, parseAppData } = load(root + '/model/Conversation');
-const { Cancellation } = load(root + '/services/Cancellation');
-const { runAgentLoop } = load(root + '/services/AgentLoop');
-const { AgentRuntime } = load(root + '/services/AgentRuntime');
-const { ProviderRegistry } = load(root + '/services/providers/ProviderRegistry');
+const assert = require('node:assert/strict');
+const { createEtsLoader } = require('./arkts-test.cjs');
+const load = createEtsLoader({ globals: { setTimeout, clearTimeout, console } });
+const { RequestContext } = load('services/RequestContext');
+const { contextBreakdown, draftBreakdown } = load('model/ContextBreakdown');
+const { threadEntries, projectedHistory } = load('model/ContextProjection');
+const { sessionContextSource } = load('services/SessionContext');
+const { estimateTextTokens, estimateContextTokens } = load('model/ConversationContext');
+const { validateCompaction } = load('model/ContextCheckpoint');
+const { emptyData, parseAppData } = load('model/Conversation');
+const { Cancellation } = load('services/Cancellation');
+const { runAgentLoop } = load('services/AgentLoop');
+const { AgentRuntime } = load('services/AgentRuntime');
+const { ProviderRegistry } = load('services/providers/ProviderRegistry');
 const config = () => ({ configured: true, providerId: 'test', model: 'test', baseUrl: '', credentialAlias: '', systemPrompt: '', contextWindow: 8192 });
 const call = (id, name = 'execute_code', args = {}) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const reply = (content, toolCalls = []) => ({ content, toolCalls });
@@ -33,6 +24,20 @@ function fixture() {
 }
 function source(thread, persist = async () => {}) { return sessionContextSource(thread, () => [{ name: 'rules', content: 'Follow the user.' }], persist, () => {}); }
 async function main() {
+  const schemaTools = Array.from({ length: 48 }, (_, i) => ({
+    type: 'function', function: { name: 'fixture_' + i, description: '混合 ABC 😀 '.repeat(i % 9) + '\n"x"',
+      parameters: { type: 'object', properties: {}, additionalProperties: false } }
+  }));
+  let previous = 0;
+  const definitions = contextBreakdown([], schemaTools, [], [], false).filter(row => row.kind === 'definitions');
+  schemaTools.forEach((_tool, index) => {
+    const complete = JSON.stringify(schemaTools.slice(0, index + 1));
+    const total = estimateTextTokens(index === schemaTools.length - 1 ? complete : complete.slice(0, -1));
+    assert.equal(definitions[index].tokens, total - previous);
+    previous = total;
+  });
+  assert.equal(previous, estimateContextTokens([], schemaTools) - 3);
+  console.log('PASS single-pass tool estimates preserve every marginal prefix and the total');
   const retained = fixture();
   const earlier = { id: 'u0', role: 'user', content: 'old and expensive', status: 'complete', error: '' };
   retained.messages.unshift(earlier, { id: 'a0', role: 'assistant', content: 'historical answer', status: 'complete', error: '' });

@@ -32,6 +32,18 @@ export interface FileAnnotation extends FileAnnotationTarget {
 export interface FileAnnotationInput {
   target: FileAnnotationTarget;
   comment: string;
+  revision?: FileAnnotationRevision;
+}
+
+export interface FileAnnotationRevision {
+  id: string;
+  version: string;
+}
+
+export interface SlideFocusRequest {
+  requestId: number;
+  threadId: string;
+  annotation: FileAnnotation;
 }
 
 export const MAX_FILE_ANNOTATIONS = 20;

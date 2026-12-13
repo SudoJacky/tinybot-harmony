@@ -2,24 +2,26 @@ import { AgentStep, ToolExecution, toolReceipts } from './Agent';
 import { answerReferenceParts } from './AnswerReferences';
 export { AnswerReferencePart as PreviewReferencePart, answerReferenceParts as previewReferenceParts } from './AnswerReferences';
 
-interface ReferenceReceipt { previewId?: string; reference?: string; path: string; title: string; }
+export interface PreviewReceipt { previewId?: string; reference?: string; path: string; title: string; version?: string; }
 export interface PreviewReferenceTarget { previewId: string; reference: string; path: string; title: string; tool: ToolExecution; step: number; }
 export function previewReference(id: string): string { return '[[tinybot-preview:' + id + ']]'; }
-export function referencePreviewId(tool: ToolExecution): string | undefined {
+export function readPreviewReceipt(tool: ToolExecution): PreviewReceipt | undefined {
   if (tool.status !== 'complete' || tool.call.function.name !== 'publish_preview' || !tool.previewContent) { return undefined; }
-  const receipt = JSON.parse(tool.output) as ReferenceReceipt;
-  if (receipt.previewId === undefined) { return undefined; }
-  if (typeof receipt.previewId !== 'string' || !/^pv_[A-Za-z0-9_-]{1,77}$/.test(receipt.previewId) ||
-    receipt.reference !== previewReference(receipt.previewId)) { throw new Error('Invalid published preview reference'); }
-  return receipt.previewId;
+  const receipt = JSON.parse(tool.output) as PreviewReceipt;
+  if (receipt.previewId !== undefined && (typeof receipt.previewId !== 'string' || !/^pv_[A-Za-z0-9_-]{1,77}$/.test(receipt.previewId) ||
+    receipt.reference !== previewReference(receipt.previewId))) { throw new Error('Invalid published preview reference'); }
+  return receipt;
+}
+export function referencePreviewId(tool: ToolExecution): string | undefined {
+  return readPreviewReceipt(tool)?.previewId;
 }
 export function previewReferenceTargets(steps: AgentStep[]): PreviewReferenceTarget[] {
   const result: PreviewReferenceTarget[] = [];
   steps.forEach((step, index) => {
     for (const tool of toolReceipts(step.tools)) {
-      const id = referencePreviewId(tool);
-      if (!id) { continue; }
-      const receipt = JSON.parse(tool.output) as ReferenceReceipt;
+      const receipt = readPreviewReceipt(tool);
+      if (!receipt || !receipt.previewId) { continue; }
+      const id = receipt.previewId;
       result.push({ previewId: id, reference: previewReference(id), path: receipt.path, title: receipt.title, tool: tool, step: index });
     }
   });

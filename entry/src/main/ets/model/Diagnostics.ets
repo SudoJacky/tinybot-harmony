@@ -62,6 +62,7 @@ export interface PerfValues {
   tid?: number;
   happen_time?: number;
   threads?: number;
+  workspaces?: number;
   changed?: number;
   metadataChars?: number;
 }

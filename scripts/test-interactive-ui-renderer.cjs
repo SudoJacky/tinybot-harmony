@@ -4,8 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const emitted = path.resolve(__dirname, '../entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/InteractiveAnswer.ts');
 if (!fs.existsSync(emitted)) throw Error('Run devecocli build before this renderer regression.');
@@ -52,7 +51,7 @@ const cache = new Map();
 function model(file) {
   file = path.resolve(file + '.ets'); if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText;
+  const js = compileModule(fs.readFileSync(file, 'utf8'));
   vm.runInNewContext(js, { exports, Observed: cls => cls, require: id => model(path.resolve(path.dirname(file), id)) }); return exports;
 }
 const globals = { exports: {}, ViewPU, SynchedPropertySimpleOneWayPU: Property, SynchedPropertyObjectOneWayPU: Property,
@@ -82,9 +81,7 @@ const globals = { exports: {}, ViewPU, SynchedPropertySimpleOneWayPU: Property, 
     throw Error('Unhandled dependency ' + id);
   }
 };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8') + '\nexport { UiSurface, UiNodeView };', {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, globals, { filename: emitted });
+vm.runInNewContext(compileModule(fs.readFileSync(emitted, 'utf8') + '\nexport { UiSurface, UiNodeView };'), globals, { filename: emitted });
 const { InteractiveAnswer, UiSurface, UiNodeView } = globals.exports;
 const { uiParts } = model(path.join(root, 'model/InteractiveUi'));
 const records = [
@@ -265,15 +262,13 @@ if (failed) process.exitCode = 1;
       if (id.includes('WebUi&')) return model(path.join(root, 'model/WebUi'));
       if (id.includes('BrowserScripts&')) return model(path.join(root, 'model/BrowserScripts'));
       if (id.includes('WebAnnotation&')) return model(path.join(root, 'model/WebAnnotation'));
-      if (id.includes('WebUiAssets&')) return { webUiAssets: async () => ['', ''] };
+      if (id.includes('WebUiAssets&')) return { webUiAssets: async () => ({ runtime: '', three: '' }) };
       if (id.includes('WidgetSurface&')) return { webFramePresented: async () => presented };
       if (id.includes('ShuffleLoader&')) return { ShuffleLoader: class extends ViewPU {} };
       return globals.require(id);
     }
   };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(webEmitted, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, webGlobals, { filename: webEmitted });
+  vm.runInNewContext(compileModule(fs.readFileSync(webEmitted, 'utf8')), webGlobals, { filename: webEmitted });
   const view = new webGlobals.exports.WebUiView(null, { content: JSON.stringify({version:1,html:'',css:'',js:'',library:'none',height:200}), values:{count:0}, interactive:true,
     onSave: async values => values });
   view.getUIContext = () => ({ getHostContext: () => ({}) });

@@ -1,18 +1,11 @@
 // Deterministic agent repair and device-probe lifecycle tests; no network/model required.
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(studio+'/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
-const root=path.resolve('entry/src/main/ets'),cache=new Map();
-function load(file){
- file=path.resolve(file.endsWith('.ets')?file:file+'.ets');if(cache.has(file))return cache.get(file);
- const exports={};cache.set(file,exports);
- vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,
-  {exports,setTimeout,clearTimeout,console,require:id=>load(path.resolve(path.dirname(file),id))},{filename:file});return exports;
-}
-const {WebUiPreflight}=load(root+'/services/WebUiPreflight');
-const {Cancellation}=load(root+'/services/Cancellation');
-const {runAgentLoop}=load(root+'/services/AgentLoop');
-const {stepMessages,validateSteps,validateToolCalls}=load(root+'/model/Agent');
+const assert = require('node:assert/strict');
+const { createEtsLoader } = require('./arkts-test.cjs');
+const load = createEtsLoader({ globals: { setTimeout, clearTimeout, console } });
+const {WebUiPreflight}=load('services/WebUiPreflight');
+const {Cancellation}=load('services/Cancellation');
+const {runAgentLoop}=load('services/AgentLoop');
+const {stepMessages,validateSteps,validateToolCalls}=load('model/Agent');
 const surface=js=>'```tinybot-ui\n'+[
  {op:'begin',version:1,title:'Probe',state:{}},
  {op:'node',node:{id:'web',kind:'web',data:JSON.stringify({version:1,html:'',css:'',js,library:'three',height:360})}},
@@ -53,11 +46,11 @@ async function main(){
   validateToolCalls([call]);call.function.name='write_file';validateToolCalls([call]);
   console.log('PASS tool arguments exceed the old 96 KiB cap while structural validation remains active');
   call.function.name='execute_code';
-  const {ChatStream}=load(root+'/services/ChatStream');const chat=new ChatStream(()=>{});
+  const {ChatStream}=load('services/ChatStream');const chat=new ChatStream(()=>{});
   chat.push('data: '+JSON.stringify({choices:[{index:0,delta:{tool_calls:[{...call,index:0}]}}]})+'\n\n');
   chat.push('data: '+JSON.stringify({choices:[{index:0,delta:{},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n');
   assert.equal(chat.finish().toolCalls[0].function.arguments,call.function.arguments);
-  const {AnthropicStream}=load(root+'/services/providers/EventStreams');const anthropic=new AnthropicStream(()=>{});
+  const {AnthropicStream}=load('services/providers/EventStreams');const anthropic=new AnthropicStream(()=>{});
   for(const event of [{type:'message_start'},{type:'content_block_start',index:0,content_block:{type:'tool_use',id:'large',name:'execute_code',input:{}}},
    {type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:call.function.arguments}},{type:'content_block_stop',index:0},
    {type:'message_delta',delta:{stop_reason:'tool_use'}},{type:'message_stop'}])anthropic.push('data: '+JSON.stringify(event)+'\n\n');

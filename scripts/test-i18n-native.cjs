@@ -3,8 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const cache = new Map(), stored = new Map(), visible = new Map();
 let systemLanguage = 'zh-Hans-CN', failFlush = false, failRead = false;
@@ -24,9 +23,7 @@ function load(relative) {
   const file = path.resolve(relative.endsWith('.ets') ? relative : relative + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021
-  } }).outputText;
+  const compiled = compileModule(fs.readFileSync(file, 'utf8'));
   vm.runInNewContext(compiled, { exports, require: id => id.startsWith('.') ? load(path.resolve(path.dirname(file), id)) : kits[id],
     AppStorage: { setOrCreate: (key, value) => visible.set(key, value) }, Error }, { filename: file });
   return exports;
@@ -35,6 +32,13 @@ const { LanguagePreferences: language } = load(path.join(root, 'services/Languag
 const languageLogs = [];
 load(path.join(root, 'model/Diagnostics')).Diagnostics.configureLogSink(data => languageLogs.push(data));
 const { getLocale, t } = load(path.join(root, 'model/I18n'));
+for (const locale of ['zh-CN', 'en']) {
+  const source = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../locales', locale + '.json'), 'utf8'));
+  for (const [key, expected] of Object.entries(source)) assert.equal(t(key, [], locale), expected, locale + ' ' + key);
+}
+assert.equal(t('constructor'), 'constructor');
+console.log('PASS all runtime translations match both source catalogs');
+
 async function testLanguagePreferences() {
   language.initialize({});
   assert.equal(getLocale(), 'zh-CN');
@@ -70,9 +74,9 @@ async function testLanguagePage() {
   const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'LanguagePanel');
   const sandbox = { exports: {}, LanguagePreferences: language, t };
-  vm.runInNewContext(ts.transpileModule(`class Page {
+  vm.runInNewContext(compileScript(`class Page {
     ${component.members.filter(node => ['canEdit', 'select', 'aboutToDisappear'].includes(node.name?.getText(tree))).map(node => node.getText(tree)).join('\n')}
-  } exports.Page = Page;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
+  } exports.Page = Page;`), sandbox);
   function page(flushDraft = async () => {}) {
     return Object.assign(new sandbox.exports.Page(), { disposed: false, selecting: false, error: '',
       app: { busy: false, saving: false, saveError: '', flushDraft } });
