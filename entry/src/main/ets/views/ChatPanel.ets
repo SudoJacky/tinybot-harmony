@@ -84,7 +84,7 @@ class ChatLayoutFrame extends FrameCallback {
 
 interface PendingComposerAction { owner: number; threadId: string; run: () => void; }
 interface HistoryPageAnchor { threadId: string; messageId: string; y: number; }
-interface ScrollSample { threadId: string; lifecycle: number; reachedEnd: boolean; }
+interface ScrollSample { threadId: string; lifecycle: number; reachedEnd: boolean; resized: boolean; }
 interface VersionEntrance { messages: MessageData[]; ids: Set<string>; }
 
 const PHONE_COMPOSER_ACTION_SIZE: number = 44;
@@ -863,6 +863,18 @@ export struct ChatPanel {
       ReplyScroll.toEnd(this.scroller, growth, this.app.generating && this.appearance.effectStrength > 0);
     }, 40);
   }
+
+  private transcriptAreaChanged(previous: Area, current: Area): void {
+    // A resize can move the last row offscreen without scrolling or resizing the row itself.
+    if (previous.width === current.width && previous.height === current.height) { return; }
+    if (Number(previous.height) <= 0 || Number(current.height) <= 0 || Number(current.width) <= 0) { return; }
+    if (this.followOutput && !this.editingMessage && !this.hasNewerMessages()) {
+      this.follow();
+    } else {
+      this.updateScrollState(false, true);
+    }
+  }
+
   private messageAreaChanged(id: string, previous: Area, current: Area): void {
     if (this.pendingHit === id && previous.height !== current.height) { this.alignHit(id); }
     if (Diagnostics.recording) {
@@ -872,6 +884,7 @@ export struct ChatPanel {
       }
     }
     if (previous.height !== current.height && id === this.thread.records[this.thread.records.length - 1]?.id) {
+      if (!this.followOutput && this.atBottom) { this.updateScrollState(); }
       this.follow(Number(previous.height) > 0 ? Number(current.height) - Number(previous.height) : 0);
     }
   }
@@ -910,21 +923,25 @@ export struct ChatPanel {
   }
 
   private scrollSample?: ScrollSample;
-  private updateScrollState(reachedEnd: boolean = false): void {
+  private updateScrollState(reachedEnd: boolean = false, resized: boolean = false): void {
     // ArkUI may flush microtasks inside a render when replacing the transcript.
     // Sample the final position once after layout, keeping any reach-end signal.
     if (this.scrollSample?.threadId === this.thread.id && this.scrollSample.lifecycle === this.lifecycle) {
       this.scrollSample.reachedEnd = this.scrollSample.reachedEnd || reachedEnd;
+      this.scrollSample.resized = this.scrollSample.resized || resized;
       return;
     }
-    const sample: ScrollSample = { threadId: this.thread.id, lifecycle: this.lifecycle, reachedEnd };
+    const sample: ScrollSample = { threadId: this.thread.id, lifecycle: this.lifecycle, reachedEnd, resized };
     this.scrollSample = sample;
     this.getUIContext().postFrameCallback(new ChatLayoutFrame(() => {
       if (this.scrollSample !== sample) { return; }
       this.scrollSample = undefined;
       if (!this.composerMounted || this.thread.id !== sample.threadId || this.lifecycle !== sample.lifecycle) { return; }
       const atEnd = !this.hasNewerMessages() && this.scroller.isAtEnd();
-      if (sample.reachedEnd && atEnd && !this.inspectingOutput && !this.app.searchMessageId) { this.followOutput = true; }
+      // A taller viewport can expose the last row without the reader scrolling to it.
+      if (sample.reachedEnd && !sample.resized && atEnd && !this.inspectingOutput && !this.app.searchMessageId) {
+        this.followOutput = true;
+      }
       const caughtUp = atEnd || (this.followOutput && this.app.generating && !this.hasNewerMessages());
       if (this.atBottom !== caughtUp) { this.atBottom = caughtUp; }
     }));
@@ -1620,10 +1637,7 @@ export struct ChatPanel {
       .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource) => this.readingScroll(offset, source))
       .onReachEnd(() => this.updateScrollState(true))
       .onDidScroll(() => this.updateScrollState())
-      .onAreaChange((previous: Area, current: Area) => {
-        // RESIZE moves the composer but does not scroll the List. Follow its final viewport size.
-        if (previous.height !== current.height && this.composerFocused && this.viewport.keyboardHeight > 0) { this.follow(); }
-      })
+      .onAreaChange((previous: Area, current: Area) => this.transcriptAreaChanged(previous, current))
       if (this.topInset > 0) {
         Column().width('100%').height(this.topInset + 14).position({ x: 0, y: 0 })
           .linearGradient({ direction: GradientDirection.Bottom, colors: [

@@ -188,7 +188,9 @@ export struct SideChatPanel {
         .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
         .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource) => this.readingScroll(offset, source))
         .onReachEnd(() => { this.reading = false; })
-        .onAreaChange((before: Area, now: Area) => { if (before.height !== now.height) { this.follow(); } })
+        .onAreaChange((before: Area, now: Area) => {
+          if (before.width !== now.width || before.height !== now.height) { this.follow(); }
+        })
       if (this.reading) {
         IconButton({ icon: $r('sys.symbol.arrow_down'), label: t('查看最新消息'), compId: 'side-chat-latest',
           diameter: this.desktop ? 32 : 44, iconSize: 17, fill: $r('app.color.surface'), tint: this.appearance.accent,

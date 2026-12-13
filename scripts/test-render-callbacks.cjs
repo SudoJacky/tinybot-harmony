@@ -112,7 +112,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     if (key === 'create') editorEvents.push({ text: args[0].text });
     if (key === 'onChange' || key === 'onTextSelectionChange') editorEvents.at(-1)[key] = args[0];
   } });
-  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'draftEnterType', 'updateScrollState',
+  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'draftEnterType', 'updateScrollState', 'transcriptAreaChanged', 'messageAreaChanged',
     'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
     'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
     TextArea: editor, EnterKeyType: { NEW_LINE: 8 }, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
@@ -164,6 +164,16 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   building = true; panel.updateScrollState(); assert.equal(bottom, true);
   await drain(); assert.equal(bottom, true, 'A microtask can still run inside native rendering');
   building = false; scrollFrames.shift().onIdle(); assert.equal(bottom, false);
+  atEnd = true; building = true;
+  panel.updateScrollState(true);
+  panel.transcriptAreaChanged({ width: 760, height: 600 }, { width: 760, height: 940 });
+  assert.equal(scrollFrames.length, 1);
+  building = false; scrollFrames.shift().onIdle();
+  assert.equal(bottom, true); assert.equal(follow, false, 'Growing the viewport must not opt the reader back into following');
+  atEnd = false; panel.thread.records = [{ id: 'tail' }]; panel.follow = () => {};
+  panel.messageAreaChanged('tail', { height: 94 }, { height: 141 });
+  scrollFrames.shift().onIdle(); assert.equal(bottom, false, 'Output growing below a paused view exposes the return button');
+  panel.thread.records = [];
   atEnd = true; building = true; panel.updateScrollState(); panel.updateScrollState(true); panel.updateScrollState();
   assert.equal(follow, false); assert.equal(scrollFrames.length, 1);
   building = false; scrollFrames.shift().onIdle(); assert.equal(bottom, true); assert.equal(follow, true);
@@ -296,7 +306,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   const scheduled = new Map();
   let sequence = 0;
   const ReplyScroll = compile(methods('common/ReplyScroll', ['userInput', 'toEnd']), { ScrollSource, Edge: { Bottom: 'bottom' } });
-  const Reader = compile(methods('views/ChatPanel', ['readingScroll', 'follow']), {
+  const Reader = compile(methods('views/ChatPanel', ['readingScroll', 'follow', 'transcriptAreaChanged']), {
     ReplyScroll, Diagnostics: { recording: false },
     setTimeout: callback => { scheduled.set(++sequence, callback); return sequence; },
     clearTimeout: id => scheduled.delete(id) });
@@ -324,6 +334,29 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   reader.follow(26); tick(); assert.deepEqual(followed.pop(), ['bottom', 360]);
   reader.follow(204); tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
   reader.appearance.effectStrength = 0; reader.follow(26); tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  const wide = { width: 760, height: 600 }, tall = { width: 760, height: 940 };
+  let samples = 0;
+  reader.updateScrollState = () => { samples++; };
+  reader.app.generating = false;
+  reader.transcriptAreaChanged({ width: 0, height: 0 }, wide);
+  reader.transcriptAreaChanged(wide, { ...wide, y: 30 });
+  reader.transcriptAreaChanged(tall, { width: 0, height: 0 });
+  assert.equal(scheduled.size, 0, 'First layout, translation and hidden viewports must not reposition the list');
+  reader.transcriptAreaChanged(tall, wide);
+  reader.transcriptAreaChanged(wide, { width: 500, height: 600 });
+  assert.equal(scheduled.size, 1);
+  tick(); assert.deepEqual(followed.pop(), ['bottom', undefined], 'Rotation keeps the last answer in view');
+  reader.transcriptAreaChanged(wide, { width: 560, height: 600 });
+  tick(); assert.deepEqual(followed.pop(), ['bottom', undefined], 'A divider can reflow earlier rows only');
+  reader.transcriptAreaChanged(tall, wide);
+  reader.readingScroll(-24, ScrollSource.DRAG);
+  reader.transcriptAreaChanged(wide, tall);
+  reader.followOutput = true; reader.editingMessage = 'edit';
+  reader.transcriptAreaChanged(tall, wide);
+  reader.editingMessage = ''; reader.hasNewerMessages = () => true;
+  reader.transcriptAreaChanged(wide, tall);
+  reader.hasNewerMessages = () => false;
+  tick(); assert.equal(samples, 3); assert.equal(followed.length, 0, 'Only resample the jump button while reading or editing');
   reader.follow(); reader.thread.id = '2'; tick();
   reader.follow(); reader.app.searchMessageId = 'search'; tick();
   reader.app.searchMessageId = ''; reader.follow(); reader.composerMounted = false; tick();
