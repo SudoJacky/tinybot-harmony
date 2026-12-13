@@ -3,19 +3,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || 'C:/Program Files/Huawei/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const file = path.resolve(__dirname, '../entry/src/main/ets/entryability/EntryAbility.ets');
 const colors = [], failures = []; let dark = false, pc = false;
+let privacyAllowed = false, privacyChanged;
 const storage = new Map(), notificationForeground = [], transferForeground = [];
 const windowEvents = { SHOWN: 1, HIDDEN: 4 };
 const noOp = () => {};
-let onPrivacyChanged;
-const hostedPrivacy = { allowed: false, initialize: (_context, changed) => { onPrivacyChanged = changed; } };
 const kits = {
   '../common/DeviceForm': { get IS_PC() { return pc; } },
   '../common/ApiLevel': { ApiLevel: { sdk: 26 } },
   '../model/Diagnostics': require('./load-diagnostics.cjs'),
+  '../services/NativeDiagnosticLog': { configureNativeDiagnosticLog: noOp },
   '../services/AppearancePreferences': { AppearancePreferences: { initialize: noOp, refresh: config => { dark = config.colorMode === 0; }, activate: () => { dark = ability.context.config.colorMode === 0; } } },
   '@kit.AbilityKit': {
     UIAbility: class {},
@@ -24,21 +23,21 @@ const kits = {
   '@kit.PerformanceAnalysisKit': { hilog: { info() {}, error: (...args) => failures.push(args) } },
   '@kit.ArkUI': { window: { WindowStageLifecycleEventType: windowEvents, PixelUnit: { VP: 1 } } },
   '../services/LanguagePreferences': { LanguagePreferences: { initialize: noOp, refresh: noOp } },
-  '../services/NativeDiagnosticLog': { configureNativeDiagnosticLog: noOp },
   '../services/BackupDeviceState': { configureBackupPreferenceRefresh: noOp },
-  '../services/DeveloperDiagnostics': { DeveloperDiagnostics: { initialize: noOp, setForeground: noOp } },
   '../services/AutoCloudBackup': { autoCloudBackup: { setForeground: noOp } },
   '../services/BackgroundGeneration': { backgroundGeneration: { setForeground: value => transferForeground.push(value) } },
   '../services/CompletionNotifications': { completionNotifications: { setForeground: value => notificationForeground.push(value) } },
-  '../services/HostedPrivacy': { hostedPrivacy },
+  '../services/HostedPrivacy': { hostedPrivacy: {
+    get allowed() { return privacyAllowed; },
+    initialize: (_context, onChange) => { privacyChanged = onChange; }
+  } },
+  '../services/DeveloperDiagnostics': { DeveloperDiagnostics: { initialize: noOp, setForeground: noOp } },
   '../services/WebUiPreflight': { WebUiPreflight: { setForeground: noOp } },
   '../services/PreviewCapture': { PreviewCapture: { setForeground: noOp } },
   '../services/LaunchActions': { LaunchActions: { receive: noOp, setForeground: noOp } }
 };
 const exportsObject = {};
-const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021
-} }).outputText;
+const compiled = compileModule(fs.readFileSync(file, 'utf8'));
 vm.runInNewContext(compiled, { AppStorage: { get: key => storage.get(key) ?? dark, setOrCreate: (key, value) => storage.set(key, value) },
   exports: exportsObject, require: id => kits[id] }, { filename: file });
 const ability = new exportsObject.default();
@@ -83,9 +82,10 @@ async function checkPcWindow() {
   ability.onCreate({}, {});
   ability.onWindowStageCreate(pcStage);
   ability.onForeground();
-  assert.deepEqual(notificationForeground, [], 'Foreground notifications wait for privacy consent');
-  hostedPrivacy.allowed = true;
-  onPrivacyChanged(true);
+  assert.deepEqual(notificationForeground, [], 'Notifications must wait for privacy consent');
+  assert.deepEqual(transferForeground, [], 'Background services must wait for privacy consent');
+  privacyAllowed = true;
+  privacyChanged(true);
   await Promise.resolve();
   assert.deepEqual(limits, { minWidth: 360, minHeight: 360, pixelUnit: 1 });
   assert.equal(storage.get('tinybot.freeWindow'), true);

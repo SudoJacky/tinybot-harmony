@@ -3,8 +3,7 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const assert = require('node:assert/strict');
 const { TextEncoder } = require('node:util');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || 'C:/Program Files/Huawei/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const t = (s, values = []) => s.replace(/\{(\d+)\}/g, (_, n) => values[+n]);
 const cache = new Map();
 function load(name) {
@@ -12,7 +11,7 @@ function load(name) {
   if (cache.has(name)) return cache.get(name);
   const exports = {}; cache.set(name, exports);
   const source = fs.readFileSync(path.join(root, 'entry/src/main/ets/model', name + '.ets'), 'utf8');
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+  vm.runInNewContext(compileModule(source),
     { exports, require: id => load(path.posix.normalize(path.posix.join(path.posix.dirname(name), id))),
       Observed: cls => cls, Uint8Array, ArrayBuffer, DataView });
   return exports;
@@ -59,9 +58,7 @@ const globals = { exports: {}, console, t, Diagnostics, $r: () => ({ id: 1 }), h
   exportFile: async (_ctx, p, name) => { if (failOutput) throw Object.assign(Error('disk full'), { code: 28 }); outputs.push({ kind: 'save', name, value: files.get(p) }); },
   shareFile: async (_ctx, p, name) => { outputs.push({ kind: 'share', name, value: files.get(p) }); }
 };
-vm.runInNewContext(ts.transpileModule(`${dataSource.getText(tree)} class Probe { ${methods} } exports.Probe = Probe;`, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, globals);
+vm.runInNewContext(compileModule(`${dataSource.getText(tree)} class Probe { ${methods} } exports.Probe = Probe;`), globals);
 function panel() {
   const view = new globals.exports.Probe();
   Object.assign(view, { data: { thread: { title: 'Selected', messages: [

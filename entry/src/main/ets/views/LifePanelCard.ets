@@ -157,6 +157,7 @@ export struct LifePanelCard {
   @Prop cardSize: string = '';
   @Prop detail: boolean = false;
   @Prop snapshotMode: boolean = false;
+  @Prop sharedCardId: string = '';
   desktopArtwork: boolean = false;
   widgetProbe: string = '';
   widgetActivation?: Promise<string>;
@@ -175,7 +176,6 @@ export struct LifePanelCard {
   @State private layoutAction: string = '';
   private cardWidth: number = 0;
   private cardHeight: number = 0;
-  private contentHeight: number = 0;
   pageScroller?: Scroller;
   private pageScrollY: number = 0;
   private scrollPage(event: GestureEvent): void {
@@ -198,7 +198,7 @@ export struct LifePanelCard {
   onMoveUpdate: (event: GestureEvent) => void = () => {};
   onMoveEnd: (event: GestureEvent) => void = () => {};
   onMoveCancel: () => void = () => {};
-  onResize: (event: GestureEvent, finished: boolean, height: number) => void = () => {};
+  onResize: (event: GestureEvent, finished: boolean) => void = () => {};
   private cornerAction(event: BaseGestureEvent): string {
     if (!this.onBoard || !this.interactive || this.detail || this.editing || this.panel.archived) { return ''; }
     const finger = event.fingerList.find((point: FingerInfo) => !!point);
@@ -222,7 +222,7 @@ export struct LifePanelCard {
   private panLayout(event: GestureEvent, finished: boolean): void {
     if (this.layoutAction === 'move') {
       if (finished) { this.onMoveEnd(event); } else { this.onMoveUpdate(event); }
-    } else if (this.layoutAction === 'resize') { this.onResize(event, finished, this.contentHeight); }
+    } else if (this.layoutAction === 'resize') { this.onResize(event, finished); }
     if (finished) { this.layoutAction = ''; }
   }
   private cancelPress(): void {
@@ -344,7 +344,6 @@ export struct LifePanelCard {
             onEditorReady: this.onEditorReady, onEditorFinish: this.onEditorFinish,
             widgetProbe: this.widgetProbe, widgetActivation: this.widgetActivation, widgetContext: this.widgetContext, snapshotMode: this.snapshotMode, preflight: this.snapshotMode, onSnapshot: this.onSnapshot, onValidation: this.onSnapshotError,
             interactive: this.interactive && !this.panel.archived && !this.editing && !this.layoutAction, preferParentScroll: !this.detail, viewportHeight: this.viewHeight, onPanelRefresh: this.onRun, onPanelReadMail: this.onReadMail,
-            onHeight: (height: number) => { this.contentHeight = height; },
             onRuntimeError: (message: string) => this.onRuntimeError(message, this.panel.configRevision) })
         } else {
           Button(t('打开交互卡片')).attributeModifier(Btn.tonal).onClick(this.onOpen)
@@ -373,9 +372,9 @@ export struct LifePanelCard {
           Text(t('拖动调整尺寸')).fontSize(11).fontColor($r('app.color.text_secondary')).layoutWeight(1)
           Text('↘').fontSize(24).width(44).height(44).textAlign(TextAlign.Center).id('panel-resize-' + this.panel.id)
             .clickEffect(Motion.pressSmall).accessibilityText(t('调整卡片尺寸')).gesture(PanGesture()
-              .onActionStart((event: GestureEvent) => this.onResize(event, false, this.contentHeight))
-              .onActionUpdate((event: GestureEvent) => this.onResize(event, false, this.contentHeight))
-              .onActionEnd((event: GestureEvent) => this.onResize(event, true, this.contentHeight)).onActionCancel(this.onMoveCancel))
+              .onActionStart((event: GestureEvent) => this.onResize(event, false))
+              .onActionUpdate((event: GestureEvent) => this.onResize(event, false))
+              .onActionEnd((event: GestureEvent) => this.onResize(event, true)).onActionCancel(this.onMoveCancel))
         }.width('100%').padding(this.panel.definition.view ? { left: 12, right: 12 } : 0)
       }
     }.width('100%').padding(this.panel.definition.view ? 0 : 14)
@@ -398,6 +397,7 @@ export struct LifePanelCard {
     }.width('100%').height(this.frameHeight > 0 ? this.frameHeight : undefined)
       .backgroundColor(this.panel.definition.view ? Color.Transparent : $r('app.color.surface'))
       .borderRadius(Radius.lg).border({ width: this.panel.definition.view ? 0 : 1, color: $r('app.color.divider') })
+      .geometryTransition(this.sharedCardId).transition(this.sharedCardId ? TransitionEffect.OPACITY : TransitionEffect.IDENTITY)
       .clip(this.frameHeight > 0 || !!this.panel.definition.view)
       .onAreaChange((_old: Area, area: Area) => { this.cardWidth = Number(area.width); this.cardHeight = Number(area.height); })
       // DOM overflow areas inside an iframe consume touch before Web.nestedScroll.

@@ -5,23 +5,59 @@ const vm = require('node:vm');
 const { chromium } = require('playwright');
 
 const assets = path.resolve(__dirname, '../entry/src/main/resources/rawfile/office');
-const office = vm.runInNewContext('Uint8Array.fromBase64 = value => new Uint8Array(decode(value));\n' +
-  fs.readFileSync(path.join(assets, 'office.bundle.js'), 'utf8') + '\nOfficeJob', {
+const { office, asBytes } = vm.runInNewContext('Uint8Array.fromBase64 = value => new Uint8Array(decode(value));\n' +
+  fs.readFileSync(path.join(assets, 'office.bundle.js'), 'utf8') + '\n;({office:OfficeJob, asBytes:data=>new Uint8Array(data)})', {
   decode: (value) => Buffer.from(value, 'base64'),
 });
 const labels = { annotate: 'Annotate', placeholder: 'Describe a change', add: 'Add annotation', cancel: 'Cancel',
   previous: 'Previous', next: 'Next', close: 'Close', thumbnails: 'Slide thumbnails', insert: 'Insert', page: 'Slide {0}',
   afterPage: 'Insert slide after slide {0}', place: 'Adjust placement', chooseArea: 'Tap a position or drag an area',
-  toDraft: 'Add to message', asset: 'Workspace image path', prompts: {slide:'What is this slide about?', text:'What should it say?',
+  toDraft: 'Add to draft', asset: 'Workspace image path', prompts: {slide:'What is this slide about?', text:'What should it say?',
     image:'What image?', chart:'What data?', shape:'What should it connect?', table:'Which columns?'},
   kinds: { slide: 'New slide', text: 'Text', image: 'Image',
     chart: 'Chart', table: 'Table', shape: 'Shape', bar: 'Column', line: 'Line', lineChart: 'Line chart',
     doughnut: 'Doughnut', rect: 'Rectangle', ellipse: 'Ellipse', rightArrow: 'Right arrow' },
   editor: { comments: 'Comments', format: 'Format and style', areaComment: 'Select comment region', save: 'Save',
+    saveQueueShort: 'Save & add', copyQueueShort: 'Copy & add',
+    zoomSlide: 'Zoom in on slide', fitSlide: 'Fit slide to window',
+    duplicateObject: 'Duplicate object', deleteObject: 'Delete object',
+    protectedObject: 'This object is connected to a line or animation. Unlink it in the original presentation first.',
+    unsupportedCopy: 'This object cannot be duplicated here.',
+    inDraft: 'In draft', needsReview: 'Check draft',
+    draftCheck: 'Review draft', draftOld: 'Draft references to an older version · {0}',
+    draftMoved: 'Update to this version', draftSave: 'Save and review',
+    draftMissing: 'Original target unavailable. Remove this comment in the message draft and select the target again.',
+    draftSynced: 'Message draft updated', inspectLayout: 'Check layout',
+    inspectClear: 'No obvious layout issues found', inspectProgress: 'Checked {0} of {1} slides',
+    inspectOff: 'Outside the slide', inspectText: 'Text overflows its box',
+    inspectTable: 'Content overflows the table', inspectSmall: 'Small body text', inspectOverlap: 'Possible overlap',
+    inspectComment: 'Add as comment', inspectFocus: 'Show on slide', inspectImage: 'Image unavailable',
+    writeTitle: 'Add a title', composePage: 'Draft with assistant',
+    pagePrompt: 'What should this slide say? Enter a topic, key points or a reference file.',
+    cellLimit: 'Each cell supports up to 5,000 characters.',
+    dataEditFailed: 'Could not apply changes. Check the data.',
+    finishBackground: 'Apply or cancel the background preview first.',
+    directInsert: 'Insert directly', askInsert: 'Ask assistant', insertionMode: 'Insert mode',
+    saveAndQueue: 'Save and add to draft', copyAndQueue: 'Save a copy and add to draft', editData: 'Edit data',
+    chartTitle: 'Chart title', chartLegend: 'Show legend', category: 'Category', series: 'Series', addRow: 'Add row',
+    removeRow: 'Remove last row', addColumn: 'Add column', removeColumn: 'Remove last column',
+    chartType: 'Chart type', dataLabel: 'Enter category and series names.',
+    numberRequired: 'Enter a number for each category.',
+    doughnutLimit: 'Use one non-negative series with at least one positive value.',
+    tableLimit: 'Tables can contain up to 100 rows and 32 columns.',
+    chartLimit: 'Charts can contain up to 30 categories and 6 series.', cell: 'Row {0}, column {1}',
+    externalChart: 'Data editing is available for charts created in Tinybot.',
+    complexTable: 'Editing tables with merged cells or fields is unavailable.', chartPreview: 'Chart preview',
+    invalidPaste: 'Paste a rectangular block of cells.',
+    selectedComments: 'Selected', selectAllComments: 'Select all open comments',
+    showAllComments: 'All comments on this slide', noOpenComments: 'No open comments',
+    noResolvedComments: 'No resolved comments', queueLimit: 'Space for {0} more comments in this message.',
+    queued: 'Added to message draft', missingElement: 'Element deleted', reopen: 'Reopen', delete: 'Delete',
+    saved: 'Saved', saving: 'Saving…',
     formatSelection: 'Format selection', expandPanel: 'Expand editor panel', collapsePanel: 'Shrink editor panel',
     pageCommentPrompt: 'Write a comment on this slide…', keepPageComment: 'Add comment to this slide',
     addComment: 'Comment on selection', queueComment: 'Select', resolve: 'Mark resolved', edit: 'Edit comment',
-    scope: 'Scope', status: 'Status', openComments: 'Open', resolved: 'Resolved', thisPage: 'This slide', wholeDeck: 'Entire presentation',
+    scope: 'Scope', status: 'Status', openComments: 'Pending', resolved: 'Resolved', thisPage: 'This slide', wholeDeck: 'All slides',
     undo: 'Undo', redo: 'Redo', background: 'Slide background', fontSize: 'Font size', layers: 'Layers',
     layerOrder: 'Layer order', layerFront: 'Bring to front', layerForward: 'Bring forward',
     layerBackward: 'Send backward', layerBack: 'Send to back',
@@ -379,6 +415,10 @@ async function selectCommentRegion(page) {
 
 async function savePresentation(page, trigger = labels.editor.save) {
   await page.getByRole('button', { name: trigger, exact: true }).click();
+  return takeSavedPresentation(page);
+}
+
+async function takeSavedPresentation(page) {
   const bytes = await page.evaluate(() => {
     const { type, length } = JSON.parse(document.title.slice(7));
     if (type !== 'slideSave') throw new Error(document.title);
@@ -1481,6 +1521,11 @@ async function checkPresentationEdits(browser) {
   await commentEdit.fill('Updated overview.');
   await commentEdit.press('Tab');
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Updated overview.']);
+  const edited = page.locator('.slide-editor-comment').last();
+  await edited.getByRole('button', { name: labels.editor.resolve }).click();
+  assert.equal(await edited.getAttribute('data-resolved'), '', 'Resolve must act on the latest comment after editing');
+  await button(labels.editor.undo).click();
+  assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Updated overview.']);
   await button(labels.editor.undo).click();
   assert.deepEqual(await comments.allTextContents(), ['Label the second bar.', 'Page overview.']);
   await trend.click();
@@ -1603,6 +1648,803 @@ async function checkPresentationEdits(browser) {
   await reopened.close();
 }
 
+async function checkDeckReview(browser) {
+  const page = await browser.newPage({ viewport: { width: 360, height: 610 }, hasTouch: true, isMobile: true });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await openOffice(page, 'pptx', { slides: [
+      { elements: [{ type: 'table', id: 'costs', x: 1, y: 1, w: 6, h: 3, rows: [['Plan','Cost'],['East',12]] }] },
+      { elements: [] }
+    ] });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const cards = page.locator('.slide-editor-comment');
+    const queue = page.locator('.slide-queue-button');
+    await page.locator('.stage .slide-table').tap();
+    await button(labels.editor.addComment).tap();
+    await page.locator('#comment textarea').fill('Keep the currency.');
+    await button(labels.add).tap();
+    await button(labels.next).tap();
+    const input = page.locator('.slide-page-comment textarea');
+    await input.fill('Explain the estimate.');
+    await input.press('Control+Enter');
+    await button(labels.editor.wholeDeck).tap();
+    const checks = cards.getByRole('checkbox');
+    const all = page.getByRole('checkbox', { name: labels.editor.selectAllComments });
+    assert.equal(await page.locator('.slide-thumbnail[data-has-comments]').count(), 2);
+    assert.deepEqual(await cards.locator('p').allTextContents(), ['Keep the currency.', 'Explain the estimate.']);
+    await page.evaluate(() => window.updateOfficeAnnotations([], 1));
+    await all.click();
+    assert.equal(await page.locator('.slide-editor-status').innerText(), labels.editor.queueLimit.replace('{0}', 1));
+    assert.equal(await page.locator('.slide-editor-comment input:checked').count(), 0);
+    await checks.last().check();
+    await page.evaluate(() => window.updateOfficeAnnotations([], 3));
+    await all.check();
+    assert.equal(await page.locator('.slide-editor-comment input:checked').count(), 2);
+    await page.locator('[data-filter="selected"]').tap();
+    await cards.first().locator('.slide-comment-jump').tap();
+    assert.equal(await page.locator('.stage .slide').getAttribute('aria-label'), 'Slide 1');
+    assert.equal(await cards.count(), 2);
+    assert.equal(await page.locator('.slide-edit-outline[data-comment-target]').count(), 1);
+    await button(labels.thumbnails + ' · 1 / 2').tap();
+    await button(labels.editor.moveSlideLater).tap();
+    assert.deepEqual(await cards.locator('p').allTextContents(), ['Explain the estimate.', 'Keep the currency.']);
+    assert.equal(await queue.getAttribute('aria-label'), labels.editor.saveAndQueue + ' (2)');
+    await queue.tap();
+    await page.evaluate(() => window.ackOfficeSlideSave('Version changed'));
+    assert.equal(await page.locator('.slide-editor-status').innerText(), 'Version changed');
+    assert.equal(await page.evaluate(() => window.getOfficeSlideCommentBatch()), undefined);
+    const handoff = await savePresentation(page, labels.editor.saveAndQueue + ' (2)');
+    const items = await page.evaluate(() => JSON.parse(window.getOfficeSlideCommentBatch()));
+    assert.deepEqual(items.map(({target}) => [target.slide, target.slideId]), [[1,'257'], [2,'256']]);
+    assert.equal(items[1].target.excerpt, 'Plan · Cost');
+    assert.equal(items[1].target.elementId, 'costs');
+    assert.equal(await queue.isDisabled(), true);
+    await page.evaluate(() => window.ackOfficeSlideCommentBatch('Try again'));
+    assert.equal(await queue.isEnabled(), true);
+    assert.equal(await queue.getAttribute('aria-label'), labels.toDraft + ' (2)');
+    await queue.tap();
+    assert.deepEqual(await page.evaluate(() => JSON.parse(window.getOfficeSlideCommentBatch())), items);
+    const marks = items.map(({target, comment}, i) => ({...target, label:target.location, comment, number:i+1}));
+    await page.evaluate(marks => window.updateOfficeAnnotations(marks, 1), marks);
+    await page.evaluate(() => window.ackOfficeSlideCommentBatch(''));
+    assert.equal(await queue.isVisible(), false);
+    assert.equal(await page.locator('.slide-review-pin').count(), 0);
+    assert.deepEqual(await page.locator('.slide-draft-state').allTextContents(), ['In draft #1', 'In draft #2']);
+    assert.equal(await all.isDisabled(), true);
+    await page.evaluate(marks => window.updateOfficeAnnotations([marks[1]], 1, [marks[0]]), marks);
+    assert.equal(await cards.first().locator('.slide-draft-state').textContent(), labels.editor.needsReview);
+    assert.equal(await all.isDisabled(), true);
+    await page.evaluate(marks => window.updateOfficeAnnotations(marks, 1), marks);
+    await cards.first().getByRole('button', { name: labels.editor.resolve }).tap();
+    await page.locator('[data-filter="resolved"]').tap();
+    assert.equal(await cards.locator('p').innerText(), 'Explain the estimate.');
+    await cards.getByRole('button', { name: labels.editor.reopen }).tap();
+    assert.equal(await cards.count(), 0);
+    await page.locator('[data-filter="open"]').tap();
+    const last = cards.last();
+    await last.getByRole('button', { name: labels.editor.edit }).tap();
+    await last.locator('textarea').fill('Use EUR.');
+    await last.locator('textarea').evaluate(input => input.setSelectionRange(4, 7));
+    await page.evaluate(marks => window.updateOfficeAnnotations([marks[1]], 1), marks);
+    assert.equal(await cards.first().getByRole('checkbox').count(), 1);
+    await page.evaluate(marks => window.updateOfficeAnnotations(marks, 0), marks);
+    assert.equal(await cards.first().locator('.slide-draft-state').innerText(), 'In draft #1');
+    assert.deepEqual(await last.locator('textarea').evaluate(input =>
+      [input === document.activeElement, input.value, input.selectionStart, input.selectionEnd]), [true, 'Use EUR.', 4, 7]);
+    await page.evaluate(marks => window.updateOfficeAnnotations(marks, 1), marks);
+    await last.locator('textarea').press('Tab');
+    assert.equal(await checks.count(), 1);
+    await all.check();
+    assert.equal(await checks.isChecked(), true);
+    await all.uncheck();
+    const draftPin = await page.locator('.stage-mark').boundingBox();
+    const pin = await page.locator('.slide-review-pin').boundingBox();
+    assert.ok(Math.abs(pin.x - draftPin.x) >= pin.width - 1 || Math.abs(pin.y - draftPin.y) >= pin.height - 1);
+    await last.getByRole('button', { name: labels.editor.delete }).tap();
+    assert.equal(await cards.count(), 1);
+    await button(labels.editor.undo).tap();
+    assert.equal(await last.locator('p').innerText(), 'Use EUR.');
+
+    // Use the real editor's saved bytes and targets as input to a deterministic assistant edit.
+    const source = asBytes(handoff);
+    const [pageNote, tableNote] = items.map(item => item.target);
+    for (const target of [pageNote, tableNote]) {
+      assert.equal(office.inspectPptx(source, target.slide).slideId, target.slideId);
+    }
+    const revised = office.editPptx(source, [
+      {slide:pageNote.slide, insert:[{type:'text', id:'estimate', text:'Based on 12 months', x:1,y:1,w:8,h:1}]},
+      {slide:pageNote.slide, insertSlide:{blank:true}},
+      {slide:tableNote.slide, objectId:tableNote.objectId, changes:{rows:[['Plan','Cost'],['East','12 USD']]}}
+    ]);
+    assert.equal(office.inspectPptx(revised, 3).slideId, tableNote.slideId);
+    await openOfficeBytes(page, 'pptx', Buffer.from(revised));
+    assert.match(await page.locator('.stage .slide').innerText(), /Based on 12 months/);
+    assert.equal(await page.evaluate(note => window.focusOfficeSlide(note, false), tableNote), 'changed');
+    assert.equal(await page.locator('.stage .slide').getAttribute('aria-label'), 'Slide 3');
+    assert.match(await page.locator('.stage .slide-table').innerText(), /12 USD/);
+    await button(labels.editor.comments).tap();
+    await button(labels.editor.wholeDeck).tap();
+    assert.deepEqual(await cards.locator('p').allTextContents(), ['Explain the estimate.', 'Keep the currency.']);
+    assert.match(await cards.last().locator('.slide-comment-jump').innerText(), /Slide 3/);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function checkSlideData(browser) {
+  const page = await browser.newPage({ viewport: { width: 1080, height: 720 }, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.locator('.slide-data-editor');
+  const desk = page.locator('.stage .slide');
+  const picker = page.locator('#insert-picker');
+  const pick = async (kind, preset) => {
+    await page.locator('.insert-trigger').click();
+    await button(labels.editor.directInsert).click();
+    await picker.getByRole('button', { name: labels.kinds[kind], exact: true }).click();
+    if (preset) await picker.getByRole('button', { name: labels.kinds[preset], exact: true }).click();
+  };
+  const cell = (i, j) => dialog.locator('tr').nth(i).locator('textarea').nth(j);
+  const paste = (text) => cell(0, 0).evaluate((input, value) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', value);
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }));
+  }, text);
+  const apply = () => button(labels.editor.apply).click();
+  const insert = () => dialog.getByRole('button', { name: labels.insert, exact: true }).click();
+  try {
+    await openOfficeBytes(page, 'pptx', fs.readFileSync(path.join(assets, 'blank.pptx')), true);
+    assert.equal(await desk.locator('.shape').count(), 0);
+    const event = async () => JSON.parse((await page.title()).slice(7));
+    await pick('table');
+    assert.equal((await event()).type, 'ready');
+    await cell(0, 0).fill('Unsaved data');
+    assert.equal((await event()).type, 'slideDirty');
+    assert.equal((await event()).dirty, true);
+    await cell(0, 0).fill('');
+    assert.equal((await event()).dirty, false);
+    await cell(0, 0).fill('Discard');
+    await button(labels.cancel).click();
+    await dialog.waitFor({state:'detached'});
+    assert.equal((await event()).dirty, false);
+    assert.equal(await desk.locator('.shape').count(), 0);
+    await pick('chart', 'bar');
+    await insert();
+    assert.equal(await dialog.locator('.data-error').innerText(), labels.editor.numberRequired);
+    await paste('Region\tSales\nWest\t12\n');
+    assert.equal(await dialog.locator('tr').count(), 2);
+    assert.equal(await dialog.locator('.data-chart-preview svg rect').count(), 1);
+    await paste('Region\tSales\tBudget\r\nWest\t12\t10\r\nEast\t8\t9\r\n');
+    await dialog.getByRole('textbox', { name: labels.editor.chartTitle }).fill('Regional results');
+    assert.equal(await dialog.locator('.data-chart-preview svg rect').count(), 4);
+    await button(labels.kinds.doughnut).click();
+    await insert();
+    assert.equal(await dialog.locator('.data-error').innerText(), labels.editor.doughnutLimit);
+    await button(labels.kinds.lineChart).click();
+    await insert();
+    const chart = desk.locator('[data-element^="tinybot-chart-"]');
+    assert.equal(await chart.locator('polyline').count(), 2);
+    await button(labels.editor.editData).click();
+    await cell(1, 1).fill('0x10');
+    await apply();
+    assert.equal(await dialog.locator('.data-error').innerText(), labels.editor.numberRequired);
+    await cell(1, 1).fill('-6.5');
+    await button(labels.editor.addRow).click();
+    await cell(3, 0).fill('North');
+    await cell(3, 1).fill('14');
+    await cell(3, 2).fill('16');
+    await dialog.getByRole('textbox', { name: labels.editor.chartTitle }).fill('');
+    await dialog.getByRole('checkbox', { name: labels.editor.chartLegend }).check();
+    await page.keyboard.press('Control+Enter');
+    assert.equal(await chart.locator('polyline').first().getAttribute('points').then(s => s.split(' ').length), 3);
+    await button(labels.editor.format).click();
+    await button(labels.editor.undo).click();
+    assert.match(await chart.textContent(), /Regional results/);
+    await button(labels.editor.redo).click();
+    assert.doesNotMatch(await chart.textContent(), /Regional results/);
+    await button(labels.editor.editData).click();
+    assert.equal(await cell(1, 1).inputValue(), '-6.5');
+    await cell(1, 1).fill('300');
+    await button(labels.cancel).click();
+    await pick('table');
+    await paste('Item\tCount\nA\t3\n');
+    assert.equal(await dialog.locator('textarea').count(), 4);
+    await paste('Item\tCount\tNote\nA\t0004\t"two\nlines"\nB\t10\tDone\n');
+    assert.equal(await cell(1, 2).inputValue(), 'two\nlines');
+    await paste('A\tB\nbad\n');
+    assert.equal(await dialog.locator('.data-error').innerText(), labels.editor.invalidPaste);
+    assert.equal(await cell(1, 1).inputValue(), '0004');
+    await insert();
+    assert.equal(await desk.locator('table tr').count(), 3);
+    await button(labels.editor.editData).click();
+    await button(labels.editor.addColumn).click();
+    await cell(0, 3).fill('Owner');
+    await cell(2, 3).fill('Lin');
+    await apply();
+    await pick('shape', 'ellipse');
+    const ellipse = await desk.locator('[data-element^="tinybot-shape-"]').boundingBox();
+    assert.ok(Math.abs(ellipse.width - ellipse.height) < 1);
+    const bytes = await savePresentation(page);
+    const { elements } = office.inspectPptx(asBytes(bytes), 1);
+    assert.equal(elements[0].title, undefined);
+    assert.equal(elements[0].legend, true);
+    assert.equal(elements[0].chart, 'line');
+    assert.deepEqual([...elements[0].series[0].values], [-6.5,8,14]);
+    assert.deepEqual([...elements[1].rows[1]], ['A','0004','two\nlines','']);
+    assert.equal(elements[1].rows[2][3], 'Lin');
+    assert.equal(elements[2].shape, 'ellipse');
+    await chart.dblclick();
+    await cell(1, 1).fill('x');
+    await page.keyboard.press('Control+s');
+    assert.equal(await dialog.isVisible(), true);
+    assert.equal((await event()).dirty, true);
+    await cell(1, 1).fill('22');
+    await page.keyboard.press('Control+s');
+    await dialog.waitFor({state:'detached'});
+    const saved = await takeSavedPresentation(page);
+    assert.equal(office.inspectPptx(asBytes(saved), 1).elements[0].series[0].values[0], 22);
+    assert.equal((await event()).dirty, false);
+    const reopened = await browser.newPage({ viewport: {width: 360, height: 620}, hasTouch: true, isMobile: true });
+    try {
+      await openOfficeBytes(reopened, 'pptx', bytes);
+      await reopened.getByRole('button', { name: labels.editor.format, exact: true }).tap();
+      await reopened.getByRole('button', { name: labels.editor.layers, exact: true }).tap();
+      await reopened.locator('.slide-layer-list button').last().tap();
+      await reopened.getByRole('button', { name: labels.editor.editData }).tap();
+      await reopened.setViewportSize({ width: 360, height: 310 });
+      await reopened.waitForFunction(() => innerHeight === 310 && !document.querySelector('.data-chart-preview').offsetHeight &&
+        !document.querySelector('.slide-data-editor').getAnimations().length);
+      const box = await reopened.locator('.slide-data-editor').boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= 310, JSON.stringify(box));
+      assert.ok((await reopened.locator('.data-sheet').boundingBox()).height >= 72);
+      assert.equal(await reopened.locator('.data-sheet tr').nth(1).locator('textarea').nth(1).inputValue(), '-6.5');
+    } finally { await reopened.close(); }
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function checkInsertHandoff(browser) {
+  const page = await browser.newPage({ viewport: { width: 360, height: 630 }, hasTouch: true, isMobile: true });
+  try {
+    await openOffice(page, 'pptx', [{ title: 'Update' }]);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await page.locator('.creation-tools').getByRole('button', { name: labels.kinds.slide, exact: true }).tap();
+    const note = page.locator('#comment textarea');
+    const request = async (kind) => {
+      await page.locator('.insert-trigger').tap();
+      await page.locator('#insert-picker').getByRole('button', { name: labels.kinds[kind], exact: true }).tap();
+      await note.fill('Add ' + kind);
+    };
+    await request('slide');
+    assert.equal(await page.locator('.insert-draft').count(), 0);
+    await button(labels.editor.saveAndQueue).tap();
+    assert.equal(JSON.parse((await page.title()).slice(7)).type, 'slideSave');
+    await page.evaluate(() => window.ackOfficeSlideSave('Version changed'));
+    assert.equal(await page.locator('.slide-request-status').innerText(), 'Version changed');
+    assert.equal(await note.inputValue(), 'Add slide');
+    assert.equal(await page.evaluate(() => window.getOfficeAnnotation()), undefined);
+    const bytes = await savePresentation(page, labels.editor.saveAndQueue);
+    assert.equal(office.inspectPptx(asBytes(bytes), 2).slideCount, 2);
+    assert.equal(JSON.parse((await page.title()).slice(7)).type, 'annotation');
+    const { target } = await page.evaluate(() => JSON.parse(window.getOfficeAnnotation()));
+    assert.equal(target.slideId, '257');
+    assert.equal(target.insert.type, 'slide');
+    assert.equal(target.bounds, undefined);
+    await page.evaluate(() => window.ackOfficeAnnotation(true));
+    for (const type of ['image', 'text']) {
+      await request(type);
+      if (type === 'image') await page.locator('#image-path').fill('coast.png');
+      await button(labels.toDraft).tap();
+      const { target } = await page.evaluate(() => JSON.parse(window.getOfficeAnnotation()));
+      assert.equal(target.slideId, '257');
+      assert.equal(target.insert.type, type);
+      assert.equal(target.insert.asset, type === 'image' ? 'coast.png' : undefined);
+      assert.ok(target.bounds.w > 0 && target.bounds.h > 0);
+      await page.evaluate(() => window.ackOfficeAnnotation(true));
+    }
+  } finally { await page.close(); }
+}
+
+async function checkSlideAlignment(browser) {
+  for (const desktop of [true, false]) {
+    const page = await browser.newPage({ viewport: desktop ? { width: 1120, height: 740 } : { width: 320, height: 570 },
+      hasTouch: !desktop, isMobile: !desktop, reducedMotion: 'reduce' });
+    try {
+      await openOffice(page, 'pptx', { slides: [{ elements: [
+        { id: 'guide', type: 'shape', shape: 'rect', x: 1, y: 1, w: 2, h: 1, fill: '#35b862' },
+        { id: 'card', type: 'shape', shape: 'rect', x: 8.4, y: 4, w: 4, h: 1.5, fill: '#eaa274' }
+      ] }, { elements: [] }] }, desktop);
+      const canvas = page.locator('.stage .slide');
+      const card = canvas.locator('[data-element="card"]');
+      const peer = await canvas.locator('[data-element="guide"]').boundingBox();
+      const button = label => page.getByRole('button', { name: label, exact: true });
+      await card.click();
+      const before = await card.boundingBox();
+      const box = await canvas.boundingBox();
+      const center = box.x + (box.width - before.width) / 2;
+      const guides = canvas.locator('.slide-guide:visible');
+      const begin = async () => {
+        const handle = await canvas.locator('.slide-edit-move').boundingBox();
+        const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + center - before.x + 2, y + peer.y - before.y + 2, { steps: 4 });
+      };
+      await begin();
+      assert.equal(await guides.count(), 2);
+      assert.ok(Math.abs((await card.boundingBox()).x - center) < 0.1);
+      assert.ok(Math.abs((await card.boundingBox()).y - peer.y) < 0.1);
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      assert.equal(await guides.count(), 0);
+      assert.deepEqual(await card.boundingBox(), before);
+      await begin();
+      await page.mouse.up();
+      assert.equal(await guides.count(), 0);
+      assert.ok(Math.abs((await card.boundingBox()).x - center) < 0.1);
+      await button(labels.editor.undo).click();
+      assert.deepEqual(await card.boundingBox(), before);
+      await page.keyboard.press('Control+y');
+      assert.ok(Math.abs((await card.boundingBox()).x - center) < 0.1);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await card.boundingBox(), before);
+      await page.keyboard.down('Alt');
+      await begin();
+      assert.equal(await guides.count(), 0);
+      await page.mouse.up();
+      await page.keyboard.up('Alt');
+      assert.ok(Math.abs((await card.boundingBox()).x - center - 2) < 1.1);
+      await button(labels.editor.undo).click();
+      await page.keyboard.down('Shift');
+      await begin();
+      assert.equal(await guides.count(), 1);
+      await page.mouse.up();
+      await page.keyboard.up('Shift');
+      assert.equal((await card.boundingBox()).y, before.y);
+      assert.ok(await page.locator('.slide-quick-history').evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+      if (desktop) {
+        await page.keyboard.press('PageDown');
+        assert.equal(await card.count(), 0);
+        await page.keyboard.press('PageUp');
+        assert.equal(await card.count(), 1);
+      }
+    } finally { await page.close(); }
+  }
+}
+
+async function checkReviewTools(browser) {
+  const page = await browser.newPage({ viewport: { width: 360, height: 615 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const strings = labels.editor;
+  const click = name => page.getByRole('button', {name, exact: true}).click();
+  const dialog = page.locator('.slide-review-dialog');
+  const inspect = () => click(strings.inspectLayout);
+  try {
+    const bytes = office.pptx({ slides: [{elements:[]}, {elements:[
+      { id:'trouble', type:'text', x:2, y:1, w:4, h:.2, text:'This paragraph overflows.\nCheck the whole deck.', fontSize:12 },
+      { id:'edge', type:'shape', shape:'rect', x:12, y:4, w:3, h:1, fill:'accent' },
+      { id:'values', type:'table', rows:[['Measure'],['Count']], x:2, y:4, w:3, h:.14 }
+    ]}] });
+    const { slideId, elements } = office.inspectPptx(bytes, 2);
+    await openOfficeBytes(page, 'pptx', Buffer.from(bytes));
+    await click(strings.comments);
+    await click(strings.wholeDeck);
+    await inspect();
+    await dialog.locator('[aria-busy="false"]').waitFor();
+    const issues = dialog.locator('.review-issue');
+    for (const name of [strings.inspectText, strings.inspectSmall, strings.inspectOff, strings.inspectTable]) {
+      assert.equal(await issues.filter({hasText: name}).count(), 1, name);
+    }
+    await issues.filter({hasText: strings.inspectText}).locator('button').first().click();
+    assert.equal(await page.locator('.stage .slide').getAttribute('aria-label'), 'Slide 2');
+    assert.equal(await page.locator('.slide-edit-outline').getAttribute('data-edit-object'), elements[0].objectId);
+    await click(strings.comments);
+    await inspect();
+    await issues.filter({hasText: strings.inspectOff}).getByRole('button', {name:strings.inspectComment}).click();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await page.locator('.review-frame').count(), 0);
+    const card = page.locator('.slide-editor-comment');
+    assert.match(await card.textContent(), /Outside the slide/);
+    await click(strings.undo);
+    assert.equal(await card.count(), 0);
+    await click(labels.close);
+    const previous = { id:'draft-1', version:'v1', kind:'slide', slideId, slide:1, elementId:'trouble',
+      objectId:elements[0].objectId, comment:'Shorten this paragraph', location:'Slide 1 · Notes' };
+    await page.evaluate(old => window.updateOfficeAnnotations([], 0, [old, {...old, id:'draft-2',objectId:'300'}]), previous);
+    const warning = page.locator('.slide-draft-warning');
+    await warning.click();
+    const entries = dialog.locator('.draft-revision');
+    const confirm = dialog.locator('.review-confirm');
+    assert.equal(await entries.count(), 2);
+    assert.equal(await confirm.isDisabled(), true);
+    assert.equal(await entries.last().getByRole('checkbox').isDisabled(), true);
+    assert.match(await entries.first().textContent(), /Slide 2/);
+    await entries.first().click();
+    await confirm.click();
+    const items = await page.evaluate(() => JSON.parse(window.getOfficeSlideCommentBatch()));
+    assert.deepEqual(items.map(x=>x.revision), [{id:'draft-1',version:'v1'}]);
+    assert.equal(items[0].target.slide, 2);
+    assert.equal(items[0].target.slideId, slideId);
+    assert.equal(items[0].target.objectId, previous.objectId);
+    await page.evaluate(() => window.ackOfficeSlideCommentBatch('Conflict'));
+    assert.equal(await dialog.locator('[role=status]').textContent(), 'Conflict');
+    assert.ok(await entries.first().getByRole('checkbox').isChecked());
+    await confirm.click();
+    await page.evaluate(() => window.ackOfficeSlideCommentBatch(''));
+    assert.ok((await warning.textContent()).includes(labels.editor.draftOld.replace('{0}', '1')));
+    await page.evaluate(() => window.updateOfficeAnnotations([], 20));
+    assert.ok(await warning.isHidden());
+    await page.evaluate(async encoded => {
+      window.appendOfficeBytes(encoded);
+      await window.reviewOfficeSlides();
+    }, Buffer.from(bytes).toString('base64'));
+    const report = await page.evaluate(() => JSON.parse(window.getOfficeReview()));
+    assert.ok(report.pages[1].issues.some(x => x.kind === 'text-overflow' && x.element === 'trouble'));
+    assert.equal(report.pages[0].issueCount, 0);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function checkBlankPresentation(browser) {
+  const page = await browser.newPage({viewport:{width:320,height:610},hasTouch:true,isMobile:true});
+  const blank = fs.readFileSync(path.join(assets, 'blank.pptx'));
+  const press = name => page.getByRole('button',{name, exact:true}).tap();
+  try {
+    await openOfficeBytes(page, 'pptx', blank);
+    const starter = page.locator('.slide-starter');
+    assert.equal(await starter.isVisible(), true);
+    await press(labels.editor.composePage);
+    const prompt = page.locator('#comment textarea');
+    await prompt.fill('Make an opening slide about the coast');
+    await press(labels.toDraft);
+    const task = await page.evaluate(()=>JSON.parse(window.getOfficeAnnotation()));
+    assert.equal(task.target.slideId, '256');
+    assert.equal(task.target.slide, 1);
+    assert.equal(task.target.insert, undefined, 'A blank slide request should use the current page');
+    assert.equal(task.target.kind, 'slide');
+    await page.evaluate(() => window.ackOfficeAnnotation(false, 'File changed'));
+    assert.match(await prompt.inputValue(), /coast/);
+    await press(labels.cancel);
+    await press(labels.editor.writeTitle);
+    await page.keyboard.insertText('第一张幻灯片');
+    await page.keyboard.press('Control+Enter');
+    assert.equal(await starter.isVisible(), false);
+    assert.equal(await page.locator('.thumbnail .slide-starter').count(), 0);
+    const bytes = await savePresentation(page);
+    const slide = office.inspectPptx(asBytes(bytes),1);
+    assert.equal(slide.elements[0].text, '第一张幻灯片');
+    assert.equal(slide.elements.length, 1);
+    await page.locator('.creation-tools').getByRole('button',{name:labels.kinds.slide}).tap();
+    await press(labels.editor.composePage);
+    await prompt.fill('Now add an agenda');
+    await press(labels.editor.saveAndQueue);
+    const saved = await page.evaluate(() => {
+      const event = JSON.parse(document.title.slice(7));
+      window.ackOfficeSlideSave('');
+      return { event, task: JSON.parse(window.getOfficeAnnotation()) };
+    });
+    assert.equal(saved.event.type, 'slideSave');
+    assert.equal(saved.task.target.slide, 2);
+    assert.equal(saved.task.target.slideId, '257');
+    await page.evaluate(() => window.ackOfficeAnnotation(true));
+    assert.equal(await prompt.isVisible(), false);
+  } finally { await page.close(); }
+}
+
+async function checkSlideLinks(browser) {
+  const page = await browser.newPage({ viewport: { width: 406, height: 630 }, reducedMotion: 'reduce' });
+  try {
+    const slides = ['East', 'North', 'South'].map(text => ({
+      elements: [{ id: 'title', type: 'text', text, x: 1, y: 1, w: 4, h: 1, fontSize: 24 }]
+    }));
+    await openOffice(page, 'pptx', { slides }, true);
+    const jump = (entry, current = true) => page.evaluate(args => window.focusOfficeSlide(...args), [entry, current]);
+    const toggle = page.locator('.page-switch');
+    const stage = page.locator('.stage .slide');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.ok((await stage.boundingBox()).width > 360);
+    await page.getByRole('button', {name:labels.next,exact:true}).click();
+    const objectId = await stage.locator('[data-element="title"]').getAttribute('data-object');
+    const link = { id:'abc', slide:2, slideId:'257', objectId, elementId:'title' };
+    await page.getByRole('button', {name:labels.previous,exact:true}).click();
+    assert.equal(await jump(link), 'ok');
+    assert.match(await stage.innerText(), /North/);
+    const focus = stage.locator('[data-comment-target]');
+    assert.equal(await focus.getAttribute('data-edit-object'), objectId);
+    assert.equal(await jump({...link, slide:1, slideId:'258'}, false), 'changed');
+    assert.match(await stage.innerText(), /South/);
+    assert.equal(await jump({...link, elementId:'another'}, false), 'missingObject');
+    assert.equal(await focus.count(), 0);
+    assert.match(await stage.innerText(), /North/);
+    assert.equal(await jump({id:'legacy',slide:3}, false), 'missingPage');
+    assert.match(await stage.innerText(), /North/);
+    assert.equal(await jump({id:'legacy',slide:3}), 'ok');
+    assert.equal(await stage.getAttribute('data-review-page'), '');
+    const bounds = {x:.1,y:.3,w:.5,h:.25};
+    assert.equal(await jump({id:'area', slideId:'256', slide:1, bounds}), 'ok');
+    assert.equal(await focus.evaluate(node => node.style.width), '50%');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await page.setViewportSize({width:1090,height:700});
+    await page.locator('.slide-thumbnail').first().click();
+    await page.keyboard.press('PageDown');
+    assert.match(await stage.innerText(), /North/);
+    await page.setViewportSize({width:396,height:620});
+    await page.waitForFunction(() => document.querySelector('.page-switch').getAttribute('aria-expanded') === 'false');
+    assert.equal(await toggle.innerText(), '2 / 3');
+    assert.ok((await stage.boundingBox()).width > 355);
+    await page.locator('.insert-trigger').click();
+    await page.getByRole('button', {name:labels.editor.directInsert,exact:true}).click();
+    await page.locator('#insert-picker').getByRole('button', {name:labels.kinds.table,exact:true}).click();
+    assert.equal(await jump(link), 'busy');
+    assert.equal(await page.locator('.slide-data-editor').isVisible(), true);
+  } finally { await page.close(); }
+}
+
+async function checkObjectCopies(browser) {
+  const page = await browser.newPage({viewport:{ width: 1060, height: 670 }, reducedMotion:'reduce'});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const stage = page.locator('.stage .slide');
+  const byName = id => stage.locator('[data-element="' + id + '"]');
+  const byAction = (key, role = 'button') => page.getByRole(role, {name: labels.editor[key], exact:true});
+  const copy = stage.locator('[data-element^="tinybot-"]');
+  try {
+    await openOffice(page, 'pptx', {slides: [{elements:[
+      {type:'text',id:'title', text:'Name', x:1, y:1, w:5, h:1, color:'123456', fontSize:24, bold:true },
+      {type:'table',id:'table', x:1, y:3, w:6, h:2, rows:[['Region','Share'],['West','40%']]}
+    ]}]}, true);
+    await byName('title').click({button:'right'});
+    await byAction('duplicateObject','menuitem').click();
+    assert.equal(await copy.count(), 1);
+    assert.equal(await copy.innerText(), 'Name');
+    const original = await byName('title').boundingBox();
+    const second = await copy.boundingBox();
+    assert.ok(second.x > original.x + original.width && Math.abs(second.y - original.y) < .1);
+    await page.keyboard.press('Delete');
+    assert.equal(await copy.count(), 0);
+    await page.keyboard.press('Control+z');
+    assert.equal(await copy.count(), 1);
+    await page.keyboard.press('Control+y');
+    assert.equal(await copy.count(), 0);
+    await byName('table').click();
+    await page.keyboard.press('Control+d');
+    assert.equal(await stage.locator('table').count(), 2);
+    await byAction('editData').click();
+    const cell = page.locator('.slide-data-editor tr').nth(1).locator('textarea').nth(1);
+    await cell.fill('65%');
+    await cell.press('Delete');
+    assert.equal(await cell.inputValue(), '65%');
+    await byAction('apply').click();
+    const bytes = await savePresentation(page);
+    const elements = office.inspectPptx(asBytes(bytes), 1).elements;
+    assert.equal(elements.length, 3);
+    assert.equal(elements[1].rows[1][1], '40%');
+    assert.equal(elements[2].rows[1][1], '65%');
+    assert.ok(elements[2].y >= elements[1].y + elements[1].h && elements[2].x === elements[1].x);
+    assert.equal(elements[2].objectId, '5');
+    await page.setViewportSize({width:355,height:616});
+    await openOfficeBytes(page, 'pptx', bytes);
+    await byName('title').click();
+    await byAction('moreFormat').click();
+    await byAction('duplicateObject').click();
+    assert.equal(await stage.locator('[data-element^="tinybot-text"]').count(), 1);
+    await byAction('deleteObject').click();
+    assert.equal(await stage.locator('[data-element^="tinybot-text"]').count(), 0);
+    await byAction('undo').click();
+    assert.equal(await stage.locator('[data-element^="tinybot-text"]').count(), 1);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function checkSlideZoom(browser) {
+  for (const desktop of [false,true]) {
+    const page = await browser.newPage({ viewport:desktop ? {width:1080,height:700} : {width:360,height:657},
+      isMobile:!desktop, hasTouch:!desktop, reducedMotion:'reduce' });
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    try {
+      await openOffice(page, 'pptx', {slides:[
+        {elements:[{id:'target',type:'shape',shape:'rect',fill:'accent',x:5,y:3,w:2,h:1}]}, {elements:[]}
+      ]}, desktop);
+      const frame = page.locator('.stage .slide-frame');
+      const shape = frame.locator('[data-element="target"]');
+      const tool = page.locator('.slide-zoom');
+      const fit = await frame.boundingBox();
+      const x = fit.x + fit.width / 2, y = fit.y + fit.height / 2;
+      const close = (a,b) => assert.ok(Math.abs(a-b)<2, a + ' != ' + b);
+      if (desktop) {
+        await page.keyboard.press('Control+=');
+        close((await frame.boundingBox()).width, fit.width*1.25);
+        await page.keyboard.press('Control+0');
+        const cx = x - fit.width / 5;
+        await page.mouse.move(cx,y);
+        await page.keyboard.down('Control');
+        await page.mouse.wheel(0, -160);
+        await page.keyboard.up('Control');
+        await page.waitForFunction(() => document.querySelector('.stage').hasAttribute('data-zoomed'));
+        const zoomed = await frame.boundingBox();
+        close((cx - zoomed.x) * fit.width / zoomed.width, cx - fit.x);
+        await tool.click();
+        await tool.click();
+      } else {
+        const session = await page.context().newCDPSession(page);
+        const send = (type, xs) => session.send('Input.dispatchTouchEvent',{type, touchPoints:xs.map((px,id)=>({id,x:px,y}))});
+        await send('touchStart',[x-40,x+40]);
+        await send('touchMove',[x-57,x+57]);
+        await send('touchMove',[x-80,x+80]);
+        await send('touchEnd',[]);
+        close((await frame.boundingBox()).width,fit.width*2);
+        const before = await frame.boundingBox();
+        await send('touchStart',[x]);
+        await send('touchMove',[x+20]);
+        await send('touchMove',[x+50]);
+        await send('touchEnd',[]);
+        close((await frame.boundingBox()).x, before.x + 50);
+        assert.equal(await page.locator('.slide-edit-outline').count(),0);
+      }
+      close((await frame.boundingBox()).width,fit.width*2);
+      const enlarged = await frame.boundingBox();
+      close(enlarged.y + enlarged.height / 2, y);
+      assert.equal(await tool.getAttribute('aria-label'),labels.editor.fitSlide);
+      assert.equal(await page.locator('.slide-quick-history').isVisible(),false);
+      await shape.click();
+      const move = frame.locator('.slide-edit-move');
+      const handle = await move.boundingBox();
+      assert.ok(handle.width >= 29 && handle.width <= 39);
+      const start = await shape.boundingBox();
+      await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
+      await page.mouse.down();
+      await page.mouse.move(handle.x+handle.width/2+29,handle.y+handle.height/2,{steps:4});
+      await page.mouse.up();
+      close((await shape.boundingBox()).x,start.x+29);
+      const bytes = await savePresentation(page);
+      const edited = office.inspectPptx(asBytes(bytes),1);
+      close((edited.elements[0].x - 5)*fit.width*2/edited.width,29);
+      await page.getByRole('button', {name:labels.editor.comments, exact:true}).click();
+      await page.getByRole('button', {name:labels.editor.areaComment, exact:true}).click();
+      const regionFrame = await frame.boundingBox();
+      const surface = await page.locator('.stage').boundingBox();
+      const left = surface.x + surface.width / 2 - 45, top = surface.y + surface.height / 2 - 20;
+      await page.mouse.move(left, top);
+      await page.mouse.down();
+      await page.mouse.move(left + 84, top + 42, {steps: 5});
+      await page.mouse.up();
+      await page.locator('#comment textarea').fill('Check the second figure.');
+      await page.getByRole('button',{name:labels.add,exact:true}).click();
+      await page.locator('.slide-comment-jump').click();
+      const region = await frame.locator('[data-comment-target]').boundingBox();
+      const resultFrame = await frame.boundingBox();
+      close(region.x-resultFrame.x, (left-regionFrame.x)*resultFrame.width/regionFrame.width);
+      close(region.y-resultFrame.y, (top-regionFrame.y)*resultFrame.height/regionFrame.height);
+      close(region.width,84*resultFrame.width/regionFrame.width);
+      await page.getByRole('button',{name:labels.editor.comments,exact:true}).click();
+      await tool.click();
+      close((await frame.boundingBox()).width,fit.width*2);
+      if (desktop) await page.keyboard.press('PageDown');
+      else await page.getByRole('button',{name:labels.next,exact:true}).click();
+      close((await frame.boundingBox()).width,fit.width);
+      assert.equal(await page.locator('.stage .slide').getAttribute('aria-label'),'Slide 2');
+      assert.deepEqual(errors,[]);
+    } finally { await page.close(); }
+  }
+}
+
+async function checkGeneratedLayouts(browser) {
+  const page = await browser.newPage({viewport:{width:1060,height:700}, reducedMotion:'reduce'});
+  const chart = (title, values, chart = 'bar') => ({chart, title, categories:['春季','夏季','秋季','冬季'],
+    series:[{name:'East', values}]});
+  const bytes = Buffer.from(office.pptx({ slides: [
+    {layout:'chart', title:'海岸清洁计划', subtitle:'季度回顾', source:'示例数据', points:['参与人数继续增长'],
+      charts:[chart('新增', [0,0,0,0]), chart('环比变化', [-3.6,2.2,3.4,-1.8], 'line')]},
+    {layout:'chart', title:'观测记录', charts:[chart('测量差异', [1e-9,5e-9,8e-9,9e-9])],
+      points:['相同站点','相同时间','相同设备']},
+    {layout:'summary', title:'行动回顾', metrics:[{value:'68%',label:'复访率'},{value:'1,240 h',label:'累计时长'}],
+      points:['保留固定场次','增设夜间巡护']},
+    {layout:'cover', title:'一公里海岸的改变', subtitle:'冬季行动计划'}
+  ] }));
+  try {
+    await openOfficeBytes(page, 'pptx', bytes, true);
+    const visuals = page.locator('.stage [data-element^="chart-"] svg');
+    const inspect = async index => {
+      const graphic = visuals.nth(index);
+      assert.doesNotMatch(await graphic.innerHTML(), /NaN|Infinity/);
+      const ticks = await graphic.locator('text[text-anchor=end]').allTextContents();
+      assert.ok(ticks.length > 1 && ticks.length <= 8);
+      assert.equal(new Set(ticks).size, ticks.length);
+      assert.equal(await graphic.locator('text[text-anchor=middle]').count(), 4);
+      return ticks;
+    };
+    assert.deepEqual(await inspect(0), ['0','1']);
+    assert.ok((await inspect(1)).includes('0'));
+    const y = await visuals.nth(1).locator('circle[cy]').evaluateAll(nodes => nodes.map(n => Number(n.getAttribute('cy'))));
+    assert.ok(y[0] > y[1] && y[1] > y[2] && y[2] < y[3]);
+    await page.locator('.slide-thumbnail').nth(1).click();
+    await inspect(0);
+    const bars = await visuals.first().locator('rect').evaluateAll(nodes => nodes.map(n => Number(n.getAttribute('height'))));
+    assert.equal(bars.length, 4);
+    assert.ok(bars.every((v, i) => v > (bars[i-1] || 0)));
+    const review = await page.evaluate(async encoded => {
+      window.appendOfficeBytes(encoded);
+      await window.reviewOfficeSlides();
+      return JSON.parse(window.getOfficeReview());
+    }, bytes.toString('base64'));
+    assert.equal(review.slideCount, 4);
+    assert.equal(review.issueCount, 0, JSON.stringify(review.pages));
+  } finally { await page.close(); }
+}
+
+async function checkReviewControls(browser) {
+  const source = office.pptx({ slides:[{elements:[]}] });
+  const bytes = Buffer.from(office.editPptx(source, [], {comments: Array.from({length:22}, (_, index) => ({
+    id:'note'+index, slideId:'256', comment:'Note '+index, resolved:index >= 12
+  }))}));
+  for (const [width, desktop] of [[320,false],[820,true],[820,false]]) {
+    const page = await browser.newPage({ viewport:{width,height:610}, hasTouch:!desktop, isMobile:!desktop, reducedMotion:'reduce' });
+    const button = name => page.getByRole('button', {name, exact:true});
+    try {
+      await openOfficeBytes(page, 'pptx', bytes, desktop);
+      await page.evaluate(() => window.updateSlideTheme(true, ['#a2d8b9','#143528','#244a3a','#cdebd9']));
+      await button(labels.editor.comments).click();
+      await button(labels.editor.wholeDeck).click();
+      await page.locator('.slide-review-filters input').check();
+      const queue = page.locator('.slide-queue-button');
+      assert.equal(await queue.getAttribute('aria-label'), labels.toDraft + ' (12)');
+      const problems = await page.locator('.slide-editor-panel').evaluate(panel => {
+        const bad = [];
+        const buttons = Array.from(panel.querySelectorAll('footer button,.slide-review-scope button,.slide-review-filters button'))
+          .filter(item => item.offsetWidth > 0);
+        for (const item of buttons) {
+          const { x, y, width, height } = item.getBoundingClientRect();
+          if (x < 0 || x + width > innerWidth || width < 31 || height < 31 ||
+            !item.contains(document.elementFromPoint(x + width / 2, y + height / 2))) bad.push(item.outerHTML.slice(0,100));
+          if (item.closest('footer') && buttons.some(other => other !== item && other.closest('footer') &&
+              other.getBoundingClientRect().left < x + width - .5 && other.getBoundingClientRect().right > x + .5)) bad.push('overlap');
+          if (item.dataset.filter) {
+            const count = item.lastElementChild;
+            if (item.firstElementChild.scrollWidth > item.firstElementChild.clientWidth) bad.push(item.innerText);
+            if (count.getBoundingClientRect().right > x + width || count.scrollWidth > count.clientWidth) bad.push(count.innerText);
+          }
+        }
+        return bad;
+      });
+      assert.deepEqual(problems, [], 'Check ' + width + 'px controls: ' + JSON.stringify(problems));
+      assert.deepEqual(await page.locator('.slide-review-filters button span:last-child').allTextContents(), ['12','10','12']);
+      assert.ok(await queue.locator('span:last-child').evaluate(label => label.offsetHeight <= 22));
+    } finally { await page.close(); }
+  }
+}
+
+async function checkFocusedZoom(browser) {
+  for (const [width, height, desktop] of [[360,697,false],[1120,710,true]]) {
+    const page = await browser.newPage({viewport:{width,height}, hasTouch:!desktop, isMobile:!desktop, reducedMotion:'no-preference'});
+    try {
+      await openOffice(page, 'pptx', {slides:[{elements:[
+        {id:'trend',type:'chart',chart:'line',x:.75,y:2.26,w:7.32,h:4.48,title:'Monthly visits',
+          categories:['April','May','June'],series:[{name:'East',values:[36,45,58]}]}
+      ]}]}, desktop);
+      const chart = page.locator('.stage [data-element=trend]');
+      const stage = await page.locator('.stage').boundingBox();
+      const original = await chart.boundingBox();
+      await chart.click();
+      for (const zoomed of [true, false]) {
+        await page.locator('.slide-zoom').click();
+        await page.locator('.stage .slide-frame').evaluate(frame => Promise.all(frame.getAnimations().map(a => a.finished)));
+        const box = await chart.boundingBox();
+        const tools = await page.locator('.slide-selection-tools').boundingBox();
+        assert.ok(box.x >= stage.x && box.x + box.width <= stage.x + stage.width);
+        assert.ok(tools.y + tools.height <= box.y || tools.y >= box.y + box.height);
+        if (zoomed) assert.ok(box.width > original.width * 1.2);
+        else assert.ok(Math.abs(original.x - box.x) < 1 && Math.abs(original.width - box.width) < 1);
+        await page.evaluate(() => window.visualViewport.dispatchEvent(new Event('resize')));
+        assert.deepEqual(await page.locator('.slide-selection-tools').boundingBox(), tools);
+      }
+    } finally { await page.close(); }
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
@@ -1610,6 +2452,30 @@ async function main() {
     await checkDetailedSlideStyles(browser);
     await checkDesktopObjectControls(browser);
     await checkDesktopSlideRail(browser);
+    await checkFocusedZoom(browser);
+    console.log('PASS animated zoom keeps the selected chart, its axes and its toolbar in view');
+    await checkReviewControls(browser);
+    console.log('PASS narrow touch and desktop review counts, independent hit targets and compact actions');
+    await checkGeneratedLayouts(browser);
+    console.log('PASS generated cover, chart and summary layouts with zero, signed and small data ranges');
+    await checkSlideZoom(browser);
+    console.log('PASS cursor zoom, two-finger pinch, pan, hit targets and document coordinates across devices');
+    await checkObjectCopies(browser);
+    console.log('PASS independent object copies and reversible deletion via keyboard, menus and the compact inspector');
+    await checkSlideLinks(browser);
+    console.log('PASS compact desktop navigation and safe chat links to pages, objects and regions');
+    await checkBlankPresentation(browser);
+    console.log('PASS workspace blank deck, title entry, draft request, cancellation and save before page handoff');
+    await checkReviewTools(browser);
+    console.log('PASS full-deck layout checks, object focus, local comments and reviewed stale draft refresh');
+    await checkSlideAlignment(browser);
+    console.log('PASS alignment guides, cancellation, Alt bypass, Shift lock and quick history with or without a panel');
+    await checkInsertHandoff(browser);
+    console.log('Assistant requests wait for a confirmed save and retain their draft on failure');
+    await checkSlideData(browser);
+    console.log('Pasted chart and table data, native shapes, validation and undo survive a desktop to phone round trip');
+    await checkDeckReview(browser);
+    console.log('Deck review keeps targets, page order, filters and selections through failed saves and retries');
     await checkSlideCapture(browser);
     const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
     await openOffice(page, 'pptx', [{ title: 'Review this slide', body: ['Slide content'] }]);
@@ -1656,7 +2522,7 @@ async function main() {
     await session.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
     assert.equal(await page.locator('.slide-editor-comment p').innerText(), 'Check this region');
     await page.getByRole('checkbox', { name: labels.editor.queueComment }).check();
-    await savePresentation(page, labels.toDraft);
+    await savePresentation(page, labels.editor.saveAndQueue + ' (1)');
     const [entry] = await page.evaluate(() => JSON.parse(window.getOfficeSlideCommentBatch()));
     assert.ok(entry.target.bounds.w > 0 && entry.target.bounds.h > 0);
     assert.equal(entry.comment, 'Check this region');

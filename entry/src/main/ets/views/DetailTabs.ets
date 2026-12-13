@@ -45,11 +45,25 @@ export struct DetailTabs {
   onCollapse: () => void = () => {};
   onMaximize: () => void = () => {};
 
+  private labelWidth(): number {
+    if (this.touch || this.stripWidth <= 0) { return TAB_LABEL_WIDTH; }
+    // Allow all labels to contract before switching to the picker. Reserve the
+    // same close slot in every desktop tab, including when the pointer leaves.
+    const controls = 1 + Number(this.showMaximize) + Number(this.showCollapse);
+    const share = (this.stripWidth - 16 - controls * 36) / Math.max(1, this.tabs.length);
+    return Math.min(TAB_LABEL_WIDTH, Math.floor(share) - 70);
+  }
+
   private useTabPicker(): boolean {
-    const controlCount = 1 + (this.showMaximize ? 1 : 0) + (this.showCollapse ? 1 : 0);
-    const controlWidth = this.touch ? 44 : 32;
-    const fullWidth = this.tabs.length * (TAB_LABEL_WIDTH + 41) + controlWidth + controlCount * (controlWidth + 4) + 12;
-    return this.compact || (this.stripWidth > 0 && this.tabs.length > 1 && this.stripWidth < fullWidth);
+    if (this.compact) { return true; }
+    if (this.stripWidth <= 0 || this.tabs.length < 2) { return false; }
+    if (!this.touch) { return this.labelWidth() < 56; }
+    const controls = 1 + Number(this.showMaximize) + Number(this.showCollapse);
+    return this.stripWidth < this.tabs.length * (TAB_LABEL_WIDTH + 41) + controls * 48 + 56;
+  }
+
+  private closeVisible(id: string): boolean {
+    return this.active === id || (!this.touch && this.hoveredTab === id);
   }
 
   private tabFocus(id: string): FocusMovement {
@@ -82,31 +96,34 @@ export struct DetailTabs {
             interacting: this.hoveredTab === tab.id,
             tint: this.active === tab.id ? this.appearance.accent : $r('app.color.text_secondary') })
           Text(tab.label).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: TAB_LABEL_WIDTH })
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: Math.max(30, this.labelWidth()) })
             .fontColor(this.active === tab.id ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
         }.accessibilityLevel('no-hide-descendants')
-      }.id('detail-tab-' + tab.id).height(this.touch ? 44 : 32).padding({ left: 10, right: this.active === tab.id ? 4 : 10 })
+      }.id('detail-tab-' + tab.id).height(this.touch ? 44 : 32).padding({ left: 10, right: !this.touch || this.active === tab.id ? 4 : 10 })
         .borderRadius(Radius.sm).backgroundColor(Color.Transparent).focusOnTouch(false).nextFocus(this.tabFocus(tab.id))
         .hoverEffect(HoverEffect.None).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
         .focusBox({ strokeWidth: LengthMetrics.vp(2), strokeColor: ColorMetrics.resourceColor(this.appearance.accent),
           margin: LengthMetrics.vp(-2) })
         .accessibilityText(tab.label).accessibilitySelected(this.active === tab.id)
         .bindTips(tab.label, { appearingTime: 550 }).onClick(() => this.onSelect(tab.id))
-      if (this.active === tab.id) {
+      if (!this.touch || this.active === tab.id) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.xmark')).fontSize(16).fontColor([$r('app.color.text_secondary')])
         }.id('detail-tab-close-' + tab.id).width(this.touch ? 40 : 26).height(this.touch ? 40 : 26).padding(0)
-          .attributeModifier(Styles.ghost)
+          .attributeModifier(Styles.ghost).focusOnTouch(false)
+          .opacity(this.closeVisible(tab.id) ? 1 : 0)
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.desktop, curve: Motion.standard } : null)
+          .enabled(this.closeVisible(tab.id)).accessibilityLevel(this.closeVisible(tab.id) ? 'auto' : 'no-hide-descendants')
           .accessibilityText(t('关闭') + ' · ' + tab.label)
           .bindTips(t('关闭') + ' · ' + tab.label, { appearingTime: 550 })
           .onClick(() => this.onClose(tab.id))
       }
     }
-    .height(this.touch ? 44 : 32).padding({ right: this.active === tab.id ? 4 : 0 })
+    .height(this.touch ? 44 : 32).padding({ right: !this.touch || this.active === tab.id ? 4 : 0 })
     .borderRadius(Radius.sm).backgroundColor(this.active === tab.id ? $r('app.color.surface') :
       this.hoveredTab === tab.id ? $r('app.color.surface_variant') : Color.Transparent)
     .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
-    .border({ width: this.active === tab.id ? 0.5 : 0, color: $r('app.color.divider') })
+    .border({ width: 0.5, color: this.active === tab.id ? $r('app.color.divider') : Color.Transparent })
     .onHover((hovered: boolean) => {
       if (hovered) { this.hoveredTab = tab.id; }
       else if (this.hoveredTab === tab.id) { this.hoveredTab = ''; }
@@ -123,32 +140,45 @@ export struct DetailTabs {
     }.width(248).radius(Radius.md).font({ size: Font.small })
   }
 
+  private currentLabel(): string {
+    return this.tabs.find(tab => tab.id === this.active)?.label || t('详情');
+  }
+
   @Builder
   compactBar() {
     Row({ space: 4 }) {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 8 }) {
-          Text(this.tabs.find((tab: DetailTabItem) => tab.id === this.active)?.label || t('详情'))
-            .fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary')).layoutWeight(1)
-          if (this.tabs.length > 1) {
+      if (this.tabs.length > 1) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 8 }) {
+            Text(this.currentLabel()).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary')).layoutWeight(1)
             Chevron({ subtle: true, tint: $r('app.color.text_secondary') }).scale({ x: 0.8, y: 0.8 })
-          }
-        }.width('100%')
-      }.id('detail-switch-tab').height(40).layoutWeight(1).attributeModifier(Styles.ghost)
-        .enabled(this.tabs.length > 1)
-        .accessibilityText(t('切换侧栏页签') + ' · ' + (this.tabs.find(tab => tab.id === this.active)?.label || t('详情')))
-        .bindTips(t('切换侧栏页签'), { appearingTime: 550 })
-        .bindMenu(this.switchMenu, { systemMaterial: this.appearance.menu, mask: false })
-      IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭') + ' · ' +
-        (this.tabs.find((tab: DetailTabItem) => tab.id === this.active)?.label || t('详情')), compId: 'detail-close-active',
-        diameter: this.touch ? 44 : 32, iconSize: 15, ghost: true, onTap: () => this.onClose(this.active) })
+          }.width('100%')
+        }.id('detail-switch-tab').height(this.touch ? 44 : 36).layoutWeight(1).attributeModifier(Styles.ghost)
+          .accessibilityText(t('切换侧栏页签') + ' · ' + this.currentLabel())
+          .bindTips(t('切换侧栏页签'), { appearingTime: 550 })
+          .bindMenu(this.switchMenu, { systemMaterial: this.appearance.menu, mask: false })
+      } else {
+        Row({ space: 8 }) {
+          AnimatedIcon({ iconName: this.tabs[0]?.icon || 'document', iconSize: 16, tint: this.appearance.accent })
+          Text(this.currentLabel()).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary')).layoutWeight(1)
+        }.layoutWeight(1).padding({ left: Space.sm })
+      }
+      IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭') + ' · ' + this.currentLabel(),
+        compId: 'detail-close-active', diameter: this.touch ? 44 : 32, iconSize: 15,
+        ghost: true, onTap: () => this.onClose(this.active) })
       this.trailingControls()
     }.width('100%').layoutWeight(1).padding({ left: Space.sm, right: Space.sm })
   }
 
   @Builder
   trailingControls() {
+    // Keep both Add and Restore under the same pointer as the pane grows to full width.
+    if (this.showCollapse) {
+      IconButton({ animatedIcon: 'panelRight', label: t('关闭侧栏'), compId: 'detail-collapse',
+        diameter: this.touch ? 44 : 32, iconSize: 17, ghost: true, onTap: this.onCollapse })
+    }
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph($r('sys.symbol.plus')).fontSize(16).fontColor([$r('app.color.text_secondary')])
     }.id('detail-add-tab').width(this.touch ? 44 : 32).height(this.touch ? 44 : 32).padding(0).attributeModifier(Styles.ghost)
@@ -160,8 +190,6 @@ export struct DetailTabs {
         label: this.maximized ? t('恢复并排显示') : t('最大化侧栏'), compId: 'detail-toggle-maximized',
         diameter: this.touch ? 44 : 32, iconSize: 16, ghost: true, onTap: this.onMaximize })
     }
-    if (this.showCollapse) { IconButton({ animatedIcon: 'panelRight', label: t('关闭侧栏'), compId: 'detail-collapse',
-      diameter: this.touch ? 44 : 32, iconSize: 17, ghost: true, onTap: this.onCollapse }) }
   }
 
   @Builder

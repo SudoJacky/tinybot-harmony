@@ -1,16 +1,13 @@
 // Storage scan and safe-cleanup contract with a deterministic in-memory filesystem; no phone involved.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const sourceRoot = path.resolve(__dirname, '../entry/src/main/ets');
 const cache = new Map();
 function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText;
+  const js = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
   vm.runInNewContext(js, { exports, console, require: id => {
     if (id === '@kit.CoreFileKit') return { fileIo: fake, storageStatistics: stats };
     if (id === '@kit.AbilityKit') return {};
@@ -117,7 +114,6 @@ const data = {
   assert.equal(plan.storageSize(9_500_000), '9.5 MB');
   assert.equal(plan.storageSize(0), '0 B');
   assert.deepEqual(plan.orphanAttachmentPaths(['a.jpg', 'b.jpg'], ['a.jpg']), ['b.jpg']);
-  assert.deepEqual(plan.orphanWorkspaceIds(['thread-1', 'project-1', 'orphan'], ['thread-1'], ['project-1']), ['orphan']);
   assert.equal(plan.isStaleTemporary('.tinybot-x.tmp', now - 2 * 60 * 60 * 1000, now), true);
   assert.equal(plan.isStaleTemporary('.tinybot-x.tmp', now - 1000, now), false);
   assert.equal(plan.isStaleTemporary('notes.md', now - 60 * 60 * 1000, now), false);
@@ -154,6 +150,11 @@ const data = {
   assert.equal(report.tempBytes, 10);
   assert.equal(report.orphanAttachments, 1);
   assert.equal(report.orphanWorkspaces, 1);
+  const withProject = await StorageUsage.scan(context, { ...data, projects: [
+    { id: 'project-1', name: 'Existing project', workspaceId: 'orphan' }
+  ] });
+  assert.equal(withProject.orphanWorkspaces, 0, 'Both chat and project workspaces are retained');
+  assert.equal(withProject.orphanWorkspaceBytes, 0);
   assert.equal(report.safeBytes, 750, 'a leftover folder with edit baselines is not counted as cleanable');
   assert.equal(report.incomplete, false);
   assert.equal(report.freeBytes, 8000);

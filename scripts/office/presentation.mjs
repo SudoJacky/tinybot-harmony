@@ -5,6 +5,7 @@ import { layoutSlide } from './slide-layouts.mjs';
 import { appendSlideElements, deckTheme, DRAWING, inspectSlideElements, PRESENTATION as NS, renderSlideElements, setDeckTheme,
   slideRelationships, updateSlideBackground, updateSlideElement } from './slide-elements.mjs';
 import { writeSlideComments } from './slide-comments.mjs';
+import { releaseSlideAssets } from './slide-assets.mjs';
 
 const SLIDE_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
 const EXTENDED = 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties';
@@ -127,11 +128,11 @@ function legacySlide(slide, { title, body = [] }) {
 export function inspectPptx(bytes, slide) {
   const { entries, main } = openPackage(bytes, 'pptx');
   const presentation = root(xml(entries, main), NS, 'presentation');
-  const ids = elements(presentation, NS, 'sldId');
+  const ids = children(children(presentation, NS, 'sldIdLst')[0], NS, 'sldId');
   if (!Number.isInteger(slide) || slide < 1 || slide > ids.length) throw new Error('Invalid PowerPoint slide number: ' + slide);
   const path = related(entries, main, 'slide', ids[slide - 1].getAttributeNS(OFFICE_REL, 'id'));
   const size = children(presentation, NS, 'sldSz')[0];
-  return { slide, slideCount: ids.length, width: Number(size.getAttribute('cx')) / 914400,
+  return { slide, slideId: ids[slide - 1].getAttribute('id'), slideCount: ids.length, width: Number(size.getAttribute('cx')) / 914400,
     height: Number(size.getAttribute('cy')) / 914400, theme: Object.hasOwn(entries, 'ppt/theme/theme1.xml') ? deckTheme(entries) : undefined,
     elements: inspectSlideElements(xml(entries, path), entries, path) };
 }
@@ -160,6 +161,7 @@ export function editPptxEntries(entries, main, edits, options = {}) {
   let nextSlideId = Math.max(255, ...ids.map((node) => Number(node.getAttribute('id')))) + 1;
   const slides = new Map();
   const insertedPaths = new Map();
+  const detached = new Set();
   for (const { slide, slideId, find, replace, element, objectId, changes, background, insert, insertSlide, moveSlide } of edits) {
     const anchor = slideId === undefined ? (Number.isInteger(slide) ? ids[slide - 1] : undefined) :
       children(list, NS, 'sldId').find((node) => node.getAttribute('id') === slideId);
@@ -234,7 +236,8 @@ export function editPptxEntries(entries, main, edits, options = {}) {
       const id = objectId ?? element;
       if (typeof id !== 'string' || !id || find !== undefined || replace !== undefined) throw new Error('Expected an element ID and changes.');
       record.links ??= slideRelationships(entries, path);
-      updateSlideElement(record.document, entries, path, record.links, id, changes, objectId !== undefined);
+      const removed = updateSlideElement(record.document, entries, path, record.links, id, changes, objectId !== undefined);
+      if (removed) for (const asset of removed) detached.add(asset);
     } else {
       const paragraphs = elements(root(record.document, NS, 'sld'), DRAWING, 'p');
       replaceUnique(paragraphs, DRAWING, ['p', 'br', 'fld'], find, replace);
@@ -244,6 +247,7 @@ export function editPptxEntries(entries, main, edits, options = {}) {
     saveXml(entries, path, record.document);
     if (record.links) saveXml(entries, relPath(path), record.links);
   }
+  releaseSlideAssets(entries, types, detached);
   if (options.comments !== undefined) writeSlideComments(presentation, options.comments);
   if (added || reordered || options.comments !== undefined) saveXml(entries, main, presentation);
   if (added) {

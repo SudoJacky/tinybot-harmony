@@ -5,7 +5,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
   { id: 'user-guide', readOnly: true, tools: ['search_user_guide'] },
   { id: 'workspace-read', readOnly: true, tools: ['list_files', 'find_files', 'read_file', 'search_file_content'] },
   { id: 'workspace-write', readOnly: false, tools: ['write_file', 'edit_file'] },
-  { id: 'context-read', readOnly: true, tools: ['read_attachment', 'read_reference', 'view_image'] },
+  { id: 'context-read', readOnly: true, tools: ['read_attachment', 'read_reference', 'view_image', 'session_search'] },
   { id: 'web', readOnly: true, tools: ['read_web', 'search_web'] },
   { id: 'mail', readOnly: true, tools: ['list_mail_accounts', 'search_mail', 'read_mail'] },
   { id: 'ima', readOnly: true, tools: ['list_ima_knowledge_bases', 'browse_ima_knowledge', 'search_ima_knowledge',

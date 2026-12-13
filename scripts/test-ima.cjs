@@ -3,9 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const loader = path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader');
-const ts = require(path.join(loader, 'node_modules/typescript'));
+const { loader, compileModule } = require('./arkts-test.cjs');
 const Ajv = require(require.resolve('ajv', { paths: [loader] }));
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const cache = new Map(), assets = new Map(), requests = [];
@@ -75,9 +73,7 @@ function load(file) {
   file = path.resolve(file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021
-  } }).outputText;
+  const compiled = compileModule(fs.readFileSync(file, 'utf8'));
   vm.runInNewContext(compiled, { exports, setTimeout, clearTimeout, console,
     require: id => adapters[id] || load(path.resolve(path.dirname(file), id)) }, { filename: file });
   return exports;

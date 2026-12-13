@@ -255,7 +255,7 @@ export function stepMessages(step: AgentStep, includeSteering: boolean = true): 
 
 export function stepInputs(step: AgentStep, includeSteering: boolean = true): ModelMessage[] {
   const messages: ModelMessage[] = step.runtimeContext === undefined ? [] :
-    [{ role: 'user', content: step.runtimeContext, runtimeContext: true }];
+    [{ role: 'user', content: step.runtimeContext.replace(/\n\n<memory>\n[\s\S]*?\n<\/memory>/g, ''), runtimeContext: true }];
   if (includeSteering && step.steering) {
     messages.push({ role: 'user', content: step.steering.text, attachments: step.steering.attachments, annotations: step.steering.annotations });
   }

@@ -2,9 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const zip = require('node:zlib');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { archive, zlib } = require('./zip-fixture.cjs');
+const { compileModule } = require('./arkts-test.cjs');
 const sourceRoot = path.resolve(__dirname, '../entry/src/main/ets');
 const id = '4986acfc-57fc-447d-85f6-7349e04dfc1d';
 const asset = 'chat_sessions/' + id + '_files/pixel.png';
@@ -21,34 +20,8 @@ const session = { id, title: 'DeepSeek Import Fixture', pinned: true, current_me
       { type: 'TOOL_SEARCH', results: [{ title: 'Example', url: 'https://example.com/result' }] }], 'INCOMPLETE')
   ] };
 
-function archive(entries) {
-  const local = [], central = [];
-  let offset = 0;
-  for (const [name, raw] of entries) {
-    const nameBytes = Buffer.from(name), plain = Buffer.from(raw), stored = name.endsWith('.png');
-    const packed = stored ? plain : zip.deflateRawSync(plain);
-    const checksum = zip.crc32(plain);
-    const header = Buffer.alloc(30);
-    header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4); header.writeUInt16LE(8, 6);
-    header.writeUInt16LE(stored ? 0 : 8, 8); header.writeUInt16LE(nameBytes.length, 26);
-    const descriptor = Buffer.alloc(16);
-    descriptor.writeUInt32LE(0x08074b50); descriptor.writeUInt32LE(checksum, 4);
-    descriptor.writeUInt32LE(packed.length, 8); descriptor.writeUInt32LE(plain.length, 12);
-    local.push(header, nameBytes, packed, descriptor);
-    const slot = Buffer.alloc(46);
-    slot.writeUInt32LE(0x02014b50); slot.writeUInt16LE(20, 4); slot.writeUInt16LE(20, 6); slot.writeUInt16LE(8, 8);
-    slot.writeUInt16LE(stored ? 0 : 8, 10); slot.writeUInt32LE(checksum, 16); slot.writeUInt32LE(packed.length, 20);
-    slot.writeUInt32LE(plain.length, 24); slot.writeUInt16LE(nameBytes.length, 28); slot.writeUInt32LE(offset, 42);
-    central.push(slot, nameBytes);
-    offset += header.length + nameBytes.length + packed.length + descriptor.length;
-  }
-  const directory = Buffer.concat(central), footer = Buffer.alloc(22);
-  footer.writeUInt32LE(0x06054b50); footer.writeUInt16LE(entries.length, 8); footer.writeUInt16LE(entries.length, 10);
-  footer.writeUInt32LE(directory.length, 12); footer.writeUInt32LE(offset, 16);
-  return Buffer.concat([...local, directory, footer]);
-}
 const entries = [['manifest.json', '{"export_format_version":3}'], ['user.json', '{"email":"account fixture only"}'],
-  ['chat_sessions/' + id + '.json', JSON.stringify(session)], [asset, png]];
+  ['chat_sessions/' + id + '.json', JSON.stringify(session)], [asset, png, true]];
 const fixture = archive(entries);
 if (process.env.TINYBOT_DEEPSEEK_FIXTURE) fs.writeFileSync(process.env.TINYBOT_DEEPSEEK_FIXTURE, fixture);
 
@@ -77,19 +50,7 @@ const kits = {
     constructor(encoding, options) { this.decoder = new TextDecoder(encoding, options); }
     decodeToString(bytes) { return this.decoder.decode(bytes); }
   } } },
-  '@kit.BasicServicesKit': { zlib: { createZipSync() {
-    let stream, final;
-    return { inflateInit2(value) { stream = value; }, inflateEnd() {},
-      async inflate() {
-        const input = Buffer.from(stream.nextIn);
-        const output = zip.inflateRawSync(input, { maxOutputLength: stream.availableOut, info: true });
-        new Uint8Array(stream.nextOut).set(output.buffer);
-        final = { totalIn: output.engine.bytesWritten, totalOut: output.buffer.length };
-        return 1;
-      },
-      getZStream() { return final; } };
-  }, createChecksumSync: () => ({ crc32: (crc, data) => zip.crc32(Buffer.from(data), crc) }),
-  ReturnStatus: { STREAM_END: 1 }, CompressFlushMode: { FINISH: 4 } } },
+  '@kit.BasicServicesKit': { zlib },
   '@kit.RemoteCommunicationKit': { rcp: { createSession(config) {
     assert.equal(config.requestConfiguration.transfer.autoRedirect, false);
     assert.equal(config.requestConfiguration.security.remoteValidation, 'system');
@@ -125,9 +86,7 @@ function load(file) {
   cache.set(file, exports);
   let contents = fs.readFileSync(file, 'utf8');
   if (file.endsWith('SessionService.test.ets')) contents += '\nexport { Fixture, seed };';
-  const code = ts.transpileModule(contents, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText;
+  const code = compileModule(contents, { decorators: true });
   vm.runInNewContext(code, { exports, setTimeout, clearTimeout, Observed: value => value, require: name => {
     if (name in kits) return kits[name];
     if (!name.startsWith('.')) throw Error('Unmocked dependency: ' + name);
@@ -188,10 +147,27 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
   await assert.rejects(() => tampered.read(tampered.entry(asset), 1024), /ZIP/);
   input = archive(entries.map(([name, bytes]) => [name, name === 'manifest.json' ? '{"export_format_version":4}' : bytes]));
   await assert.rejects(async () => readDeepSeekPlan(await ZipArchive.readDirectory(1)), /版本/);
+
+  const diagnosticEvents = [];
+  Diagnostics.configureLogSink(event => diagnosticEvents.push(event));
   const cycle = { ...session, messages: [session.messages[0], session.messages[1], { ...session.messages[2], parent_id: 3 }] };
-  input = archive(entries.map(([name, bytes]) => [name, name.endsWith(id + '.json') ? JSON.stringify(cycle) : bytes]));
-  await assert.rejects(async () => readDeepSeekPlan(await ZipArchive.readDirectory(1)), /格式/);
+  const missingParent = { ...session, messages: [session.messages[0], session.messages[1], { ...session.messages[2], parent_id: 99 }] };
+  const unsafeAttachment = { ...session, messages: [
+    message(1, null, 'USER', [fragment('REQUEST', 'private conversation text'), { type: 'FILE', files: [
+      { export_path: 'https://example.com/export?token=private', file_name: 'private.pdf', is_image: true }
+    ] }]), session.messages[1], session.messages[2]
+  ] };
+  for (const [invalid, reason] of [[cycle, 'branch_cycle'], [missingParent, 'missing_parent'], [unsafeAttachment, 'attachment_path']]) {
+    input = archive(entries.map(([name, bytes]) => [name, name.endsWith(id + '.json') ? JSON.stringify(invalid) : bytes]));
+    await assert.rejects(() => chooseDeepSeekArchive({}, commit), /格式/);
+    assert.equal(diagnosticEvents.length, 1, 'Each rejected session reports one warning');
+    assert.deepEqual(JSON.parse(JSON.stringify(diagnosticEvents.pop())), {
+      level: 'warn', module: 'backup', event: 'deepseek_session_invalid', fields: { reason }
+    });
+  }
+  assert.equal(storedFiles.size, 1, 'Validation failures must not stage attachments');
   console.log('PASS scoped DeepSeek import, message graph, reasoning and sources, attachment sharing, repeat import, rollback, cancellation and invalid archives');
+  console.log('PASS session validation reports distinct warning reasons with no archive data');
 
   const absolute = 'https://chat.deepseek.example/download?token=secret%2f%2B';
   const signedCdn = 'https://archive-cdn.example/file?signature=another%2bvalue';
@@ -220,8 +196,6 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
   await assert.rejects(() => rejectLink(absolute), /重定向异常/);
   await assert.rejects(() => rejectLink('https://127.0.0.1/export.zip'), /有效的 HTTPS/);
   await assert.rejects(() => rejectLink('https://user:password@archive-cdn.example/export.zip'), /有效的 HTTPS/);
-  const diagnosticEvents = [];
-  Diagnostics.configureLogSink(event => diagnosticEvents.push(event));
   respond = address => { throw Object.assign(Error('native error for ' + address), { code: 2300028 }); };
   await assert.rejects(() => rejectLink(absolute), error => /检查网络/.test(error.message) && !error.message.includes('secret'));
   assert.equal(diagnosticEvents.at(-1).fields.code, 2300028);

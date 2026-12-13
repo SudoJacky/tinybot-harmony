@@ -5,6 +5,7 @@ import { RequestUsage } from '../model/Usage';
 import { FileDiff } from '../model/FileDiff';
 import { TurnFileChange } from '../model/TurnFileChanges';
 import { MemoryReviewRecord } from '../model/MemoryMaintenance';
+import { searchExcerpt, ThreadSearchMatch } from '../model/SessionManagement';
 import { ThreadReference } from '../model/ThreadReferences';
 import { AgentStep, ToolCall, ToolExecution, RequestRetry, PreviewScreenshot, toolReceipts } from '../model/Agent';
 import { CompactionData, MessageData, ThreadData } from '../model/Conversation';
@@ -183,6 +184,18 @@ export class MessageViewModel implements MessageData {
   }
 }
 
+// Only the local UI inspects unsent inputs. Never read a file or a referenced chat to build its preview.
+function unsentMatch(needle: string, text: string, attachments: Attachment[] = [], references: ThreadReference[] = [],
+  annotations: FileAnnotation[] = []): ThreadSearchMatch | undefined {
+  const names = attachments.map((file) => file.name).concat(references.map((ref) => ref.title),
+    annotations.map((note) => note.path));
+  for (const value of [text].concat(names)) {
+    const excerpt = searchExcerpt(needle ? value : value.trimStart(), needle);
+    if (excerpt) { return { messageId: '', excerpt: excerpt }; }
+  }
+  return undefined;
+}
+
 @Observed
 export class ThreadViewModel {
   activeLinux: ToolExecutionViewModel | undefined = undefined;
@@ -275,6 +288,8 @@ export class ThreadViewModel {
   projectId?: string;
   importSource?: string;
   memoryReview?: MemoryReviewRecord;
+  pendingMemoryCount: number = 0;
+  lastMemoryVersions: string[] = [];
   reasoningEffort: string = 'default';
   references: ThreadReference[] = [];
   get displayTitle(): string {
@@ -302,6 +317,22 @@ export class ThreadViewModel {
   archived: boolean = false;
   titleEdited: boolean = false;
   draft: string = '';
+  get hasDraft(): boolean {
+    return !!this.draft.trim() || this.attachments.length > 0 || this.annotations.length > 0 || this.references.length > 0;
+  }
+
+  searchDraft(needle: string): ThreadSearchMatch | undefined {
+    if (!this.hasDraft) { return undefined; }
+    return unsentMatch(needle, this.draft, this.attachments, this.references, this.annotations);
+  }
+
+  searchQueued(needle: string): ThreadSearchMatch | undefined {
+    for (const input of this.pendingInputs) {
+      const hit = unsentMatch(needle, input.text, input.attachments, input.references, input.annotations);
+      if (hit) { return hit; }
+    }
+    return undefined;
+  }
   compaction?: CompactionData;
   modelRef?: ModelReference;
   pendingInputs: PendingInput[] = [];
@@ -397,6 +428,8 @@ export class ThreadViewModel {
     this.projectId = data.projectId;
     this.importSource = data.importSource;
     this.memoryReview = data.memoryReview;
+    this.pendingMemoryCount = data.memoryPending?.length || 0;
+    this.lastMemoryVersions = data.lastMemoryVersions || [];
     this.reasoningEffort = data.reasoningEffort || 'default';
     this.references = data.references || [];
     this.subagent = data.subagent; this.subagentIds = data.subagentIds ?? []; this.sharedTasks = data.sharedTasks ?? [];

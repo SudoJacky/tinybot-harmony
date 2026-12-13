@@ -7,9 +7,12 @@ import { systemInsets } from '../common/Theme';
 @Component
 export struct ImageViewer {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+  @Prop sharedImageId: string = '';
+  @Prop animateCover: boolean = false;
   source: string = '';
   onClose: () => void = () => {};
-  @State private zoom: number = 1;
+  onZoomChanged: (zoomed: boolean) => void = () => {};
+  @State @Watch('zoomChanged') private zoom: number = 1;
   @State private insetTop: number = 0;
   @State private offsetX: number = 0;
   @State private offsetY: number = 0;
@@ -21,6 +24,8 @@ export struct ImageViewer {
     systemInsets(this.getUIContext()).then((insets: number[]) => { this.insetTop = insets[0]; });
   }
 
+  private zoomChanged(): void { this.onZoomChanged(this.zoom > 1); }
+
   private reset(): void {
     this.getUIContext().animateTo({ duration: 200, curve: Curve.FastOutSlowIn }, () => {
       this.zoom = 1; this.offsetX = 0; this.offsetY = 0;
@@ -30,6 +35,7 @@ export struct ImageViewer {
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
       Image(this.source).width('100%').height('100%').objectFit(ImageFit.Contain)
+        .geometryTransition(this.sharedImageId).transition(this.animateCover ? TransitionEffect.OPACITY : TransitionEffect.IDENTITY)
         .scale({ x: this.zoom, y: this.zoom }).translate({ x: this.offsetX, y: this.offsetY })
         .gesture(GestureGroup(GestureMode.Exclusive,
           TapGesture({ count: 2 }).onAction(() => {
@@ -51,5 +57,6 @@ export struct ImageViewer {
       }.fontFamily(this.appearance.fontFamily).width(44).height(44).backgroundColor('#4D000000').margin({ top: this.insetTop + 8, right: 12 })
         .accessibilityText(t('关闭')).bindTips(t('关闭'), { appearingTime: 550 }).onClick(() => this.onClose())
     }.width('100%').height('100%').backgroundColor(Color.Black)
+      .transition(this.animateCover ? TransitionEffect.OPACITY : TransitionEffect.IDENTITY)
   }
 }

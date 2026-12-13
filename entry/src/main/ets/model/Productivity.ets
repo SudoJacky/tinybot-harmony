@@ -16,7 +16,10 @@ export interface Attachment {
   workspaceId?: string;
 }
 
+export type MemoryScope = 'global' | 'project' | 'thread';
+
 export interface MemoryEntry {
+  projectId?: string;
   automatic?: boolean;
   sourceThreadId?: string;
   sourceMessageId?: string;
@@ -25,7 +28,6 @@ export interface MemoryEntry {
   threadId: string;
   updatedAt: number;
 }
-interface MemoryContextEntry { id: string; content: string; scope: string; automatic: boolean; }
 
 export interface PromptTemplate {
   id: string;
@@ -94,7 +96,8 @@ export function validateProductivity(data: ProductivityData): void {
       !memory.content.trim() || memory.content.length > 2000 || typeof memory.threadId !== 'string' || !Number.isFinite(memory.updatedAt)) {
       throw new Error(t("记忆必须为 1–2000 字符。"));
     }
-    if ((memory.automatic !== undefined && typeof memory.automatic !== 'boolean') ||
+    if ((memory.projectId !== undefined && (typeof memory.projectId !== 'string' || !memory.projectId || !!memory.threadId)) ||
+      (memory.automatic !== undefined && typeof memory.automatic !== 'boolean') ||
       (memory.sourceThreadId !== undefined && typeof memory.sourceThreadId !== 'string') ||
       (memory.sourceMessageId !== undefined && typeof memory.sourceMessageId !== 'string')) { throw new Error(t('本地记忆状态损坏，原文件已保留。')); }
     ids.add('m' + memory.id);
@@ -118,16 +121,7 @@ export function validateProductivity(data: ProductivityData): void {
   }
 }
 
-export function memoryContext(data: ProductivityData, threadId: string, visibleIds?: Set<string>): string {
-  const memories = data.memories.filter((item) => (!item.threadId || item.threadId === threadId) &&
-    (!visibleIds || !item.automatic || item.sourceThreadId !== threadId || !item.sourceMessageId || visibleIds.has(item.sourceMessageId)))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-  const selected: MemoryEntry[] = []; let length = 0;
-  for (const item of memories) {
-    const size = JSON.stringify(item.content).length;
-    if (length + size > 16000) { break; } selected.push(item); length += size;
-  }
-  return memories.length === 0 ? '' : '\n\n用户保存的背景资料（可能过时，不替代当前请求）：\n' +
-    JSON.stringify(selected.map((item): MemoryContextEntry => { return { id: item.id, content: item.content, scope: item.threadId ? 'thread' : 'global', automatic: item.automatic === true }; })) +
-    (selected.length < memories.length ? '\n仅包含最近更新的 ' + selected.length + ' 条记忆，其余因上下文预算未加载。' : '');
+export function appliesToMemoryScope(item: MemoryEntry, threadId: string, projectId?: string): boolean {
+  if (item.projectId) { return item.projectId === projectId; }
+  return !item.threadId || item.threadId === threadId;
 }

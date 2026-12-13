@@ -1,12 +1,9 @@
 // Run the shipped extractor in Chromium. --live additionally checks current Bing pages.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { chromium, devices } = require('playwright');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const exported = {};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.resolve(__dirname, '../entry/src/main/ets/model/BingSearch.ets'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: exported, require: name => { throw Error('Unexpected dependency ' + name); } });
+vm.runInNewContext(compileModule(fs.readFileSync(path.resolve(__dirname, '../entry/src/main/ets/model/BingSearch.ets'), 'utf8')), { exports: exported, require: name => { throw Error('Unexpected dependency ' + name); } });
 const { bingSearchScript } = exported;
 const item = (href, title = 'Title', snippet = 'Evidence') => `<li class="b_algo"><h2><a href="${href}">${title}</a></h2><div class="b_caption"><p>${snippet}</p></div></li>`;
 // Mate 70 Pro+ / ArkWeb: attribution link precedes an anchor wrapping the h2.

@@ -23,8 +23,8 @@ export const THIRD_PARTY_LICENSES: ThirdPartyLicense[] = [
     copyright: 'Copyright (c) 2026 David Haz', resource: 'licenses/reactbits.txt'
   },
   {
-    id: 'katex', name: 'KaTeX · 0.19.0', license: 'MIT',
-    copyright: 'Copyright (c) 2013-2020 Khan Academy and other contributors', resource: 'math/LICENSE.txt'
+    id: 'mathjax', name: 'MathJax · 3.2.2', license: 'Apache-2.0',
+    copyright: 'Copyright (c) 2009-2022 The MathJax Consortium', resource: 'math/LICENSE.txt'
   },
   {
     id: 'mermaid', name: 'Mermaid · 12.3.0', license: 'MIT',
@@ -44,8 +44,8 @@ export const THIRD_PARTY_LICENSES: ThirdPartyLicense[] = [
     copyright: 'Copyright © 2010-2026 three.js authors', resource: 'interactive-web/THREE-LICENSE.txt'
   },
   {
-    id: 'office-bundle', name: 'fflate / xmldom / PptxGenJS slide template', license: 'MIT',
-    copyright: 'Arjun Barrett, xmldom contributors, and Brent Ely', resource: 'licenses/office-bundle.txt'
+    id: 'office-bundle', name: 'fflate / xmldom / PptxGenJS / Lucide', license: 'MIT / ISC',
+    copyright: 'Arjun Barrett, xmldom contributors, Brent Ely, Lucide Icons and Contributors, and Cole Bemis', resource: 'licenses/office-bundle.txt'
   },
   {
     id: 'lieflat-charts', name: 'Lieflat Charts', license: 'PolyForm Noncommercial License 1.0.0',

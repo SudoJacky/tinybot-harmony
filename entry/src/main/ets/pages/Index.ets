@@ -1,6 +1,6 @@
 import { DeviceGroup } from '../services/DeviceGroup';
 import { CollaborationHistoryEntry, GroupDevice } from '../model/DeviceCollaboration';
-import { deviceFormIcon, localDeviceIcon } from '../common/DeviceForm';
+import { deviceFormIcon, IS_PC, localDeviceIcon } from '../common/DeviceForm';
 import { CollaborationHistory } from '../services/CollaborationHistory';
 import { CollaborationChatViewModel } from '../viewmodel/CollaborationChatViewModel';
 import { Chevron } from '../common/Chevron';
@@ -27,6 +27,7 @@ import { BrowserPanel } from '../views/BrowserPanel';
 import { LinuxConsolePanel } from '../views/LinuxConsolePanel';
 import { BrowserSession } from '../services/BrowserSession';
 import { AnnotationPage } from '../model/BrowserAnnotation';
+import { FileAnnotation, SlideFocusRequest } from '../model/FileAnnotation';
 import { browserAnnotationContent } from '../model/BrowserAnnotationContent';
 import { BrowserStartPreview } from '../model/BrowserAddress';
 import { stepPreviews } from '../model/PublishedPreview';
@@ -104,6 +105,8 @@ import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCa
 import { AnnouncementDialog } from '../views/AnnouncementDialog';
 import { Diagnostics } from '../model/Diagnostics';
 import { WorkbenchLayout } from '../model/WorkbenchLayout';
+import { Keycap } from '../common/Keycap';
+import { PageStyles } from '../common/PageStyles';
 import { DesktopLayoutPreferences } from '../services/DesktopLayoutPreferences';
 import { KeyCode } from '@kit.InputKit';
 import { PreviewPanel } from '../views/PreviewPanel';
@@ -114,6 +117,8 @@ import { DetailLauncher } from '../views/DetailLauncher';
 import { DetailTabItem, DetailTabs } from '../views/DetailTabs';
 
 const DRAWER_MAX_WIDTH: number = 340;
+const LAUNCHER_WIDTH: number = 320;
+const LAUNCHER_GAP: number = 12;
 const CHAT_HEADER_HEIGHT: number = 56;
 const SETTINGS_PAGE_SPRING: ICurve = curves.interpolatingSpring(-1, 1, 360, 34);
 
@@ -130,6 +135,14 @@ class SessionStartupFrame extends FrameCallback {
   onIdle(): void { this.flush(); }
 }
 
+@Extend(NavDestination)
+function pageChrome(label: string, appearance: AppearanceStyle, editing: boolean = false) {
+  .title(label, { systemMaterial: appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
+  .backgroundColor($r('app.color.page_background'))
+  .systemTransition(IS_PC ? NavigationSystemTransitionType.FADE :
+    editing ? NavigationSystemTransitionType.SLIDE_BOTTOM : NavigationSystemTransitionType.DEFAULT)
+}
+
 @Entry
 @Component
 struct Index {
@@ -137,16 +150,18 @@ struct Index {
   @StorageProp('tinybot.privacy.allowed') @Watch('privacyChanged') private privacyAllowed: boolean = false;
   @StorageProp('tinybot.foreground') @Watch('foregroundChanged') private foreground: boolean = false;
   @StorageProp('tinybot.pcWindowVisible') @Watch('pcWindowVisibilityChanged') private pcWindowVisible: boolean = true;
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+  @StorageProp('tinybot.appearance.style') @Watch('navigationMotionChanged') private appearance: AppearanceStyle = new AppearanceStyle();
   @StorageProp('tinybot.locale') @Watch('syncNavigationLocale') private locale: string = 'zh-CN';
   @State private navigationLocale: string = getLocale();
-  @StorageProp('tinybot.freeWindow') @Watch('desktopModeChanged') private desktop: boolean = false;
+  // Window width drives layout. A floating tablet window still needs touch-sized controls.
+  private readonly desktop: boolean = IS_PC;
   @State private deviceGroup: DeviceGroup = new DeviceGroup();
   @State private remoteChat: CollaborationChatViewModel = new CollaborationChatViewModel(this.deviceGroup.sessions);
   @State private app: ChatViewModel = new ChatViewModel();
   @State private account: HuaweiAccount = huaweiAccount;
   @State private windowWidth: number = 0;
-  @State private largeScreen: boolean = false;
+  @State private navigatorRequest: number = 0;
+  @State private largeScreen: boolean = IS_PC;
   @State private windowHeight: number = 0;
   @State private workspaceOpen: boolean = false;
   @State private workspacePresent: boolean = false;
@@ -154,8 +169,11 @@ struct Index {
   @State private browserPresent: boolean = false;
   @State private previewVisible: boolean = false;
   private browserClosing: boolean = false;
+  private workspaceOwnerId: string = '';
   @State private workspacePath: string = '';
+  @State private workspaceFocus: SlideFocusRequest | undefined = undefined;
   @State private workspaceRequest: number = 0;
+  @State private workspaceSearchRequest: number = 0;
   @State private workspaceCloseRequest: number = 0;
   @State private workspaceTabCloseRequest: number = 0;
   // Docked detail panes are tabs. Presence flags above stay the source of truth
@@ -184,6 +202,7 @@ struct Index {
   @State private historyPreferredWidth: number = 0;
   @State private detailPreferredWidth: number = 0;
   private desktopLayoutPreferences?: DesktopLayoutPreferences;
+  @State private enterToSend: boolean = false;
   @State private guideHistorySheet: string = '';
   @State private historySearchRequest: number = 0;
   @StorageProp('tinybot.life-panel.target') @Watch('panelLinkChanged') private panelLink: string = '';
@@ -240,8 +259,11 @@ struct Index {
   private toolMenuOpen: boolean = false;
   @State private rootSection: string = '';
   private toolsOrigin: string = 'productivity';
+  @State private libraryVisible: boolean = false;
   @State private focusDraftRequest: number = 0;
-  @State private settingsSection: string = 'models';
+  @State private modelPickerRequest: number = 0;
+  @State @Watch('settingsSectionChanged') private settingsSection: string = 'models';
+  @State private settingsShift: number = 0;
   @State private settingsPageProgress: number = -1;
   private settingsPagesScrolling: boolean = false;
   @State private settingsSearchTarget: string = '';
@@ -253,9 +275,13 @@ struct Index {
   @State private toolsTab: string = 'memory';
   @State private toolsTabRequest: number = 0;
 
+  private navigationMotionChanged(): void {
+    this.paths.disableAnimation(this.appearance.effectStrength <= 0);
+  }
+
   onPageShow(): void {
     this.reviewDisposed = false;
-    this.paths.disableAnimation(false);
+    this.navigationMotionChanged();
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE_WITH_CARET);
     const wasAllowed = this.privacy.allowed;
     this.privacy.onPageShow();
@@ -535,9 +561,9 @@ struct Index {
       this.closeReviewInvitation(); this.startupBackupDialog?.close();
       this.app.stop(); this.browser.close(); this.showToolScope = false;
       this.voiceRequest = ''; this.paths.clear(); this.rootSection = ''; this.setDrawer(false);
-      this.workspaceOpen = false; this.previewVisible = false; this.previewId = '';
+      this.workspaceOwnerId = ''; this.workspaceOpen = false; this.previewVisible = false; this.previewId = '';
       this.detailAnim++; this.detailPaneOpen = false; this.detailReveal = 0; this.detailClosing = false;
-      this.detailMaximized = false;
+      this.detailMaximized = false; this.showDetailContext = false;
       this.detailClosingLauncher = false; this.detailTabs = []; this.activeDetailTab = '';
       this.workspacePresent = false; this.previewPresent = false; this.browserPresent = false; this.browserClosing = false;
     }
@@ -812,6 +838,7 @@ struct Index {
     this.detailPaneOpen = open;
     this.detailClosing = !open;
     this.detailClosingLauncher = !open && fromLauncher;
+    if (!open) { this.showDetailContext = false; }
     const target = open ? 1 : 0;
     this.getUIContext().animateTo({ duration: this.appearance.effectStrength <= 0 ? 0 :
       this.desktop ? Motion.desktop : open ? Motion.medium : Motion.fast, curve: Motion.standard,
@@ -821,8 +848,14 @@ struct Index {
     this.saveDetailSelection();
   }
 
+  private changeDetailLayout(change: () => void): void {
+    if (this.appearance.effectStrength <= 0) { change(); return; }
+    this.getUIContext().animateTo({ duration: this.desktop || this.appearance.effectStrength <= 0.35 ?
+      Motion.desktop : Motion.medium, curve: Motion.standard }, change);
+  }
+
   private toggleDetailMaximized(): void {
-    this.detailMaximized = !this.detailMaximized;
+    this.changeDetailLayout(() => { this.detailMaximized = !this.detailMaximized; });
   }
 
   // A tab is available while its panel owns content. A preview whose conversation
@@ -870,9 +903,15 @@ struct Index {
   }
 
   private openDetailTab(tab: string): void {
-    if (!this.detailTabs.includes(tab)) { this.detailTabs = this.detailTabs.concat(tab); }
-    this.activeDetailTab = tab;
-    this.showDetailContext = false;
+    const activate = (): void => {
+      if (!this.detailTabs.length) { this.detailMaximized = false; }
+      if (!this.detailTabs.includes(tab)) { this.detailTabs = this.detailTabs.concat(tab); }
+      this.activeDetailTab = tab;
+      this.showDetailContext = false;
+    };
+    // The launcher is already revealed. Animate the new column geometry without replaying its entrance.
+    if (this.detailPaneOpen && !this.detailTabs.length) { this.changeDetailLayout(activate); }
+    else { activate(); }
     this.setDetailPane(true);
     this.getUIContext().getFocusController().clearFocus();
     this.setDrawer(false);
@@ -885,10 +924,15 @@ struct Index {
   }
 
   private removeDetailTab(tab: string): void {
+    const position = this.detailTabs.indexOf(tab);
+    const previousIndex = this.detailTabs.slice(0, Math.max(position, 0)).filter((item) => this.detailTabPresent(item)).length;
     const remaining = this.detailTabs.filter((item: string) => item !== tab);
     this.detailTabs = remaining;
     const available = remaining.filter((item: string) => this.detailTabPresent(item));
-    if (this.activeDetailTab === tab) { this.activeDetailTab = available.length > 0 ? available[0] : ''; }
+    if (this.activeDetailTab === tab) {
+      const next = this.desktop ? Math.min(previousIndex, available.length - 1) : 0;
+      this.activeDetailTab = available[next] || '';
+    }
     if (available.length === 0) { this.setDetailPane(false); }
     else { this.saveDetailSelection(); }
   }
@@ -930,17 +974,56 @@ struct Index {
       .filter((file, index, items) => items.findIndex((item) => item.path === file.path) === index).slice(0, 4);
   }
 
-  private compactDetailLauncher(): boolean {
-    // Below this width the floating card would cover the centered composer.
-    // Keep the outgoing tab in the same layout until its exit completes.
-    const exitingTab = !this.detailPaneOpen && (this.workspacePresent || this.previewPresent || this.browserPresent);
-    return (this.desktop || this.windowWidth >= 1240) &&
-      (this.showDetailContext || (!exitingTab && !this.detailTabsAvailable().length));
+  private openConversationDetails(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    this.showDetailContext = this.detailTabsAvailable().length > 0;
+    if (!this.showDetailContext) { this.detailMaximized = false; }
+    this.setDetailPane(true);
   }
 
-  private compactDetailHeight(): number {
-    const hasContent = this.app.active.records.length > 0 || this.app.sideChats().length > 0;
-    return Math.min(Math.max(160, this.windowHeight - 72), hasContent ? 424 : 258);
+  private compactDetailLauncher(): boolean {
+    // With a tab open, details take its place without moving the divider or the conversation.
+    const exitingTab = !this.detailPaneOpen && (this.workspacePresent || this.previewPresent || this.browserPresent);
+    return (this.desktop || this.windowWidth >= 1240) && !exitingTab && !this.detailTabsAvailable().length;
+  }
+
+  private detailHostVisible(): boolean { return this.detailOpen() && !this.compactDetailLauncher(); }
+
+  private launcherInset(): number {
+    if (!this.detailOpen() || !this.compactDetailLauncher()) { return 0; }
+    const available = this.workbench().chatWidth;
+    const reserve = LAUNCHER_WIDTH + LAUNCHER_GAP * 2;
+    if (available < WorkbenchLayout.CHAT_MIN + reserve) { return 0; }
+    // Move the centered transcript only as far as needed to clear the card.
+    const slack = available - (this.desktop ? 784 : 800);
+    return Math.max(0, Math.min(reserve, 2 * reserve - slack)) * this.detailReveal;
+  }
+
+  @Builder
+  detailLauncher(floating: boolean) {
+    DetailLauncher({ onFiles: () => this.addFilesTab(), onBrowser: () => this.openBrowser(),
+      onConsole: () => this.openLinuxConsole(),
+      desktop: this.desktop, floating: floating, maxHeight: Math.max(128, this.windowHeight - 72),
+      project: this.app.activeProject?.name || this.app.active.displayTitle,
+      sideChatAvailable: this.canCreateSideChat(), onSideChat: () => this.createSideChat(),
+      context: () => { this.detailContext() }, canReturn: this.showDetailContext,
+      showCollapse: this.detailCoversChat() || floating, onBack: () => { this.showDetailContext = false; },
+      onClose: () => { this.setDetailPane(false, true); } })
+  }
+
+  @Builder
+  detailLink(icon: Resource, label: string, compId: string, action: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Space.md }) {
+        SymbolGlyph(icon).fontSize(16).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
+        Text(label).fontFamily(this.appearance.fontFamily).fontSize(14).layoutWeight(1).maxLines(1)
+          .fontColor($r('app.color.text_primary')).ellipsisMode(EllipsisMode.CENTER)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('100%')
+    }.id(compId).width('100%').height(this.desktop ? 34 : 44).borderRadius(Radius.sm)
+      .padding({ left: Space.md, right: Space.md }).backgroundColor(Color.Transparent)
+      .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText(label).bindTips(label, { appearingTime: 550 }).onClick(action)
   }
 
   @Builder
@@ -948,26 +1031,28 @@ struct Index {
     if (this.app.sideChats().length) {
       Text(t('旁聊')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
       ForEach(this.app.sideChats(), (thread: ThreadViewModel) => {
-        Button(thread.records.length ? thread.displayTitle : t('旁聊')).attributeModifier(Btn.textSmall)
-          .id('reopen-side-chat-' + thread.id).width('100%').onClick(() => this.openDetailTab('side:' + thread.id))
+        this.detailLink($r('sys.symbol.text_bubble_left_2'), thread.records.length ? thread.displayTitle : t('旁聊'),
+          'reopen-side-chat-' + thread.id, () => this.openDetailTab('side:' + thread.id))
       }, (thread: ThreadViewModel) => thread.id)
     }
     if (this.recentDetailFiles().length) {
       Text(t('最近产物')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
-      ForEach(this.recentDetailFiles(), (file: PresentedFile) => {
-        Button(file.path).attributeModifier(Btn.textSmall).width('100%').onClick(() => this.openFiles(file.path))
+      ForEach(this.recentDetailFiles(), (file: PresentedFile, index: number) => {
+        this.detailLink($r('sys.symbol.doc_text'), file.path, 'detail-file-' + index, () => this.openFiles(file.path))
       }, (file: PresentedFile) => file.path)
     }
     if (this.desktop && this.recentPreviews().length) {
       Text(t('预览')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
       ForEach(this.recentPreviews(), (preview: BrowserStartPreview) => {
-        Button(preview.title || t('预览')).attributeModifier(Btn.textSmall).width('100%')
-          .onClick(() => this.openPreview(preview.messageId, preview.id))
+        this.detailLink($r('sys.symbol.worldclock'), preview.title || t('预览'), 'detail-preview-' + preview.id,
+          () => this.openPreview(preview.messageId, preview.id))
       }, (preview: BrowserStartPreview) => preview.id)
     }
   }
 
   private workspaceClosed(): void {
+    this.workspaceSearchRequest = 0;
+    this.workspaceOwnerId = '';
     this.workspaceOpen = false;
     this.removeDetailTab('files');
   }
@@ -977,18 +1062,20 @@ struct Index {
     this.removeDetailTab('preview');
   }
 
-  // The strip's add menu activates an existing tab instead of sending another
-  // open request into a mounted editor.
-  private addFilesTab(): void {
-    if (this.detailTabPresent('files')) { this.openDetailTab('files'); return; }
-    this.openFiles();
+  // Reuse an editor only within its workspace. A cancelled discard dialog keeps the old owner.
+  private addFilesTab(find: boolean = false): void {
+    if (!this.detailTabPresent('files') || (this.workspaceOwnerId && this.workspaceOwnerId !== this.app.activeWorkspaceId)) {
+      this.openFiles();
+    } else if (!this.detailTabVisible('files')) { this.openDetailTab('files'); }
+    if (find && this.desktop) { this.workspaceSearchRequest++; }
   }
 
   private toggleDetailPane(): void {
     this.getUIContext().getFocusController().clearFocus();
     if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || this.detailTabsAvailable().length === 0); return; }
-    this.setDetailPane(true);
     const available = this.detailTabsAvailable();
+    if (!available.length) { this.detailMaximized = false; }
+    this.setDetailPane(true);
     if (!available.includes(this.activeDetailTab)) { this.activeDetailTab = available.length > 0 ? available[0] : ''; }
     this.setDrawer(false);
   }
@@ -1009,7 +1096,7 @@ struct Index {
   }
 
   private closeBrowser(): void {
-    this.getUIContext().getFocusController().clearFocus();
+    if (this.currentDetailTab() === 'browser') { this.getUIContext().getFocusController().clearFocus(); }
     this.browser.takeOver();
     this.browserClosing = this.browserPresent;
     this.hideBrowserTab();
@@ -1053,23 +1140,28 @@ struct Index {
     try {
       const preferences = new DesktopLayoutPreferences(context);
       this.historyCollapsed = preferences.historyCollapsed();
+      this.enterToSend = preferences.enterToSend();
       this.historyPreferredWidth = preferences.paneWidth(false);
       this.detailPreferredWidth = preferences.paneWidth(true);
       this.desktopLayoutPreferences = preferences;
     } catch (error) { Diagnostics.log('error', 'navigation', 'desktop_layout_load_failed', undefined, error as Error); }
   }
 
-  private desktopModeChanged(): void {
-    this.largeScreen = this.desktop || this.windowWidth >= WorkbenchLayout.WORKBENCH_MIN;
-    if (this.desktop && this.session && !this.desktopLayoutPreferences) {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.restoreDesktopLayout(context);
+  private setEnterToSend(enabled: boolean): void {
+    if (!this.desktop || this.enterToSend === enabled) { return; }
+    try {
+      if (!this.desktopLayoutPreferences) { throw new Error('Desktop preferences unavailable'); }
+      this.desktopLayoutPreferences.saveEnterToSend(enabled);
+      this.enterToSend = enabled;
+    } catch (error) {
+      Diagnostics.log('error', 'navigation', 'send_shortcut_save_failed', undefined, error as Error);
+      this.shortcutNotice(t('无法保存发送快捷键，请重试。'));
     }
   }
 
   private saveDetailSelection(): void {
     const preferences = this.desktopLayoutPreferences;
-    if (!this.desktop || !preferences) { return; }
+    if (!this.desktop || !preferences || this.showDetailContext) { return; }
     const tab = this.currentDetailTab();
     try {
       if (this.detailPaneOpen && (tab === 'files' || tab === 'preview' || tab.startsWith('side:'))) {
@@ -1129,7 +1221,7 @@ struct Index {
       case 'workspace':
         if (!this.app.busy) {
           if (this.drawerOpen) { this.setDrawer(false); }
-          this.addFilesTab();
+          this.addFilesTab(true);
         }
         break;
       case 'help':
@@ -1144,7 +1236,7 @@ struct Index {
     this.keyboardShortcutsOpen = true;
     try {
       this.keyboardShortcutsDialog = new CustomDialogController({
-        builder: KeyboardShortcutsDialog({ desktop: this.largeScreen }),
+        builder: KeyboardShortcutsDialog({ desktop: this.desktop, commandSearch: this.largeScreen, enterToSend: this.enterToSend }),
         autoCancel: true, alignment: DialogAlignment.Center, width: width > 0 ? width : undefined,
         cornerRadius: Radius.xl, backgroundColor: $r('app.color.page_background'),
         systemMaterial: this.appearance.noMaterial,
@@ -1154,8 +1246,7 @@ struct Index {
     } catch (error) {
       this.keyboardShortcutsDialog = undefined; this.keyboardShortcutsOpen = false;
       Diagnostics.log('error', 'navigation', 'keyboard_shortcuts_open_failed', undefined, error as Error);
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
-        message: t('界面操作失败：') + (error as Error).message });
+      this.shortcutNotice(t('界面操作失败：') + (error as Error).message);
     }
   }
 
@@ -1174,6 +1265,13 @@ struct Index {
       if (project) { items.push(new DesktopCommandItem('standalone', t('新建普通对话'))); }
       items.push(new DesktopCommandItem('history', t('搜索对话')));
     }
+    if (!this.remoteChat.device && !this.detailCoversChat()) {
+      if (this.app.active.records.length) { items.push(new DesktopCommandItem('find', t('在对话中查找'))); }
+      if (!this.app.active.archived) { items.push(new DesktopCommandItem('focus', t('聚焦消息输入框'))); }
+      if (this.desktop && !this.app.active.archived && !this.app.busy && !this.app.saveError) {
+        items.push(new DesktopCommandItem('model', t('选择模型'), this.app.active.modelRef?.modelId || ''));
+      }
+    }
     if (!this.app.busy) { items.push(new DesktopCommandItem('files', t('工作区文件'))); }
     if (!this.browser.permissionSaving && !this.app.saveError) { items.push(new DesktopCommandItem('browser', t('应用内浏览器'))); }
     items.push(new DesktopCommandItem('linux-console', t('Linux 终端')),
@@ -1182,10 +1280,10 @@ struct Index {
       new DesktopCommandItem('life-panels', t('生活看板')), new DesktopCommandItem('settings', t('设置')),
       new DesktopCommandItem('help', t('键盘快捷键')));
     if (this.canCreateSideChat()) { items.push(new DesktopCommandItem('side-chat', t('新建旁聊'))); }
-    const shortcuts = chatShortcuts(true);
+    const shortcuts = chatShortcuts(this.desktop, this.largeScreen);
     for (const item of items) {
-      if (item.action === 'files' || item.action === 'new-chat' || item.action === 'settings' || item.action === 'help') {
-        const action = item.action === 'files' ? 'workspace' : item.action;
+      const action = item.action === 'files' ? 'workspace' : item.action;
+      if (action !== 'history') {
         item.shortcut = shortcuts.find(shortcut => shortcut.action === action)?.chord || '';
       }
     }
@@ -1200,9 +1298,10 @@ struct Index {
     const width = Math.min(560, WorkbenchLayout.dialogWidth(this.windowWidth));
     try {
       this.desktopCommandsDialog = new CustomDialogController({
-        builder: DesktopCommandDialog({ app: this.app, commands: this.desktopCommands(),
+        builder: DesktopCommandDialog({ app: this.app, desktop: this.desktop, commands: this.desktopCommands(),
           onChoose: (item: DesktopCommandItem) => { this.chosenDesktopCommand = item; } }),
-        autoCancel: true, alignment: DialogAlignment.Center, width: width > 0 ? width : undefined,
+        autoCancel: true, alignment: this.desktop ? DialogAlignment.Top : DialogAlignment.Center,
+        offset: this.desktop ? { dx: 0, dy: '14%' } : undefined, width: width > 0 ? width : undefined,
         cornerRadius: Radius.lg, backgroundColor: $r('app.color.page_background'), systemMaterial: this.appearance.noMaterial,
         onDidDisappear: () => {
           const command = this.chosenDesktopCommand;
@@ -1222,10 +1321,14 @@ struct Index {
     }
   }
 
+  private shortcutNotice(message: string): void {
+    try { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
+    catch (error) { Diagnostics.log('warn', 'navigation', 'shortcut_notice_failed', undefined, error as Error); }
+  }
+
   private desktopCommandFailed(error: Error): void {
     Diagnostics.log('error', 'navigation', 'desktop_command_failed', undefined, error);
-    this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
-      message: t('界面操作失败：') + error.message });
+    this.shortcutNotice(t('界面操作失败：') + error.message);
   }
 
   private async runDesktopCommand(item: DesktopCommandItem): Promise<void> {
@@ -1246,7 +1349,12 @@ struct Index {
           this.openHistorySearch();
         }
         break;
-      case 'files': if (!this.app.busy) { this.addFilesTab(); } break;
+      case 'find': if (!this.remoteChat.device && !this.detailCoversChat()) { this.navigatorRequest++; } break;
+      case 'focus': if (!this.remoteChat.device && !this.detailCoversChat()) { this.focusDraftRequest++; } break;
+      case 'model': if (this.desktop && !this.remoteChat.device && !this.detailCoversChat()) { this.modelPickerRequest++; } break;
+      case 'files':
+        if (!this.app.busy) { this.addFilesTab(true); }
+        break;
       case 'browser': if (!this.app.saveError) { this.openBrowser(); } break;
       case 'linux-console': this.openLinuxConsole(); break;
       case 'detail': this.toggleDetailPane(); break;
@@ -1314,6 +1422,11 @@ struct Index {
     if (width <= 0 || width === this.windowWidth) { return; }
     this.windowWidth = width;
     this.largeScreen = this.desktop || width >= WorkbenchLayout.WORKBENCH_MIN;
+    if (!this.largeScreen && this.detailPaneOpen) {
+      // A compact touch window has no launcher. Reveal the retained tab or the chat.
+      this.showDetailContext = false;
+      if (!this.currentDetailTab()) { this.setDetailPane(false, true); }
+    }
     if (this.desktop ? this.workbench().expanded : this.workbench().historyWidth > 0) {
       // Invalidate any closing animation; the same history host becomes the sidebar.
       this.drawerAnimation++; this.drawerOpen = false; this.drawerDragging = false;
@@ -1324,7 +1437,8 @@ struct Index {
   private handleWorkbenchEscape(event: KeyEvent): void {
     if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE || this.paths.size() > 0) { return; }
     if (this.drawerOpen) { this.setDrawer(false); }
-    else if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || !this.currentDetailTab()); }
+    else if (this.detailPaneOpen && this.showDetailContext) { this.showDetailContext = false; }
+    else if (this.detailPaneOpen) { this.setDetailPane(false, !this.currentDetailTab()); }
     else { return; }
     event.stopPropagation();
   }
@@ -1348,6 +1462,7 @@ struct Index {
       this.setDrawer(false);
       return true;
     }
+    if (this.detailPaneOpen && this.showDetailContext) { this.showDetailContext = false; return true; }
     if (this.detailPaneOpen && active === 'preview' && this.hasPreview()) { this.closePreview(); return true; }
     if (this.detailPaneOpen && active === 'files' && this.workspaceOpen) { this.workspaceCloseRequest++; return true; }
     if (this.detailPaneOpen) { this.setDetailPane(false, this.detailTabsAvailable().length === 0); return true; }
@@ -1438,7 +1553,9 @@ struct Index {
     this.drawerOpen = open;
     if (open) { this.drawerContentActive = true; }
     const animation = ++this.drawerAnimation;
-    this.getUIContext().animateTo({ duration: Motion.drawer, curve: Motion.drawerCurve, onFinish: () => {
+    const duration = this.appearance.effectStrength <= 0 ? 0 :
+      this.desktop || this.appearance.effectStrength <= 0.35 ? Motion.fast : Motion.drawer;
+    this.getUIContext().animateTo({ duration, curve: Motion.drawerCurve, onFinish: () => {
       if (animation === this.drawerAnimation && !this.drawerOpen && !this.drawerDragging) {
         this.drawerContentActive = false;
       }
@@ -1493,11 +1610,11 @@ struct Index {
     return this.confirmProviderDiscard(onDiscard);
   }
 
-  private returnFromSettings(confirmed: boolean = false): void {
+  private returnFromSettings(confirmed: boolean = false, resume: () => void = () => this.revealChat()): void {
     if (this.paths.getAllPathName().includes('provider') && !confirmed &&
-      this.confirmProviderDiscard(() => this.returnFromSettings(true))) { return; }
+      this.confirmProviderDiscard(() => this.returnFromSettings(true, resume))) { return; }
     if (this.app.busy) { return; }
-    this.revealChat();
+    resume();
   }
 
   private selectSettingsSection(section: string, confirmed: boolean = false): void {
@@ -1506,6 +1623,13 @@ struct Index {
     this.settingsSearchTarget = '';
     this.settingsSection = section;
     this.openSettings(true);
+  }
+
+  private settingsSectionChanged(): void {
+    if (!this.desktop || !this.settingsActive || this.settingsSearchOpen) { return; }
+    Motion.swap(this.getUIContext(), this.appearance.effectStrength, true, (value: number) => {
+      this.settingsShift = value;
+    });
   }
 
   private settingsPageChanged(index: number): void {
@@ -1616,7 +1740,7 @@ struct Index {
       case 'boards': this.openLifePanels(); return;
       case 'shortcuts': this.showKeyboardShortcuts(); return;
       case 'history-search': if (this.app.canNavigate) { this.openHistorySearch(); return; } break;
-      case 'workspace': if (!busy) { this.openFiles(); return; } break;
+      case 'workspace': if (!busy) { this.addFilesTab(); return; } break;
       case 'browser': if (!this.browser.permissionSaving && !this.app.saveError) { this.openBrowser(); return; } break;
       case 'branches': if (!busy) { this.paths.pushPath({ name: 'branches' }); return; } break;
       case 'share-chat': if (!busy) { this.openConversationShare(); return; } break;
@@ -1637,7 +1761,11 @@ struct Index {
   }
 
   private selectSettingsResult(item: SettingsSearchItem): void {
-    if (item.route) { this.openSettingPage(item.route, item.param); return; }
+    if (item.route) {
+      if (this.desktop) { this.settingsSection = item.section; }
+      this.openSettingPage(item.route, item.param);
+      return;
+    }
     this.closeSettingsSearch();
     this.settingsSection = item.section;
     this.settingsSearchTarget = item.id;
@@ -1706,8 +1834,9 @@ struct Index {
     } finally { this.ratingOpen = false; }
   }
 
-  private openFiles(path: string = ''): void {
+  private openFiles(path: string = '', annotation?: FileAnnotation): void {
     this.getUIContext().getFocusController().clearFocus();
+    this.workspaceFocus = annotation ? { requestId: this.workspaceRequest + 1, threadId: this.app.active.id, annotation: annotation } : undefined;
     this.workspacePath = path; this.workspaceRequest++; this.workspaceOpen = true;
     this.openDetailTab('files');
   }
@@ -1790,26 +1919,31 @@ struct Index {
     Menu() {
       if (!this.remoteChat.device) {
       MenuItemGroup({ header: this.moreMenuHeader }) {
+        if (this.app.active.records.length > 0) {
+          MenuItem(() => this.moreMenuContent($r('sys.symbol.magnifyingglass'), t('在对话中查找')))
+            .id('open-conversation-search').onClick(() => { this.navigatorRequest++; })
+        }
         MenuItem(() => this.moreMenuContent($r('sys.symbol.wrench_and_screwdriver'),
           t('工具范围：{0}', [agentModeName(this.app.active.agentMode)]))).id('open-tool-scope')
           .enabled(this.app.ready && !this.app.busy && !this.app.active.archived && this.app.saveError.length === 0)
           .onClick(() => { this.showToolScope = true; })
         MenuItem(() => this.moreMenuContent($r('sys.symbol.folder'), t('工作区文件')))
-          .enabled(!this.app.busy).onClick(() => this.openFiles())
+          .enabled(!this.app.busy).onClick(() => this.addFilesTab())
         if (this.largeScreen) {
           MenuItem(() => this.moreMenuContent($r('sys.symbol.worldclock'), t('应用内浏览器')))
-            .id('open-browser').enabled(this.app.ready).onClick(() => this.openBrowser())
+            .id('open-browser').enabled(this.app.ready && !this.browser.permissionSaving && this.app.saveError.length === 0)
+            .onClick(() => this.openBrowser())
           MenuItem(() => this.moreMenuContent($r('sys.symbol.code_square'), t('Linux 终端')))
             .id('open-linux-console').enabled(this.app.ready).onClick(() => this.openLinuxConsole())
           MenuItem(() => this.moreMenuContent($r('sys.symbol.ellipsis_message'), t('会话详情')))
-            .id('open-conversation-detail').enabled(this.app.ready).onClick(() => {
-              this.activeDetailTab = '';
-              this.showDetailContext = true;
-              this.setDetailPane(true);
-            })
+            .id('open-conversation-detail').enabled(this.app.ready).onClick(() => this.openConversationDetails())
         } else {
           MenuItem(() => this.moreMenuContent($r('sys.symbol.worldclock'), t('浏览器与 Linux')))
             .id('open-browser').enabled(this.app.ready).onClick(() => this.openUtilityMenu())
+        }
+        if (!this.largeScreen && this.currentDetailTab().startsWith('side:')) {
+          MenuItem(() => this.moreMenuContent($r('sys.symbol.text_bubble_left_2'), t('旁聊')))
+            .id('resume-side-chat').enabled(this.app.ready).onClick(() => this.toggleDetailPane())
         }
         MenuItem(() => this.moreMenuContent($r('app.media.message_branch'), t('分支关系'), true))
           .enabled(!this.app.busy).onClick(() => this.paths.pushPath({ name: 'branches' }))
@@ -1836,6 +1970,32 @@ struct Index {
   }
 
   @Builder
+  desktopSettingsTitle() {
+    Row({ space: 10 }) {
+      if (!this.workbench().expanded || this.paths.size() > 1) {
+        IconButton({ chevron: 'left', label: t('返回'), compId: 'settings-back', diameter: 36,
+          onTap: () => { this.paths.pop(); } })
+      }
+      Text(this.workbench().expanded ? settingsSectionTitle(this.settingsSection) : t('设置'))
+        .fontFamily(this.appearance.fontFamily).fontSize(21).fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
+          Text(t('搜索设置')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
+          Keycap({ chord: 'Ctrl+F' })
+        }.accessibilityLevel('no-hide-descendants')
+      }.id('open-settings-search').height(34).padding({ left: 12, right: 8 }).borderRadius(Radius.md)
+        .backgroundColor($r('app.color.surface_variant')).hoverEffect(HoverEffect.Highlight)
+        .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+        .accessibilityText(t('搜索设置') + ' · Ctrl+F').enabled(this.settingsActive && this.foreground)
+        .keyboardShortcut('f', [ModifierKey.CTRL], () => this.openSettingsSearch())
+        .onClick(() => this.openSettingsSearch())
+    }.attributeModifier(PageStyles.form).height(60).padding({ left: Space.page, right: Space.page })
+  }
+
+  @Builder
   settingsTitle() {
     Row({ space: Space.sm }) {
       IconButton({ chevron: 'left', label: t('返回'), compId: 'settings-back', diameter: 44,
@@ -1847,7 +2007,7 @@ struct Index {
             .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%').padding({ right: 56 })
         }
-        SearchPill({ open: this.settingsSearchOpen, opensLeft: true, expandedWidth: this.settingsSearchWidth,
+        SearchPill({ open: this.settingsSearchOpen, expandedWidth: this.settingsSearchWidth,
           label: t('搜索设置'), value: this.settingsSearchQuery, maxLength: 120,
           pillId: 'settings-search-pill', toggleId: 'open-settings-search',
           inputId: 'settings-search-input', closeId: 'close-settings-search', onOpen: () => this.openSettingsSearch(),
@@ -1861,6 +2021,7 @@ struct Index {
   @Builder
   settingsContent(section: string) {
     SettingsPanel({ app: this.app, section: section, settings: this.app.settings, account: this.account,
+      desktop: this.desktop, titled: this.desktop && this.workbench().expanded,
       active: this.settingsActive && this.foreground && !this.settingsSearchOpen && section === this.settingsSection,
       viewportId: 'settings-items-' + section, searchTarget: section === this.settingsSection ? this.settingsSearchTarget : '',
       onAccount: () => this.openSettingPage('account'),
@@ -1894,10 +2055,11 @@ struct Index {
       }, (item: SettingsCategory) => item.key)
     }.id('settings-pages').width('100%').layoutWeight(1).clip(true)
       .index(settingsCategoryIndex(this.settingsSection)).loop(false).indicator(false).cachedCount(1)
-      .disableSwipe(!this.settingsActive || !this.foreground || this.settingsSearchOpen)
+      .disableSwipe(this.desktop || !this.settingsActive || !this.foreground || this.settingsSearchOpen)
+      .opacity(1 - 0.36 * this.settingsShift).translate({ y: 4 * this.settingsShift })
       .effectMode(this.appearance.effectStrength > 0 ? EdgeEffect.Spring : EdgeEffect.None)
-      .duration(this.appearance.effectStrength > 0 ? Motion.medium : 0)
-      .curve(this.appearance.effectStrength > 0 ? SETTINGS_PAGE_SPRING : Curve.Linear)
+      .duration(this.desktop || this.appearance.effectStrength <= 0 ? 0 : this.appearance.effectStrength <= 0.35 ? Motion.fast : Motion.medium)
+      .curve(!this.desktop && this.appearance.effectStrength > 0 ? SETTINGS_PAGE_SPRING : Curve.Linear)
       .onContentDidScroll((_selected: number, index: number, position: number) => this.settingsPageScrolled(index, position))
       .onScrollStateChanged((state: ScrollState) => this.settingsPageScrollState(state))
       .onChange((index: number) => this.settingsPageChanged(index))
@@ -1912,6 +2074,7 @@ struct Index {
           onOpenChat: (device: GroupDevice, thread: string, draft?: string) => this.openRemoteChat(device, thread, draft),
           onBack: () => { this.paths.pop(); } })
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
+        .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
         .onShown(() => { this.deviceGroupVisible = true; })
         .onHidden(() => { this.deviceGroupVisible = false; })
     } else if (name === 'onboarding') {
@@ -1922,6 +2085,7 @@ struct Index {
           onClose: (completed: boolean) => this.closeOnboarding(completed),
           onLegal: (page: string) => { this.openSupport(page); } })
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
+        .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
         .onBackPressed(() => { this.onboardingBackRequest++; return true; })
         .onShown(() => { this.onboardingActive = true; })
         .onHidden(() => { this.onboardingActive = false; })
@@ -1937,20 +2101,17 @@ struct Index {
     } else if (name === 'life-panels') {
       LifePanelsPanel({ app: this.app, onShown: () => { this.rootSection = 'life-panels'; }, onChat: () => this.revealChat(), requestedTarget: this.lifePanelTarget })
     } else if (name === 'branches') {
-      NavDestination() { BranchesPanel({ app: this.app, onSelected: () => this.paths.clear() }) }.title(t("会话分支"), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      NavDestination() { BranchesPanel({ app: this.app, onSelected: () => this.paths.clear() }) }.pageChrome(t("会话分支"), this.appearance)
     } else if (name === 'appearance') {
       NavDestination() { AppearancePanel({ onChoice: (choice: string) => { this.paths.pushPath({ name: 'appearance-choice', param: choice }); } }) }
-        .title(t('界面与外观'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+        .pageChrome(t('界面与外观'), this.appearance)
     } else if (name === 'appearance-choice') {
       NavDestination() { AppearancePanel({ choice: param as string, onDone: () => { this.paths.pop(); } }) }
-        .title(appearanceChoiceTitle(param as string), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+        .pageChrome(appearanceChoiceTitle(param as string), this.appearance)
     } else if (name === 'language') {
-      NavDestination() { LanguagePanel({ app: this.app }) }.title(t('语言'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      NavDestination() { LanguagePanel({ app: this.app }) }.pageChrome(t('语言'), this.appearance)
     } else if (name === 'model-settings') {
-      NavDestination() { ModelSettingsPanel({ app: this.app }) }.title(t('模型分工与能力'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      NavDestination() { ModelSettingsPanel({ app: this.app }) }.pageChrome(t('模型分工与能力'), this.appearance)
     } else if (name === 'image-generation') {
       NavDestination() {
         ImageGenerationPanel({ app: this.app, onSaved: () => { this.paths.pop(); },
@@ -1963,17 +2124,16 @@ struct Index {
               if (added?.enabled) { onReturn(added); }
             } });
           } })
-      }.title(t('图片生成'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('图片生成'), this.appearance)
     } else if (name === 'backup') {
       NavDestination() {
         BackupPanel({ app: this.app, onWebDav: () => this.paths.pushPath({ name: 'webdav-backup' }),
           onLogin: () => this.paths.pushPath({ name: 'account' }) })
-      }.title(t('备份与恢复'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('备份与恢复'), this.appearance)
     } else if (name === 'webdav-backup') {
       NavDestination() {
         WebDavBackupPanel({ app: this.app, onLogin: () => this.paths.pushPath({ name: 'account' }) })
-      }.title(t('WebDAV'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('WebDAV'), this.appearance)
         .onBackPressed(() => {
           if (param !== 'project') { return false; }
           // NavPathStack only calls onPop when a result is supplied.
@@ -1981,80 +2141,77 @@ struct Index {
           return true;
         })
     } else if (name === 'usage') {
-      NavDestination() { UsagePanel({ app: this.app }) }.title(t('Token 用量'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      NavDestination() { UsagePanel({ app: this.app }) }.pageChrome(t('Token 用量'), this.appearance)
     } else if (name === 'storage') {
       NavDestination() {
         StoragePanel({ app: this.app, onCategory: (id: string) => { this.paths.pushPath({ name: 'storage-category', param: id }); } })
-      }.title(t('存储空间'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('存储空间'), this.appearance)
     } else if (name === 'storage-category') {
       NavDestination() {
         StorageCategoryPanel({ app: this.app, category: param as string })
-      }.title(t(storageCategoryKey(param as string)), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t(storageCategoryKey(param as string)), this.appearance)
     } else if (name === 'sandbox-management') {
       NavDestination() {
         SandboxManagementPanel({ readOnly: this.app.productivity.options?.readOnly === true, onConsole: () => this.openLinuxConsole(),
           workspaceId: this.app.ready ? this.app.activeWorkspaceId : '', projectName: this.app.activeProject?.name || '' })
-      }
-        .title(t('沙盒管理'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('沙盒管理'), this.appearance)
     } else if (name === 'productivity') {
       NavDestination() { ProductivityPanel({ app: this.app, tab: (param as string) || 'memory',
+        desktop: this.desktop, panelWidth: this.workbench().chatWidth, active: this.libraryVisible,
         requestedTab: this.toolsTab, tabRequest: this.toolsTabRequest, onUse: () => { this.paths.clear(); },
         onEdit: (tab: string, id: string, onReturn: (warning: string) => void) => {
           const request: ProductivityEditorRoute = { tab: tab, id: id };
           this.paths.pushPath({ name: 'productivity-editor', param: request,
             onPop: (info: PopInfo) => { onReturn(typeof info.result === 'string' ? info.result : ''); } });
         } }) }
-        .onShown(() => { this.rootSection = this.toolsOrigin; })
-        .title(t("记忆与工具"), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+        .onShown(() => { this.rootSection = this.toolsOrigin; this.libraryVisible = true; })
+        .onHidden(() => { this.libraryVisible = false; })
+        .pageChrome(t("记忆与工具"), this.appearance)
     } else if (name === 'productivity-editor') {
       NavDestination() {
         ProductivityPanel({ app: this.app, tab: (param as ProductivityEditorRoute).tab, entryId: (param as ProductivityEditorRoute).id,
           editorOnly: true, onClose: (warning: string) => { this.paths.pop(warning); } })
-      }.title(productivityEditorTitle((param as ProductivityEditorRoute).tab, (param as ProductivityEditorRoute).id), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background')).onBackPressed(() => this.app.busy)
+      }.pageChrome(productivityEditorTitle((param as ProductivityEditorRoute).tab, (param as ProductivityEditorRoute).id), this.appearance, true).onBackPressed(() => this.app.busy)
     } else if (name === 'mail-settings') {
       NavDestination() { MailSettingsPanel() }
-        .title(t('邮箱连接'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+        .pageChrome(t('邮箱连接'), this.appearance)
     } else if (name === 'knowledge-base-settings') {
       NavDestination() {
         KnowledgeBaseSettingsPanel({ onIma: (onReturn: () => void) => {
           if (knowledgeBaseAccess.enabled) { this.paths.pushPath({ name: 'ima-settings', onPop: (_info: PopInfo) => onReturn() }); }
         } })
-      }.title(t('知识库'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('知识库'), this.appearance)
     } else if (name === 'ima-settings') {
       NavDestination() { ImaSettingsPanel() }
-        .title(t('腾讯 ima 知识库'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+        .pageChrome(t('腾讯 ima 知识库'), this.appearance)
     } else if (name === 'search-settings') {
       NavDestination() {
         SearchSettingsPanel({ app: this.app, onEdit: (request: SearchProviderRoute, onReturn: (draft?: SearchEditorDraft) => void) => {
           this.paths.pushPath({ name: 'search-provider', param: request,
             onPop: (info: PopInfo) => { onReturn(info.result as SearchEditorDraft | undefined); } });
         } })
-      }.title(t('搜索服务'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('搜索服务'), this.appearance)
     } else if (name === 'search-provider') {
       NavDestination() {
         SearchProviderPanel({ app: this.app, request: param as SearchProviderRoute,
           onDone: (draft?: SearchEditorDraft) => { this.paths.pop(draft); } })
-      }.title(searchProviderName((param as SearchProviderRoute).provider), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .backgroundColor($r('app.color.page_background'))
+      }.pageChrome(searchProviderName((param as SearchProviderRoute).provider), this.appearance)
     } else if (name === 'share-conversation') {
       ConversationSharePanel({ data: param as ConversationShareData })
     } else if (name === 'files') {
-      WorkspacePanel({ app: this.app, initialPath: (param as string) || '' })
+      WorkspacePanel({ app: this.app, desktop: this.desktop, initialPath: (param as string) || '' })
     } else if (name === 'image-file') {
-      WorkspacePanel({ app: this.app, initialPath: param as string, directImage: true, onClose: () => { this.paths.pop(); } })
+      WorkspacePanel({ app: this.app, desktop: this.desktop, initialPath: param as string, directImage: true, onClose: () => { this.paths.pop(); } })
     } else if (name === 'account') {
       NavDestination() {
         HuaweiAccountPanel({ account: this.account, taskBusy: this.app.sharedBusy, onSupport: (page: string) => this.openSupport(page) })
-      }.title(t('华为账号'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('华为账号'), this.appearance)
     } else if (name === 'settings') {
       NavDestination() {
         Column() {
-          this.settingsTitle()
+          if (this.desktop) {
+            if (!this.settingsSearchOpen) { this.desktopSettingsTitle() }
+          } else { this.settingsTitle() }
           Stack() {
             Column() {
               if (!this.workbench().expanded) {
@@ -2065,14 +2222,23 @@ struct Index {
             }.width('100%').height('100%').visibility(this.settingsSearchOpen ? Visibility.Hidden : Visibility.Visible)
               .accessibilityLevel(this.settingsSearchOpen ? 'no-hide-descendants' : 'auto').enabled(!this.settingsSearchOpen)
             if (this.settingsSearchOpen) {
-              SettingsSearchPanel({ app: this.app, query: this.settingsSearchQuery,
+              SettingsSearchPanel({ app: this.app, query: this.settingsSearchQuery, desktop: this.desktop,
+                onInputVisible: () => this.focusSettingsSearch(), onClose: () => { this.closeSettingsSearch(); },
+                onChange: (value: string) => this.updateSettingsSearch(value),
                 onSelect: (item: SettingsSearchItem) => this.selectSettingsResult(item) })
             }
           }.width('100%').layoutWeight(1)
         }.width('100%').height('100%')
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
+        .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
         .onBackPressed(() => this.closeSettingsSearch())
-        .onShown(() => { this.settingsActive = true; this.rootSection = 'settings'; })
+        .onShown(() => {
+          this.settingsActive = true; this.rootSection = 'settings';
+          if (this.desktop && this.settingsSearchOpen) {
+            this.settingsSearchFocusPending = true;
+            this.focusSettingsSearch();
+          }
+        })
         .onHidden(() => { this.settingsActive = false; this.settingsPageScrollState(ScrollState.Idle); })
         .onDisAppear(() => { this.closeSettingsSearch(); })
     } else if (name === 'provider-presets') {
@@ -2081,17 +2247,17 @@ struct Index {
           onEditProvider: (_id: string, preset: string) => {
             if (this.app.beginProvider(preset, '')) { this.paths.replacePath({ name: 'provider' }); }
           } })
-      }.title(t('添加模型服务'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('添加模型服务'), this.appearance)
     } else if (name === 'support') {
       NavDestination() {
         SupportPanel({ page: param as string,
           onOpen: (page: string) => this.openSupport(page), onClose: () => { this.paths.pop(); } })
-      }.title(supportTitle(param as string), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
-        .hideTitleBar((param as string) === 'feedback').backgroundColor($r('app.color.page_background'))
+      }.pageChrome(supportTitle(param as string), this.appearance)
+        .hideTitleBar((param as string) === 'feedback')
     } else if (name === 'user-document') {
       NavDestination() {
         UserDocumentPanel({ app: this.app, settings: this.app.settings, onSaved: () => { this.paths.pop(); } })
-      }.title(t('称呼与回答偏好'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('称呼与回答偏好'), this.appearance)
         .onHidden(() => { this.app.settings.userDocument = this.app.config.userDocument || ''; })
     } else if (name === 'skills') {
       NavDestination() {
@@ -2099,17 +2265,17 @@ struct Index {
           this.app.beginSkill(skill);
           this.paths.pushPath({ name: 'skill-editor' });
         }, onUse: () => { this.paths.clear(); } })
-      }.title('Skills', { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome('Skills', this.appearance)
     } else if (name === 'skill-editor') {
       NavDestination() {
         SkillEditorPanel({ app: this.app, editor: this.app.skillEditor, onSaved: () => { this.paths.pop(); } })
-      }.title(this.app.skillEditor.originalName.length > 0 ? t("编辑 Skill") : t("添加 Skill"), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(this.app.skillEditor.originalName.length > 0 ? t("编辑 Skill") : t("添加 Skill"), this.appearance, true)
     } else if (name === 'provider') {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, active: this.providerEditorActive && this.foreground, onSaved: () => { this.paths.pop(); },
           onModels: (error: string) => { this.paths.pushPath({ name: 'provider-models', param: error }); },
           onDiscovered: (models: string[]) => { this.paths.pushPath({ name: 'provider-discovery', param: models }); } })
-      }.title(this.app.providerEditor.id.length > 0 ? t("编辑服务") : t("添加服务"), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(this.app.providerEditor.id.length > 0 ? t("编辑服务") : t("添加服务"), this.appearance, true)
         .onWillShow(() => { this.providerEditorActive = true; })
         .onWillHide(() => { this.providerEditorActive = false; })
         .onBackPressed(() => this.confirmProviderDiscard(() => { this.paths.pop(); }))
@@ -2117,12 +2283,12 @@ struct Index {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, page: 'models', initialModelError: (param as string) || '',
           onSaved: () => { this.paths.pop(); } })
-      }.title(t('管理模型'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('管理模型'), this.appearance)
     } else if (name === 'provider-discovery') {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, page: 'discovery', foundModels: param as string[],
           onSaved: () => { this.paths.pop(); } })
-      }.title(t('添加模型'), { systemMaterial: this.appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') }).backgroundColor($r('app.color.page_background'))
+      }.pageChrome(t('添加模型'), this.appearance)
     }
   }
 
@@ -2172,32 +2338,6 @@ struct Index {
   header() {
     if (this.largeScreen) {
       this.desktopHeader()
-    } else if (this.windowWidth >= 840) {
-      // On the plain tablet title surface, API-26 light-sense material erases
-      // the control fill; keep an opaque tint and reserve material for phones.
-      Row({ space: 4 }) {
-        IconButton({ animatedIcon: 'panelLeft', animatedSelected: this.workbench().expanded || this.drawerOpen,
-          label: this.workbench().expanded || this.drawerOpen ? t('收起会话栏') : t('展开会话列表'), compId: 'open-history',
-          tint: this.workbench().expanded || this.drawerOpen ? this.appearance.accent : $r('app.color.text_primary'),
-          fill: $r('app.color.surface_variant'), disabled: !this.app.ready, onTap: () => this.toggleHistory() })
-        this.executionButton()
-        Blank().layoutWeight(1)
-        if (this.remoteChat.device || this.app.active.records.length > 0) {
-          Button({ type: ButtonType.Circle, stateEffect: true }) {
-            SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_secondary')])
-          }.id('workbench-chat-more').width(44).height(44).borderRadius(22)
-            .backgroundColor($r('app.color.surface_variant'))
-            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-            .accessibilityText(t('会话操作')).bindTips(t('会话操作'), { appearingTime: 550 })
-            .enabled(this.app.ready).bindMenu(this.moreMenu, { systemMaterial: this.appearance.menu, mask: false })
-          IconButton({ animatedIcon: 'panelRight', animatedSelected: this.detailPaneOpen,
-            label: this.detailPaneOpen ? t('关闭侧栏') : t('打开侧栏'), compId: 'workbench-toggle-detail',
-            tint: this.detailPaneOpen ? this.appearance.accent : $r('app.color.text_primary'),
-            fill: $r('app.color.surface_variant'),
-            disabled: !this.app.ready, onTap: () => this.toggleDetailPane() })
-        }
-      }.width('100%').height(CHAT_HEADER_HEIGHT).padding({ left: 12, right: 12 })
-        .hitTestBehavior(HitTestMode.Transparent)
     } else { this.phoneHeader() }
   }
 
@@ -2210,16 +2350,33 @@ struct Index {
         diameter: this.desktop ? 36 : 44, iconSize: 18, fill: $r('app.color.surface'),
         disabled: !this.app.ready, onTap: () => this.toggleHistory() })
       this.executionButton()
-      Row({ space: 6 }) {
-        if (!this.remoteChat?.device && this.app.ready && this.workbench().chatWidth >= 540) {
+      Row({ space: 2 }) {
+        if (!this.remoteChat?.device && this.app.ready && this.workbench().chatWidth >= 560) {
           Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
-            .fontColor($r('app.color.text_secondary')).maxLines(1).constraintSize({ maxWidth: 150 })
+            .fontColor($r('app.color.text_secondary')).maxLines(1).constraintSize({ maxWidth: 128 })
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text('/').fontSize(13).fontColor($r('app.color.text_tertiary')).accessibilityLevel('no')
+          Text('/').fontSize(13).fontColor($r('app.color.text_tertiary')).margin({ left: 4 }).accessibilityLevel('no')
         }
-        Text(this.app.ready ? (this.remoteChat?.device ? this.remoteChat.active.displayTitle : this.app.active.displayTitle) : 'Tinybot').id('pc-chat-title')
-          .fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.app.ready && !this.remoteChat?.device && this.app.active.records.length > 0) {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 6 }) {
+              Text(this.app.active.displayTitle).id('pc-chat-title').fontFamily(this.appearance.fontFamily)
+                .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+              Chevron({ pointing: 'down', subtle: true })
+            }.constraintSize({ maxWidth: '100%' })
+          }.id('workbench-conversation-title').height(this.desktop ? 34 : 44).flexShrink(1)
+            .padding({ left: 8, right: 8 }).borderRadius(Radius.sm).backgroundColor(Color.Transparent)
+            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+            .bindTips(this.desktop ? t('对话目录') + ' · Ctrl+F' : t('对话目录'), { appearingTime: 500 })
+            .accessibilityText(this.app.active.displayTitle + ' · ' + t('对话目录'))
+            .onClick(() => { this.navigatorRequest++; })
+        } else {
+          Text(this.app.ready ? (this.remoteChat?.device ? this.remoteChat.active.displayTitle : this.app.active.displayTitle) : 'Tinybot')
+            .id('pc-chat-title').fontFamily(this.appearance.fontFamily).margin({ left: 8 }).flexShrink(1)
+            .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
       }.layoutWeight(1)
       if (this.workbench().historyWidth === 0) {
         IconButton({ label: t('新建对话'), compId: 'new-chat',
@@ -2231,17 +2388,15 @@ struct Index {
           Row({ space: Space.sm }) {
             SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
             Text(t('搜索对话或命令')).fontSize(13).fontColor($r('app.color.text_primary'))
-            if (this.desktop) {
-              Text('Ctrl+K').fontSize(11).fontColor($r('app.color.text_secondary')).padding({ left: 4, right: 4 })
-                .border({ width: 0.5, color: $r('app.color.divider') }).borderRadius(4)
-            }
+            if (this.desktop) { Keycap({ chord: 'Ctrl+K' }) }
           }.accessibilityLevel('no-hide-descendants')
         }.id('pc-open-commands').height(this.desktop ? 34 : 44).padding({ left: 10, right: 8 }).borderRadius(Radius.sm)
-          .backgroundColor($r('app.color.surface_variant')).enabled(this.app.ready)
-          .accessibilityText(t('搜索对话或命令') + ' · Ctrl+K').onClick(() => this.showDesktopCommands())
+          .backgroundColor($r('app.color.surface_variant')).enabled(this.desktopCommandsAvailable())
+          .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+          .accessibilityText(this.desktop ? t('搜索对话或命令') + ' · Ctrl+K' : t('搜索对话或命令')).onClick(() => this.showDesktopCommands())
       } else {
-        IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: t('搜索对话或命令') + ' · Ctrl+K', compId: 'pc-open-commands',
-          diameter: this.desktop ? 36 : 44, iconSize: 17, fill: $r('app.color.surface'), disabled: !this.app.ready,
+        IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: this.desktop ? t('搜索对话或命令') + ' · Ctrl+K' : t('搜索对话或命令'),
+          compId: 'pc-open-commands', diameter: this.desktop ? 36 : 44, iconSize: 17, fill: $r('app.color.surface'), disabled: !this.desktopCommandsAvailable(),
           onTap: () => this.showDesktopCommands() })
       }
       Button({ type: ButtonType.Normal }) {
@@ -2269,7 +2424,22 @@ struct Index {
         animatedIcon: 'history', material: this.appearance.control, tint: $r('sys.color.font_primary'),
         disabled: !this.app.ready, onTap: () => this.setDrawer(true) })
       this.executionButton()
-      Blank().layoutWeight(1)
+      if (this.windowWidth >= 330 && !this.remoteChat.device && !this.deviceGroup.online.length && this.app.active.records.length > 0) {
+        Row() {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 5 }) {
+              Text(this.app.active.title || t('对话目录')).fontFamily(this.appearance.fontFamily).fontWeight(FontWeight.Medium)
+                .fontSize(15).fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(1)
+              Chevron({ pointing: 'down', subtle: true })
+            }.constraintSize({ maxWidth: '100%' })
+          }.id('conversation-title').height(42).constraintSize({ maxWidth: '100%' })
+            .padding({ left: 8, right: 8 }).backgroundColor(Color.Transparent)
+            .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+            .accessibilityText(this.app.active.title + ' · ' + t('对话目录'))
+            .onClick(() => { this.navigatorRequest++; })
+        }.layoutWeight(1)
+      } else { Blank().layoutWeight(1) }
       Button({ type: ButtonType.Circle, stateEffect: true }) {
         SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(20).fontColor([$r('sys.color.font_primary')])
       }.id('chat-more').width(44).height(44).borderRadius(22).backgroundColor(this.appearance.controlBackground)
@@ -2307,7 +2477,7 @@ struct Index {
           .borderRadius({ topRight: this.workbench().expanded ? 0 : 20, bottomRight: this.workbench().expanded ? 0 : 20 })
           .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         if (this.rootSection === 'settings' && this.workbench().expanded) {
-          SettingsNavigation({ selected: this.settingsSection, onSelect: (key: string) => this.selectSettingsSection(key),
+          SettingsNavigation({ selected: this.settingsSection, desktop: this.desktop, onSelect: (key: string) => this.selectSettingsSection(key),
             onChat: () => this.returnFromSettings() })
         } else {
         ThreadList({ app: this.app, selectedSection: this.rootSection, workbench: this.largeScreen, desktop: this.desktop,
@@ -2316,6 +2486,7 @@ struct Index {
           onRemoteSelected: (entry: CollaborationHistoryEntry) => this.openRemoteHistory(entry),
           onRemoveRemote: (id: string) => { this.remoteChat.removeHistory(id); },
           onLifePanels: () => { this.setDrawer(false); this.openLifePanels(); },
+          onMemory: () => { this.setDrawer(false); this.openTools('memory'); },
           searchRequest: this.historySearchRequest, guideSheet: this.guideHistorySheet,
           onGuideSheetHandled: (returnToChat: boolean) => {
             this.guideHistorySheet = '';
@@ -2331,7 +2502,7 @@ struct Index {
           },
           onNewChat: (projectId?: string) => { this.createChat(projectId); },
           active: !this.onboardingActive && (this.workbench().expanded || this.drawerContentActive),
-          onSelected: () => this.leaveRemoteChat(), onFiles: () => { this.remoteChat.close(); this.setDrawer(false); this.openFiles(); }, onSettings: () => {
+          onSelected: () => this.leaveRemoteChat(), onFiles: () => { this.remoteChat.close(); this.setDrawer(false); this.addFilesTab(); }, onSettings: () => {
           this.setDrawer(false);
           this.openSettings();
         } })
@@ -2385,9 +2556,14 @@ struct Index {
     Stack() {
     Row() {
     if (this.workbench().rail) {
-      HistoryRail({ active: this.app.ready,
-        onNewChat: () => { this.createChat(this.desktop && !this.remoteChat.device ? this.app.activeProject?.id : undefined); this.setDrawer(false); },
-        onSearch: () => this.openHistorySearch(),
+      HistoryRail({ active: this.app.ready, desktop: this.desktop, canOpenFiles: !this.app.busy && !this.remoteChat.device,
+        section: this.rootSection, filesSelected: this.detailOpen() && this.currentDetailTab() === 'files',
+        onFiles: () => this.returnFromSettings(false, () => { this.revealChat(); this.addFilesTab(); }),
+        onMemory: () => this.openTools('memory'),
+        onNewChat: () => this.returnFromSettings(false, () => {
+          this.createChat(this.desktop && !this.remoteChat.device ? this.app.activeProject?.id : undefined);
+        }),
+        onSearch: () => this.returnFromSettings(false, () => { this.revealChat(); this.openHistorySearch(); }),
         onSettings: () => this.openSettings() })
         .width(this.workbench().historyWidth).height('100%')
     } else {
@@ -2410,10 +2586,12 @@ struct Index {
                 onDeviceGroup: (text: string) => this.paths.pushPath({ name: 'device-group', param: text }),
                 onGuideLink: (id: string) => this.openGuideLink(id), workbench: this.desktop || this.windowWidth >= 840,
                 desktop: this.desktop, commandSearch: this.largeScreen, focusDraftRequest: this.focusDraftRequest,
+                enterToSend: this.enterToSend, onEnterToSend: (enabled: boolean) => this.setEnterToSend(enabled),
                 shortcutsEnabled: !remote && this.chatVisible && !this.rootSection && !this.onboardingActive && !this.showToolScope &&
                   !this.keyboardShortcutsOpen && !this.desktopCommandsOpen && !this.historyProjectSheetOpen,
                 shortcutsCovered: this.detailCoversChat(),
                 messageSearchRequest: this.app.messageSearchRequest,
+                navigatorRequest: this.navigatorRequest, modelPickerRequest: this.modelPickerRequest,
                 onNavigationShortcut: (action: NavigationShortcut) => this.runNavigationShortcut(action),
                 onToolScope: () => { this.showToolScope = true; }, approval: this.approval, browser: this.browser, account: this.account,
                 onAccount: () => { this.paths.pushPath({ name: 'account' }); },
@@ -2427,7 +2605,8 @@ struct Index {
                 onHistoryDragUpdate: (event: GestureEvent) => this.updateDrawerDrag(event),
                 onHistoryDragEnd: (event: GestureEvent) => this.endDrawerDrag(event),
                 onHistoryDragCancel: () => this.cancelDrawerDrag(),
-                onFiles: () => { if (!remote) { this.openFiles(); } }, onOpenFile: (path: string) => { if (!remote) { this.openFiles(path); } },
+                onFiles: () => { if (!remote) { this.addFilesTab(); } },
+                onOpenFile: (path: string, annotation?: FileAnnotation) => { if (!remote) { this.openFiles(path, annotation); } },
                 onOpenImage: (path: string) => { if (!remote) { this.openImageFile(path); } },
                 previewInspectable: !remote, inspectedPreviewId: !remote && this.hasPreview() ? this.previewId : '',
                 onInspectPreview: (messageId: string, previewId: string) => this.openPreview(messageId, previewId) })
@@ -2472,6 +2651,7 @@ struct Index {
             }.padding(Space.xl).layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).transition(Motion.loadingExit)
           }
         }.width('100%').height('100%')
+        .padding({ right: this.launcherInset() })
         // The page drifts aside a little under the drawer, giving the layers depth.
         .translate({ x: this.desktop ? 0 : this.drawerReveal * 28 })
         WebUiPreflightHost()
@@ -2497,25 +2677,15 @@ struct Index {
     if (this.app.ready && !this.onboardingActive) {
       this.drawer()
     }
-    // Draggable seams sit above the drawer layer: the persistent column and the
-    // overlay drawer never coexist, so a grip here can never steal a list tap.
+    // The history grip belongs to the persistent column, never the overlay drawer.
     if (this.app.ready && this.workbench().expanded) {
       PaneDivider({ label: t('调整会话栏宽度'), compId: 'workbench-history-divider', collapseArmed: this.resizeCollapsePane === 'history',
         desktop: this.desktop, onReset: () => this.resetDesktopPane(false),
         onResizeStart: () => this.beginResize(false),
         onResize: (dx: number) => this.resizeHistory(dx),
         onResizeEnd: (cancelled: boolean) => this.endResize(false, cancelled) })
-        .width(12).height(this.desktop ? '100%' : 'calc(100% - 12vp)')
-        .position({ x: this.workbench().historyWidth - (this.desktop ? 6 : 4), y: this.desktop ? 0 : 6 })
-    }
-    if (this.app.ready && this.workbench().docked && !this.compactDetailLauncher() && this.detailReveal >= 1 && !this.drawerOpen && !this.drawerDragging && this.drawerReveal <= 0) {
-      PaneDivider({ label: t('调整侧区宽度'), compId: 'workbench-detail-divider', collapseArmed: this.resizeCollapsePane === 'detail',
-        desktop: this.desktop, onReset: () => this.resetDesktopPane(true),
-        onResizeStart: () => this.beginResize(true),
-        onResize: (dx: number) => this.resizeDetail(dx),
-        onResizeEnd: (cancelled: boolean) => this.endResize(true, cancelled) })
-        .width(12).height(this.desktop ? '100%' : 'calc(100% - 12vp)')
-        .position({ x: this.detailGeometry().detailX - (this.desktop ? 6 : 8), y: this.desktop ? 0 : 6 })
+        .width(this.desktop ? 12 : 20).height(this.desktop ? '100%' : 'calc(100% - 12vp)')
+        .position({ x: this.workbench().historyWidth - (this.desktop ? 6 : 8), y: this.desktop ? 0 : 6 })
     }
     }.width('100%').height('100%')
       }, (locale: string) => locale)
@@ -2526,7 +2696,7 @@ struct Index {
       // the Web host keep their state; only the tab strip decides which is shown.
       Stack({ alignContent: Alignment.TopStart }) {
         Column() {
-          if (this.detailOpen() && !this.showDetailContext && (this.largeScreen || this.workbench().docked) && this.detailTabsAvailable().length > 0) {
+          if (this.detailOpen() && !this.showDetailContext && !this.detailClosingLauncher && (this.largeScreen || this.workbench().docked) && this.detailTabsAvailable().length > 0) {
             DetailTabs({ tabs: this.detailTabItems(), active: this.currentDetailTab(), showCollapse: this.largeScreen && this.detailCoversChat(),
               compact: !this.workbench().docked && this.windowWidth < 840, touch: !this.desktop,
               showMaximize: this.largeScreen && this.windowWidth >= 840,
@@ -2538,13 +2708,15 @@ struct Index {
               onAddBrowser: () => this.openBrowser(),
               onAddSideChat: () => this.createSideChat(),
               onCollapse: () => { this.setDetailPane(false); } })
+              .opacity(this.workbench().docked ? 1 : this.detailReveal)
           }
           Stack() {
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('files'), retained: this.workspaceOpen,
               onPresenceChanged: (present: boolean) => { this.workspacePresent = present; } }) {
-              WorkspacePanel({ app: this.app, embedded: true, tabbed: this.largeScreen || this.workbench().docked,
-                initialPath: this.workspacePath, requestId: this.workspaceRequest,
+              WorkspacePanel({ app: this.app, desktop: this.desktop, embedded: true, tabbed: this.largeScreen || this.workbench().docked,
+                initialPath: this.workspacePath, initialFocus: this.workspaceFocus, requestId: this.workspaceRequest, searchRequest: this.workspaceSearchRequest,
                 closeRequest: this.workspaceCloseRequest, tabCloseRequest: this.workspaceTabCloseRequest,
+                onWorkspaceBound: (workspaceId: string) => { this.workspaceOwnerId = workspaceId; },
                 onClose: () => this.workspaceClosed() })
             }
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('preview') && this.hasPreview(),
@@ -2569,37 +2741,60 @@ struct Index {
                 onClose: () => this.closeBrowser(), onDismiss: () => this.hideBrowserTab() })
             }
             ForEach(this.app.sideChats(), (thread: ThreadViewModel) => {
-              AnimatedPage({ visible: this.detailTabVisible('side:' + thread.id) }) {
-                SideChatPanel({ onGuideLink: (id: string) => this.openGuideLink(id, true), app: this.app, thread: thread, onDelete: () => this.confirmDeleteSideChat(thread.id) })
+              AnimatedPage({ visible: this.detailTabVisible('side:' + thread.id), vertical: !this.largeScreen }) {
+                SideChatPanel({ app: this.app, thread: thread, desktop: this.desktop, enterToSend: this.enterToSend,
+                  tabbed: this.largeScreen, onBack: () => this.setDetailPane(false),
+                  active: this.detailTabVisible('side:' + thread.id), onGuideLink: (id: string) => this.openGuideLink(id, true),
+                  onDelete: () => this.confirmDeleteSideChat(thread.id) })
               }
             }, (thread: ThreadViewModel) => thread.id)
-            AnimatedPage({ visible: (this.largeScreen || this.workbench().docked) && this.detailOpen() &&
+            AnimatedPage({ visible: this.largeScreen && !this.compactDetailLauncher() && this.detailOpen() &&
               ((this.detailPaneOpen && (this.showDetailContext || this.detailTabsAvailable().length === 0)) ||
                 (this.detailClosing && this.detailClosingLauncher)) }) {
-              DetailLauncher({ onFiles: () => this.openFiles(), onBrowser: () => this.openBrowser(), onConsole: () => this.openLinuxConsole(),
-                workbench: this.largeScreen, project: this.app.activeProject?.name || t('普通聊天'),
-                sideChatAvailable: this.canCreateSideChat(), onSideChat: () => this.createSideChat(),
-                context: () => { this.detailContext() }, compact: !this.workbench().docked || this.compactDetailLauncher(),
-                showCollapse: this.detailCoversChat() || this.compactDetailLauncher(),
-                onClose: () => { this.setDetailPane(false, true); } })
+              this.detailLauncher(false)
             }
           }.width('100%').layoutWeight(1)
-        }.width(this.compactDetailLauncher() ? 320 : this.workbench().docked ? this.detailGeometry().detailWidth - (this.desktop ? 0 : 6) : '100%')
-        .height('100%')
-        .backgroundColor(this.detailOpen() ? $r('app.color.surface') : Color.Transparent)
-      }.width(this.compactDetailLauncher() ? 320 : this.workbench().docked ? Math.max(0, this.detailGeometry().detailWidth * this.detailReveal - (this.desktop ? 0 : 6)) : '100%')
-        .height(this.compactDetailLauncher() ? this.compactDetailHeight() : !this.desktop && this.windowWidth >= 840 ? 'calc(100% - 12vp)' : '100%')
-        .borderRadius(this.compactDetailLauncher() || !this.desktop && this.windowWidth >= 840 ? Radius.xl : 0).clip(true)
-        .position({ x: this.compactDetailLauncher() ? this.windowWidth - 332 : this.workbench().docked ? this.windowWidth - this.detailGeometry().detailWidth * this.detailReveal : 0,
-          y: this.compactDetailLauncher() ? 56 : !this.desktop && this.windowWidth >= 840 ? 6 : 0 })
-        .opacity(this.compactDetailLauncher() ? this.detailReveal : 1)
-        .hitTestBehavior(this.detailOpen() ? HitTestMode.Default : HitTestMode.None)
-        .enabled(this.detailOpen())
+        }.width(this.workbench().docked ? this.detailGeometry().detailWidth - (this.desktop ? 0 : 6) : '100%')
+        // A full-screen page carries its own surface. Keeping an opaque host until the
+        // last exit callback would cover the chat after the page itself has faded.
+        .height('100%').backgroundColor(this.workbench().docked ? $r('app.color.surface') : Color.Transparent)
+      }.width(this.compactDetailLauncher() ? LAUNCHER_WIDTH :
+        this.workbench().docked ? Math.max(0, this.detailGeometry().detailWidth * this.detailReveal - (this.desktop ? 0 : 6)) : '100%')
+        .height(!this.desktop && this.windowWidth >= 840 ? 'calc(100% - 12vp)' : '100%')
+        .borderRadius(!this.desktop && this.windowWidth >= 840 ? Radius.xl : 0).clip(true)
+        .position({ x: this.compactDetailLauncher() ? this.windowWidth - LAUNCHER_WIDTH :
+          this.workbench().docked ? this.windowWidth - this.detailGeometry().detailWidth * this.detailReveal : 0,
+          y: !this.desktop && this.windowWidth >= 840 ? 6 : 0 })
+        .hitTestBehavior(this.detailHostVisible() ? HitTestMode.Default : HitTestMode.None)
+        .enabled(this.detailHostVisible())
         // A closed host keeps its retained bodies mounted but must not lay a
         // full-window transparent layer over the page.
-        .visibility(this.detailOpen() ? Visibility.Visible : Visibility.Hidden)
-        .accessibilityLevel(this.detailOpen() ? 'auto' : 'no-hide-descendants')
-        .border({ width: this.compactDetailLauncher() ? 0.5 : { left: this.workbench().docked ? 0.5 : 0 }, color: $r('app.color.divider') })
+        .visibility(this.detailHostVisible() ? Visibility.Visible : Visibility.Hidden)
+        .accessibilityLevel(this.detailHostVisible() ? 'auto' : 'no-hide-descendants')
+        .border({ width: { left: this.workbench().docked ? 0.5 : 0 }, color: $r('app.color.divider') })
+      if (this.detailOpen() && this.compactDetailLauncher() && (this.detailPaneOpen || this.detailClosingLauncher)) {
+        if (this.workbench().chatWidth < WorkbenchLayout.CHAT_MIN + LAUNCHER_WIDTH + 2 * LAUNCHER_GAP) {
+          Column().width('100%').height('100%').accessibilityLevel('no')
+            .onClick(() => this.setDetailPane(false, true))
+        }
+        Column() { this.detailLauncher(true) }
+          .width(LAUNCHER_WIDTH).borderRadius(Radius.lg).clip(true)
+          .position({ x: this.windowWidth - LAUNCHER_WIDTH - LAUNCHER_GAP, y: WORKBENCH_HEADER_HEIGHT + 8 })
+          .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+          .shadow({ radius: 22, offsetY: 6, color: '#18000000' })
+          .opacity(this.detailReveal).translate({ y: (this.detailReveal - 1) * 8 * this.appearance.effectStrength })
+          .enabled(this.detailPaneOpen)
+      }
+      // Keep the entire drag target above both panels. The file list otherwise captures its right half.
+      if (this.app.ready && this.workbench().docked && !this.compactDetailLauncher() && this.detailReveal >= 1 && !this.drawerOpen && !this.drawerDragging && this.drawerReveal <= 0) {
+        PaneDivider({ label: t('调整侧区宽度'), compId: 'workbench-detail-divider', collapseArmed: this.resizeCollapsePane === 'detail',
+          desktop: this.desktop, onReset: () => this.resetDesktopPane(true),
+          onResizeStart: () => this.beginResize(true),
+          onResize: (dx: number) => this.resizeDetail(dx),
+          onResizeEnd: (cancelled: boolean) => this.endResize(true, cancelled) })
+          .width(this.desktop ? 12 : 20).height(this.desktop ? '100%' : 'calc(100% - 12vp)')
+          .position({ x: this.detailGeometry().detailX - (this.desktop ? 6 : 12), y: this.desktop ? 0 : 6 })
+      }
       }
     }.width('100%').height('100%')
     .backgroundColor($r('app.color.page_background'))

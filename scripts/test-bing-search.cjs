@@ -1,7 +1,6 @@
 // Exercise the real search transport, settings and browser ownership without a device.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
 let clock = 0;
 let nativeObservation;
@@ -14,9 +13,7 @@ function load(name) {
   const file = path.resolve(name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Error, Date: Clock, Observed: cls => cls, setTimeout: fn => setTimeout(fn, 1), clearTimeout,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Error, Date: Clock, Observed: cls => cls, setTimeout: fn => setTimeout(fn, 1), clearTimeout,
     require: id => {
       if (id === '@kit.ArkWeb') return { webview: nativeWebview };
       if (id === '@kit.ImageKit') return {};
@@ -165,7 +162,11 @@ function fixture(policy = 'enabled') {
   {
     const f = fixture('unset'); const pending = f.search(); await settle();
     assert.equal(f.browser.permissionPending, true); assert.equal(f.driver.navigations.length, 0);
-    f.browser.cancelPermission(); await assert.rejects(pending, error => error.code === 'USER_DENIED'); f.browser.release(f.cancellation);
+    await f.browser.setEnabled(false);
+    await assert.rejects(pending, error => error.code === 'USER_DENIED');
+    assert.equal(f.browser.permissionPending, false);
+    assert.equal(f.driver.navigations.length, 0);
+    f.browser.release(f.cancellation);
   }
   {
     const f = fixture(); f.browser.openForUser(); f.driver.url = 'https://example.com/user-work';

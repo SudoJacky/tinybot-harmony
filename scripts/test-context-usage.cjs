@@ -1,20 +1,11 @@
 // Run after devecocli build. Exercise the emitted context panel against real persisted view models.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '..'), sourceRoot = path.join(root, 'entry/src/main/ets'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, require: id => load(path.resolve(path.dirname(file), id)) }, { filename: file });
-  return exports;
-}
-const { cacheHitRateLabel, summarizeUsage } = load(path.join(sourceRoot, 'model/MessageUsage'));
-const { ThreadViewModel } = load(path.join(sourceRoot, 'viewmodel/SessionViewModels'));
+const { ts, compileScript, createEtsLoader } = require('./arkts-test.cjs');
+const root = path.resolve(__dirname, '..'), sourceRoot = path.join(root, 'entry/src/main/ets');
+const load = createEtsLoader({ decorators: true });
+const { cacheHitRateLabel, summarizeUsage } = load('model/MessageUsage');
+const { ThreadViewModel } = load('viewmodel/SessionViewModels');
 function probe(name, members) {
   const source = path.join(sourceRoot, 'views', `${name}.ets`);
   const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views', `${name}.ts`);
@@ -23,9 +14,7 @@ function probe(name, members) {
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === name);
   const methods = members.map(member => component.members.find(node => node.name?.getText(tree) === member).getText(tree)).join('\n');
   const context = { exports: {}, summarizeUsage, t: key => key };
-  vm.runInNewContext(ts.transpileModule(`class Probe { ${methods} } exports.Probe = Probe;`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, context);
+  vm.runInNewContext(compileScript(`class Probe { ${methods} } exports.Probe = Probe;`), context);
   return new context.exports.Probe();
 }
 const panel = probe('ContextDetails', ['records', 'usage', 'counted', 'rows', 'tokens', 'bands', 'title', 'remaining', 'percent', 'selectKind']);

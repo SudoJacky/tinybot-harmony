@@ -70,7 +70,8 @@ export class RequestContext {
       const currentContext = this.contextUpdate([], sections);
       const admission: ModelMessage[] = instructions ? [{ role: 'system', content: instructions }] : [];
       if (currentContext !== undefined) { admission.push({ role: 'user', content: currentContext }); }
-      const overhead = estimateContextTokens(admission, tools) + estimateContextTokens(pending);
+      const overhead = estimateContextTokens(admission, tools) + estimateContextTokens(pending) +
+        estimateTextTokens(renderPrompt(sections.filter((section) => section.dynamic && section.name === 'memory')));
       // The summary prompt targets about 1000 CJK characters; leave room for its wrapper too.
       let keep = Math.min(settings.keepRecent, Math.max(0, settings.inputBudget - overhead - 2200));
       if (recoverOverflow) { keep = Math.min(keep, Math.floor(diagnostics.historyTokens / 2)); }
@@ -114,8 +115,17 @@ export class RequestContext {
     const prefix: ModelMessage[] = instructions ? [{ role: 'system', content: instructions }] : [];
     const history = projectedHistory(entries, checkpoint);
     const update = this.contextUpdate(history, sections);
-    return { messages: prefix.concat(history, update === undefined ? [] : [{ role: 'user', content: update, runtimeContext: true }], pending),
-      runtimeContext: update };
+    // Memory belongs to the current request. Never checkpoint its text inside every historical
+    // runtime snapshot, or a later correction/deletion will still replay the previous facts.
+    const memory = renderPrompt(sections.filter((section) => section.dynamic && section.name === 'memory'));
+    const messages = prefix.concat(history, update === undefined ? [] : [{ role: 'user', content: update, runtimeContext: true }]);
+    if (memory) {
+      const retained = messages.slice().reverse().find((message) => message.runtimeContext);
+      if (retained) {
+        messages[messages.indexOf(retained)] = { role: 'user', runtimeContext: true, content: retained.content + '\n\n' + memory };
+      } else { messages.push({ role: 'user', runtimeContext: true, content: CONTEXT_PREAMBLE + memory }); }
+    }
+    return { messages: messages.concat(pending), runtimeContext: update };
   }
 
   private sections(tools: ToolDefinition[]): PromptSection[] {
@@ -128,7 +138,7 @@ export class RequestContext {
     for (let i = history.length - 1; i >= 0; i--) {
       if (history[i].runtimeContext) { retained = history[i]; break; }
     }
-    const content = renderPrompt(sections.filter((section) => section.dynamic));
+    const content = renderPrompt(sections.filter((section) => section.dynamic && section.name !== 'memory'));
     if (!retained && !content) { return undefined; }
     const snapshot = CONTEXT_PREAMBLE + (content || '(none)');
     return retained?.content === snapshot ? undefined : snapshot;

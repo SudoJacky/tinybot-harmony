@@ -16,6 +16,7 @@ export struct SwipeRow {
   label: string = '';
   radius: number = Radius.lg;
   @Prop @Watch('syncOpen') activeRow: string = '';
+  @Prop highlighted: boolean = false;
   @Prop @Watch('syncDisabled') disabled: boolean = false;
   onOpen: (key: string) => void = () => {};
   onDelete: () => void = () => {};
@@ -138,11 +139,13 @@ export struct SwipeRow {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(16).fontColor([$r('app.color.text_secondary')])
           }.id('swipe-row-actions-' + this.rowKey).width(36).height(36).padding(0)
             .margin({ right: 4 }).backgroundColor(Color.Transparent).enabled(!this.disabled)
+            .hoverEffect(HoverEffect.Highlight).bindTips(t('更多操作'), { appearingTime: 550 })
             .accessibilityText(t('更多操作') + ' · ' + this.label)
             .bindMenu(this.actionsMenu, { systemMaterial: this.appearance.menu, mask: false })
         }
       }
         .width('100%').translate({ x: -this.reveal })
+        .backgroundColor(this.highlighted ? $r('app.color.selection') : Color.Transparent)
         .onAreaChange((_old: Area, area: Area) => { this.rowHeight = Number(area.height); })
         .bindContextMenu(this.actionsMenu, ResponseType.LongPress, { systemMaterial: this.appearance.menu, mask: false })
       // Add a tap-to-close cover only after release. Changing the content's hit test

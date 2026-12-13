@@ -2,8 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 function probe(file, name, methods, globals = {}) {
   const src = path.join(root, 'entry/src/main/ets', file + '.ets');
   const compiled = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets', file + '.ts');
@@ -13,16 +12,14 @@ function probe(file, name, methods, globals = {}) {
   const selected = cls.members.filter(n => methods.includes(n.name?.getText(tree)));
   assert.equal(selected.length, methods.length);
   const context = { exports: {}, ...globals };
-  vm.runInNewContext(ts.transpileModule('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, context);
+  vm.runInNewContext(compileScript('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;'), context);
   return context.exports.Probe;
 }
 const Page = probe('pages/Index', 'Index', ['setDrawer', 'startDrawerDrag', 'updateDrawerDrag', 'endDrawerDrag', 'cancelDrawerDrag'], {
-  Motion: { drawer: 260, drawerCurve: 'ease' }
+  Motion: { drawer: 260, fast: 160, drawerCurve: 'ease' }
 });
 const animations = [];
-const page = Object.assign(new Page(), { app: { ready: true }, drawerOpen: false, drawerDragging: false,
+const page = Object.assign(new Page(), { app: { ready: true }, appearance: { effectStrength: 1 }, drawerOpen: false, drawerDragging: false,
   workbench: () => ({ historyWidth: 0 }),
   drawerContentActive: false, drawerAnimation: 0, drawerReveal: 0, drawerWidth: 340,
   getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }),
@@ -71,7 +68,7 @@ let buttonId, rowId, inputChanged, requestFrame;
 const uiGlobals = {
   t: (value, args = []) => value.replace(/\{(\d+)\}/g, (_, index) => args[index]),
   gradientColor: (color, opacity) => ({ color, opacity }),
-  ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_LARGE_SCREEN: true, IS_PC: false, Diagnostics: { log() {} },
+  ViewPU: { create() {} }, Context: noop, SEARCH_HEIGHT: 44, IS_PC: false, Diagnostics: { log() {} },
   ThreadSearchFrame: class { constructor(action) { this.action = action; } },
   IconButton: class { constructor(_parent, props) { icons.set(props.compId, props); } },
   AnimatedIcon: class {},
@@ -98,7 +95,7 @@ const uiGlobals = {
 };
 for (const name of ['If','Stack','Column','Blank','SymbolGlyph','__Common__','ViewStackProcessor','Menu','MenuItemGroup','ForEach']) uiGlobals[name] = noop;
 for (const name of ['Alignment','Space','Font','FontWeight','TextOverflow','Color','ButtonType','Visibility','Motion',
-  'Radius','SheetSize','SheetKeyboardAvoidMode','FlexAlign','ShadowStyle','GradientDirection','HitTestMode']) {
+  'Radius','HoverEffect','SheetType','SheetSize','SheetKeyboardAvoidMode','FlexAlign','ShadowStyle','GradientDirection','HitTestMode']) {
   uiGlobals[name] = {};
 }
 const fadeDirections = [];
@@ -117,7 +114,7 @@ uiGlobals.SearchPill = class extends Pill {
 };
 uiGlobals.ViewPU.create = component => { if (component instanceof Pill) component.initialRender(); };
 function loadToolbar(isPc) {
-  return probe('views/ThreadList', 'ThreadList', ['historyToolbar','scopeMenu','searchControl','searchRequested','closeSearch',
+  return probe('views/ThreadList', 'ThreadList', ['historyToolbar','desktopFooter','scopeMenu','searchControl','searchRequested','closeSearch',
     'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',
     'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','historyFade','updateHistoryTopFade',
     'showFloatingNewChat','createNewChat','newChatButton','newChatButtonContent'],
@@ -234,6 +231,58 @@ icons.get('thread-selection-cancel').onTap();
 assert.equal(toolbar.selecting, false);
 console.log('PASS search morph, focus and close, project scope, scoped new chat and multiselect');
 
+const Groups = probe('views/ThreadList', 'ThreadList',
+  ['grouped', 'groupOpen', 'sections', 'section', 'threadProject', 'toggleFilter', 'matchesFilter',
+    'filtered', 'filterChip', 'updateQuery', 'toggleGroup', 'closeSearch', 'remoteRows', 'setScope'],
+  { ...uiGlobals, DEEPSEEK_IMPORT_GROUP: '@imported', Edge: { Top: 0 },
+    ThreadSection: class {
+      constructor(id, title) { Object.assign(this, { id, title, threads: [], positions: new Map() }); }
+    } });
+const history = [
+  { id: 'a', projectId: 'p', hasDraft: true, pinned: false, pendingInputs: [] },
+  { id: 'b', projectId: 'p', hasDraft: false, pinned: false, pendingInputs: [{}] },
+  { id: 'c', hasDraft: true, pinned: true, pendingInputs: [] },
+  { id: 'd', hasDraft: true, pinned: false, pendingInputs: [] },
+];
+const group = Object.assign(new Groups(), { app: { historyStatusRevision: 0, projects: [{ id: 'p', name: 'P' }],
+  filteredThreads: query => query ? history.slice(0, 1) : history }, query: '', historyFilter: '', archived: false,
+  searchOpen: true, projectFilter: null, remoteHistory: [{ id: 'remote', title: 'R' }], appearance: {},
+  collapsedProjects: ['p'], collapsedMatches: [], historyScroller: { scrollEdge() {} },
+  getUIContext: () => ({ animateTo: (_, cb) => cb(), getFocusController: () => ({ clearFocus() {} }) }),
+  observeComponentCreation2: toolbar.observeComponentCreation2, ifElseBranchUpdateFunction: toolbar.ifElseBranchUpdateFunction });
+const shownIds = () => Array.from(group.sections()).flatMap(section => Array.from(section.threads, thread => thread.id));
+assert.equal(group.grouped(), group.grouped(), 'Unchanged sections are reused');
+assert.equal(group.grouped().drafts, 3);
+const patches = [];
+group.observeComponentCreation2 = callback => { patches.push(callback); callback(1, true); };
+group.filterChip('draft', 'Draft', {}, () => group.grouped().drafts);
+assert.equal(labels.at(-1), '3');
+group.toggleFilter('draft');
+assert.deepEqual(shownIds(), ['a', 'c', 'd']);
+assert.equal(group.remoteRows().length, 0);
+assert.ok(group.groupOpen('p'));
+group.toggleGroup('p'); assert.equal(group.groupOpen('p'), false);
+group.updateQuery('moss');
+patches.forEach(callback => callback(1, false));
+assert.equal(labels.at(-1), '1', 'A retained filter chip reads the new count');
+assert.ok(group.groupOpen('p'));
+assert.deepEqual(shownIds(), ['a']);
+group.updateQuery('');
+patches.forEach(callback => callback(1, false));
+assert.equal(labels.at(-1), '3');
+group.toggleFilter('queued'); assert.deepEqual(shownIds(), ['b']);
+group.toggleFilter('pinned'); assert.deepEqual(shownIds(), ['c']);
+group.setScope(false, 'p'); assert.deepEqual(shownIds(), []);
+group.toggleFilter('draft'); assert.deepEqual(shownIds(), ['a']);
+history[1].hasDraft = true; group.app.historyStatusRevision++;
+assert.deepEqual(shownIds(), ['a', 'b']);
+assert.deepEqual(group.filtered().map(item => item.id), ['a', 'b']);
+group.closeSearch();
+assert.equal(group.historyFilter, '');
+assert.equal(group.groupOpen('p'), false, 'The main tree retains its own collapsed state');
+assert.equal(group.projectFilter, 'p');
+console.log('PASS live counts, queued/pinned/draft filters, scope, bulk selection and independent search folding');
+
 const material = {};
 for (const workbench of [false, true]) {
   const target = Object.assign(new Toolbar(), toolbar, {
@@ -258,8 +307,16 @@ const PcToolbar = loadToolbar(true);
 const pcToolbar = Object.assign(new PcToolbar(), toolbar, { desktop: true, projectFilter: null });
 icons.clear(); buttonActions.clear(); labels.length = 0;
 pcToolbar.historyToolbar();
-icons.get('workbench-new-chat').onTap();
+assert.ok(labels.includes('新建对话'));
+buttonActions.get('workbench-new-chat')();
 assert.equal(newChats.pop(), 'current');
+let memoryOpens = 0;
+Object.assign(pcToolbar, { app: { ...pcToolbar.app, productivity: { memories: [{}, {}] } }, onMemory: () => memoryOpens++ });
+pcToolbar.desktopFooter();
+assert.ok(labels.includes('记忆与工具') && labels.includes('2'));
+buttonActions.get('sidebar-memory')(); assert.equal(memoryOpens, 1);
+assert.ok(icons.get('open-settings').label.includes('Ctrl+,'));
+buttonActions.clear();
 pcToolbar.historyItems();
 assert.equal(buttonActions.has('workbench-new-chat'), false);
 assert.equal(labels.includes('新建'), false);
@@ -282,10 +339,7 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(pageTree); assert.ok(initialProps && updatedProps);
-const sidebarProps = vm.runInNewContext(ts.transpileModule(
-  `(function(initial) { return initial ? (${initialProps}) : (${updatedProps}); })`,
-  { compilerOptions: { target: ts.ScriptTarget.ES2021 } }
-).outputText);
+const sidebarProps = vm.runInNewContext(compileScript(`(function(initial) { return initial ? (${initialProps}) : (${updatedProps}); })`));
 for (const initial of [true, false]) {
   const state = { app: {}, remoteChat: { history: [], historyError: '', device: undefined },
     workbench: () => ({expanded: true}), onboardingActive: false, chatVisible: false, drawerContentActive: false };

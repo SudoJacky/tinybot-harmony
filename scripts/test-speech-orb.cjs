@@ -1,7 +1,6 @@
 // Run after devecocli build. Exercise the emitted Orb and hold-to-talk gesture lifecycles.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'entry/src/main/ets/common/SpeechOrb.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/common/SpeechOrb.ts');
@@ -14,9 +13,7 @@ let now = 1000;
 class Clock extends Date { static now() { return now; } }
 const scope = { exports: {}, Date: Clock, t: text => text,
   ColorMetrics: { resourceColor: () => ({ red: 33, green: 100, blue: 81 }) } };
-vm.runInNewContext(ts.transpileModule(`class Orb { ${methods} } exports.Orb = Orb;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, scope);
+vm.runInNewContext(compileScript(`class Orb { ${methods} } exports.Orb = Orb;`), scope);
 function orb() {
   const frames = [], paint = { clears: 0, gradients: 0, depth: 0, points: [] };
   const finite = (...args) => args.forEach(n => assert.ok(Number.isFinite(n), 'Finite drawing coordinates'));
@@ -77,9 +74,7 @@ const timers = new Map(); let timerId = 0;
 scope.setTimeout = (callback, delay) => { assert.equal(delay, 220); timers.set(++timerId, callback); return timerId; };
 scope.clearTimeout = id => timers.delete(id);
 scope.TouchType = { Down: 0, Up: 1, Move: 2, Cancel: 3 };
-vm.runInNewContext(ts.transpileModule(`class Button { ${buttonMethods} } exports.Button = Button;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, scope);
+vm.runInNewContext(compileScript(`class Button { ${buttonMethods} } exports.Button = Button;`), scope);
 const button = Object.assign(new scope.exports.Button(), { phase: 'idle', action: 'send', disabled: false, pressed: false,
   pointerId: -1, timer: -1, held: false });
 let starts = 0, releases = 0, cancels = 0, lastPoint;

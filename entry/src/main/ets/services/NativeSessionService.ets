@@ -230,6 +230,10 @@ export class NativeSessionResources implements SessionResources {
     }
   }
   reportError(event: string, error: Error | string, fields?: LogFields): void { Diagnostics.log('error', 'session', event, fields, error); }
+  scheduleMemory(callback: () => void, delay: number): () => void {
+    const timer = setTimeout(callback, delay);
+    return () => { clearTimeout(timer); };
+  }
   reportMemory(event: string, fields?: LogFields): void { Diagnostics.log('info', 'memory', event, fields); }
   reportResources(event: string, fields?: LogFields): void { Diagnostics.log('info', 'resources', event, fields); }
   installSkill(source: string, paths: string[], cancellation: Cancellation): Promise<SkillData> {

@@ -1,16 +1,13 @@
 // Build first: exercise the emitted ArkUI lifecycle methods, with deterministic visibility and timers.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const srcRoot = path.join(root, 'entry/src/main/ets'), cache = new Map();
 function load(name) {
   const file = path.resolve(name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: c => c, DataOperationType: { ADD: 'add', DELETE: 'delete', RELOAD: 'reload' },
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Observed: c => c, DataOperationType: { ADD: 'add', DELETE: 'delete', RELOAD: 'reload' },
     require: id => load(path.resolve(path.dirname(file), id)) });
   return exports;
 }
@@ -24,9 +21,7 @@ function native(file, name, methods, context) {
   const selected = component.members.filter(n => methods.includes(n.name?.getText(tree)));
   assert.equal(selected.length, methods.length);
   context.exports = {};
-  vm.runInNewContext(ts.transpileModule('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, context);
+  vm.runInNewContext(compileScript('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;'), context);
   return context.exports.Probe;
 }
 const { uiParts, UiCompiler, copyUiValues, validateUiState } = from('model/InteractiveUi');
@@ -193,9 +188,7 @@ console.log('PASS lazy row identity, retained disclosure/height state, thread sw
     clearTimeout(id) { timers.delete(id); } };
   const frame = () => { for (const [id, timer] of [...timers]) { if (timer.delay === 16) { timers.delete(id); timer.fn(); } } };
   const resources = { exports: {}, require: () => ({ Diagnostics: { log() {} } }), ...clock };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(srcRoot, 'services/MermaidResources.ets'), 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS }
-  }).outputText, resources);
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(srcRoot, 'services/MermaidResources.ets'), 'utf8')), resources);
   const { mermaidStartup, mermaidPreviews, mermaidPreviewHasContent } = resources.exports;
   const Mermaid = native('MermaidView', 'MermaidView', ['aboutToAppear', 'activate', 'aboutToDisappear', 'available', 'snapshotKey', 'releasePreview'], {
     mermaidStartup, mermaidPreviews, ...clock,
@@ -259,7 +252,7 @@ const logs = [], context = { Diagnostics: from('model/Diagnostics').Diagnostics,
   webview: { WebviewController: class { constructor() { controllers++; this.activations = 0; this.pauses = 0; }
     onActive() { this.activations++; } onInactive() { this.pauses++; }
     loadData() { this.loads = (this.loads || 0) + 1; } } },
-  webUiAssets: async () => ['fixture runtime', ''],
+  webUiAssets: async () => ({ runtime: 'fixture runtime', three: '' }),
   setTimeout(fn, delay) { const id = ++sequence; timers.set(id, { fn, at: now + delay }); return id; },
   clearTimeout(id) { timers.delete(id); }
 };
@@ -460,16 +453,17 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
   const deferred = make({ visible: true, attached: true,
     getUIContext: () => ({ getHostContext: () => ({}) }) });
   deferred.aboutToAppear();
+  const originalAssets = context.webUiAssets;
   let assetsReady;
   context.webUiAssets = () => new Promise(resolve => { assetsReady = resolve; });
   const preparing = deferred.restart();
   for (let i = 0; i < 4; i++) { await Promise.resolve(); }
   assert.ok(assetsReady);
   deferred.scrolling = true; deferred.visibilityChanged();
-  assetsReady(['fixture runtime', '']); await preparing;
+  assetsReady(await originalAssets()); await preparing;
   assert.equal(deferred.controller.loads || 0, 0, 'Scrolling that starts during asset IO must defer loadData');
   assert.equal(deferred.reloadPending, true);
-  context.webUiAssets = async () => ['fixture runtime', ''];
+  context.webUiAssets = originalAssets;
   deferred.scrolling = false; deferred.visibilityChanged();
   for (let i = 0; i < 8; i++) { await Promise.resolve(); }
   assert.equal(deferred.controller.loads, 1); assert.equal(deferred.reloadPending, false);

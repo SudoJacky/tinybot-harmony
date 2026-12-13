@@ -491,7 +491,9 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
       cancellation.check();
       const scope = memory.threadId ? copiedThreads.get(memory.threadId) : undefined;
       const source = memory.sourceThreadId ? copiedThreads.get(memory.sourceThreadId) : undefined;
-      if (scope || source) {
+      const projectScope = memory.projectId ? copiedProjects.get(memory.projectId) : undefined;
+      if (scope || source || projectScope) {
+        memory.projectId = projectScope || memory.projectId;
         memory.id = 'restore-' + (await contentVersion(JSON.stringify(memory))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
         memory.threadId = scope || memory.threadId; memory.sourceThreadId = source || memory.sourceThreadId;
       }

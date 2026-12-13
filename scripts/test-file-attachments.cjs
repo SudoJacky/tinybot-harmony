@@ -2,9 +2,9 @@ const backupAccount = { openID: 'fixture-openid-A', error: undefined, async back
 const { legacyBackupFixture, backupCrypto } = require('./backup-fixture.cjs');
 // Real workspace bytes and production attachment/read/backup code; only Harmony APIs are replaced.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
-const assert = require('node:assert/strict'), crypto = require('node:crypto'), zlib = require('node:zlib');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const assert = require('node:assert/strict'), crypto = require('node:crypto');
+const { archive: createArchive, zlib } = require('./zip-fixture.cjs');
+const { ts, compileModule } = require('./arkts-test.cjs');
 const source = path.resolve(__dirname, '../entry/src/main/ets');
 const fixture = path.resolve(__dirname, '../.hvigor/file-attachments-' + crypto.randomUUID());
 fs.mkdirSync(fixture, { recursive: true });
@@ -94,10 +94,7 @@ const kits = {
   '@kit.CryptoArchitectureKit': { cryptoFramework: { ...backupCrypto, createMd: () => { const hash = crypto.createHash('sha256'); return {
     update: async value => hash.update(value.data), digest: async () => ({ data: Uint8Array.from(hash.digest()) })
   }; } } },
-  '@kit.BasicServicesKit': { deviceInfo: cameraDeviceInfo, zlib: { ReturnStatus: { STREAM_END: 1 }, CompressFlushMode: { FINISH: 4 }, createZipSync: () => {
-    let size = 0; return { inflateInit2: async () => {}, inflateEnd: async () => {}, getZStream: async () => ({ totalOut: size }),
-      inflate: async stream => { const bytes = zlib.inflateRawSync(Buffer.from(stream.nextIn), { maxOutputLength: stream.availableOut }); new Uint8Array(stream.nextOut).set(bytes); size = bytes.length; return 1; } };
-  } } },
+  '@kit.BasicServicesKit': { deviceInfo: cameraDeviceInfo, zlib },
   '@kit.CoreVisionKit': { textRecognition: { recognizeText: async ({ pixelMap }) => {
     assert.equal(pixelMap.rgba, true, 'OCR only accepts RGBA pixels');
     if (scanText instanceof Error) throw scanText;
@@ -123,7 +120,7 @@ mock('model/I18n', { t }); mock('model/Diagnostics', { Diagnostics: { acceptsLog
 mock('common/ApiLevel', { ApiLevel: { pdfTextContent: true } });
 mock('services/ProjectFolderAccess', { ProjectFolderAccess: { activate: async () => {} } });
 mock('services/NativeActions', { exportFile: async () => {} });
-function compile(text) { return ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true } }).outputText; }
+function compile(text) { return compileModule(text, { decorators: true }); }
 function load(name) {
   const file = path.resolve(source, name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
@@ -135,21 +132,7 @@ function load(name) {
   }, { filename: file });
   return exports;
 }
-function zip(parts) {
-  const local = [], central = []; let offset = 0;
-  for (const [name, text] of Object.entries(parts)) {
-    const filename = Buffer.from(name), raw = Buffer.from(text), packed = zlib.deflateRawSync(raw);
-    const header = Buffer.alloc(30); header.writeUInt32LE(0x04034b50); header.writeUInt16LE(8, 8);
-    header.writeUInt32LE(packed.length, 18); header.writeUInt32LE(raw.length, 22); header.writeUInt16LE(filename.length, 26);
-    const directory = Buffer.alloc(46); directory.writeUInt32LE(0x02014b50); directory.writeUInt16LE(8, 10);
-    directory.writeUInt32LE(packed.length, 20); directory.writeUInt32LE(raw.length, 24); directory.writeUInt16LE(filename.length, 28); directory.writeUInt32LE(offset, 42);
-    local.push(header, filename, packed); central.push(directory, filename); offset += header.length + filename.length + packed.length;
-  }
-  const directory = Buffer.concat(central), end = Buffer.alloc(22), count = Object.keys(parts).length;
-  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(count, 8); end.writeUInt16LE(count, 10);
-  end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...local, directory, end]);
-}
+const zip = parts => createArchive(Object.entries(parts), { descriptor: false });
 const { Attachments } = load('services/Attachments'), { WorkspaceStore } = load('model/WorkspaceStore');
 const { NativeWorkspaceFiles } = load('services/NativeWorkspaceFiles'), { WorkspaceTools } = load('services/WorkspaceTools');
 const { Cancellation } = load('services/Cancellation'), { validateAttachments } = load('model/Productivity');

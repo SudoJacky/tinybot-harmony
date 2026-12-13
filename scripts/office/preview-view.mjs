@@ -4,6 +4,8 @@ import { drawSlideChart } from './slide-chart-view.mjs';
 import { buildInsertPicker, presetKey, slideIcon } from './slide-controls.mjs';
 import { bindDraftDrag, decorateDraft, initialDraftBounds, positionDraft } from './slide-draft.mjs';
 import { buildSlideEditor, drawPicture } from './slide-editor.mjs';
+import { placeSlidePins } from './slide-review.mjs';
+import { slideZoom } from './slide-zoom.mjs';
 import { gradientImage, slideShadow } from './slide-appearance.mjs';
 import { allowsSlideMotion, animateSlideChange, cancelSlideMotion, revealSlideSurface } from './slide-motion.mjs';
 
@@ -22,6 +24,9 @@ const imagePath = document.getElementById('image-path');
 const placementButton = document.getElementById('placement-action');
 const cancelComment = document.getElementById('cancel-comment');
 const submitComment = form.querySelector('button[type=submit]');
+const requestStatus = element('div', undefined, form, 'slide-request-status');
+requestStatus.setAttribute('role', 'status');
+requestStatus.hidden = true;
 const markDialog = document.getElementById('saved-marks');
 const visibleViewport = window.visualViewport;
 const overlayMargin = 8;
@@ -139,11 +144,11 @@ function clearTarget() {
   if (submitting) return;
   form.hidden = true;
   selectionAction.hidden = true;
-  const wasInserting = !!pending?.insert;
+  const wasInserting = !!insertOrigin;
   const previousElement = pending?.elementId;
   const wasReviewing = !!pending && format === 'pptx';
   pending = undefined;
-  if (format === 'pptx') lockSlideControls(false);
+  if (wasReviewing) lockSlideControls(false);
   placing = false;
   placementHint?.setAttribute('hidden', '');
   placementButton.hidden = true;
@@ -191,25 +196,29 @@ function openComment(target, x, y, range) {
   selectionAction.hidden = true;
   form.hidden = false;
   note.value = '';
+  requestStatus.hidden = true;
   submitComment.textContent = target.insert ? labels.toDraft : labels.add;
   if (format === 'pptx') {
-    const action = submitComment.textContent;
+    const action = insertOrigin ? slideEditor.requestAction() : labels.add;
     const type = target.insert?.type;
     const key = type && presetKey(type, target.insert.preset);
-    form.toggleAttribute('data-slide-comment', !type);
-    submitComment.replaceChildren(slideIcon(type ? 'submit' : 'check'));
+    form.toggleAttribute('data-slide-comment', !insertOrigin);
+    submitComment.replaceChildren(slideIcon(insertOrigin ? 'submit' : 'check'));
+    if (insertOrigin) element('span', action, submitComment);
     submitComment.setAttribute('aria-label', action);
     submitComment.title = action;
     submitComment.disabled = true;
     heading.hidden = false;
-    const caption = type ? labels.kinds[key] : target.objectId ? slideEditor?.objectTitle(target.objectId) :
+    const caption = type ? labels.kinds[key] : insertOrigin ? labels.editor.composePage : target.objectId ? slideEditor?.objectTitle(target.objectId) :
       target.bounds ? labels.editor.areaComment : labels.annotate;
-    targetTitle.replaceChildren(slideIcon(key || 'annotate'), element('span', caption || labels.annotate));
+    targetTitle.replaceChildren(slideIcon(key || (insertOrigin ? 'generate' : 'annotate')), element('span', caption || labels.annotate));
     pageContext.textContent = (type === 'slide' ? labels.afterPage : labels.page).replace('{0}', target.slide);
   }
   imagePath.hidden = assetField.hidden = target.insert?.type !== 'image';
   placementButton.hidden = !target.insert || target.insert.type === 'slide';
-  note.placeholder = target.insert ? labels.prompts[target.insert.type] : labels.placeholder;
+  note.placeholder = target.insert ? labels.prompts[target.insert.type] : insertOrigin ? labels.editor.pagePrompt : labels.placeholder;
+  if (note.placeholder !== labels.placeholder) note.setAttribute('aria-description', note.placeholder);
+  else note.removeAttribute('aria-description');
   if (format === 'pptx') {
     note.rows = 1;
     fitNote();
@@ -228,7 +237,7 @@ function openComment(target, x, y, range) {
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!pending || !note.value.trim() || submitting) return;
-  if (slideEditor && !pending.insert) {
+  if (slideEditor && !insertOrigin) {
     const target = pending;
     const comment = note.value.trim();
     if (!slideEditor.canComment()) return;
@@ -239,12 +248,16 @@ form.addEventListener('submit', (event) => {
     return;
   }
   submitting = true;
+  requestStatus.hidden = true;
+  note.readOnly = imagePath.readOnly = true;
   placementButton.disabled = true;
   cancelComment.disabled = true;
   form.querySelector('button[type=submit]').disabled = true;
   if (pending.insert?.type === 'image') pending.insert.asset = imagePath.value.trim() || undefined;
   submission = { target: pending, comment: note.value };
-  report('annotation', {});
+  const submit = () => report('annotation', {});
+  if (insertOrigin) slideEditor.persist(submit, (message) => window.ackOfficeAnnotation(false, message));
+  else submit();
 });
 function fitNote() {
   note.style.height = 'auto';
@@ -257,16 +270,33 @@ note.addEventListener('input', () => {
   }
 });
 window.getOfficeAnnotation = () => JSON.stringify(submission);
-window.ackOfficeAnnotation = (saved) => {
+window.ackOfficeAnnotation = (saved, message) => {
   submission = undefined;
   submitting = false;
+  note.readOnly = imagePath.readOnly = false;
   placementButton.disabled = false;
   cancelComment.disabled = false;
   form.querySelector('button[type=submit]').disabled = false;
   if (saved) clearTarget();
+  else if (insertOrigin) {
+    const action = slideEditor.requestAction();
+    submitComment.setAttribute('aria-label', action);
+    submitComment.title = action;
+    submitComment.querySelector('span').textContent = action;
+    if (message) {
+      requestStatus.hidden = false;
+      requestStatus.textContent = message;
+    }
+    note.focus({ preventScroll: true });
+  }
 };
 cancelComment.onclick = clearTarget;
 form.addEventListener('keydown', (event) => {
+  if (event.isComposing) return;
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
   if (event.key === 'Escape') clearTarget();
 });
 modeButton.onclick = () => {
@@ -325,10 +355,12 @@ function markers() {
   const groups = new Map();
   for (const mark of marks) {
     if (mark.slideId && format === 'pptx' ? mark.slideId !== data.slides[active].id : mark.slide && mark.slide !== active + 1) continue;
-    if (frame && (mark.bounds || mark.insert)) {
-      const key = mark.bounds ? mark.bounds.x.toFixed(2) + ',' + mark.bounds.y.toFixed(2) : 'slide';
+    if (frame && mark.slide) {
+      const object = mark.objectId && data.slides[active].shapes.find((shape) => shape.id === mark.objectId);
+      const bounds = object || mark.bounds;
+      const key = bounds ? bounds.x.toFixed(2) + ',' + bounds.y.toFixed(2) : 'slide';
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(mark);
+      groups.get(key).push({ ...mark, bounds });
       continue;
     }
     const key = mark.location.split(' · ')[0];
@@ -354,12 +386,9 @@ function markers() {
     }, label);
     pin.className = 'stage-mark';
     pin.classList.toggle('grouped', group.length > 1);
-    if (first.bounds) {
-      pin.style.left = 'min(' + first.bounds.x * 100 + '%, calc(100% - var(--pin-width)))';
-      pin.style.top = 'min(' + first.bounds.y * 100 + '%, calc(100% - var(--pin-height)))';
-      pin.style.right = 'auto';
-    }
+    pin.anchor = first.bounds;
   }
+  if (frame) placeSlidePins(frame);
 }
 
 function styleRun(node, run) {
@@ -453,7 +482,7 @@ function renderSlides() {
   const frame = element('div', undefined, stage, 'slide-frame');
   const navigation = element('div', undefined, undefined, 'slide-navigation');
   toolbar.prepend(navigation);
-  const narrow = window.matchMedia('(max-width: 760px)');
+  const narrow = window.matchMedia(desktop ? '(max-width: 560px)' : '(max-width: 760px)');
   const pages = button('', navigation, () => {
     const open = pages.getAttribute('aria-expanded') !== 'true';
     setRail(open);
@@ -470,7 +499,12 @@ function renderSlides() {
     pages.setAttribute('aria-expanded', String(open));
     if (railHeader) {
       const focused = document.activeElement === pages;
-      (open ? railHeader : navigation).append(pages);
+      navigation.hidden = open;
+      if (open) railHeader.append(counter, pages);
+      else {
+        pages.append(counter);
+        navigation.prepend(pages);
+      }
       if (focused) pages.focus({ preventScroll: true });
     }
   }
@@ -480,12 +514,12 @@ function renderSlides() {
   deck.addEventListener('transitionend', (event) => {
     if (event.target === deck && event.propertyName === 'grid-template-columns') revealCurrent();
   });
-  setRail(desktop || !narrow.matches);
-  if (!desktop) narrow.onchange = () => setRail(!narrow.matches);
-  const previous = desktop ? null : button('', navigation, () => show(active - 1), labels.previous);
-  previous?.append(slideIcon('previous'));
-  const next = desktop ? null : button('', navigation, () => show(active + 1), labels.next);
-  next?.append(slideIcon('next'));
+  setRail(!narrow.matches);
+  narrow.onchange = () => setRail(!narrow.matches);
+  const previous = button('', navigation, () => show(active - 1), labels.previous);
+  previous.append(slideIcon('previous'));
+  const next = button('', navigation, () => show(active + 1), labels.next);
+  next.append(slideIcon('next'));
   slideResize = new ResizeObserver((entries) => {
     for (const { target, contentRect } of entries) {
       target.resizeSlide(contentRect);
@@ -607,11 +641,11 @@ function renderSlides() {
   }
   const canvas = element('div', undefined, frame, 'slide');
   canvas.tabIndex = -1;
-  scaleSlide(stage, canvas, frame);
+  const zoom = scaleSlide(stage, canvas, frame, desktop);
   const creation = element('div', undefined, undefined, 'creation-tools');
   toolbar.prepend(creation);
   const quick = (type) => {
-    const item = button('', creation, () => insert(type, undefined, item), labels.kinds[type]);
+    const item = button('', creation, () => slideEditor.insert(type), labels.kinds[type]);
     item.append(slideIcon(type));
     item.removeAttribute('title');
     item.dataset.tip = labels.kinds[type];
@@ -625,7 +659,10 @@ function renderSlides() {
   more.className = 'insert-trigger';
   more.removeAttribute('title');
   more.dataset.tip = labels.insert;
-  buildInsertPicker(more, labels, (type, preset) => insert(type, preset, more));
+  buildInsertPicker(more, labels, (type, preset, direct) => {
+    if (direct) slideEditor.insert(type, active, preset);
+    else requestInsert(type, preset);
+  });
   const railActions = desktop ? null : element('div', undefined, rail, 'rail-actions');
   const moveEarlier = desktop ? null : moveControl(-1, labels.editor.moveSlideEarlier, 'moveEarlier');
   const moveLater = desktop ? null : moveControl(1, labels.editor.moveSlideLater, 'moveLater');
@@ -641,7 +678,7 @@ function renderSlides() {
   }
   const appendPage = button('', railActions ?? strip, () => {
     if (desktop) slideEditor.insert('slide', data.slides.length - 1);
-    else insert('slide', undefined, appendPage);
+    else slideEditor.insert('slide');
   }, labels.kinds.slide);
   appendPage.className = 'rail-add';
   if (desktop) {
@@ -686,14 +723,16 @@ function renderSlides() {
   const promptRow = element('div', undefined, undefined, 'prompt-row');
   note.before(promptRow);
   promptRow.append(note, submitComment);
-  function insert(type, preset, origin) {
-    if (['slide', 'text', 'image'].includes(type)) { slideEditor.insert(type); return; }
-    if (!slideEditor.finishText()) return;
-    insertOrigin = origin;
-    origin.setAttribute('data-editing', '');
-    const location = labels.page.replace('{0}', active + 1) + ' · ' + labels.insert + ' ' + labels.kinds[presetKey(type, preset)];
+  form.append(requestStatus);
+  function requestInsert(type, preset) {
+    if (!slideEditor.prepareRequest()) return;
+    zoom.reset();
+    insertOrigin = more;
+    more.setAttribute('data-editing', '');
+    const location = type === 'slide' ? labels.afterPage.replace('{0}', active + 1) :
+      labels.page.replace('{0}', active + 1) + ' · ' + labels.insert + ' ' + labels.kinds[presetKey(type, preset)];
     const rect = canvas.getBoundingClientRect();
-    const bounds = initialDraftBounds(type, preset, data.slides[active], data.width / data.height);
+    const bounds = type === 'slide' ? undefined : initialDraftBounds(type, preset, data.slides[active], data.width / data.height);
     openComment({ kind: 'slide', slide: active + 1, slideId: data.slides[active].id, location, insert: { type, preset }, bounds },
       rect.left + rect.width / 2, rect.top);
   }
@@ -720,6 +759,7 @@ function renderSlides() {
     const slide = data.slides[index];
     if (!slide || submitting || pending || (slideEditor && !slideEditor.finishText())) return;
     const direction = index - active;
+    if (direction) zoom.reset();
     active = index;
     clearTarget();
     canvas.setAttribute('aria-label', labels.page.replace('{0}', index + 1));
@@ -729,8 +769,8 @@ function renderSlides() {
     pages.title = labels.thumbnails;
     appendPage.setAttribute('aria-label', labels.afterPage.replace('{0}', desktop ? data.slides.length : index + 1));
     appendPage.title = appendPage.getAttribute('aria-label');
-    if (previous) previous.disabled = index === 0;
-    if (next) next.disabled = index + 1 === data.slides.length;
+    previous.disabled = index === 0;
+    next.disabled = index + 1 === data.slides.length;
     canvas.replaceChildren();
     drawSlide(canvas, slide, index + 1, true);
     markers();
@@ -743,13 +783,21 @@ function renderSlides() {
   buildThumbnails();
   slideEditor = buildSlideEditor({ base: slideBase, data, labels, toolbar, workbench, canvas, repaint, report, copy: slideCopy,
     paintBackground: (background) => drawSlideBackground(canvas, background, true),
-    updatePages, desktop,
+    updatePages, desktop, thumbnails, zoom, measure: (visit) => measureSlides(visit, true),
     setMoveControls: (busy) => {
       if (moveEarlier) moveEarlier.disabled = busy || active === 0;
       if (moveLater) moveLater.disabled = busy || active === data.slides.length - 1;
       if (desktop) appendPage.disabled = busy;
     },
     active: () => active, navigate: show,
+    composePage: (origin) => {
+      if (!slideEditor.prepareRequest()) return;
+      insertOrigin = origin;
+      const location = labels.page.replace('{0}', active + 1);
+      const rect = canvas.getBoundingClientRect();
+      openComment({ kind: 'slide', slide: active + 1, slideId: data.slides[active].id, location },
+        rect.left + rect.width / 2, rect.top + rect.height / 2);
+    },
     areaMode: () => {
       setAnnotationMode(!mode);
       if (mode) canvas.focus({ preventScroll: true });
@@ -782,27 +830,35 @@ function finishPlacement(bounds, x, y) {
   note.focus({ preventScroll: true });
 }
 
-function scaleSlide(container, canvas, frame) {
+function scaleSlide(container, canvas, frame, desktop) {
   const width = data.width / 9525;
   const height = data.height / 9525;
   canvas.style.width = width + 'px';
   canvas.style.height = height + 'px';
-  if (!frame) container.style.aspectRatio = width + ' / ' + height;
-  container.resizeSlide = ({ width: availableWidth, height: availableHeight }) => {
-    const scale = frame ? Math.min(1, availableWidth / width, availableHeight / height) : availableWidth / width;
-    if (frame) {
+  if (!frame) {
+    container.style.aspectRatio = width + ' / ' + height;
+    container.resizeSlide = bounds => { canvas.style.transform = 'scale(' + bounds.width / width + ')'; };
+    slideResize.observe(container);
+    return;
+  }
+  const zoom = slideZoom({ stage: container, frame, strings: labels.editor, width, height, desktop,
+    locked: () => mode || !!pending || !!container.querySelector('[contenteditable]'),
+    paint(scale) {
       frame.style.width = width * scale + 'px';
       frame.style.height = height * scale + 'px';
+      canvas.style.transform = 'scale(' + scale + ')';
+      if (scale > 0) {
+        placeSlidePins(frame);
+        canvas.style.setProperty('--slide-pixel', 1 / scale + 'px');
+        const draft = canvas.querySelector('.insert-draft');
+        if (draft && pending?.bounds) positionDraft(draft, pending.bounds);
+      }
+      if (pending && (visibleViewport?.width ?? innerWidth) > 600) positionComment();
     }
-    canvas.style.transform = 'scale(' + scale + ')';
-    if (frame && scale > 0) {
-      canvas.style.setProperty('--slide-pixel', 1 / scale + 'px');
-      const draft = canvas.querySelector('.insert-draft');
-      if (draft && pending?.bounds) positionDraft(draft, pending.bounds);
-    }
-    if (frame && pending && (visibleViewport?.width ?? innerWidth) > 600) positionComment();
-  };
+  });
+  container.resizeSlide = zoom.resize;
   slideResize.observe(container);
+  return zoom;
 }
 
 function bindSlideAnnotations(canvas) {
@@ -1015,10 +1071,23 @@ function drawSlide(canvas, slide, number, annotate) {
       drawSlideChart(box, shape.chart, data.theme);
     } else if (shape.table) {
       const table = element('table', undefined, box, 'slide-table');
+      const layout = shape.tableLayout;
+      const columns = element('colgroup', undefined, table);
+      for (const width of layout.widths) element('col', undefined, columns).style.width = width + '%';
       table.style.setProperty('--header', '#' + (data.theme?.accent || '207f78'));
       shape.table.forEach((row, index) => {
         const tr = element('tr', undefined, table);
-        for (const cell of row) element(index === 0 ? 'th' : 'td', cell, tr);
+        tr.style.height = layout.heights[index] + '%';
+        row.forEach((value, column) => {
+          const cell = element(index === 0 && layout.header ? 'th' : 'td', value, tr);
+          const style = layout.cells[index][column];
+          if (style.fill) cell.style.backgroundColor = style.fill;
+          if (style.color) cell.style.color = style.color;
+          if (style.size) cell.style.fontSize = style.size * 12700 / data.width * 100 + 'cqw';
+          if (style.bold) cell.style.fontWeight = ['1','true'].includes(style.bold) ? '700' : '400';
+          cell.style.textAlign = { ctr: 'center', r: 'right' }[style.align] || 'left';
+          cell.style.verticalAlign = { t: 'top', b: 'bottom' }[style.anchor] || 'middle';
+        });
       });
     } else if (shape.photo) {
       drawSlidePicture(box, shape.photo, annotate);
@@ -1071,7 +1140,7 @@ function drawSlide(canvas, slide, number, annotate) {
   }
 }
 
-function slideIssues(canvas) {
+function slideIssues(canvas, interactive) {
   const page = canvas.getBoundingClientRect();
   const objects = [];
   const issues = [];
@@ -1079,8 +1148,9 @@ function slideIssues(canvas) {
   const overflow = (box, boundary) => box.left < boundary.left - 2 || box.top < boundary.top - 2 ||
     box.right > boundary.right + 2 || box.bottom > boundary.bottom + 2;
   for (const node of canvas.children) {
+    if (!node.classList.contains('shape')) continue;
     const box = node.getBoundingClientRect();
-    const id = node.dataset.element || node.dataset.location;
+    const id = interactive ? node.dataset.object : node.dataset.element || node.dataset.location;
     if (node.dataset.imageIssue) issues.push({ kind: 'image-unavailable', element: id, reason: node.dataset.imageIssue });
     const paragraph = node.querySelector('p');
     const lines = [];
@@ -1093,6 +1163,8 @@ function slideIssues(canvas) {
       }
     }
     const text = node.textContent.trim();
+    const table = node.querySelector('table');
+    if (table && overflow(table.getBoundingClientRect(), box)) issues.push({ kind: 'table-overflow', element: id });
     if ((box.width > 0 && box.height > 0 && overflow(box, page)) || lines.some((line) => overflow(line, page))) {
       issues.push({ kind: 'off-slide', element: id });
     }
@@ -1116,7 +1188,7 @@ function slideIssues(canvas) {
       objects.push({ id, rects });
     }
   }
-  return { issues: issues.slice(0, 8), issueCount: issues.length };
+  return { issues: interactive ? issues : issues.slice(0, 8), issueCount: issues.length };
 }
 
 function columnName(number) {
@@ -1250,6 +1322,7 @@ function choose(index) {
 function render() {
   clearTarget();
   slideResize?.disconnect();
+  document.onkeydown = null;
   toolbar.replaceChildren(modeButton);
   viewport.replaceChildren();
   if (format === 'docx') renderWord();
@@ -1258,7 +1331,12 @@ function render() {
   markers();
 }
 
-window.updateOfficeAnnotations = (annotations) => { marks = annotations; markers(); };
+window.updateOfficeAnnotations = (annotations, remaining, outdated = []) => {
+  marks = annotations;
+  markers();
+  slideEditor?.setDrafts(annotations, remaining, outdated);
+};
+window.focusOfficeSlide = (entry, current) => slideEditor.focusSlide(entry, current);
 window.appendOfficeBytes = (chunk) => { loaded.push(chunk); };
 window.getOfficeSlideSaveChunk = (offset) => slideEditor.saveChunk(offset);
 window.ackOfficeSlideSave = (message) => slideEditor.acknowledgeSave(message);
@@ -1333,22 +1411,30 @@ window.captureOfficeSlide = async (page, paintStrip) => {
   }
 };
 
-window.reviewOfficeSlides = async () => {
+// Measure the actual slide geometry independently of the inspector, device width and zoom.
+async function measureSlides(visit, interactive = false) {
+  const canvas = reviewCanvas('review-frame');
+  Object.assign(canvas.parentElement.style, { position: 'fixed', visibility: 'hidden', pointerEvents: 'none', left: '0', top: '0' });
   try {
-    data = readLoadedOffice('pptx');
-    const canvas = reviewCanvas('review-frame');
-    drawSlide(canvas, data.slides[0], 1, true);
-    await document.fonts.ready;
-    const pages = [];
     for (const [index, slide] of data.slides.entries()) {
       canvas.replaceChildren();
       drawSlide(canvas, slide, index + 1, true);
-      await decodeSlideImages(canvas);
-      pages.push({ page: index + 1, charts: slide.shapes.filter((shape) => shape.chart).length, ...slideIssues(canvas) });
+      await Promise.all([document.fonts.ready, decodeSlideImages(canvas)]);
+      const result = { page: index + 1, charts: slide.shapes.filter((shape) => shape.chart).length,
+        ...slideIssues(canvas, interactive) };
+      if (visit(result, data.slides.length) === false) break;
+      if (interactive && index % 4 === 3) await new Promise(requestAnimationFrame);
     }
+  } finally { canvas.parentElement.remove(); }
+}
+
+window.reviewOfficeSlides = async () => {
+  try {
+    data = readLoadedOffice('pptx');
+    const pages = [];
+    await measureSlides(page => pages.push(page));
     officeReview = { engine: 'Tinybot PPT preview', slideCount: pages.length,
       issueCount: pages.reduce((count, page) => count + page.issueCount, 0), pages };
-    canvas.parentElement.remove();
     report('review', {});
   } catch (error) {
     report('error', { message: String(error.message || error).slice(0, 300) });

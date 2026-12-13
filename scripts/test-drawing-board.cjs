@@ -1,11 +1,8 @@
 // Run after devecocli build. Exercise the emitted Pen Kit integration and attachment flow.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..'), source = path.join(root, 'entry/src/main/ets');
-const compile = text => ts.transpileModule(text, { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-} }).outputText;
+const compile = text => compileModule(text, { decorators: true });
 const draftScope = { exports: {}, Observed: value => value };
 vm.runInNewContext(compile(fs.readFileSync(path.join(source, 'model/DrawingDraft.ets'), 'utf8')), draftScope);
 const { DrawingDraft } = draftScope.exports;
@@ -143,13 +140,16 @@ const node = id => [...nodes.values()].find(value => value.id === id);
     }
     if (name === 'bindSheet' && !args[0].value && modal?.owner === owner) modal = undefined;
   } });
-  const overlayScope = { exports: {}, Radius: { sheet: {} }, Stack: overlayUi, Column: overlayUi, ModalTransition: {}, SheetSize: {}, SheetKeyboardAvoidMode: {},
+  const overlayScope = { exports: {}, Radius: { sheet: {} }, Stack: overlayUi, Column: overlayUi, ModalTransition: {}, SheetSize: {}, SheetType: {}, SheetKeyboardAvoidMode: {}, $r: value => value,
     ATTACHMENT_DROP_TYPES: [], t: value => value };
-  vm.runInNewContext(compile(`exports.bind = function() { ${bindings} };`), overlayScope);
-  const overlay = { showDrawing: true, previewing: false, showMemoryDraft: false,
+  vm.runInNewContext(compile(`exports.Overlay = class {
+    ${component.members.find(value => value.name?.getText(tree) === 'shortDesktopWindow').getText(tree)}
+    bind() { ${bindings} }
+  };`), overlayScope);
+  const overlay = Object.assign(new overlayScope.exports.Overlay(), { showDrawing: true, previewing: false, showMemoryDraft: false,
     centeredWelcome: () => false, closeDrawing() { this.closed = true; },
-    observeComponentCreation2(callback) { callback(++owner, false); } };
-  const renderOverlay = () => { owner = 0; overlayScope.exports.bind.call(overlay); };
+    observeComponentCreation2(callback) { callback(++owner, false); } });
+  const renderOverlay = () => { owner = 0; overlay.bind(); };
   renderOverlay(); assert.ok(modal, 'Closed memory sheet must not remove the drawing cover');
   renderOverlay(); assert.ok(modal, 'A state update must keep the drawing open');
   modal.options.onWillDismiss(); assert.equal(overlay.closed, true, 'System back uses the discard confirmation');

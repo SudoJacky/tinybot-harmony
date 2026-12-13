@@ -1,7 +1,8 @@
 import { children, elements, escapeXml, OFFICE_REL, PACKAGE_REL, part, relPath, saveXml, xml, xmlText } from './package.mjs';
 import { addSlideChart, CHART, slideChart, updateSlideChart } from './slide-charts.mjs';
-import { readSlideTable, TABLE_URI, tableXml } from './slide-tables.mjs';
+import { readSlideTable, sizeTable, TABLE_URI, tableXml, updateTable } from './slide-tables.mjs';
 import { CENTER_GRADIENT, DEFAULT_SHADOW } from './slide-appearance.mjs';
+import { detachObject } from './slide-assets.mjs';
 
 export const PRESENTATION = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 export const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -264,12 +265,42 @@ function cropXml(crop) {
   return '<a:srcRect' + rectangleAttributes(crop, true) + '/>';
 }
 
+const ID_STATE = 'urn:tinybot:slide-object-ids:1';
+
+function allocateId(document, identities) {
+  const retired = Number(elements(document, ID_STATE, 'retired')[0]?.getAttribute('max') ?? 0);
+  const id = Math.max(1, retired, ...identities.map(node => Number(node.getAttribute('id')))) + 1;
+  if (!Number.isSafeInteger(id) || id > 0xffffffff) throw new Error('No available slide object ID.');
+  return id;
+}
+
+// A comment can outlive an object, including after saving and reopening. Keep
+// one high-water mark per slide so a new object cannot inherit its identity.
+function retireId(document, id) {
+  let state = elements(document, ID_STATE, 'retired')[0];
+  if (!state) {
+    const root = document.documentElement;
+    let list = child(root, PRESENTATION, 'extLst');
+    if (!list) {
+      list = document.createElementNS(PRESENTATION, 'p:extLst');
+      root.appendChild(list);
+    }
+    const ext = document.createElementNS(PRESENTATION, 'p:ext');
+    ext.setAttribute('uri', ID_STATE);
+    state = document.createElementNS(ID_STATE, 'tb:retired');
+    ext.appendChild(state);
+    list.appendChild(ext);
+  }
+  state.setAttribute('max', String(Math.max(Number(state.getAttribute('max')), Number(id))));
+}
+
 export function appendSlideElements(document, items, entries, path, links) {
   if (!Array.isArray(items) || items.length > 150) throw new Error('Expected up to 150 elements to insert.');
   const tree = elements(document, PRESENTATION, 'spTree')[0];
   const identities = elements(tree, PRESENTATION, 'cNvPr');
   const ids = new Set(identities.map((node) => node.getAttribute('name')));
-  let nextId = Math.max(1, ...identities.map((node) => Number(node.getAttribute('id')))) + 1;
+  let nextId = allocateId(document, identities);
+  if (nextId + items.length - 1 > 0xffffffff) throw new Error('No available slide object ID.');
   const append = (source) => tree.insertBefore(fragment(document, source), child(tree, PRESENTATION, 'extLst') || null);
   items.forEach((item) => {
     if (!item || typeof item.id !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(item.id) || ids.has(item.id)) {
@@ -331,6 +362,32 @@ function reorderLayer(item, direction) {
 
 function identity(element) {
   return elements(element, PRESENTATION, 'cNvPr')[0];
+}
+
+function duplicateObject(item, entries, path, links, spec) {
+  const tree = item.parentNode;
+  const identities = elements(tree, PRESENTATION, 'cNvPr');
+  if (!spec || typeof spec.id !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(spec.id) ||
+      identities.some(node => node.getAttribute('name') === spec.id)) throw new Error('Each slide element needs a unique ID.');
+  const unsupported = () => Object.assign(new Error('Unsupported slide object copy.'), { code: 'unsupportedCopy' });
+  if (elements(item, PRESENTATION, 'ph').length || elements(item, DRAWING, 'fld').length ||
+      elements(item, PRESENTATION, 'oleObj').length) throw unsupported();
+  const id = allocateId(item.ownerDocument, identities);
+  const copy = item.cloneNode(true);
+  const descriptor = identity(copy);
+  descriptor.setAttribute('id', String(id));
+  descriptor.setAttribute('name', spec.id);
+  for (const token of elements(descriptor, '*', 'creationId')) token.parentNode.removeChild(token);
+  const graphic = item.localName === 'graphicFrame';
+  const box = graphic ? child(copy, PRESENTATION, 'xfrm') : child(child(copy, PRESENTATION, 'spPr'), DRAWING, 'xfrm');
+  updateBox(box, { x: spec.x, y: spec.y }, graphic);
+  if (graphic && !elements(copy, DRAWING, 'tbl').length) {
+    const chart = slideChart(entries, path, item, links);
+    if (!chart?.chartPath.startsWith('ppt/charts/tinybot-')) throw unsupported();
+    const relation = addSlideChart(entries, path, links, id, chart);
+    elements(copy, CHART, 'chart')[0].setAttributeNS(OFFICE_REL, 'r:id', relation);
+  }
+  tree.insertBefore(copy, child(tree, PRESENTATION, 'extLst') || null);
 }
 
 function readPaint(parent) {
@@ -428,6 +485,18 @@ export function updateSlideElement(document, entries, path, links, name, changes
   const text = child(item, PRESENTATION, 'txBody');
   const image = item.localName === 'pic';
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new Error('Expected element changes.');
+  if (Object.hasOwn(changes, 'duplicate') || Object.hasOwn(changes, 'remove')) {
+    if (Object.keys(changes).length !== 1) throw new Error('Copy and remove require their own edit.');
+    if (Object.hasOwn(changes, 'duplicate')) return duplicateObject(item, entries, path, links, changes.duplicate);
+    if (changes.remove !== true) throw new Error('Expected remove:true.');
+    const id = identity(item).getAttribute('id');
+    if (Array.from(document.getElementsByTagName('*')).some(node => node.getAttribute('spid') === id ||
+      (['stCxn', 'endCxn'].includes(node.localName) && node.getAttribute('id') === id))) {
+      throw Object.assign(new Error('Slide object is linked to a connector or animation.'), { code: 'protectedObject' });
+    }
+    retireId(document, id);
+    return detachObject(item, path, links);
+  }
   if (Object.hasOwn(changes, 'layer')) {
     if (Object.keys(changes).length !== 1) throw new Error('Layer movement requires its own edit.');
     reorderLayer(item, changes.layer);
@@ -438,14 +507,23 @@ export function updateSlideElement(document, entries, path, links, name, changes
     const table = elements(item, DRAWING, 'tbl')[0];
     const fields = table ? ['rows'] : ['chart', 'categories', 'series', 'title', 'legend', 'colors'];
     if (Object.keys(changes).some((key) => !geometryKeys.includes(key) && !fields.includes(key))) throw new Error('Invalid graphic change for ' + name);
-    if (!table && !slideChart(entries, path, item)) throw new Error('Unsupported chart element: ' + name);
+    // A previous operation in this batch may have added a chart to the unsaved relationships document.
+    const chart = !table && slideChart(entries, path, item, links);
+    if (!table && !chart) throw new Error('Unsupported chart element: ' + name);
     if (geometryKeys.some((key) => Object.hasOwn(changes, key))) {
       updateBox(child(item, PRESENTATION, 'xfrm'), changes, true);
+      if (table && ('w' in changes || 'h' in changes)) {
+        sizeTable(table, changes.w && changes.w * EMU, changes.h && changes.h * EMU);
+      }
     }
     if (table && Object.hasOwn(changes, 'rows')) {
       const box = readBox(child(item, PRESENTATION, 'xfrm'));
-      table.parentNode.replaceChild(fragment(document, tableXml(changes.rows, box.w * EMU, box.h * EMU)), table);
-    } else if (!table && fields.some((key) => Object.hasOwn(changes, key))) updateSlideChart(entries, path, item, changes);
+      updateTable(table, changes.rows, box.w * EMU, box.h * EMU, (body, value) => {
+        const current = children(body, DRAWING, 'p').map(paragraphText).join('\n');
+        const patch = slideTextPatch(current, value);
+        if (patch) replaceSlideText(body, patch);
+      });
+    } else if (chart && fields.some((key) => Object.hasOwn(changes, key))) updateSlideChart(entries, chart, changes);
     return;
   }
   const runKeys = ['fontSize', 'fontFace', 'color', 'bold', 'italic', 'underline', 'strike', 'link'];

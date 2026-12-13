@@ -12,8 +12,9 @@ import { RequestUsage } from '../model/Usage';
 import { ContextTokenItem, draftBreakdown } from '../model/ContextBreakdown';
 import { ThreadReference, referenceContext } from '../model/ThreadReferences';
 import { FileAnnotation, FileAnnotationInput, FileAnnotationTarget, fileAnnotationContext } from '../model/FileAnnotation';
-import { Attachment, ProductivityData, defaultProductivity } from '../model/Productivity';
+import { Attachment, MemoryEntry, MemoryScope, ProductivityData, appliesToMemoryScope, defaultProductivity } from '../model/Productivity';
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
+import { matchOffset } from '../model/ConversationNavigation';
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
@@ -21,15 +22,16 @@ import { ExtensionSettings, SkillData, defaultExtensions, expandSkillCommand } f
 import { SkillQuery, skillDraft } from '../model/SkillCompletion';
 import { chatTurnInput } from '../services/SessionContext';
 import { InputMode } from '../model/PendingInput';
-import { compareThreadOrder, searchMessages, searchThread, ThreadSearchMatch } from '../model/SessionManagement';
+import { compareThreadOrder, searchMessages, ThreadSearchMatch } from '../model/SessionManagement';
 import { SessionEvent, SessionPhase, SessionState, SettingsToggle, TranscriptUpdate } from '../services/SessionContracts';
 import { SessionService } from '../services/SessionService';
 import { ProviderEditorViewModel } from './ProviderEditorViewModel';
 import { SkillEditorViewModel } from './SkillEditorViewModel';
-import { MessageViewModel, ThreadViewModel } from './SessionViewModels';
+import { ThreadViewModel } from './SessionViewModels';
 
 export { AgentStepViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
+export type HistoryFilter = '' | 'draft' | 'pinned' | 'queued';
 interface HistorySearch { query: string; cancellation: Cancellation; result: Promise<void>; }
 
 interface ThreadListCache {
@@ -86,28 +88,41 @@ export class ChatViewModel {
   productivity: ProductivityData = defaultProductivity();
   ready: boolean = false;
   searchQuery: string = '';
+  searchMemoryId: string = '';
+  get memorySearch(): boolean { return this.searchMemoryId.length > 0; }
   searchMessageId: string = '';
   messageSearchRequest: number = 0;
   async openMessage(threadId: string, messageId: string, query: string = '', onOpened?: () => void): Promise<boolean> {
     if (!await this.selectThread(threadId)) { return false; }
-    if (this.active.historySize !== undefined && !this.active.records.some((message) => message.id === messageId)) {
+    if (messageId && this.active.historySize !== undefined && (query.trim() || !this.active.records.some((message) => message.id === messageId))) {
       await this.requireSession().loadHistory(threadId);
       if (this.active.id !== threadId) { return false; }
     }
+    this.revealMessage(messageId, query);
+    onOpened?.();
+    return true;
+  }
+
+  revealMessage(messageId: string, query: string = '', memoryId: string = ''): void {
     const length = this.active.records.length;
     const index = this.active.records.findIndex((message) => message.id === messageId);
     const end = index >= 0 && index < length - 60 ? Math.min(length, index + 31) : length;
     this.historyWindowEnd = end < length ? end : 0;
     this.visibleMessageCount = 60;
-    this.searchQuery = query;
+    this.searchQuery = index >= 0 ? query.trim() : '';
+    this.searchMemoryId = index >= 0 ? memoryId : '';
     this.searchMessageId = index >= 0 ? messageId : '';
     this.messageSearchRequest++;
-    onOpened?.();
-    return true;
+  }
+  clearMessageLocation(): void {
+    this.searchMessageId = '';
+    this.searchQuery = '';
+    this.searchMemoryId = '';
   }
   loading: boolean = false;
   busy: boolean = false;
   canNavigate: boolean = false;
+  memoryReviewRunning: boolean = false;
   runningThreadIds: string[] = [];
   get sharedBusy(): boolean { return this.busy || this.runningThreadIds.length > 0; }
   generating: boolean = false;
@@ -116,6 +131,9 @@ export class ChatViewModel {
   saveError: string = '';
   compatibilityWarnings: string[] = [];
   draft: string = '';
+  // Like draft text, annotation updates must reach workspace views observing the app, even
+  // when the active thread, its hasDraft flag and the number of annotations stay the same.
+  draftAnnotations: FileAnnotation[] = [];
   contextTokens: number = 0;
   contextItems: ContextTokenItem[] = [];
   private readonly draftContextCache: DraftContextCache = {};
@@ -127,6 +145,7 @@ export class ChatViewModel {
   threads: ThreadViewModel[] = [];
   private threadListCache: ThreadListCache = { query: '', archived: false, revision: 0, lists: new Map(), matches: new Map() };
   private searchRevision: number = 0;
+  historyStatusRevision: number = 0;
   active: ThreadViewModel = new ThreadViewModel({ id: '', title: '新对话', updatedAt: 0, messages: [] });
   settings: SettingsViewModel = new SettingsViewModel();
   providerEditor: ProviderEditorViewModel = new ProviderEditorViewModel();
@@ -179,11 +198,19 @@ export class ChatViewModel {
         this.config = event.preferences.config; this.extensions = event.preferences.extensions;
         this.productivity = event.preferences.productivity; this.selectedConfig = this.requireSession().currentConfig;
       }
-      if (event.reasoningSelection) {
-        const selection = event.reasoningSelection;
+      if ((event.data || event.preferences) && this.searchMemoryId) {
+        // Reconcile only published changes. A failed save leaves the current hit intact.
+        const located = this.sourceMemories(this.active.id, this.searchMessageId).find((item) => item.id === this.searchMemoryId);
+        if (!located) { this.clearMessageLocation(); }
+        else if (this.searchQuery && matchOffset(located.content, this.searchQuery) < 0) { this.searchQuery = ''; }
+      }
+      if (event.modelSelection) {
+        const selection = event.modelSelection;
         const ids = new Set(selection.threadIds);
         for (const thread of this.threads) {
-          if (ids.has(thread.id)) { thread.reasoningEffort = selection.value; }
+          if (!ids.has(thread.id)) { continue; }
+          if (selection.model) { thread.modelRef = selection.model; }
+          thread.reasoningEffort = selection.reasoning || 'default';
         }
         if (selection.config) { this.config = selection.config; }
         this.selectedConfig = this.requireSession().currentConfig;
@@ -192,7 +219,12 @@ export class ChatViewModel {
       if (event.kind === 'draft') {
         const draft = event.content || '';
         const thread = this.threads.find((item) => item.id === event.threadId);
-        if (thread) { thread.draft = draft; thread.panelContext = event.panelContext; }
+        if (thread) {
+          const prior = thread.hasDraft;
+          if (draft !== thread.draft) { this.invalidateSearch(thread.id); }
+          thread.draft = draft; thread.panelContext = event.panelContext;
+          if (prior !== thread.hasDraft) { this.historyStatusRevision++; }
+        }
         if (thread === this.active) { this.draft = draft; }
       }
       let activeStreamChanged = false;
@@ -231,20 +263,31 @@ export class ChatViewModel {
       if (this.threadListCache.query) { this.searchRevision++; }
     }
     const queue = data.pendingInputs || [];
-    if (view.title !== data.title || queue.length !== view.pendingInputs.length ||
-      queue.some((input, index) => input.text !== view.pendingInputs[index].text)) {
+    const hadDraft = view.hasDraft;
+    const hadQueue = view.pendingInputs.length > 0;
+    if (view.title !== data.title || view.draft !== (data.draft || '') ||
+      (view.attachments !== data.attachments && (view.attachments.length || data.attachments?.length)) ||
+      (view.references !== data.references && (view.references.length || data.references?.length)) ||
+      (view.annotations !== data.annotations && (view.annotations.length || data.annotations?.length)) ||
+      queue.length !== view.pendingInputs.length ||
+      queue.some((input, index) => input !== view.pendingInputs[index])) {
       this.invalidateSearch(data.id);
     }
     view.updateMetadata(data);
+    if (hadDraft !== view.hasDraft || hadQueue !== (view.pendingInputs.length > 0)) { this.historyStatusRevision++; }
     if (transcript) { view.updateTranscript(transcript); }
     if (moveToFront) { this.threads = [view].concat(this.threads.filter((item) => item !== view)); }
     if (view === this.active) {
       this.draft = view.draft;
-      if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) { this.searchMessageId = ''; }
+      if (this.draftAnnotations.length || view.annotations.length) { this.draftAnnotations = view.annotations; }
+      if (transcript && this.searchMessageId && !view.records.some((message) => message.id === this.searchMessageId)) {
+        this.clearMessageLocation();
+      }
     }
   }
   private projectState(state: SessionState): void {
     this.canNavigate = state.canNavigate === true;
+    this.memoryReviewRunning = state.memoryReviewRunning === true;
     const running = state.runningThreadIds || [];
     if (running.join(',') !== this.runningThreadIds.join(',')) { this.runningThreadIds = running; }
     this.phase = state.phase;
@@ -279,8 +322,9 @@ export class ChatViewModel {
   private projectSelection(id: string): void {
     const active = this.threads.find((thread) => thread.id === id);
     if (active) {
-      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.searchQuery = ''; this.searchMessageId = ''; }
+      if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.clearMessageLocation(); }
       this.active = active; this.draft = active.draft;
+      this.draftAnnotations = active.annotations;
       this.selectedConfig = this.requireSession().currentConfig;
     }
   }
@@ -346,16 +390,19 @@ export class ChatViewModel {
     else { cache.lists.set(archived, results); }
     return results;
   }
-  threadSearchMatch(thread: ThreadViewModel, query: string): ThreadSearchMatch | undefined {
+  threadSearchMatch(thread: ThreadViewModel, query: string, filter: HistoryFilter = ''): ThreadSearchMatch | undefined {
     const needle = query.trim().toLocaleLowerCase();
+    // Filter previews take priority without changing the shared history result.
+    const preview = filter === 'draft' ? thread.searchDraft(needle) :
+      filter === 'queued' ? thread.searchQueued(needle) : undefined;
+    if (preview) { return preview; }
     if (!needle) { return undefined; }
     const cache = this.prepareSearch(needle);
     if (cache.revision !== this.searchRevision) { cache.results = undefined; }
     const hit = this.searchHit(thread, cache);
     if (!hit) { return undefined; }
     if (!hit.titleOnly) { return hit; }
-    const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(needle)?.get(thread.id);
-    const match = fromStorage || searchMessages(thread.records, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
+    const match = this.contentMatch(thread, needle) || { messageId: '', excerpt: '' } as ThreadSearchMatch;
     cache.matches.set(thread.id, match);
     return match;
   }
@@ -373,11 +420,15 @@ export class ChatViewModel {
   private searchHit(thread: ThreadViewModel, cache: ThreadListCache): ThreadSearchMatch | null {
     const cached = cache.matches.get(thread.id);
     if (cached !== undefined) { return cached; }
-    const fromStorage = thread.historySize === undefined ? undefined : this.historyMatches.get(cache.query)?.get(thread.id);
-    const match = searchThread(thread.title, [], [], cache.query) || fromStorage ||
-      searchThread(thread.title, thread.records, thread.pendingInputs, cache.query) || null;
+    // Only visible rows need an excerpt when the title already matches.
+    const match: ThreadSearchMatch | null = thread.title.toLocaleLowerCase().includes(cache.query) ?
+      { messageId: '', excerpt: '', titleOnly: true } : this.contentMatch(thread, cache.query) || null;
     cache.matches.set(thread.id, match);
     return match;
+  }
+  private contentMatch(thread: ThreadViewModel, needle: string): ThreadSearchMatch | undefined {
+    const stored = thread.historySize === undefined ? undefined : this.historyMatches.get(needle)?.get(thread.id);
+    return stored || searchMessages(thread.records, needle) || thread.searchDraft(needle) || thread.searchQueued(needle);
   }
   private invalidateSearch(threadId?: string): void {
     const cache = this.threadListCache;
@@ -392,10 +443,47 @@ export class ChatViewModel {
   saveProductivity(value: ProductivityData): Promise<boolean> { return this.requireSession().saveProductivity(value); }
   saveImageGeneration(value?: ImageGenerationConfig): Promise<boolean> { return this.requireSession().saveImageGeneration(value); }
   saveSearch(draft: SearchDraft): Promise<boolean> { return this.requireSession().saveSearch(draft); }
-  refreshMemoryContext(): Promise<boolean> { return this.requireSession().refreshMemoryContext(); }
+  reviewMemoriesNow(): void { this.requireSession().reviewMemoriesNow(); }
+  get latestMemoryReview(): ThreadViewModel | undefined {
+    let latest: ThreadViewModel | undefined;
+    for (const thread of this.threads) {
+      if (!thread.archived && thread.memoryReview && thread.memoryReview.updatedAt > (latest?.memoryReview?.updatedAt || 0)) {
+        latest = thread;
+      }
+    }
+    return latest;
+  }
+  get pendingMemoryCount(): number {
+    return this.threads.reduce((total: number, thread: ThreadViewModel) => total + (thread.archived ? 0 : thread.pendingMemoryCount), 0);
+  }
+  // A fork can retain the original source ids as well as its own private copy.
+  // Never infer provenance from content or show another thread's scoped copy.
+  sourceMemories(threadId: string, messageId?: string): MemoryEntry[] {
+    if (this.active.id !== threadId) { return []; }
+    return this.productivity.memories.filter((item) => item.sourceThreadId === threadId && !!item.sourceMessageId &&
+      (messageId === undefined || item.sourceMessageId === messageId) &&
+      appliesToMemoryScope(item, threadId, this.active.projectId));
+  }
+  async openMemorySource(memory: MemoryEntry): Promise<void> {
+    const threadId = memory.sourceThreadId;
+    const messageId = memory.sourceMessageId;
+    const thread = this.threads.find((item) => item.id === threadId);
+    if (!thread || !threadId || !messageId) { throw new Error(t('来源消息已不存在。')); }
+    // Check the active version before changing chats. Older versions may have
+    // retained a memory whose original turn is no longer on the visible path.
+    if (thread.historySize !== undefined) { await this.loadConversationHistory(threadId); }
+    if (!thread.records.some((item) => item.id === messageId)) {
+      throw new Error(t('当前对话版本中找不到这条来源消息。'));
+    }
+    if (!await this.selectThread(threadId)) { throw new Error(this.error || t('暂时无法打开来源对话。')); }
+    const linked = this.sourceMemories(threadId, messageId).some((item) => item.id === memory.id);
+    this.revealMessage(messageId, '', linked ? memory.id : '');
+  }
   proposeMemory(messageId: string): Promise<string[]> { return this.requireSession().proposeMemory(messageId); }
   cancelMemoryDraft(): void { this.requireSession().cancelMemoryDraft(); }
-  saveMemoryDraft(threadId: string, messageId: string, items: string[], global: boolean): Promise<number> { return this.requireSession().saveMemoryDraft(threadId, messageId, items, global); }
+  saveMemoryDraft(threadId: string, messageId: string, items: string[], scope: MemoryScope): Promise<number> {
+    return this.requireSession().saveMemoryDraft(threadId, messageId, items, scope);
+  }
   receiveFromDevice(apply: (snapshot: AppData) => Promise<AppData>): Promise<boolean> {
     return this.requireSession().receiveFromDevice(apply);
   }
@@ -467,6 +555,9 @@ export class ChatViewModel {
   removeThreadReference(id: string): Promise<boolean> { return this.requireSession().removeThreadReference(id); }
   forkThread(messageId: string = ''): Promise<boolean> { return this.requireSession().forkThread(messageId); }
   newThread(projectId: string | undefined = this.active.projectId): Promise<boolean> { return this.requireSession().newThread(projectId || undefined); }
+  canSwitchThreadWorkspace(threadId: string): boolean {
+    return this.session?.canSwitchThreadWorkspace(threadId) === true;
+  }
   switchThreadWorkspace(threadId: string, projectId?: string): Promise<boolean> {
     return this.requireSession().switchThreadWorkspace(threadId, projectId);
   }
@@ -484,7 +575,7 @@ export class ChatViewModel {
   deleteProvider(id: string): Promise<boolean> { return this.requireSession().deleteProvider(id); }
   changeSkill(name: string, remove: boolean = false): Promise<boolean> { return this.requireSession().changeSkill(name, remove); }
   enqueueInput(mode: InputMode): Promise<void> { return this.requireSession().enqueueInput(mode); }
-  removePendingInput(id: string, edit: boolean = false): Promise<void> { return this.requireSession().removePendingInput(id, edit); }
+  removePendingInput(id: string, edit: boolean = false): Promise<boolean> { return this.requireSession().removePendingInput(id, edit); }
   compactHistory(): Promise<void> { return this.requireSession().compactHistory(); }
   retrySave(): Promise<void> { return this.requireSession().retrySave(); }
   resumeForm(messageId: string, callId: string): Promise<void> { return this.requireSession().resumeForm(messageId, callId); }

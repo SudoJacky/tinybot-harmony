@@ -1,7 +1,6 @@
 // Request-prefix regressions through the real runtime, persistence projection and protocol encoders.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src'), cache = new Map();
 const unitCases = [];
 const hypium = { describe: (_name, body) => body(), it: (name, _size, body) => unitCases.push({ name, body }),
@@ -12,9 +11,7 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
   let source = fs.readFileSync(file, 'utf8');
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Error, console, Observed: cls => cls, setTimeout, clearTimeout, require: id => {
+  vm.runInNewContext(compileModule(source, { decorators: true }), { exports, Error, console, Observed: cls => cls, setTimeout, clearTimeout, require: id => {
     if (id === '@ohos/hypium') return hypium;
     if (!id.startsWith('.')) throw Error('Unexpected platform dependency: ' + id);
     return load(path.resolve(path.dirname(file), id));

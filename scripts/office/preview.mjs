@@ -2,7 +2,7 @@ import { children, elements, OFFICE_REL, PACKAGE_REL, openPackage, related, relP
 import { deckTheme, slideStack } from './slide-elements.mjs';
 import { CENTER_GRADIENT } from './slide-appearance.mjs';
 import { slideChart } from './slide-charts.mjs';
-import { readSlideTable } from './slide-tables.mjs';
+import { editableTable, readSlideTable } from './slide-tables.mjs';
 import { readSlideComments } from './slide-comments.mjs';
 
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -132,6 +132,27 @@ export function readPptxPreview(entries, main, slideIndex) {
     return slot && theme?.[names[slot]] ? '#' + theme[names[slot]] : undefined;
   }
   const paint = (parent) => shade(first(parent, DRAW, 'solidFill'));
+  function tableLayout(table) {
+    const shares = (nodes, attr) => {
+      const lengths = nodes.map((node) => Number(node.getAttribute(attr)));
+      const sum = lengths.reduce((a, b) => a + b, 0);
+      return lengths.map((n) => sum > 0 ? n * 100 / sum : 100 / lengths.length);
+    };
+    const rows = children(table, DRAW, 'tr');
+    const columns = first(table, DRAW, 'tblGrid');
+    return {
+      header: ['1', 'true'].includes(first(table, DRAW, 'tblPr')?.getAttribute('firstRow')),
+      widths: columns ? shares(children(columns, DRAW, 'gridCol'), 'w') : [],
+      heights: shares(rows, 'h'),
+      cells: rows.map(row => children(row, DRAW, 'tc').map(cell => {
+        const format = elements(cell, DRAW, 'rPr')[0];
+        const props = first(cell, DRAW, 'tcPr');
+        return { fill: paint(props), color: paint(format), size: Number(format?.getAttribute('sz')) / 100,
+          bold: format?.getAttribute('b'), align: first(elements(cell, DRAW, 'p')[0], DRAW, 'pPr')?.getAttribute('algn'),
+          anchor: props?.getAttribute('anchor') };
+      }))
+    };
+  }
   function opacity(parent) {
     const color = first(parent, DRAW, 'srgbClr') || first(parent, DRAW, 'schemeClr');
     const alpha = first(color, DRAW, 'alpha');
@@ -204,6 +225,7 @@ export function readPptxPreview(entries, main, slideIndex) {
       if (shape.namespaceURI !== SLIDE || !['sp', 'pic', 'graphicFrame'].includes(shape.localName)) return [];
       const chart = shape.localName === 'graphicFrame' ? slideChart(entries, path, shape) : undefined;
       const table = shape.localName === 'graphicFrame' ? readSlideTable(shape) : undefined;
+      const grid = table && elements(shape, DRAW, 'tbl')[0];
       if (shape.localName === 'graphicFrame' && !chart && !table) return [];
       const properties = first(shape, SLIDE, 'spPr');
       const transform = chart || table ? first(shape, SLIDE, 'xfrm') : first(properties, DRAW, 'xfrm');
@@ -246,6 +268,8 @@ export function readPptxPreview(entries, main, slideIndex) {
       };
       const photo = shape.localName === 'pic' ? (picture(path, first(shape, SLIDE, 'blipFill')) ?? { issue: 'missing' }) : undefined;
       return [{ ...coordinates, layer, paragraphs, chart, table, photo, image: photo?.source, picture: shape.localName === 'pic',
+        tableLayout: grid && tableLayout(grid),
+        dataEditable: chart ? chart.chartPath.startsWith('ppt/charts/tinybot-') : grid && editableTable(grid),
         label: identity?.getAttribute('name'), id: identity?.getAttribute('id'),
         alt: identity?.getAttribute('descr'), preset: first(properties, DRAW, 'prstGeom')?.getAttribute('prst'),
         verticalAlign: first(textBody, DRAW, 'bodyPr')?.getAttribute('anchor'),

@@ -1,33 +1,15 @@
 // View-model regression checks; ArkUI rendering is verified separately on device.
-// Run: node scripts/test-chat-disclosures.cjs
+// Run: node scripts/test-turn-workflow.cjs
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript, createEtsLoader } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {};
-  cache.set(file, exports);
-  const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText;
-  vm.runInNewContext(compiled, { exports, Observed: cls => cls,
-    require: id => {
-      if (!id.startsWith('.')) throw Error('Unexpected platform dependency: ' + id);
-      return load(path.resolve(path.dirname(file), id));
-    }
-  }, { filename: file });
-  return exports;
-}
-
-const { buildTimeline, thoughtTail, turnPhase, workflowEntryState } = load(path.join(root, 'model/ProcessPresentation'));
-const { MessageViewModel, ThreadViewModel } = load(path.join(root, 'viewmodel/SessionViewModels'));
-const { ChatViewModel } = load(path.join(root, 'viewmodel/ChatViewModel'));
+const load = createEtsLoader({ decorators: true });
+const { buildTimeline, thoughtTail, turnPhase, workflowEntryState } = load('model/ProcessPresentation');
+const { MessageViewModel, ThreadViewModel } = load('viewmodel/SessionViewModels');
+const { ChatViewModel } = load('viewmodel/ChatViewModel');
 const chat = new ChatViewModel();
 const state = { phase: 'running', ready: true, acceptingSteering: true, error: '', saveError: '',
   contextStatus: '', contextTokens: 120, contextSource: 'estimate',
@@ -127,15 +109,15 @@ const emitted = path.resolve(__dirname, '../entry/build/default/cache/default/de
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build before testing');
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'MessageBubble');
-const methods = ['aboutToAppear', 'syncWorkflow', 'timeline', 'foldable', 'folded', 'entryVisible', 'traceState', 'workflowLabel', 'awaitingModel'];
-const context = { exports: {}, ...load(path.join(root, 'model/ProcessPresentation')),
-  t: text => text, stepDisplayContent: s => s.content, Motion: { standard: 'ease' } };
-vm.runInNewContext(ts.transpileModule(`class Probe { ${component.members.filter(n => methods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} } exports.Probe = Probe;`,
-  { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, context);
+const methods = ['aboutToAppear', 'workflowDuration', 'syncWorkflow', 'timeline', 'foldable', 'folded', 'entryVisible', 'traceState', 'workflowLabel', 'awaitingModel'];
+const context = { exports: {}, ...load('model/ProcessPresentation'),
+  t: text => text, stepDisplayContent: s => s.content, Motion: { standard: 'ease', medium: 220, fast: 160 } };
+vm.runInNewContext(compileScript(`class Probe { ${component.members.filter(n => methods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} } exports.Probe = Probe;`), context);
 const messageData = { id: 'workflow', role: 'assistant', content: '', error: '', status: 'generating', steps: [step('', [tool('read')])] };
 const message = new MessageViewModel(messageData);
 const calls = [];
 const probe = Object.assign(new context.exports.Probe(), { message, turnStatus: 'generating', workflowCollapsed: false,
+  appearance: { effectStrength: 1 },
   getUIContext: () => ({ animateTo: (options, update) => { calls.push(options); update(); } }) });
 const firstStep = new MessageViewModel({ ...messageData, steps: [step()] });
 probe.message = firstStep;
@@ -157,7 +139,11 @@ assert.equal(probe.traceState(capturedGroup), 'active', 'Retained ForEach resolv
 messageData.steps[1].tools.push({ ...tool('preview', 'complete'), call: { id: 'preview', function: { name: 'publish_data_view', arguments: '{}' } } });
 messageData.steps.push(step('Final answer'));
 messageData.status = 'complete'; message.update(messageData); probe.turnStatus = 'complete'; probe.syncWorkflow();
-assert.equal(probe.folded(), true); assert.equal(calls[0].duration, 280);
+assert.equal(probe.folded(), true); assert.equal(calls[0].duration, 220);
+probe.desktop = true;
+assert.equal(probe.workflowDuration(), 160);
+probe.appearance.effectStrength = 0;
+assert.equal(probe.workflowDuration(), 0);
 assert.equal(probe.entryVisible(capturedGroup, 0, probe.timeline().length), true, 'Published preview survives folding even in a retained group');
 message.processOpen = true;
 assert.equal(probe.folded(), false, 'Explicit reading survives completion');
@@ -198,10 +184,10 @@ const textUi = new Proxy({}, { get: (_target, name) => value => {
 } });
 Object.assign(context, { RenderView, ViewPU: RenderView, ToolRow, RichToolResult, ThinkingDisclosure, Column: noUi, ForEach: noUi, If: noUi,
   Text: textUi, HorizontalAlign: {}, CopyOptions: {}, Space: { xs: 4, sm: 8 }, t: text => text });
-vm.runInNewContext(ts.transpileModule(`class ProcessProbe extends RenderView {
+vm.runInNewContext(compileScript(`class ProcessProbe extends RenderView {
   ${processComponent.members.filter(n => processMethods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
-} exports.ProcessProbe = ProcessProbe;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, context);
-const { DisclosureStore } = load(path.join(root, 'viewmodel/DisclosureState'));
+} exports.ProcessProbe = ProcessProbe;`), context);
+const { DisclosureStore } = load('viewmodel/DisclosureState');
 const processData = { id: 'turn', role: 'assistant', content: '', error: '', status: 'generating', steps: [step('', [tool('one')], '思'.repeat(5100))] };
 const processMessage = new MessageViewModel(processData);
 function mountProcess(richOnly = false) {
@@ -268,9 +254,9 @@ Object.assign(context, { Row: rowUi, Blank: noUi, Stack: noUi, SymbolGlyph: noUi
   PROCESS_ROW_HEIGHT: processRowHeight });
 const thoughtMethods = ['initialRender', 'lineText', 'scrollLineEnd'].map(name =>
   thoughtComponent.members.find(n => n.name?.getText(thoughtTree) === name).getText(thoughtTree)).join('\n');
-vm.runInNewContext(ts.transpileModule(`class ThoughtProbe extends RenderView {
+vm.runInNewContext(compileScript(`class ThoughtProbe extends RenderView {
   ${thoughtMethods}
-} exports.ThoughtProbe = ThoughtProbe;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, context);
+} exports.ThoughtProbe = ThoughtProbe;`), context);
 const thoughtDisclosure = new DisclosureStore().get('thought');
 function mountThought() {
   const view = Object.assign(new context.exports.ThoughtProbe(), { step: { reasoningContent: '思'.repeat(5100) },
@@ -299,15 +285,15 @@ const usageSource = path.join(root, 'views/MessageUsage.ets');
 assert.ok(fs.statSync(usageEmitted).mtimeMs >= fs.statSync(usageSource).mtimeMs, 'Rebuild usage footer');
 const usageTree = ts.createSourceFile(usageEmitted, fs.readFileSync(usageEmitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const usageComponent = usageTree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'MessageUsage');
-Object.assign(context, load(path.join(root, 'model/MessageUsage')), {
+Object.assign(context, load('model/MessageUsage'), {
   Flex: noUi, Button: noUi, FlexWrap: {}, ItemAlign: {}, ButtonType: {}, Color: {}, TextAlign: {}, VerticalAlign: {},
   LengthMetrics: { vp: value => value }, Radius: {}, Motion: {}, compactNumber: String,
   t: (text, args = []) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index]))
 });
 const usageMethods = ['usage', 'rate', 'summary', 'tokens', 'speed', 'metric', 'detail', 'initialRender'];
-vm.runInNewContext(ts.transpileModule('class UsageProbe extends RenderView { ' +
+vm.runInNewContext(compileScript('class UsageProbe extends RenderView { ' +
   usageComponent.members.filter(n => usageMethods.includes(n.name?.getText(usageTree))).map(n => n.getText(usageTree)).join('\n') +
-  ' } exports.UsageProbe = UsageProbe;', { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, context);
+  ' } exports.UsageProbe = UsageProbe;'), context);
 const usageData = { id: 'speed', role: 'assistant', status: 'generating', content: '', error: '', steps: [step('Answer')] };
 const usageMessage = new MessageViewModel(usageData);
 const usageView = Object.assign(new context.exports.UsageProbe(), { message: usageMessage, appearance: {} });
@@ -343,9 +329,9 @@ class MotionLine extends Child {}
 Object.assign(context, { ThinkingLine: MotionLine, LoadingProgress: noUi, activeTool: execution => ['pending', 'running'].includes(execution.status),
   toolTitle: name => name, toolDetail: () => '', toolStat: () => '', toolStatusLabel: status => status, toolIcon: () => ({ id: 'tool-icon' }),
   t: (text, args = []) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])) });
-vm.runInNewContext(ts.transpileModule(`class ToolProbe extends RenderView {
+vm.runInNewContext(compileScript(`class ToolProbe extends RenderView {
   ${toolComponent.members.filter(n => toolMethods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
-} exports.ToolProbe = ToolProbe;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, context);
+} exports.ToolProbe = ToolProbe;`), context);
 const toolView = Object.assign(new context.exports.ToolProbe(), { execution: tool('animated'), appearance: {},
   disclosure: new DisclosureStore().get('tool'), glyphShift: 0, glyphOpacity: 1,
   getUIContext: () => ({ animateTo: (_options, update) => update() }) });

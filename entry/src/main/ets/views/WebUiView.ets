@@ -7,7 +7,7 @@ import { common } from '@kit.AbilityKit';
 import { t } from '../model/I18n';
 import { UiValues } from '../model/InteractiveUi';
 import { WebUiSpec, parseWebUi, parseWebUiMessage, webUiHost, webUiAutoHeight, WEB_UI_ORIGIN, WebUiStorage, WebUiSnapshot, WebUiPanelContext } from '../model/WebUi';
-import { WebChartAssets, webChartAssets, webUiAssets } from '../services/WebUiAssets';
+import { WebChartAssets, webUiAssets } from '../services/WebUiAssets';
 import { BoardEditorFrame, captureEditorDraft, captureWidgetSurface, webFramePresented, WIDGET_PAINT_STRIP } from '../services/WidgetSurface';
 import { Btn, Motion } from '../common/Theme';
 import { ShuffleLoader } from '../common/ShuffleLoader';
@@ -204,12 +204,11 @@ export struct WebUiView {
       if (!webUiAutoHeight(this.spec)) { this.heightValue = this.spec.height; }
       this.viewportChanged();
       const context = this.widgetContext || this.getUIContext().getHostContext()!;
-      const assets = await webUiAssets(context, this.spec.library === 'three');
-      const charts = this.spec.library === 'charts' ? await webChartAssets(context) : undefined;
+      const assets = await webUiAssets(context, this.spec.library);
       if (!this.mounted || generation !== this.generation) { return; }
       if (!this.renderActive() || (!this.preflight && (this.scrolling || !this.visible))) { this.reloadPending = true; return; }
-      this.chartAssets = charts;
-      const host = webUiHost(assets[0], assets[1], (this.browserRuntime ? browserAutomationScript() : '') +
+      this.chartAssets = assets.charts;
+      const host = webUiHost(assets.runtime, assets.three, (this.browserRuntime ? browserAutomationScript() : '') +
         (this.onAnnotationTarget ? webAnnotationScript() : ''));
       if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'web', 'load_start', { instanceId: this.instanceId, chars: host.length }); };
       this.hostNavigationPending = true;

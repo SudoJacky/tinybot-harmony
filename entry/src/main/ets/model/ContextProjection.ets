@@ -1,5 +1,5 @@
 import { contextBoundary } from './ContextCheckpoint';
-import { AgentStep, AgentTurn, ModelMessage, ToolExecution, stepMessages, stepInputs, toolReceipts } from './Agent';
+import { ToolCall, AgentStep, AgentTurn, ModelMessage, ToolExecution, stepMessages, stepInputs, toolReceipts } from './Agent';
 import { CompactionData, ThreadData, requestHistory } from './Conversation';
 import { fileOperationsContext } from './FileOperations';
 import { referenceContext } from './ThreadReferences';
@@ -48,7 +48,21 @@ export function threadEntries(thread: ThreadData, start: number = 0): ContextEnt
           continue;
         }
         if (step.tools.length || answer.status === 'complete' || active || step.uiValidation) {
-          entries.push(stepEntry(user.id, answer.id, step, index));
+          const entry = stepEntry(user.id, answer.id, step, index);
+          // Only the live caller needs memory tool payloads. A historical read may contain the entire old library.
+          if (!active && step.tools.some((tool) => tool.call.function.name === 'memory')) {
+            for (const message of entry.messages) {
+              if (message.role === 'tool' && step.tools.some((tool) =>
+                tool.call.id === message.toolCallId && tool.call.function.name === 'memory')) {
+                message.content = 'Historical memory operation. Consult current memory for active facts.';
+              }
+              if (message.toolCalls) {
+                message.toolCalls = message.toolCalls.map((call) => call.function.name === 'memory' ?
+                  { id: call.id, type: call.type, function: { name: 'memory', arguments: '{"operations":[]}' } } as ToolCall : call);
+              }
+            }
+          }
+          entries.push(entry);
         } else if (step.steering || step.runtimeContext !== undefined) {
           entries.push({ messageId: user.id, step: index, messages: stepInputs(step) });
         } else { entries.push({ messageId: user.id, step: index, messages: [] }); }

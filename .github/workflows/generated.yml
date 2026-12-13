@@ -1,0 +1,54 @@
+name: Generated assets
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/generated.yml'
+      - 'docs/getting-started/**'
+      - 'docs/guide/**'
+      - 'entry/src/main/ets/**'
+      - 'entry/src/main/resources/rawfile/**'
+      - 'locales/**'
+      - 'scripts/**'
+      - 'skills/**'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  catalogs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/build-locales.cjs --check
+      - run: node scripts/build-builtin-skills.cjs --check
+      - run: node scripts/test-bundled-scripts.cjs
+
+  bundles:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        bundle: [charts, math, office]
+    defaults:
+      run:
+        working-directory: scripts/${{ matrix.bundle }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: scripts/${{ matrix.bundle }}/package-lock.json
+      - run: npm ci --ignore-scripts --no-fund --no-audit --replace-registry-host=always
+      - run: npm run check

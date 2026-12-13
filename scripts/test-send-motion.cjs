@@ -4,8 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 function methods(file, component, names) {
   const source = path.join(root, 'entry/src/main/ets', file + '.ets');
   const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets', file + '.ts');
@@ -16,10 +15,10 @@ function methods(file, component, names) {
 }
 class SendFrame { constructor(action) { this.action = action; } onFrame() { this.action(); } }
 const globals = { exports: {}, SendFrame, Set, clearTimeout, Edge: { Bottom: 'bottom' }, curves: { springMotion: (...args) => args } };
-vm.runInNewContext(ts.transpileModule(`
+vm.runInNewContext(compileScript(`
 class Bubble { ${methods('common/SendBubbleMotion', 'SendBubbleMotion', ['aboutToAppear', 'aboutToDisappear', 'launch'])} }
 class Panel { ${methods('views/ChatPanel', 'ChatPanel', ['send', 'finishSendFlight', 'historyEnd', 'hasNewerMessages'])} }
-exports.Bubble = Bubble; exports.Panel = Panel;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
+exports.Bubble = Bubble; exports.Panel = Panel;`), globals);
 function bubble(origin) {
   const frames = [], animations = [];
   const value = Object.assign(new globals.exports.Bubble(), { origin, bubbleId: 'bubble', started: false,
@@ -59,6 +58,14 @@ function panel(messages = [], signedIn = true, canNavigateNow = true) {
     app: { canNavigateNow, send: cb => { update = cb; } } });
   value.send(); return { value, update: () => update() };
 }
+// SessionService publishes the user message and its pending reply in the same update.
+function publishTurn(probe, userId) {
+  probe.value.thread.records.push(
+    { id: userId, role: 'user' },
+    { id: userId + '-reply', role: 'assistant', status: 'generating' }
+  );
+  probe.update();
+}
 const first = panel(); first.update(); assert.equal(first.value.sendingMessageId, '', 'Validation failure/commands do not fly');
 const signedOut = panel([], false);
 assert.equal(signedOut.value.accountRequests, 1, 'Signed-out send opens account page before submitting or starting motion');
@@ -68,20 +75,19 @@ assert.equal(navigating.value.sendingMessageId, '', 'A navigation lock prevents 
 assert.equal(navigating.value.clearedFocus, 0);
 assert.equal(first.value.clearedFocus, 0, 'Rejected sends keep the keyboard and input focus');
 assert.equal(first.value.composerFocused, true);
-// SessionService publishes the submitted user message and its pending answer together.
-first.value.thread.records.push({ id: 'first', role: 'user' }, { id: 'first-answer', role: 'assistant' }); first.update();
+publishTurn(first, 'first');
 assert.equal(first.value.sendingMessageId, 'first', 'First message in an empty thread must fly');
 assert.equal(first.value.clearedFocus, 1, 'An accepted message dismisses the keyboard');
 assert.equal(first.value.composerFocused, false);
 assert.equal(first.value.keyboardFocusRequest, 1, 'Invalidate any pending composer focus request');
 first.value.finishSendFlight('first');
 first.value.composerFocused = true;
-first.value.thread.records.push({ id: 'queued', role: 'user' }, { id: 'queued-answer', role: 'assistant' }); first.update();
+publishTurn(first, 'queued');
 assert.equal(first.value.sendingMessageId, '', 'Queue/output updates do not replay a completed send');
 assert.equal(first.value.clearedFocus, 1, 'Streaming and queued output do not dismiss a reopened keyboard');
 assert.equal(first.value.composerFocused, true);
 const switched = panel([{ id: 'old', role: 'user' }]); switched.value.thread.id = 'other';
-switched.value.thread.records.push({ id: 'elsewhere', role: 'user' }, { id: 'other-answer', role: 'assistant' }); switched.update();
+publishTurn(switched, 'elsewhere');
 assert.equal(switched.value.sendingMessageId, '', 'A different thread cannot inherit a pending send');
 assert.equal(switched.value.clearedFocus, 0, 'Late updates from another thread do not change keyboard focus');
 console.log('PASS send origin, landing, one-shot lifecycle, history, navigation, tall content, accepted-send keyboard dismissal, rejected send and queued output');

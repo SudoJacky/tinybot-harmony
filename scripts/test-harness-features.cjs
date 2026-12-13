@@ -1,7 +1,6 @@
 // Exercise actual tools, loop, settings and native transport via deterministic I/O adapters.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(studio + '/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
 let network, requests = [], destroys = 0, interceptors = [];
 const kits = {
@@ -25,9 +24,7 @@ function load(file) {
   file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Error, console, Observed: cls => cls,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Error, console, Observed: cls => cls,
     // Keep real cancel/await boundaries, without slowing down retry tests.
     setTimeout: (fn, ms) => setTimeout(fn, ms === 60000 ? ms : Math.min(ms, 2)), clearTimeout,
     require: id => kits[id] || load(path.resolve(path.dirname(file), id)) }, { filename: file });

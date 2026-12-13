@@ -1,11 +1,9 @@
 // Real publication, AgentLoop wording repair, final placement and persisted/static projections.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const studio=process.env.DEVECO_STUDIO_HOME||'C:/Program Files/Huawei/DevEco Studio';
-const ts=require(path.join(studio,'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const root=path.resolve(__dirname,'../entry/src/main/ets'),cache=new Map();
 function load(file){file=path.resolve(file.endsWith('.ets')?file:file+'.ets');if(cache.has(file))return cache.get(file);
-  const exports={};cache.set(file,exports);vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{
-    module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021,experimentalDecorators:true}}).outputText,
+  const exports={};cache.set(file,exports);vm.runInNewContext(compileModule(fs.readFileSync(file,'utf8'), { decorators: true }),
   {exports,Error,Observed:cls=>cls,console,setTimeout,clearTimeout,require:id=>id.endsWith('/I18n')?{t:s=>s}:load(path.resolve(path.dirname(file),id))},{filename:file});return exports;}
 const from=name=>load(path.join(root,name)),plain=x=>JSON.parse(JSON.stringify(x));
 const {previewReference,previewReferenceParts,previewReferenceTargets,previewReferenceError}=from('model/PreviewReferences');
@@ -71,7 +69,7 @@ function panelReferences(){
   assert.ok(fs.statSync(emitted).mtimeMs>=fs.statSync(source).mtimeMs,'Build before native answer rendering checks');
   const tree=ts.createSourceFile(emitted,fs.readFileSync(emitted,'utf8'),ts.ScriptTarget.Latest,true);
   const component=tree.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='MessageBubble');
-  const methods=['assistantMessage','answerProjection','answerParts','answerPreviews'].map(name=>
+  const methods=['assistantMessage','workflowDuration','answerProjection','answerParts','answerPreviews'].map(name=>
     component.members.find(n=>n.name?.getText(tree)===name).getText(tree)).join('\n');
   function mount(content,status='complete'){
     const rendered=[],noUi=new Proxy({},{get:()=>()=>{}}),effect={combine(){return this},animation(){return this}};
@@ -82,8 +80,7 @@ function panelReferences(){
       InteractiveAnswer:child('text'),PublishedPanelCard:child('panel'),PublishedPreviewCard:child('preview'),ProcessGroup:child('process'),MessageUsage:child('usage'),
       AnswerReferenceParser,stepPreviews,publishedAnswerParts:(...args)=>{projections++;return publishedAnswerParts(...args);},
       deliveredFiles:()=>[],turnFileChanges:()=>[], $r:x=>x};
-    vm.runInNewContext(ts.transpileModule('class Probe{'+methods+'}exports.Probe=Probe;',{
-      compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText,globals);
+    vm.runInNewContext(compileScript('class Probe{'+methods+'}exports.Probe=Probe;'),globals);
     const current=[publish,{content,tools:[]}];let next=0;
     const view=Object.assign(new globals.exports.Probe(),{message:{id:'native',content,status,error:'',stepViews:current,steps:current},appearance:{},latestPreviewIds:[],
       images:()=>[],workflowVisible:()=>false,timeline:()=>buildTimeline(current),entryVisible:()=>true,traceEntry:()=>false,folded:()=>true,workflowRail:()=>undefined,
@@ -198,7 +195,7 @@ async function main(){
     const globals={exports:{},Column:new Proxy({},{get:(_,name)=>value=>{styles[name]=value;}}),If:noUi,Row:noUi,
       Text:new Proxy({},{get:(_,name)=>value=>{if(name==='create')labels.push(value);}}),LoadingProgress:noUi,
       ForEach:noUi,Button:noUi,HorizontalAlign:{},FontWeight:{},Radius:{md:12},Color:{Transparent:'transparent'},$r:x=>x,t:x=>x};
-    vm.runInNewContext(ts.transpileModule('class Probe{'+render+'}exports.Probe=Probe;',{compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText,globals);
+    vm.runInNewContext(compileScript('class Probe{'+render+'}exports.Probe=Probe;'),globals);
     const view=Object.assign(new globals.exports.Probe(),{frameless,title:'Preview title',appearance:{},nodes:[],invalid:[],error:'',busy:false,complete:true,failed:false,dirty:false,
       observeComponentCreation2:fn=>fn(1,true),ifElseBranchUpdateFunction:(_id,create)=>create(),forEachUpdateFunction:(_id,items,create)=>items.forEach(create)});
     view.initialRender();return {styles,labels};}

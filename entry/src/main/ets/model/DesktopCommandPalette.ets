@@ -3,7 +3,7 @@ import { ThreadSearchMatch } from './SessionManagement';
 import { ThreadViewModel } from '../viewmodel/SessionViewModels';
 
 export type DesktopCommand = 'new-chat' | 'standalone' | 'history' | 'files' | 'browser' | 'linux-console' | 'detail' |
-  'tools' | 'skills' | 'life-panels' | 'settings' | 'help' | 'thread' | 'side-chat';
+  'tools' | 'skills' | 'life-panels' | 'settings' | 'help' | 'thread' | 'side-chat' | 'find' | 'focus' | 'model';
 
 export class DesktopCommandItem {
   id: string;

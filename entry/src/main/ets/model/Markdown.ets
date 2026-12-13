@@ -1,5 +1,5 @@
 export interface MarkdownBlock { kind: string; text: string; level: number; rows: string[][]; fenceClosed?: boolean; }
-export interface MarkdownSpan { text: string; kind: string; url: string; }
+export interface MarkdownSpan { text: string; kind: string; url: string; marked?: boolean; }
 interface MarkdownParse { blocks: MarkdownBlock[]; starts: number[]; }
 // Only a whole line turns into an image block; an image written inside prose stays a link.
 // HTTPS only: a model reply must not make the app fetch cleartext or local sources.

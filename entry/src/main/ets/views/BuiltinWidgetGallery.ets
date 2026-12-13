@@ -1,5 +1,6 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Btn, gradientColor } from '../common/Theme';
+import { SendFrame } from '../common/SendBubbleMotion';
+import { Btn, Motion, gradientColor } from '../common/Theme';
 import { BuiltinWidget, builtinWidgets } from '../model/BuiltinWidgets';
 import { t } from '../model/I18n';
 
@@ -13,8 +14,34 @@ export struct BuiltinWidgetGallery {
   @Prop adding: string = '';
   @Prop available: boolean = true;
   @Prop balanceAvailable: boolean = false;
+  @Prop animateEntrance: boolean = false;
   onAdd: (id: string) => void = () => {};
-  @Builder private preview(widget: BuiltinWidget) {
+  @State private previewsVisible: boolean = true;
+  @State private columns: number = 2;
+  private mounted: boolean = false;
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.previewsVisible = !this.animateEntrance || this.appearance.effectStrength === 0;
+  }
+
+  aboutToDisappear(): void { this.mounted = false; }
+
+  private revealPreviews(): void {
+    if (this.previewsVisible) { return; }
+    this.getUIContext().postFrameCallback(new SendFrame(() => {
+      if (this.mounted) { this.previewsVisible = true; }
+    }));
+  }
+
+  private previewAnimation(index: number): AnimateParam | null {
+    const strength = this.appearance.effectStrength;
+    if (!this.animateEntrance || strength === 0) { return null; }
+    return { duration: strength <= 0.35 ? Motion.desktop : Motion.medium, curve: Motion.enter,
+      delay: strength > 0.35 && index >= this.columns ? 40 : 0 };
+  }
+
+  @Builder private preview(widget: BuiltinWidget, index: number) {
     Column({ space: 7 }) {
       Row({ space: 5 }) {
         Circle().width(5).height(5).fill(widget.color)
@@ -62,12 +89,15 @@ export struct BuiltinWidgetGallery {
         Text(t('每一个\n值得期待的日子')).fontSize(18).fontWeight(FontWeight.Medium).fontColor(widget.color)
           .lineHeight(26).width('100%').margin({ top: 10 })
       }
-    }.alignItems(HorizontalAlign.Center).width('100%').height(132).padding(14).borderRadius(CARD_CONTENT_RADIUS)
+    }.opacity(this.previewsVisible ? 1 : 0)
+      .translate({ y: !this.previewsVisible && this.appearance.effectStrength > 0.35 ? 6 : 0 })
+      .animation(this.previewAnimation(index))
+      .alignItems(HorizontalAlign.Center).width('100%').height(132).padding(14).borderRadius(CARD_CONTENT_RADIUS)
       .backgroundColor(gradientColor(widget.color, 0.09)).accessibilityText(widget.title)
   }
-  @Builder private item(widget: BuiltinWidget) {
+  @Builder private item(widget: BuiltinWidget, index: number) {
     Column({ space: 10 }) {
-      this.preview(widget)
+      this.preview(widget, index)
       Column({ space: 4 }) {
         Text(widget.title).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).maxLines(1)
         Text(widget.description).fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(2).height(32)
@@ -87,10 +117,11 @@ export struct BuiltinWidgetGallery {
       }.width('100%').alignItems(HorizontalAlign.Start)
       GridRow({ columns: { xs: 2, sm: 3 }, gutter: { x: 12, y: 12 },
         breakpoints: { value: ['640vp'], reference: BreakpointsReference.ComponentSize } }) {
-        ForEach(builtinWidgets(), (widget: BuiltinWidget) => {
-          GridCol() { this.item(widget) }
+        ForEach(builtinWidgets(), (widget: BuiltinWidget, index: number) => {
+          GridCol() { this.item(widget, index) }
         }, (widget: BuiltinWidget) => widget.id)
-      }.width('100%')
+      }.width('100%').onBreakpointChange((breakpoint: string) => { this.columns = breakpoint === 'xs' ? 2 : 3; })
+        .onAppear(() => this.revealPreviews())
       if (!this.balanceAvailable) {
         Text(t('余额卡片需要先在模型服务设置中配置余额查询。')).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
       }

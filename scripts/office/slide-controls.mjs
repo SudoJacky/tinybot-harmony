@@ -1,14 +1,16 @@
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
   AlignVerticalJustifyStart, ArrowDown, ArrowRight, ArrowUp, Bold, CaseSensitive, ChartColumn, ChartLine, ChartPie, Check,
-  ChevronLeft, ChevronRight, ChevronsDown, ChevronsUp, Circle, Crop, Ellipsis, Image, Italic, Layers, LayoutGrid, Link2, Maximize2, MessageSquareText,
-  Minimize2, Minus, Monitor, Move, PaintBucket, Paintbrush, PanelLeft, Paperclip, Pencil, Plus, Redo2, RotateCcw,
-  Save, Scan, Shapes, Sparkles, Square, SquareDashed, SquarePlus, Strikethrough, Table2, Trash2, Type, Underline, Undo2, X,
-  createElement } from 'lucide';
-import { revealSlideSurface } from './slide-motion.mjs';
+  ChevronLeft, ChevronRight, ChevronsDown, ChevronsUp, Circle, CopyPlus, Crop, Ellipsis, Image, Italic, Layers, LayoutGrid, Link2, Maximize2, MessageSquareText,
+  ListChecks, Minimize2, Minus, Monitor, Move, PaintBucket, Paintbrush, PanelLeft, Paperclip, Pencil, Plus, Redo2, RefreshCw, RotateCcw,
+  Rows3, Columns3, Save, Scan, Shapes, Sparkles, Square, SquareDashed, SquarePlus, Strikethrough, Table2, Trash2, Type, Underline, Undo2, X,
+  ZoomIn, createElement } from 'lucide';
+import { moveLiquidIndicator, revealSlideSurface } from './slide-motion.mjs';
 
 const icons = { slide: SquarePlus, text: Type, image: Image, crop: Crop, chart: ChartColumn, shape: Shapes,
   table: Table2, annotate: MessageSquareText, pages: PanelLeft, previous: ChevronLeft, next: ChevronRight,
-  insert: LayoutGrid, plus: Plus, place: Scan, move: Move, moveEarlier: ArrowUp, moveLater: ArrowDown,
+  checkLayout: ListChecks, sync: RefreshCw, duplicate: CopyPlus, zoom: ZoomIn,
+  insert: LayoutGrid, plus: Plus, minus: Minus, rows: Rows3, columns: Columns3,
+  place: Scan, move: Move, moveEarlier: ArrowUp, moveLater: ArrowDown,
   asset: Paperclip, submit: ArrowUp, generate: Sparkles, close: X,
   bar: ChartColumn, lineChart: ChartLine, doughnut: ChartPie, rect: Square, ellipse: Circle, rightArrow: ArrowRight, line: Minus,
   format: Paintbrush, save: Save, undo: Undo2, redo: Redo2, background: Monitor, layers: Layers,
@@ -34,6 +36,28 @@ export function buildInsertPicker(trigger, labels, choose) {
   const detail = dialog.querySelector('.insert-presets');
   const viewport = window.visualViewport;
   let category;
+  let direct = false;
+  const mode = document.createElement('div');
+  mode.className = 'slide-switch insert-mode';
+  mode.setAttribute('role', 'group');
+  mode.setAttribute('aria-label', labels.editor.insertionMode);
+  const indicator = document.createElement('span');
+  indicator.className = 'slide-switch-indicator';
+  mode.append(indicator);
+  categories.append(mode);
+  const ask = action(mode, 'generate', labels.editor.askInsert, () => switchMode(false));
+  const local = action(mode, 'plus', labels.editor.directInsert, () => switchMode(true));
+  ask.setAttribute('aria-pressed', 'true');
+  local.setAttribute('aria-pressed', 'false');
+
+  function switchMode(value) {
+    if (value === direct) return;
+    direct = value;
+    moveLiquidIndicator(indicator, () => mode.style.setProperty('--slot', Number(direct)));
+    ask.setAttribute('aria-pressed', String(!direct));
+    local.setAttribute('aria-pressed', String(direct));
+    back();
+  }
 
   function action(parent, icon, label, run) {
     const item = document.createElement('button');
@@ -52,7 +76,7 @@ export function buildInsertPicker(trigger, labels, choose) {
     dialog.classList.toggle('compact', compact);
     dialog.style.setProperty('--menu-width', Math.max(0, width - 16) + 'px');
     dialog.style.setProperty('--menu-height', Math.max(0, height - 16) + 'px');
-    const branchTop = category && !compact ? category.offsetTop - categories.firstElementChild.offsetTop : 0;
+    const branchTop = category && !compact ? Math.max(0, category.offsetTop - mode.offsetTop - categories.scrollTop) : 0;
     const below = Math.max(0, top + height - 8 - (dock.bottom + 6) - detail.offsetHeight);
     dialog.style.setProperty('--branch-y', Math.min(branchTop, below) + 'px');
     // Align the first panel to the dock's trailing edge and keep both panels inside the visible viewport.
@@ -84,7 +108,7 @@ export function buildInsertPicker(trigger, labels, choose) {
       backButton.setAttribute('aria-label', labels.previous);
       for (const preset of presets[type]) {
         const key = presetKey(type, preset);
-        action(detail, key, labels.kinds[key], () => { dialog.close(); choose(type, preset); });
+        action(detail, key, labels.kinds[key], () => { dialog.close(); choose(type, preset, direct); });
       }
       detail.hidden = false;
       dialog.classList.add('with-presets');
@@ -94,10 +118,10 @@ export function buildInsertPicker(trigger, labels, choose) {
     if (focus) detail.querySelector('button:not(.preset-back)').focus();
   }
 
-  for (const type of ['chart', 'table', 'shape']) {
+  for (const type of ['chart', 'table', 'shape', 'slide', 'text', 'image']) {
     const item = action(categories, type, labels.kinds[type], () => {
       if (presets[type]) openPresets(type, item, true);
-      else { dialog.close(); choose(type); }
+      else { dialog.close(); choose(type, undefined, direct); }
     });
     if (presets[type]) {
       item.setAttribute('aria-expanded', 'false');
@@ -119,7 +143,7 @@ export function buildInsertPicker(trigger, labels, choose) {
     dialog.showModal();
     position();
     revealSlideSurface(dialog, 0, -4);
-    categories.firstElementChild.focus();
+    categories.querySelector(':scope > button').focus({ preventScroll: true });
     trigger.setAttribute('aria-expanded', 'true');
     window.addEventListener('resize', position);
     viewport?.addEventListener('resize', position);
@@ -142,11 +166,15 @@ export function buildInsertPicker(trigger, labels, choose) {
     const item = event.target.closest('button');
     if (!item) return;
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-      const items = [...item.parentElement.children].filter(node => node.offsetHeight);
+      const items = [...item.parentElement.querySelectorAll(':scope > button')].filter(node => node.offsetHeight);
       const delta = event.key === 'ArrowDown' ? 1 : -1;
       const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
         (items.indexOf(item) + delta + items.length) % items.length;
       items[index].focus();
+    } else if (mode.contains(item) && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      const target = item === local ? ask : local;
+      target.click();
+      target.focus();
     } else if (event.key === 'ArrowRight' && categories.contains(item) && item.hasAttribute('aria-expanded')) {
       item.click();
     } else if ((event.key === 'ArrowLeft' || event.key === 'Escape') && category) {

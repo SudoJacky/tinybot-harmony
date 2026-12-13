@@ -5,8 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 let serial = 0, currentView;
 class Property {
@@ -37,9 +36,7 @@ class Child extends ViewPU {
 }
 class ToolReceipt extends Child {}
 const disclosureExports = {};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'entry/src/main/ets/viewmodel/DisclosureState.ets'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true }
-}).outputText, {exports: disclosureExports, Observed: cls => cls});
+vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, 'entry/src/main/ets/viewmodel/DisclosureState.ets'), 'utf8'), { decorators: true }), {exports: disclosureExports, Observed: cls => cls});
 const noUi = () => new Proxy({}, { get: () => () => {} });
 const globals = { exports: {}, ViewPU, SynchedPropertyNesedObjectPU: Property, SynchedPropertySimpleOneWayPU: Property,
   SynchedPropertyObjectOneWayPU: Property,
@@ -69,14 +66,14 @@ function loadModel(name) {
   const file=path.resolve(root,'entry/src/main/ets',name+'.ets');
   if(modelCache.has(file))return modelCache.get(file);
   const exports={};modelCache.set(file,exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,
+  vm.runInNewContext(compileModule(fs.readFileSync(file,'utf8')),
     {exports,require:id=>id.endsWith('/I18n')?{t:text=>text}:loadModel(path.relative(path.join(root,'entry/src/main/ets'),path.resolve(path.dirname(file),id))) });
   return exports;
 }
 function loadView(name) {
   const file = debugArtifact('views/' + name);
   const context={...globals,exports:{}};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,context);
+  vm.runInNewContext(compileModule(fs.readFileSync(file,'utf8')),context);
   return context.exports[name];
 }
 test('expanded result sections and rows update without stale ForEach captures', () => {

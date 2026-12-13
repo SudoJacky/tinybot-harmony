@@ -1,5 +1,7 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { Attachment, defaultProductivity, memoryContext, validateAttachments, validateProductivity } from '../main/ets/model/Productivity';
+import { ThreadData } from '../main/ets/model/Conversation';
+import { memoryContext } from '../main/ets/model/MemoryRecall';
+import { Attachment, defaultProductivity, validateAttachments, validateProductivity } from '../main/ets/model/Productivity';
 import { markdownBlocks, markdownSpans } from '../main/ets/model/Markdown';
 import { chatRequest } from '../main/ets/services/providers/ChatCompletionsProtocol';
 import { responsesRequest, anthropicRequest } from '../main/ets/services/providers/WireProtocols';
@@ -16,9 +18,11 @@ export default function productivityTests(): void {
       const data = defaultProductivity();
       data.memories = [{ id: 'm1', content: 'global', threadId: '', updatedAt: 1 }, { id: 'm2', content: 'private', threadId: 'a', updatedAt: 2 }];
       validateProductivity(data);
-      expect(memoryContext(data, 'b').includes('global')).assertTrue();
-      expect(memoryContext(data, 'b').includes('private')).assertFalse();
-      expect(memoryContext(data, 'a').includes('private')).assertTrue();
+      const chat: ThreadData = { id: 'b', messages: [], title: 'Test', updatedAt: 1, draft: '' };
+      expect(memoryContext(data.memories, chat, 16000).includes('global')).assertTrue();
+      expect(memoryContext(data.memories, chat, 16000).includes('private')).assertFalse();
+      chat.id = 'a';
+      expect(memoryContext(data.memories, chat, 16000).includes('private')).assertTrue();
       data.memories[1].content = 'x'.repeat(2001); rejects(() => validateProductivity(data));
     });
     it('rejectsEscapingAttachmentPathsAndUnboundedCounts', 0, () => {

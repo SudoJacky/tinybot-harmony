@@ -1,26 +1,7 @@
 // Exercise on-demand task creation through the real session, repository and sidebar state.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const { load, Fixture, seed } = require('./session-fixture.cjs');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src'), cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, setTimeout, clearTimeout, console, require: id => {
-    if (id === '@ohos/hypium') return {};
-    if (!id.startsWith('.')) throw Error('Unexpected platform dependency ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
-const { Fixture, seed } = load(path.join(root, 'test/SessionService.test'));
-const { ChatViewModel } = load(path.join(root, 'main/ets/viewmodel/ChatViewModel'));
+const { ChatViewModel } = load('viewmodel/ChatViewModel');
 const tools = request => request.tools.map(tool => tool.function.name);
 const reply = content => ({ content, toolCalls: [] });
 const call = (id, name, args) => ({ content: '', toolCalls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
