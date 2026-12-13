@@ -757,6 +757,8 @@ assert.ok(indexSource.includes("maskColor: '#33000000'"));
 assert.ok(indexSource.includes("detents: this.app.active.agentMode === 'custom' ? [SheetSize.LARGE] : undefined"));
 assert.ok(chatSource.includes("preferType: this.workbench ? SheetType.CENTER : SheetType.BOTTOM"));
 assert.ok(chatSource.includes('detentSelection: SheetSize.LARGE'));
+assert.ok(chatSource.includes('detents: this.shortDesktopWindow() ? [SheetSize.LARGE]'),
+  'A short 2in1 window must have room for the memory field, scope picker and save controls in bottom-sheet mode');
 assert.ok(chatSource.includes("maskColor: '#33000000'"));
 assert.match(chatSource, /contextSheet\.call\(this\)/);
 console.log('PASS emitted side-panel tabs, launcher entries and modal inset-safe sheets');

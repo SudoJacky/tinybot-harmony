@@ -1,6 +1,9 @@
+import { KeyCode } from '@kit.InputKit';
 import { ShuffleLoader } from '../common/ShuffleLoader';
+import { confirmEditorDiscard } from '../common/EditorDiscard';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
+import { Diagnostics } from '../model/Diagnostics';
 import { conversationExcerpt } from '../model/ConversationNavigation';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { MemoryEntry, MemoryScope } from '../model/Productivity';
@@ -17,6 +20,8 @@ export struct MemoryDraftPanel {
   @ObjectLink app: ChatViewModel;
   threadId: string = '';
   messageId: string = '';
+  @Prop desktop: boolean = false;
+  onReady?: (close: () => void) => void;
   manual: boolean = false;
   selection: string = '';
   onClose: () => void = () => {};
@@ -27,10 +32,14 @@ export struct MemoryDraftPanel {
   @State private scope: MemoryScope = 'thread';
   @State private error: string = '';
   private disposed: boolean = false;
+  private initialItems: string[] = [];
+  private activeDraft: number = 0;
   aboutToAppear(): void {
+    if (this.desktop) { this.onReady?.(() => this.requestClose()); }
     if (!this.manual) { this.prepare(); return; }
     const source = this.selection.trim() || this.source().trim();
     this.items = [source.length <= MEMORY_DRAFT_LIMIT ? source : ''];
+    this.initialItems = this.items.slice();
     this.selected = [true];
     this.loading = false;
   }
@@ -42,7 +51,7 @@ export struct MemoryDraftPanel {
   private async prepare(): Promise<void> {
     try {
       const items = await this.app.proposeMemory(this.messageId);
-      if (!this.disposed) { this.items = items; this.selected = items.map(() => true); }
+      if (!this.disposed) { this.items = items; this.initialItems = items.slice(); this.selected = items.map(() => true); }
     } catch (error) { if (!this.disposed) { this.error = (error as Error).message; } }
     finally { if (!this.disposed) { this.loading = false; } }
   }
@@ -54,6 +63,18 @@ export struct MemoryDraftPanel {
   private chosen(): string[] { return this.items.filter((_item, index) => this.selected[index]); }
   private ready(): boolean { return !this.loading && !this.saving && !this.app.sharedBusy && this.chosen().length > 0 && this.chosen().every((item) => item.trim().length > 0); }
   private close(): void { if (this.saving) { return; } this.disposed = true; if (this.loading) { this.app.cancelMemoryDraft(); } this.onClose(); }
+  private requestClose(): void {
+    if (this.saving || this.disposed) { return; }
+    if (!this.desktop || !this.items.some((text, index) => text !== (this.initialItems[index] || ''))) {
+      this.close(); return;
+    }
+    try {
+      confirmEditorDiscard(this.getUIContext(), this.appearance, () => this.close(), () => this.focusDraft(this.activeDraft));
+    } catch (error) {
+      Diagnostics.log('error', 'navigation', 'memory_discard_prompt_failed', undefined, error as Error);
+      this.error = t('界面操作失败：') + (error as Error).message;
+    }
+  }
   private async save(): Promise<void> {
     if (!this.ready()) { return; }
     this.saving = true; this.error = '';
@@ -64,6 +85,18 @@ export struct MemoryDraftPanel {
     } catch (error) { this.error = (error as Error).message; }
     finally { this.saving = false; }
   }
+  private focusDraft(index: number): void {
+    if (this.disposed || !this.desktop) { return; }
+    try { this.getUIContext().getFocusController().requestFocus('memory-draft-' + index); }
+    catch (error) { Diagnostics.log('warn', 'focus', 'memory_draft_focus_failed', undefined, error as Error); }
+  }
+
+  @Builder
+  scopePicker() {
+    MemoryScopePicker({ scope: this.scope, desktop: this.desktop, projectLabel: this.projectLabel(), disabled: this.saving,
+      onSelect: (value: MemoryScope) => { this.scope = value; } })
+  }
+
   @Builder
   draftCard(item: string, index: number) {
     Row({ space: Space.sm }) {
@@ -73,6 +106,14 @@ export struct MemoryDraftPanel {
           .enabled(!this.saving).onChange((value) => { this.selected[index] = value; this.selected = this.selected.slice(); })
       }
       TextArea({ text: item, placeholder: t("一条简短的事实、偏好或约定") }).fontFamily(this.appearance.fontFamily).id('memory-draft-' + index)
+        .onAppear(() => {
+          if (index === this.items.length - 1 && (this.manual || index >= this.initialItems.length)) { this.focusDraft(index); }
+        })
+        .onFocus(() => { this.activeDraft = index; })
+        .onKeyEvent((event: KeyEvent) => {
+          if (!this.desktop || event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
+          event.stopPropagation(); this.requestClose(); return true;
+        })
         .layoutWeight(1).constraintSize({ minHeight: 72 }).maxLength(MEMORY_DRAFT_LIMIT).showCounter(true).fontSize(15).lineHeight(22)
         .backgroundColor(Color.Transparent).borderRadius(0).padding({ left: 4, right: 4, top: 8, bottom: 8 })
         .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_tertiary')).enabled(!this.saving)
@@ -112,28 +153,36 @@ export struct MemoryDraftPanel {
               Row({ space: 6 }) {
                 SymbolGlyph($r('sys.symbol.plus')).fontSize(16).fontColor([this.appearance.accent])
                 Text(this.manual ? t('再写一条') : t("手动写一条")).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor(this.appearance.accent)
-              }.id('memory-add-draft').width('100%').height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.lg)
+              }.id('memory-add-draft').width('100%').height(this.desktop ? 36 : 48).justifyContent(FlexAlign.Center).borderRadius(Radius.lg)
               .backgroundColor(gradientColor(this.appearance.accent, 0.08))
               .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
               .enabled(!this.saving).opacity(this.saving ? 0.4 : 1)
               .onClick(() => { this.items = this.items.concat(['']); this.selected = this.selected.concat([true]); })
             }
-            Text(t('生效范围')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
-              .width('100%').padding({ left: 4, top: Space.sm })
-            MemoryScopePicker({ scope: this.scope, projectLabel: this.projectLabel(), disabled: this.saving,
-              onSelect: (value: MemoryScope) => { this.scope = value; } })
+            if (!this.desktop) {
+              Text(t('生效范围')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
+                .width('100%').padding({ left: 4, top: Space.sm })
+              this.scopePicker()
+            }
             if (this.error) { Banner({ text: this.error }) }
           }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.lg })
-        }.layoutWeight(1).width('100%').scrollBar(BarState.Off).align(Alignment.Top).edgeEffect(EdgeEffect.Spring).transition(Motion.contentEnter)
+        }.layoutWeight(1).width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off).align(Alignment.Top)
+          .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring).transition(Motion.contentEnter)
+        if (this.desktop) {
+          Row() { this.scopePicker() }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
+        }
       }
       if (this.loading && this.error) { Banner({ text: this.error }).padding({ left: Space.page, right: Space.page }) }
-      BottomBar({ sheet: true }) {
+      BottomBar({ sheet: !this.desktop }) {
         Row({ space: Space.md }) {
-          Button(this.loading ? t("取消提炼") : t("取消")).fontFamily(this.appearance.fontFamily).id('cancel-memory-draft').attributeModifier(Btn.tonal).layoutWeight(1)
-            .enabled(!this.saving).onClick(() => this.close())
+          Button(this.loading ? t("取消提炼") : t("取消")).fontFamily(this.appearance.fontFamily).id('cancel-memory-draft')
+            .attributeModifier(this.desktop ? Btn.tonalSmall : Btn.tonal).layoutWeight(1)
+            .enabled(!this.saving).onClick(() => this.requestClose())
           Button(this.saving ? t("正在保存…") : this.manual && this.items.length === 1 ? t('保存') :
             this.chosen().length > 0 ? t('保存 {0} 条', [this.chosen().length]) : t("确认保存")).fontFamily(this.appearance.fontFamily)
-            .id('save-memory-draft').attributeModifier(Btn.primary).layoutWeight(1)
+            .id('save-memory-draft').attributeModifier(this.desktop ? Btn.primarySmall : Btn.primary).layoutWeight(1)
+            .keyboardShortcut('s', [ModifierKey.CTRL], () => { if (this.ready()) { this.save(); } })
+            .bindTips(this.desktop ? t('保存') + ' · Ctrl+S' : '', { appearingTime: 500 })
             .enabled(this.ready()).onClick(() => this.save())
         }.width('100%')
       }
@@ -148,6 +197,10 @@ export struct MessageMemories {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink app: ChatViewModel;
   @Prop keyboardVisible: boolean = false;
+  @Prop desktop: boolean = false;
+  onDetail: (title: string, close?: () => void) => void = () => {};
+  private closeEditor?: () => void;
+  @State private shift: number = 0;
   threadId: string = '';
   messageId: string = '';
   @State private showDetail: boolean = false;
@@ -174,20 +227,39 @@ export struct MessageMemories {
     this.editing = id;
     this.manual = manual;
     this.showDetail = true;
+    if (this.desktop) {
+      this.onDetail(this.detailTitle(), () => this.closeEditor?.());
+      this.swap();
+    }
+  }
+
+  private detailTitle(): string {
+    return this.editing ? t('编辑记忆') : this.manual ? t('手动记下') : t('提炼并确认记忆');
+  }
+
+  private closeDetail(): void {
+    this.closeEditor = undefined;
+    this.showDetail = false;
+    if (this.desktop) { this.onDetail(''); this.swap(); }
+  }
+
+  private swap(): void {
+    Motion.swap(this.getUIContext(), this.appearance.effectStrength, true, (value: number) => { this.shift = value; });
   }
 
   @Builder
   detail() {
     if (this.editing) {
-      ProductivityPanel({ app: this.app, editorOnly: true, inSheet: true, entryId: this.editing,
-        onClose: () => { this.showDetail = false; } })
+      ProductivityPanel({ app: this.app, editorOnly: true, desktop: this.desktop, inSheet: true, entryId: this.editing,
+        onReady: (close: () => void) => { this.closeEditor = close; }, onClose: () => this.closeDetail() })
     } else {
-      MemoryDraftPanel({ app: this.app, threadId: this.threadId, messageId: this.messageId, manual: this.manual,
-        onClose: () => { this.showDetail = false; } })
+      MemoryDraftPanel({ app: this.app, desktop: this.desktop, threadId: this.threadId, messageId: this.messageId, manual: this.manual,
+        onReady: (close: () => void) => { this.closeEditor = close; }, onClose: () => this.closeDetail() })
     }
   }
 
-  build() {
+  @Builder
+  review() {
     Column() {
       List({ space: 10 }) {
         if (!this.entries().length) {
@@ -204,19 +276,32 @@ export struct MessageMemories {
         }, (item: MemoryEntry) => item.id + ':' + item.updatedAt)
       }.id('message-memories').width('100%').layoutWeight(1).scrollBar(BarState.Auto)
         .padding({ left: Space.page, right: Space.page }).contentStartOffset(Space.sm).contentEndOffset(Space.lg)
-      BottomBar({ sheet: true }) {
+      BottomBar({ sheet: !this.desktop }) {
         Row({ space: Space.md }) {
           Button(t('手动写一条')).fontFamily(this.appearance.fontFamily).id('message-memory-write')
-            .attributeModifier(Btn.tonal).layoutWeight(1).enabled(!this.locked()).onClick(() => this.open('', true))
+            .attributeModifier(this.desktop ? Btn.tonalSmall : Btn.tonal).layoutWeight(1).enabled(!this.locked()).onClick(() => this.open('', true))
           Button(t('提炼新记忆')).fontFamily(this.appearance.fontFamily).id('message-memory-extract')
-            .attributeModifier(Btn.tonal).layoutWeight(1).enabled(!this.locked()).onClick(() => this.open())
+            .attributeModifier(this.desktop ? Btn.tonalSmall : Btn.tonal).layoutWeight(1).enabled(!this.locked()).onClick(() => this.open())
         }.width('100%')
       }
     }.width('100%').height('100%')
-      .bindSheet($$this.showDetail, this.detail(), { radius: Radius.sheet,
-        title: { title: this.editing ? t('编辑记忆') : this.manual ? t('手动记下') : t('提炼并确认记忆') },
-        detents: !this.keyboardVisible && (this.editing || this.manual) ? ['73%', SheetSize.LARGE] : [SheetSize.LARGE],
-        dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
-        backgroundColor: $r('app.color.page_background') })
+  }
+
+  build() {
+    if (this.desktop) {
+      // A second sheet can extend below the minimum 2in1 window. Keep the list mounted behind the form.
+      Stack() {
+        Column() { this.review() }.width('100%').height('100%')
+          .visibility(this.showDetail ? Visibility.Hidden : Visibility.Visible)
+        if (this.showDetail) { this.detail() }
+      }.width('100%').height('100%').opacity(1 - this.shift * 0.36)
+        .translate({ y: this.shift * 4 })
+    } else {
+      Column() { this.review() }.width('100%').height('100%')
+        .bindSheet($$this.showDetail, this.detail(), { radius: Radius.sheet, title: { title: this.detailTitle() },
+          detents: !this.keyboardVisible && (this.editing || this.manual) ? ['73%', SheetSize.LARGE] : [SheetSize.LARGE],
+          dragBar: true, keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
+          backgroundColor: $r('app.color.page_background') })
+    }
   }
 }

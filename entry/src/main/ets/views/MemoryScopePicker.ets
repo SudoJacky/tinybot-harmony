@@ -1,4 +1,5 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
+import { Segmented } from '../common/Widgets';
 import { gradientColor, Motion, Radius } from '../common/Theme';
 import { t } from '../model/I18n';
 import { MemoryScope } from '../model/Productivity';
@@ -25,6 +26,15 @@ export struct MemoryScopePicker {
   @Prop disabled: boolean = false;
   @Prop desktop: boolean = false;
 
+  private scopes(): MemoryScope[] {
+    return this.projectLabel ? ['global', 'project', 'thread'] : ['global', 'thread'];
+  }
+
+  private label(value: MemoryScope): string {
+    if (value === 'global') { return t('所有对话'); }
+    return value === 'project' ? this.projectLabel : this.threadLabel || t('仅本对话');
+  }
+
   @Builder
   scopeOption(label: string, value: MemoryScope) {
     Row({ space: 12 }) {
@@ -38,9 +48,8 @@ export struct MemoryScopePicker {
           .scale({ x: this.scope === value ? 1 : 0, y: this.scope === value ? 1 : 0 })
           .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.enter })
       }.width(22).height(22)
-    }.padding({ left: 16, right: 16, top: this.desktop ? 9 : 12, bottom: this.desktop ? 9 : 12 })
-    .width('100%').constraintSize({ minHeight: this.desktop ? 44 : 54 })
-    .focusable(this.desktop && !this.disabled).hoverEffect(this.desktop ? HoverEffect.Highlight : HoverEffect.None)
+    }.padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .width('100%').constraintSize({ minHeight: 54 }).focusable(false)
     .backgroundColor(this.scope === value ? gradientColor(this.appearance.accent, 0.08) : Color.Transparent)
     .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
     .id('memory-scope-' + value).accessibilityGroup(true).accessibilitySelected(this.scope === value)
@@ -48,11 +57,20 @@ export struct MemoryScopePicker {
   }
 
   build() {
-    Column() {
-      this.scopeOption(t('所有对话'), 'global')
-      if (this.projectLabel) { this.scopeOption(this.projectLabel, 'project') }
-      this.scopeOption(this.threadLabel || t('仅本对话'), 'thread')
-    }.width('100%').id('memory-scope').borderRadius(Radius.lg).clip(true)
-    .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+    if (this.desktop) {
+      Segmented({ options: this.scopes().map((scope: MemoryScope) => this.label(scope)),
+        selected: this.scopes().indexOf(this.scope), compIdPrefix: 'memory-scope',
+        optionIds: this.scopes().map((scope: MemoryScope) => 'memory-scope-' + scope),
+        onSelect: (index: number) => { if (!this.disabled) { this.onSelect(this.scopes()[index]); } } })
+        .id('memory-scope').width('100%').enabled(!this.disabled)
+        .accessibilityDescription(t('生效范围')).bindTips(t('生效范围') + ' · ' + this.label(this.scope), { appearingTime: 500 })
+    } else {
+      Column() {
+        this.scopeOption(this.label('global'), 'global')
+        if (this.projectLabel) { this.scopeOption(this.label('project'), 'project') }
+        this.scopeOption(this.label('thread'), 'thread')
+      }.width('100%').id('memory-scope').borderRadius(Radius.lg).clip(true)
+      .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+    }
   }
 }

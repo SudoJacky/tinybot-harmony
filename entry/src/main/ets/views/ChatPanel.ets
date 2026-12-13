@@ -409,6 +409,8 @@ export struct ChatPanel {
   @State private showMemoryDraft: boolean = false;
   @State private memoryAction: MemoryAction = 'extract';
   @State private compactMemory: boolean = false;
+  @State private memoryDetailTitle: string = '';
+  private dismissMemoryDetail?: () => void;
   private memorySelection: string = '';
   @State private memoryMessageId: string = '';
   @State private memoryThreadId: string = '';
@@ -1159,6 +1161,8 @@ export struct ChatPanel {
     }
     this.getUIContext().getFocusController().clearFocus();
     this.memoryAction = action;
+    this.memoryDetailTitle = '';
+    this.dismissMemoryDetail = undefined;
     this.compactMemory = action === 'review' && this.app.sourceMemories(this.thread.id, messageId).length === 1;
     this.memorySelection = selection;
     this.memoryMessageId = messageId; this.memoryThreadId = this.thread.id; this.showMemoryDraft = true;
@@ -1223,10 +1227,15 @@ export struct ChatPanel {
   memoryDraftSheet() {
     if (this.memoryAction === 'review') {
       MessageMemories({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId,
-        keyboardVisible: this.viewport.keyboardHeight > 0 })
+        desktop: this.desktop, keyboardVisible: this.viewport.keyboardHeight > 0,
+        onDetail: (title: string, close?: () => void) => {
+          this.memoryDetailTitle = title; this.dismissMemoryDetail = close;
+        } })
     } else {
       MemoryDraftPanel({ app: this.app, threadId: this.memoryThreadId, messageId: this.memoryMessageId,
-        manual: this.memoryAction === 'manual', selection: this.memorySelection, onClose: () => { this.showMemoryDraft = false; } })
+        desktop: this.desktop, manual: this.memoryAction === 'manual', selection: this.memorySelection,
+        onReady: (close: () => void) => { this.dismissMemoryDetail = close; },
+        onClose: () => { this.showMemoryDraft = false; } })
     }
   }
   private openTurnEditor(id: string): void {
@@ -3208,11 +3217,16 @@ export struct ChatPanel {
         .visibility(this.keyboardVisibleInLayout() ? Visibility.None : Visibility.Visible)
     }.height('100%').width('100%').padding({ top: this.centeredWelcome() ? this.topInset : 0 })
       .bindSheet($$this.showMemoryDraft, this.memoryDraftSheet(), { radius: Radius.sheet,
-        title: { title: this.memoryAction === 'review' ? t('来自这条消息的记忆') :
+        title: { title: this.memoryAction === 'review' ? this.memoryDetailTitle || t('来自这条消息的记忆') :
           this.memoryAction === 'manual' ? t('手动记下') : t('提炼并确认记忆') },
-        detents: this.memoryAction === 'review' ? [this.compactMemory ? 360 : SheetSize.MEDIUM, SheetSize.LARGE] :
+        detents: this.shortDesktopWindow() ? [SheetSize.LARGE] :
+          this.memoryAction === 'review' ? [this.compactMemory ? 360 : SheetSize.MEDIUM, SheetSize.LARGE] :
           this.memoryAction === 'manual' && this.viewport.keyboardHeight === 0 ? ['73%', SheetSize.LARGE] : [SheetSize.LARGE],
         preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM, dragBar: !this.desktop,
+        onWillDismiss: (action: DismissSheetAction) => {
+          if (this.dismissMemoryDetail) { this.dismissMemoryDetail(); } else { action.dismiss(); }
+        },
+        onDisappear: () => { this.dismissMemoryDetail = undefined; },
         keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY, backgroundColor: $r('app.color.page_background') })
   }
 

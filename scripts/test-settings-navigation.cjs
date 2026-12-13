@@ -11,7 +11,7 @@ function load(file) {
   const exports = {}; cache.set(file, exports);
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: value => value, require: id => {
+  } }).outputText, { exports, Observed: value => value, $r: key => key, require: id => {
     if (!id.startsWith('.')) throw Error('Unexpected dependency ' + id);
     return load(path.resolve(path.dirname(file), id));
   } }, { filename: file });
@@ -37,8 +37,8 @@ function controller(name, names, globals = {}, className = name) {
 }
 const ui = { getHostContext: () => ({}), getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
 const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast', 'projectScope', 'memories',
-  'matches', 'supplied', 'filtered', 'split', 'search', 'searchKey', 'selectFilter', 'memoryRows', 'memoryCard', 'requestClose', 'formState'],
-  { validateProductivity, memoryPattern: model('model/ConversationNavigation').memoryPattern,
+  'matches', 'supplied', 'filtered', 'split', 'search', 'searchKey', 'selectFilter', 'memoryRows', 'memoryCard', 'requestClose', 'formState', 'focusField'],
+  { validateProductivity, confirmEditorDiscard: model('common/EditorDiscard').confirmEditorDiscard, memoryPattern: model('model/ConversationNavigation').memoryPattern,
     SCOPE_WIDTH: 296, Space: { xl: 24, page: 16 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 27 },
     If: { create() {}, pop() {} }, ForEach: { create() {}, pop() {} }, memoryExcerpt: model('model/ConversationNavigation').memoryExcerpt,
     Edge: { Top: 'top' }, Motion: { swap: (ui, strength, desktop, shift) => { shift(strength); shift(0); } },
@@ -249,20 +249,25 @@ function form(app, tab, entryId = '') {
   app.saveProductivity = async data => { if (fail) return false; app.productivity = data; return true; };
   app.productivity.memories.push({ id: 'existing-memory', content: 'previous preference', threadId: '', updatedAt: 1 });
   for (const tab of ['memory', 'mcp']) {
-    let close, confirmation;
+    let close, confirmation, refocused;
     const closed = [];
     const form = Object.assign(new Forms(), { desktop: true, editorOnly: true, tab, app, busy: false,
       entryId: tab === 'mcp' ? 'server' : 'existing-memory', appearance: {}, onReady: callback => { close = callback; },
-      getUIContext: () => ({ showAlertDialog: options => { confirmation = options; } }), onClose: x => closed.push(x) });
+      getUIContext: () => ({ showAlertDialog: options => { confirmation = options; },
+        getFocusController: () => ({ requestFocus: id => { refocused = id; } }) }), onClose: x => closed.push(x) });
     form.aboutToAppear();
     if (tab === 'memory') { form.scope = 'thread'; }
     else { form.token = 'test-input'; assert.ok(!form.formState().includes(form.token)); }
     form.busy = true; close(); assert.ok(!confirmation);
     form.busy = false; close(); assert.ok(confirmation);
-    confirmation.primaryButton.action();
+    confirmation.primaryButton.action(); assert.equal(refocused, undefined);
+    confirmation.onDidDisappear();
+    assert.equal(refocused, tab === 'memory' ? 'productivity-content' : undefined);
+    refocused = undefined; close();
     assert.deepEqual(closed, []);
     assert.equal(tab === 'mcp' ? form.token : form.scope, tab === 'mcp' ? 'test-input' : 'thread');
-    confirmation.secondaryButton.action();
+    confirmation.secondaryButton.action(); confirmation.onDidDisappear();
+    assert.equal(refocused, undefined);
     assert.deepEqual(closed, ['']);
     form.aboutToAppear();
     confirmation = undefined; close();
