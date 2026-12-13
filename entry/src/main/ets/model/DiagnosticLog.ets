@@ -74,11 +74,15 @@ EVENTS.notification = ['authorization_checked', 'authorization_denied', 'authori
 EVENTS.speech = ['preparing', 'listening', 'vad', 'complete', 'finishing', 'recognition_failed', 'cancel_failed', 'playback_requested', 'playback_failed', 'cleanup_failed', 'late_cleanup_failed'];
 EVENTS.voice = ['focus_requested', 'released', 'draft_failed'];
 EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_action_cancelled', 'edit_bubble_origin_unavailable'];
-EVENTS.focus = ['search_requested', 'provider_requested', 'onboarding_requested', 'settings_search_focus_failed'];
+EVENTS.focus = ['search_requested', 'provider_requested', 'onboarding_requested', 'settings_search_focus_failed',
+  'command_input_focus_failed', 'memory_draft_focus_failed', 'productivity_field_focus_failed', 'side_chat_focus_failed',
+  'workspace_field_focus_failed'];
 EVENTS.onboarding = ['haptic_failed'];
 EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'settings_repeated',
   'new_chat_blocked', 'new_chat_failed', 'new_chat_revealed', 'keyboard_shortcuts_open_failed',
   'desktop_command_failed', 'desktop_layout_load_failed', 'desktop_layout_save_failed', 'transition_screen_failed',
+  'editor_discard_prompt_failed', 'memory_discard_prompt_failed', 'productivity_editor_open_failed',
+  'model_scroll_failed', 'send_shortcut_save_failed', 'shortcut_notice_failed',
   'free_window_query_failed', 'free_window_observe_failed', 'free_window_unobserve_failed', 'message_row_measure_failed'];
 EVENTS.web = ['storage_failed', 'engine_start', 'engine_ready', 'release', 'activate', 'failed', 'console_error', 'load_start', 'load_returned', 'host_ready', 'port_connected', 'ready', 'state_saved', 'attached', 'page_end', 'navigation_blocked', 'resource_failed'];
 EVENTS.office_preview = ['startup_timeout', 'load_failed', 'update_annotations_failed', 'update_images_failed', 'update_theme_failed',

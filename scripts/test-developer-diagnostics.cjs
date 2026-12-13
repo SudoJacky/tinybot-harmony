@@ -16,6 +16,16 @@ function evaluate(file, dependencies = {}, globals = {}) {
   return exports;
 }
 const { DiagnosticsCollector, DeveloperGate, TIMED_DIAGNOSTICS_FILE, TIMED_DIAGNOSTICS_JOURNAL } = evaluate('model/Diagnostics');
+const { knownLogEvent } = evaluate('model/DiagnosticLog');
+for (const dir of ['views', 'pages', 'common', 'entryability']) {
+  for (const file of fs.readdirSync(path.join(root, dir)).filter(name => name.endsWith('.ets'))) {
+    const source = fs.readFileSync(path.join(root, dir, file), 'utf8');
+    for (const [, module, event] of source.matchAll(/Diagnostics\.log\(\s*['"]\w+['"],\s*['"](focus|navigation)['"],\s*['"](\w+)['"]/g)) {
+      assert.ok(knownLogEvent(module, event), `${file}: ${module}.${event} would be dropped by the collector`);
+    }
+  }
+}
+console.log('PASS focus and navigation events from the UI are registered with the diagnostics collector');
 const plain = value => JSON.parse(JSON.stringify(value));
 let now = 100, clocks = 0;
 const p = new DiagnosticsCollector(); p.configureClock(() => { clocks++; return now; });
