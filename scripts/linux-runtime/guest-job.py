@@ -1,5 +1,4 @@
 """Run one unprivileged Linux job and stream its optional directory snapshots."""
-import binascii
 import os
 import resource
 import select
@@ -15,7 +14,7 @@ if __name__ == "__main__":
 from linux_protocol import CapturedOutput, HALF, load_request, pending_bytes, read_exact, store_result, write_all
 
 TREE_OFFSET = 2 * HALF
-FILE_LIMIT = 1024 * 1024
+FILE_LIMIT = 128 * 1024 * 1024
 CHUNK = 1024 * 1024
 GUEST_USER = 65534
 ENTRY = struct.Struct("<IBQ")
@@ -164,16 +163,80 @@ def run_captured(program, env, output=None):
         return capture.receipt(process.wait())
 
 
+def restore_inputs(request, stream):
+    for item in request.get("inputs", []):
+        path, size = item["path"], item["bytes"]
+        parts = safe_parts(path)
+        if path != "input" and (len(parts) < 2 or parts[0] != "inputs"):
+            raise ValueError("invalid input path")
+        if len(parts) > 1:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "xb", buffering=0) as target:
+            copy_exact(stream, target, size)
+        os.chmod(path, 0o444)
+
+
+def prepare_outputs(paths):
+    for path in paths:
+        if path == "output":
+            continue
+        parts = safe_parts(path)
+        if len(parts) < 2 or parts[0] != "outputs":
+            raise ValueError("invalid output path")
+        parent = ""
+        for part in parts[:-1]:
+            parent = os.path.join(parent, part)
+            if not os.path.exists(parent):
+                os.mkdir(parent, 0o700)
+                os.chown(parent, GUEST_USER, GUEST_USER)
+
+
+def collect_outputs(paths, stream, remaining):
+    # Only emit requested regular files. Never follow links, including parent
+    # components replaced by the program while the job was running.
+    sizes = []
+    for path in paths:
+        parts = safe_parts(path)
+        directory = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in parts[:-1]:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        finally:
+            os.close(directory)
+        with os.fdopen(fd, "rb", buffering=0) as source:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("output must be a regular file")
+            if info.st_size > remaining:
+                raise ValueError("output files exceed the transfer budget")
+            copy_exact(source, stream, info.st_size)
+            if source.read(1):
+                raise ValueError("output changed while being read")
+            sizes.append(info.st_size)
+            remaining -= info.st_size
+    return sizes
+
+
 def run_job(request, disk, output=None):
     program = {"shell": ["/bin/sh"], "python": ["/usr/bin/python3", "-B", "-u"]}[request["language"]]
     project = request.get("projectBytes")
     mounts = request.get("mountBytes")
+    inputs, outputs = request.get("inputs", []), request.get("outputs", [])
+    if len(inputs) > 24 or len(outputs) > 24:
+        raise ValueError("too many file transfers")
+    lengths = [item["bytes"] for item in inputs]
+    if any(type(size) is not int or size < 0 for size in lengths) or sum(lengths) > FILE_LIMIT:
+        raise ValueError("invalid input file sizes")
     for length in (project, mounts):
         if length is not None and (type(length) is not int or length < 0):
             raise ValueError("invalid Linux directory stream length")
-    if TREE_OFFSET + (project or 0) + (mounts or 0) > disk.seek(0, os.SEEK_END):
+    capacity = disk.seek(0, os.SEEK_END)
+    if TREE_OFFSET + (project or 0) + (mounts or 0) + sum(lengths) > capacity:
         raise ValueError("Linux directory stream exceeds the exchange disk")
-    prepare_workspace(project is not None or mounts is not None)
+    prepare_workspace(project is not None or mounts is not None or bool(outputs) or sum(lengths) > 8 * 1024 * 1024)
     os.chdir("/work")
     env = {"PATH": "/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8"}
     disk.seek(TREE_OFFSET)
@@ -185,23 +248,15 @@ def run_job(request, disk, output=None):
         env["TINYBOT_MOUNTS_DIR"] = "/work/mounts"
     with open("task", "x", encoding="utf-8") as script:
         script.write(request["source"])
-    if "input" in request:
-        with open("input", "xb") as target:
-            target.write(binascii.a2b_base64(request["input"], strict_mode=True))
+    restore_inputs(request, disk)
+    prepare_outputs(outputs)
     receipt = run_captured(program + ["task"], env, output)
-    exit_code = receipt["exitCode"]
-    if exit_code == 0 and request.get("collect"):
-        fd = os.open("output", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as output:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ValueError("output must be a regular file")
-            data = output.read(FILE_LIMIT + 1)
-            if len(data) > FILE_LIMIT:
-                raise ValueError("output exceeds 1 MiB")
-            receipt["artifact"] = binascii.b2a_base64(data, newline=False).decode("ascii")
-    if exit_code == 0 and project is not None:
+    if receipt["exitCode"] == 0:
         disk.seek(TREE_OFFSET)
-        receipt["projectBytes"] = collect_tree("project", disk)
+        if project is not None:
+            receipt["projectBytes"] = collect_tree("project", disk)
+        if outputs:
+            receipt["sizes"] = collect_outputs(outputs, disk, min(FILE_LIMIT, capacity - disk.tell()))
     return receipt
 
 

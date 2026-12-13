@@ -130,6 +130,7 @@ export struct SandboxManagementPanel {
     if (!this.runtime.ready) { return t('无法读取 Linux 沙盒配置。'); }
     if (this.runtime.stopping) { return t('正在停止任务'); }
     if (this.runtime.active === 'warm-up') { return t('正在预热'); }
+    if (this.runtime.queued.length) { return t('运行中 · {0} 项排队', [this.runtime.queued.length]); }
     if (this.runtime.active) { return t('运行中'); }
     if (this.runtime.fault) { return t('需要重启应用'); }
     if (!this.runtime.settings.enabled) { return t('已停用'); }
@@ -140,7 +141,8 @@ export struct SandboxManagementPanel {
 
   private jobLabel(job: LinuxJobStatus): string {
     const outcome = job.outcome === 'complete' ? t('已完成') : job.outcome === 'cancelled' ? t('已停止') : t('失败');
-    const label = job.kind === 'warm-up' ? t('启动 Linux') : t('沙盒任务');
+    const label = job.kind === 'warm-up' ? t('启动 Linux') : job.task ?
+      (job.task.terminal ? t('终端') : t('独立任务')) + ' · ' + (job.task.language === 'python' ? 'Python' : 'Shell') : t('沙盒任务');
     return label + ' · ' + outcome + ' · ' + t('{0} 秒', [(job.elapsedMs / 1000).toFixed(1)]);
   }
 
@@ -371,7 +373,7 @@ export struct SandboxManagementPanel {
               Text(job.error).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.danger'))
             }
           }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg)
-        }, (job: LinuxJobStatus) => job.startedAt + ':' + job.kind)
+        }, (job: LinuxJobStatus) => job.startedAt + ':' + (job.task?.id ?? job.kind))
       }
     }
   }

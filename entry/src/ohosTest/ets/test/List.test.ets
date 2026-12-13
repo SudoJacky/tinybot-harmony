@@ -12,7 +12,7 @@ import { ToolResultError } from '../../../main/ets/model/ToolFailure';
 import { WorkspaceStore } from '../../../main/ets/model/WorkspaceStore';
 
 interface Result { exitCode: number; stdout: string; stderr: string; truncated: boolean; }
-interface Args { session?: string; language: string; source: string; inputPath?: string; outputPath?: string; }
+interface Args { session?: string; language: string; source: string; inputPath?: string; outputPath?: string; inputPaths?: string[]; outputPaths?: string[]; }
 
 export default function testsuite() {
   describe('LinuxRuntime', () => {
@@ -65,6 +65,24 @@ export default function testsuite() {
         expect(result.stdout).assertEqual('done');
         expect((await files.read('summary.csv', new Cancellation())).content.trim()).assertEqual('total\n7');
         await runner.print('After cancellation, SQLite exported total=7: ' + (Date.now() - exportStart) + ' ms\n');
+        const batch = await run({ language: 'shell', inputPaths: ['items.db', 'summary.csv'],
+          outputPaths: ['batch/report.txt', 'batch/data.bin', 'empty.txt'], source:
+            'set -e\ncat inputs/summary.csv > outputs/batch/report.txt\n' +
+            'sqlite3 -readonly inputs/items.db "select count(*) from items" >> outputs/batch/report.txt\n' +
+            'dd if=/dev/zero of=outputs/batch/data.bin bs=1048576 count=5 2>/dev/null\n: > outputs/empty.txt' });
+        expect(batch.exitCode).assertEqual(0);
+        expect((await files.read('batch/report.txt', new Cancellation())).content.trim()).assertEqual('total\n7\n2');
+        expect((await fs.stat(dir + '/empty.txt')).size).assertEqual(0);
+        const bytes = await run({ language: 'shell', inputPaths: ['batch/data.bin'], source: 'wc -c < inputs/batch/data.bin' });
+        expect(bytes.stdout.trim()).assertEqual('5242880');
+        let rejected = false;
+        try {
+          await run({ language: 'shell', outputPaths: ['discard.txt', 'summary.csv'],
+            source: 'echo discard > outputs/discard.txt; echo changed > outputs/summary.csv' });
+        } catch (error) { rejected = (error as Error).message.includes('already exists'); }
+        expect(rejected).assertTrue();
+        expect(await fs.access(dir + '/discard.txt')).assertFalse();
+        expect((await files.read('summary.csv', new Cancellation())).content.trim()).assertEqual('total\n7');
       } finally { await fs.rmdir(dir); }
     });
 

@@ -250,13 +250,10 @@ export struct LinuxConsolePanel {
 
   private onInput(text: string): void {
     if (!this.active || this.phase !== 'connected') { return; }
-    if (this.terminalInUse) {
-      if (text === '\x03') { linuxRuntime.stop(); }
-      return;
-    }
     if (typeof text === 'string' && text.length > 0) {
       linuxRuntime.input(text).catch((error: Error) => {
-        if (error instanceof ToolFailure && error.code === 'LIMIT_EXCEEDED') {
+        if (error instanceof ToolFailure && error.code === 'BUSY') { this.toast(error.message); }
+        else if (error instanceof ToolFailure && error.code === 'LIMIT_EXCEEDED') {
           this.toast(t('这段输入未发送，请分段输入。'));
         } else { this.fail(error); }
       });

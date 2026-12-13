@@ -12,7 +12,7 @@ import { ProjectFolderAccess } from './ProjectFolderAccess';
 
 const LEGACY_ARCHIVE_BYTES: number = 7 * 1024 * 1024;
 
-export interface LinuxWorkspaceScope { id: string; project: boolean; }
+export interface LinuxWorkspaceScope { id: string; project: boolean; threadId?: string; }
 interface LegacyTreeEntry { path: string; data?: string; }
 interface LinuxWorkspaceConfig { persistent: boolean; mounts: SharedFolder[]; }
 
@@ -36,11 +36,13 @@ async function readJson(path: string, limit?: number): Promise<string | undefine
   } finally { await fs.close(file); }
 }
 
-async function replace(path: string, write: (temporary: string) => Promise<void>): Promise<void> {
+async function replace(path: string, write: (temporary: string) => Promise<void>,
+  publish?: (commit: () => Promise<void>) => Promise<void>): Promise<void> {
   const temporary = path + '.' + util.generateRandomUUID() + '.tmp';
   try {
     await write(temporary);
-    await fs.rename(temporary, path);
+    if (publish) { await publish(() => fs.rename(temporary, path)); }
+    else { await fs.rename(temporary, path); }
   } finally {
     if (await fs.access(temporary)) { await fs.unlink(temporary); }
   }
@@ -192,7 +194,8 @@ export class LinuxWorkspace {
     return offset - LINUX_TREE_OFFSET;
   }
 
-  async saveProject(source: number, size: number, signal: Cancellation, publishOutput: () => Promise<void>): Promise<void> {
+  async saveProject(source: number, size: number, signal: Cancellation,
+    publishOutput: (commit: () => Promise<void>) => Promise<void>): Promise<void> {
     if (!Number.isSafeInteger(size) || size < 0 || size > (await fs.stat(source)).size - LINUX_TREE_OFFSET) {
       throw new Error('Invalid Linux project archive size');
     }
@@ -204,9 +207,7 @@ export class LinuxWorkspace {
         await fs.fsync(file.fd);
       } finally { await fs.close(file); }
       signal.check();
-      // Only publish the explicit output after staging the cancellable project copy.
-      await publishOutput();
-    });
+    }, publishOutput);
     if (await fs.access(this.legacyPath)) { await fs.unlink(this.legacyPath); }
   }
 }

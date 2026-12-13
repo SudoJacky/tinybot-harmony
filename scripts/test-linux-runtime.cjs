@@ -18,6 +18,7 @@ const deviceInfo = { deviceType: 'phone' };
 let installTime = 1;
 const boots = [];
 let serialEvents;
+const terminalInput = [];
 let beforeGuestReady;
 const power = [];
 const links = [];
@@ -66,15 +67,25 @@ function executeGuest(disk) {
   const project = request.projectBytes === undefined ? undefined : inspectTree(disk, TREE_OFFSET, request.projectBytes);
   const mounts = request.mountBytes === undefined ? undefined :
     inspectTree(disk, TREE_OFFSET + (request.projectBytes ?? 0), request.mountBytes);
-  requests.push({ ...request, project, mounts });
+  let position = TREE_OFFSET + (request.projectBytes ?? 0) + (request.mountBytes ?? 0);
+  const data = (request.inputs || []).map(item => {
+    const bytes = Buffer.from(disk.subarray(position, position + item.bytes));
+    position += item.bytes;
+    return bytes;
+  });
+  requests.push({ ...request, project, mounts, data });
   const failed = request.source === 'fail';
   const result = { exitCode: failed ? 1 : 0, stdout: request.source.includes('select 6 * 7') ? '42\n' : 'ok\n', stderr: '', truncated: false };
-  if (request.collect && !failed) result.artifact = Buffer.from('exported').toString('base64');
   if (project !== undefined) {
     const state = failed || request.source === 'new-value' ? record('discarded', Buffer.from('bad')) :
       Buffer.concat([record('nested'), record('nested/result', LARGE_FILE)]);
     state.copy(disk, TREE_OFFSET);
     result.projectBytes = state.length;
+  }
+  if (request.outputs && !failed) {
+    const payload = request.outputs.map((name, i) => name === 'output' ? Buffer.from('exported') : data[i] ?? Buffer.alloc(0));
+    result.sizes = request.source === 'bad-size' ? [Number.MAX_SAFE_INTEGER] : payload.map(item => item.length);
+    Buffer.concat(payload).copy(disk, TREE_OFFSET + (result.projectBytes ?? 0));
   }
   const response = Buffer.from(JSON.stringify(result));
   disk.write('TBR3', 2 * MIB);
@@ -184,6 +195,7 @@ const platform = {
     constructor(events) { this.events = events; }
     async connect(path) { this.dir = path.slice(0, -4); serialEvents = this.events; }
     async close() {}
+    async input(value) { terminalInput.push(value); }
     async runJob(signal, seconds, shared) {
       jobs.push({ seconds, shared });
       if (nativeStarted) {
@@ -233,7 +245,7 @@ async function main() {
   const context = { cacheDir: '/cache', filesDir: '/entry/files', getApplicationContext: () => ({ filesDir: '/files' }), resourceManager: {
     getRawFdSync(name) {
       loading.push(name);
-      if (brokenImage && name === 'linux/root-v6-network.qcow2') throw new Error('Image unavailable');
+      if (brokenImage && name === 'linux/root-v7-files.qcow2') throw new Error('Image unavailable');
       const data = Buffer.from(name);
       files.set('hap/' + name, Buffer.concat([Buffer.from('zip'), data, Buffer.from('end')]));
       return { fd: 'hap/' + name, offset: 3, length: data.length };
@@ -241,14 +253,27 @@ async function main() {
     closeRawFdSync() {}
   } };
   const workspace = {
-    readJobInput: async () => assert.fail('Disallowed file was read'),
-    createJobOutput: async () => assert.fail('Disallowed file was created')
+    streamJobInput: async () => assert.fail('Disallowed file was read'),
+    createJobOutputs: async () => assert.fail('Disallowed file was created')
   };
   const tools = new LinuxTools(context, workspace);
   const outputs = new Map();
   const exchangeTools = new LinuxTools(context, {
-    readJobInput: async () => Uint8Array.from(Buffer.from('imported')),
-    async createJobOutput(target, data) { outputs.set(target, Buffer.from(data).toString()); }
+    async streamJobInput(path, maximum, signal, copy) {
+      const bytes = path === 'big' ? LARGE_FILE : Buffer.from('imported');
+      assert.ok(bytes.length < maximum);
+      files.set(7, bytes);
+      try { await copy(7, bytes.length); } finally { files.delete(7); }
+      return bytes.length;
+    },
+    async createJobOutputs(targets, signal, fill, commit) {
+      for (const [i, path] of targets.entries()) {
+        files.set('target', Buffer.alloc(0));
+        await fill(i, 'target');
+        outputs.set(path, files.get('target'));
+      }
+      await commit();
+    }
   });
   const catalog = new ToolSet([tools]);
   const readOnly = new RuleTools(catalog, true);
@@ -263,7 +288,7 @@ async function main() {
   assert.equal(linuxRuntime.snapshot().settings.allowNetwork, false, 'Legacy settings remain offline');
   await linuxRuntime.prewarmOnStartup(context);
   assert.equal(jobs.length, 0);
-  assert.deepEqual(properties(), ['language', 'source', 'session', 'inputPath', 'outputPath']);
+  assert.deepEqual(properties(), ['language', 'source', 'session', 'inputPath', 'inputPaths', 'outputPath', 'outputPaths']);
   assert.equal(readOnly.definitions().length, 0);
   await assert.rejects(readOnly.execute(call({}), new Cancellation()), { code: 'PERMISSION_DENIED' });
   assert.equal(findSettings('Linux Runtime', [], false)[0].route, 'sandbox-management');
@@ -376,22 +401,47 @@ async function main() {
   await linuxRuntime.warmUp(context);
   assert.equal(linuxRuntime.snapshot().memoryInUse, 256);
   assert.equal(boots.length, 1);
-  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v6-network.qcow2', 'linux/root-v6-network.qcow2']);
-  const image = '/cache/tinybot-linux-assets-v6-network/root-v6-network.qcow2';
-  assert.equal(files.get(image).toString(), 'linux/root-v6-network.qcow2');
+  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v7-files.qcow2', 'linux/root-v7-files.qcow2']);
+  const image = '/cache/tinybot-linux-assets-v7-files/root-v7-files.qcow2';
+  assert.equal(files.get(image).toString(), 'linux/root-v7-files.qcow2');
+
+  const shellStarted = new Promise(resolve => { nativeStarted = resolve; });
+  const handoffJob = interactive();
+  await shellStarted;
+  assert.equal(linuxRuntime.snapshot().terminalInUse, true);
+  await linuxRuntime.input('\x1b[12;7R');
+  await assert.rejects(linuxRuntime.input('command'), { code: 'BUSY' });
+  await assert.rejects(linuxRuntime.input('\x1b[12;7Rcommand'), { code: 'BUSY' });
+  assert.deepEqual(terminalInput, ['\x1b[12;7R']);
+  await linuxRuntime.input('\x03');
+  await assert.rejects(handoffJob, RunCancelledError);
+  assert.equal(linuxRuntime.snapshot().terminalInUse, false);
 
   const started = new Promise(resolve => { nativeStarted = resolve; });
   const parent = new Cancellation();
   const pending = catalog.execute(call({}), parent);
   await started;
   assert.equal(linuxRuntime.snapshot().active, 'tool');
-  await assert.rejects(catalog.execute(call({}), new Cancellation()), { code: 'BUSY' });
+  const runningId = linuxRuntime.snapshot().running.id;
+  const queuedA = catalog.execute(call({ source: 'queue-a' }), new Cancellation());
+  const skipped = catalog.execute(call({ source: 'skip' }), new Cancellation());
+  const queuedB = catalog.execute(call({ source: 'queue-b' }), new Cancellation());
+  assert.equal(linuxRuntime.snapshot().queued.length, 3);
+  linuxRuntime.stop(linuxRuntime.snapshot().queued[1].id);
+  await assert.rejects(skipped, RunCancelledError);
+  await assert.rejects(interactive(), { code: 'BUSY' });
+  assert.equal(linuxRuntime.snapshot().running.id, runningId);
+  assert.equal(linuxRuntime.snapshot().queued.length, 2);
   await assert.rejects(linuxRuntime.save(settings), /current sandbox operation|当前沙盒操作/);
   linuxRuntime.stop();
   assert.equal(linuxRuntime.snapshot().stopping, true);
   await assert.rejects(pending, RunCancelledError);
   assert.equal(parent.cancelled, false);
-  assert.equal(linuxRuntime.snapshot().history[0].outcome, 'cancelled');
+  linuxRuntime.stop(runningId);
+  await Promise.all([queuedA, queuedB]);
+  assert.deepEqual(requests.slice(-2).map(req => req.source), ['queue-a', 'queue-b']);
+  assert.equal(linuxRuntime.snapshot().queued.length, 0);
+  assert.equal(linuxRuntime.snapshot().history[2].outcome, 'cancelled');
   assert.equal(linuxRuntime.snapshot().active, undefined);
   assert.equal(Array.from(directories).filter(dir => dir.startsWith('/cache/linux-')).length, 0);
 
@@ -414,8 +464,25 @@ async function main() {
   assert.equal(requests.at(-1).mounts, undefined, 'transfer switch suppresses mount reads');
   await linuxRuntime.save({ allowInput: true, allowOutput: true });
   await exchangeTools.execute(call({ inputPath: 'in', outputPath: 'out' }), new Cancellation());
-  assert.equal(Buffer.from(requests.at(-1).input, 'base64').toString(), 'imported');
-  assert.equal(outputs.get('out'), 'exported');
+  assert.equal(requests.at(-1).data[0].toString(), 'imported');
+  assert.equal(requests.at(-1).inputs[0].path, 'input');
+  assert.equal(outputs.get('out').toString(), 'exported');
+  const multiple = JSON.parse(await exchangeTools.execute(call({ inputPaths: ['big', 'small'],
+    outputPaths: ['archive/data.csv', 'notes.txt', 'empty'] }), new Cancellation()));
+  assert.deepEqual(requests.at(-1).inputs.map(item => item.path), ['inputs/big', 'inputs/small']);
+  assert.deepEqual(requests.at(-1).outputs, ['outputs/archive/data.csv', 'outputs/notes.txt', 'outputs/empty']);
+  assert.deepEqual(multiple.outputs.map(item => item.bytes), [LARGE_FILE.length, 8, 0]);
+  assert.ok(outputs.get('archive/data.csv').equals(LARGE_FILE));
+  assert.equal(outputs.get('notes.txt').toString(), 'imported');
+  assert.equal(outputs.get('empty').length, 0);
+  for (const args of [{ inputPath: 'x', inputPaths: ['y'] }, { outputPaths: ['a', 'a'] },
+    { outputPaths: ['a', 'a/b'] }, { inputPaths: [] }, { outputPaths: ['valid', 1] }, { inputPaths: 'bad' },
+    { inputPaths: Array.from({ length: 25 }, (_, i) => String(i)) }]) {
+    await assert.rejects(exchangeTools.execute(call(args), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
+  }
+  await assert.rejects(exchangeTools.execute(call({ source: 'bad-size', outputPaths: ['bad'] }), new Cancellation()),
+    { code: 'INVALID_RESPONSE' });
+  assert.equal(outputs.has('bad'), false);
   assert.equal(jobs.at(-1).shared, false);
   const packing = new Promise(resolve => { packingStarted = resolve; });
   const snapshotPending = projectRun('true');
@@ -518,10 +585,10 @@ async function main() {
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v6-network.qcow2'));
-  assert.equal(files.get(image).toString(), 'linux/root-v6-network.qcow2');
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v7-files.qcow2'));
+  assert.equal(files.get(image).toString(), 'linux/root-v7-files.qcow2');
   installTime++;
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v6-network.qcow2'));
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v7-files.qcow2'));
   await linuxRuntime.save({ enabled: false });
   assert.equal(catalog.definitions().length, 0);
   await assert.rejects(linuxRuntime.runConsole(context, {}, new Cancellation()), { code: 'TOOL_UNAVAILABLE' });

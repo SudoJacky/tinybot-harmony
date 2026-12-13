@@ -8,16 +8,16 @@ import { AgentTools, ToolInvocationContext } from './AgentLoop';
 import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
 import { LinuxWorkspaceScope } from './LinuxWorkspace';
-import { FileJobWorkspace } from './WorkspaceFiles';
-import { workspaceRelativePath } from './WorkspaceTools';
+import { StreamingJobWorkspace } from './WorkspaceFiles';
+import { LINUX_FILE_COUNT } from './LinuxTransfer';
 
 export class LinuxTools implements AgentTools {
   private context: common.Context;
-  private files: FileJobWorkspace;
+  private files: StreamingJobWorkspace;
   private scope?: LinuxWorkspaceScope;
   private approval?: ToolApproval;
 
-  constructor(context: common.Context, files: FileJobWorkspace, scope?: LinuxWorkspaceScope, approval?: ToolApproval) {
+  constructor(context: common.Context, files: StreamingJobWorkspace, scope?: LinuxWorkspaceScope, approval?: ToolApproval) {
     this.context = context;
     this.files = files;
     this.scope = scope;
@@ -43,11 +43,16 @@ export class LinuxTools implements AgentTools {
     }
     if (settings.allowInput) {
       properties.inputPath = { type: 'string', description: 'Optional private input file.' };
-      description += 'Optional inputPath copies one private workspace file (up to 1 MiB) to /work/input. ';
+      properties.inputPaths = { type: 'array', minItems: 1, maxItems: LINUX_FILE_COUNT,
+        items: { type: 'string', description: 'Relative workspace path.' }, description: 'Private input files, instead of inputPath.' };
+      description += 'Read inputPath at /work/input OR inputPaths at /work/inputs/<path> (128 MiB total). ';
     }
     if (settings.allowOutput) {
       properties.outputPath = { type: 'string', description: 'Optional new output file.' };
-      description += 'To create a new workspace file, set outputPath and write /work/output (up to 1 MiB). ';
+      properties.outputPaths = { type: 'array', minItems: 1, maxItems: LINUX_FILE_COUNT,
+        items: { type: 'string', description: 'New workspace path.' }, description: 'New private output files, instead of outputPath.' };
+      description += 'Write outputPath to /work/output OR outputPaths to /work/outputs/<path> (128 MiB total). ' +
+        'Output directories are created for you. All requested files must be new and present on success. ';
     }
     if (this.scope && settings.allowInput) {
       description += 'User-mounted local directories are available read-only under $TINYBOT_MOUNTS_DIR when present. ';
@@ -71,16 +76,16 @@ export class LinuxTools implements AgentTools {
     const args = parseToolArguments(call.function.arguments) as LinuxJob;
     if (!args || !['shell', 'python'].includes(args.language) || typeof args.source !== 'string' ||
       !args.source.trim() || args.source.length > 32768 ||
-      Object.keys(args).some((key: string) => !['language', 'source', 'session', 'inputPath', 'outputPath'].includes(key)) ||
+      Object.keys(args).some((key: string) => !['language', 'source', 'session', 'inputPath', 'outputPath', 'inputPaths', 'outputPaths'].includes(key)) ||
       (args.session !== undefined && !['terminal', 'workspace'].includes(args.session)) ||
-      (args.session === 'terminal' && (args.inputPath !== undefined || args.outputPath !== undefined)) ||
+      (args.session === 'terminal' && (args.inputPath !== undefined || args.outputPath !== undefined ||
+        args.inputPaths !== undefined || args.outputPaths !== undefined)) ||
       (args.inputPath !== undefined && typeof args.inputPath !== 'string') ||
       (args.outputPath !== undefined && typeof args.outputPath !== 'string')) {
       throw new ToolFailure('INVALID_ARGUMENTS', 'Expected shell or python, up to 32768 characters of source, and optional file paths.', 'fix_arguments');
     }
-    const job: LinuxJob = { language: args.language, source: args.source, session: args.session,
-      inputPath: args.inputPath === undefined ? undefined : workspaceRelativePath(args.inputPath, false),
-      outputPath: args.outputPath === undefined ? undefined : workspaceRelativePath(args.outputPath, false) };
+    const job: LinuxJob = { callId: call.id, language: args.language, source: args.source, session: args.session,
+      inputPath: args.inputPath, outputPath: args.outputPath, inputPaths: args.inputPaths, outputPaths: args.outputPaths };
     if (job.session === 'terminal') {
       if (!this.approval) { throw new ToolFailure('PERMISSION_DENIED', 'Interactive terminal approval unavailable.', 'use_workspace'); }
       await this.approval.request(t('允许助手操作当前终端？'),

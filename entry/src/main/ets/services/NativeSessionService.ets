@@ -171,7 +171,7 @@ export class NativeSessionResources implements SessionResources {
     async (bytes, cancellation) => (await presentationImage(bytes, cancellation)).bytes) : undefined;
     groups.push(new CodeExecutionTools(new NativeCodeExecutor(), workspaceCode));
     if (context && linuxRuntime.available) {
-      groups.push(new LinuxTools(context, files, { id: workspaceId || id, project: project !== undefined }, this.approval));
+      groups.push(new LinuxTools(context, files, { id: workspaceId || id, project: project !== undefined, threadId: id }, this.approval));
     }
     groups.push(new LifePanelTools(this.lifePanels, workspaceId || id, id, files, this.lifeBoards,
       (page, storage, context, cancellation, options) => WebUiPreflight.validatePanel(page, storage, context, cancellation, options)));

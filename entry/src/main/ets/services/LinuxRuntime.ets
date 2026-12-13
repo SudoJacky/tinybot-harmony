@@ -13,12 +13,13 @@ import { linuxImageSize, prepareLinuxImages } from './LinuxAssets';
 import { createLinuxDisks, LINUX_TREE_OFFSET, readLinuxResponse, resetLinuxDisk, writeLinuxRequest } from './LinuxExchange';
 import { LinuxSerial, LinuxSerialEvents } from './LinuxSerial';
 import { LinuxWorkspace, LinuxWorkspaceScope } from './LinuxWorkspace';
-import { FileJobWorkspace } from './WorkspaceFiles';
+import { StreamingJobWorkspace } from './WorkspaceFiles';
+import { LinuxFile, LinuxFileOptions, LinuxTransfer } from './LinuxTransfer';
+import { LinuxQueue, LinuxTask } from './LinuxQueue';
 
 const SETTINGS_KEY: string = 'settings';
-const FILE_LIMIT: number = 1024 * 1024;
 const EMBEDDED_CACHE: string = '/tinybot-linux-embedded-v3';
-export const LINUX_TIMEOUTS: number[] = [30, 60, 120];
+export const LINUX_TIMEOUTS: number[] = [30, 60, 120, 300];
 export const LINUX_MEMORY: number[] = [192, 256, 384];
 export const MIN_LINUX_MEMORY: number = 192;
 type LinuxStartup = 'on-demand' | 'prewarm';
@@ -43,27 +44,27 @@ export interface LinuxRuntimeSettingsUpdate {
   memoryMiB?: number;
 }
 
-export interface LinuxJob {
+export interface LinuxJob extends LinuxFileOptions {
+  callId?: string;
   session?: string;
   language: string;
   source: string;
-  inputPath?: string;
-  outputPath?: string;
 }
 
 interface GuestRequest {
-  language: string; source: string; collect: boolean; input?: string;
+  language: string; source: string; inputs?: LinuxFile[]; outputs?: string[];
   projectBytes?: number; mountBytes?: number;
 }
 interface GuestResponse {
-  exitCode: number; stdout: string; stderr: string; truncated: boolean; error?: string; artifact?: string;
+  exitCode: number; stdout: string; stderr: string; truncated: boolean; error?: string; sizes?: number[];
   projectBytes?: number;
 }
-interface LinuxReceipt { exitCode: number; stdout: string; stderr: string; truncated: boolean; outputPath?: string; bytes?: number; }
+export interface LinuxReceipt { exitCode: number; stdout: string; stderr: string; truncated: boolean; outputPath?: string; bytes?: number; outputs?: LinuxFile[]; }
 type LinuxJobKind = 'tool' | 'warm-up';
 type LinuxJobOutcome = 'complete' | 'failed' | 'cancelled';
 
 export interface LinuxJobStatus {
+  task?: LinuxTask;
   kind: LinuxJobKind;
   outcome: LinuxJobOutcome;
   elapsedMs: number;
@@ -77,6 +78,8 @@ export interface LinuxRuntimeSnapshot {
   saving: boolean;
   separateProcess: boolean;
   active?: LinuxJobKind;
+  running?: LinuxTask;
+  queued: LinuxTask[];
   stopping: boolean;
   terminalInUse: boolean;
   fault: string;
@@ -96,8 +99,8 @@ class LinuxRuntime {
   private store?: preferences.Preferences;
   private saving: boolean = false;
   private settingsError: string = '';
-  private active?: LinuxJobKind;
-  private signal?: Cancellation;
+  private nextTaskId: number = 0;
+  private queue: LinuxQueue = new LinuxQueue(() => this.publish());
   private history: LinuxJobStatus[] = [];
   private assetsReady: boolean = false;
   private memoryInUse?: number;
@@ -156,7 +159,9 @@ class LinuxRuntime {
 
   snapshot(): LinuxRuntimeSnapshot {
     return { available: this.available, ready: this.store !== undefined, saving: this.saving, separateProcess: this.separateProcess,
-      terminalInUse: this.terminalInUse, active: this.active ?? (this.starting ? 'warm-up' : undefined), stopping: this.signal?.cancelled === true, fault: this.fault, settingsError: this.settingsError,
+      running: this.queue.running, queued: this.queue.queued, terminalInUse: this.terminalInUse,
+      active: this.queue.running ? 'tool' : this.starting ? 'warm-up' : undefined,
+      stopping: this.queue.stopping, fault: this.fault, settingsError: this.settingsError,
       history: this.history, assetsReady: this.assetsReady, memoryInUse: this.memoryInUse, networkInUse: this.networkInUse,
       memoryLimit: this.memoryLimit, settings: this.settings };
   }
@@ -227,7 +232,7 @@ class LinuxRuntime {
   }
 
   async editWorkspace(change: () => Promise<void>): Promise<void> {
-    if (this.starting || this.active || this.saving) { throw new Error(t('请等待当前沙盒操作结束。')); }
+    if (this.starting || this.queue.running || this.saving) { throw new Error(t('请等待当前沙盒操作结束。')); }
     this.saving = true;
     try { this.publish(); await change(); }
     catch (error) {
@@ -239,7 +244,7 @@ class LinuxRuntime {
     }
   }
 
-  stop(): void { this.signal?.cancel(); }
+  stop(taskId?: number): void { this.queue.stop(taskId); }
 
   async prewarmOnStartup(context: common.Context): Promise<void> {
     if (this.toolEnabled && this.settings.startup === 'prewarm') { await this.warmUp(context); }
@@ -369,7 +374,9 @@ class LinuxRuntime {
   }
 
   input(text: string): Promise<void> {
-    if (this.terminalInUse) {
+    // ash can request the cursor position before the task completion frame.
+    // Only that protocol reply and Ctrl+C may pass the handoff lock.
+    if (this.terminalInUse && !/^\x1b\[\d{1,3};\d{1,3}R$/.test(text)) {
       if (text === '\x03') { this.stop(); return Promise.resolve(); }
       return Promise.reject(new ToolFailure('BUSY', t('助手正在执行命令'), 'wait_then_check'));
     }
@@ -381,19 +388,20 @@ class LinuxRuntime {
     return linuxImageSize(context);
   }
 
-  runTool(context: common.Context, job: LinuxJob, files: FileJobWorkspace, parent: Cancellation,
+  async runTool(context: common.Context, job: LinuxJob, files: StreamingJobWorkspace, parent: Cancellation,
     scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void): Promise<LinuxReceipt> {
-    return this.withRuntime<LinuxReceipt>(parent, async (signal) => {
-      if (job.session === 'terminal' && (job.inputPath !== undefined || job.outputPath !== undefined)) {
+    const transfer = new LinuxTransfer(job);
+    return this.withRuntime<LinuxReceipt>(parent, job, scope, async (signal) => {
+      if (job.session === 'terminal' && (transfer.inputs.length || transfer.outputs.length)) {
         throw new ToolFailure('INVALID_ARGUMENTS', 'File transfers require a workspace task.', 'use_workspace');
       }
-      if (job.inputPath !== undefined && (!this.settings.allowInput || !files)) {
+      if (transfer.inputs.length && (!this.settings.allowInput || !files)) {
         throw new ToolFailure('PERMISSION_DENIED', t('Linux 沙盒未获准从工作区导入文件。'), 'check_permissions');
       }
-      if (job.outputPath !== undefined && (!this.settings.allowOutput || !files)) {
+      if (transfer.outputs.length && (!this.settings.allowOutput || !files)) {
         throw new ToolFailure('PERMISSION_DENIED', t('Linux 沙盒未获准向工作区导出文件。'), 'check_permissions');
       }
-      return this.execute(context, job, signal, files, scope, output);
+      return this.execute(context, job, signal, transfer, files, scope, output);
     });
   }
 
@@ -402,10 +410,10 @@ class LinuxRuntime {
     const job: LinuxJob = { language: 'python', source:
       'import os, sqlite3\nassert os.getuid() != 0 and os.getcwd() == "/work"\n' +
       'print(sqlite3.connect(":memory:").execute("select 6 * 7").fetchone()[0])' };
-    return this.withRuntime<number>(new Cancellation(), async (signal) => {
+    return this.withRuntime<number>(new Cancellation(), job, undefined, async (signal) => {
       await this.warmUp(context, signal);
       const start = Date.now();
-      const receipt = await this.execute(context, job, signal);
+      const receipt = await this.execute(context, job, signal, new LinuxTransfer(job));
       if (receipt.stdout.trim() !== '42') { throw new Error(t('Linux 自检结果异常。')); }
       const elapsed = Date.now() - start;
       Diagnostics.log('info', 'linux-runtime', 'self_test_passed', { elapsedMs: elapsed, isolated: this.separateProcess });
@@ -413,25 +421,27 @@ class LinuxRuntime {
     });
   }
 
-  private async withRuntime<T>(parent: Cancellation,
+  private async withRuntime<T>(parent: Cancellation, job: LinuxJob, scope: LinuxWorkspaceScope | undefined,
     operation: (signal: Cancellation) => Promise<T>): Promise<T> {
     parent.check();
     if (!this.available || !this.store || !this.settings.enabled) {
       throw new ToolFailure('TOOL_UNAVAILABLE', t('Linux 沙盒不可用或已停用。'), 'check_available_tools');
     }
     if (this.fault) { throw new ToolFailure('EXECUTION_FAILED', this.fault, 'inspect_error'); }
-    if (this.active || this.saving) { throw new ToolFailure('BUSY', t('请等待当前沙盒操作结束。'), 'wait_then_check'); }
+    if (this.saving) { throw new ToolFailure('BUSY', t('请等待当前沙盒操作结束。'), 'wait_then_check'); }
     this.validateMemory(this.memoryInUse ?? this.settings.memoryMiB);
-    const signal = new Cancellation();
-    const stopUpdates = signal.onCancel(() => this.publish());
-    const disconnect = parent.onCancel(() => signal.cancel());
+    const task: LinuxTask = { id: ++this.nextTaskId, threadId: scope?.threadId ?? scope?.id ?? '', callId: job.callId ?? '',
+      language: job.language, terminal: job.session === 'terminal', queuedAt: Date.now() };
+    return this.queue.run<T>(task, parent, (signal) => this.runActive<T>(task, signal, operation));
+  }
+
+  private async runActive<T>(task: LinuxTask, signal: Cancellation,
+    operation: (signal: Cancellation) => Promise<T>): Promise<T> {
     const started = Date.now();
-    this.signal = signal;
-    this.active = 'tool';
     let outcome: LinuxJobOutcome = 'complete';
     let message: string = '';
     try {
-      this.publish();
+      if (this.fault) { throw new ToolFailure('EXECUTION_FAILED', this.fault, 'inspect_error'); }
       const result = await operation(signal);
       Diagnostics.log('info', 'linux-runtime', 'job_finished', { elapsedMs: Date.now() - started, isolated: this.separateProcess });
       return result;
@@ -445,24 +455,16 @@ class LinuxRuntime {
       }
       throw failure;
     } finally {
-      disconnect();
-      stopUpdates();
-      const result: LinuxJobStatus = { kind: 'tool', outcome: outcome, elapsedMs: Date.now() - started,
+      const result: LinuxJobStatus = { kind: 'tool', task: task, outcome: outcome, elapsedMs: Date.now() - started,
         startedAt: started, error: message };
       this.history = [result].concat(this.history.slice(0, 11));
-      this.active = undefined;
-      this.signal = undefined;
-      this.publish();
     }
   }
 
-  private async execute(context: common.Context, job: LinuxJob, signal: Cancellation, files?: FileJobWorkspace,
+  private async execute(context: common.Context, job: LinuxJob, signal: Cancellation, transfer: LinuxTransfer, files?: StreamingJobWorkspace,
     scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void): Promise<LinuxReceipt> {
-    const request: GuestRequest = { language: job.language, source: job.source, collect: job.outputPath !== undefined };
-    if (job.inputPath !== undefined && files) {
-      const bytes = await files.readJobInput(job.inputPath, FILE_LIMIT, signal);
-      request.input = bytes.length > 0 ? new util.Base64Helper().encodeToStringSync(bytes) : '';
-    }
+    const request: GuestRequest = { language: job.language, source: job.source };
+    if (transfer.outputs.length) { request.outputs = transfer.guestOutputs; }
     const shared = job.session === 'terminal';
     const workspace = !shared && scope ? new LinuxWorkspace(context, scope) : undefined;
     await this.warmUp(context, signal);
@@ -480,6 +482,10 @@ class LinuxRuntime {
           request.mountBytes = await workspace.packMounts(config.mounts, fd, LINUX_TREE_OFFSET + (request.projectBytes ?? 0), signal);
         }
       }
+      if (files && transfer.inputs.length) {
+        const offset = LINUX_TREE_OFFSET + (request.projectBytes ?? 0) + (request.mountBytes ?? 0);
+        request.inputs = await transfer.pack(files, fd, offset, this.diskBytes, signal);
+      }
       signal.check();
       await writeLinuxRequest(fd, JSON.stringify(request));
       signal.check();
@@ -488,12 +494,12 @@ class LinuxRuntime {
       finally { this.terminalInUse = false; this.publish(); }
       signal.check();
       const json = await readLinuxResponse(fd);
-      return await this.finishJob(json, request, job, signal, fd, files, workspace);
+      return await this.finishJob(json, request, transfer, signal, fd, files, workspace);
     } finally {
       try {
         if (!this.fault) {
           await resetLinuxDisk(fd, this.diskBytes);
-          if (request.projectBytes !== undefined || request.mountBytes !== undefined) {
+          if (request.projectBytes !== undefined || request.mountBytes !== undefined || request.inputs || request.outputs) {
             const scratch = await fs.open(dir + '/workspace', fs.OpenMode.READ_WRITE);
             try { await resetLinuxDisk(scratch.fd, this.diskBytes); } finally { await fs.close(scratch); }
           }
@@ -502,8 +508,8 @@ class LinuxRuntime {
     }
   }
 
-  private async finishJob(json: string, request: GuestRequest, job: LinuxJob, signal: Cancellation, fd: number,
-    files?: FileJobWorkspace, workspace?: LinuxWorkspace): Promise<LinuxReceipt> {
+  private async finishJob(json: string, request: GuestRequest, transfer: LinuxTransfer, signal: Cancellation, fd: number,
+    files?: StreamingJobWorkspace, workspace?: LinuxWorkspace): Promise<LinuxReceipt> {
     const result = JSON.parse(json) as GuestResponse;
     if (result.error) { throw new ToolFailure('EXECUTION_FAILED', result.error, 'fix_code'); }
     if (!Number.isInteger(result.exitCode) || typeof result.stdout !== 'string' || typeof result.stderr !== 'string' ||
@@ -516,23 +522,21 @@ class LinuxRuntime {
       result.projectBytes < 0 || result.projectBytes > (await fs.stat(fd)).size - LINUX_TREE_OFFSET)) {
       throw new ToolFailure('INVALID_RESPONSE', 'Missing Linux project snapshot.', 'inspect_result_before_retry');
     }
-    let output: Uint8Array | undefined;
-    if (job.outputPath !== undefined && files) {
-      if (typeof result.artifact !== 'string') { throw new ToolFailure('INVALID_RESPONSE', 'Missing Linux output.', 'inspect_result_before_retry'); }
-      output = result.artifact.length ? new util.Base64Helper().decodeSync(result.artifact) : new Uint8Array(0);
-      if (output.length > FILE_LIMIT) { throw new ToolFailure('LIMIT_EXCEEDED', 'Linux output exceeds 1 MiB.', 'reduce_input'); }
-    }
-    const publishOutput = async (): Promise<void> => {
-      if (job.outputPath !== undefined && files && output !== undefined) {
-        await files.createJobOutput(job.outputPath, output, signal);
-        receipt.outputPath = job.outputPath;
-        receipt.bytes = output.length;
-      }
+    const publishOutput = async (commit: () => Promise<void>): Promise<void> => {
+      signal.check();
+      if (files && transfer.outputs.length) {
+        const offset = LINUX_TREE_OFFSET + (request.projectBytes === undefined ? 0 : result.projectBytes ?? 0);
+        receipt.outputs = await transfer.publish(files, fd, offset, this.diskBytes, result.sizes, signal, commit);
+        if (receipt.outputs.length === 1) {
+          receipt.outputPath = receipt.outputs[0].path;
+          receipt.bytes = receipt.outputs[0].bytes;
+        }
+      } else { await commit(); }
     };
     if (request.projectBytes !== undefined && workspace && result.projectBytes !== undefined) {
       await workspace.saveProject(fd, result.projectBytes, signal, publishOutput);
     } else {
-      await publishOutput();
+      await publishOutput(() => Promise.resolve());
     }
     return receipt;
   }
