@@ -13,6 +13,13 @@ html, body {
 body {
   box-sizing: border-box;
   padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+#terminal {
+  flex: 1;
+  min-height: 0;
 }
 
 #terminal, .xterm {
@@ -40,18 +47,20 @@ body {
 }
 
 #find:not([hidden]) {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+  order: -1;
+  align-self: flex-end;
+  flex: none;
+  box-sizing: border-box;
+  margin-bottom: 8px;
   display: flex;
   align-items: center;
   gap: 2px;
-  width: min(380px, calc(100% - 24px));
+  width: min(380px, 100%);
   padding: 4px;
   border: 1px solid #52605b;
   border-radius: 12px;
   background: #28302d;
-  box-shadow: 0 8px 28px #050c064d;
+  box-shadow: 0 2px 6px #050c0633;
   font: 12px system-ui, sans-serif;
   color: #b7d9ca;
 }

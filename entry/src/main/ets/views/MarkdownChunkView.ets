@@ -4,7 +4,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { isMermaidBlock, MarkdownBlock, MarkdownSpan, markdownSpans } from '../model/Markdown';
+import { isMermaidBlock, linuxCodeLanguage, MarkdownBlock, MarkdownSpan, markdownSpans } from '../model/Markdown';
 import { guideLinkId } from '../model/UserGuideLinks';
 import { highlightCode } from '../model/CodeHighlight';
 import { codeTokenColor, Motion, Radius, Space, gradientColor } from '../common/Theme';
@@ -43,6 +43,7 @@ export struct MarkdownChunkView {
   @Prop @Watch('refreshMatch') findText: string = '';
   @Prop hitAnchor: string = '';
   onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
+  onLinuxCode?: (language: string, source: string) => void;
   private matchText?: TextOptions;
   @Prop @Watch('refreshMatch') hitBlock: number = -1;
   @State private hitRow: number = -1;
@@ -351,6 +352,19 @@ export struct MarkdownChunkView {
           Text((this.previewStart + 1) + '–' + (this.previewStart + CODE_PREVIEW_LINES))
             .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.appearance.accent).maxLines(1)
             .accessibilityText(t('第 {0} 至 {1} 行', [this.previewStart + 1, this.previewStart + CODE_PREVIEW_LINES]))
+        }
+        if (this.onLinuxCode && linuxCodeLanguage(this.model.blocks[index])) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.code_square')).fontSize(17).fontColor([$r('app.color.text_secondary')])
+          }.id('linux-edit-code-' + (this.blockOffset + index)).width(32).height(32).padding(0).backgroundColor(Color.Transparent)
+            .accessibilityText(t('在 Linux 中编辑')).bindTips(t('在 Linux 中编辑'), { appearingTime: 450 })
+            .hoverEffect(HoverEffect.Highlight)
+            .clickEffect(this.appearance.effectStrength > 0 ? Motion.pressSmall : null)
+            .onClick(() => {
+              const block = this.model.blocks[index];
+              const language = linuxCodeLanguage(block);
+              if (language) { this.onLinuxCode?.(language, block.text); }
+            })
         }
         if (!isMermaidBlock(this.model.blocks[index])) {
           Button({ type: ButtonType.Capsule }) {

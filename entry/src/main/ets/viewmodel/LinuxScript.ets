@@ -1,0 +1,173 @@
+import { t } from '../model/I18n';
+import { LinuxJob } from '../services/LinuxRuntime';
+
+export const SCRIPT_LIMIT: number = 32768;
+
+function fileLines(value: string): string[] {
+  return value.split('\n').map((line: string) => line.trim()).filter((line: string) => !!line);
+}
+
+function fileList(paths?: string[]): string {
+  if (paths === undefined) { return ''; }
+  if (!Array.isArray(paths) || paths.some((path: string) => typeof path !== 'string' || !path ||
+    path !== path.trim() || /[\r\n]/.test(path))) {
+    throw new Error(t('请检查脚本的输入和输出路径。'));
+  }
+  return paths.join('\n');
+}
+
+export interface ScriptSource {
+  language?: string;
+  source?: string;
+  inputPath?: string;
+  outputPath?: string;
+  inputPaths?: string[];
+  outputPaths?: string[];
+}
+
+@Observed
+export class LinuxScript {
+  language: string = 'python';
+  source: string = '';
+  path: string = '';
+  inputs: string = '';
+  outputs: string = '';
+  // Single-file calls use /work/input and /work/output. Changing these to
+  // one-element lists would silently change the paths visible to the script.
+  singleInput: boolean = false;
+  singleOutput: boolean = false;
+  savedPath: string = '';
+  savedSource: string = '';
+  version: string | null = null;
+  saving: boolean = false;
+  error: string = '';
+  filesOpen: boolean = false;
+
+  static fromCommand(command: ScriptSource): LinuxScript {
+    const script = new LinuxScript();
+    if (typeof command.source !== 'string' || !command.source.trim() ||
+      (command.language !== 'python' && command.language !== 'shell')) {
+      throw new Error(t('记录中没有可编辑的脚本。'));
+    }
+    script.language = command.language;
+    script.source = command.source;
+    script.singleInput = command.inputPath !== undefined;
+    script.singleOutput = command.outputPath !== undefined;
+    if ((script.singleInput && command.inputPaths !== undefined) || (script.singleOutput && command.outputPaths !== undefined)) {
+      throw new Error(t('请检查脚本的输入和输出路径。'));
+    }
+    script.inputs = fileList(command.inputPath !== undefined ? [command.inputPath] : command.inputPaths);
+    script.outputs = fileList(command.outputPath !== undefined ? [command.outputPath] : command.outputPaths);
+    return script;
+  }
+
+  static fromFile(path: string, source: string, version: string): LinuxScript {
+    const script = new LinuxScript();
+    script.language = /\.py$/i.test(path) ? 'python' : 'shell';
+    script.source = source;
+    script.path = path;
+    script.saved(path, source, version);
+    return script;
+  }
+
+  saved(path: string, source: string, version: string): void {
+    this.version = version;
+    this.savedPath = path;
+    this.savedSource = source;
+  }
+
+  dirty(): boolean { return this.source !== this.savedSource || this.path !== this.savedPath; }
+
+  sameJob(other: LinuxScript): boolean {
+    return this.source === other.source && this.language === other.language && this.inputs === other.inputs &&
+      this.outputs === other.outputs && this.singleInput === other.singleInput && this.singleOutput === other.singleOutput;
+  }
+
+  destination(): string { return this.path.trim() || (this.language === 'python' ? 'main.py' : 'main.sh'); }
+
+  writeVersion(path: string): string | null {
+    if (this.language === 'python' ? !/\.py$/i.test(path) : !/\.sh$/i.test(path)) {
+      throw new Error(t('文件扩展名应与脚本语言一致。'));
+    }
+    return path === this.savedPath ? this.version : null;
+  }
+
+  chooseLanguage(language: string): void {
+    if (language !== this.language) {
+      this.language = language;
+      this.path = this.path.replace(/\.(py|sh)$/i, language === 'python' ? '.py' : '.sh');
+    }
+  }
+
+  example(csv: boolean = false): void {
+    if (this.source) { return; }
+    if (csv && this.language === 'python' && !this.fileCount() && !this.singleOutput) {
+      this.outputs = 'report.csv';
+      this.source = "from pathlib import Path\n\nout = Path('outputs')\nfile = out / 'report.csv'\n" +
+        "rows = ['item,amount',\n        'A,12', 'B,30']\ndata = '\\n'.join(rows) + '\\n'\nfile.write_text(data)\nprint(data, end='')\n";
+    } else if (this.language === 'python') {
+      this.source = "import sqlite3 as sql\n\ndb = sql.connect(':memory:')\nquery = 'SELECT 6 * 7'\n" +
+        'rows = db.execute(query)\nprint(rows.fetchone()[0])\ndb.close()\n';
+    } else {
+      this.source = 'printf "Hello from Linux\\n"\npwd\nuname -m\n';
+    }
+    this.error = '';
+  }
+
+  addInput(path: string): void {
+    const entries = fileLines(this.inputs);
+    if (!entries.includes(path)) {
+      if (this.singleInput && entries.length) { throw new Error(t('此脚本使用单个输入文件，请先更改输入路径。')); }
+      if (path !== path.trim() || /[\r\n]/.test(path)) { throw new Error(t('请检查脚本的输入和输出路径。')); }
+      this.inputs = entries.concat([path]).join('\n');
+    }
+    this.filesOpen = true;
+  }
+
+  fileCount(): number { return fileLines(this.inputs).length + fileLines(this.outputs).length; }
+
+  job(): LinuxJob {
+    if (!this.source.trim() || this.source.length > SCRIPT_LIMIT) { throw new Error(t('脚本需要包含 1 至 32768 个字符。')); }
+    // Even when the original command ran in the live terminal, editor runs
+    // always go through the isolated workspace queue.
+    const job: LinuxJob = { language: this.language, source: this.source, session: 'workspace' };
+    const inputs = fileLines(this.inputs);
+    const outputs = fileLines(this.outputs);
+    if ((this.singleInput && inputs.length > 1) || (this.singleOutput && outputs.length > 1)) {
+      throw new Error(t('请检查脚本的输入和输出路径。'));
+    }
+    if (inputs.length) {
+      if (this.singleInput) { job.inputPath = inputs[0]; } else { job.inputPaths = inputs; }
+    }
+    if (outputs.length) {
+      if (this.singleOutput) { job.outputPath = outputs[0]; } else { job.outputPaths = outputs; }
+    }
+    return job;
+  }
+}
+
+export interface ScriptInsertion { text: string; cursor: number; }
+
+export function insertScriptKey(text: string, start: number, end: number, key: string): ScriptInsertion {
+  const left = Math.max(0, Math.min(text.length, start));
+  const right = Math.max(left, Math.min(text.length, end));
+  const pair = ['()', '[]', '{}', "''", '""'].includes(key);
+  const value = pair ? key[0] + text.substring(left, right) + key[1] : key === 'Tab' ? '    ' : key;
+  return { text: text.slice(0, left) + value + text.slice(right),
+    cursor: left + value.length - (pair && left === right ? 1 : 0) };
+}
+
+// Keep a terminal excerpt visibly distinct from the user's request, even if
+// its output contains Markdown fences. Never put raw control sequences in chat.
+export function linuxQuote(prompt: string, content: string, syntax: string = 'text'): string {
+  const clean = content.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r\n?/g, '\n')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trimEnd();
+  const clipped = clean.length > 8000 ? clean.slice(0, 3800) + '\n… ' + t('已省略部分内容') + ' …\n' + clean.slice(-4000) : clean;
+  let size = 3;
+  for (const line of clipped.split('\n')) {
+    const marker = line.trim();
+    if (/^~{3,}$/.test(marker)) { size = Math.max(size, marker.length + 1); }
+  }
+  const fence = '~'.repeat(size);
+  return prompt + '\n\n' + fence + syntax + '\n' + clipped + '\n' + fence;
+}

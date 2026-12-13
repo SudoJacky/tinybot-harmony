@@ -1,12 +1,35 @@
 import { ToolExecution } from '../model/Agent';
 import { MessageData } from '../model/Conversation';
+import { LinuxScript, ScriptSource, linuxQuote } from './LinuxScript';
+import { t } from '../model/I18n';
 import { LinuxFile } from '../services/LinuxTransfer';
 import { ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
-export interface LinuxCommand {
-  language?: string;
-  source?: string;
-  session?: string;
+export interface LinuxCommand extends ScriptSource { session?: string; }
+
+export function linuxMappings(command: LinuxCommand): string[] {
+  const labels: string[] = [];
+  if (typeof command.inputPath === 'string') { labels.push(command.inputPath + ' → /work/input'); }
+  if (Array.isArray(command.inputPaths)) {
+    for (const path of command.inputPaths) { if (typeof path === 'string') { labels.push('→ /work/inputs/' + path); } }
+  }
+  if (typeof command.outputPath === 'string') { labels.push('/work/output → ' + command.outputPath); }
+  if (Array.isArray(command.outputPaths)) {
+    for (const path of command.outputPaths) { if (typeof path === 'string') { labels.push('/work/outputs/' + path + ' →'); } }
+  }
+  return labels;
+}
+
+export function linuxReceiptQuote(execution: ToolExecutionViewModel): string {
+  const command = commandFrom(execution.call.function.arguments);
+  const result = resultFrom(execution.output);
+  const code = typeof command.source === 'string' ? command.source : '';
+  const status = typeof result.exitCode === 'number' ? t('退出码 {0}', [result.exitCode]) : execution.status;
+  const output = execution.linuxTranscript || [result.stdout, result.stderr].filter((text: string | undefined) => !!text).join('\n');
+  const message = typeof result.error === 'string' && result.error !== 'Tool execution failed' ? result.error : '';
+  return linuxQuote(t('帮我分析这次 Linux 执行，说明结果并给出改进建议。'),
+    [command.language === 'python' ? 'Python' : 'Shell', command.session === 'terminal' ? t('终端') : t('独立任务'),
+      linuxMappings(command).join('\n'), code, status, output, message].filter((s: string) => !!s).join('\n'));
 }
 
 export interface LinuxResult {
@@ -73,6 +96,13 @@ export function linuxRecords(records: MessageData[]): LinuxRecord[] {
   return result;
 }
 
+export interface ManualRun {
+  threadId: string;
+  workspaceId: string;
+  execution: ToolExecutionViewModel;
+  startedAt: number;
+}
+
 @Observed
 export class LinuxWorkbenchState {
   threadId: string = '';
@@ -80,21 +110,53 @@ export class LinuxWorkbenchState {
   selected?: ToolExecutionViewModel;
   revision: number = 0;
 
-  bind(threadId: string): void {
-    if (this.threadId === threadId) { return; }
+  workspaceId: string = '';
+  script: LinuxScript = new LinuxScript();
+  runs: ManualRun[] = [];
+  private drafts: Map<string, LinuxScript> = new Map<string, LinuxScript>();
+
+  bind(threadId: string, workspaceId: string = threadId): void {
+    if (this.threadId === threadId && this.workspaceId === workspaceId) { return; }
     this.threadId = threadId;
+    this.workspaceId = workspaceId;
     this.selected = undefined;
+    const key = JSON.stringify([threadId, workspaceId]);
+    this.script = this.drafts.get(key) ?? new LinuxScript();
+    this.drafts.set(key, this.script);
     this.revision++;
   }
 
+  edit(script: LinuxScript): void {
+    this.drafts.set(JSON.stringify([this.threadId, this.workspaceId]), script);
+    this.script = script;
+    this.revision++;
+    this.tab = 'script';
+  }
+
+  recentRuns(): ManualRun[] {
+    return this.runs.filter((run) => run.threadId === this.threadId && run.workspaceId === this.workspaceId);
+  }
+
+  start(execution: ToolExecutionViewModel): void {
+    const run: ManualRun = { threadId: this.threadId, workspaceId: this.workspaceId, execution: execution, startedAt: Date.now() };
+    this.runs = [run].concat(this.runs);
+    this.inspect(this.threadId, execution);
+  }
+
+  finish(): void {
+    let completed = 0;
+    this.runs = this.runs.filter((run) => run.execution.status === 'running' || ++completed <= 16);
+  }
+
   inspect(threadId: string, execution?: ToolExecutionViewModel): void {
-    this.bind(threadId);
+    if (threadId !== this.threadId) { this.bind(threadId); }
     this.selected = execution;
     this.revision++;
     this.tab = 'tasks';
   }
 
   select(thread: ThreadViewModel, record: LinuxRecord): void {
+    if (record.id !== thread.records[record.index]?.id + ':' + record.step + ':' + record.tool) { return; }
     const execution = thread.messageAt(record.index)?.stepViews[record.step]?.tools[record.tool];
     if (execution && execution.call.id === record.execution.call.id) { this.inspect(thread.id, execution); }
   }

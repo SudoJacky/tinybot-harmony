@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { linuxQuote } from '../viewmodel/LinuxScript';
 import { WindowViewport } from '../viewmodel/WindowViewport';
 import { common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
@@ -34,12 +35,15 @@ class ConsoleBridge {
   private input: (text: string) => void;
   private size: (columns: number, rows: number) => void;
   private copy: (text: string, screen: boolean) => void;
+  private quote: (text: string) => void;
   constructor(input: (text: string) => void, size: (columns: number, rows: number) => void,
-    copy: (text: string, screen: boolean) => void) {
+    copy: (text: string, screen: boolean) => void, quote: (text: string) => void) {
     this.input = input;
     this.size = size;
     this.copy = copy;
+    this.quote = quote;
   }
+  consoleQuote(text: string): void { this.quote(text); }
   consoleInput(text: string): void { this.input(text); }
   consoleSize(columns: number, rows: number): void { this.size(columns, rows); }
   consoleCopy(text: string, screen: boolean): void { this.copy(text, screen); }
@@ -54,6 +58,11 @@ export struct LinuxConsolePanel {
   @State private terminalStyle: TerminalAppearance = { fontSize: 12, cursor: 'block' };
   onFocusChange: (focused: boolean) => void = () => {};
   onManage: () => void = () => {};
+  @Prop canAsk: boolean = false;
+  @Prop allowControl: boolean = false;
+  @Prop threadId: string = '';
+  onAsk: (text: string) => void = () => {};
+  private quoteThread: string = '';
   @State private sandboxEnabled: boolean = linuxRuntime.snapshot().settings.enabled;
   @State private running: boolean = false;
   @State private terminalInUse: boolean = false;
@@ -65,7 +74,7 @@ export struct LinuxConsolePanel {
   private unsubscribe?: () => void;
   @State private error: string = '';
   private mounted: boolean = false;
-  private pageReady: boolean = false;
+  @State private pageReady: boolean = false;
   private shellAttached: boolean = false;
   private autoStart: boolean = true;
   private controller: webview.WebviewController = new webview.WebviewController();
@@ -81,7 +90,20 @@ export struct LinuxConsolePanel {
   private outputTimer: number = -1;
   private lastWrite: number = 0;
   private bridge: ConsoleBridge = new ConsoleBridge((text) => this.onInput(text), (columns, rows) => this.onSize(columns, rows),
-    (text, screen) => this.copyText(text, screen));
+    (text, screen) => this.copyText(text, screen), (text) => this.quoteOutput(text));
+
+  private requestQuote(): void {
+    this.quoteThread = this.threadId;
+    this.evaluate('window.tinybotTerminal.quote()');
+  }
+
+  private quoteOutput(text: string): void {
+    const owner = this.quoteThread;
+    this.quoteThread = '';
+    if (!this.active || !this.mounted || !this.canAsk || !owner || owner !== this.threadId || typeof text !== 'string') { return; }
+    if (!text.trim()) { this.toast(t('当前屏幕没有可复制的文本。')); return; }
+    this.onAsk(linuxQuote(t('请解释下面的 Linux 终端输出，给出下一步建议。'), text));
+  }
 
   private styleStore(): preferences.Preferences {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -434,6 +456,15 @@ export struct LinuxConsolePanel {
   @Builder
   styleMenu() {
     Menu() {
+      if (this.canAsk) {
+        MenuItem({ content: t('请助手分析选区或当前屏幕') }).id('linux-console-quote')
+          .enabled(this.pageReady).onClick(() => this.requestQuote())
+        if (this.allowControl) {
+          MenuItem({ content: t('请助手操作当前终端') }).id('linux-console-handoff')
+            .enabled(this.phase === 'connected' && !this.terminalInUse)
+            .onClick(() => this.onAsk(t('请使用 run_linux 的 terminal 会话操作当前终端，每条命令等我确认。我的需求是') + ' '))
+        }
+      }
       if (this.barWidth < 298) {
         MenuItem({ content: t('查找终端输出') }).id('linux-find-menu')
           .onClick(() => this.evaluate('window.tinybotTerminal.find()'))
@@ -476,17 +507,27 @@ export struct LinuxConsolePanel {
     Row({ space: IS_PC ? 4 : 0 }) {
       this.connectionStatus()
       if (this.barWidth >= 298) {
-        IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: t('查找终端输出'), compId: 'linux-find',
-          tint: TOOLBAR_INK, iconSize: 17, diameter: IS_PC ? 32 : 42,
+        IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: t('查找终端输出') + (IS_PC ? ' · Ctrl+F' : ''), compId: 'linux-find',
+          tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND, iconSize: 17, diameter: IS_PC ? 32 : 42,
           onTap: () => this.evaluate('window.tinybotTerminal.find()') })
       }
       this.clipboardControls()
+      if (this.canAsk && this.barWidth >= 425) {
+        IconButton({ icon: $r('sys.symbol.text_bubble_left_2'), iconSize: 17, diameter: IS_PC ? 32 : 42, tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND,
+          label: t('请助手分析选区或当前屏幕'), compId: 'linux-quote', disabled: !this.pageReady, onTap: () => this.requestQuote() })
+      }
       Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.textformat')).fontSize(18).fontColor([TOOLBAR_INK])
+        SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(18).fontColor([TOOLBAR_INK])
       }.id('linux-console-appearance').width(IS_PC ? 32 : 42).height(IS_PC ? 32 : 42).padding(0).backgroundColor(Color.Transparent)
-        .accessibilityText(t('终端外观')).bindTips(t('终端外观'), { appearingTime: 550 })
+        .accessibilityText(t('终端选项')).bindTips(t('终端选项'), { appearingTime: 550 })
         .bindMenu(this.styleMenu, { systemMaterial: this.appearance.menu, mask: false })
-      this.sessionButton(this.phase === 'starting' || this.phase === 'connected' || this.phase === 'stopping')
+      // Recreate the button when its action changes. IconButton retains its
+      // initial onTap callback and identifier for the lifetime of the view.
+      if (this.phase === 'starting' || this.phase === 'connected' || this.phase === 'stopping') {
+        this.sessionButton(true)
+      } else {
+        this.sessionButton(false)
+      }
     }.width('100%').height(IS_PC ? 42 : 50).padding({ left: 12, right: 6 })
       .onAreaChange((_old: Area, area: Area) => { this.barWidth = Number(area.width); })
   }
@@ -494,7 +535,7 @@ export struct LinuxConsolePanel {
   @Builder
   connectionStatus() {
     Row({ space: Space.xs }) {
-      Circle().width(8).height(8).fill(this.statusColor()).accessibilityLevel('no')
+      Row().width(8).height(8).borderRadius(4).backgroundColor(this.statusColor()).accessibilityLevel('no')
       Text(this.barWidth < 375 && this.phase === 'connected' && !this.terminalInUse ? t('已连接') : this.status())
         .id('linux-console-status').fontFamily(this.appearance.fontFamily).margin({ left: 3 })
         .accessibilityText(this.status()).bindTips(this.status(), { appearingTime: 450 })
@@ -515,8 +556,9 @@ export struct LinuxConsolePanel {
   @Builder
   clipboardControls() {
     IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), iconSize: 19,
-      tint: TOOLBAR_INK, compId: 'linux-console-copy', diameter: IS_PC ? 32 : 42,
-      label: t('复制选区或当前屏幕'), disabled: this.phase !== 'connected' && this.phase !== 'stopped',
+      tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND, compId: 'linux-console-copy', diameter: IS_PC ? 32 : 42,
+      label: t('复制选区或当前屏幕') + (IS_PC ? ' · Ctrl+Insert' : ''),
+      disabled: this.phase !== 'connected' && this.phase !== 'stopped',
       onTap: () => this.evaluate('window.tinybotTerminal.copy()') })
     PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Normal })
       .id('linux-console-paste').width(IS_PC ? 32 : 42).height(IS_PC ? 32 : 42).iconSize(19)
@@ -547,7 +589,7 @@ export struct LinuxConsolePanel {
             .backgroundColor(TERMINAL_BACKGROUND).javaScriptAccess(true).domStorageAccess(false)
             .fileAccess(false).onlineImageAccess(false).blockNetwork(true).multiWindowAccess(false)
             .javaScriptProxy({ object: this.bridge, name: 'tinybotConsoleHost',
-              methodList: ['consoleInput', 'consoleSize', 'consoleCopy'], controller: this.controller })
+              methodList: ['consoleInput', 'consoleSize', 'consoleCopy', 'consoleQuote'], controller: this.controller })
             .onLoadIntercept((event) => event.data.isMainFrame() && (this.pageReady || event.data.getRequestUrl() !== TERMINAL_PAGE))
             .onPageEnd(() => this.pageLoaded())
             .onPermissionRequest((event) => event.request.deny())
@@ -577,7 +619,7 @@ export struct LinuxConsolePanel {
         }
       } else {
         Column({ space: Space.md }) {
-          Text(this.status()).id('linux-console-status').fontSize(Font.small).fontColor($r('app.color.text_secondary'))
+          Text(this.status()).id('linux-console-unavailable').fontSize(Font.small).fontColor($r('app.color.text_secondary'))
           Text(linuxRuntime.available ? t('启用 Linux 沙盒后即可使用控制台。') : t('当前安装包未包含 Linux 运行时。')).fontFamily(this.appearance.fontFamily)
             .fontSize(Font.body).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
           if (linuxRuntime.available) {

@@ -107,6 +107,11 @@ def kill_process(pid):
 
 
 def start_job(output_fd):
+    # Cache only trusted, read-only modules in the supervisor. The first call
+    # loads subprocess and the protocol once. Per-task state is created after
+    # fork and user programs still exec in a new unprivileged process.
+    from linux_job import main as run_job
+
     # Fork PID 1 of a private namespace. Killing this PID also kills detached
     # descendants. The console supervisor can wait for the entire job to end.
     original = os.open("/proc/self/ns/pid", os.O_RDONLY)
@@ -121,12 +126,10 @@ def start_job(output_fd):
         if pid == 0:
             try:
                 os.unshare(os.CLONE_NEWNS)
-                # This single-threaded supervisor already has an initialized
-                # interpreter. Give the worker the same clean descriptor table
-                # it would inherit across exec, then load only its own job code.
+                # Give the worker the same clean descriptor table it would
+                # inherit across exec.
                 os.dup2(output_fd, 3)
                 os.closerange(4, os.sysconf("SC_OPEN_MAX"))
-                from linux_job import main as run_job
                 with os.fdopen(3, "wb", buffering=0) as stream:
                     run_job(stream)
                 os._exit(0)
@@ -201,9 +204,10 @@ def main():
     sys.path.insert(0, "/")  # Only init's read-only image contains these modules.
 
     # At startup the exchange disk is private to init. The host submits its first
-    # command only after our ready frame. Importing the shared handler runs no job.
+    # command only after our ready frame. Importing the handlers runs no job.
     with open("/dev/vdb", "rb", buffering=0) as disk:
         if disk.read(4) == b"TBW1":
+            import linux_job
             import linux_shell_task
 
     def resize(columns, rows):

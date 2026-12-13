@@ -294,6 +294,7 @@ export struct ChatPanel {
   private focusNavigatorSearch: boolean = false;
   @Prop linuxFocus: boolean = false;
   onLinuxTask?: (execution: ToolExecutionViewModel) => void;
+  onLinuxCode?: (language: string, source: string) => void;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
   @Prop @Watch('openModelList') modelPickerRequest: number = 0;
@@ -1618,7 +1619,7 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
-            MessageBubble({ onGuideLink: this.onGuideLink, onLinuxTask: this.onLinuxTask, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
+            MessageBubble({ onGuideLink: this.onGuideLink, onLinuxTask: this.onLinuxTask, onLinuxCode: this.onLinuxCode, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
               located: this.app.searchMessageId === message.id,
               findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
               hitAnchor: this.app.searchMessageId === message.id ? this.hitAnchor() : '',

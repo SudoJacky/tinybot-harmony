@@ -148,7 +148,9 @@ function testScreenCopy() {
     ['off screen', false], ['wide  ', false], ['猫   ', true], ['  ', false], ['after viewport', false]
   ];
   const copies = [], input = [];
-  const host = { consoleCopy: (...args) => copies.push(args), consoleInput: text => input.push(text) };
+  const quotes = [];
+  const host = { consoleCopy: (...args) => copies.push(args), consoleInput: text => input.push(text),
+    consoleQuote: text => quotes.push(text) };
   let handleKey;
   let selected = '', native = null;
   const surface = { contains: node => node === surface };
@@ -194,9 +196,14 @@ function testScreenCopy() {
   complete();
   assert.deepEqual(acknowledgements, ['4660']);
   window.tinybotTerminal.copy();
+  window.tinybotTerminal.quote();
   native = { anchorNode: surface, toString: () => 'touch selection' };
+  window.tinybotTerminal.quote();
   window.tinybotTerminal.copy();
   selected = 'xterm selection';
+  window.tinybotTerminal.quote();
+  assert.deepEqual(quotes, ['wide  猫', 'touch selection', 'xterm selection']);
+  assert.deepEqual(input, ['\x03'], 'quoting must not enter a terminal command');
   window.tinybotTerminal.copy();
   assert.deepEqual(copies, [['wide  猫', true], ['touch selection', false], ['xterm selection', false]]);
 

@@ -1,6 +1,6 @@
 import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
-import { ToolCall, ToolDefinition, ToolProperty } from '../model/Agent';
+import { ToolCall, ToolDefinition, ToolExecution, ToolProperty } from '../model/Agent';
 import { t } from '../model/I18n';
 import { ToolApproval } from './ToolApproval';
 import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
@@ -66,12 +66,21 @@ export class LinuxTools implements AgentTools {
   }
 
   async execute(call: ToolCall, cancellation: Cancellation, context?: ToolInvocationContext): Promise<string> {
+    if (context?.workspaceWrite !== undefined) {
+      throw new ToolFailure('PERMISSION_DENIED', 'This context restricts workspace writes.', 'check_permissions');
+    }
+    return this.run(call, cancellation, context?.execution, context?.reportProgress);
+  }
+
+  runScript(execution: ToolExecution, cancellation: Cancellation): Promise<string> {
+    return this.run(execution.call, cancellation, execution);
+  }
+
+  private async run(call: ToolCall, cancellation: Cancellation, execution?: ToolExecution,
+    reportProgress?: () => void): Promise<string> {
     cancellation.check();
     if (call.function.name !== 'run_linux') {
       throw new ToolFailure('TOOL_UNAVAILABLE', 'Linux runtime cannot execute this tool.', 'check_available_tools');
-    }
-    if (context?.workspaceWrite !== undefined) {
-      throw new ToolFailure('PERMISSION_DENIED', 'This context restricts workspace writes.', 'check_permissions');
     }
     const args = parseToolArguments(call.function.arguments) as LinuxJob;
     if (!args || !['shell', 'python'].includes(args.language) || typeof args.source !== 'string' ||
@@ -92,19 +101,19 @@ export class LinuxTools implements AgentTools {
         t('仅允许本次执行。命令可以读取和修改当前终端的环境。') + '\n\n' + job.language + '\n' + job.source, cancellation);
       cancellation.check();
     }
-    if (!context) { return JSON.stringify(await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope)); }
+    if (!execution) { return JSON.stringify(await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope)); }
     // Tool execution starts after approval, including for commands that never print.
-    context.execution.linuxTranscript = '';
-    context.reportProgress?.();
+    execution.linuxTranscript = '';
+    reportProgress?.();
     const decoder = util.TextDecoder.create('utf-8');
     let pending = '';
     let timer = -1;
     const flush = (): void => {
       timer = -1;
       if (pending.length) {
-        context.execution.linuxTranscript = (context.execution.linuxTranscript || '') + pending;
+        execution.linuxTranscript = (execution.linuxTranscript || '') + pending;
         pending = '';
-        context.reportProgress?.();
+        reportProgress?.();
       }
     };
     try {

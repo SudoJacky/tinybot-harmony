@@ -25,6 +25,9 @@ import { PreviewCaptureHost } from '../views/PreviewCaptureHost';
 import { OfficeReviewHost } from '../views/OfficeReviewHost';
 import { BrowserPanel } from '../views/BrowserPanel';
 import lazy { LinuxWorkbenchPanel } from '../views/LinuxWorkbenchPanel';
+import { MAX_INPUT_TEXT } from '../model/PendingInput';
+import { LinuxScript } from '../viewmodel/LinuxScript';
+import lazy { LinuxScriptActions } from '../viewmodel/LinuxScriptActions';
 import { LinuxWorkbenchState } from '../viewmodel/LinuxWorkbenchState';
 import { BrowserSession } from '../services/BrowserSession';
 import { AnnotationPage } from '../model/BrowserAnnotation';
@@ -259,6 +262,7 @@ struct Index {
   @State private linuxConsoleShown: boolean = false;
   @State private linuxSheetOpen: boolean = false;
   @State private linuxFocus: boolean = false;
+  @State private linuxFilesChanged: number = 0;
   @State private linuxDesk: LinuxWorkbenchState = new LinuxWorkbenchState();
   private toolMenuOpen: boolean = false;
   @State private rootSection: string = '';
@@ -1508,7 +1512,7 @@ struct Index {
   }
 
   private openLinuxConsole(): void {
-    this.linuxDesk.bind(this.app.active.id);
+    this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
     this.linuxDesk.tab = 'terminal';
     if (this.largeScreen && !this.paths.size() && !this.remoteChat.device) {
       this.openDetailTab('linux');
@@ -1519,14 +1523,111 @@ struct Index {
   }
 
   private inspectLinuxTask(execution: ToolExecutionViewModel): void {
+    this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
     this.linuxDesk.inspect(this.app.active.id, execution);
     if (this.largeScreen) { this.openDetailTab('linux'); }
     else { this.linuxSheetOpen = true; }
   }
 
+  private linuxNotice(message: string): void {
+    this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message });
+  }
+
+  private canEditLinux(): boolean {
+    return this.app.canQueueInput && !this.app.saveError && this.app.productivity.options?.readOnly !== true && !this.remoteChat.device;
+  }
+
+  private editLinuxScript(script: LinuxScript, openPanel: boolean = false): void {
+    if (!this.canEditLinux()) { return; }
+    const threadId = this.app.active.id;
+    const owner = this.app.activeWorkspaceId;
+    this.linuxDesk.bind(threadId, owner);
+    const current = this.linuxDesk.script;
+    if (current.saving) { this.linuxNotice(t('保存中…')); return; }
+    const open = (): void => {
+      if (this.app.active.id !== threadId || this.app.activeWorkspaceId !== owner || !this.canEditLinux()) { return; }
+      this.getUIContext().getFocusController().clearFocus();
+      this.linuxDesk.edit(script);
+      if (openPanel) { this.openDetailTab('linux'); }
+      else if (this.linuxSheetOpen) {
+        this.linuxSheetOpen = false;
+        this.paths.pushPath({ name: 'linux-console' }, { launchMode: LaunchMode.POP_TO_SINGLETON });
+      }
+    };
+    if (current !== script && (current.dirty() || current.fileCount())) {
+      this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('替换当前脚本草稿？'),
+        message: t('未保存的代码和文件映射会被替换。'),
+        primaryButton: { value: t('继续编辑'), action: () => {} },
+        secondaryButton: { value: t('替换'), fontColor: $r('app.color.danger'), action: open } });
+    } else { open(); }
+  }
+
+  private linuxInput(path: string): void {
+    if (!this.canEditLinux()) { return; }
+    this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
+    try {
+      this.linuxDesk.script.addInput(path);
+      this.editLinuxScript(this.linuxDesk.script, true);
+    } catch (error) { this.linuxNotice((error as Error).message); }
+  }
+
+  private async saveLinuxScript(): Promise<void> {
+    const desk = this.linuxDesk;
+    const script = desk.script;
+    const owner = desk.workspaceId;
+    if (script.saving) { return; }
+    script.error = '';
+    try {
+      const actions = new LinuxScriptActions(this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, desk);
+      await actions.save(script);
+      if (owner === this.workspaceOwnerId) { this.linuxFilesChanged++; }
+      if (this.linuxDesk.script === script) { this.linuxNotice(t('已保存') + ' · ' + script.savedPath); }
+    } catch (error) { script.error = (error as Error).message; }
+  }
+
+  private async runLinuxScript(script: LinuxScript): Promise<void> {
+    const desk = this.linuxDesk;
+    const owner = desk.workspaceId;
+    if (script.saving || !this.canEditLinux()) { return; }
+    script.error = '';
+    try {
+      this.getUIContext().getFocusController().clearFocus();
+      const actions = new LinuxScriptActions(this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, desk);
+      const published = await actions.run(desk, script);
+      if (published && owner === this.workspaceOwnerId) { this.linuxFilesChanged++; }
+    } catch (error) {
+      if (desk.script === script && desk.tab === 'script') { script.error = (error as Error).message; }
+      else { this.linuxNotice((error as Error).message); }
+    }
+  }
+
+  private quoteLinux(text: string): void {
+    const threadId = this.linuxDesk.threadId;
+    const insert = (): void => {
+      if (this.remoteChat.device || !this.app.canQueueInput || this.app.active.id !== threadId || !text) { return; }
+      const draft = this.app.draft;
+      const content = draft ? draft + '\n\n' + text : text;
+      if (content.length > MAX_INPUT_TEXT) {
+        this.linuxNotice(t('草稿过长，请精简后再引用。'));
+        return;
+      }
+      this.app.setDraft(content, threadId);
+      this.linuxSheetOpen = false;
+      this.revealChat();
+      if (this.detailCoversChat()) { this.setDetailPane(false); }
+      this.focusDraftRequest++;
+    };
+    if (this.paths.size()) { this.returnFromSettings(false, insert); } else { insert(); }
+  }
+
   @Builder
   private linuxPanel(place: string) {
     LinuxWorkbenchPanel({ desk: this.linuxDesk, thread: this.app.active, sheet: place === 'sheet',
+      workspaceId: this.app.ready ? this.app.activeWorkspaceId : '', writable: this.canEditLinux(),
+      canAsk: !this.remoteChat.device && this.app.canQueueInput,
+      onEdit: (script: LinuxScript) => this.editLinuxScript(script),
+      onSave: () => this.saveLinuxScript(), onRun: (script: LinuxScript) => this.runLinuxScript(script),
+      onAsk: (text: string) => this.quoteLinux(text),
       onFocusChange: (focused: boolean) => { this.linuxFocus = focused; },
       tabbed: place === 'detail' && (this.largeScreen || this.workbench().docked),
       active: this.foreground && (place === 'page' ? this.linuxConsoleShown :
@@ -2649,6 +2750,8 @@ struct Index {
                 onAccount: () => { this.paths.pushPath({ name: 'account' }); },
                 onBrowser: () => this.revealBrowserTab(),
                 onLinuxTask: remote ? undefined : (execution: ToolExecutionViewModel) => this.inspectLinuxTask(execution),
+                onLinuxCode: remote || !linuxRuntime.available || !this.canEditLinux() ? undefined :
+                  (language: string, source: string) => this.editLinuxScript(LinuxScript.fromCommand({ language: language, source: source }), true),
                 onSettings: () => this.openSettings(),
                 topInset: this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
                 voiceRequest: this.voiceRequest, onVoiceShortcutConsumed: () => { this.voiceRequest = ''; },
@@ -2775,6 +2878,10 @@ struct Index {
                 initialPath: this.workspacePath, initialFocus: this.workspaceFocus, requestId: this.workspaceRequest, searchRequest: this.workspaceSearchRequest,
                 closeRequest: this.workspaceCloseRequest, tabCloseRequest: this.workspaceTabCloseRequest,
                 onWorkspaceBound: (workspaceId: string) => { this.workspaceOwnerId = workspaceId; },
+                linuxFilesChanged: this.linuxFilesChanged, linuxEditable: this.canEditLinux() && linuxRuntime.available,
+                onLinuxScript: (path: string, content: string, version: string) =>
+                  this.editLinuxScript(LinuxScript.fromFile(path, content, version), true),
+                onLinuxInput: (path: string) => this.linuxInput(path),
                 onClose: () => this.workspaceClosed() })
             }
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('preview') && this.hasPreview(),

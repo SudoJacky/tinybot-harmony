@@ -1,0 +1,185 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { createEtsLoader } = require('./arkts-test.cjs');
+
+// Exercise the production editor, receipt and tool adapters with only the
+// filesystem, native runtime and platform bindings replaced.
+let nextId = 0, execute, write, captured;
+const writes = [];
+const { TextDecoder } = require('node:util');
+const kits = {
+  '@kit.ArkTS': { util: { generateRandomUUID: () => 'manual-' + ++nextId, TextDecoder: { create() {
+    const decoder = new TextDecoder();
+    return { decodeToString: (bytes, options) => decoder.decode(bytes, options) };
+  } } } },
+  testPlatform: {
+    WorkspaceStore: class { pathFor(name) { return 'root/' + name; } },
+    NativeWorkspaceFiles: class {
+      constructor(name) { this.root = name; }
+      isShared(name) { return name.startsWith('shared/'); }
+      write(name, source, signal, guard) {
+        writes.push([this.root, name, source, guard.version]);
+        return write();
+      }
+    },
+    Diagnostics: { log() {} },
+    linuxRuntime: { runTool(context, job, files, signal, scope, progress) {
+      captured = { job, root: files.root, scope };
+      return execute(progress);
+    } },
+    LINUX_FILE_COUNT: 24
+  }
+};
+const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, clearTimeout }, transform(file, source) {
+  if (['NativeWorkspaceFiles', 'Diagnostics', 'WorkspaceStore', 'LinuxRuntime', 'LinuxTransfer'].includes(path.basename(file, '.ets'))) {
+    return 'Object.assign(exports, require("testPlatform"));';
+  }
+  return source;
+} });
+const { LinuxScript, linuxQuote, insertScriptKey } = load('viewmodel/LinuxScript');
+const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
+const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings } = load('viewmodel/LinuxWorkbenchState');
+const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
+const { ToolFailure, ToolResultError } = load('model/ToolFailure');
+const { RunCancelledError } = load('services/Cancellation');
+
+async function main() {
+  for (const [name, expected] of [['python3', 'python'], ['PY', 'python'], ['sh', 'shell'], ['shell', 'shell'],
+    ['bash title', 'shell'], ['js', ''], ['console', ''], ['', '']]) {
+    const block = markdownBlocks('~~~' + name + '\nprint(42)\n~~~')[0];
+    assert.equal(linuxCodeLanguage(block), expected);
+  }
+  assert.equal(linuxCodeLanguage(markdownBlocks('~~~python\nprint(42)')[0]), '');
+  assert.equal(linuxCodeLanguage(markdownBlocks('~~~sh\n\n~~~')[0]), '');
+  const quote = linuxQuote('Review', '\x1b[31mred\x1b[0m\r\n~~~\nend\x00');
+  assert.equal(quote, 'Review\n\n~~~~text\nred\n~~~\nend\n~~~~');
+  assert.ok(linuxQuote('Review', 'a'.repeat(9000) + 'end').length < 8100);
+  assert.match(linuxQuote('Review', 'a'.repeat(9000) + 'end'), /end\n~~~$/);
+  assert.equal(insertScriptKey('print', 5, 5, '()').cursor, 6);
+  assert.equal(insertScriptKey('a猫b', 1, 2, '[]').text, 'a[猫]b');
+  assert.equal(insertScriptKey('abc', 0, 0, 'Tab').text, '    abc');
+  let nested = { text: '', cursor: 0 };
+  for (const key of ['()', '[]', "''", '$']) {
+    nested = insertScriptKey(nested.text, nested.cursor, nested.cursor, key);
+  }
+  assert.equal(nested.text, "(['$'])");
+  assert.equal(nested.cursor, 4);
+  const isolated = LinuxScript.fromCommand({ session: 'terminal', language: 'shell', source: 'pwd' });
+  assert.equal(isolated.job().session, 'workspace');
+  assert.equal(isolated.destination(), 'main.sh');
+  assert.throws(() => LinuxScript.fromCommand({ language: 'other', source: 'false' }));
+  assert.throws(() => LinuxScript.fromCommand({ language: 'shell', source: 'false', inputPaths: 'bad' }));
+  assert.throws(() => LinuxScript.fromCommand({ language: 'shell', source: 'false', outputPaths: ['a\nb'] }));
+  const legacy = LinuxScript.fromCommand({ language: 'python', source: 'print(42)', inputPath: 'a', outputPath: 'b' });
+  assert.equal(legacy.job().inputPath, 'a');
+  assert.equal(legacy.job().outputPath, 'b');
+  assert.deepEqual(Array.from(linuxMappings(legacy.job())), ['a → /work/input', '/work/output → b']);
+  assert.throws(() => legacy.addInput('more'));
+  legacy.source = 'x'.repeat(32769);
+  assert.throws(() => legacy.job());
+  const example = new LinuxScript();
+  example.example();
+  assert.equal(example.job().language, 'python');
+  assert.ok(example.source.split('\n').every(line => line.length < 32), 'samples fit small terminals');
+  example.example(true);
+  assert.equal(example.outputs, '', 'an example cannot replace a nonempty draft');
+  const csv = new LinuxScript();
+  csv.example(true);
+  assert.deepEqual(Array.from(csv.job().outputPaths), ['report.csv']);
+  assert.match(csv.job().source, /report\.csv/);
+  assert.equal(csv.job().session, 'workspace');
+  const script = LinuxScript.fromFile('demo.py', 'print(42)', 'v1');
+  assert.ok(!script.dirty());
+  script.addInput('data/a.csv');
+  script.addInput('data/a.csv');
+  script.addInput('data/b.csv');
+  script.outputs = 'summary.csv\nplot.png';
+  assert.equal(script.fileCount(), 4);
+  assert.deepEqual(Array.from(script.job().inputPaths), ['data/a.csv', 'data/b.csv']);
+  assert.ok(script.sameJob(LinuxScript.fromCommand(script.job())));
+  script.chooseLanguage('shell');
+  assert.equal(script.destination(), 'demo.sh');
+  assert.equal(script.writeVersion(script.destination()), null);
+  assert.throws(() => script.writeVersion('demo.py'));
+  script.chooseLanguage('python');
+  assert.equal(script.writeVersion(script.destination()), 'v1');
+
+  const desk = new LinuxWorkbenchState();
+  const context = { getApplicationContext: () => ({ filesDir: 'private' }) };
+  const app = { active: { id: 'one' }, activeWorkspaceId: 'alpha', activeProject: { sharedFolders: [] },
+    productivity: { options: { readOnly: false } }, projects: [], canQueueInput: true };
+  desk.bind('one', 'alpha');
+  desk.edit(script);
+  const actions = new LinuxScriptActions(context, app, desk);
+  assert.throws(() => new LinuxScriptActions(context, { ...app, activeWorkspaceId: 'changed' }, desk));
+  assert.throws(() => new LinuxScriptActions(context, { ...app, canQueueInput: false }, desk));
+  assert.throws(() => new LinuxScriptActions(context, { ...app, productivity: {options: {readOnly: true}} }, desk));
+  let finish;
+  write = () => new Promise(resolve => { finish = resolve; });
+  script.source = 'print(7)';
+  const saving = actions.save(script);
+  assert.equal(script.saving, true);
+  script.source = 'print(8)';
+  finish({version: 'v2'});
+  await saving;
+  assert.deepEqual(writes[0], ['root/alpha', 'demo.py', 'print(7)', 'v1']);
+  assert.ok(script.dirty(), 'edits made during save must stay unsaved');
+  assert.equal(script.version, 'v2');
+  script.path = 'shared/test.py';
+  await assert.rejects(actions.save(script));
+  assert.equal(writes.length, 1);
+  script.path = 'other.py';
+  write = () => { throw new ToolFailure('FS_NOT_OBSERVED', 'exists', 'read_file'); };
+  await assert.rejects(actions.save(script));
+  assert.equal(writes.at(-1)[3], null);
+  assert.equal(script.version, 'v2');
+  assert.equal(script.saving, false);
+  execute = async progress => {
+    const cat = Buffer.from('猫');
+    progress(cat.subarray(0, 1));
+    progress(cat.subarray(1));
+    return new Promise(resolve => { finish = resolve; });
+  };
+  const result = actions.run(desk, script);
+  const receipt = desk.selected;
+  assert.equal(receipt.status, 'running');
+  assert.equal(captured.job.session, 'workspace');
+  assert.equal(captured.job.callId, receipt.call.id);
+  assert.equal(captured.root, 'root/alpha');
+  assert.equal(captured.scope.threadId, 'one');
+  desk.bind('two', 'alpha');
+  desk.script.source = 'second';
+  assert.equal(desk.recentRuns().length, 0);
+  finish({exitCode:0, outputs:[{path:'summary.csv', bytes:5}]});
+  assert.equal(await result, true);
+  assert.equal(desk.selected, undefined);
+  assert.equal(receipt.status, 'complete');
+  assert.equal(receipt.linuxTranscript, '猫');
+  assert.equal(desk.script.source, 'second');
+  desk.bind('one', 'beta');
+  assert.equal(desk.script.source, '');
+  desk.bind('one', 'alpha');
+  assert.equal(desk.script, script);
+  assert.equal(desk.recentRuns()[0].execution, receipt);
+  assert.ok(script.sameJob(LinuxScript.fromCommand(commandFrom(receipt.call.function.arguments))));
+  assert.match(linuxReceiptQuote(receipt), /\/work\/outputs\/summary\.csv/);
+  execute = async () => { throw new ToolResultError('{"exitCode":2,"stderr":"invalid"}'); };
+  await actions.run(desk, script);
+  assert.equal(desk.selected.status, 'failed');
+  assert.match(linuxReceiptQuote(desk.selected), /invalid/);
+  execute = async () => { throw new RunCancelledError(); };
+  await actions.run(desk, script);
+  assert.equal(desk.selected.status, 'interrupted');
+  execute = () => new Promise(resolve => { finish = resolve; });
+  const stillRunning = actions.run(desk, script);
+  const running = desk.selected;
+  execute = async () => ({ exitCode: 0 });
+  for (let i = 0; i < 18; i++) { await actions.run(desk, script); }
+  assert.equal(desk.recentRuns().length, 17);
+  assert.equal(desk.recentRuns().at(-1).execution, running, 'running jobs remain controllable');
+  finish({exitCode:0});
+  await stillRunning;
+  assert.equal(desk.recentRuns().length, 16);
+  console.log('PASS Linux script editing, guard versions, job ownership, streaming receipts, cancellation and assistant excerpts');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

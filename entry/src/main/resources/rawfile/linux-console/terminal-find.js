@@ -6,7 +6,8 @@
     let count = 0, start;
     for (let row = first; row < end; ++row) {
       const line = buffer.getLine(row);
-      for (let col = 0; col < cols; ++col) {
+      const width = row + 1 < end && window.terminalWrapGap(line, buffer.getLine(row + 1)) ? cols - 1 : cols;
+      for (let col = 0; col < width; ++col) {
         const cell = line.getCell(col);
         if (!cell || !cell.getWidth()) continue;
         const pos = row * cols + col;
@@ -17,7 +18,7 @@
     }
   }
 
-  window.terminalFind = (terminal, field, counter, previous, next, close) => {
+  window.terminalFind = (terminal, field, counter, previous, next, close, copyShortcut) => {
     const panel = field.parentElement;
     let selected = -1, timer;
     function search(direction) {
@@ -33,8 +34,9 @@
           let text = '', wrapped;
           do {
             const line = buffer.getLine(row++);
-            wrapped = row < buffer.length && buffer.getLine(row).isWrapped;
-            text += line.translateToString(!wrapped);
+            const nextLine = row < buffer.length ? buffer.getLine(row) : undefined;
+            wrapped = nextLine?.isWrapped;
+            text += line.translateToString(!wrapped, 0, window.terminalWrapGap(line, nextLine) ? line.length - 1 : undefined);
           } while (wrapped);
           for (const match of text.matchAll(pattern)) {
             matches.push([first, row, match.index, match[0].length]);
@@ -69,8 +71,8 @@
       timer = setTimeout(() => search(0), 100);
     });
     field.addEventListener('keydown', event => {
-      if (event.isComposing) return;
-      if (event.key === 'Escape') { event.stopPropagation(); hide(); }
+      if (event.isComposing || copyShortcut(event)) return;
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); hide(); }
       if (event.key === 'Enter') { event.preventDefault(); search(event.shiftKey ? -1 : 1); }
     });
     previous.onclick = () => search(-1);

@@ -281,6 +281,7 @@ export struct MessageBubble {
   @Prop findText: string = '';
   @Prop hitAnchor: string = '';
   onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
+  onLinuxCode?: (language: string, source: string) => void;
   private promptText?: TextOptions;
   onRead: (id: string) => void = () => {};
   @Prop webEnabled: boolean = false;
@@ -903,6 +904,7 @@ export struct MessageBubble {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
                 InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: this.desktop,
                   allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout,
+                  onLinuxCode: this.onLinuxCode,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
                   streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1,
@@ -947,7 +949,7 @@ export struct MessageBubble {
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
           interrupted: this.message.status === 'stopped', selectable: this.desktop, allowSurface: false,
           chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
-          onCodeLayout: this.onCodeLayout })
+          onCodeLayout: this.onCodeLayout, onLinuxCode: this.onLinuxCode })
       }
       if (this.workspaceRoot) {
         Stack({ alignContent: Alignment.TopStart }) {

@@ -31,7 +31,9 @@ export struct LinuxToolSheet {
 
   aboutToAppear(): void {
     this.result = resultFrom(this.output);
-    this.language = commandFrom(this.argumentsText).language === 'python' ? 'Python' : 'Shell';
+    const command = commandFrom(this.argumentsText);
+    this.language = (command.language === 'python' ? 'Python' : 'Shell') +
+      (command.session === 'terminal' ? ' · ' + t('终端') : command.session === 'workspace' ? ' · ' + t('独立任务') : '');
   }
   aboutToDisappear(): void { this.ready = false; }
 
@@ -105,7 +107,7 @@ export struct LinuxToolSheet {
       Column() {
         Row({ space: 8 }) {
           Text(this.language).fontFamily('monospace').fontSize(13).fontColor('#D1DBD7').layoutWeight(1)
-          IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: t('复制'), tint: '#D1DBD7',
+          IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: t('复制'), tint: '#D1DBD7', fill: SURFACE,
             compId: 'linux-receipt-copy', iconSize: 17, disabled: !this.ready && !this.webError,
             onTap: () => { this.copyRecord(); } })
         }.width('100%').padding({ left: 14, right: 2 })

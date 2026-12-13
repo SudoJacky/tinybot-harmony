@@ -73,22 +73,27 @@
   function find() {
     const byId = id => document.getElementById(id);
     openSearch ??= window.terminalFind(terminal, byId('find-text'), byId('find-count'),
-      byId('find-prev'), byId('find-next'), byId('find-close'));
+      byId('find-prev'), byId('find-next'), byId('find-close'), copyShortcut);
     openSearch();
   }
+  // Some desktop IMEs reserve Ctrl+Shift+C. Ctrl+Insert also works from
+  // the find field, where the keyboard focus is outside xterm.
+  function copyShortcut(event) {
+    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return false;
+    if (event.shiftKey ? event.key.toLowerCase() !== 'c' : event.key !== 'Insert') return false;
+    event.preventDefault();
+    if (!event.repeat) window.tinybotTerminal.copy();
+    return true;
+  }
   terminal.attachCustomKeyEventHandler(event => {
-    if (event.type === 'keydown' && event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
-      const key = event.key.toLowerCase();
-      if ((key === 'f' && !event.shiftKey) || (key === 'c' && event.shiftKey)) {
-        event.preventDefault();
-        if (!event.repeat) {
-          if (key === 'f') find();
-          else window.tinybotTerminal.copy();
-        }
-        return false;
-      }
+    if (event.type !== 'keydown' || event.isComposing) return true;
+    if (copyShortcut(event)) return false;
+    if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      if (!event.repeat) find();
+      return false;
     }
-    if (!agentRunning || event.type !== 'keydown' || event.key.toLowerCase() !== 'c' ||
+    if (!agentRunning || event.key.toLowerCase() !== 'c' ||
         !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return true;
     // Read-only input suppresses xterm's normal Ctrl+C while the agent owns the shell.
     event.preventDefault();
@@ -148,14 +153,16 @@
         terminal.focus();
       }
     },
-    copy() {
+    copy() { this.capture((text, screen) => host().consoleCopy(text, screen)); },
+    quote() { this.capture(text => host().consoleQuote(text)); },
+    capture(consume) {
       const nativeSelection = window.getSelection();
       const selected = terminal.getSelection() || (surface.contains(nativeSelection?.anchorNode)
         ? nativeSelection.toString() : '');
-      if (selected) { host().consoleCopy(selected, false); return; }
+      if (selected) { consume(selected, false); return; }
       const buffer = terminal.buffer.active;
       const end = Math.min(buffer.length, buffer.viewportY + terminal.rows);
-      host().consoleCopy(window.terminalText(buffer, buffer.viewportY, end), true);
+      consume(window.terminalText(buffer, buffer.viewportY, end), true);
     },
     paste(text) {
       if (terminal.options.disableStdin) return;
