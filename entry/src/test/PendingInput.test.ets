@@ -4,7 +4,7 @@ import { MessageData, ThreadData, emptyData, parseAppData, requestHistory } from
 import { planContextCompaction, estimateContextTokens } from '../main/ets/model/ConversationContext';
 import { threadEntries, projectedHistory } from '../main/ets/model/ContextProjection';
 import { PendingInput, nextPendingInput, validatePendingInputs } from '../main/ets/model/PendingInput';
-import { matchingThreads } from '../main/ets/model/SessionManagement';
+import { searchMessages } from '../main/ets/model/SessionManagement';
 import { AgentTools, LoopObserver, runAgentLoop } from '../main/ets/services/AgentLoop';
 import { Cancellation } from '../main/ets/services/Cancellation';
 import { ModelSession } from '../main/ets/services/providers/Provider';
@@ -148,7 +148,7 @@ export default function pendingInputTests(): void {
       const history = requestHistory(restored.messages, '');
       expect(history.map((message: ModelMessage) => message.role).join(',')).assertEqual('user,assistant,tool,user,assistant');
       expect(history[3].content).assertEqual('keep source');
-      expect(matchingThreads([restored], 'keep source', false).length).assertEqual(1);
+      expect(searchMessages(restored.messages, 'keep source')?.messageId).assertEqual('');
       restored.messages.push({ id: 'u2', role: 'user', content: 'new', status: 'complete', error: '' },
         { id: 'a2', role: 'assistant', content: 'done', status: 'complete', error: '' });
       const plan = planContextCompaction(threadEntries(restored), restored.compaction, 1,

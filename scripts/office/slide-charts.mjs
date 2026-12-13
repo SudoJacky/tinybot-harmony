@@ -4,7 +4,7 @@ import { xlsx } from './spreadsheet.mjs';
 export const CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const DRAW = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const KINDS = ['bar', 'line', 'doughnut'];
-const PALETTE = ['accent', 'accent2', 'muted', '4472C4', '896BB3', '2C998F', 'E6AB4B', 'C76286'];
+export const PALETTE = ['accent', 'accent2', 'muted', '4472C4', '896BB3', '2C998F', 'E6AB4B', 'C76286'];
 const SCHEME = { accent: 'accent1', accent2: 'accent2', muted: 'dk2', text: 'dk1', background: 'lt1' };
 
 function first(node, ns, name) {
@@ -92,6 +92,7 @@ function chartPackage(entries, chartPath, workbookPath, chart) {
   const colors = chart.colors ?? PALETTE;
   chart.series.forEach((series, index) => container.insertBefore(xmlNode(document, seriesXml(chart, series, index, colors)), sample));
   container.removeChild(sample);
+  first(container, CHART, 'gapWidth')?.setAttribute('val', '56');
   const plot = elements(document, CHART, 'chart')[0];
   const title = first(plot, CHART, 'title');
   if (chart.title === undefined) {
@@ -155,10 +156,10 @@ function readColor(node) {
   return first(fill, DRAW, 'srgbClr')?.getAttribute('val') || Object.keys(SCHEME).find((name) => SCHEME[name] === slot);
 }
 
-export function slideChart(entries, slidePath, element) {
+export function slideChart(entries, slidePath, element, links) {
   const id = elements(element, CHART, 'chart')[0]?.getAttributeNS(OFFICE_REL, 'id');
   if (!id) return undefined;
-  const chartPath = related(entries, slidePath, 'chart', id);
+  const chartPath = related(entries, slidePath, 'chart', id, links);
   const document = xml(entries, chartPath);
   const chart = KINDS.find((kind) => elements(document, CHART, kind + 'Chart').length);
   if (!chart) return undefined;
@@ -168,7 +169,8 @@ export function slideChart(entries, slidePath, element) {
   const categories = cache(first(entriesInChart[0], CHART, 'cat'), 'str');
   const series = entriesInChart.map((item) => ({ name: cache(first(item, CHART, 'tx'), 'str')[0] || '',
     values: cache(first(item, CHART, 'val'), 'num').map(Number) }));
-  if (!categories.length || series.some((item) => item.values.length !== categories.length)) return undefined;
+  if (!categories.length || series.some((item) => item.values.length !== categories.length ||
+    item.values.some(value => !Number.isFinite(value)))) return undefined;
   const colors = (chart === 'doughnut' ? children(entriesInChart[0], CHART, 'dPt') : entriesInChart)
     .map((item, index) => readColor(item) || PALETTE[index % PALETTE.length]);
   const title = elements(document, CHART, 'title')[0];
@@ -177,9 +179,10 @@ export function slideChart(entries, slidePath, element) {
     legend: !!elements(document, CHART, 'legend').length };
 }
 
-export function updateSlideChart(entries, slidePath, element, changes) {
-  const previous = slideChart(entries, slidePath, element);
+export function updateSlideChart(entries, previous, changes) {
   if (!previous || !previous.chartPath.startsWith('ppt/charts/tinybot-')) throw new Error('Expected a chart created by Tinybot.');
   const workbook = related(entries, previous.chartPath, 'package');
-  chartPackage(entries, previous.chartPath, workbook, { ...previous, ...changes });
+  const next = { ...previous, ...changes };
+  if (next.title === null) delete next.title;
+  chartPackage(entries, previous.chartPath, workbook, next);
 }

@@ -1,7 +1,6 @@
 // Run after devecocli build --build-mode release. Exercise the actual obfuscated output.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/release');
 const names = JSON.parse(fs.readFileSync(path.join(emitted, 'obfuscation/nameCache.json'), 'utf8'));
@@ -10,9 +9,7 @@ function load(file) {
   file = path.resolve(file);
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true }
-  }).outputText;
+  const code = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
   vm.runInNewContext(code, { exports, Observed: value => value, console, setTimeout, clearTimeout,
     require: id => {
       const normalized = /^@normalized:N&&&(.+)&$/.exec(id);
@@ -121,9 +118,7 @@ const startupScope = { exports: {}, Date, AppStorage: { setOrCreate() {} }, requ
 } };
 const abilityMapping = names['entry/src/main/ets/entryability/EntryAbility.ets'];
 const abilityFile = path.join(emitted, abilityMapping.obfName.replace(/\.ets$/, '.ts'));
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(abilityFile, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, startupScope, { filename: abilityFile });
+vm.runInNewContext(compileModule(fs.readFileSync(abilityFile, 'utf8')), startupScope, { filename: abilityFile });
 const ability = new startupScope.exports.default();
 ability.context = { getApplicationContext: () => ({ filesDir: '/test/files' }) };
 ability.onCreate({}, {});
@@ -156,9 +151,7 @@ process.once('beforeExit', () => {
     return file;
   };
   const boardExports = {}, renders = [];
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(releaseFile('DrawingBoard'), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports: boardExports, ViewPU: class {},
+  vm.runInNewContext(compileModule(fs.readFileSync(releaseFile('DrawingBoard'), 'utf8')), { exports: boardExports, ViewPU: class {},
     wrapBuilder: builder => { assert.equal(typeof builder, 'function'); return { builder: options => renders.push(options) }; },
     require: () => ({})
   });
@@ -180,9 +173,7 @@ process.once('beforeExit', () => {
       loads++; return boardExports;
     }
   };
-  vm.runInNewContext(ts.transpileModule(`class Composer { ${methods} } exports.Composer = Composer;`, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, scope);
+  vm.runInNewContext(compileModule(`class Composer { ${methods} } exports.Composer = Composer;`), scope);
   const composer = Object.assign(new scope.exports.Composer(), {
     thread: { id: 'release-chat', attachments: [] }, app: { error: '' }, showDrawing: false,
     canAttach: () => true, getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }) }),

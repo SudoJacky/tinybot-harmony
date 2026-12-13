@@ -117,10 +117,14 @@ workspaceRelativePath(path)        校验相对路径与扩展名
 | 文件 | 作用 |
 | --- | --- |
 | `entry/src/main/resources/rawfile/interactive-web/host.js` | 宿主运行时、iframe 创建、桥接与 `tinybot` API |
-| `entry/src/main/resources/rawfile/interactive-web/three.bundle.js` | Three.js 与 OrbitControls 的打包产物 |
-| `entry/src/main/resources/rawfile/interactive-web/THREE-LICENSE.txt` | 第三方授权 |
+| `entry/src/main/resources/rawfile/interactive-web/three.bundle.js.gz` | Three.js 与 OrbitControls 的打包产物 |
+| `entry/src/main/resources/rawfile/interactive-web/charts.js.gz` | Chart.js 与 ECharts，按原有加载顺序合并 |
+| `entry/src/main/resources/rawfile/interactive-web/inter-latin.woff2` | 图表页使用的 Inter 字体 |
+| `entry/src/main/resources/rawfile/interactive-web/THREE-LICENSE.txt` | Three.js 授权 |
 
-`WebUiAssets` 用 `resourceManager.getRawFileContent()` 读取，严格 UTF-8 解码，并在模块级缓存：宿主运行时只读一次，Three.js 仅在需要时读取一次。打包脚本 `scripts/build-web-ui-vendor.cjs` 对 `three@0.186.1` 归档做 SHA-512 校验，再用已安装的 DevEco webpack 生成产物；不在构建期下载包或执行包内脚本。
+`WebUiAssets` 按页面所需的库异步读取和解压资源，并对脚本严格执行 UTF-8 解码。并发请求共享同一份加载结果。读取失败时向页面报告错误，后续请求可以重试。图表脚本通过消息端口分块发送，内置字体通过数据 URL 加载。Mermaid 使用独立的宿主，在页面就绪后注入包内的 `mermaid/mermaid.min.js.gz` 解压结果。
+
+`scripts/build-web-ui-vendor.cjs` 对 `three@0.186.1` 归档做 SHA-512 校验，再用已安装的 DevEco webpack 生成产物。归档位于 `.hvigor/web-ui-vendor/three-0.186.1.tgz` 时可直接运行 `node scripts/build-web-ui-vendor.cjs --check`，也可在 `--check` 前传入归档路径。升级 Three.js 或 Mermaid 时，同步核对来源、授权和 `scripts/test-bundled-scripts.cjs` 中的脚本 SHA-256。校验基于解压后的内容。
 
 ## 发布校验与错误
 
@@ -149,7 +153,7 @@ workspaceRelativePath(path)        校验相对路径与扩展名
 | `entry/src/main/ets/services/PreviewTools.ets` | 参数校验、读取一次、组装规格、预检与截图、发布回执 |
 | `entry/src/main/ets/model/WebUi.ets` | `WebUiSpec` 校验、宿主文档与 CSP、桥接消息限制 |
 | `entry/src/main/ets/views/WebUiView.ets` | ArkWeb 承载、可见性与前后台生命周期、自适应高度 |
-| `entry/src/main/ets/services/WebUiAssets.ets` | 读取并缓存宿主运行时与 Three.js 包 |
+| `entry/src/main/ets/services/WebUiAssets.ets` | 读取宿主脚本，按需解压预览库并复用加载结果 |
 | `entry/src/main/ets/services/WebUiPreflight.ets` | 单探针启动检查、超时与诊断包装 |
 | `entry/src/main/ets/views/WebUiPreflightHost.ets` | 隐藏的预检宿主视图 |
 | `entry/src/main/ets/services/PreviewCapture.ets` | 同卡片宽度截图与超时 |

@@ -1,15 +1,12 @@
 // Source-only behavioral regressions: real session/runtime/viewmodel, deterministic network and ordered storage.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
 function load(name) {
   const file = path.resolve(name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true,
-  } }).outputText, { exports, console, setTimeout, clearTimeout, Observed: x => x,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, console, setTimeout, clearTimeout, Observed: x => x,
     require: id => id.startsWith('@kit.') ? {} : load(path.resolve(path.dirname(file), id)) }, { filename: file });
   return exports;
 }
@@ -120,9 +117,187 @@ async function main() {
     assert.equal(await f.app.openMessage('a', 'm300'), true);
     assert.equal(f.app.visibleMessageCount, 60);
     assert.equal(f.app.historyWindowEnd, 331);
+    f.app.setDraft('Keep this unsent');
+    const request = f.app.messageSearchRequest;
+    f.app.revealMessage('m1100', '  History  ');
+    assert.equal(f.app.searchMessageId, 'm1100');
+    assert.equal(f.app.searchQuery, 'History');
+    assert.equal(f.app.historyWindowEnd, 1131);
+    assert.equal(f.app.messageSearchRequest, request + 1);
+    assert.equal(f.app.draft, 'Keep this unsent');
+    f.app.revealMessage('m1100', 'a paraphrase', 'note');
+    assert.equal(f.app.memorySearch, true);
+    assert.equal(f.app.searchMemoryId, 'note');
+    f.app.revealMessage('m1100', 'history');
+    assert.equal(f.app.memorySearch, false);
+    assert.equal(f.app.searchMemoryId, '');
+    f.app.revealMessage('m300', '', 'second');
     assert.equal(await f.app.selectThread('b'), true);
+    assert.equal(f.app.memorySearch, false);
     assert.equal(f.app.historyWindowEnd, 0);
+    assert.equal(f.app.searchQuery, '');
+    assert.equal(f.app.searchMessageId, '');
     console.log('PASS seeking recent and early search hits preserves a 60-message window');
+  }
+  {
+    const f = await fixture();
+    const app = f.app;
+    const id = app.active.id;
+    const item = { id: '1', sourceMessageId: 'm', sourceThreadId: id, threadId: '', content: 'Same text' };
+    app.productivity.memories = [item, { ...item, id: '2', threadId: id },
+      { ...item, id: '3', threadId: 'elsewhere' }, { ...item, id: '4', projectId: 'different' },
+      { ...item, id: '5', sourceThreadId: 'elsewhere' }, { ...item, id: '6', sourceMessageId: 'other' },
+      { ...item, id: '7', sourceMessageId: undefined }];
+    assert.deepEqual(Array.from(app.sourceMemories(id, 'm'), item => item.id), ['1', '2']);
+    assert.deepEqual(Array.from(app.sourceMemories(id), item => item.id), ['1', '2', '6']);
+    assert.equal(app.sourceMemories('elsewhere', 'm').length, 0);
+    app.productivity.memories = [];
+    assert.equal(app.sourceMemories(id, 'm').length, 0);
+    console.log('PASS source badges exclude unlinked memories, identical IDs in another thread and out-of-scope fork copies');
+  }
+  {
+    const memory = { id: 'note', content: 'Take the train', sourceMessageId: 'ride', sourceThreadId: 'b',
+      updatedAt: 1, threadId: 'b' };
+    const f = await fixture(data => {
+      data.productivity.memories.push(memory);
+      data.threads[1].messages = [{ id: 'ride', role: 'user', content: 'train', status: 'complete', error: '' },
+        { id: 'answer', role: 'assistant', content: 'OK', status: 'complete', error: '' }];
+    });
+    assert.equal(f.app.ready, true, f.app.error);
+    await assert.rejects(f.app.openMemorySource({ ...memory, sourceThreadId: 'gone' }), /来源消息/);
+    await assert.rejects(f.app.openMemorySource({ ...memory, sourceMessageId: 'old-version' }), /来源消息/);
+    assert.equal(f.app.active.id, 'a', 'Broken links must not select an unrelated chat');
+    await f.app.openMemorySource(memory);
+    assert.equal(f.app.active.id, 'b');
+    assert.equal(f.app.memorySearch, true);
+    assert.equal(f.app.searchMessageId, 'ride');
+    assert.equal(f.app.searchMemoryId, 'note');
+    await f.app.openMemorySource({ ...memory, id: 'removed' });
+    assert.equal(f.app.searchMemoryId, '', 'A deleted note must not highlight a different one from the same message');
+    assert.equal(f.app.searchMessageId, 'ride');
+    console.log('PASS source links validate the current version before switching chats and restore memory navigation');
+    f.app.revealMessage('ride', 'TRAIN', 'note');
+    const update = memories => f.app.saveProductivity({ ...f.app.productivity, memories });
+    const sibling = { ...memory, id: 'newer', updatedAt: 2, content: 'Another train' };
+    assert.equal(await update([memory, sibling]), true, f.app.error);
+    assert.equal(f.app.searchQuery, 'TRAIN');
+    assert.equal(await update([{ ...memory, updatedAt: 3, content: 'Take the bus' }, sibling]), true, f.app.error);
+    assert.equal(f.app.searchQuery, '', 'A stale query should not follow an edit or select a different matching note');
+    assert.equal(f.app.searchMemoryId, memory.id);
+    assert.equal(f.app.searchMessageId, 'ride');
+    assert.equal(await update([sibling]), true, f.app.error);
+    assert.equal(f.app.searchMemoryId, '');
+    assert.equal(f.app.searchMessageId, '');
+    assert.equal(f.app.active.records[0].id, 'ride');
+    console.log('PASS memory editing retains the selected note and deletion closes the locator without removing the message');
+    f.app.revealMessage('ride', 'train', sibling.id);
+    f.repository.beforeSave = async () => { throw Error('injected memory write failure'); };
+    assert.equal(await update([]), false);
+    assert.equal(f.app.searchQuery, 'train');
+    assert.equal(f.app.searchMemoryId, sibling.id);
+    assert.equal(f.app.searchMessageId, 'ride');
+    assert.equal(f.app.sourceMemories('b', 'ride')[0].id, sibling.id);
+    console.log('PASS failed memory removal preserves the saved note, query and current location');
+  }
+  {
+    const f = await fixture();
+    const app = f.app;
+    const thread = app.active.id;
+    const target = { kind:'slide', slide:1, slideId:'256', location:'Slide 1' };
+    app.setDraft('Keep this text');
+    await app.addFileAnnotation(thread, 'report.pptx', 'v1', target, 'Shorten');
+    const initial = app.draftAnnotations;
+    assert.equal(initial.length, 1);
+    await app.addFileAnnotations(thread, 'report.pptx', 'v2', [{
+      target: { ...target, slide:3, location:'Slide 3' }, revision:{ id:initial[0].id, version:'v1' }, comment:'Shorten'
+    }]);
+    assert.notEqual(app.draftAnnotations, initial);
+    assert.equal(app.draftAnnotations[0].version, 'v2');
+    assert.equal(app.draftAnnotations[0].slide, 3);
+    await app.selectThread('b');
+    assert.equal(app.draftAnnotations.length, 0);
+    await app.selectThread(thread);
+    assert.equal(app.draftAnnotations[0].version, 'v2');
+    await app.editFileAnnotation(thread, initial[0].id);
+    assert.equal(app.draftAnnotations.length, 0);
+    assert.equal(app.draft, 'Keep this text');
+    console.log('PASS workspace draft projection follows revisions, deletion and thread selection without changing text');
+  }
+  {
+    const f = await fixture();
+    const app = f.app;
+    const first = app.active;
+    const revision = app.historyStatusRevision;
+    assert.equal(first.hasDraft, false);
+    assert.equal(app.filteredThreads('moss', false).length, 0);
+    app.setDraft('  Pick a Moss Green cover');
+    assert.equal(first.hasDraft, true);
+    assert.equal(app.historyStatusRevision, revision + 1);
+    assert.equal(app.filteredThreads('moss g', false)[0], first, 'Invalidate an extended search miss');
+    assert.equal(app.threadSearchMatch(first, 'MOSS').excerpt, 'Pick a Moss Green cover');
+    app.setDraft('change to Indigo');
+    assert.equal(app.historyStatusRevision, revision + 1, 'Typing inside a draft leaves the status groups alone');
+    assert.equal(app.filteredThreads('moss', false).length, 0);
+    assert.equal(await app.selectThread('b'), true);
+    const hit = app.threadSearchMatch(first, 'indigo');
+    assert.equal(hit.messageId, '');
+    assert.equal(await app.openMessage('a', hit.messageId, 'indigo'), true);
+    assert.equal(app.draft, 'change to Indigo');
+    assert.equal(app.searchMessageId, '');
+    app.setDraft('   ');
+    assert.equal(first.hasDraft, false);
+    assert.equal(app.filteredThreads('indigo', false).length, 0);
+    await app.flushDraft();
+    assert.equal(f.requests.length, 0);
+    const file = { name: 'Palette.png', path: 'private-path', text: 'private-content' };
+    first.attachments = [file];
+    assert.equal(first.hasDraft, true);
+    assert.equal(app.threadSearchMatch(first, ''), undefined);
+    assert.equal(app.threadSearchMatch(first, '', 'draft').excerpt, 'Palette.png');
+    assert.equal(first.searchDraft('palette').excerpt, 'Palette.png');
+    assert.equal(first.searchDraft('private'), undefined);
+    first.attachments = [];
+    first.references = [{ title: 'Source title', content: 'private-reference' }];
+    assert.equal(first.searchDraft('title').excerpt, 'Source title');
+    assert.equal(first.searchDraft('private'), undefined);
+    first.annotations = [{ path: 'drawing.csv', text: 'private-note' }];
+    assert.equal(first.searchDraft('drawing').excerpt, 'drawing.csv');
+    assert.equal(first.searchDraft('private'), undefined);
+    console.log('PASS local search restores unsent drafts and matches only visible names for files, annotations and references');
+  }
+  {
+    const f = await fixture(data => {
+      const thread = data.threads[0];
+      thread.messages = [{ id: 'prior', role: 'user', content: 'Moss in history', status: 'complete', error: '' },
+        { id: 'reply', role: 'assistant', content: 'All set', status: 'complete', error: '' }];
+      thread.draft = '   Moss\n\n swatches';
+      thread.pendingInputs = [{ id: 'queued', mode: 'followUp', text: 'Moss outdoors' }];
+      thread.queuePaused = true;
+    });
+    const { app } = f;
+    assert.equal(await app.selectThread('a'), true);
+    const row = app.active;
+    assert.equal(app.threadSearchMatch(row, 'moss').messageId, 'prior');
+    assert.equal(app.threadSearchMatch(row, ' ', 'pinned'), undefined);
+    for (const query of ['', 'Moss']) {
+      for (const [filter, preview] of [['draft', 'Moss swatches'], ['queued', 'Moss outdoors']]) {
+        const hit = app.threadSearchMatch(row, query, filter);
+        assert.equal(hit.excerpt, preview);
+        assert.equal(hit.messageId, '');
+      }
+    }
+    assert.equal(app.threadSearchMatch(row, 'moss').messageId, 'prior', 'Scoped previews must not poison the normal cache');
+    assert.equal(app.threadSearchMatch(row, 'history', 'draft').messageId, 'prior');
+    assert.equal(app.threadSearchMatch(row, 'outdoors').excerpt, 'Moss outdoors');
+    row.pendingInputs = [{ id: 'file', mode: 'followUp', text: '', attachments: [
+      { name: 'Jade.png', path: 'private-path', text: 'private-body' }] }];
+    assert.equal(app.threadSearchMatch(row, '', 'queued').excerpt, 'Jade.png');
+    assert.equal(app.filteredThreads('jade', false)[0], row);
+    assert.equal(app.filteredThreads('private', false).length, 0);
+    app.setDraft('x'.repeat(59) + '🌱🌱');
+    assert.equal(app.threadSearchMatch(row, '', 'draft').excerpt, 'x'.repeat(59));
+    assert.equal(f.requests.length, 0);
+    console.log('PASS unsent previews require an explicit filter and take priority without replacing history matches');
   }
   {
     const f = await fixture(data => {
@@ -758,7 +933,7 @@ async function main() {
     const queued = f.app.active.pendingInputs[0];
     assert.equal(queued.text, 'queued draft');
     assert.equal(thread(f, 'a', true).draft, '');
-    await f.session.removePendingInput(queued.id, true);
+    assert.equal(await f.session.removePendingInput(queued.id, true), true);
     assert.deepEqual(f.writeCheckpoints.at(-1), [{ threadId: 'a' }]);
     assert.equal(thread(f, 'a', true).draft, 'queued draft');
     assert.equal(f.app.active.pendingInputs.length, 0);
@@ -766,6 +941,33 @@ async function main() {
     assert.equal(historicUpdates, 0);
     assert.ok(events.every(event => event.data === undefined));
     console.log('PASS drafts and queue actions save metadata for the changed chats and preserve 2,000 historical rows');
+  }
+  {
+    const { pendingInputOrder, nextPendingInput } = from('model/PendingInput');
+    const items = ['followUp', 'steer', 'followUp', 'steer'].map((mode, index) => ({
+      mode, text: 'queued ' + index, id: 'q' + index
+    }));
+    const remaining = items.slice();
+    for (const row of pendingInputOrder(items)) {
+      const next = nextPendingInput(remaining, false);
+      assert.equal(row, next);
+      remaining.splice(remaining.indexOf(next), 1);
+    }
+    assert.deepEqual(remaining, []);
+    assert.equal(items.map(item => item.id).join(''), 'q0q1q2q3', 'Displaying priorities must not rewrite insertion order');
+    const f = await fixture(data => { data.threads[0].pendingInputs = items; data.threads[0].queuePaused = true; });
+    assert.equal(await f.session.removePendingInput('already-started', true), false);
+    assert.equal(f.app.draft, '');
+    assert.equal(f.app.active.pendingInputs.length, items.length);
+    f.repository.beforeSave = async () => { throw Error('storage busy'); };
+    assert.equal(await f.session.removePendingInput('q2', true), false);
+    assert.match(f.app.saveError, /storage busy/);
+    assert.equal(f.app.active.queuePaused, true);
+    f.repository.beforeSave = async () => {};
+    await f.session.retrySave();
+    assert.equal(thread(f, 'a', true).draft, 'queued 2');
+    assert.equal(thread(f, 'a', true).pendingInputs.length, 3);
+    console.log('PASS queue display matches execution priority and a failed withdrawal is never reported as saved');
   }
   {
     const f = await fixture(data => {
@@ -986,6 +1188,8 @@ async function main() {
     const f = await fixture(), a = await start(f, 'a'); await until(() => f.requests.length === 1);
     const b = await start(f, 'b'); await until(() => f.requests.length === 2);
     const barrier = gate(); let writing = false;
+    let fullUpdates = 0;
+    f.session.subscribe(event => { if (event.data) fullUpdates++; });
     f.repository.beforeSave = async value => {
       if (!writing && value.extensions.skills.some(s => s.name === 'from-a')) { writing = true; await barrier.promise; }
     };
@@ -997,6 +1201,9 @@ async function main() {
     const saved = JSON.parse(f.repository.saved);
     assert.ok(saved.extensions.skills.some(s => s.name === 'from-a')); assert.ok(saved.extensions.skills.some(s => s.name === 'from-b'));
     assert.equal(saved.extensions.browserPolicy, 'enabled');
+    assert.equal(fullUpdates, 0, 'Tool resource saves publish only settings');
+    assert.ok(f.app.extensions.skills.some(s => s.name === 'from-a'));
+    assert.ok(f.app.extensions.skills.some(s => s.name === 'from-b'));
     for (const id of ['a', 'b']) assert.equal(thread(f, id).messages.at(-1).steps[0].tools[0].status, 'complete');
     console.log('PASS concurrent tool resource writes and browser preference commit serialize without lost updates');
   }

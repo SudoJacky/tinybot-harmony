@@ -2,8 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const plain = data => data === undefined ? undefined : JSON.parse(JSON.stringify(data));
 const bundled = fs.readFileSync(path.resolve(root, '../resources/rawfile/model-catalog.json'), 'utf8');
 
@@ -39,9 +38,7 @@ function runtime(disk = new Map()) {
     if (modules.has(file)) return modules.get(file);
     const exports = {};
     modules.set(file, exports);
-    const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-    } });
+    const outputText = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
     vm.runInNewContext(outputText, { exports, Uint8Array, Observed: cls => cls, require: id => {
       if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id));
       assert.ok(kits[id], id);

@@ -1,7 +1,7 @@
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { filePreviewIcon } from '../common/FileArtwork';
+import { FileGlyph, filePreviewIcon } from '../common/FileArtwork';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { ToolExecution } from '../model/Agent';
 import { t } from '../model/I18n';
@@ -15,19 +15,22 @@ import { Cancellation } from '../services/Cancellation';
 import { turnFileChanges } from '../model/TurnFileChanges';
 import { TurnChangesCard } from './TurnChangesCard';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { MarkdownView } from './MarkdownView';
 import { ImageViewer } from './ImageViewer';
 import { InteractiveAnswer } from './InteractiveAnswer';
 import { UiValues } from '../model/InteractiveUi';
 import { AnswerReferenceParser } from '../model/AnswerReferences';
 import { DocumentPreview } from './DocumentPreview';
 import { FileAnnotationList } from './FileAnnotationList';
+import { FileAnnotation } from '../model/FileAnnotation';
 import { BrowserAnnotationCard } from './BrowserAnnotationCard';
 import { DataViewCard } from './DataViewCard';
 import { Attachment } from '../model/Productivity';
 import { Attachments } from '../services/Attachments';
 import { AgentStepViewModel, MessageViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
-import { Btn, Font, Motion, PROCESS_ROW_HEIGHT, Radius, Space, fileSize } from '../common/Theme';
+import { Btn, Font, Motion, PROCESS_ROW_HEIGHT, Radius, Space, fileSize, gradientColor } from '../common/Theme';
+import { markMatches } from '../model/ConversationNavigation';
+import { TextMatchLayout } from '../common/TextMatchLayout';
+import { MarkdownSpan } from '../model/Markdown';
 import { MessageUsage } from './MessageUsage';
 import { ThinkingDisclosure } from './ThinkingDisclosure';
 import { ThreadReferenceCard } from './ThreadReferenceCard';
@@ -137,8 +140,8 @@ struct ToolRow {
     const previous = this.lastStatus;
     const next = this.execution.status;
     this.lastStatus = next;
-    if (previous === next || (previous !== 'running' && previous !== 'pending')) { return; }
-    this.glyphShift = 8; this.glyphOpacity = 0;
+    if (previous === next || (previous !== 'running' && previous !== 'pending') || this.appearance.effectStrength <= 0) { return; }
+    this.glyphShift = 6 * this.appearance.effectStrength; this.glyphOpacity = 0;
     this.getUIContext().animateTo({ duration: 180, curve: Motion.standard }, () => { this.glyphShift = 0; this.glyphOpacity = 1; });
   }
 
@@ -180,7 +183,8 @@ struct ToolRow {
       .accessibilityText((this.disclosure.open ? t('收起') : t('展开')) + ' ' + toolTitle(this.name()) + ' ' + toolStatusLabel(this.execution.status))
       .onClick(() => {
         this.onInspect();
-        this.getUIContext().animateTo({ duration: Motion.medium, curve: Motion.standard }, () => { this.disclosure.open = !this.disclosure.open; });
+        this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0,
+          curve: Motion.standard }, () => { this.disclosure.open = !this.disclosure.open; });
       })
       if (this.disclosure.open) {
         Column() {
@@ -198,7 +202,6 @@ struct ToolRow {
 // The turn header owns process folding; groups only preserve chronological order.
 @Component
 struct ProcessGroup {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop webEnabled: boolean = false;
   @ObjectLink message: MessageViewModel;
   @Prop groupKey: string = '';
@@ -251,6 +254,8 @@ struct ProcessGroup {
   }
 }
 
+export type MemoryAction = 'extract' | 'manual' | 'review';
+
 @Component
 export struct MessageBubble {
   onGuideLink?: (id: string) => void;
@@ -263,11 +268,16 @@ export struct MessageBubble {
   onSendReady: () => void = () => {};
   onSendFinish: () => void = () => {};
   @Prop readingMessageId: string = '';
+  @Prop located: boolean = false;
+  @Prop findText: string = '';
+  @Prop hitAnchor: string = '';
+  onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
+  private promptText?: TextOptions;
   onRead: (id: string) => void = () => {};
   @Prop webEnabled: boolean = false;
   @Prop workspaceRoot: string = '';
   readImageReference?: (path: string, signal: Cancellation) => Promise<Uint8Array>;
-  onOpenFile: (path: string) => void = () => {};
+  onOpenFile?: (path: string, annotation?: FileAnnotation) => void = undefined;
   onOpenImage: (path: string) => void = () => {};
   onOpenImageReference: (path: string) => void = () => {};
   @Prop previewInspectable: boolean = false;
@@ -286,21 +296,37 @@ export struct MessageBubble {
   onEdit: (id: string) => void = () => {};
   onVersion: (id: string, version: number) => void = () => {};
   onFork: (id: string) => void = () => {};
-  onRemember: (messageId: string) => void = () => {};
+  @Prop savedMemoryCount: number = 0;
+  onRemember: (messageId: string, action: MemoryAction, selection?: string) => void = () => {};
   onReference: (text: string) => void = () => {};
   onResume: (id: string) => void = () => {};
   onInspect: () => void = () => {};
   @State private documentOpen: boolean = false;
+  private pendingSelection: string = '';
   @State private documentName: string = '';
   @State private documentText: string = '';
   @State private selectingText: boolean = false;
   @State private previewPath: string = '';
   @State private previewing: boolean = false;
+  @State private previewAnchorId: string = '';
+  private previewZoomed: boolean = false;
   @State private branchInteracting: boolean = false;
+  @State private copiedId: string = '';
+  private copyTimer: number = -1;
+  private copySequence: number = 0;
   private answerProjections: Map<number, AnswerStepProjection> = new Map();
 
   private timeline(): TimelineEntry[] { return this.message.timeline; }
-  aboutToAppear(): void { this.settled = this.turnStatus === 'complete'; }
+  aboutToAppear(): void {
+    this.settled = this.turnStatus === 'complete';
+    if (this.message.role === 'user') { this.promptText = { controller: new TextController() }; }
+  }
+
+  aboutToDisappear(): void {
+    this.copySequence++;
+    clearTimeout(this.copyTimer);
+    this.copiedId = '';
+  }
 
   private generatedImages(): ImageDelivery[] {
     const latest = latestImageDelivery(this.message.stepViews, this.turnStatus === 'generating');
@@ -316,8 +342,12 @@ export struct MessageBubble {
     const previous = latestImageDelivery(this.message.stepViews.slice(0, index + 1), false);
     return previous?.id === delivery.id ? previous.path : '';
   }
+  private workflowDuration(): number {
+    if (this.appearance.effectStrength <= 0) { return 0; }
+    return this.desktop || this.appearance.effectStrength <= 0.35 ? Motion.fast : Motion.medium;
+  }
   private syncWorkflow(): void {
-    this.getUIContext().animateTo({ duration: 280, curve: Motion.standard }, () => {
+    this.getUIContext().animateTo({ duration: this.workflowDuration(), curve: Motion.standard }, () => {
       this.settled = this.turnStatus === 'complete';
       // Interrupted work remains visible, including errors and pending questions.
       if (this.turnStatus !== 'generating') { this.workflowCollapsed = false; }
@@ -411,22 +441,80 @@ export struct MessageBubble {
     return last.waiting ? t('连接暂时失败，{0} 秒后重试（{1}/2），可随时停止。', [last.delayMs / 1000, last.attempt]) : t('正在重试（{0}/2）', [last.attempt]);
   }
 
-  private async copy(): Promise<void> {
+  private async copy(inline: boolean = false): Promise<void> {
+    const request = ++this.copySequence;
+    const id = this.message.id;
     try {
       await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.message.content));
+    } catch (_) {
+      if (request === this.copySequence) {
+        this.copiedId = '';
+        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本选择复制。") });
+      }
+      return;
+    }
+    if (request !== this.copySequence || id !== this.message.id) { return; }
+    if (inline) {
+      clearTimeout(this.copyTimer);
+      this.copiedId = id;
+      this.copyTimer = setTimeout(() => { this.copiedId = ''; }, 1500);
+    } else {
       this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("已复制") });
-    } catch (_) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本选择复制。") }); }
+    }
   }
 
   private images(): Attachment[] { return this.message.attachments.filter((item) => item.mime === 'image/jpeg' && !item.browserAnnotation); }
   private files(): Attachment[] { return this.message.attachments.filter((item) => item.mime !== 'image/jpeg'); }
-  private preview(item: Attachment): void { this.previewPath = Attachments.path(item); this.previewing = true; }
+  private imageAnchor(item: Attachment, group: string): string {
+    return 'chat-image-' + this.message.id + ':' + group + ':' + item.id;
+  }
+
+  private sharedImageId(item: Attachment, group: string): string {
+    return this.previewAnchorId === this.imageAnchor(item, group) ? this.previewAnchorId : '';
+  }
+
+  private preview(item: Attachment, group: string = ''): void {
+    if (this.previewing) { return; }
+    const strength = this.appearance.effectStrength;
+    this.previewPath = Attachments.path(item);
+    this.previewZoomed = false;
+    this.previewAnchorId = strength > 0.35 && group ? this.imageAnchor(item, group) : '';
+    if (strength === 0) { this.previewing = true; return; }
+    this.getUIContext().animateTo({ duration: strength <= 0.35 ? Motion.desktop : Motion.medium, curve: Motion.standard },
+      () => { this.previewing = true; });
+  }
+
+  private previewAnchorVisible(): boolean {
+    if (!this.previewAnchorId || this.previewZoomed) { return false; }
+    const components = this.getUIContext().getComponentUtils();
+    const image = components.getRectangleById(this.previewAnchorId);
+    const list = components.getRectangleById('message-list');
+    return !!image && !!list && image.size.width > 0 && image.size.height > 0 && list.size.width > 0 && list.size.height > 0 &&
+      image.windowOffset.x < list.windowOffset.x + list.size.width && image.windowOffset.x + image.size.width > list.windowOffset.x &&
+      image.windowOffset.y < list.windowOffset.y + list.size.height && image.windowOffset.y + image.size.height > list.windowOffset.y;
+  }
+
+  private closePreview(): void {
+    if (!this.previewing) { return; }
+    const strength = this.appearance.effectStrength;
+    if (strength <= 0.35 || !this.previewAnchorVisible()) { this.previewAnchorId = ''; }
+    if (strength === 0) { this.previewing = false; return; }
+    this.getUIContext().animateTo({ duration: strength <= 0.35 ? Motion.desktop : Motion.fast, curve: Motion.standard,
+      onFinish: () => { if (!this.previewing) { this.previewAnchorId = ''; } } }, () => { this.previewing = false; });
+  }
   private selectText(): void {
+    this.pendingSelection = '';
     this.selectingText = true; this.documentName = t('消息文本'); this.documentText = this.message.content; this.documentOpen = true;
+  }
+  private finishSelection(): void {
+    const selection = this.pendingSelection;
+    this.pendingSelection = '';
+    if (selection) { this.onRemember(this.message.id, 'manual', selection); }
   }
   @Builder
   documentViewer() {
     DocumentPreview({ name: this.documentName, content: this.documentText, messageText: this.selectingText,
+      canRemember: this.actionsEnabled, onRemember: (value: string) => { this.pendingSelection = value; },
       onReference: this.onReference, onClose: () => { this.documentOpen = false; } })
   }
 
@@ -456,31 +544,38 @@ export struct MessageBubble {
       }
       if (this.message.content.length > 0) {
         MenuItem(() => materialMenuContent.bind(this)({ label: t("提炼为记忆…"), icon: $r('sys.symbol.lightbulb') }))
-          .enabled(this.actionsEnabled).onClick(() => this.onRemember(this.message.id))
+          .enabled(this.actionsEnabled).onClick(() => this.onRemember(this.message.id, 'extract'))
+        MenuItem(() => materialMenuContent.bind(this)({ label: t('手动记下…'), icon: $r('sys.symbol.pencil_tip') }))
+          .enabled(this.actionsEnabled).onClick(() => this.onRemember(this.message.id, 'manual'))
       }
     }
   }
 
   @Builder
   viewer() {
-    ImageViewer({ source: 'file://' + this.previewPath, onClose: () => { this.previewing = false; } })
+    ImageViewer({ source: 'file://' + this.previewPath, sharedImageId: this.previewAnchorId, animateCover: true,
+      onZoomChanged: (zoomed: boolean) => { this.previewZoomed = zoomed; }, onClose: () => this.closePreview() })
   }
 
   @Builder
   actionButton(icon: Resource, label: string, compId: string, action: () => void,
-    enabled: () => boolean = () => true, iconKind: 'symbol' | 'branch' | 'reading' = 'symbol') {
+    enabled: () => boolean = () => true, iconKind: 'symbol' | 'branch' | 'reading' | 'copy' = 'symbol',
+    secondary: boolean = false) {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
       if (iconKind === 'branch') {
         AnimatedIcon({ iconName: 'branch', interacting: this.branchInteracting && enabled() })
       } else {
-        SymbolGlyph(iconKind === 'reading' && this.readingMessageId === this.message.id ? $r('sys.symbol.stop_circle_fill') : icon)
-          .fontSize(18).fontColor([$r('app.color.text_secondary')])
+        SymbolGlyph(iconKind === 'copy' && this.copiedId === this.message.id ? $r('sys.symbol.checkmark_circle_fill') :
+          iconKind === 'reading' && this.readingMessageId === this.message.id ? $r('sys.symbol.stop_circle_fill') : icon)
+          .fontSize(this.desktop ? 16 : 18).fontColor([iconKind === 'copy' && this.copiedId === this.message.id ?
+            this.appearance.accent : $r('app.color.text_secondary')])
       }
-    }.fontFamily(this.appearance.fontFamily).id(compId).width(36).height(this.desktop ? 34 : 44).padding(0).borderRadius(8).enabled(enabled())
+    }.fontFamily(this.appearance.fontFamily).id(compId).width(this.desktop ? 32 : 36).height(this.desktop ? 32 : 44).padding(0).borderRadius(8).enabled(enabled())
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
       .clickEffect(this.appearance.effectStrength > 0 && enabled() ? Motion.press : null)
-      .opacity(!this.desktop || this.actionsHovered || this.focusedAction === compId ? 1 : 0)
-      .hitTestBehavior(!this.desktop || this.actionsHovered ? HitTestMode.Default : HitTestMode.None)
+      .opacity(!secondary || this.actionsHovered || this.focusedAction || this.readingMessageId === this.message.id ? 1 : 0)
+      .hitTestBehavior(!secondary || this.actionsHovered || this.focusedAction || this.readingMessageId === this.message.id ?
+        HitTestMode.Default : HitTestMode.None)
       .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
       .onFocus(() => { this.focusedAction = compId; })
       .onBlur(() => { if (this.focusedAction === compId) { this.focusedAction = ''; } })
@@ -491,7 +586,8 @@ export struct MessageBubble {
         if (event.type === TouchType.Down) { this.branchInteracting = true; }
         else if (event.type === TouchType.Up || event.type === TouchType.Cancel) { this.branchInteracting = false; }
       })
-      .accessibilityText(iconKind === 'reading' && this.readingMessageId === this.message.id ? t('停止朗读') : label).onClick(action)
+      .accessibilityText(iconKind === 'copy' && this.copiedId === this.message.id ? t('已复制') :
+        iconKind === 'reading' && this.readingMessageId === this.message.id ? t('停止朗读') : label).onClick(action)
   }
 
   // Stamps model output at the far end of its action row, on the same line as the controls.
@@ -502,14 +598,35 @@ export struct MessageBubble {
   }
 
   @Builder
+  savedMemory() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 4 }) {
+        SymbolGlyph($r('sys.symbol.lightbulb')).fontSize(15).fontColor([this.appearance.accent])
+        Text(t('记忆 {0}', [this.savedMemoryCount])).fontFamily(this.appearance.fontFamily)
+          .fontSize(Font.caption).fontWeight(FontWeight.Medium).fontColor(this.appearance.accent)
+      }.height(27).padding({ left: 8, right: 10 }).borderRadius(14)
+        .backgroundColor(gradientColor(this.appearance.accent, 0.09))
+    }.id('saved-memory-' + this.message.id).height(this.desktop ? 34 : 44).padding({ left: 3, right: 3 })
+      .backgroundColor(Color.Transparent).borderRadius(18)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .transition(this.appearance.effectStrength > 0 ? Motion.pop() : TransitionEffect.IDENTITY)
+      .accessibilityText(t('查看这条消息的 {0} 条记忆', [this.savedMemoryCount]))
+      .bindTips(t('查看已保存的记忆'), { appearingTime: 550 })
+      .onClick(() => this.onRemember(this.message.id, 'review'))
+  }
+
+  @Builder
   messageActions() {
     Row() {
       Flex({ wrap: FlexWrap.Wrap, justifyContent: this.message.role === 'user' ? FlexAlign.End : FlexAlign.Start }) {
         if (this.message.content.length > 0) {
-          this.actionButton($r('sys.symbol.rectangle_on_rectangle'), t('复制'), 'copy-' + this.message.id, () => this.copy())
-          this.actionButton($r('sys.symbol.rectangle_line_2_right_viewfinder'), t('选择文本'), 'select-text-' + this.message.id, () => this.selectText())
+          this.actionButton($r('sys.symbol.rectangle_on_rectangle'), t('复制'), 'copy-' + this.message.id, () => this.copy(true),
+            () => true, 'copy')
+          if (!this.desktop) {
+            this.actionButton($r('sys.symbol.rectangle_line_2_right_viewfinder'), t('选择文本'), 'select-text-' + this.message.id, () => this.selectText())
+          }
         }
-        if (this.message.role === 'assistant' && this.message.content.trim().length > 0) {
+        if (!this.desktop && this.message.role === 'assistant' && this.message.content.trim().length > 0) {
           this.actionButton($r('sys.symbol.speaker_wave_2'), t('朗读回答'), 'read-answer-' + this.message.id,
             () => this.onRead(this.message.id), () => true, 'reading')
         }
@@ -519,12 +636,16 @@ export struct MessageBubble {
         } else {
           this.actionButton($r('sys.symbol.arrow_clockwise'), t('重新生成（保留原回答）'), 'regenerate-' + this.message.id,
             () => this.onRegenerate(this.message.id), () => this.actionsEnabled && this.canEdit)
-          this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
-            () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch')
+          if (!this.desktop) {
+            this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
+              () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch')
+          }
         }
-        if (this.message.role === 'assistant' && this.message.content.length > 0) {
+        if (this.savedMemoryCount > 0) {
+          this.savedMemory()
+        } else if (!this.desktop && this.message.role === 'assistant' && this.message.content.length > 0) {
           this.actionButton($r('sys.symbol.lightbulb'), t('提炼为记忆…'), 'remember-' + this.message.id,
-            () => this.onRemember(this.message.id), () => this.actionsEnabled)
+            () => this.onRemember(this.message.id, 'extract'), () => this.actionsEnabled)
         }
         if (this.message.versionCount > 1) {
           Row() {
@@ -537,9 +658,23 @@ export struct MessageBubble {
         if (this.desktop) {
           Button({ type: ButtonType.Normal }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(16).fontColor([$r('app.color.text_secondary')])
-          }.id('message-actions-' + this.message.id).width(36).height(36).padding(0).borderRadius(8)
+          }.id('message-actions-' + this.message.id).width(32).height(32).padding(0).borderRadius(8)
             .backgroundColor(Color.Transparent).accessibilityText(t('更多操作')).bindTips(t('更多操作'), { appearingTime: 550 })
+            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
             .bindMenu(this.actions, { systemMaterial: this.appearance.menu, mask: false })
+          // Keep copy, edit/retry and the menu in the same place as the pointer crosses replies.
+          if (this.message.role === 'assistant') {
+            if (this.message.content.trim().length > 0) {
+              this.actionButton($r('sys.symbol.speaker_wave_2'), t('朗读回答'), 'read-answer-' + this.message.id,
+                () => this.onRead(this.message.id), () => true, 'reading', true)
+            }
+            this.actionButton($r('app.media.message_branch'), t('分支'), 'fork-' + this.message.id,
+              () => this.onFork(this.message.id), () => this.actionsEnabled, 'branch', true)
+            if (this.savedMemoryCount === 0 && this.message.content.length > 0) {
+              this.actionButton($r('sys.symbol.lightbulb'), t('提炼为记忆…'), 'remember-' + this.message.id,
+                () => this.onRemember(this.message.id, 'extract'), () => this.actionsEnabled, 'symbol', true)
+            }
+          }
         }
       }.layoutWeight(1).margin({ left: this.message.role === 'user' ? 0 : -2 })
       if (this.message.role === 'assistant') {
@@ -572,14 +707,19 @@ export struct MessageBubble {
       }, (item: Attachment) => item.id)
       if (this.images().length === 1) {
         Image('file://' + Attachments.path(this.images()[0])).width(200).constraintSize({ maxHeight: 260 })
+          .id(this.imageAnchor(this.images()[0], 'message'))
+          .geometryTransition(this.sharedImageId(this.images()[0], 'message'), { follow: true })
+          .transition(TransitionEffect.OPACITY)
           .objectFit(ImageFit.Contain).borderRadius(Radius.lg).backgroundColor($r('app.color.surface_variant'))
-          .accessibilityText(this.images()[0].name).onClick(() => this.preview(this.images()[0]))
+          .accessibilityText(this.images()[0].name).onClick(() => this.preview(this.images()[0], 'message'))
       } else if (this.images().length > 1) {
         Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
           ForEach(this.images(), (item: Attachment) => {
             Image('file://' + Attachments.path(item)).width(108).height(108).objectFit(ImageFit.Contain)
+              .id(this.imageAnchor(item, 'message')).geometryTransition(this.sharedImageId(item, 'message'), { follow: true })
+              .transition(TransitionEffect.OPACITY)
               .borderRadius(Radius.md).margin(2).backgroundColor($r('app.color.surface_variant'))
-              .accessibilityText(item.name).onClick(() => this.preview(item))
+              .accessibilityText(item.name).onClick(() => this.preview(item, 'message'))
           }, (item: Attachment) => item.id)
         }.width(224)
       }
@@ -595,20 +735,33 @@ export struct MessageBubble {
         .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
         .constraintSize({ maxWidth: 240 })
         .onClick(() => {
-          if (item.original) { this.onOpenFile(item.path); return; }
+          if (item.original) { this.onOpenFile?.(item.path); return; }
           this.selectingText = false; this.documentName = item.name; this.documentText = item.text || ''; this.documentOpen = true;
         })
       }, (item: Attachment) => item.id)
       if (this.message.annotations.length > 0) {
-        FileAnnotationList({ items: this.message.annotations })
+        FileAnnotationList({ items: this.message.annotations, onOpenFile: this.onOpenFile })
       }
       if (this.message.content.length > 0) {
-        Text(this.message.content).id('turn-message-bubble-' + this.message.id)
+        Text(undefined, this.promptText) {
+          if (this.findText) {
+            ForEach(markMatches([{ text: this.message.content, kind: 'text', url: '' }], this.findText), (span: MarkdownSpan) => {
+              Span(span.text).textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : Color.Transparent, radius: 4 })
+            })
+          } else {
+            Span(this.message.content)
+          }
+        }.id('turn-message-bubble-' + this.message.id)
+          .customProperty('conversation-text', this.findText && this.promptText ?
+            new TextMatchLayout(this.promptText, this.message.content, this.findText, 10) : undefined)
           .fontFamily(this.appearance.fontFamily).fontSize(Font.body).lineHeight(24)
-          .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.None)
+          .fontColor($r('app.color.text_primary')).copyOption(this.desktop ? CopyOptions.LocalDevice : CopyOptions.None)
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
           .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
           .backgroundColor(this.appearance.userBubble)
+          .outline({ width: this.located ? 1.5 : 0, color: this.appearance.accentOutline,
+            radius: { topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 } })
+          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
           .opacity(this.editBubbleHidden ? 0 : 1)
       }
       if (this.message.error.length > 0) {
@@ -616,7 +769,7 @@ export struct MessageBubble {
       }
       }
       Column() { this.messageActions() }.width('100%').opacity(this.sendOrigin ? 0 : 1)
-        .animation({ duration: Motion.fast, curve: Motion.standard })
+        .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
     }.width('100%').alignItems(HorizontalAlign.End).padding({ left: 48 })
   }
 
@@ -629,11 +782,14 @@ export struct MessageBubble {
           BrowserAnnotationCard({ item: item, onPreview: () => this.preview(item) })
         } else if (item.mime === 'image/jpeg') {
           Image('file://' + Attachments.path(item)).width(200).constraintSize({ maxHeight: 260 }).objectFit(ImageFit.Contain)
-            .borderRadius(Radius.md).accessibilityText(item.name).onClick(() => this.preview(item))
+            .id(this.imageAnchor(item, 'steering-' + index))
+            .geometryTransition(this.sharedImageId(item, 'steering-' + index), { follow: true })
+            .transition(TransitionEffect.OPACITY)
+            .borderRadius(Radius.md).accessibilityText(item.name).onClick(() => this.preview(item, 'steering-' + index))
         } else { Text(item.name).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')) }
       }, (item: Attachment) => item.id)
       if (this.message.stepViews[index]?.steering?.annotations?.length) {
-        FileAnnotationList({ items: this.message.stepViews[index]?.steering?.annotations || [] })
+        FileAnnotationList({ items: this.message.stepViews[index]?.steering?.annotations || [], onOpenFile: this.onOpenFile })
       }
       if (this.message.stepViews[index]?.steering?.text) {
         Text(this.message.stepViews[index]?.steering?.text || '').fontFamily(this.appearance.fontFamily).fontSize(15).lineHeight(22)
@@ -659,11 +815,18 @@ export struct MessageBubble {
     Column({ space: 6 }) {
       ForEach(this.images(), (item: Attachment) => {
         Image('file://' + Attachments.path(item)).width('100%').constraintSize({ maxHeight: 320 }).objectFit(ImageFit.Contain)
-          .borderRadius(Radius.md).onClick(() => this.preview(item))
+          .id(this.imageAnchor(item, 'reply')).geometryTransition(this.sharedImageId(item, 'reply'), { follow: true })
+          .transition(TransitionEffect.OPACITY)
+          .borderRadius(Radius.md).onClick(() => this.preview(item, 'reply'))
       }, (item: Attachment) => item.id)
       Row({ space: Space.sm }) {
         Image($r('app.media.tinybot')).width(22).height(22)
         Text('Tinybot').fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+        if (this.located) {
+          Text(t('当前定位')).fontSize(11).fontFamily(this.appearance.fontFamily).fontColor(this.appearance.onAccentContainer)
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 }).backgroundColor(this.appearance.accentContainer).borderRadius(10)
+            .transition(this.appearance.effectStrength > 0 ? Motion.rise(0, 3) : TransitionEffect.IDENTITY)
+        }
         if (this.message.modelRef) {
           Text(this.message.modelRef.modelId).fontFamily(this.appearance.fontFamily).fontSize(11).maxLines(1).layoutWeight(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
@@ -691,14 +854,14 @@ export struct MessageBubble {
             Stack({ alignContent: Alignment.Center }) {
               Chevron({ pointing: 'right', subtle: true })
             }.width(16).height(16).rotate({ angle: this.folded() ? 0 : 90 })
-              .animation({ duration: 280, curve: Motion.standard })
+              .animation({ duration: this.workflowDuration(), curve: Motion.standard })
           }
         }.id('process-' + this.message.id).height(32).width('100%')
         .accessibilityText((this.folded() ? t("查看执行过程，") : t("收起执行过程")) + this.workflowLabel())
         .onClick(() => {
           if (!this.timeline().length || (this.message.status !== 'generating' && !this.foldable())) { return; }
           this.onInspect();
-          this.getUIContext().animateTo({ duration: 280, curve: Motion.standard }, () => {
+          this.getUIContext().animateTo({ duration: this.workflowDuration(), curve: Motion.standard }, () => {
             if (this.message.status === 'generating') {
               this.workflowCollapsed = !this.workflowCollapsed;
               this.message.processOpen = !this.workflowCollapsed;
@@ -728,11 +891,13 @@ export struct MessageBubble {
               } else if (entry.kind === 'text') {
                 ForEach(this.answerParts(entry.step), (part: PublishedAnswerPart, partIndex: number) => {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
-                InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: false,
-                  allowSurface: false, chatSpacing: true,
+                InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: this.desktop,
+                  allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
-                  streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1 })
+                  streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1,
+                  interrupted: this.message.status === 'stopped' && entry.step === this.message.stepViews.length - 1 &&
+                    partIndex === this.answerParts(entry.step).length - 1 })
                 } else if (this.answerParts(entry.step)[partIndex].kind === 'preview') {
                   PublishedPreviewCard({ preview: this.answerParts(entry.step)[partIndex].preview as PublishedPreview, inline: true,
                     inspectable: this.previewInspectable, inspected: this.inspectedPreviewId === this.answerParts(entry.step)[partIndex].preview?.id,
@@ -761,7 +926,7 @@ export struct MessageBubble {
             }.width('100%').alignItems(VerticalAlign.Top)
             .background(this.workflowRail(entry), { align: Alignment.TopStart })
             .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -4 }))
-              .animation({ duration: 280, curve: Motion.standard }))
+              .animation({ duration: this.workflowDuration(), curve: Motion.standard }))
           }
         }, (entry: TimelineEntry) => entry.key)
         if (this.retryStatus()) {
@@ -770,7 +935,9 @@ export struct MessageBubble {
       } else if (this.message.content.length > 0) {
         InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.message.content, saved: this.message.uiStates, presentation: this.message.uiPresentation,
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
-          selectable: false, allowSurface: false, chatSpacing: true })
+          interrupted: this.message.status === 'stopped', selectable: this.desktop, allowSurface: false,
+          chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
+          onCodeLayout: this.onCodeLayout })
       }
       if (this.workspaceRoot) {
         Stack({ alignContent: Alignment.TopStart }) {
@@ -800,19 +967,21 @@ export struct MessageBubble {
         Button() {
           Column() {
             Row({ space: 12 }) {
-              SymbolGlyph(file.generatedImage ? $r('sys.symbol.picture') : filePreviewIcon(file.path)).fontSize(24)
-                .fontColor([this.appearance.accent]).accessibilityLevel('no')
+              if (file.generatedImage) {
+                SymbolGlyph($r('sys.symbol.picture')).fontSize(24).fontColor([this.appearance.accent]).accessibilityLevel('no')
+              } else {
+                FileGlyph({ path: file.path })
+              }
               Column({ space: 4 }) {
                 Text(file.generatedImage ? t('生成图片') : file.path).fontFamily(this.appearance.fontFamily).fontSize(14)
                   .fontColor($r('app.color.text_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                 if (file.description) { Text(file.description).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).maxLines(3) }
-                Text(t('打开文件 · 分享与导出')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               Chevron({ pointing: 'right', tint: $r('app.color.text_secondary') })
             }.width('100%').padding(14)
           }.width('100%')
         }.fontFamily(this.appearance.fontFamily).width('100%').type(ButtonType.Normal).borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
-        .id('deliverable-' + this.message.id + '-' + file.path).onClick(() => this.onOpenFile(file.path))
+        .id('deliverable-' + this.message.id + '-' + file.path).onClick(() => this.onOpenFile?.(file.path))
       }, (file: PresentedFile) => file.path)
       if (this.message.error.length > 0) {
         Text(this.message.error).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(20).width('100%')
@@ -826,8 +995,8 @@ export struct MessageBubble {
       }
       if (this.message.status !== 'generating') {
         Column() { this.messageActions() }.width('100%')
-        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 4 }))
-          .animation({ duration: Motion.medium, curve: Motion.standard }))
+        .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 4 }))
+          .animation({ duration: Motion.medium, curve: Motion.standard }) : TransitionEffect.IDENTITY)
       }
       MessageUsage({ message: this.message })
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -843,11 +1012,14 @@ export struct MessageBubble {
         }
       }.width('100%').bindContextMenu(this.actions, ResponseType.LongPress, {
         systemMaterial: this.appearance.menu, mask: false })
-      .bindSheet($$this.documentOpen, this.documentViewer(), { radius: Radius.sheet, height: '90%', showClose: false, dragBar: true,
-        backgroundColor: $r('app.color.page_background') })
+      .bindSheet($$this.documentOpen, this.documentViewer(), { radius: Radius.sheet,
+        detents: this.selectingText && this.documentText.length < 120 ? [390, '90%'] : ['90%'], showClose: false,
+        preferType: this.desktop ? SheetType.CENTER : SheetType.BOTTOM, dragBar: !this.desktop,
+        onDisappear: () => this.finishSelection(), backgroundColor: $r('app.color.page_background') })
     }.width('100%').onHover((hovered: boolean) => { if (this.desktop) { this.actionsHovered = hovered; } })
     .bindContextMenu(this.actions, ResponseType.RightClick, { systemMaterial: this.appearance.menu, mask: false })
     // A closed sheet on the cover's node can dismiss the image preview on API 26.
-    .bindContentCover($$this.previewing, this.viewer(), { modalTransition: ModalTransition.ALPHA })
+    .bindContentCover($$this.previewing, this.viewer(), { modalTransition: ModalTransition.NONE,
+      onWillDismiss: () => this.closePreview() })
   }
 }

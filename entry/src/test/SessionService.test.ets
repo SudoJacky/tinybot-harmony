@@ -885,11 +885,11 @@ export default function sessionServiceTests(): void {
       expect(f.provider.requests[0].messages[1].content.includes('precedingUserMessage')).assertTrue();
       expect(f.provider.requests[0].messages[1].content.includes('assistant')).assertTrue();
       expect(JSON.stringify(f.session.snapshot())).assertEqual(before); expect(f.repository.writes.length).assertEqual(writes); expect(f.session.state.phase).assertEqual('idle');
-      expect(await f.session.saveMemoryDraft('thread-1', 'a', ['偏好简短回答'], false)).assertEqual(1);
+      expect(await f.session.saveMemoryDraft('thread-1', 'a', ['偏好简短回答'], 'thread')).assertEqual(1);
       const saved = await f.repository.load(); const memory = saved.productivity?.memories[1];
       expect(memory?.threadId).assertEqual('thread-1'); expect(memory?.sourceMessageId).assertEqual('a'); expect(memory?.automatic).assertFalse();
       expect(active(saved).draft).assertEqual('keep draft'); expect(active(saved).messages.length).assertEqual(2);
-      expect(await f.session.saveMemoryDraft('thread-1', 'a', ['偏好简短回答'], false)).assertEqual(0);
+      expect(await f.session.saveMemoryDraft('thread-1', 'a', ['偏好简短回答'], 'thread')).assertEqual(0);
     });
     it('emptyOrInvalidMemorySuggestionsNeverFallBackToTheSourceText', 0, async () => {
       const f = new Fixture(historySeed()); await f.session.initialize(); const before = f.repository.saved;
@@ -912,12 +912,12 @@ export default function sessionServiceTests(): void {
     it('confirmedMemorySaveIsAtomicAndChecksScopeAndSource', 0, async () => {
       const f = new Fixture(historySeed()); await f.session.initialize(); const before = JSON.stringify(f.session.snapshot());
       f.repository.beforeSave = async () => { throw new Error('disk failed'); }; let rejected = false;
-      try { await f.session.saveMemoryDraft('thread-1', 'answer-0', ['short fact'], true); } catch (_) { rejected = true; }
+      try { await f.session.saveMemoryDraft('thread-1', 'answer-0', ['short fact'], 'global'); } catch (_) { rejected = true; }
       expect(rejected).assertTrue(); expect(JSON.stringify(f.session.snapshot())).assertEqual(before);
-      f.repository.beforeSave = async () => {}; expect(await f.session.saveMemoryDraft('thread-1', 'answer-0', ['short fact'], true)).assertEqual(1);
+      f.repository.beforeSave = async () => {}; expect(await f.session.saveMemoryDraft('thread-1', 'answer-0', ['short fact'], 'global')).assertEqual(1);
       expect(f.session.snapshot().productivity?.memories[0].threadId).assertEqual('');
-      expect(await f.session.saveMemoryDraft('thread-1', 'answer-0', [' short   fact '], false)).assertEqual(0);
-      rejected = false; try { await f.session.saveMemoryDraft('thread-1', 'deleted', ['fact'], false); } catch (_) { rejected = true; }
+      expect(await f.session.saveMemoryDraft('thread-1', 'answer-0', [' short   fact '], 'thread')).assertEqual(0);
+      rejected = false; try { await f.session.saveMemoryDraft('thread-1', 'deleted', ['fact'], 'thread'); } catch (_) { rejected = true; }
       expect(rejected).assertTrue(); expect(f.session.snapshot().productivity?.memories.length).assertEqual(1);
     });
     it('resumesInterruptedFormWithoutReplayingWritesOrConsumingDraftAndWaitsThroughContinuation', 0, async () => {

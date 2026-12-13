@@ -1,17 +1,21 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 function load(name, modules = {}) {
   const file = path.join(root, 'entry/src/main/ets', name + '.ets'), exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports, setTimeout, clearTimeout,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8')), { exports, setTimeout, clearTimeout,
     require: id => modules[id] || load(path.posix.join(path.posix.dirname(name), id), modules) });
   return exports;
 }
 const { markdownSpans, markdownBlocks, MarkdownDocument } = load('model/Markdown');
 const { mathBitmapSize } = load('model/MathContent');
+const { THIRD_PARTY_LICENSES } = load('model/ThirdPartyLicenses');
+const mathLicense = THIRD_PARTY_LICENSES.find(item => item.resource === 'math/LICENSE.txt');
+const mathVersion = require('./math/package.json').devDependencies['mathjax-full'];
+const notice = fs.readFileSync(path.join(root, 'entry/src/main/resources/rawfile', mathLicense.resource), 'utf8');
+assert.equal(mathLicense.name, 'MathJax · ' + mathVersion);
+assert.equal(mathLicense.license, 'Apache-2.0');
+assert.ok(notice.replace(/\r\n/g, '\n').startsWith('MathJax ' + mathVersion + '\n' + mathLicense.copyright));
 const plain = value => JSON.parse(JSON.stringify(value));
 const math = text => plain(markdownSpans(text).filter(span => span.kind === 'math').map(span => span.text));
 assert.deepEqual(math('质能 $E=mc^2$，以及 \\(a^2+b^2=c^2\\)。'), ['E=mc^2', 'a^2+b^2=c^2']);

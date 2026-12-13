@@ -70,7 +70,6 @@ export interface DiskFile {
 }
 
 const HOUR: number = 60 * 60 * 1000;
-const DAY: number = 24 * HOUR;
 
 // System Settings displays decimal storage units with up to two fractional digits.
 export function storageSize(bytes: number): string {
@@ -97,11 +96,6 @@ export function isStaleTemporary(name: string, modifiedAt: number, now: number):
 export function orphanAttachmentPaths(files: string[], referenced: string[]): string[] {
   const used = new Set<string>(referenced);
   return files.filter((file: string): boolean => !used.has(file));
-}
-
-export function orphanWorkspaceIds(dirs: string[], threadIds: string[], projectWorkspaceIds: string[]): string[] {
-  const used = new Set<string>(threadIds.concat(projectWorkspaceIds));
-  return dirs.filter((dir: string): boolean => !used.has(dir));
 }
 
 export function storageCategoryKey(id: string): string {

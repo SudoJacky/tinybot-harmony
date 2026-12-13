@@ -1,11 +1,8 @@
 // Exercise annotation geometry, raster export and real session/runtime delivery without native UI.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src'), cache = new Map();
-const compile = source => ts.transpileModule(source, { compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-} }).outputText;
+const compile = source => compileModule(source, { decorators: true });
 const raster = { effects: [], released: 0, fail: false };
 // Empty canvases come from image.createPixelMapSync(), the overload that exists on API 12+.
 const image = { PixelMapFormat: {}, AlphaType: {}, createPixelMapSync(options) {
@@ -138,9 +135,10 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
   const edit = new Fixture(); await edit.session.initialize();
   await edit.session.appendDraftAttachment('thread-1', annotationPhoto('edit')); await edit.session.enqueueInput('followUp');
   const id = active(edit.session).pendingInputs[0].id;
-  await edit.session.setAttachments([photo('unsent')]); await edit.session.removePendingInput(id, true);
+  await edit.session.setAttachments([photo('unsent')]);
+  assert.equal(await edit.session.removePendingInput(id, true), false);
   assert.equal(active(edit.session).pendingInputs.length, 1, 'Editing cannot overwrite an existing attachment draft');
-  await edit.session.setAttachments([]); await edit.session.removePendingInput(id, true);
+  await edit.session.setAttachments([]); assert.equal(await edit.session.removePendingInput(id, true), true);
   assert.equal(active(edit.session).attachments[0].id, 'edit'); assert.equal(active(edit.session).draft, '');
   edit.session.setDraft('x'.repeat(24000));
   const invalid = annotationPhoto('invalid'); invalid.browserAnnotation.note = 'x'.repeat(4001);
@@ -158,7 +156,40 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
 
   const files = new Fixture();
   await files.session.initialize();
-  const target = { kind: 'slide', slide: 2, elementId: 'metric-badge', location: 'Slide 2 / metric-badge #4', excerpt: '12' };
+  const target = { kind: 'slide', slide: 2, slideId: '270', objectId: '4', elementId: 'metric-badge',
+    location: 'Slide 2 / metric-badge #4', excerpt: '12' };
+  const review = new Fixture();
+  await review.session.initialize();
+  const stage = (version, batch) => review.session.addFileAnnotations('thread-1', 'budget.pptx', version, batch);
+  const pptDraft = () => active(review.session).annotations || [];
+  review.repository.beforeSave = async () => { throw Error('failed to write comments'); };
+  await assert.rejects(stage('v1', [{ target, comment: 'Keep the source' }]), /failed to write comments/);
+  assert.equal(pptDraft().length, 0, 'Retrying a failed handoff must not duplicate comments');
+  review.repository.beforeSave = async () => {};
+  await review.session.retrySave();
+  assert.equal(review.session.state.saveError, '');
+  const insert = { kind: 'slide', slide: 2, slideId: '270', location: 'Slide 2 · Insert chart',
+    insert: {type:'chart', preset:'line'}, bounds:{x:.4, y:.1, w:.35, h:.6} };
+  await stage('v1', [{ target, comment: 'Keep the source' }, { target: insert, comment: 'Add a chart' }]);
+  const originals = pptDraft();
+  const updates = [target, insert].map((item, i) => ({ revision: { id: originals[i].id, version: 'v1' },
+    comment: originals[i].comment, target: { ...item, slide: 5, location: 'Slide 5', excerpt: '13' } }));
+  await assert.rejects(stage('v2', [updates[0], { ...updates[1], target: { ...updates[1].target, slideId:'271' } }]));
+  await assert.rejects(stage('v2', [updates[0], updates[0]]));
+  await assert.rejects(stage('v2', [{ ...updates[0], target: { ...updates[0].target, objectId:'11' } }]));
+  await assert.rejects(stage('v2', [{ ...updates[0], comment:'Replaced' }]));
+  assert.equal(pptDraft()[0].version, 'v1');
+  await stage('v2', updates);
+  assert.equal(pptDraft().length, 2);
+  assert.equal(pptDraft()[0].id, originals[0].id);
+  assert.equal(pptDraft()[0].slide, 5);
+  assert.equal(pptDraft()[0].version, 'v2');
+  assert.equal(pptDraft()[0].excerpt, '13');
+  assert.equal(pptDraft()[1].insert.preset, 'line');
+  assert.equal(pptDraft()[1].bounds.x, .4);
+  await assert.rejects(stage('v3', updates));
+  assert.equal(review.provider.requests.length, 0);
+  console.log('PASS failed PPT handoff rollback and explicit stable-ID draft revision without duplicates or retargeting');
   const first = 'Check this total';
   const second = 'Is the currency USD?';
   files.session.setDraft('Context from the user');
@@ -187,6 +218,8 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
   assert.equal(savedFileTurn.content, '');
   assert.equal(savedFileTurn.annotations[0].location, target.location);
   assert.equal(savedFileTurn.annotations[0].slide, target.slide);
+  assert.equal(savedFileTurn.annotations[0].slideId, target.slideId);
+  assert.equal(savedFileTurn.annotations[0].objectId, target.objectId);
   assert.equal(savedFileTurn.annotations[0].elementId, target.elementId);
   assert.equal(savedFileTurn.annotations[0].comment, 'Which currency is this?');
   const input = files.provider.requests[0].messages.find(message => message.role === 'user');
@@ -210,6 +243,8 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
     assert.equal(image.comment, 'Crop the team photo to this box');
     assert.equal(annotation.comment, savedFileTurn.annotations[0].comment);
     assert.equal(annotation.slide, target.slide);
+    assert.equal(annotation.slideId, target.slideId);
+    assert.equal(annotation.objectId, target.objectId);
     assert.equal(annotation.elementId, target.elementId);
   }
   assert.equal(active(files.session).annotations, undefined);

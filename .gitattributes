@@ -1,2 +1,2 @@
 *.ets linguist-language=ArkTS
-entry/src/main/resources/rawfile/mermaid/mermaid.min.js binary linguist-vendored
+entry/src/main/resources/rawfile/**/*.js.gz binary linguist-vendored

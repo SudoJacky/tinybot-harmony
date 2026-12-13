@@ -2,8 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const studio = process.env.DEVECO_STUDIO_HOME || 'C:/Program Files/Huawei/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const original = path.join(__dirname, '../entry/src/main/ets/pages/Index.ets');
 const file = process.argv.includes('--built') ? path.join(__dirname,
   '../entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/pages/Index.ts') : original;
@@ -22,22 +21,16 @@ const globals = { exports: {}, t: text => text, $r: value => value, LaunchMode: 
 const categoryFile = path.join(__dirname, '../entry/src/main/ets/views/SettingsNavigation.ets');
 const categoryTree = ts.createSourceFile(categoryFile, fs.readFileSync(categoryFile, 'utf8'), ts.ScriptTarget.Latest, true);
 const categorySource = categoryTree.statements.filter(ts.isVariableStatement).map(node => node.getText(categoryTree)).join('\n');
-vm.runInNewContext(ts.transpileModule(categorySource, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS }
-}).outputText, globals);
+vm.runInNewContext(compileModule(categorySource), globals);
 globals.SETTINGS_CATEGORIES = globals.exports.SETTINGS_CATEGORIES;
-vm.runInNewContext(ts.transpileModule(`class Page { ${body} } exports.Page = Page;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, globals);
+vm.runInNewContext(compileScript(`class Page { ${body} } exports.Page = Page;`), globals);
 // Load the shipped settings entries so a changed destination also changes these route checks.
 const settingsSource = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/model/SettingsSearch.ets'), 'utf8');
 const settingsTree = ts.createSourceFile('SettingsSearch.ts', settingsSource, ts.ScriptTarget.Latest, true);
 const settingsCatalog = settingsTree.statements.filter(ts.isVariableStatement)
   .filter(node => ['ITEMS', 'GUIDE_SETTINGS'].includes(node.declarationList.declarations[0].name.getText(settingsTree)))
   .map(node => node.getText(settingsTree)).join('\n');
-vm.runInNewContext(ts.transpileModule(settingsCatalog, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS }
-}).outputText, globals);
+vm.runInNewContext(compileModule(settingsCatalog), globals);
 globals.GUIDE_SETTINGS = globals.exports.GUIDE_SETTINGS;
 function fixture() {
   const routes = [], toasts = [], dialogs = [], focus = [];
@@ -221,9 +214,7 @@ const panelTree = ts.createSourceFile(panelFile, panelSource, ts.ScriptTarget.La
 const panelClass = panelTree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'ProductivityPanel');
 const panelBody = ['applyRequestedTab', 'selectTab'].map(name => panelClass.members.find(node => node.name?.getText(panelTree) === name).getText(panelTree)).join('\n');
 const panelGlobals = { exports: {}, TABS: ['memory', 'mcp'] };
-vm.runInNewContext(ts.transpileModule(`class Panel { ${panelBody} } exports.Panel = Panel;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, panelGlobals);
+vm.runInNewContext(compileScript(`class Panel { ${panelBody} } exports.Panel = Panel;`), panelGlobals);
 assert.match(panelSource, file === original ? /@Watch\('applyRequestedTab'\)/ : /declareWatch\(["']tabRequest["'], this.applyRequestedTab\)/);
 const bindings = {};
 function findBindings(node) {

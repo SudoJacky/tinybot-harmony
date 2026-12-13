@@ -1,26 +1,48 @@
 // Browser integration for the exact isolated host shipped in ArkWeb. Requires Playwright and DevEco TypeScript.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(studio+'/sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript');
-function model(name,directory='entry/src/main/ets/model'){const file=path.resolve(directory,name+'.ets'),exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,{exports,require:id=>model(id,path.dirname(file))});return exports;}
+const { compileModule } = require('./arkts-test.cjs');
+function model(name, directory = 'entry/src/main/ets/model') {
+  if (name === '@kit.BasicServicesKit') return require('./zip-fixture.cjs');
+  if (name === '@kit.ArkTS') return { util: {
+    TextDecoder: class extends TextDecoder { decodeToString(bytes) { return this.decode(bytes); } },
+    Base64Helper: class { encodeToStringSync(bytes) { return Buffer.from(bytes).toString('base64'); } }
+  } };
+  const file = path.resolve(directory, name + '.ets'), exports = {};
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8')), { exports, require: id => model(id, path.dirname(file)) });
+  return exports;
+}
 const exportsObject=model('WebUi');
 const {webUiHost,parseWebUi,parseWebUiMessage,webUiAutoHeight}=exportsObject;
-const assets='entry/src/main/resources/rawfile/interactive-web/';
+const { webUiAssets } = model('../services/WebUiAssets');
+const reads = [];
+const context = { resourceManager: { getRawFileContent(name) {
+  reads.push(name);
+  return fs.promises.readFile(path.join(__dirname, '../entry/src/main/resources/rawfile', name));
+} } };
 const fixtures=path.join(__dirname,'fixtures/interactive-web/');
 const example=JSON.parse(fs.readFileSync(path.join(fixtures,'example.json'),'utf8')).content.split('\n');
 const begin=JSON.parse(example[1]);const spec=parseWebUi(JSON.parse(example[2]).node.data);
 const {browserAutomationScript}=model('BrowserScripts');
 const { webAnnotationScript } = model('WebAnnotation');
-const html=webUiHost(fs.readFileSync(assets+'host.js','utf8'),fs.readFileSync(assets+'three.bundle.js','utf8'),
-  browserAutomationScript() + webAnnotationScript());
+const hosts = new Map();
+async function navigate(page, library) {
+  const { runtime, three, charts } = await webUiAssets(context, library);
+  const key = three.length > 0;
+  if (!hosts.has(key)) {
+    const html = webUiHost(runtime, three, browserAutomationScript() + webAnnotationScript());
+    hosts.set(key, 'data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  }
+  await page.goto(hosts.get(key));
+  return charts;
+}
 assert.throws(()=>parseWebUi(JSON.stringify({...spec,library:'cdn'})));assert.throws(()=>parseWebUiMessage('{"type":"submit"}'));assert.throws(()=>parseWebUiMessage('{"type":"save","id":0,"values":{}}'));
 assert.throws(()=>parseWebUi(JSON.stringify({...spec,autoHeight:'yes'})));
 assert.throws(()=>parseWebUiMessage('{"type":"resize","height":-1}'));
 assert.throws(()=>parseWebUiMessage('{"type":"resize","height":"200"}'));
 
 async function checkHtmlAnnotation(page) {
-  await page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  await navigate(page, 'none');
   await page.evaluate(() => {
     const channel = new MessageChannel();
     window.annotationMessages = [];
@@ -77,8 +99,8 @@ async function checkHtmlAnnotation(page) {
   const requests=[];await page.route('**/*',route=>{requests.push(route.request().url());route.abort();});
   async function mount(values,specOverride=spec,expectedError='',preflight=false,snapshotMode=false,automation=false,panelProbe,panel,placement=!!panel){
    // ArkWeb loadData navigates to a new document for each mounted host.
-   await page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-   await page.evaluate(({spec,values,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement})=>{
+   const charts = await navigate(page, specOverride.library);
+   await page.evaluate(({spec,values,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement,charts})=>{
     window.messages=[];window.saved=values;window.failSave=false;window.probeState={value:{count:9},revision:'initial'};window.placementState={value:null,revision:'initial'};
     const channel=new MessageChannel();window.nativePort=channel.port1;
     channel.port1.onmessage=event=>{const data=JSON.parse(event.data);window.messages.push(data);
@@ -95,8 +117,12 @@ async function checkHtmlAnnotation(page) {
       else {window.saved=data.values;channel.port1.postMessage(JSON.stringify({type:'ack',id:data.id,values:data.values}));}
     }};
     window.postMessage('tinybot-web-port','*',[channel.port2]);
-    channel.port1.postMessage(JSON.stringify({type:'init',spec,values,active:true,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement}));
-   },{spec:specOverride,values,preflight,autoHeight:webUiAutoHeight(specOverride),snapshotMode,automation,panelProbe,panel,placement});
+    const size = 128 * 1024;
+    for (let i = 0; charts && i < charts.script.length; i += size) {
+      channel.port1.postMessage(JSON.stringify({ type: 'chartAssetChunk', chunk: charts.script.slice(i, i + size) }));
+    }
+    channel.port1.postMessage(JSON.stringify({type:'init',spec,values,active:true,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement,chartFont:charts?.font}));
+   },{spec:specOverride,values,preflight,autoHeight:webUiAutoHeight(specOverride),snapshotMode,automation,panelProbe,panel,placement,charts});
    try { await page.waitForFunction(()=>window.messages.some(m=>m.type==='ready'||m.type==='error')); }
    catch(error){console.error({errors,consoleErrors,frames:page.frames().map(f=>f.url()),host:await page.evaluate(()=>({ready:window.__tinybotHostReady,messages:window.messages}))});throw error;}
    const messages=await page.evaluate(()=>window.messages);
@@ -107,6 +133,23 @@ async function checkHtmlAnnotation(page) {
    }else assert.equal(messages.find(m=>m.type==='error'),undefined,JSON.stringify(messages));
    return page.frames().find(f=>f.parentFrame());
   }
+  const badContext = { resourceManager: { async getRawFileContent() { throw Error('asset read failed'); } } };
+  await assert.rejects(webUiAssets(badContext, 'none'), /asset read failed/);
+  await Promise.all([webUiAssets(context, 'none'), webUiAssets(context, 'none')]);
+  assert.deepEqual(reads, ['interactive-web/host.js']);
+  const chartFrame = await mount({}, {
+    version: 1, library: 'charts', height: 340, css: '',
+    html: '<canvas id="line" width="300" height="140"></canvas><div id="bars" style="width:300px;height:180px"></div>',
+    js: `new Chart(document.getElementById('line'), {type:'line', data:{labels:['A','B'],datasets:[{data:[3,5]}]},
+      options:{animation:false,responsive:false}});
+      echarts.init(document.getElementById('bars'),null,{renderer:'svg'}).setOption({
+        animation:false,xAxis:{type:'category',data:['A','B']},yAxis:{},series:[{type:'bar',data:[3,5]}]});`
+  });
+  assert.equal(await chartFrame.evaluate(() => Chart.getChart('line').data.datasets[0].data[1]), 5);
+  assert.ok(await chartFrame.locator('#bars svg path').count() > 0);
+  assert.equal(await chartFrame.evaluate(async () => (await document.fonts.load('14px Inter')).length), 1);
+  assert.equal(reads.length, 3);
+  console.log('PASS offline Chart.js and ECharts render in the isolated host after a failed asset read is retried');
   const cardProbe={version:1,library:'none',height:320,html:'<button id="reset">Reset</button><output id="count">9</output>',css:'',js:`
     document.querySelector('#reset').onclick=async()=>{await new Promise(r=>setTimeout(r,450));const s=await tinybot.storage.load();await tinybot.storage.save({count:0},s.revision);document.querySelector('#count').textContent='0';};`};
   const checks=[{action:'click',selector:'#reset'},{action:'text',selector:'#count',value:'0'},{action:'stored',path:'/count',expected:0}];
@@ -383,6 +426,7 @@ async function checkHtmlAnnotation(page) {
   }
   console.log('PASS native-mail browser bridge: click-to-read plain text, scoped UID-only messages, concurrency, permissions, inactive cancellation, stale replies and preview/preflight/snapshot restrictions');
   await mount(begin.state,spec,'',true);
+  assert.equal(reads.length, 4, 'Each offline asset should be read only once');
   console.log('PASS actual Three.js scene passes startup preflight');
   const bad={version:1,html:'',css:'',js:'new THREE.OrbitControls();',library:'three',height:360};
   await mount({},bad,'new OrbitControls(camera, renderer.domElement)',true);

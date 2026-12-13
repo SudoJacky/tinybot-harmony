@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { writeGenerated } = require('../generated.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { build } = require('esbuild');
@@ -49,14 +50,8 @@ async function main() {
   const bundle = result.outputFiles[0].text;
   const notices = 'MathJax 3.2.2\nCopyright (c) 2009-2022 The MathJax Consortium\n\n' +
     fs.readFileSync(require.resolve('mathjax-full/LICENSE'), 'utf8');
-  if (process.argv.includes('--check')) {
-    assert.equal(fs.readFileSync(output, 'utf8'), bundle, 'MathJax bundle is out of date');
-    assert.equal(fs.readFileSync(license, 'utf8'), notices, 'MathJax license is out of date');
-  } else {
-    fs.mkdirSync(path.dirname(output), { recursive: true });
-    fs.writeFileSync(output, bundle);
-    fs.writeFileSync(license, notices);
-  }
+  writeGenerated(output, bundle);
+  writeGenerated(license, notices);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

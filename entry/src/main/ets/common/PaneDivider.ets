@@ -22,13 +22,13 @@ export struct PaneDivider {
   onReset: () => void = () => {};
 
   aboutToDisappear(): void {
-    if (this.desktop && (this.hover || this.active)) { this.getUIContext().getCursorController().restoreDefault(); }
+    if (this.hover || this.active) { this.getUIContext().getCursorController().restoreDefault(); }
   }
 
   private finish(cancelled: boolean): void {
     if (!this.active) { return; }
     this.active = false;
-    if (this.desktop && !this.hover) { this.getUIContext().getCursorController().restoreDefault(); }
+    if (!this.hover) { this.getUIContext().getCursorController().restoreDefault(); }
     this.onResizeEnd(cancelled);
   }
 
@@ -47,7 +47,7 @@ export struct PaneDivider {
       Column().width(this.collapseArmed ? 5 : 3).height(56).borderRadius(3).backgroundColor(this.appearance.accent)
         .opacity(this.collapseArmed ? 1 : this.active || this.focused ? 0.9 : this.hover ? 0.5 : 0.16)
         .animation({ duration: this.appearance.effectStrength > 0 ? Motion.desktop : 0, curve: Motion.standard })
-    }.id(this.compId).width(12).height('100%')
+    }.id(this.compId).width('100%').height('100%')
     .backgroundColor(Color.Transparent)
     .onHover((hover: boolean) => {
       this.hover = hover;
@@ -66,7 +66,7 @@ export struct PaneDivider {
     })
     .accessibilityText(this.label)
     .gesture(GestureGroup(GestureMode.Exclusive,
-      PanGesture({ fingers: 1, isFingerCountLimited: true, direction: PanDirection.Horizontal, distance: 4 })
+      PanGesture({ fingers: 1, isFingerCountLimited: true, direction: PanDirection.Horizontal, distance: this.desktop ? 2 : 4 })
       .onActionStart(() => { this.active = true; this.onResizeStart(); })
       .onActionUpdate((event: GestureEvent) => { if (this.active) { this.onResize(event.offsetX); } })
       .onActionEnd((event: GestureEvent) => { if (this.active) { this.onResize(event.offsetX); this.finish(false); } })

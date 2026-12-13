@@ -4,8 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 function methods(file, component, names) {
   const source = path.join(root, 'entry/src/main/ets', file + '.ets');
   const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets', file + '.ts');
@@ -16,10 +15,10 @@ function methods(file, component, names) {
 }
 class SendFrame { constructor(action) { this.action = action; } onFrame() { this.action(); } }
 const globals = { exports: {}, SendFrame, Set, clearTimeout, Edge: { Bottom: 'bottom' }, curves: { springMotion: (...args) => args } };
-vm.runInNewContext(ts.transpileModule(`
+vm.runInNewContext(compileScript(`
 class Bubble { ${methods('common/SendBubbleMotion', 'SendBubbleMotion', ['aboutToAppear', 'aboutToDisappear', 'launch'])} }
 class Panel { ${methods('views/ChatPanel', 'ChatPanel', ['send', 'finishSendFlight', 'historyEnd', 'hasNewerMessages'])} }
-exports.Bubble = Bubble; exports.Panel = Panel;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
+exports.Bubble = Bubble; exports.Panel = Panel;`), globals);
 function bubble(origin) {
   const frames = [], animations = [];
   const value = Object.assign(new globals.exports.Bubble(), { origin, bubbleId: 'bubble', started: false,

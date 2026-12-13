@@ -119,8 +119,7 @@ export function targetPath(source, relationship) {
   return parts.join('/');
 }
 
-export function related(entries, source, type, id) {
-  const document = xml(entries, relPath(source));
+export function related(entries, source, type, id, document = xml(entries, relPath(source))) {
   const links = elements(document, PACKAGE_REL, 'Relationship').filter((item) =>
     item.getAttribute('Type') === OFFICE_REL + '/' + type && (id === undefined || item.getAttribute('Id') === id));
   if (links.length !== 1) throw new Error('Missing or ambiguous Office relationship: ' + type);

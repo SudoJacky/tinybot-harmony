@@ -1,8 +1,7 @@
 // Run after a Debug build. Exercise emitted ArkUI methods at native callback boundaries.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
-const ts = require(path.join(process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio'),
-  'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 function methods(relative, names, className = path.basename(relative)) {
   const file = debugArtifact(relative);
   const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -11,22 +10,109 @@ function methods(relative, names, className = path.basename(relative)) {
 }
 function compile(source, globals = {}) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule('class Probe {' + source + '} exports.Probe = Probe;', {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports, ...globals });
+  vm.runInNewContext(compileScript('class Probe {' + source + '} exports.Probe = Probe;'), { exports, ...globals });
   return exports.Probe;
 }
 const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
 (async () => {
+  const moved = [], post = [], rowErrors = [];
+  let anchorY = 5600;
+  const frame = (y, height) => ({ getPositionToWindow: () => ({ y }), getMeasuredSize: () => ({ height: height * 3.5 }) });
+  const HitPanel = compile(methods('views/ChatPanel', ['locate', 'alignHit', 'positionHit', 'hitAnchor', 'codeLayoutChanged', 'measuredRow']), {
+    ChatLayoutFrame: class { constructor(callback) { this.callback = callback; } }, Space: { md: 12, sm: 8 },
+    ScrollAlign: { CENTER: 0, START: 1 }, LengthMetrics: { vp: n => n },
+    Diagnostics: { log: (level, module, event, fields) => rowErrors.push([level, module, event, fields.threadId]) }
+  });
+  const anchors = new Map();
+  const hitPanel = Object.assign(new HitPanel(), { pendingHit: 'a', composerMounted: true, topInset: 56,
+    getUniqueId: () => 38, messageSource: { indexOf: () => 13 }, hasEarlierMessages: () => false,
+    messageSearchRequest: 1, app: { active: { id: 'thread' }, searchMessageId: 'a', searchQuery: 'word' }, thread: { id: 'thread' },
+    getUIContext: () => ({ postFrameCallback: f => post.push(f.callback), px2vp: px => px / 3.5,
+      getFrameNodeById: id => id === 'message-list' ? frame(100, 600) : anchors.get(id) }),
+    scroller: { getItemRect: () => ({ height: 0 }), scrollToIndex() {}, scrollBy: (x, y) => moved.push([x, y]) } });
+  anchors.set(hitPanel.hitAnchor(), frame(anchorY, 20));
+  hitPanel.alignHit('a'); post.shift()();
+  assert.deepEqual(moved, [[0, 5182]], 'Offscreen paragraph is centered in the usable area in vp');
+  hitPanel.pendingHit = 'a'; anchorY = 200;
+  anchors.set(hitPanel.hitAnchor(), frame(anchorY, 20));
+  hitPanel.alignHit('a'); post.shift()();
+  assert.equal(moved.length, 1, 'Do not move a visible paragraph');
+  hitPanel.pendingHit = 'a'; anchorY = 950;
+  anchors.set(hitPanel.hitAnchor(), frame(anchorY, 20));
+  hitPanel.alignHit('a'); hitPanel.pendingHit = ''; post.shift()();
+  hitPanel.pendingHit = 'a';
+  hitPanel.alignHit('a'); hitPanel.messageSearchRequest++; post.shift()();
+  assert.equal(moved.length, 1, 'Finger scroll and subsequent search cancel pending layout adjustments');
+  hitPanel.locate(); post.shift()();
+  assert.equal(hitPanel.pendingHit, 'a', 'An old code block must not be reused for a new request in the same row');
+  anchors.set(hitPanel.hitAnchor(), frame(300, 26));
+  hitPanel.alignHit('a'); post.shift()();
+  assert.equal(hitPanel.pendingHit, '');
+  assert.equal(moved.length, 1);
+  hitPanel.scroller.getItemRect = () => ({ height: 10658 });
+  hitPanel.scroller.scrollToIndex = () => assert.fail('Do not flash the middle of a mounted long answer');
+  hitPanel.locate();
+  assert.equal(moved.length, 1);
+  anchors.set(hitPanel.hitAnchor(), frame(-3000, 26));
+  hitPanel.locate();
+  assert.deepEqual(moved[1], [0, -3415]);
+  assert.equal(post.length, 0);
+  anchors.set(hitPanel.hitAnchor(), { ...frame(100, 2400), getCustomProperty: name => {
+    assert.equal(name, 'conversation-text');
+    return { inset: 10, firstLine: () => ({ rect: { top: 3500, bottom: 3570 } }) };
+  } });
+  hitPanel.codeLayoutChanged('other', true);
+  assert.equal(post.length, 0);
+  hitPanel.codeLayoutChanged('a', true); post.shift()();
+  assert.deepEqual(moved[2], [0, 692], 'An expanded code block follows the measured line, including its padding');
+  const remounts = [];
+  anchors.clear();
+  hitPanel.scroller.getItemRect = () => ({ height: 0 });
+  hitPanel.scroller.scrollToIndex = index => remounts.push(index);
+  hitPanel.codeLayoutChanged('a', true); post.shift()();
+  assert.deepEqual(remounts, [13]);
+  anchors.set(hitPanel.hitAnchor(), frame(300, 26));
+  post.shift()();
+  assert.equal(hitPanel.pendingHit, '');
+  assert.equal(post.length, 0);
+  const horizontal = [];
+  const xScroll = { scrollBy: (x, y) => horizontal.push([x, y]), currentOffset: () => ({ xOffset: 20 }) };
+  anchors.set(hitPanel.hitAnchor() + '-viewport', { getPositionToWindow: () => ({ x: 20 }),
+    getMeasuredSize: () => ({ width: 1050 }), getCustomProperty: () => xScroll });
+  let cellX = 460;
+  const cell = { getPositionToWindow: () => ({ x: cellX, y: 200 }), getMeasuredSize: () => ({ width: 280, height: 140 }),
+    getCustomProperty: () => undefined };
+  anchors.set(hitPanel.hitAnchor(), cell);
+  hitPanel.pendingHit = 'a'; hitPanel.positionHit();
+  assert.deepEqual(horizontal, [[330, 0]], 'Bring an offscreen table column into the viewport');
+  cellX = 38; hitPanel.pendingHit = 'a'; hitPanel.positionHit();
+  assert.equal(horizontal.length, 1, 'A visible column stays still');
+  anchors.set(hitPanel.hitAnchor(), { ...cell, getCustomProperty: () => ({
+    firstLine: () => ({ rect: { left: 1750, right: 1890 } }) }) });
+  hitPanel.pendingHit = 'a'; hitPanel.positionHit();
+  assert.deepEqual(horizontal[1], [362, 0], 'Long code lines include text padding and their current scroll offset');
+  const folds = [];
+  hitPanel.scroller.getItemRect = () => ({ y: -972, height: 2387 });
+  hitPanel.scroller.scrollToIndex = (row, _smooth, align, opts) => folds.push([row, align, opts.extraOffset]);
+  hitPanel.codeLayoutChanged('a', false, -800);
+  assert.deepEqual(folds, [[13, 1, 68]], 'Anchor a collapsed header to its position in the message, independent of removed lines');
+  hitPanel.codeLayoutChanged('a', false, 320);
+  assert.equal(folds.length, 1);
+  assert.equal(post.length, 0);
+  hitPanel.scroller.getItemRect = () => { throw new Error('unbound scroller'); };
+  hitPanel.locate();
+  assert.deepEqual(rowErrors, [['warn', 'navigation', 'message_row_measure_failed', 'thread']]);
+  assert.equal(folds.length, 1, 'A detached list must not receive a scroll request');
+  console.log('PASS conversation alignment handles density, long answers, recycled blocks and superseded requests');
   const editorEvents = [];
   const editor = new Proxy({}, { get: (_target, key) => (...args) => {
     if (key === 'create') editorEvents.push({ text: args[0].text });
     if (key === 'onChange' || key === 'onTextSelectionChange') editorEvents.at(-1)[key] = args[0];
   } });
-  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'updateScrollState',
+  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'composerEditorSize', 'shortDesktopWindow', 'draftEnterType', 'canFollowOutput', 'updateScrollState', 'transcriptAreaChanged', 'messageAreaChanged',
     'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
     'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
-    TextArea: editor, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
+    TextArea: editor, EnterKeyType: { NEW_LINE: 8 }, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
     PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, ATTACHMENT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
     Space: { sm: 8 }, LengthMetrics: { vp: value => value },
     ChatLayoutFrame: class { constructor(action) { this.action = action; } onIdle() { this.action(); } }
@@ -70,11 +156,25 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   Object.defineProperty(panel, 'atBottom', { get: () => bottom, set(value) { assert.equal(building, false); bottom = value; } });
   Object.defineProperty(panel, 'followOutput', { get: () => follow, set(value) { assert.equal(building, false); follow = value; } });
   panel.scroller = { isAtEnd: () => atEnd };
+  const scrollFrames = [];
+  panel.getUIContext = () => ({ postFrameCallback: frame => scrollFrames.push(frame) });
   building = true; panel.updateScrollState(); assert.equal(bottom, true);
-  building = false; await drain(); assert.equal(bottom, false);
-  atEnd = true; building = true; panel.updateScrollState(true); assert.equal(follow, false);
-  building = false; await drain(); assert.equal(bottom, true); assert.equal(follow, true);
-  atEnd = false; panel.updateScrollState(); panel.thread.id = 'different'; await drain(); assert.equal(bottom, true);
+  await drain(); assert.equal(bottom, true, 'A microtask can still run inside native rendering');
+  building = false; scrollFrames.shift().onIdle(); assert.equal(bottom, false);
+  atEnd = true; building = true;
+  panel.updateScrollState(true);
+  panel.transcriptAreaChanged({ width: 760, height: 600 }, { width: 760, height: 940 });
+  assert.equal(scrollFrames.length, 1);
+  building = false; scrollFrames.shift().onIdle();
+  assert.equal(bottom, true); assert.equal(follow, false, 'Growing the viewport must not opt the reader back into following');
+  atEnd = false; panel.thread.records = [{ id: 'tail' }]; panel.follow = () => {};
+  panel.messageAreaChanged('tail', { height: 94 }, { height: 141 });
+  scrollFrames.shift().onIdle(); assert.equal(bottom, false, 'Output growing below a paused view exposes the return button');
+  panel.thread.records = [];
+  atEnd = true; building = true; panel.updateScrollState(); panel.updateScrollState(true); panel.updateScrollState();
+  assert.equal(follow, false); assert.equal(scrollFrames.length, 1);
+  building = false; scrollFrames.shift().onIdle(); assert.equal(bottom, true); assert.equal(follow, true);
+  atEnd = false; panel.updateScrollState(); panel.thread.id = 'different'; scrollFrames.shift().onIdle(); assert.equal(bottom, true);
   Object.assign(panel, { composerMounted: true, lifecycle: 0, activeThreadId: 'c', speechThreadId: 'c', voiceRequest: '',
     focusOwner: 0, messageSyncRevision: 0, sendingMessageId: '',
     cancelPlusAction() { assert.equal(building, false); }, cancelAttachmentDrop() { assert.equal(building, false); },
@@ -102,7 +202,8 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     } } });
   const render = () => { layoutReady = true; frames.splice(0).forEach(frame => frame.onIdle()); };
   panel.thread.records = Array.from({ length: 120 }, (_, id) => ({ id }));
-  Object.assign(panel.app, { visibleMessageCount: 60, searchMessageId: '' });
+  Object.assign(panel.app, { visibleMessageCount: 60, searchMessageId: '',
+    clearMessageLocation() { this.searchMessageId = ''; this.searchQuery = ''; this.memorySearch = false; } });
   building = true; panel.syncMessages(); panel.syncMessages(); building = false;
   await drain(); assert.equal(jumps.length, 0); assert.equal(frames.length, 1);
   render(); assert.deepEqual(jumps.pop(), [60, false, 'end'], 'Cold start targets the unmounted tail, accounting for the earlier-messages row');
@@ -151,6 +252,188 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'An offscreen tail does not animate through intervening rows');
   console.log('PASS emitted chat positioning: cold start, lazy tail, history, touch, search, stale callbacks, empty chat and manual jump');
 
+  panel.appearance.effectStrength = 0;
+  itemRect = { y: 0, height: 50 };
+  panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'Disable animated jumps with effects off');
+
+  const Queue = compile(methods('views/InputQueuePanel', ['preview', 'occupied', 'remove']));
+  const queueFocus = [];
+  const Host = compile(methods('views/ChatPanel', ['editQueuedDraft', 'queueDismissed']));
+  const queueHost = Object.assign(new Host(), { showQueue: true, thread: { id: 'active', attachments: [], annotations: [] },
+    app: { active: { id: 'active' }, canQueueInput: true, draft: '' },
+    queueComposerFocus: (...args) => queueFocus.push(args) });
+  const queue = Object.assign(new Queue(), { app: queueHost.app, thread: queueHost.thread,
+    onEdited: (id, text) => queueHost.editQueuedDraft(id, text) });
+  assert.equal(queue.preview('first\nsecond\nthird\nfourth'), 'first\nsecond\nthird…');
+  assert.equal(queue.preview('x'.repeat(95) + '🙂abc'), 'x'.repeat(95) + '🙂…');
+  const pending = { id: 'next', text: 'draft 🏕️' };
+  queue.app.removePendingInput = async () => false;
+  await queue.remove(pending, true); assert.equal(queueHost.showQueue, true);
+  queue.app.removePendingInput = async () => { queue.app.draft = pending.text; return true; };
+  queue.app.draft = 'keep me'; await queue.remove(pending, true);
+  assert.equal(queue.app.draft, 'keep me');
+  queue.app.draft = ''; await queue.remove(pending, true);
+  assert.equal(queueHost.showQueue, false); assert.deepEqual(queueFocus, []);
+  queueHost.queueDismissed(); queueHost.queueDismissed();
+  assert.deepEqual(queueFocus, [[pending.text.length, pending.text]]);
+  queueHost.showQueue = true; queueHost.editQueuedDraft('active', pending.text);
+  queueHost.thread.id = 'another'; queueHost.queueDismissed();
+  assert.equal(queueFocus.length, 1, 'A dismissed queue must not focus a different chat');
+  console.log('PASS queued drafts focus exactly once after a successful withdrawal and actual dismissal');
+
+  const inlineModule = {};
+  vm.runInNewContext(compileModule(fs.readFileSync(debugArtifact('viewmodel/StreamInk'), 'utf8')), { exports: inlineModule });
+  const Prose = compile(methods('views/MarkdownChunkView', ['proseText']), { liveInline: inlineModule.liveInline });
+  const blocks = [{ text: 'prior **line', rows: [] }, { text: '沿着 **鸭', rows: [['**cell']] }];
+  const prose = Object.assign(new Prose(), { model: { blocks }, streaming: true, findText: '' });
+  assert.equal(prose.proseText('1'), '沿着 **鸭**');
+  prose.streaming = false; prose.interrupted = true;
+  assert.equal(prose.proseText('1'), '沿着 **鸭**', 'A stop keeps the in-progress emphasis without changing raw text');
+  assert.equal(prose.proseText('0'), 'prior **line');
+  assert.equal(prose.proseText('1:0:0'), '**cell');
+  prose.findText = '鸭'; assert.equal(prose.proseText('1'), '沿着 **鸭');
+  prose.findText = ''; prose.interrupted = false; assert.equal(prose.proseText('1'), '沿着 **鸭');
+  prose.interrupted = true; blocks[1].text = '**'; assert.equal(prose.proseText('1'), '**');
+  console.log('PASS interrupted inline prose keeps its formatting without altering history, tables or search offsets');
+
+  const ScrollSource = { DRAG: 0, FLING: 1, EDGE_EFFECT: 2, OTHER_USER_INPUT: 3, SCROLL_BAR: 4, SCROLL_BAR_FLING: 5,
+    SCROLLER: 6, SCROLLER_ANIMATION: 7 };
+  const scheduled = new Map();
+  let sequence = 0;
+  const ReplyScroll = compile(methods('common/ReplyScroll', ['userInput', 'toEnd']), { ScrollSource, Edge: { Bottom: 'bottom' } });
+  const Reader = compile(methods('views/ChatPanel', ['readingScroll', 'canFollowOutput', 'follow',
+    'transcriptAreaChanged', 'updateScrollState', 'lastMessageListIndex']), {
+    ReplyScroll, Diagnostics: { recording: false }, ScrollAlign: { END: 'end' },
+    ChatLayoutFrame: class { constructor(action) { this.onIdle = action; } },
+    setTimeout: callback => { scheduled.set(++sequence, callback); return sequence; },
+    clearTimeout: id => scheduled.delete(id) });
+  const followed = [];
+  const reader = Object.assign(new Reader(), { followOutput: true, composerMounted: true, scrollTimer: -1,
+    app: { generating: true }, thread: { id: '1', records: [{}] }, appearance: { effectStrength: 1 },
+    hasNewerMessages: () => false, scroller: { scrollEdge(edge, options) { followed.push([edge, options?.velocity]); } } });
+  const tick = () => { const pending = Array.from(scheduled.values()); scheduled.clear(); pending.forEach(fn => fn()); };
+  for (const source of [ScrollSource.OTHER_USER_INPUT, ScrollSource.SCROLL_BAR, ScrollSource.DRAG, ScrollSource.FLING, ScrollSource.SCROLL_BAR_FLING]) {
+    reader.followOutput = true; reader.pendingHit = 'anchor'; reader.scrollSample = { reachedEnd: true };
+    reader.follow(28); reader.follow(28);
+    assert.equal(scheduled.size, 1);
+    reader.readingScroll(-12, source);
+    assert.equal(reader.followOutput, false);
+    assert.equal(reader.pendingHit, '');
+    assert.equal(reader.scrollSample.reachedEnd, false);
+    assert.equal(scheduled.size, 0, 'An explicit upward scroll cancels a pending follow');
+    reader.follow(28); tick(); assert.equal(followed.length, 0);
+  }
+  reader.followOutput = true;
+  for (const source of [ScrollSource.SCROLLER, ScrollSource.SCROLLER_ANIMATION, ScrollSource.EDGE_EFFECT]) {
+    reader.readingScroll(-30, source);
+  }
+  reader.readingScroll(0, ScrollSource.DRAG);
+  reader.follow(26); tick(); assert.deepEqual(followed.pop(), ['bottom', 360]);
+  reader.follow(204); tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  reader.appearance.effectStrength = 0; reader.follow(26); tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  const wide = { width: 760, height: 600 }, tall = { width: 760, height: 940 };
+  const resizedFrames = [], corrections = [];
+  Object.assign(reader, { transcriptAttached: true, atBottom: true, scrollSample: undefined,
+    hasEarlierMessages: () => true, messageSource: { totalCount: () => 60 },
+    getUIContext: () => ({ postFrameCallback: frame => resizedFrames.push(frame) }) });
+  Object.assign(reader.scroller, { isAtEnd: () => atEnd, scrollToIndex: (...args) => corrections.push(args) });
+  reader.app.generating = false; atEnd = false;
+  reader.transcriptAreaChanged({ width: 0, height: 0 }, wide);
+  reader.transcriptAreaChanged(wide, { ...wide, y: 30 });
+  reader.transcriptAreaChanged(tall, { width: 0, height: 0 });
+  assert.equal(resizedFrames.length, 0, 'First layout, translation and hidden viewports must not reposition the list');
+  reader.follow(24);
+  reader.updateScrollState(true);
+  reader.transcriptAreaChanged(tall, wide);
+  reader.transcriptAreaChanged(wide, { width: 500, height: 600 });
+  assert.equal(resizedFrames.length, 1);
+  assert.equal(corrections.length, 0, 'Do not reposition during layout');
+  resizedFrames.shift().onIdle();
+  assert.deepEqual(corrections.pop(), [60, false, 'end'], 'Rotation targets the tail even if the last row was recycled');
+  assert.equal(reader.atBottom, true, 'The return button should not flash during resize');
+  assert.equal(scheduled.size, 0, 'Resize replaces a stale growth timer');
+  atEnd = true;
+  reader.transcriptAreaChanged(wide, { width: 560, height: 600 });
+  resizedFrames.shift().onIdle();
+  assert.equal(corrections.length, 0, 'No jump when the last message is still visible');
+  atEnd = false;
+  reader.transcriptAreaChanged(tall, wide);
+  reader.readingScroll(-24, ScrollSource.DRAG);
+  resizedFrames.shift().onIdle();
+  assert.equal(reader.atBottom, false, 'Reading takes precedence even after scheduling the resize');
+  reader.followOutput = true;
+  for (const [owner, key, value] of [[reader, 'editingMessage', 'edit'], [reader, 'sendingMessageId', 'sending'],
+    [reader, 'hasNewerMessages', () => true], [reader.app, 'searchMessageId', 'hit'], [reader, 'transcriptAttached', false]]) {
+    const original = owner[key]; owner[key] = value;
+    reader.transcriptAreaChanged(tall, wide);
+    resizedFrames.shift().onIdle();
+    owner[key] = original;
+  }
+  assert.equal(corrections.length, 0, 'Preserve user scroll, edit, send, history, search and detached states');
+  console.log('PASS resize coalesces after layout, anchors a recycled tail and respects user scroll and navigation');
+  reader.follow(); reader.thread.id = '2'; tick();
+  reader.follow(); reader.app.searchMessageId = 'search'; tick();
+  reader.app.searchMessageId = ''; reader.follow(); reader.composerMounted = false; tick();
+  assert.equal(followed.length, 0);
+  console.log('PASS wheel, scrollbar and touch pause a live reply, with bounded velocity and no cross-thread scroll');
+
+  const Side = compile(methods('views/SideChatPanel', ['running', 'canSend', 'plainEnter', 'send', 'submit',
+    'focusNewChat', 'readingScroll', 'latest', 'follow', 'editorKey', 'aboutToDisappear']), {
+    ReplyScroll, EnterKeyType: { Send: 'send' }, KeyType: { Down: 'down' },
+    KeyCode: { KEYCODE_S: 83, KEYCODE_J: 74 }, handleDraftEnter: () => false,
+    setTimeout: callback => { scheduled.set(++sequence, callback); return sequence; },
+    clearTimeout: id => scheduled.delete(id)
+  });
+  const sent = [], focus = [];
+  let finish;
+  const side = Object.assign(new Side(), {
+    desktop: true, enterToSend: true, mounted: true, active: true, firstLayout: true,
+    getUIContext: () => ({ getFocusController: () => ({ requestFocus: id => focus.push(id) }) }),
+    app: { active: { id: 'parent', draft: 'parent note' }, canNavigate: true, runningThreadIds: [],
+      sendSideChat(id) { sent.push(id); return new Promise(resolve => { finish = resolve; }); } },
+    thread: { id: 'child', messages: [], draft: 'follow up' }, scroller: reader.scroller,
+    appearance: { effectStrength: 1 }, scrollTimer: -1
+  });
+  side.focusNewChat(); side.focusNewChat();
+  assert.deepEqual(focus, ['side-chat-draft-child']);
+  const submitSide = (text = 'follow up') => side.submit('send', { text, keepEditableState() {} });
+  side.desktop = false; submitSide(); side.desktop = true;
+  side.enterToSend = false; submitSide(); side.enterToSend = true;
+  side.composing = true; submitSide(); side.composing = false;
+  side.active = false; submitSide(); side.active = true;
+  side.app.active.archived = true; submitSide(); side.app.active.archived = false;
+  submitSide('previous draft'); assert.deepEqual(sent, []);
+  submitSide(); submitSide();
+  assert.deepEqual(sent, ['child']); assert.equal(side.app.active.draft, 'parent note');
+  side.thread.messages.push({ id: 'answer' });
+  side.app.runningThreadIds = ['child'];
+  assert.equal(side.plainEnter(), false);
+  tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  side.follow(36); tick(); assert.deepEqual(followed.pop(), ['bottom', 432]);
+  side.follow(28); side.readingScroll(-24, ScrollSource.OTHER_USER_INPUT);
+  finish(); await drain(); side.app.runningThreadIds = [];
+  side.follow(16); tick();
+  assert.equal(followed.length, 0, 'A completed reply must not pull the side chat to the end');
+  assert.equal(side.sending, false);
+  const stopped = [];
+  side.app.stopSideChat = id => stopped.push(id);
+  const chord = (keyCode, keys = ['Ctrl', 'Shift']) => side.editorKey({ type: 'down', keyCode, stopPropagation() {},
+    getModifierKeyState: ([key]) => keys.includes(key) }, 'beforeIme');
+  assert.equal(chord(74), true);
+  tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
+  side.app.runningThreadIds = ['parent'];
+  assert.equal(chord(83), true, 'A side shortcut must not fall through to the running parent');
+  assert.deepEqual(stopped, []);
+  side.app.runningThreadIds.push('child');
+  assert.equal(chord(83, ['Ctrl']), false);
+  assert.equal(chord(83, ['Ctrl', 'Alt', 'Shift']), false);
+  assert.equal(chord(83), true);
+  assert.deepEqual(stopped, ['child']);
+  side.follow(24); side.active = false; tick();
+  side.active = true; side.follow(24); side.aboutToDisappear(); tick();
+  assert.equal(scheduled.size, 0); assert.equal(followed.length, 0);
+  console.log('PASS side chat preserves composition, addresses the active child once and respects reading during completion');
+
   const ResponsiveIcon = compile(methods('common/Widgets', ['updateStateVars'], 'IconButton'));
   let diameter = 44, animatedIcon, chevron;
   const icon = Object.assign(new ResponsiveIcon(), {
@@ -181,11 +464,11 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
         for (const key of ['icon', 'chevron', 'tint', 'fill', 'ghost', 'disabled', 'label']) { this['__' + key] = { reset() {} }; }
       }
     },
-    __Common__: { create() {}, bindPopup() {}, pop() {} }, ViewPU: { create() {} },
+    __Common__: { create() {}, onAreaChange() {}, bindPopup() {}, pop() {} }, ViewPU: { create() {} },
     Placement: { TopLeft: 0 }, BlurStyle: { NONE: 0 }, t: value => value
   });
   const composer = Object.assign(new AddButton(), { workbench: false, showPlus: false, showPlusMenu: false, thread: {}, app: { saveError: '' },
-    speechActive: () => false, plusMenu() {},
+    speechActive: () => false, plusMenu() {}, controlMenuMotion() {},
     observeComponentCreation2(callback, component) {
       if (component.name === 'IconButton') { updateAddButton = () => callback(1, false); }
       callback(1, true);

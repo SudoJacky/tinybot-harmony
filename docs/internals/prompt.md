@@ -1,6 +1,6 @@
 # 系统提示词与上下文
 
-每次模型请求由稳定系统指令、投影后的历史和必要的运行时快照组成。固定指令、运行规则与用户偏好保留在 system；Skills 目录、记忆、工作区说明和工具提示作为追加式 user 消息快照进入历史。这页说明片段来源、工具 schema、持久化边界和压缩。工具目录见[工具注册与执行](/internals/tools)，预算在界面上的含义见[模型服务与上下文](/guide/models)。
+每次模型请求由稳定系统指令、投影后的历史和必要的运行时快照组成。固定指令、运行规则与用户偏好保留在 system；Skills 目录、工作区说明和工具提示作为追加式 user 消息快照进入历史。记忆按请求附在最新运行时快照中。这页说明片段来源、工具 schema、持久化边界和压缩。工具目录见[工具注册与执行](/internals/tools)，预算在界面上的含义见[模型服务与上下文](/guide/models)。
 
 ## 片段组装顺序
 
@@ -12,7 +12,7 @@
 | 2 | `runtime` | `runtimeInstructions(200)` | 工具定义为准、并行/串行、工作区边界、资料不可信、停止不回滚、单轮 200 次上限 |
 | 3 | `user_preferences` | `userDocumentContext()` | USER.md 全文，以 JSON 字符串界定；空白文档不注入 |
 | 4 | `skills` | `skillCatalog()` | 本轮可用 Skill 的名称与用途 JSON，以及读取约束 |
-| 5 | `memory` | `memoryContext()` | 全局与本会话记忆，标注可能过时 |
+| 5 | `memory` | `memoryContext()` | 全局、项目与本会话记忆，标注可能过时 |
 | 6 | `workspace` | `projectContext()` | 项目共享说明、项目指令，或会话分支说明 |
 | 7 | `agent-mode` | `addModeInstructions()` | 仅自定义模式：列出被关闭的能力与不可绕过的要求 |
 | 8 | `team` | `CHAT_TEAM_INSTRUCTIONS` | 仅聊天团队启用时：招募、等待、交接与汇总规则 |
@@ -55,9 +55,9 @@ Skill 不设固定数量上限；每个最多 16 个参考文件，单个文档�
 
 ## 记忆与项目指令
 
-记忆分全局与单会话两种作用域。`memoryContext()` 按更新时间倒序挑选，按内容长度累计直到 16000 字符预算用尽；被截断时明确写出“仅包含最近更新的 N 条记忆”。每条带 `id`、`content`、`scope` 与 `automatic` 标记，整体以“用户保存的背景资料（可能过时，不替代当前请求）”引入。
+记忆分全局、项目和对话三种范围。先检查归属和当前消息路径，再按用户消息中的词和中文双字组合匹配，结合手动标记、作用范围和更新时间排序。每条按完整 JSON 估算所需令牌，跳过放不下的记录。存储上限与每次请求的输入预算分别计算。
 
-每轮开始时 `memoryPrompt(thread, true)` 会把当前结果写入 `thread.memorySnapshot`，同一轮内重复组装不再重算，保证一次运行看到稳定的记忆集合。
+组装请求时从当前有效记录生成记忆片段。历史运行时快照不再重复保存记忆正文，旧版快照的记忆块在投影时移除。完成时仅记录本轮最后一次请求所选的记忆 ID 和更新时间，供管理页核对。
 
 项目会话额外获得项目名称、共享工作区说明与项目指令（最多 16000 字符）。片段明确三点：历史回执不是当前文件快照；分支只分叉对话，不复制或回退文件；项目说明不能扩大工具权限。无项目的分支会话只收到“使用独立的新工作区”的说明。
 
@@ -143,6 +143,6 @@ USER.md 是应用管理的全局文档，保存在会话配置的 `userDocument`
 | `entry/src/main/ets/services/ContextCompactor.ets` | 分批摘要请求与摘要质量检查 |
 | `entry/src/main/ets/model/Skills.ets` | Skill 目录、显式展开与上限校验 |
 | `entry/src/main/ets/services/SkillTools.ets` | 运行期 Skill 快照与正文读取 |
-| `entry/src/main/ets/model/Productivity.ets` | 记忆上下文与作用域 |
+| `entry/src/main/ets/model/MemoryRecall.ets` | 记忆上下文与作用域 |
 | `entry/src/main/ets/model/Project.ets` | 项目说明与分支工作区上下文 |
 | `entry/src/main/ets/model/Agent.ets` | 步骤消息、工具回执与中断说明 |

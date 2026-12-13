@@ -1,10 +1,9 @@
 // Plan projection and emitted ArkUI callback regressions; native painting is tested separately.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(path.join(studio,'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root=path.resolve(__dirname,'../entry/src/main/ets'),cache=new Map();
 function load(file){file=path.resolve(file.endsWith('.ets')?file:file+'.ets');if(cache.has(file))return cache.get(file);const exports={};cache.set(file,exports);
-  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021,experimentalDecorators:true}}).outputText;
+  const code=compileModule(fs.readFileSync(file,'utf8'), { decorators: true });
   vm.runInNewContext(code,{exports,Observed:cls=>cls,require:id=>load(path.resolve(path.dirname(file),id))},{filename:file});return exports;}
 const {MessageViewModel,ThreadViewModel}=load(path.join(root,'viewmodel/SessionViewModels'));
 const {persistentTool}=load(path.join(root,'model/ProcessPresentation'));
@@ -75,7 +74,7 @@ if (!process.argv.includes('--model-only')) {
     if(property==='pop')return;const id=currentView.current;let node=currentView.nodes.get(id);if(!node){node={type,elementId:id};currentView.nodes.set(id,node);}node[property==='create'?'value':property]=args[0];
   }});
   for(const name of ['ButtonType','Color','HorizontalAlign','VerticalAlign','FontWeight','TextOverflow','TextDecorationType','CopyOptions','BarState','Alignment'])globals[name]={};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,globals,{filename:emitted});
+  vm.runInNewContext(compileModule(fs.readFileSync(emitted,'utf8')),globals,{filename:emitted});
   const {ChatPlanPanel}=globals.exports;
   const mounted=(data=message())=>{const model=new MessageViewModel(data),panel=new ChatPlanPanel(null,{plan:model.plan});panel.initialRender();return {model,panel,data};};
   const change=(f,value,status='generating')=>{f.data=message('reply',[tool('update-'+serial,value)],status);f.model.update(f.data);f.panel.flush();};

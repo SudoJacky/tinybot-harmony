@@ -2,7 +2,7 @@ import { Chevron, CHEVRON_SIZE, ChevronDirection } from './Chevron';
 import { AppearanceStyle } from './AppearanceStyle';
 import { systemMaterialAttribute } from './MaterialAttributes';
 import { t } from '../model/I18n';
-import { Btn, Font, Motion, Radius, Space, Styles } from './Theme';
+import { Btn, Font, Motion, Radius, Space, Styles, gradientColor } from './Theme';
 import { LiquidToggle } from './LiquidToggle';
 import { AnimatorResult, ColorMetrics, uiMaterial } from '@kit.ArkUI';
 import { SegmentFrame, SegmentedMotion } from './SegmentedMotion';
@@ -131,8 +131,22 @@ export struct GroupCard {
 
 @Component
 export struct RowDivider {
+  inset: number = Space.lg;
   build() {
-    Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: Space.lg })
+    Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: this.inset })
+  }
+}
+
+@Component
+export struct SettingsGlyph {
+  @Prop icon: Resource;
+  @Prop tint: ResourceColor;
+
+  build() {
+    Stack() {
+      SymbolGlyph(this.icon).fontSize(18).fontColor([this.tint])
+    }.width(30).height(30).borderRadius(10).backgroundColor(gradientColor(this.tint, 0.11))
+      .accessibilityLevel('no-hide-descendants')
   }
 }
 
@@ -143,6 +157,7 @@ export type RowTrailing = 'chevron' | 'select' | 'expand';
 // Tappable list row with a trailing value and mark.
 @Component
 export struct NavRow {
+  @Prop iconTint: ResourceColor | undefined = undefined;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop title: string = '';
   @Prop titleFont: string = '';
@@ -169,26 +184,29 @@ export struct NavRow {
 
   build() {
     Row({ space: Space.md }) {
-        if (this.image || this.icon || this.animatedIcon) {
-          Stack() {
-            if (this.animatedIcon) {
-              AnimatedIcon({ iconName: this.animatedIcon, iconSize: 20, tint: $r('app.color.text_secondary'),
-                interacting: !this.disabled && this.iconHovered, pressed: !this.disabled && this.iconPressed })
-            } else if (this.image) {
-              if (this.tintImage) {
-                Image(this.image).width(28).height(28).objectFit(ImageFit.Contain)
-                  .fillColor(this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_primary'))
-              } else {
-                Image(this.image).width(28).height(28).objectFit(ImageFit.Contain).opacity(this.muted ? 0.5 : 1)
-              }
-            } else if (this.icon) {
-              SymbolGlyph(this.icon).fontSize(20)
-                .fontColor([this.accent ? this.appearance.accent : this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_secondary')])
+      if (this.icon && this.iconTint && !this.image && !this.animatedIcon) {
+        SettingsGlyph({ icon: this.icon, tint: this.iconTint })
+      } else if (this.image || this.icon || this.animatedIcon) {
+        Stack() {
+          if (this.animatedIcon) {
+            AnimatedIcon({ iconName: this.animatedIcon, iconSize: 20, tint: $r('app.color.text_secondary'),
+              interacting: !this.disabled && this.iconHovered, pressed: !this.disabled && this.iconPressed })
+          } else if (this.image) {
+            if (this.tintImage) {
+              Image(this.image).width(28).height(28).objectFit(ImageFit.Contain)
+                .fillColor(this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_primary'))
+            } else {
+              Image(this.image).width(28).height(28).objectFit(ImageFit.Contain).opacity(this.muted ? 0.5 : 1)
             }
-          }.width(28).height(28).accessibilityLevel('no-hide-descendants')
+          } else if (this.icon) {
+            SymbolGlyph(this.icon).fontSize(20)
+              .fontColor([this.accent ? this.appearance.accent : this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_secondary')])
+          }
+        }.width(28).height(28).accessibilityLevel('no-hide-descendants')
       }
       Column({ space: 3 }) {
-        Text(this.title).fontFamily(this.titleFont || this.appearance.fontFamily).fontSize(Font.body).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.title).fontFamily(this.titleFont || this.appearance.fontFamily).fontSize(Font.body)
+          .maxLines(this.iconTint ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(this.accent ? this.appearance.accent : this.muted ? $r('app.color.text_secondary') : $r('app.color.text_primary'))
           .fontWeight(this.accent ? FontWeight.Medium : FontWeight.Normal)
         if (this.subtitle.length > 0) {
@@ -210,7 +228,8 @@ export struct NavRow {
         SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.appearance.accent]).opacity(this.active ? 1 : 0)
       } else if (this.trailing === 'expand') {
         Chevron({ pointing: 'down' })
-          .rotate({ angle: this.active ? 180 : 0 }).animation({ duration: Motion.fast, curve: Motion.standard })
+          .rotate({ angle: this.active ? 180 : 0 })
+          .animation(this.appearance.effectStrength > 0 ? { duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard } : null)
       } else if (!this.accent) {
         Chevron({ pointing: 'right' })
       }
@@ -241,6 +260,7 @@ export struct NavRow {
 
 @Component
 export struct SwitchRow {
+  @Prop iconTint: ResourceColor | undefined = undefined;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop title: string = '';
   @Prop titleFont: string = '';
@@ -254,7 +274,9 @@ export struct SwitchRow {
 
   build() {
     Row({ space: Space.md }) {
-      if (this.icon) {
+      if (this.icon && this.iconTint) {
+        SettingsGlyph({ icon: this.icon, tint: this.iconTint })
+      } else if (this.icon) {
         Stack() {
           SymbolGlyph(this.icon).fontSize(20).fontColor([$r('app.color.text_secondary')])
         }.width(28).height(28).accessibilityLevel('no-hide-descendants')
@@ -315,8 +337,8 @@ export struct Banner {
     .width('100%').padding({ left: Space.md, right: Space.xs, top: 6, bottom: 6 }).constraintSize({ minHeight: 44 })
     .borderRadius(Radius.md)
     .backgroundColor(this.danger ? $r('app.color.danger_container') : $r('app.color.surface_variant'))
-    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 8 }))
-      .animation({ duration: Motion.medium, curve: Motion.enter }))
+    .transition(this.appearance.effectStrength > 0 ? (IS_PC ?
+      TransitionEffect.OPACITY.animation({ duration: Motion.desktop, curve: Motion.standard }) : Motion.rise()) : TransitionEffect.IDENTITY)
   }
 }
 
@@ -447,13 +469,14 @@ export struct Segmented {
     }
     if (Math.abs(from.left - target.left) + Math.abs(from.right - target.right) < 0.01) return;
     const generation = this.generation;
+    const stretch = !IS_PC && this.appearance.effectStrength > 0.35;
     const animator = this.getUIContext().createAnimator({
-      duration: SegmentedMotion.duration, easing: 'linear', delay: 0, fill: 'forwards',
+      duration: SegmentedMotion.duration(IS_PC, this.appearance.effectStrength), easing: 'linear', delay: 0, fill: 'forwards',
       direction: 'normal', iterations: 1, begin: 0, end: 1
     });
     animator.onFrame = (progress: number): void => {
       if (generation !== this.generation) return;
-      const frame = SegmentedMotion.sample(from, target, progress);
+      const frame = SegmentedMotion.sample(from, target, progress, stretch);
       this.thumbLeft = frame.left;
       this.thumbRight = frame.right;
     };
@@ -488,7 +511,9 @@ export struct Segmented {
             .fontWeight(index === this.selected ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(index === this.selected ?
               this.accentThumb ? this.appearance.onAccentContainer : $r('app.color.text_primary') : $r('app.color.text_secondary'))
-            .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
+            .animation(this.appearance.effectStrength > 0 ? { duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard } : null)
+            .borderRadius(this.trackRadius - SEGMENT_TRACK_INSET).focusable(true).focusOnTouch(false)
+            .hoverEffect(HoverEffect.Highlight).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .accessibilityText(this.options[index]).accessibilitySelected(index === this.selected)
             .onClick(() => this.onSelect(index))
         }, (index: number) => String(index))
@@ -615,7 +640,8 @@ export struct ThinkingLine {
     }
     .constraintSize({ maxWidth: '100%' }).flexShrink(1)
     .accessibilityText(this.label)
-    .transition(TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }))
+    .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY.animation({
+      duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard }) : TransitionEffect.IDENTITY)
     .onVisibleAreaChange([0], (visible: boolean) => this.visibilityChanged(visible))
   }
 }

@@ -1,7 +1,6 @@
 // Run the actual browser module and agent loop with controlled, observable browser effects.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src'), cache = new Map();
 let actionTimers;
 const nativeResult = { type: 3, value: '', controllers: 0 };
@@ -35,9 +34,7 @@ function load(file) {
   const exports = {}; cache.set(file, exports);
   let source = fs.readFileSync(file, 'utf8');
   if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, TouchType, console,
+  vm.runInNewContext(compileModule(source, { decorators: true }), { exports, Observed: cls => cls, TouchType, console,
     setTimeout: (fn, delay) => actionTimers ? actionTimers.schedule(fn, delay) : setTimeout(fn, delay),
     clearTimeout: id => actionTimers ? actionTimers.cancel(id) : clearTimeout(id),
     require: id => {

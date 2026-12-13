@@ -1,8 +1,7 @@
 // Real balance service, credential scoping and response validation, without a network/account.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const cache = new Map(), requests = [], logs = [];
 let status = 200, payload, keyReads = 0, networkError, beforeRequest;
 const responses = new Map();
@@ -22,9 +21,7 @@ function load(name) {
   const file = path.resolve(root, name.endsWith('.ets') ? name : name + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: value => value, require: id => {
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Observed: value => value, require: id => {
     if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id));
     assert.ok(kits[id], id); return kits[id];
   } }, { filename: file }); return exports;
@@ -43,7 +40,7 @@ async function checkUi() {
   const pending = [];
   const context = { exports: {}, supportsProviderBalance, ...load('services/ProviderBalanceCache'),
     queryProviderBalance: () => new Promise(resolve => pending.push(resolve)) };
-  vm.runInNewContext(ts.transpileModule(`class Card { ${methods} } exports.Card=Card;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, context);
+  vm.runInNewContext(compileScript(`class Card { ${methods} } exports.Card=Card;`), context);
   const make = () => Object.assign(new context.exports.Card(), { draft: {...draft}, profiles: [], disabled:false, active:true,
     generation:0, loading:false, alive:true, queriedOnEntry:false, canQuery:true, error:'' });
   const card = make();

@@ -8,13 +8,26 @@ function add(parent, tag, attributes, label) {
   return element;
 }
 
-function short(label, maximum) {
-  const chars = Array.from(label);
-  return chars.length > maximum ? chars.slice(0, maximum - 1).join('') + '…' : label;
-}
+const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4, notation: 'compact' });
+let metrics;
 
-function format(value) {
-  return new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4, notation: 'compact' }).format(value);
+// Work in normalized coordinates so a large negative and positive pair cannot overflow the range.
+function chartAxis(values) {
+  const low = Math.min(0, ...values), high = Math.max(0, ...values);
+  const scale = Math.max(-low, high) || 1;
+  const range = high / scale - low / scale || 1;
+  const unit = Math.pow(10, Math.floor(Math.log10(scale) + Math.log10(range / 4))) / scale || 1;
+  let step = unit * ([1, 2, 2.5, 5, 10].find(n => n * unit >= range / 4 - 1e-12) ?? 10);
+  if (values.every(Number.isInteger) && scale <= 10) step = Math.ceil(step * scale) / scale;
+  const first = Math.floor(low / scale / step + 1e-10);
+  const last = Math.max(first + 1, Math.ceil(high / scale / step - 1e-10));
+  const ticks = Array.from({ length: last - first + 1 }, (_, i) => {
+    const value = (first + i) * step * scale;
+    const bounded = Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, value));
+    const label = format.format(bounded);
+    return label.length > 12 ? bounded.toExponential(2) : label;
+  });
+  return { first, last, ticks, offset: value => (value / scale / step - first) / (last - first) };
 }
 
 export function drawSlideChart(box, chart, theme) {
@@ -24,10 +37,23 @@ export function drawSlideChart(box, chart, theme) {
     const value = chart.colors[index % chart.colors.length];
     return '#' + (theme?.[value] || (/^[\da-f]{6}$/i.test(value) ? value : '207F78'));
   };
-  const svg = add(box, 'svg', { viewBox: '0 0 640 360', 'aria-hidden': 'true',
-    'font-family': theme?.fontFace || 'system-ui, sans-serif' });
-  if (chart.title) add(svg, 'text', { x: 16, y: 26, fill: text, 'font-size': 22, 'font-weight': 700 }, short(chart.title, 49));
-  const top = chart.title ? 48 : 18;
+  const face = theme?.fontFace || 'system-ui, sans-serif';
+  const svg = add(box, 'svg', { viewBox: '0 0 640 360', 'aria-hidden': 'true', 'font-family': face });
+  metrics ??= document.createElement('canvas').getContext('2d');
+  const fit = (value, size, width, weight = 400) => {
+    metrics.font = weight + ' ' + size + 'px ' + face;
+    if (metrics.measureText(value).width <= width) return value;
+    const parts = Array.from(value);
+    let low = 0, high = parts.length;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (metrics.measureText(parts.slice(0, middle).join('') + '…').width <= width) low = middle;
+      else high = middle - 1;
+    }
+    return parts.slice(0, low).join('') + '…';
+  };
+  if (chart.title) add(svg, 'text', { x: 12, y: 27, fill: text, 'font-size': 24, 'font-weight': 700 }, fit(chart.title, 24, 616, 700));
+  const top = chart.title ? 58 : 18;
   if (chart.chart === 'doughnut') {
     const values = chart.series[0].values;
     const max = Math.max(...values);
@@ -49,46 +75,48 @@ export function drawSlideChart(box, chart, theme) {
       visible.forEach((label, index) => {
         const y = top + index * 21 + 15;
         add(svg, 'circle', { cx: 395, cy: y - 4, r: 5, fill: color(index) });
-        add(svg, 'text', { x: 407, y, fill: text, 'font-size': 14 }, short(label, 21));
+        add(svg, 'text', { x: 407, y, fill: text, 'font-size': 16 }, fit(label, 16, 220));
       });
     }
     return;
   }
-  const left = 60;
-  const bottom = chart.legend ? 287 : 314;
-  const plotWidth = 558;
-  const values = chart.series.flatMap((item) => item.values);
-  const low = Math.min(0, ...values), high = Math.max(0, ...values);
-  const scale = Math.max(Math.abs(low), Math.abs(high), 1);
-  const span = (high / scale - low / scale) || 1;
-  const y = (value) => bottom - (value / scale - low / scale) / span * (bottom - top);
-  for (let index = 0; index <= 4; index++) {
-    const value = (low / scale + span * index / 4) * scale;
-    const lineY = bottom - (bottom - top) * index / 4;
-    add(svg, 'line', { x1: left, x2: left + plotWidth, y1: lineY, y2: lineY, stroke: muted, 'stroke-opacity': 0.24 });
-    add(svg, 'text', { x: left - 8, y: lineY + 4, fill: muted, 'font-size': 12, 'text-anchor': 'end' }, format(value));
-  }
+  const axis = chartAxis(chart.series.flatMap((item) => item.values));
+  metrics.font = '16px ' + face;
+  const left = Math.max(44, Math.ceil(Math.max(...axis.ticks.map(text => metrics.measureText(text).width))) + 20);
+  const bottom = chart.legend ? 280 : 318;
+  const plotWidth = 626 - left;
+  const y = (value) => bottom - axis.offset(value) * (bottom - top);
+  axis.ticks.forEach((label, index) => {
+    const lineY = bottom - (bottom - top) * index / (axis.last - axis.first);
+    const baseline = index + axis.first === 0;
+    add(svg, 'line', { x1: left, x2: left + plotWidth, y1: lineY, y2: lineY, stroke: muted,
+      'stroke-opacity': baseline ? .5 : .19, 'stroke-width': baseline ? 1.5 : 1 });
+    add(svg, 'text', { x: left - 10, y: lineY + 5, fill: muted, 'font-size': 16, 'text-anchor': 'end' }, label);
+  });
   const step = plotWidth / chart.categories.length;
   const labelStep = Math.ceil(chart.categories.length / 8);
   chart.categories.forEach((label, index) => {
-    if (index % labelStep === 0) add(svg, 'text', { x: left + step * (index + 0.5), y: bottom + 20,
-      fill: text, 'font-size': 12, 'text-anchor': 'middle' }, short(label, 10));
+    if (index % labelStep) return;
+    const x = left + step * (index + .5);
+    const width = Math.min(step * labelStep - 8, 2 * Math.min(x, 638 - x));
+    add(svg, 'text', { x, y: bottom + 25, fill: text, 'font-size': 16, 'text-anchor': 'middle' }, fit(label, 16, width));
   });
   chart.series.forEach((item, index) => {
     const stroke = color(index);
     if (chart.chart === 'bar') {
-      const width = step * 0.8 / chart.series.length;
-      item.values.forEach((value, position) => add(svg, 'rect', { x: left + step * (position + 0.1) + width * index,
+      const width = step * .64 / chart.series.length;
+      item.values.forEach((value, position) => add(svg, 'rect', { x: left + step * (position + .18) + width * index,
         y: Math.min(y(value), y(0)), width: Math.max(1, width - 1), height: Math.abs(y(value) - y(0)), fill: stroke }));
     } else {
       const points = item.values.map((value, position) => [left + step * (position + 0.5), y(value)]);
-      add(svg, 'polyline', { points: points.map((point) => point.join(',')).join(' '), fill: 'none', stroke, 'stroke-width': 3 });
-      for (const [cx, cy] of points) add(svg, 'circle', { cx, cy, r: 4, fill: stroke });
+      add(svg, 'polyline', { points: points.map((point) => point.join(',')).join(' '), fill: 'none', stroke,
+        'stroke-width': 4, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+      for (const [cx, cy] of points) add(svg, 'circle', { cx, cy, r: 5, fill: stroke });
     }
     if (chart.legend) {
       const x = 12 + index * (616 / chart.series.length);
       add(svg, 'circle', { cx: x + 6, cy: 336, r: 5, fill: stroke });
-      add(svg, 'text', { x: x + 18, y: 340, fill: text, 'font-size': 13 }, short(item.name, chart.series.length > 4 ? 9 : 13));
+      add(svg, 'text', { x: x + 18, y: 341, fill: text, 'font-size': 16 }, fit(item.name, 16, 616 / chart.series.length - 26));
     }
   });
 }

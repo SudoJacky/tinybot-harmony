@@ -1,14 +1,11 @@
 // Exercise the actual ArkTS parser and native feedback service with HTTP/AssetStore/preferences boundaries mocked.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const t = (key, values = []) => key.replace(/\{(\d+)\}/g, (_, i) => String(values[i]));
 function load(file, imports) {
   const exports = {};
-  const compiled = ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true }
-  }).outputText;
+  const compiled = compileModule(fs.readFileSync(path.join(root, file), 'utf8'), { decorators: true });
   vm.runInNewContext(compiled, { exports, Error, ArrayBuffer, encodeURIComponent, Observed: value => value,
     require: id => { assert.ok(id in imports, `Unexpected import: ${id}`); return imports[id]; } });
   return exports;
@@ -154,7 +151,7 @@ async function checkUi() {
   const fileLogs = [], fileDiagnostics = new DiagnosticsCollector(); fileDiagnostics.configureLogSink(log => fileLogs.push(log));
   const fileApi = { collectLog: () => 'redacted log for review', saveLog: async () => upload('log'), remove: async () => {},
     pickImages: async () => { throw Object.assign(Error('Internal error'), { code: 777 }); } };
-  vm.runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, { exports, t,
+  vm.runInNewContext(compileScript(code), { exports, t,
     ...detailedErrors, Diagnostics: fileDiagnostics, FeedbackFiles: fileApi });
   const h = await setup(token), dialogs = [];
   const panel = Object.assign(new exports.Page(), { service: h.service, history: false, visible: true, appearance: {},

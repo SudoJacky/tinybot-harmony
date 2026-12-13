@@ -40,16 +40,16 @@ const GUIDE = 'Use await workspace.read(path) for private-workspace bytes or awa
   'shape (shape: rect,roundRect,ellipse,triangle,diamond,hexagon,chevron,rightArrow,star5,line). Text and shapes accept fill,stroke,strokeWidth in points. ' +
   'type:"chart" adds an editable chart with an embedded workbook. Use chart:"bar"|"line"|"doughnut", categories:["Q1","Q2"], series:[{name:"Revenue",values:[12,18]}], optional title, legend and colors. Doughnut uses one nonnegative series. ' +
   'Colors accept six-digit hex or the theme keys background,text,muted,accent,accent2; use none for transparent fill or stroke. ' +
-  'To revise a PPT annotation, read its recorded file version and inspect its slide with office.inspectPptx(bytes,slide). ' +
+  'For PPT annotations, read the recorded file version once per path with await workspace.read(path,version). Check office.inspectPptx(bytes,slide).slideId against the annotation when present. On a stale version or mismatch ask for the target again. ' +
   'Use office.editPptx(bytes,[{slide,objectId,changes:{x,y,fill}}]) when objectId is present, or element:elementId for older annotations. ' +
   'Set a slide background with {slide,background:"#EAF0FC"}, {slide,background:{type:"gradient",start:"#EAF0FC",end:"#8CABDA",angle:45}}, ' +
   '{slide,background:{type:"image",data:imageBytes}} or {slide,background:null} to restore the inherited background. ' +
-  'For slide insertion requests in file_annotations, read the reviewed version with await workspace.read(path, version). On a stale version ask for the target again. ' +
-  'Apply one batch to those original bytes. Every slide number refers to the original slide order. ' +
+  'Apply all approved edits and insertions for the same file in one batch against those bytes. Every slide number refers to the original slide order. Preserve unrelated content and slide comments. ' +
   'Use {slide,insertSlide:{elements:[...]}} to add a page AFTER that original page, or {slide,insert:[...]} to add editable elements to it. ' +
   'Multiply normalized bounds x,w by inspectPptx.width and y,h by inspectPptx.height (inches). Honor insert.type, preset, asset and comment. ' +
   'Use type:"table", rows:[["Name","Cost"],["Plan A",12]] for native editable tables. Ask for missing data instead of inventing it. ' +
-  'Changes may update geometry, text formatting, shape preset, image data or chart data, title, legend and colors; pass {theme} as the third argument for theme changes. ' +
+  'Changes may update geometry, text formatting, shape preset, image data, table rows, chart data, title, legend and colors. Pass {theme} as the third argument for theme changes. ' +
+  'Use changes:{duplicate:{id:"newName",x,y}} to make an editable copy on the same slide. Use changes:{remove:true} only for an object the user asked to delete. ' +
   'Example: const bytes = await workspace.read(input.source); return await workspace.write(input.output, office.editXlsx(bytes,input.edits)); ' +
   'Call present_files for delivery. Await each operation before starting the next; committed writes are kept if later code fails. ' +
   'Limits: 20 MiB total read and 20 MiB total written, 32 operations, 10 seconds of script computation, 120 seconds elapsed, ' +

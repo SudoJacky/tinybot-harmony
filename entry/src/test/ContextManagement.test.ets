@@ -3,7 +3,8 @@ import { AgentTurn, ModelMessage, ModelTurn, ToolDefinition } from '../main/ets/
 import { MessageData, ThreadData, emptyData, parseAppData } from '../main/ets/model/Conversation';
 import { CompactionPlan, estimateContextTokens, estimateTextTokens, planContextCompaction } from '../main/ets/model/ConversationContext';
 import { contextSettings, contextInputBudget } from '../main/ets/model/ContextSettings';
-import { matchingThreads, threadTitle } from '../main/ets/model/SessionManagement';
+import { threadTitle } from '../main/ets/model/SessionManagement';
+import { ChatViewModel, ThreadViewModel } from '../main/ets/viewmodel/ChatViewModel';
 import { compactContext } from '../main/ets/services/ContextCompactor';
 import { prepareSessionContext } from '../main/ets/services/SessionContext';
 import { Cancellation } from '../main/ets/services/Cancellation';
@@ -282,16 +283,21 @@ export default function contextTests(): void {
     it('searchesTitlesAndFullTextAndSeparatesArchives', 0, () => {
       const active = fixture();
       const archived = fixture(); archived.id = 'archived'; archived.archived = true;
-      expect(matchingThreads([active, archived], 'OLD ANSWER', false).length).assertEqual(1);
-      expect(matchingThreads([active, archived], 'context', true)[0].id).assertEqual('archived');
-      expect(matchingThreads([active], 'missing', false).length).assertEqual(0);
+      const app = new ChatViewModel();
+      app.threads = [new ThreadViewModel(active), new ThreadViewModel(archived)];
+      const hits = app.filteredThreads(' OLD ANSWER ', false);
+      expect(hits.length).assertEqual(1);
+      expect(app.threadSearchMatch(hits[0], 'old answer')?.messageId).assertEqual('a1');
+      expect(app.filteredThreads('context', true)[0].id).assertEqual('archived');
+      expect(app.filteredThreads('missing', false).length).assertEqual(0);
     });
     it('pinsBeforeRecencyWithoutMutatingOriginalOrder', 0, () => {
       const old = fixture(); old.id = 'old'; old.pinned = true;
       const recent = fixture(); recent.id = 'recent'; recent.updatedAt = 100;
-      const threads = [recent, old];
-      expect(matchingThreads(threads, '', false)[0].id).assertEqual('old');
-      expect(threads[0].id).assertEqual('recent');
+      const app = new ChatViewModel();
+      app.threads = [new ThreadViewModel(recent), new ThreadViewModel(old)];
+      expect(app.filteredThreads('', false)[0].id).assertEqual('old');
+      expect(app.threads[0].id).assertEqual('recent');
     });
     it('roundTripsDraftsNamesAndArchiveMetadata', 0, () => {
       const data = emptyData();

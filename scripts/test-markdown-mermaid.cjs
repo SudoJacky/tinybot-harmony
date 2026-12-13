@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const fs = require('node:fs');
+const { gunzipSync } = require('node:zlib');
 const { chromium } = require('playwright');
 
 (async () => {
@@ -11,7 +13,13 @@ const { chromium } = require('playwright');
     const errors = [];
     page.on('request', request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(pathToFileURL(path.resolve(__dirname, '../entry/src/main/resources/rawfile/mermaid/index.html')).href);
+    const folder = path.resolve(__dirname, '../entry/src/main/resources/rawfile/mermaid');
+    await page.goto(pathToFileURL(path.join(folder, 'index.html')).href);
+    const library = gunzipSync(fs.readFileSync(path.join(folder, 'mermaid.min.js.gz')));
+    // Execute as a global script, like ArkWeb. A strict eval would scope the bundle's globals locally.
+    const devtools = await page.context().newCDPSession(page);
+    const loaded = await devtools.send('Runtime.evaluate', { expression: library.toString('utf8') + '\n;typeof mermaid.render;' });
+    assert.equal(loaded.result.value, 'function', loaded.exceptionDetails?.text);
     let revision = 0;
     async function render(source, { dark = false, selectable = true, status = 'ok' } = {}) {
       const input = { revision: ++revision, source, dark, selectable, errorLabel: 'Diagram rendering failed' };

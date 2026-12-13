@@ -1,13 +1,12 @@
 // Exercise packaged definitions and the actual install boundary without network/accounts.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),ets=path.join(root,'entry/src/main/ets');
-const studio=process.env.DEVECO_STUDIO_HOME||path.join(process.env.ProgramFiles,'Huawei/DevEco Studio');
-const ts=require(path.join(studio,'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const modules=new Map(),published=[],probes=[];let accounts=[],probeError=false,sequence=0;
 const copy=value=>JSON.parse(JSON.stringify(value));
 const stub=(name,value)=>modules.set(name,value);
 function load(name){name=path.posix.normalize(name);if(modules.has(name))return modules.get(name);const exports={};modules.set(name,exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(ets,name+'.ets'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(ets,name+'.ets'),'utf8')),
     {exports,Date,TextDecoder,require:id=>id.startsWith('@kit.')?id==='@kit.ArkTS'?{util:{TextDecoder:{create:()=>({decodeToString:bytes=>new TextDecoder().decode(bytes)})}}}:{}:load(path.posix.join(path.posix.dirname(name),id))});return exports;}
 stub('model/WorkspaceStore',{WorkspaceStore:class{async requireWorkspace(id){assert.equal(id,'workspace');}}});
 stub('services/ProviderBalanceSource',{ProviderBalanceSource:{accounts:()=>copy(accounts)}});

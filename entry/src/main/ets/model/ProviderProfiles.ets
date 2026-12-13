@@ -178,11 +178,14 @@ export function migrateProfiles(config: ModelConfig): ProviderProfile[] {
 }
 
 export function availableModels(profiles: ProviderProfile[]): ModelChoice[] {
-  return modelChoices(profiles, false);
-}
-
-export function availableImageModels(profiles: ProviderProfile[]): ModelChoice[] {
-  return modelChoices(profiles, true);
+  const result: ModelChoice[] = [];
+  for (const profile of profiles) {
+    if (!profile.enabled || !isSupportedProtocol(profile.protocol)) { continue; }
+    for (const id of profile.models) {
+      result.push({ providerId: profile.id, modelId: id, providerName: profile.name });
+    }
+  }
+  return result;
 }
 
 function eligibleImageProvider(profile: ProviderProfile): boolean {
@@ -250,16 +253,6 @@ export function imageService(profiles: ProviderProfile[], reference?: ImageGener
   return { id: profile.id, name: profile.name, credentialAlias: profile.credentialAlias,
     protocol: image?.protocol || profile.protocol,
     baseUrl: image ? sharedImageBaseUrl(profile.protocol, profile.baseUrl, image.protocol, image.baseUrl) : profile.baseUrl };
-}
-
-function modelChoices(profiles: ProviderProfile[], images: boolean): ModelChoice[] {
-  const result: ModelChoice[] = [];
-  for (const profile of profiles) {
-    if (!profile.enabled) { continue; }
-    const ids = images ? imageModelIds(profile) : isSupportedProtocol(profile.protocol) ? profile.models : [];
-    for (const id of ids) { result.push({ providerId: profile.id, modelId: id, providerName: profile.name }); }
-  }
-  return result;
 }
 
 export function modelConfig(profiles: ProviderProfile[], reference: ModelReference, preferences: ModelConfig): ModelConfig {

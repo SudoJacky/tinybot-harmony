@@ -1,13 +1,11 @@
 // Build first: exercise production window callbacks and emitted editor/preview handlers.
+const { load, Fixture } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 function sourceModule(file, globals = {}) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-  } }).outputText, { exports, ...globals });
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, file), 'utf8')), { exports, ...globals });
   return exports;
 }
 const { WorkbenchLayout } = sourceModule('entry/src/main/ets/model/WorkbenchLayout.ets');
@@ -28,9 +26,7 @@ function probe(file, name, methods, globals = {}, constants = []) {
     node.declarationList.declarations.some(declaration => constants.includes(declaration.name.getText(tree))));
   const source = `${declarations.map(n => n.getText(tree)).join('\n')}
 class Probe { ${selected.map(n => n.getText(tree)).join('\n')} } exports.Probe = Probe;`;
-  vm.runInNewContext(ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2021 }
-  }).outputText, { exports, ...globals });
+  vm.runInNewContext(compileScript(source), { exports, ...globals });
   return exports.Probe;
 }
 
@@ -202,6 +198,14 @@ const restoredPrefs = new DesktopLayoutPreferences({});
 assert.equal(restoredPrefs.paneWidth(false), 344);
 assert.equal(restoredPrefs.paneWidth(true), 420);
 assert.equal(restoredPrefs.historyCollapsed(), true);
+assert.equal(restoredPrefs.enterToSend(), false, 'Existing desktop drafts keep the original return key');
+desktopPrefs.saveEnterToSend(true);
+assert.equal(new DesktopLayoutPreferences({}).enterToSend(), true);
+const flush = desktopStore.flushSync;
+desktopStore.flushSync = () => { throw new Error('write failed'); };
+assert.throws(() => desktopPrefs.saveEnterToSend(false), /write failed/);
+assert.equal(restoredPrefs.enterToSend(), true, 'A failed write must not silently change a send key');
+desktopStore.flushSync = flush;
 restoredPrefs.saveWidth(false, 0);
 assert.equal(new DesktopLayoutPreferences({}).paneWidth(false), 0, 'Reset restores the default geometry on restart');
 desktopPrefs.savePanelSelection({ threadId: 'thread', tab: 'preview', messageId: 'message', previewId: 'preview' });
@@ -210,17 +214,17 @@ restoredPrefs.savePanelSelection();
 assert.equal(desktopPrefs.panelSelection(), undefined);
 
 
-const Page = probe('pages/Index', 'Index', ['hasPreview', 'detailOpen', 'compactDetailLauncher', 'workbench', 'windowChanged', 'openFiles', 'openImageFile', 'openPreview', 'closePreview', 'previewPresenceChanged', 'onBackPress',
+const Page = probe('pages/Index', 'Index', ['hasPreview', 'detailOpen', 'compactDetailLauncher', 'openConversationDetails', 'launcherInset', 'workbench', 'windowChanged', 'openFiles', 'openImageFile', 'openPreview', 'closePreview', 'previewPresenceChanged', 'onBackPress',
   'beginResize', 'resizeHistory', 'resizeDetail', 'endResize', 'openDetailTab', 'removeDetailTab', 'closeDetailTab',
   'workspaceClosed', 'toggleDetailPane', 'currentDetailTab', 'detailTabVisible', 'detailTabsAvailable',
-  'detailTabPresent', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
+  'detailTabPresent', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'changeDetailLayout', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
   'saveDetailSelection', 'restoreDetailSelection', 'addFilesTab', 'handleWorkbenchEscape', 'selectDetailTab'],
-  { WorkbenchLayout, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
+  { WorkbenchLayout, LAUNCHER_WIDTH: 320, LAUNCHER_GAP: 12, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
 assert.equal(typeof Page.prototype.detailTabsAvailable, 'function', 'Tab availability is part of the emitted page');
 const draft = { text: 'unsent input', attachments: ['image'] }, active = { id: 'thread', draft, messages: [] };
 const session = {}, browser = {};
 const page = Object.assign(new Page(), { app: { active }, session, browser, windowWidth: 0, appearance: { effectStrength: 1 },
-  workspaceOpen: false, workspaceRequest: 0, workspaceCloseRequest: 0,
+  workspaceOpen: false, workspaceRequest: 0, workspaceSearchRequest: 0, workspaceCloseRequest: 0,
   detailTabs: [], activeDetailTab: '', detailPaneOpen: false, detailReveal: 0,
   detailClosing: false, detailClosingLauncher: false, detailAnim: 0, workspaceTabCloseRequest: 0,
   previewId: '', previewThreadId: '',
@@ -229,6 +233,16 @@ const page = Object.assign(new Page(), { app: { active }, session, browser, wind
     animateTo(_options, update) { update(); if (_options.onFinish) { _options.onFinish(); } } }),
   setDrawer() {} });
 const imageRoutes = [];
+const jumpPage = Object.assign(new Page(), { app: { active }, workspaceRequest: 0, getUIContext: page.getUIContext, openDetailTab() {} });
+const jump = { id: 'comment', path: 'review.pptx', slideId: '258', kind: 'slide' };
+jumpPage.openFiles(jump.path, jump);
+assert.equal(jumpPage.workspaceFocus.threadId, active.id);
+assert.equal(jumpPage.workspaceFocus.annotation, jump);
+assert.equal(jumpPage.workspaceFocus.requestId, jumpPage.workspaceRequest);
+jumpPage.openFiles(jump.path, jump);
+assert.equal(jumpPage.workspaceFocus.requestId, 2, 'A second click must return to the same slide again');
+jumpPage.openFiles('different.pptx');
+assert.equal(jumpPage.workspaceFocus, undefined, 'Ordinary file opens must not reuse an annotation');
 page.paths = { pushPath(route) { imageRoutes.push({ ...route }); } };
 page.openImageFile('generated-images/preview.png');
 assert.deepEqual(imageRoutes, [{ name: 'image-file', param: 'generated-images/preview.png' }]);
@@ -333,6 +347,14 @@ assert.equal(desktopPage.workspaceRequest, 1);
 desktopPage.deviceGroupVisible = false;
 assert.equal(desktopPage.detailOpen(), true);
 assert.equal(desktopPage.detailTabVisible('files'), true);
+const refocus = Object.assign(new Page(), desktopPage, {
+  getUIContext() { assert.fail('Reopening the active files tab would clear editor focus'); }
+});
+refocus.addFilesTab(true);
+assert.equal(refocus.workspaceSearchRequest, 1);
+assert.equal(refocus.workspaceRequest, desktopPage.workspaceRequest);
+assert.equal(refocus.detailTabVisible('files'), true);
+
 const restoredPage = Object.assign(new Page(), page, { desktop: true, windowWidth: 1080, detailPaneOpen: false,
   detailTabs: [], activeDetailTab: '', workspaceOpen: false, workspaceRequest: 0, appearance: { effectStrength: 0 },
   desktopLayoutPreferences: desktopPrefs, paths: { size: () => 0 } });
@@ -349,6 +371,27 @@ restoredPage.selectDetailTab('side:notes');
 assert.equal(desktopPrefs.panelSelection().tab, 'side:notes', 'Switching mounted tabs updates the cold-start selection');
 restoredPage.selectDetailTab('missing');
 assert.equal(restoredPage.currentDetailTab(), 'side:notes');
+restoredPage.openConversationDetails();
+assert.equal(restoredPage.currentDetailTab(), '');
+assert.equal(restoredPage.compactDetailLauncher(), false, 'The desktop context uses the space occupied by its tabs');
+assert.equal(desktopPrefs.panelSelection().tab, 'side:notes', 'A transient details view does not erase startup selection');
+restoredPage.handleWorkbenchEscape({ type: 'down', keyCode: 2070, stopPropagation() {} });
+assert.equal(restoredPage.currentDetailTab(), 'side:notes', 'Esc returns to the selected tab, even when it was not first');
+assert.equal(restoredPage.detailPaneOpen, true);
+const sideWindow = Object.assign(new Page(), restoredPage, { desktop: false, largeScreen: true });
+sideWindow.windowChanged(504);
+assert.equal(sideWindow.detailTabVisible('side:notes'), true);
+sideWindow.setDetailPane(false);
+assert.equal(sideWindow.currentDetailTab(), 'side:notes', 'A back action in a compact window only hides the side chat');
+sideWindow.toggleDetailPane();
+assert.equal(sideWindow.detailTabVisible('side:notes'), true);
+restoredPage.openConversationDetails();
+restoredPage.addFilesTab();
+assert.equal(restoredPage.workspaceRequest, 1, 'The launcher does not reset a retained editor to the root');
+assert.equal(restoredPage.currentDetailTab(), 'files');
+restoredPage.openConversationDetails();
+restoredPage.toggleDetailPane(); restoredPage.toggleDetailPane();
+assert.equal(restoredPage.detailTabVisible('files'), true, 'Reopening a collapsed context restores the selected editor');
 restoredPage.selectDetailTab('files');
 let stopped = false;
 restoredPage.handleWorkbenchEscape({ type: 'down', keyCode: 2070, stopPropagation: () => { stopped = true; } });
@@ -356,6 +399,45 @@ assert.equal(stopped, true);
 assert.equal(restoredPage.detailPaneOpen, false);
 assert.equal(restoredPage.workspaceOpen, true, 'Esc collapses the sidebar without closing the editor');
 assert.equal(desktopPrefs.panelSelection(), undefined);
+
+const details = Object.assign(new Page(), page, { windowWidth: 1440, historyCollapsed: false, desktop: false, largeScreen: true,
+  workspaceOpen: false, workspaceRequest: 0, detailTabs: [], activeDetailTab: '', detailPaneOpen: false, detailReveal: 0 });
+details.toggleDetailPane();
+assert.equal(details.compactDetailLauncher(), true);
+assert.equal(details.launcherInset(), 328, 'Keep all 800vp of conversation while clearing the floating launcher');
+details.windowChanged(2000); assert.equal(details.launcherInset(), 0, 'An existing gutter needs no extra movement');
+details.windowChanged(960);
+assert.equal(details.workbench().docked, true); assert.equal(details.launcherInset(), 0);
+details.windowChanged(520);
+assert.equal(details.detailOpen(), false, 'A phone-width split must never show a blank launcher over the chat');
+details.windowChanged(1440); details.openFiles('keep.md'); details.openPreview('message', 'preview');
+const split = details.workbench().chatWidth;
+details.openConversationDetails();
+assert.equal(details.workbench().chatWidth, split);
+assert.equal(details.onBackPress(), true); assert.equal(details.currentDetailTab(), 'preview');
+details.openConversationDetails(); details.addFilesTab();
+assert.equal(details.workspacePath, 'keep.md'); assert.equal(details.workspaceRequest, 1);
+details.app = { ...details.app, activeWorkspaceId: 'project-two' };
+details.workspaceOwnerId = 'project-one';
+details.addFilesTab();
+assert.equal(details.workspaceRequest, 2, 'An existing tab must resolve an explicit request for another workspace');
+assert.equal(details.workspaceOwnerId, 'project-one', 'Asking to open is not confirmation that the owner changed');
+details.addFilesTab(); assert.equal(details.workspaceRequest, 3, 'Retry after cancelling still targets the new workspace');
+details.workspaceOwnerId = 'project-two';
+details.addFilesTab(); assert.equal(details.workspaceRequest, 3);
+details.openConversationDetails(); details.windowChanged(520);
+assert.equal(details.detailTabVisible('files'), true, 'The editor takes over from details in a narrow split');
+details.windowChanged(1440); details.toggleDetailMaximized();
+details.closePreview(); details.workspaceClosed(); details.addFilesTab();
+assert.equal(details.workbench().docked, true, 'A fresh first tab should not inherit a discarded tab’s maximized state');
+const motionDurations = [];
+details.getUIContext = () => ({ animateTo(options, change) { motionDurations.push(options.duration); change(); } });
+details.appearance = { effectStrength: 1 }; details.toggleDetailMaximized();
+details.desktop = true; details.toggleDetailMaximized();
+details.appearance.effectStrength = 0; details.toggleDetailMaximized();
+assert.deepEqual(motionDurations, [220, 120]);
+assert.equal(details.detailMaximized, true, 'With motion off the new layout is applied immediately');
+console.log('PASS launcher gutter, compact split, context return and mounted editor reuse');
 
 // Docked panes are tabs: opening a second pane keeps the first, the active tab
 // falls back on close, collapsing retains tabs, and the last tab closes the pane.
@@ -382,6 +464,12 @@ page.workspaceClosed();
 assert.deepEqual(page.detailTabs, []);
 assert.equal(page.detailPaneOpen, false);
 assert.equal(page.detailOpen(), false, 'Closing the last tab releases the docked column');
+const neighborTabs = Object.assign(new Page(), { detailTabs: ['files', 'hidden', 'preview', 'side:a', 'browser'],
+  activeDetailTab: 'preview', desktop: true, detailTabPresent: id => id !== 'hidden', saveDetailSelection() {} });
+neighborTabs.removeDetailTab('preview'); assert.equal(neighborTabs.activeDetailTab, 'side:a');
+neighborTabs.removeDetailTab('files'); assert.equal(neighborTabs.activeDetailTab, 'side:a');
+neighborTabs.activeDetailTab = 'browser'; neighborTabs.removeDetailTab('browser');
+assert.equal(neighborTabs.activeDetailTab, 'side:a', 'Closing the last visible tab selects its nearest visible neighbor');
 console.log('PASS files and preview share one tabbed column and collapse without losing their panes');
 
 // A narrow overlay defaults to the center of Stack; anchor the real emitted sidebar at the window origin.
@@ -403,8 +491,7 @@ Object.assign(new Drawer(), { workbench: () => new WorkbenchLayout(900, true),
 assert.equal(drawerAttributes.width, '100%');
 console.log('PASS emitted drawer falls back to the overlay host beside the rail');
 
-// Rail composition: the six desktop actions, in top-to-bottom order, each wired
-// to the callback the page handed to the rail.
+// The tablet rail keeps its touch layout. A PC exposes workspace and memory directly.
 const railProps = [];
 class RailButtonStub { constructor(parent, params) { this.params = params; railProps.push(params); } }
 const railUi = new Proxy({}, { get: () => () => {} });
@@ -413,20 +500,30 @@ const railGlobals = {
   ViewPU: { create() {} }, ViewStackProcessor: { visualState() {} }, HorizontalAlign: { Center: 0 },
   SafeAreaType: { SYSTEM: 0 }, SafeAreaEdge: { TOP: 0, BOTTOM: 1 }, HitTestMode: { None: 0 },
   Color: { Transparent: 0 }, ButtonType: { Normal: 0 }, t: value => value, $r: value => value,
-  RailButton: RailButtonStub
+  RailButton: RailButtonStub, If: railUi, Divider: railUi
 };
 const Rail = probe('views/HistoryRail', 'HistoryRail', ['initialRender'], railGlobals);
 const actions = [];
 const rail = Object.assign(new Rail(), {
   active: true, onNewChat: () => actions.push('new'), onSearch: () => actions.push('search'),
   onSettings: () => actions.push('settings'),
+  onFiles: () => actions.push('files'), onMemory: () => actions.push('memory'),
+  ifElseBranchUpdateFunction(_id, build) { build(); },
   observeComponentCreation2(callback) { callback(1, true); }
 });
 rail.initialRender();
 assert.deepEqual(railProps.map((button) => button.compId), ['workbench-rail-new-chat', 'workbench-rail-search', 'workbench-rail-settings']);
 for (const button of railProps) { button.onTap(); }
 assert.deepEqual(actions, ['new', 'search', 'settings']);
-console.log('PASS the collapsed rail forwards new chat, search and settings');
+railProps.length = 0;
+actions.length = 0;
+Object.assign(rail, { desktop: true, canOpenFiles: false, section: 'productivity' });
+rail.initialRender();
+assert.equal(railProps.find(button => button.compId === 'workbench-rail-files').disabled, true);
+assert.equal(railProps.find(button => button.compId === 'workbench-rail-memory').selected, true);
+for (const button of railProps) button.onTap();
+assert.deepEqual(actions, ['new', 'search', 'files', 'memory', 'settings']);
+console.log('PASS touch and desktop history rails expose their own actions and selection');
 
 // Exercise the footer trigger and both pages of the same native popup.
 const chatSourcePath = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/ChatPanel.ts');
@@ -449,14 +546,15 @@ class EffortStub { constructor(_, params) { modelControls.push({ type: 'effort',
 class ModelListStub { constructor(_, params) { modelControls.push({ type: 'models', ...params }); } }
 const { reasoningEfforts } = sourceModule('entry/src/main/ets/model/ReasoningEffort.ets');
 const Picker = probe('views/ChatPanel', 'ChatPanel', ['modelButton', 'composerFooterTouchRegion', 'toggleModelMenu',
-  'modelMenu', 'modelMenuMotion', 'setModelMenuPage', 'modelMenuPageMotion', 'modelMenuHeight', 'popupHeightLimit', 'selectedProvider'], {
+  'canChooseModel', 'hasEffortPage', 'openModelList', 'leaveModelList', 'modelMenu', 'modelMenuMotion', 'setModelMenuPage', 'modelMenuPageMotion', 'modelMenuHeight', 'popupHeightLimit', 'selectedProvider'], {
   Button: modelButton, Row: gesture, Text: gesture, SymbolGlyph: gesture, Column: gesture, If: gesture, __Common__: gesture,
-  ViewPU: { create() {} }, Context: { animation() {} }, Motion: {}, HoverEffect, ButtonType: {}, TextOverflow: {}, Color: {}, BlurStyle: {},
+  ViewPU: { create() {} }, Context: { animation() {} }, Motion: { desktop: 120, enter: 'enter', standard: 'standard' },
+  Radius: { lg: 18 }, HoverEffect, ButtonType: {}, TextOverflow: {}, Color: {}, BlurStyle: {},
   Placement: { TopRight: 'top-right' }, RenderFit: { BOTTOM: 'bottom' }, TransitionEffect: modelTransitionEffect,
   curves: { springMotion: (...params) => params }, $r: value => value, t: value => value, reasoningEfforts,
-  Chevron: class {}, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
+  Chevron: class {}, ProviderGlyph: class {}, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
 }, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE', 'MODEL_MENU_EXPAND_SPRING', 'MODEL_MENU_COLLAPSE_SPRING']);
-const picker = Object.assign(new Picker(), { showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
+const picker = Object.assign(new Picker(), { desktop: false, showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
   thread: { id: 'chat', modelRef: { providerId: 'openai', modelId: 'gpt-5.4' }, reasoningEffort: 'high' },
   app: { ready: true, configured: true, error: '', saveError: '', modelChoices: [], providerProfiles: [
     { id: 'openai', protocol: 'responses', presetId: 'openai' },
@@ -487,7 +585,7 @@ effort.onChooseModel();
 const list = renderPicker(); assert.equal(list.type, 'models');
 picker.thread.modelRef = { providerId: 'anthropic', modelId: 'claude-sonnet-4-6' };
 picker.thread.reasoningEffort = 'default';
-list.onSelected();
+list.onBack();
 assert.equal(picker.showModelMenu, true, 'Selection returns within the existing popup');
 assert.deepEqual(modelAnimations.map(({ curve }) => curve), [popup.transition.enter.curve, popup.transition.exit.curve]);
 const nextEffort = renderPicker();
@@ -496,11 +594,44 @@ assert.equal(nextEffort.value, 'default'); assert.ok(nextEffort.efforts.includes
 popup.onStateChange({ isVisible: false }); picker.app.configured = false;
 modelButtonAttributes.onClick[0](); assert.equal(renderPicker().type, 'models', 'Without a configured model the popup goes straight to the catalog');
 picker.appearance.effectStrength = 0;
-renderPicker().onSelected(); assert.equal(renderPicker().type, 'effort');
+picker.app.configured = true;
+renderPicker().onBack(); assert.equal(renderPicker().type, 'effort');
 assert.equal(modelAnimations.length, 2);
 assert.equal(picker.modelMenuMotion(), modelTransitionEffect.IDENTITY);
 assert.equal(picker.modelMenuPageMotion(), modelTransitionEffect.IDENTITY);
 console.log('PASS model popup springs around the trigger, animates catalog navigation, keeps focus, and respects disabled effects');
+picker.appearance.effectStrength = 0.35;
+assert.equal(picker.modelMenuMotion().enter.duration, 120);
+assert.ok(picker.modelMenuMotion().enter.scale.x >= 0.98, 'Gentle touch popups have minimal travel');
+picker.desktop = true; picker.appearance.effectStrength = 1; picker.app.configured = true;
+picker.modelButton();
+const deskPopup = modelButtonAttributes.bindPopup[1];
+assert.equal(deskPopup.focusable, true);
+assert.equal(deskPopup.transition.enter.duration, 120);
+assert.ok(deskPopup.transition.enter.scale.y > 0.95);
+assert.equal(deskPopup.transition.exit.duration, 90);
+assert.equal(renderPicker().desktop, true);
+renderPicker().onChooseModel();
+assert.equal(renderPicker().type, 'models');
+assert.equal(renderPicker().desktop, true);
+renderPicker().onBack();
+assert.equal(renderPicker().type, 'effort');
+assert.equal(picker.showModelMenu, true);
+assert.deepEqual(modelAnimations.slice(-2).map(item => item.duration), [120, 120]);
+picker.remoteSession = true; picker.setModelMenuPage(true); renderPicker().onBack();
+assert.equal(picker.showModelMenu, false);
+picker.remoteSession = false;
+picker.thread.modelRef = { providerId: 'openai', modelId: 'gpt-4.1' };
+picker.toggleModelMenu(); assert.equal(renderPicker().type, 'models');
+assert.equal(renderPicker().hasEffortPage, false);
+renderPicker().onBack(); assert.equal(picker.showModelMenu, false);
+picker.app.busy = true; picker.openModelList(); assert.equal(picker.showModelMenu, false);
+picker.app.busy = false; picker.thread.archived = true; picker.openModelList(); assert.equal(picker.showModelMenu, false);
+picker.thread.archived = false; picker.thread.modelRef.modelId = 'gpt-5.4';
+picker.openModelList();
+assert.equal(renderPicker().type, 'models');
+assert.equal(renderPicker().hasEffortPage, true);
+console.log('PASS desktop catalog skips empty effort pages, honors locks and provides keyboard access to the catalog');
 
 const headerControls = [];
 class HeaderIcon { constructor(_, params) { headerControls.push(params.compId); } }
@@ -582,9 +713,27 @@ for (const token of ["'detail-tab-' + tab.id", "'detail-tab-close-' + tab.id", "
   "'detail-add-browser'", "'detail-collapse'", "'detail-switch-tab'", "'detail-close-active'"]) {
   assert.ok(tabsSource.includes(token), 'The strip keeps ' + token);
 }
-const Tabs = probe('views/DetailTabs', 'DetailTabs', ['useTabPicker', 'tabFocus'], { TAB_LABEL_WIDTH: 150 });
-const tabs = Object.assign(new Tabs(), { tabs: [{ id: 'files' }, { id: 'preview' }], stripWidth: 320, showMaximize: true });
+const trailing = tabsSource.slice(tabsSource.indexOf('trailingControls('), tabsSource.lastIndexOf('dockedBar('));
+assert.ok(trailing.indexOf("'detail-collapse'") < trailing.indexOf("'detail-add-tab'") &&
+  trailing.indexOf("'detail-add-tab'") < trailing.indexOf("'detail-toggle-maximized'"),
+  'The collapse button cannot displace Add or Restore on maximization');
+const Tabs = probe('views/DetailTabs', 'DetailTabs', ['useTabPicker', 'tabFocus', 'labelWidth', 'closeVisible'], { TAB_LABEL_WIDTH: 150 });
+const tabs = Object.assign(new Tabs(), { tabs: [{ id: 'files' }, { id: 'preview' }], stripWidth: 320, showMaximize: true, showCollapse: false, touch: false });
 assert.equal(tabs.useTabPicker(), true, 'A narrow dock shows an explicit picker even when the window is wide');
+tabs.stripWidth = 406;
+assert.equal(tabs.useTabPicker(), false, 'Two compact desktop tabs fit in a standard dock');
+const compactLabels = tabs.labelWidth();
+assert.ok(compactLabels > 56 && compactLabels < 150);
+tabs.active = 'files';
+assert.equal(tabs.closeVisible('files'), true);
+assert.equal(tabs.closeVisible('preview'), false);
+tabs.hoveredTab = 'preview';
+assert.equal(tabs.closeVisible('preview'), true);
+assert.equal(tabs.labelWidth(), compactLabels);
+tabs.touch = true;
+assert.equal(tabs.closeVisible('preview'), false);
+assert.equal(tabs.useTabPicker(), true, 'Touch tabs keep a larger target and their picker');
+tabs.touch = false;
 tabs.stripWidth = 720;
 assert.equal(tabs.useTabPicker(), false);
 assert.equal(tabs.tabFocus('files').right, 'detail-tab-preview');
@@ -598,6 +747,8 @@ assert.match(toolScopeSource, /systemInsets/, 'The tool sheet reads the navigati
 assert.match(toolScopeSource, /Space\.lg \+ this\.insetBottom/, 'The last capability clears the navigation indicator');
 assert.match(toolScopeSource, /embedded: true/, 'The capability list joins the sheet\'s single scroll surface');
 assert.match(toolScopeSource, /Scroll\.create\(\)/, 'The tool scope has one outer scroll region');
+assert.match(indexSource, /Column\.backgroundColor\(this\.workbench\(\)\.docked \? [^\n;]+ : Color\.Transparent\)/,
+  'The outgoing full-screen panel must reveal the chat, even while the host is retained');
 assert.match(indexSource, /detailReveal/, 'The column reveal drives one shared animation');
 assert.match(indexSource, /this\.detailGeometry\(\)\.detailWidth \* this\.detailReveal/, 'The chat spacer follows the column reveal');
 assert.match(indexSource, /this\.windowWidth - this\.detailGeometry\(\)\.detailWidth \* this\.detailReveal/, 'The panel slides from the right edge');
@@ -612,6 +763,8 @@ assert.ok(indexSource.includes("maskColor: '#33000000'"));
 assert.ok(indexSource.includes("detents: this.app.active.agentMode === 'custom' ? [SheetSize.LARGE] : undefined"));
 assert.ok(chatSource.includes("preferType: this.workbench ? SheetType.CENTER : SheetType.BOTTOM"));
 assert.ok(chatSource.includes('detentSelection: SheetSize.LARGE'));
+assert.ok(chatSource.includes('detents: this.shortDesktopWindow() ? [SheetSize.LARGE]'),
+  'A short 2in1 window must have room for the memory field, scope picker and save controls in bottom-sheet mode');
 assert.ok(chatSource.includes("maskColor: '#33000000'"));
 assert.match(chatSource, /contextSheet\.call\(this\)/);
 console.log('PASS emitted side-panel tabs, launcher entries and modal inset-safe sheets');
@@ -637,12 +790,144 @@ assert.equal(matches[2].query, 'workspace');
 assert.equal(matches[2].excerpt, 'Workspace notes');
 
 const paletteKey = { KEYCODE_ESCAPE: 1, KEYCODE_DPAD_UP: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_PAGE_UP: 4, KEYCODE_PAGE_DOWN: 5 };
-const Palette = probe('views/DesktopCommandDialog', 'DesktopCommandDialog', ['handleKey', 'choose'],
-  { KeyCode: paletteKey, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' } });
+const inputKeys = { ...paletteKey, KEYCODE_ENTER: 101, KEYCODE_NUMPAD_ENTER: 102 };
+const { resultStep, handleDraftEnter, shortcutGroups } = sourceModule('entry/src/main/ets/common/KeyboardShortcuts.ets', {
+  require: () => ({ KeyCode: inputKeys, t: value => value }), KeyType: { Down: 'down' }, ModifierKey: {}, FunctionKey: {}
+});
+const inputs = [];
+function pressDraft(modifiers, afterIme = false, composing = false, extra = {}) {
+  const event = { type: 'down', keyCode: inputKeys.KEYCODE_ENTER, getModifierKeyState: keys => keys.every(k => modifiers.includes(k)), ...extra };
+  const editor = { getSelection: () => ({ start: 4, end: 8 }), deleteText: range => inputs.push(['delete', range.start, range.end]),
+    addText: (text, options) => inputs.push(['insert', text, options.offset]) };
+  return handleDraftEnter(event, editor, composing, () => inputs.push('send'), afterIme ? 'afterIme' : 'beforeIme');
+}
+assert.equal(pressDraft([]), false);
+assert.equal(pressDraft(['Shift']), false);
+assert.equal(pressDraft(['Ctrl', 'Alt'], true), false);
+assert.equal(pressDraft(['Alt', 'Shift'], true), false);
+assert.equal(pressDraft([], true, true), false);
+assert.equal(pressDraft(['Alt'], true, true), false);
+assert.equal(pressDraft([], true, false, { type: 'up' }), false);
+assert.equal(pressDraft([], true, false, { metaKey: 1 }), false);
+assert.deepEqual(inputs, []);
+assert.ok(pressDraft(['Alt']));
+assert.equal(pressDraft([], true), false, 'Unmodified Return belongs to the IME, even without PreviewText');
+assert.equal(pressDraft([], true, false, { keyCode: inputKeys.KEYCODE_NUMPAD_ENTER }), false);
+assert.deepEqual(inputs.splice(0), ['send']);
+assert.equal(pressDraft(['Ctrl'], true), false);
+assert.equal(pressDraft(['Alt'], true), false);
+for (const [modifiers, afterIme] of [[['Ctrl'], false], [['Shift'], true]]) {
+  assert.ok(pressDraft(modifiers, afterIme));
+  assert.deepEqual(inputs.splice(0), [['delete', 4, 8], ['insert', '\n', 4]]);
+}
+const enterTypes = { NEW_LINE: 8, Send: 4, Go: 2 };
+const Composer = probe('views/ChatPanel', 'ChatPanel', ['submitDraft', 'draftEnterType', 'editorActive'], { EnterKeyType: enterTypes });
+const typing = Object.assign(new Composer(), { app: { draft: '你', active: { id: 'a' } }, thread: { id: 'a' },
+  desktop: true, commandSearch: true, speechEnabled: true, composerMounted: true, completionCount: () => 0,
+  canSend: () => true, chatShortcutsAvailable: () => true, send: () => inputs.push('send') });
+const submit = (text, thread = 'a', type = enterTypes.Send) => {
+  let kept = false;
+  typing.submitDraft(thread, type, { text, keepEditableState() { kept = true; } });
+  assert.ok(kept);
+};
+assert.equal(typing.draftEnterType(), enterTypes.NEW_LINE);
+submit('你');
+typing.enterToSend = true;
+assert.equal(typing.draftEnterType(), enterTypes.Send);
+submit('你', 'old');
+submit('你hao');
+for (const field of ['composerHasPreview', 'shortcutsCovered', 'voiceMode']) {
+  typing[field] = true; submit('你'); typing[field] = false;
+}
+typing.app.generating = true; submit('你');
+assert.equal(typing.draftEnterType(), enterTypes.NEW_LINE);
+typing.app.generating = false;
+typing.desktop = false; submit('你');
+assert.deepEqual(inputs, []);
+typing.desktop = true; submit('你');
+assert.deepEqual(inputs.splice(0), ['send']);
+typing.app.draft = '@';
+typing.completionCount = () => 2;
+typing.completionIndex = 1;
+typing.skillSuggested = () => false;
+typing.referenceSuggested = () => true;
+typing.referenceMatches = () => [{ id: 'a' }, { id: 'b' }];
+typing.app.referenceThread = id => inputs.push(id);
+assert.equal(typing.draftEnterType(), enterTypes.Go);
+submit('@'); submit('@', 'a', enterTypes.Go);
+assert.deepEqual(inputs, ['b'], 'A committed completion must win over a stale send action');
+typing.completionDismissed = '@';
+assert.equal(typing.draftEnterType(), enterTypes.Send);
+assert.equal(shortcutGroups('ctrl + shift + m', true, false)[0].shortcuts[0].chord, 'Ctrl+Shift+M');
+assert.equal(shortcutGroups('ctrl + shift + m', false, false, true).length, 0);
+assert.equal(shortcutGroups('shift+enter', true, false).length, 0);
+assert.equal(shortcutGroups('shift + enter', true, true)[0].shortcuts[0].chord, 'Shift+Enter');
+console.log('PASS desktop send opt-in, IME and selection-safe newlines, saved preference and matching shortcut help');
+const Palette = probe('views/DesktopCommandDialog', 'DesktopCommandDialog', ['handleKey', 'choose', 'toggleCommands', 'commandsOnly'],
+  { KeyCode: paletteKey, resultStep, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' } });
+const { matchOffset } = sourceModule('entry/src/main/ets/model/ConversationNavigation.ets', { require: () => ({ t: text => text }) });
+const ResultList = probe('views/DesktopCommandDialog', 'DesktopCommandDialog',
+  ['updateQuery', 'parts', 'dialogHeight', 'resultHeight', 'secondary'],
+  { t: text => text, matchOffset, desktopCommandResults, ScrollAlign: { AUTO: 'auto' }, Edge: { Top: 0 } });
+const selectedRows = [], modelChoice = new DesktopCommandItem('model', '选择模型', 'DeepSeek V3.2');
+modelChoice.shortcut = 'Ctrl+Shift+M';
+const listState = Object.assign(new ResultList(), { desktop: true, compact: true, query: '> 模型', selected: 1,
+  results: [modelChoice], commands: [], scroller: { scrollToIndex(index) { selectedRows.push(index); }, scrollEdge() {} } });
+assert.equal(listState.secondary(modelChoice), 'DeepSeek V3.2');
+assert.equal(listState.resultHeight(modelChoice), 52);
+assert.ok(listState.dialogHeight() < 200);
+assert.deepEqual(Array.from(listState.parts(modelChoice.label)), ['选择', '模型', '']);
+listState.query = 'gPt';
+assert.deepEqual(Array.from(listState.parts('01234😃abcdefgGPT-5.4')), ['…😃abcdefg', 'GPT', '-5.4']);
+listState.compact = false; assert.equal(listState.secondary(modelChoice), '');
+assert.equal(listState.resultHeight(modelChoice), 40);
+listState.results = Array(24).fill(modelChoice); assert.equal(listState.dialogHeight(), 482);
+const later = id => ({ id, displayTitle: 'topic-' + id, messages: [] });
+Object.assign(listState, { app: { canNavigate: true, projects: [], filteredThreads: () => [later('2'), later('3')] } });
+listState.updateQuery('topic'); listState.selected = 1;
+listState.app.filteredThreads = needle => [later('1'), later('2'), later('3')].filter(item => item.displayTitle.includes(needle));
+listState.updateQuery('topic', false);
+assert.equal(listState.selected, 2); assert.equal(listState.results[2].id, '3');
+assert.deepEqual(selectedRows, [2]);
+listState.updateQuery('2'); assert.equal(listState.selected, 0);
+console.log('PASS the palette preserves an explicit selection across deferred history hits and protects labels in narrow windows');
+const Navigator = probe('views/ConversationNavigator', 'ConversationNavigator', ['handleKey', 'resetPage'],
+  { KeyCode: paletteKey, resultStep, KeyType: { Down: 'down' }, ScrollAlign: { AUTO: 'auto' }, Edge: { Top: 0 }, PAGE_SIZE: 36 });
+let navigatorClosed = 0;
+const moves = [];
+const navigator = Object.assign(new Navigator(), { selected: 0, entries: Array(65), limit: 36, visibleResults: 8,
+  scroller: { scrollToIndex(i) { moves.push(i); }, scrollEdge() {} }, onClose() { navigatorClosed++; } });
+const navigate = (keyCode, overrides = {}) => navigator.handleKey({ keyCode, type: 'down', stopPropagation() {}, ...overrides });
+navigator.composing = true;
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN), false);
+assert.equal(navigate(paletteKey.KEYCODE_ESCAPE), false);
+navigator.composing = false;
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN, { getModifierKeyState: keys => keys.includes('Shift') }), false);
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN, { type: 'up' }), false);
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN), true);
+assert.equal(navigate(paletteKey.KEYCODE_PAGE_DOWN), true);
+navigator.selected = 35;
+assert.equal(navigate(paletteKey.KEYCODE_DPAD_DOWN), true);
+assert.equal(navigator.limit, 72);
+assert.deepEqual(moves, [1, 9, 36]);
+navigator.resetPage();
+assert.equal(navigator.selected, 0);
+assert.equal(navigator.limit, 36);
+assert.equal(navigate(paletteKey.KEYCODE_ESCAPE), true);
+assert.equal(navigatorClosed, 1);
+console.log('PASS conversation results respect IME, modifiers, paging, search resets and Escape');
 const chosen = [], scrolled = [];
 let paletteClosed = 0;
 const palette = Object.assign(new Palette(), { results: matches, selected: 0, visibleResults: 2, onChoose: item => chosen.push(item.id),
   controller: { close() { paletteClosed++; } }, scroller: { scrollToIndex(index) { scrolled.push(index); } } });
+const changesToQuery = [], carets = [];
+Object.assign(palette, { query: 'Tokyo', updateQuery: value => { changesToQuery.push(value); palette.query = value; },
+  editor: { caretPosition: index => carets.push(index) },
+  getUIContext: () => ({ getFocusController: () => ({ requestFocus: id => assert.equal(id, 'desktop-command-input') }) }) });
+palette.toggleCommands(); palette.toggleCommands();
+palette.composing = true; palette.toggleCommands(); palette.composing = false;
+assert.deepEqual(changesToQuery, ['> Tokyo', 'Tokyo']);
+assert.deepEqual(carets, [7, 5]);
 const press = keyCode => palette.handleKey({ type: 'down', keyCode, stopPropagation() {} });
 palette.composing = true;
 assert.equal(press(paletteKey.KEYCODE_DPAD_DOWN), false, 'Arrow keys remain available to the IME during composition');
@@ -715,7 +1000,8 @@ assert.equal(storedResult.excerpt, 'database results');
 console.log('PASS desktop command filtering, message targets and same-conversation jumps');
 
 const dialogs = [], toasts = [];
-const Editor = probe('views/WorkspacePanel', 'WorkspacePanel', ['dirty', 'fileName', 'leave', 'requestClose', 'backRequested', 'openRequested', 'reference'], { t: value => value, $r: value => value });
+const Editor = probe('views/WorkspacePanel', 'WorkspacePanel', ['dirty', 'fileName', 'leave', 'requestClose', 'backRequested',
+  'requestedSlide', 'openRequested', 'reference', 'ownerName', 'showOwner', 'previewCaption', 'closePreview'], { t: value => value, $r: value => value });
 let closed = 0, rebound = 0;
 const editor = Object.assign(new Editor(), { embedded: true, busy: false, editing: true, previewing: true,
   content: 'unsaved edit', original: 'original', selected: 'note.md', directory: '', ownerWorkspaceId: 'project-one',
@@ -724,8 +1010,28 @@ const editor = Object.assign(new Editor(), { embedded: true, busy: false, editin
   getUIContext: () => ({ showAlertDialog: dialog => dialogs.push(dialog) }), appearance: {} });
 editor.requestClose(); assert.equal(closed, 0); assert.equal(dialogs.length, 1);
 dialogs.at(-1).primaryButton.action(); assert.equal(editor.content, 'unsaved edit'); assert.equal(closed, 0);
-editor.openRequested(); assert.equal(rebound, 0);
-dialogs.at(-1).secondaryButton.action(); assert.equal(rebound, 1);
+const workspaceFocus = [];
+editor.focusWorkspaceField = id => workspaceFocus.push(id);
+dialogs.at(-1).onDidDisappear();
+assert.equal(workspaceFocus.length, 0, 'Returning on touch must not summon the keyboard');
+editor.tabbed = true; editor.desktop = true; editor.initialPath = 'note.md'; editor.ownerProject = true;
+editor.app.projects = [{ workspaceId: 'project-one', name: 'Keep this project' }];
+assert.equal(editor.showOwner(), true); assert.equal(editor.ownerName(), 'Keep this project');
+editor.app.activeWorkspaceId = 'project-one';
+editor.openRequested(); assert.equal(dialogs.length, 1, 'An explicit link to this draft does not ask to discard it');
+assert.equal(rebound, 0);
+editor.ownerProject = false; editor.app.active.id = 'another-chat';
+editor.app.threads = [{ id: 'project-one', displayTitle: 'Original conversation' }];
+assert.equal(editor.showOwner(), true); assert.equal(editor.ownerName(), 'Original conversation');
+assert.equal(editor.previewCaption(), '编辑中 · 未保存 · Original conversation');
+editor.app.activeWorkspaceId = 'project-two';
+editor.openRequested(); assert.equal(rebound, 0); assert.equal(dialogs.length, 2);
+dialogs.at(-1).secondaryButton.action(); dialogs.at(-1).onDidDisappear(); assert.equal(rebound, 1);
+assert.equal(workspaceFocus.length, 0, 'Discarding cannot pull focus back to a closing editor');
+editor.closePreview(); dialogs.at(-1).primaryButton.action();
+assert.equal(workspaceFocus.length, 0, 'The dialog owns focus until it is gone');
+dialogs.at(-1).onDidDisappear(); assert.deepEqual(workspaceFocus, ['workspace-content']);
+assert.equal(editor.content, 'unsaved edit');
 editor.requestClose(); dialogs.at(-1).secondaryButton.action(); assert.equal(closed, 1);
 editor.reference(); assert.equal(editor.app.active.draft, 'keep'); assert.equal(toasts.length, 1);
 editor.busy = true; editor.requestClose(); assert.equal(closed, 1);
@@ -739,9 +1045,7 @@ function visit(node) {
 }
 visit(cls); assert.ok(handler, 'Locate the actual side-preview interaction handler');
 const previewExports = {};
-vm.runInNewContext(ts.transpileModule('exports.bind = function() { return (' + handler + '); };', {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: previewExports });
+vm.runInNewContext(compileScript('exports.bind = function() { return (' + handler + '); };'), { exports: previewExports });
 let interaction;
 const preview = { threadId: 'owner-thread', messageId: 'owner-message', app: { active: { id: 'different-thread' },
   interactUi(...args) { interaction = args; } } };
@@ -759,7 +1063,7 @@ const toolbarButtons = new Map();
 const noopUi = new Proxy({}, { get: () => () => {} });
 const captureButton = (props) => Object.assign(toolbarButtons.get(buttonId), props);
 const modeRows = [];
-const cardGlobals = { Column: new Proxy({}, { get: (_, name) => ({
+const cardGlobals = { IS_PC: false, Column: new Proxy({}, { get: (_, name) => ({
     bindContentCover: (...args) => { fullscreenCover = args; }, padding: value => { previewPadding = value; }
   })[name] || (() => {}) }),
   Row: new Proxy({}, { get: (_, name) => value => {
@@ -874,6 +1178,13 @@ for (const icon of ['code', 'preview']) {
 }
 console.log('PASS emitted icon segments select either mode, preserve viewport geometry, and honor disabled motion');
 
+let dockAction;
+const DesktopCard = probe('views/PublishedPreviewCard', 'PublishedPreviewCard', ['previewToolbar'], {
+  ...cardGlobals, IS_PC: true, IconButton: class { constructor(_, params) { dockAction = params; } }
+});
+new DesktopCard().previewToolbar.call(card);
+assert.equal(dockAction.compId, 'dock-preview-preview');
+assert.equal(dockAction.onTap, card.onInspect);
 card.inspected = true; surfaces = 0; card.initialRender(); assert.equal(surfaces, 0); assert.equal(label, '查看预览');
 card.inspected = false; card.inline = true; card.expanded = false; card.inspectable = false;
 card.initialRender(); assert.equal(surfaces, 1);
@@ -941,9 +1252,7 @@ function findInlineCard(node) {
 }
 findInlineCard(bubble.cls); assert.ok(inlineArguments, 'Locate the actual final-answer preview card');
 const inlineExports = {};
-vm.runInNewContext(ts.transpileModule('exports.bind = function(entry, partIndex) { return (' + inlineArguments + '); };', {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, { exports: inlineExports });
+vm.runInNewContext(compileScript('exports.bind = function(entry, partIndex) { return (' + inlineArguments + '); };'), { exports: inlineExports });
 let inspectedTarget;
 const inlineBubble = { message: { id: 'answer' }, previewInspectable: true, inspectedPreviewId: 'final-preview',
   answerParts: () => [{ preview: { id: 'final-preview' } }], onInspectPreview: (...args) => { inspectedTarget = args; } };
@@ -954,26 +1263,9 @@ console.log('PASS emitted final-answer preview wires side-panel availability, ac
 
 
 // Use the real session/runtime and a gated streaming provider, without any network or credentials.
-const modules = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (modules.has(file)) return modules.get(file);
-  const exports = {}; modules.set(file, exports);
-  let content = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) content += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(content, { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: cls => cls, setTimeout, clearTimeout, console, require: id => {
-    if (id === '@ohos/hypium') return {};
-    if (!id.startsWith('.')) throw Error('Unexpected dependency ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
 (async () => {
-  const { Fixture } = load(path.join(root, 'entry/src/test/SessionService.test'));
-  const { ChatViewModel } = load(path.join(root, 'entry/src/main/ets/viewmodel/ChatViewModel'));
-  const { stepPreviews } = load(path.join(root, 'entry/src/main/ets/model/PublishedPreview'));
+  const { ChatViewModel } = load('viewmodel/ChatViewModel');
+  const { stepPreviews } = load('model/PublishedPreview');
   const SidePreview = probe('views/PreviewPanel', 'PreviewPanel', ['message', 'previews'], { stepPreviews });
   const publishedStep = { content: '', tools: [{ status: 'complete', call: { id: 'publish', function: { name: 'publish_preview' } },
     output: JSON.stringify({ path: 'demo.html', title: 'Demo', previewId: 'pv_final', reference: '[[tinybot-preview:pv_final]]' }),
@@ -988,15 +1280,39 @@ function load(file) {
   const fixture = new Fixture(), app = new ChatViewModel();
   await app.initialize(fixture.session);
   const Chat = probe('views/ChatPanel', 'ChatPanel', ['emptyConversation', 'centeredWelcome', 'composerExpanded',
-    'keyboardVisibleInLayout', 'composerActiveInLayout', 'keyboardVisibilityChanged', 'updatePanelArea']);
+    'shortDesktopWindow', 'composerEditorSize', 'keyboardVisibleInLayout', 'composerActiveInLayout',
+    'keyboardVisibilityChanged', 'updatePanelArea'], {}, ['PHONE_COMPOSER_EDITOR_MIN_HEIGHT']);
   const chat = Object.assign(new Chat(), { app, thread: app.active, workbench: true, panelHeight: 800,
     viewport: { keyboardHeight: 0 }, voiceMode: false, composerFocused: false, importing: false,
     showPlus: false, showContext: false, showReasoning: false, showQueue: false,
     hasDraft: () => app.draft.length > 0, voiceOverlayVisible: () => false });
   assert.equal(chat.centeredWelcome(), true); assert.equal(chat.composerExpanded(), true);
-  chat.workbench = false;
+  const editorSize = () => ({ ...chat.composerEditorSize() });
+  chat.panelHeight = 275;
+  assert.deepEqual(editorSize(), { minHeight: 88, maxHeight: 160 }, 'Touch tablets keep their roomy workbench editor');
+  chat.desktop = true;
+  assert.equal(chat.composerExpanded(), false);
+  assert.deepEqual(editorSize(), { minHeight: 44, maxHeight: 44 });
+  chat.composerFocused = true;
+  assert.equal(chat.composerExpanded(), true, 'Focus restores the desktop toolbar');
+  assert.deepEqual(editorSize(), { minHeight: 44, maxHeight: 55 }, 'Long drafts leave part of the conversation visible');
+  chat.composerFocused = false;
+  const small = Object.assign(new Chat(), chat, { app: { generating: true, draft: '' }, thread: { pendingInputs: [] } });
+  assert.equal(small.composerExpanded(), true, 'Keep stop and queue actions available during generation');
+  small.app.generating = false; small.thread.pendingInputs.push({});
+  assert.equal(small.composerExpanded(), true);
+  small.thread.pendingInputs = []; small.app.draft = 'unsent';
+  assert.equal(small.composerExpanded(), true);
+  chat.panelHeight = 800;
+  assert.deepEqual(editorSize(), { minHeight: 64, maxHeight: 160 }, 'Restoring the window restores the full desktop editor');
+  chat.desktop = false; chat.workbench = false;
+  assert.deepEqual(editorSize(), { minHeight: 52, maxHeight: 52 });
+  console.log('PASS compact desktop composer reserves reading space while keeping draft and queue controls accessible');
   assert.equal(chat.centeredWelcome(), true, 'Phone centers the welcome and composer when there is room');
   assert.equal(chat.composerExpanded(), false, 'Phone retains its compact idle composer');
+  chat.showPlus = true;
+  assert.equal(chat.composerExpanded(), false, 'The attachment sheet must not move its own trigger');
+  chat.showPlus = false;
   chat.showToolApprovalMode = true;
   assert.equal(chat.composerExpanded(), false, 'Opening approval below the composer does not expand the editor');
   chat.showToolApprovalMode = false;

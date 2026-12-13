@@ -59,8 +59,9 @@ export interface SessionRepository {
 | --- | --- | --- |
 | `snapshot` | `data`（深拷贝） | 结构性变化：新建、删除、切换、导入 |
 | `preferences` | `preferences` | 配置、扩展与产品数据，不含聊天记录 |
-| `thread` | `thread`（仅元数据，`messages: []`） | 队列、草稿、模型选择等会话级变化 |
-| `message` | `message`（深拷贝） | 完整的助手消息，含步骤与工具回执 |
+| `model-selection` | `modelSelection` | 更新指定会话的模型、推理强度和可选的共享默认配置 |
+| `thread` | `thread`（仅元数据，`messages: []`） | 队列、草稿、工具权限等会话级变化 |
+| `message` | `message`（深拷贝） | 完整的助手消息，含步骤、工具回执与交互卡片状态 |
 | `tool` | `tool`（单条回执）、`step`、`parentToolCallId` | 工具开始与结束时刷新单条执行记录 |
 | `text` / `reasoning` | `content`、`step`、`stepContent` | 流式正文与思考增量 |
 | `draft` | `content` | 草稿单独推送，不复制历史 |
@@ -101,11 +102,13 @@ export interface SessionRepository {
 
 ## 检查点与保存失败
 
-检查点（checkpoint）是运行过程中唯一要求等待的写入。`persist(threadId?)` 是所有检查点的落点：
+`SessionWrites` 协调配置提交和运行时检查点。设置、Skill、MCP 和手动记忆编辑通过 `copyAppMetadata()` 复用消息。若需要清理旧记忆快照、取消待审核记录或更改模型，`commitThreadChanges()` 只复制相关会话的元数据。它会在写盘成功后对实时对象应用同一项编辑，因此编辑函数要保持确定性。交互卡片使用 `ThreadWrite.message()` 保存对应的消息。
+
+运行时通过 `persist(target?)` 提交检查点，按以下顺序处理。
 
 1. 若存在进行中的提交，先等它完成。
 2. 同步一次空会话偏好，记录当前 `draftRevision`。
-3. 调用 `repository.save()`：指定 `threadId` 时只写该会话、空会话偏好与脏草稿；不指定时全量保存。
+3. 调用 `repository.save()`。指定 `ThreadWrite` 时只保存目标变更、空会话偏好与脏草稿，省略时全量保存。
 4. 保存期间草稿版本未变才清空 `dirtyDrafts`，否则保留给下一轮补写。
 5. 成功时清空 `saveError`。
 

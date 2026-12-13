@@ -4,8 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'entry/src/main/ets/views/MessageBubble.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/MessageBubble.ts');
@@ -14,7 +13,7 @@ if (!fs.existsSync(emitted) || fs.statSync(source).mtimeMs > fs.statSync(emitted
 }
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'MessageBubble');
-const methods = ['actionButton', 'aiMark', 'versionArrow', 'messageActions', 'selectText'].map(name =>
+const methods = ['actionButton', 'savedMemory', 'aiMark', 'versionArrow', 'messageActions', 'selectText', 'finishSelection', 'copy', 'aboutToDisappear'].map(name =>
   component.members.find(node => node.name?.getText(tree) === name).getText(tree));
 
 let current;
@@ -55,11 +54,9 @@ const Text = new Proxy({}, { get: (_, method) => value => {
 const globals = { exports: {}, ViewPU, Button, Flex: noUi, Row: noUi, FlexWrap: {}, FlexAlign: {}, VerticalAlign: { Center: 'Center' }, FontWeight: { Bold: 'Bold' },
   SymbolGlyph, AnimatedIcon: class {}, Chevron: class {}, Font: {}, Text, Image: noUi, If: noUi, ButtonType: {}, Color: {}, Motion: {}, ImageFit: {},
   Context: { animation() {} }, HitTestMode: { None: 'none', Default: 'default' }, HoverEffect: { Highlight: 'highlight' },
-  t: text => text };
+  t: text => text, gradientColor: () => '', TransitionEffect: { IDENTITY: 0 } };
 const probe = `class Probe extends ViewPU { ${methods.join('\n')} } exports.Probe = Probe;`;
-vm.runInNewContext(ts.transpileModule(probe, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-}).outputText, globals, { filename: emitted });
+vm.runInNewContext(compileModule(probe), globals, { filename: emitted });
 function rerun(ids) {
   for (const id of ids) {
     current = id; effects.get(id)(id, false); current = undefined;
@@ -81,7 +78,13 @@ for (const [role, content, expected] of [
   view.onRegenerate = id => invoked.push('regenerate:' + id);
   view.onRemember = id => invoked.push('remember:' + id);
   view.onRead = id => invoked.push('read:' + id);
-  view.copy = () => invoked.push('copy');
+  view.copy = inline => { assert.equal(inline, true); invoked.push('copy'); };
+  const copySubscribers = new Set();
+  let copied = '';
+  Object.defineProperty(view, 'copiedId', { get() {
+    if (current !== undefined) copySubscribers.add(current);
+    return copied;
+  } });
   let allowed = false, readingId = '';
   Object.defineProperty(view, 'actionsEnabled', { get() {
     if (current !== undefined) subscribers.add(current);
@@ -115,6 +118,16 @@ for (const [role, content, expected] of [
       assert.ok(button.accessibilityText);
     }
     assert.deepEqual([...effects.keys()], ids, 'State transitions must not remount controls');
+  }
+  if (controls.has('copy-message')) {
+    const before = [...glyphs.values()].map(icon => icon.id);
+    copied = 'message'; rerun(copySubscribers);
+    assert.equal(controls.get('copy-message').accessibilityText, '已复制');
+    assert.notDeepEqual([...glyphs.values()].map(icon => icon.id), before);
+    copied = ''; rerun(copySubscribers);
+    assert.equal(controls.get('copy-message').accessibilityText, '复制');
+    assert.deepEqual([...glyphs.values()].map(icon => icon.id), before);
+    assert.deepEqual([...effects.keys()], ids);
   }
   if (controls.has('read-answer-message')) {
     const before = [...glyphs.values()].map(icon => icon.id);
@@ -153,3 +166,71 @@ for (const role of ['user', 'assistant']) {
   }
 }
 console.log('PASS compact message actions: unique assistant/user controls, empty content, live permissions, reading/stop icon, selection, callbacks and the answer-only AI mark');
+
+// Desktop keeps the core actions in place even when the pointer is on a different turn.
+for (const role of ['assistant', 'user']) {
+  effects.clear(); buttons.clear(); glyphs.clear(); texts.clear();
+  const view = Object.assign(new globals.exports.Probe(), { desktop: true, actionsEnabled: true, canEdit: true, actions() {},
+    savedMemoryCount: 0, appearance: { effectStrength: 0 }, message: { id: 'm', content: 'Body', role } });
+  view.messageActions();
+  const controls = [...buttons.values()].filter(item => item.id);
+  const expected = role === 'user' ? ['copy', 'edit', 'message-actions'] :
+    ['copy', 'regenerate', 'message-actions', 'read-answer', 'fork', 'remember'];
+  assert.deepEqual(controls.map(item => item.id), expected.map(name => name + '-m'));
+  assert.ok(controls.slice(0, 3).every(item => item.opacity !== 0 && item.hitTestBehavior !== 'none'));
+  assert.ok(controls.slice(3).every(item => item.opacity === 0 && item.hitTestBehavior === 'none'));
+  view.actionsHovered = true;
+  rerun(buttons.keys());
+  assert.ok(controls.every(item => item.opacity !== 0 && item.hitTestBehavior !== 'none'));
+  view.actionsHovered = false;
+  view.focusedAction = 'fork-m';
+  rerun(buttons.keys());
+  assert.ok(controls.every(item => item.opacity !== 0), 'Keyboard focus reveals the whole toolbar');
+}
+console.log('PASS desktop primary actions stay anchored and secondary actions reveal on pointer or keyboard focus');
+
+for (const role of ['assistant', 'user']) {
+  effects.clear(); buttons.clear(); glyphs.clear(); texts.clear();
+  const invoked = [];
+  const view = Object.assign(new globals.exports.Probe(), { appearance: { effectStrength: 0 },
+    message: { role, id: 'm', content: 'Selected text' }, actionsEnabled: false, savedMemoryCount: 2,
+    onRemember: (...args) => invoked.push(args) });
+  view.messageActions();
+  const saved = [...buttons.values()].find(item => item.id === 'saved-memory-m');
+  assert.ok(saved.accessibilityText);
+  assert.ok(![...buttons.values()].some(item => item.id === 'remember-m'), 'One memory control per row');
+  saved.onClick();
+  assert.deepEqual(invoked.pop(), ['m', 'review'], 'Inspection stays local while a model is busy');
+  view.selectText(); view.finishSelection();
+  assert.equal(invoked.length, 0);
+  view.pendingSelection = 'Selected';
+  view.finishSelection(); view.finishSelection();
+  assert.deepEqual(invoked, [['m', 'manual', 'Selected']]);
+}
+console.log('PASS saved memories open read-only first from both roles, selected text is forwarded exactly once');
+
+async function copyFeedback() {
+  const timers = new Map(), toasts = [];
+  let serial = 0;
+  globals.setTimeout = fn => { timers.set(++serial, fn); return serial; };
+  globals.clearTimeout = id => timers.delete(id);
+  globals.pasteboard = { createData: (_, text) => text, getSystemPasteboard: () => globals.pasteboard,
+    async setData(text) { assert.equal(text, 'content'); } };
+  const view = Object.assign(new globals.exports.Probe(), { message: { id: 'm', content: 'content' },
+    appearance: {}, copiedId: '', copySequence: 0, copyTimer: -1,
+    getUIContext: () => ({ getPromptAction: () => ({ showToast: item => toasts.push(item.message) }) }) });
+  await view.copy(true); await view.copy(true);
+  assert.equal(view.copiedId, 'm'); assert.equal(timers.size, 1); assert.deepEqual(toasts, []);
+  timers.get(view.copyTimer)();
+  assert.equal(view.copiedId, '');
+  await view.copy();
+  assert.deepEqual(toasts, ['已复制']);
+  const pending = view.copy(true);
+  view.aboutToDisappear(); await pending;
+  assert.equal(timers.size, 0); assert.equal(view.copiedId, '');
+  globals.pasteboard.setData = async () => { throw Error('denied'); };
+  await view.copy(true);
+  assert.match(toasts.at(-1), /复制失败/); assert.equal(view.copiedId, '');
+  console.log('PASS inline copy acknowledges once, resets, ignores late writes and reports pasteboard errors');
+}
+copyFeedback().catch(error => { console.error(error); process.exitCode = 1; });

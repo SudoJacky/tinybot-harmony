@@ -1,31 +1,13 @@
 // Real session and view-model code; hold disk IO to inspect the settings page mid-save.
+const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: value => value, setTimeout, clearTimeout, console, require: id => {
-    if (id === '@ohos/hypium') return {};
-    if (!id.startsWith('.')) throw Error('Unexpected dependency ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
-const from = file => load(path.join(root, 'entry/src/main/ets', file));
-const { Fixture, seed } = load(path.join(root, 'entry/src/test/SessionService.test'));
-const { ChatViewModel } = from('viewmodel/ChatViewModel');
-const { MessageViewModel } = from('viewmodel/SessionViewModels');
-const { ConversationCapture } = from('model/ConversationCapture');
-const { defaultAssistantOptions } = from('model/AssistantOptions');
+const { ts, compileScript } = require('./arkts-test.cjs');
+const { ChatViewModel } = load('viewmodel/ChatViewModel');
+const { MessageViewModel } = load('viewmodel/SessionViewModels');
+const { ConversationCapture } = load('model/ConversationCapture');
+const { defaultAssistantOptions } = load('model/AssistantOptions');
 const panelSource = path.join(root, 'entry/src/main/ets/views/SettingsPanel.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/SettingsPanel.ts');
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(panelSource).mtimeMs, 'Build before testing the UI callbacks');
@@ -33,9 +15,9 @@ const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.S
 const declaration = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'SettingsPanel');
 const names = ['blocked', 'canEdit', 'resetAssistantDraft', 'saveToggle', 'setToggleDraft', 'savedToggleValue'];
 const globals = { exports: {}, defaultAssistantOptions };
-vm.runInNewContext(ts.transpileModule(`class Panel {
+vm.runInNewContext(compileScript(`class Panel {
 ${declaration.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
-} exports.Panel = Panel;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, globals);
+} exports.Panel = Panel;`), globals);
 function holdSave() {
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -65,6 +47,8 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
     messages: Array.from({ length: 50 }, (_, i) => ({ id: 'message-' + i, role: i % 2 ? 'assistant' : 'user',
       content: 'history '.repeat(256), status: 'complete', error: '' })) }));
   data.activeThreadId = 'chat-0';
+  data.threads[12].memorySnapshot = 'legacy snapshot';
+  data.providerProfiles[0].models.push('another');
   const f = new Fixture(data), app = new ChatViewModel(); await app.initialize(f.session); app.openSettings();
   const ui = panel(app), held = holdSave(); let snapshots = 0, messageUpdates = 0, contextMs = 0;
   const snapshot = f.session.snapshot.bind(f.session), refresh = f.session.refreshContext.bind(f.session);
@@ -75,7 +59,8 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   MessageViewModel.prototype.update = function(data) { messageUpdates++; return update.call(this, data); };
   f.repository.beforeSave = held.pause;
   const save = f.repository.save.bind(f.repository);
-  f.repository.save = (data, ids) => { captureIds.push(ids); return save(data); };
+  const checkpoints = [];
+  f.repository.save = (data, ids, changes) => { captureIds.push(ids); checkpoints.push(changes); return save(data, ids, changes); };
   const start = performance.now();
   const toggleSave = ui.value.saveToggle('readOnly', true);
   await held.waitForEntry(toggleSave);
@@ -103,8 +88,53 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   assert.equal(app.active.messages, messages);
   assert.equal(captureIds.length, 3);
   assert.ok(captureIds.every(ids => ids.length === 0));
+  const saveDraft = () => app.saveMemoryDraft('chat-0', 'message-1', ['Short answers'], 'thread');
+  f.repository.beforeSave = async () => { throw Error('memory disk full'); };
+  await assert.rejects(saveDraft(), /memory disk full/);
+  assert.equal(app.productivity.memories.length, 0);
+  assert.equal((await f.repository.load()).threads[12].memorySnapshot, 'legacy snapshot');
+  f.repository.beforeSave = async () => {};
+  assert.equal(await saveDraft(), 1);
+  assert.equal(await saveDraft(), 0, 'A duplicate memory causes no additional write');
+  assert.equal(app.productivity.memories[0].sourceMessageId, 'message-1');
+  assert.equal((await f.repository.load()).threads[12].memorySnapshot, undefined);
+  assert.equal(await app.saveProductivity({ ...app.productivity, memories: [] }), true);
+  assert.equal(app.productivity.memories.length, 0);
+  const document = '---\nname: demo\ndescription: demo skill\n---\nRead the reference.';
+  assert.equal(await f.session.saveSkill('', document, []), true, f.session.state.error);
+  assert.equal(app.extensions.skills.find(s => s.name === 'demo').enabled, true);
+  assert.equal(await app.changeSkill('demo'), true);
+  assert.equal(app.extensions.skills.find(s => s.name === 'demo').enabled, false);
+  await f.session.setBrowserPolicy('disabled');
+  assert.equal(app.extensions.browserPolicy, 'disabled');
+  assert.equal(snapshots, 0, 'Memory, skill and permission edits must not clone the session');
+  assert.equal(messageUpdates, 0, 'History must not be projected again');
+  assert.equal(app.threads, threadViews);
+  assert.equal(app.active.messages, messages);
+  assert.deepEqual(JSON.parse(JSON.stringify(captureIds.slice(3))), [['chat-12'], ['chat-12'], [], [], [], []]);
+  assert.deepEqual(JSON.parse(JSON.stringify(checkpoints[4])), [{ threadId: 'chat-12' }]);
   MessageViewModel.prototype.update = update;
-  console.log('PASS responsive settings and transcript-independent preference saves');
+  console.log('PASS preference edits across 1,000 messages reuse history and invalidate only affected memory metadata');
+
+  const pending = seed();
+  pending.productivity.options.autoMemory = true;
+  pending.threads[0].messages = data.threads[0].messages.slice(0, 2);
+  pending.threads[0].memoryPending = [{ userId: 'message-0', answerId: 'message-1',
+    providerId: 'test', modelId: 'model', queuedAt: Date.now() }];
+  const review = new Fixture(pending), reviewApp = new ChatViewModel();
+  await reviewApp.initialize(review.session);
+  const reviewRows = reviewApp.active.messages;
+  assert.equal(reviewApp.pendingMemoryCount, 1);
+  review.repository.beforeSave = async () => { throw Error('toggle disk full'); };
+  assert.equal(await review.session.setSettingsToggle('autoMemory', false), false);
+  assert.equal(reviewApp.pendingMemoryCount, 1);
+  assert.equal((await review.repository.load()).threads[0].memoryPending.length, 1);
+  review.repository.beforeSave = async () => {};
+  assert.equal(await review.session.setSettingsToggle('autoMemory', false), true);
+  assert.equal(reviewApp.pendingMemoryCount, 0);
+  assert.equal((await review.repository.load()).threads[0].memoryPending, undefined);
+  assert.equal(reviewApp.active.messages, reviewRows);
+  console.log('PASS the pending memory count follows committed preferences through failure and retry');
 
   const startupData = seed();
   startupData.threads[0].draft = 'Keep this unsent draft';
@@ -212,6 +242,29 @@ const watchdog = setTimeout(() => { throw Error('Settings performance tests did 
   assert.equal(effortApp.active.toolApprovalMode, 'full');
   assert.match(effortApp.error, /Approval write failed/);
   console.log('PASS approval changes preserve transcript rows and retain the current mode if storage fails');
+
+  const modelWrite = holdSave(), originalModel = effortApp.active.modelRef.modelId;
+  effortFixture.repository.beforeSave = modelWrite.pause;
+  const switching = effortApp.selectModel('test', 'another');
+  await modelWrite.waitForEntry(switching);
+  assert.equal(effortApp.active.modelRef.modelId, originalModel);
+  effortFixture.session.setDraft('typed during model selection');
+  modelWrite.resume();
+  assert.equal(await switching, true);
+  assert.equal(effortApp.active.modelRef.modelId, 'another');
+  assert.equal(effortApp.active.reasoningEffort, 'default');
+  assert.equal(effortApp.currentConfig.model, 'another');
+  assert.equal(effortApp.config.model, originalModel);
+  assert.equal(effortApp.active.messages, effortMessages);
+  assert.equal(effortApp.threads, effortViews);
+  assert.equal((await effortFixture.repository.load()).threads.find(t => t.id === effortApp.active.id).draft, 'typed during model selection');
+  assert.equal(effortSnapshots, 0);
+  assert.ok(effortCaptures.at(-2).retainedActiveRows);
+  assert.deepEqual(Array.from(effortCaptures.at(-2).ids), [effortApp.active.id]);
+  effortFixture.repository.beforeSave = async () => { throw Error('model disk failed'); };
+  assert.equal(await effortApp.selectModel('test', originalModel), false);
+  assert.equal(effortApp.active.modelRef.modelId, 'another');
+  console.log('PASS model switches retain history, drafts and prior selection on write failure');
 
   const empty = await setup(); await empty.f.session.newThread();
   const emptyViews = empty.app.threads;

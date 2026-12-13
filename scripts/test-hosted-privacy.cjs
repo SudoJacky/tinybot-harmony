@@ -1,7 +1,6 @@
 // Exercise the real service and ability lifecycle with controlled AppGallery responses.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const state = new Map();
 const link = { type: 1, id: 'policy', versionCode: 2, url: 'https://example.com/policy?v=2' };
@@ -40,9 +39,7 @@ const commonEventManager = {
 };
 function load(file, imports) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS, experimentalDecorators: true
-  } }).outputText, { exports, Observed: value => value, console,
+  vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, file), 'utf8'), { decorators: true }), { exports, Observed: value => value, console,
     setTimeout: (callback, delay) => { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
     clearTimeout: id => timers.delete(id),
     AppStorage: { setOrCreate: (k, v) => state.set(k, v), get: k => state.get(k) },
@@ -369,9 +366,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const indexSource = fs.readFileSync(path.join(root, 'pages/Index.ets'), 'utf8');
   const handler = indexSource.slice(indexSource.indexOf('  private async openSupport('), indexSource.indexOf('  private openFiles('));
   const uiExports = {}, dialogs = [], toasts = [];
-  vm.runInNewContext(ts.transpileModule('export class Probe {\n' + handler + '\n}', { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-  } }).outputText, { exports: uiExports, t: key => key, $r: key => key });
+  vm.runInNewContext(compileModule('export class Probe {\n' + handler + '\n}'), { exports: uiExports, t: key => key, $r: key => key });
   records = agreed(); const uiPrivacy = new HostedPrivacy(); await initializeVisible(uiPrivacy, context, () => {});
   const probe = Object.assign(new uiExports.Probe(), { privacy: uiPrivacy, appearance: { surface: 0 },
     getUIContext: () => ({ showAlertDialog: dialog => dialogs.push(dialog), getHostContext: () => context,

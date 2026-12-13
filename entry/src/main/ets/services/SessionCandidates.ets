@@ -21,6 +21,8 @@ const LEGACY_BUILTIN_TEMPLATES: PromptTemplate[] = [
 export function importedSessionCandidate(local: AppData, imported: AppData, createId: () => string): SessionImportCandidate {
   const candidate = JSON.parse(JSON.stringify(local)) as AppData;
   const restored = JSON.parse(JSON.stringify(imported)) as AppData;
+  // Backup history must not schedule new model requests on the receiving device.
+  for (const thread of restored.threads) { thread.memoryPending = undefined; }
   for (const project of restored.projects || []) {
     if (project.sharedFolders) { project.sharedFolders = project.sharedFolders.filter((folder) => folder.webDavConnectionId === undefined); }
   }

@@ -2,6 +2,7 @@ import { util } from '@kit.ArkTS';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { t } from '../model/I18n';
+import { inflateBytes } from './Inflate';
 
 export interface ZipEntry {
   name: string; flags: number; method: number; crc: number; packed: number; size: number; offset: number;
@@ -23,10 +24,10 @@ export class ZipArchive {
     const buffer = new ArrayBuffer(length);
     let read = 0;
     while (read < length) {
-      const part = new ArrayBuffer(length - read);
-      const count = await fs.read(fd, part, { offset: position + read, length: length - read });
+      const part = read === 0 ? buffer : new ArrayBuffer(Math.min(length - read, 256 * 1024));
+      const count = await fs.read(fd, part, { offset: position + read, length: part.byteLength });
       if (count <= 0) { throw invalidZip(); }
-      new Uint8Array(buffer).set(new Uint8Array(part, 0, count), read);
+      if (read > 0) { new Uint8Array(buffer).set(new Uint8Array(part, 0, count), read); }
       read += count;
     }
     return buffer;
@@ -35,8 +36,13 @@ export class ZipArchive {
   static async readDirectory(fd: number): Promise<ZipArchive> {
     const stat = await fs.stat(fd);
     if (!stat.isFile() || stat.size < 22 || stat.size >= 0xffffffff) { throw invalidZip(); }
-    const tailSize = Math.min(stat.size, 65557);
-    const tail = new DataView(await ZipArchive.readAt(fd, stat.size - tailSize, tailSize));
+    // Most archives have no comment. Avoid reading 64 KiB of unrelated media on that path.
+    let tail = new DataView(await ZipArchive.readAt(fd, stat.size - 22, 22));
+    if (tail.getUint32(0, true) !== 0x06054b50 || tail.getUint16(20, true) !== 0) {
+      const length = Math.min(stat.size, 65557);
+      tail = new DataView(await ZipArchive.readAt(fd, stat.size - length, length));
+    }
+    const tailSize = tail.byteLength;
     let end = tailSize - 22;
     while (end >= 0 && (tail.getUint32(end, true) !== 0x06054b50 ||
       end + 22 + tail.getUint16(end + 20, true) !== tailSize)) { end--; }
@@ -81,18 +87,7 @@ export class ZipArchive {
     const name = await ZipArchive.readAt(this.fd, entry.offset + 30, nameLength);
     if (ZipArchive.decoder.decodeToString(new Uint8Array(name)) !== entry.name) { throw invalidZip(); }
     let data = await ZipArchive.readAt(this.fd, start, entry.packed);
-    if (entry.method === 8) {
-      const zip = zlib.createZipSync();
-      const output = new ArrayBuffer(entry.size + 1);
-      const stream: zlib.ZStream = { nextIn: data, availableIn: data.byteLength, nextOut: output, availableOut: output.byteLength };
-      await zip.inflateInit2(stream, -15);
-      try {
-        const status = await zip.inflate(stream, zlib.CompressFlushMode.FINISH);
-        const result = await zip.getZStream();
-        if (status !== zlib.ReturnStatus.STREAM_END || result.totalOut !== entry.size || result.totalIn !== entry.packed) { throw invalidZip(); }
-        data = output.slice(0, entry.size);
-      } finally { await zip.inflateEnd(stream); }
-    }
+    if (entry.method === 8) { data = await inflateBytes(data, entry.size, 'raw'); }
     if (data.byteLength !== entry.size || ((await zlib.createChecksumSync().crc32(0, data)) >>> 0) !== entry.crc) { throw invalidZip(); }
     return data;
   }

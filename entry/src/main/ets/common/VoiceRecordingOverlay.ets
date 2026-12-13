@@ -23,9 +23,10 @@ export struct VoiceRecordingOverlay {
           kind === 'cancel' ? $r('app.color.on_danger') : this.appearance.onAccent : $r('app.color.text_primary')])
       }.id(kind === 'cancel' ? 'cancel-voice-message' : 'edit-voice-message').width(64).height(48).padding(0).borderRadius(24)
         .backgroundColor(this.action === kind ? kind === 'cancel' ? $r('app.color.danger') : this.appearance.accent : $r('app.color.surface'))
-        .scale({ x: this.action === kind ? 1.1 : 1, y: this.action === kind ? 1.1 : 1 })
+        .scale({ x: this.action === kind ? 1 + 0.1 * this.appearance.effectStrength : 1,
+          y: this.action === kind ? 1 + 0.1 * this.appearance.effectStrength : 1 })
         .shadow({ radius: 12, color: '#16000000', offsetY: 3 })
-        .animation({ duration: Motion.fast, curve: Motion.standard })
+        .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
         .accessibilityText(label).onClick(() => { if (kind === 'cancel') { this.onCancel(); } else { this.onEdit(); } })
       Text(label).fontFamily(this.appearance.fontFamily).fontSize(12)
         .fontColor(this.action === kind && kind === 'cancel' ? $r('app.color.danger') : $r('app.color.text_secondary'))
@@ -41,7 +42,7 @@ export struct VoiceRecordingOverlay {
         }.id('voice-transcript-panel').width('100%').constraintSize({ maxHeight: 120 }).scrollBar(BarState.Auto)
           .backgroundColor($r('app.color.surface')).borderRadius(22)
           .shadow({ radius: 18, color: '#12000000', offsetY: 4 })
-          .transition(TransitionEffect.OPACITY.animation({ duration: Motion.fast, curve: Motion.standard }))
+          .transition(this.appearance.effectStrength > 0 ? Motion.rise(0, 4) : TransitionEffect.IDENTITY)
       }
       Column({ space: Space.sm }) {
         SpeechOrb({ phase: this.phase, speaking: this.speaking })

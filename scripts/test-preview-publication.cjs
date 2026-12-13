@@ -1,16 +1,13 @@
 // Real tool dispatch, preflight queue, transcript projection and session persistence; no model/network.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src'), cache = new Map();
 function load(file) {
   file = path.resolve(file + '.ets'); if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
   let source = fs.readFileSync(file, 'utf8');
   if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Error, setTimeout, clearTimeout, console, Observed: cls => cls,
+  vm.runInNewContext(compileModule(source, { decorators: true }), { exports, Error, setTimeout, clearTimeout, console, Observed: cls => cls,
     require: id => id === '@ohos/hypium' ? {} : load(path.resolve(path.dirname(file), id)) }, { filename: file });
   return exports;
 }

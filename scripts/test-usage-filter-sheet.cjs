@@ -1,8 +1,7 @@
 // Build first. Exercise the emitted page methods and actual bindSheet callbacks.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'entry/src/main/ets/views/UsagePanel.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/UsagePanel.ts');
@@ -25,9 +24,9 @@ const sandbox = { exports: {}, clearTimeout, Radius: { sheet: {} }, SheetSize: {
 let snapshots = 0;
 sandbox.UsageLedger = { isReady: true, list() { snapshots++; return []; } };
 sandbox.UsageQuery = class { cancel() { this.cancelled = true; } };
-vm.runInNewContext(ts.transpileModule(`class Page { ${methods}
+vm.runInNewContext(compileScript(`class Page { ${methods}
   bind() { ${sheetCall}; }
-} exports.Page = Page;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
+} exports.Page = Page;`), sandbox);
 function page() {
   return Object.assign(new sandbox.exports.Page(), {
     mounted: true, showFilter: false, filterClosing: false, pendingFilter: '', filterKind: 'provider',

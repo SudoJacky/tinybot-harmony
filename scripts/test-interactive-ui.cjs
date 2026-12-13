@@ -1,30 +1,14 @@
 // Protocol and session integration checks. No model/network/native UI required.
+const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const root = path.resolve(__dirname, '../entry/src');
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  let source = fs.readFileSync(file, 'utf8');
-  if (file.endsWith('SessionService.test.ets')) source += '\nexport { Fixture, seed };';
-  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true } }).outputText;
-  vm.runInNewContext(compiled, { exports, Observed: cls => cls, setTimeout, clearTimeout, console,
-    require: id => { if (id === '@ohos/hypium') return {}; if (!id.startsWith('.')) throw Error('Unexpected platform dependency ' + id); return load(path.resolve(path.dirname(file), id)); }
-  }, { filename: file });
-  return exports;
-}
-const ui = load(path.join(root, 'main/ets/model/InteractiveUi'));
-const { answerReferenceParts, AnswerReferenceParser } = load(path.join(root, 'main/ets/model/AnswerReferences'));
-const { StreamingLines } = load(path.join(root, 'main/ets/model/StreamingLines'));
-const { parseAppData, requestHistory } = load(path.join(root, 'main/ets/model/Conversation'));
-const { parseUiScene } = load(path.join(root, 'main/ets/model/UiScene'));
-const { Fixture, seed } = load(path.join(root, 'test/SessionService.test'));
+const ui = load('model/InteractiveUi');
+const { answerReferenceParts, AnswerReferenceParser } = load('model/AnswerReferences');
+const { StreamingLines } = load('model/StreamingLines');
+const { parseAppData, requestHistory } = load('model/Conversation');
+const { parseUiScene } = load('model/UiScene');
 const records = [
   { op: 'begin', version: 1, title: 'Bill splitter', state: { amount: 100, people: 2, result: 50, show: true } },
   { op: 'node', node: { id: 'card', kind: 'card' } },
@@ -180,7 +164,15 @@ function fixture(source = answer) {
     const reset=await f.session.interactUi('thread-1','a','0:0',selected,'reset');assert.equal(reset.people,4);assert.equal(reset.completed,0);assert.equal(reset.tab,'清单');
   });
   await asyncTest('local compute saves derived state without a model request', async () => {
-    const f=fixture(); await f.session.initialize(); const v=await f.session.interactUi('thread-1','a','0:0',{amount:100,people:4,result:50,show:true},'calc');
+    const f = fixture(); await f.session.initialize();
+    const events = [], writes = [];
+    f.session.subscribe(event => events.push(event));
+    const save = f.repository.save.bind(f.repository);
+    f.repository.save = (data, ids, changes) => { writes.push([ids, changes]); return save(data); };
+    const v = await f.session.interactUi('thread-1','a','0:0',{amount:100,people:4,result:50,show:true},'calc');
+    assert.deepEqual(clone(writes), [[['thread-1'], [{threadId:'thread-1',messageId:'a'}]]]);
+    assert.ok(!events.some(event => event.data));
+    assert.equal(events.find(event => event.kind === 'message').message.uiStates[0].values.result, 25);
     assert.equal(v.result,25); assert.equal(f.provider.requests.length,0); assert.equal(f.executions(),1);
     const saved=await f.repository.load(); assert.equal(saved.threads[0].messages[1].uiStates[0].values.result,25);
     const reloaded=new Fixture(saved); await reloaded.session.initialize(); assert.equal(reloaded.session.snapshot().threads[0].messages[1].uiStates[0].values.people,4);
@@ -258,9 +250,9 @@ function fixture(source = answer) {
     ui.validateUiState(document,result);assert.equal(result.each,30);assert.equal(JSON.parse(result.scene).shapes.length,4);
   });
   test('the session prompt leaves preview instructions to the preview tool',()=>{
-    const {sessionPromptSections}=load(path.join(root,'main/ets/services/SessionContext'));
-    const {renderPrompt}=load(path.join(root,'main/ets/model/ContextProjection'));
-    const {INTERACTIVE_UI_INSTRUCTIONS}=load(path.join(root,'main/ets/model/InteractiveUiInstructions'));
+    const {sessionPromptSections}=load('services/SessionContext');
+    const {renderPrompt}=load('model/ContextProjection');
+    const {INTERACTIVE_UI_INSTRUCTIONS}=load('model/InteractiveUiInstructions');
     const data=seed();const instructions=renderPrompt(sessionPromptSections(data.config,data.extensions));
     assert.ok(!instructions.includes(INTERACTIVE_UI_INSTRUCTIONS));
   });

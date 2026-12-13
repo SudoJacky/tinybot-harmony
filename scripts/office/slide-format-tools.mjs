@@ -48,6 +48,8 @@ export function setSwatch(button, color) {
 export function positionFormatTools(tools, node) {
   if (!node || !tools.isConnected || tools.hidden) return;
   const rect = node.getBoundingClientRect(), stage = tools.parentElement.getBoundingClientRect();
+  tools.style.visibility = rect.bottom < stage.top || rect.top > stage.bottom || rect.left > stage.right ||
+    rect.right < stage.left ? 'hidden' : '';
   const viewport = window.visualViewport;
   const left = Math.max(0, (viewport?.offsetLeft ?? 0) - stage.left) + 4;
   const top = Math.max(0, (viewport?.offsetTop ?? 0) - stage.top) + 4;
@@ -55,8 +57,14 @@ export function positionFormatTools(tools, node) {
   const bottom = Math.min(stage.height, (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight) - stage.top) - 4;
   tools.style.maxWidth = Math.max(0, right - left) + 'px';
   const x = (rect.left + rect.right - tools.offsetWidth) / 2 - stage.left;
-  const above = rect.top - stage.top - tools.offsetHeight - 8;
-  const y = above >= top ? above : rect.bottom - stage.top + 8;
+  const height = tools.offsetHeight;
+  const above = rect.top - stage.top - height - 8;
+  const below = rect.bottom - stage.top + 8;
+  const frame = node.closest('.slide-frame').getBoundingClientRect();
+  // Use the phone's empty margins first. When space is tight, cover the smaller part of the object.
+  const outside = frame.top - stage.top - height - 10;
+  const y = stage.width < 600 && outside >= top ? outside :
+    above >= top || (below + height > bottom && top - above < below + height - bottom) ? above : below;
   tools.style.left = Math.max(left, Math.min(right - tools.offsetWidth, x)) + 'px';
   tools.style.top = Math.max(top, Math.min(bottom - tools.offsetHeight, y)) + 'px';
 }

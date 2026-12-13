@@ -3,8 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || 'D:/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 const cache = new Map(), timers = new Map(), callbacks = new Set();
 let capability, permission, setting, create, engines, timerId = 0, permissionCalls, settingCalls, vadEvents = [];
@@ -33,9 +32,7 @@ function load(relative) {
   const file = path.resolve(relative.endsWith('.ets') ? relative : relative + '.ets');
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
-  const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText;
+  const compiled = compileModule(fs.readFileSync(file, 'utf8'), { decorators: true });
   vm.runInNewContext(compiled, { exports, require: id => id.startsWith('.') ? load(path.resolve(path.dirname(file), id)) : kits[id],
     Observed: value => value, canIUse: cap => { assert.equal(cap, 'SystemCapability.AI.SpeechRecognizer'); return capability; },
     setTimeout: (fn, delay) => { timers.set(++timerId, { fn, delay }); return timerId; }, clearTimeout: id => timers.delete(id), Error }, { filename: file });

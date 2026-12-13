@@ -14,6 +14,14 @@ devecocli build
 
 很多脚本读取的是编译产物——**先构建，再运行**。文中标注“需构建”的项在没有产物时会失败，这不是代码回归。
 
+## 生成资源与测试缓存
+
+`.github/workflows/generated.yml` 在相关拉取请求和主分支推送时检查语言目录、内置 Skill 和离线脚本，并并行验证 `scripts/charts`、`scripts/math`、`scripts/office` 三组产物。每组在自己的目录运行 `npm ci --ignore-scripts` 和 `npm run check`。这些检查无需 DevEco、签名文件或根目录的 npm 依赖。
+
+生成器共用 `scripts/generated.cjs`。加 `--check` 只比较内容，正常生成时只写入变化的文件。文本统一比较换行符，gzip 文件比较解压后的内容。
+
+`scripts/arkts-test.cjs` 统一使用 DevEco 自带的 TypeScript。一次测试运行中，子进程按源码和装饰器选项复用转译结果。`createEtsLoader()` 从 `entry/src/main/ets/` 加载模块，系统依赖由测试显式提供。每个脚本仍在独立进程中执行，模块、模拟服务和会话数据彼此隔离。运行结束时清理本轮临时目录。单独执行某个脚本也能得到独立的验证结果。
+
 ## 两个系统版本
 
 同一个 HAP 同时面向 HarmonyOS 6（API 20）与 HarmonyOS 7（API 26）。行为脚本用 `deviceInfo.sdkApiVersion` 模拟两条分支：26 走原有 http 与材质实现，20 走 rcp 传输与普通界面，因此不需要两台设备也能覆盖分支逻辑；真机/模拟器仍要跑一遍交互：
@@ -163,7 +171,8 @@ Debug 和 Release 组要求已有相应构建产物；浏览器组不属于默�
 | `test-tool-responsiveness.cjs` | 工具事件、投影与持久化路径的响应 |
 | `test-usage-filter-sheet.cjs` | 用量筛选弹层的编译后方法 |
 | `test-web-ui-browser.cjs` | ArkWeb 隔离宿主的浏览器集成（Playwright） |
-| `test-office-preview-browser.cjs` | Office 预览与批注、PPT 按页截图、渐变和阴影保存重开、2in1 缩略图排序与元素拖动、四边缩放、图层和右键菜单 |
+| `test-office-preview-browser.cjs` | Office 预览与批注、PPT 新建和保存重开、数据粘贴、图表和表格、全稿审阅与版本核对、聊天跳转、按页截图、渐变和阴影、缩放和平移、2in1 缩略图排序与元素拖动、四边缩放、复制删除、图层和右键菜单 |
+| `test-office-jobs.cjs` | 工作区 Office 文件读写、版本检查与交付、PPT 原始页锚点、表格样式和合并单元格保护、图表副本及内嵌工作簿、删除对象后的引用完整性 |
 | `test-device-group-renderer.cjs` | 设备组页面与邀请入口、在线设备选择和全离线时的标题栏显示规则 |
 | `test-web-ui-preflight.cjs` | UI 预检、修复轮次与探针生命周期 |
 
@@ -188,6 +197,8 @@ Debug 和 Release 组要求已有相应构建产物；浏览器组不属于默�
 重复恢复回归可使用包含大文件的测试备份。首次恢复后核对文件数和 SHA-256，再导入同一份备份。确认页应跳过已有会话，确认后文件的内容和修改时间应保持一致。修改测试会话的消息或工具设置后再次导入，应提示另存冲突副本。
 
 ## 历史验证记录
+
+2026-12-13，1.3.10（`1003010`）通过 114 项 Debug 回归脚本和 293 项 Hypium 测试。在 Mate 70 Pro+ 上用同版本签名 Debug 主包覆盖安装后，已打开历史会话、查看项目文件列表，并确认未发送草稿仍在。正式签名包跨版本升级另行验证。
 
 2026-12-08，`release/1.3.9`（`1003009`）的干净 Debug 构建、111 项 Debug 回归脚本和 318 项 Hypium 测试通过。Mate 90 Pro 模拟器（HarmonyOS 7、API 26）通过 1.3.8 → 1.3.9 覆盖升级和本地备份重复恢复。大数据样本、实测范围和发布前待测项见 `docs/distribution/CLOUD-TEST.txt`。
 

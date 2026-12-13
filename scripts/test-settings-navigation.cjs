@@ -2,46 +2,37 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
-const cache = new Map();
-function load(file) {
-  file = path.resolve(file.endsWith('.ets') ? file : file + '.ets');
-  if (cache.has(file)) return cache.get(file);
-  const exports = {}; cache.set(file, exports);
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021, experimentalDecorators: true
-  } }).outputText, { exports, Observed: value => value, require: id => {
-    if (!id.startsWith('.')) throw Error('Unexpected dependency ' + id);
-    return load(path.resolve(path.dirname(file), id));
-  } }, { filename: file });
-  return exports;
-}
-const model = name => load(path.join(root, 'entry/src/main/ets', name));
+const { ts, compileScript, createEtsLoader } = require('./arkts-test.cjs');
+const model = createEtsLoader({ decorators: true, globals: { $r: key => key } });
 const { t } = model('model/I18n');
 const { defaultProductivity, validateProductivity } = model('model/Productivity');
 const { ProviderEditorViewModel } = model('viewmodel/ProviderEditorViewModel');
-const { findSettings } = model('model/SettingsSearch');
-function controller(name, names, globals = {}) {
+const { findSettings, SETTINGS_SHORTCUTS, SHORTCUT_LABELS, GUIDE_SETTINGS } = model('model/SettingsSearch');
+function controller(name, names, globals = {}, className = name) {
   const relative = 'entry/src/main/ets/views/' + name;
   const source = path.join(root, relative + '.ets');
   const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug', relative + '.ts');
   assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build ' + name + ' before testing');
   const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
-  const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === name);
+  const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
   const sandbox = { exports: {}, t, ...globals };
-  vm.runInNewContext(ts.transpileModule(`class Page {
+  vm.runInNewContext(compileScript(`class Page {
     ${component.members.filter(node => names.includes(node.name?.getText(tree))).map(node => node.getText(tree)).join('\n')}
-  } exports.Page = Page;`, { compilerOptions: { target: ts.ScriptTarget.ES2021 } }).outputText, sandbox);
+  } exports.Page = Page;`), sandbox);
   return sandbox.exports.Page;
 }
 const ui = { getHostContext: () => ({}), getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
-const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast'],
-  { validateProductivity, util: { generateRandomUUID: () => 'new-record' } });
+const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast', 'projectScope', 'memories',
+  'matches', 'supplied', 'filtered', 'split', 'search', 'searchKey', 'selectFilter', 'memoryRows', 'memoryCard', 'requestClose', 'formState', 'focusField'],
+  { validateProductivity, confirmEditorDiscard: model('common/EditorDiscard').confirmEditorDiscard, memoryPattern: model('model/ConversationNavigation').memoryPattern,
+    SCOPE_WIDTH: 296, Space: { xl: 24, page: 16 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 27 },
+    If: { create() {}, pop() {} }, ForEach: { create() {}, pop() {} }, memoryExcerpt: model('model/ConversationNavigation').memoryExcerpt,
+    Edge: { Top: 'top' }, Motion: { swap: (ui, strength, desktop, shift) => { shift(strength); shift(0); } },
+    appliesToMemoryScope: model('model/Productivity').appliesToMemoryScope, util: { generateRandomUUID: () => 'new-record' } });
 function form(app, tab, entryId = '') {
   const closed = [];
   const value = Object.assign(new Forms(), { app, tab, entryId, editorOnly: true, busy: false,
-    appearance: {}, cancellation: { cancel() { this.cancelled = true; } },
+    appearance: {}, memoryQuery: '', cancellation: { cancel() { this.cancelled = true; } },
     getUIContext: () => ui, onClose: warning => closed.push(warning) });
   value.aboutToAppear(); return { value, closed };
 }
@@ -72,13 +63,22 @@ function form(app, tab, entryId = '') {
   assert.equal(findSettings('zzzzzz', searchProfiles, false).length, 0);
   assert.equal(findSettings('开发者模式', searchProfiles, false).length, 0);
   assert.equal(findSettings('开发者模式', searchProfiles, true)[0].id, 'open-developer');
+  assert.deepEqual(Array.from(SETTINGS_SHORTCUTS, item => item.id), Object.keys(SHORTCUT_LABELS));
+  const { EN_MESSAGES } = model('model/LocaleCatalog');
+  for (const item of SETTINGS_SHORTCUTS) {
+    assert.ok(item.route && GUIDE_SETTINGS.includes(item));
+    const label = SHORTCUT_LABELS[item.id];
+    for (const query of [label, EN_MESSAGES[label] || label]) {
+      assert.equal(findSettings(query, searchProfiles, false)[0].id, item.id, query);
+    }
+  }
   console.log('PASS settings search matches bilingual titles, aliases and configured services across categories');
 
   const node = new Proxy({}, { get: () => () => {} });
   let refreshResults;
   let visibleResults = [];
   const Search = controller('SettingsSearchPanel', ['initialRender'], {
-    Column: node, Scroll: node, If: node, Alignment: {}, BarState: {}, Space: {}, PageStyles: {}, findSettings,
+    Column: node, Scroll: node, If: node, Alignment: {}, BarState: {}, Space: {}, PageStyles: {}, findSettings, SETTINGS_SHORTCUTS,
     ViewPU: { create() {} }, SettingsSearchResults: class {
       constructor(_parent, props) { visibleResults = Array.from(props.items, item => item.id); }
     }
@@ -97,7 +97,39 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(visibleResults, ['webdav-backup-settings']);
   search.query = 'zzzzzz'; refreshResults();
   assert.deepEqual(visibleResults, []);
-  console.log('PASS mounted settings results refresh for each nonblank query');
+  search.query = '  '; refreshResults();
+  assert.deepEqual(visibleResults, Object.keys(SHORTCUT_LABELS));
+  const Results = controller('SettingsSearchPanel', ['unavailable', 'select'], {}, 'SettingsSearchResults');
+  const shortcutEvents = [];
+  const results = Object.assign(new Results(), { editable: false,
+    getUIContext: () => ({ getFocusController: () => ({ clearFocus: () => shortcutEvents.push('blur') }) }),
+    onSelect: item => shortcutEvents.push([item.route, item.param]) });
+  results.select(SETTINGS_SHORTCUTS[0]);
+  assert.deepEqual(shortcutEvents, []);
+  results.select(SETTINGS_SHORTCUTS.find(item => item.id === 'open-appearance'));
+  results.editable = true;
+  results.select(SETTINGS_SHORTCUTS[0]);
+  assert.deepEqual(shortcutEvents, ['blur', ['appearance', undefined], 'blur', ['productivity', 'memory']]);
+  console.log('PASS mounted settings results refresh, restore shortcuts on clear and preserve edit guards');
+  const ResultKeys = controller('SettingsSearchPanel', ['unavailable', 'select', 'selection', 'confirmResult', 'handleKey', 'resetSelection'],
+    { KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 27 }, resultStep: (e, visible) => e.page ? visible : e.step, ScrollAlign: { AUTO: 1 },
+      Edge: { Top: 0 } }, 'SettingsSearchResults');
+  const location = [];
+  const finder = Object.assign(new ResultKeys(), { editable: false, composing: true, visibleCount: 3, index: 0,
+    items: [{ id: 'locked', requiresEditable: true }, { id: 'a' }, { id: 'disabled', requiresEditable: true }, { id: 'b' }, { id: 'c' }],
+    scroller: { scrollToIndex: i => location.push(i), scrollEdge: () => location.push('top') }, getUIContext: results.getUIContext,
+    onClose: () => location.push('exit'), onSelect: item => location.push(item.id) });
+  const step = (n, overrides = {}) => finder.handleKey({ type: 'down', step: n, stopPropagation() {}, ...overrides });
+  assert.equal(finder.selection(), 1);
+  assert.equal(step(1), false); finder.confirmResult(); assert.deepEqual(location, []);
+  finder.composing = false;
+  assert.ok(step(1)); finder.confirmResult();
+  assert.ok(step(0, { page: true })); finder.confirmResult(); finder.resetSelection(); finder.confirmResult();
+  finder.editable = true; finder.confirmResult();
+  assert.ok(step(0, { keyCode: 27 }));
+  assert.deepEqual(location, [3, 'b', 4, 'c', 'top', 'a', 'locked', 'exit']);
+  finder.items = []; finder.confirmResult(); assert.equal(step(1), false);
+  console.log('PASS desktop settings keyboard search skips disabled entries, respects IME and handles empty results');
 
   const setupLinks = [];
   const setupContext = { openLink: async (url, options) => { setupLinks.push({ url, options }); } };
@@ -144,20 +176,112 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(offsets, [47], 'A stale frame cannot scroll after leaving the result');
   console.log('PASS a switch result scrolls to its row after the settings page is shown');
 
+  const library = new Forms();
+  const scrolls = [];
+  Object.assign(library, { desktop: true, panelWidth: 800, appearance: { effectStrength: 1 }, memoryQuery: '',
+    results: { scrollEdge: edge => scrolls.push(edge) }, getUIContext: () => ui,
+    app: { active: { id: 'c', projectId: 'p', lastMemoryVersions: ['g:4', 'p:1', 'x:3', 'c:6'] },
+      productivity: { memories: [
+        { id: 'p', projectId: 'p', content: '旅程 C++', updatedAt: 2 },
+        { id: 'g', content: 'C++', updatedAt: 4 },
+        { id: 'x', threadId: 'x', content: '旅程 C++', updatedAt: 3 },
+        { id: 'c', threadId: 'c', content: 'Plan', updatedAt: 6 }
+      ] } } });
+  assert.equal(library.split(), true);
+  library.panelWidth = 620; assert.equal(library.split(), false);
+  library.panelWidth = 1280; library.desktop = false; assert.equal(library.split(), false, 'Wide tablets retain touch controls');
+  library.desktop = true;
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(i => library.filtered(i).length), [4, 3, 1, 1, 2, 2]);
+  library.selectFilter(4);
+  assert.deepEqual(library.memories().map(m => m.id), ['c', 'g'], 'Skip changed versions and foreign chats');
+  library.search(' c++ ');
+  assert.deepEqual(library.memories().map(m => m.id), ['g']);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(i => library.filtered(i).length), [3, 2, 1, 1, 1, 1]);
+  library.selectFilter(5); library.selectFilter(5);
+  assert.deepEqual(library.memories().map(m => m.id), ['x']);
+  assert.equal(library.searchKey({ type: 'down', keyCode: 27, stopPropagation() {} }), true);
+  assert.equal(library.memoryQuery, '');
+  assert.deepEqual(scrolls, Array(4).fill('top'));
+  assert.equal(library.resultShift, 0);
+  console.log('PASS responsive memory library scopes, current versions, filtered totals, Esc and scroll reset');
+
+  // Replay the compiled observers without reconstructing the builder, as on a retained screen.
+  let shown, empty, cardProps;
+  const observers = [];
+  Object.assign(library, {
+    observeComponentCreation2: update => observers.push(update),
+    ifElseBranchUpdateFunction: branch => { empty = branch === 0; },
+    forEachUpdateFunction: (id, rows, build, key) => { shown = Array.from(rows, key); }
+  });
+  library.memoryRows();
+  const refresh = () => observers.forEach((update, index) => update(index, false));
+  refresh(); assert.deepEqual(shown, ['c:6', 'x:3']);
+  library.search('旅程'); refresh(); assert.deepEqual(shown, ['x:3']); assert.equal(empty, false);
+  library.selectFilter(4); refresh(); assert.deepEqual(shown, []); assert.equal(empty, true);
+  library.search('++'); refresh(); assert.deepEqual(shown, ['g:4']); assert.equal(empty, false);
+  observers.length = 0;
+  library.ifElseBranchUpdateFunction = (branch, invoke) => invoke();
+  library.updateStateVarsOfChildByElmtId = (id, props) => { cardProps = props; };
+  library.memoryCard(library.memories()[0]);
+  observers.shift()(0, true);
+  refresh(); assert.equal(cardProps.hit.match, '++');
+  library.search('C++'); refresh(); assert.equal(cardProps.hit.match, 'C++');
+  library.search(''); refresh(); assert.equal(cardProps.hit, undefined);
+  console.log('PASS retained ArkUI observers update memory IDs, empty state and search highlights without rebuilding the screen');
+
   const app = { busy: false, active: { id: 'chat' }, productivity: defaultProductivity(), error: 'disk unavailable' };
   app.productivity.servers.push({ id: 'server', name: 'MCP', url: 'https://example.com/mcp', credentialAlias: 'saved-alias', enabled: true });
   let fail = true;
   app.saveProductivity = async data => { if (fail) return false; app.productivity = data; return true; };
   app.productivity.memories.push({ id: 'existing-memory', content: 'previous preference', threadId: '', updatedAt: 1 });
+  for (const tab of ['memory', 'mcp']) {
+    let close, confirmation, refocused;
+    const closed = [];
+    const form = Object.assign(new Forms(), { desktop: true, editorOnly: true, tab, app, busy: false,
+      entryId: tab === 'mcp' ? 'server' : 'existing-memory', appearance: {}, onReady: callback => { close = callback; },
+      getUIContext: () => ({ showAlertDialog: options => { confirmation = options; },
+        getFocusController: () => ({ requestFocus: id => { refocused = id; } }) }), onClose: x => closed.push(x) });
+    form.aboutToAppear();
+    if (tab === 'memory') { form.scope = 'thread'; }
+    else { form.token = 'test-input'; assert.ok(!form.formState().includes(form.token)); }
+    form.busy = true; close(); assert.ok(!confirmation);
+    form.busy = false; close(); assert.ok(confirmation);
+    confirmation.primaryButton.action(); assert.equal(refocused, undefined);
+    confirmation.onDidDisappear();
+    assert.equal(refocused, tab === 'memory' ? 'productivity-content' : undefined);
+    refocused = undefined; close();
+    assert.deepEqual(closed, []);
+    assert.equal(tab === 'mcp' ? form.token : form.scope, tab === 'mcp' ? 'test-input' : 'thread');
+    confirmation.secondaryButton.action(); confirmation.onDidDisappear();
+    assert.equal(refocused, undefined);
+    assert.deepEqual(closed, ['']);
+    form.aboutToAppear();
+    confirmation = undefined; close();
+    assert.ok(!confirmation);
+    assert.deepEqual(closed, ['', '']);
+  }
+  console.log('PASS desktop editors retain unsaved content and scope, block dismissal while saving and skip prompts for clean forms');
   const memory = form(app, 'memory', 'existing-memory');
-  memory.value.content = 'local preference'; memory.value.scoped = true;
+  memory.value.content = 'local preference'; memory.value.scope = 'thread';
   assert.equal(app.productivity.memories[0].content, 'previous preference', 'Opening and typing cannot mutate the saved record');
   await memory.value.save();
   assert.equal(memory.value.error, app.error); assert.equal(memory.closed.length, 0);
   fail = false; await memory.value.save();
   assert.equal(app.productivity.memories[0].content, 'local preference'); assert.equal(memory.closed.length, 1);
   assert.equal(app.productivity.memories[0].threadId, 'chat');
-  console.log('PASS editor drafts, failed save/retry, successful return and memory scope');
+  app.active = {id:'elsewhere',projectId:'a'};
+  const other = form(app, 'memory', 'existing-memory');
+  other.value.memoryFilter = 0; assert.equal(other.value.memories().length,1);
+  other.value.memoryQuery = ' LOCAL '; assert.equal(other.value.memories().length, 1);
+  other.value.memoryQuery = 'absent'; assert.equal(other.value.memories().length, 0);
+  other.value.memoryQuery = '';
+  other.value.memoryFilter = 1; assert.equal(other.value.memories().length,0);
+  await other.value.save(); assert.equal(app.productivity.memories[0].threadId,'chat');
+  other.value.scope = 'project'; await other.value.save();
+  assert.equal(app.productivity.memories[0].projectId,'a'); assert.equal(other.value.memories().length,1);
+  app.active.projectId = 'b'; assert.equal(other.value.memories().length,0);
+  await other.value.save(); assert.equal(app.productivity.memories[0].projectId,'a');
+  console.log('PASS editor drafts, failed save/retry, all vs applicable memories and preserving original chat/project scope');
 
   let returned, route;
   const list = form(app, 'mcp');
@@ -223,7 +347,13 @@ function form(app, tab, entryId = '') {
   assert.deepEqual(Array.from(editor.modelList), ['manual-model'], 'Selection alone does not add models to the service draft');
   console.log('PASS bulk model selection follows search, excludes existing models and preserves other selections');
 
-  const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia'], model('model/ProviderProfiles'));
+  const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia', 'isCurrent', 'groups',
+    'runs', 'expanded', 'toggleGroup', 'filter', 'selectedGroup', 'handleKey', 'confirm', 'choose'], {
+    Motion: { fast: 160, desktop: 120 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 27 },
+    resultStep: (event, page) => event.page ? page : event.step, ScrollAlign: { AUTO: 'auto' }, Edge: { Top: 'top' },
+    ...model('model/ProviderProfiles'),
+    ProviderGroup: class { constructor(providerId, name) { Object.assign(this, { providerId, name, choices: [] }); } }
+  });
   const providerProfile = { id: 'hinted', protocol: 'chat-completions', baseUrl: 'https://fixture.invalid',
     modelSpecs: [{ id: 'vision', media: { textInput: true, imageInput: true, textOutput: true } },
       { id: 'art', media: { textInput: true, imageOutput: true } }] };
@@ -232,6 +362,94 @@ function form(app, tab, entryId = '') {
   assert.equal(picker.isDefault({ providerId: 'hinted', modelId: 'vision' }), true);
   assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' }).imageInput, true);
   assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'unknown' }), undefined);
+  picker.app.modelChoices = [
+    { providerId: 'hinted', providerName: 'Primary', modelId: 'vision' },
+    { providerId: 'other', providerName: 'Studio', modelId: 'vision' },
+    { providerId: 'other', providerName: 'Studio', modelId: 'chat-pro' }
+  ];
+  picker.thread = { modelRef: { providerId: 'other', modelId: 'chat-pro' } };
+  picker.query = '';
+  assert.equal(picker.groups()[0].choices[0].modelId, 'chat-pro');
+  assert.equal(picker.app.modelChoices[0].providerId, 'hinted');
+  picker.query = '  VISION   Studio ';
+  assert.equal(picker.groups().length, 1);
+  assert.equal(picker.groups()[0].providerId, 'other');
+  assert.equal(picker.groups()[0].choices[0].modelId, 'vision');
+  console.log('PASS picker prioritizes the active model without changing settings and searches across provider and model');
+  const animations = [];
+  picker.folded = [];
+  picker.appearance = { effectStrength: 1 };
+  picker.getUIContext = () => ({ animateTo: (options, update) => { animations.push(options.duration); update(); } });
+  picker.query = '';
+  picker.toggleGroup('other');
+  assert.equal(picker.expanded('other'), false);
+  assert.equal(picker.expanded('hinted'), true);
+  picker.query = '  Studio  5  5.4  mini  ';
+  assert.equal(picker.expanded('other'), true);
+  picker.toggleGroup('other');
+  assert.deepEqual(Array.from(picker.runs('GPT-5.4-Mini')), ['GPT-', '5.4', '-', 'Mini', '']);
+  assert.deepEqual(Array.from(picker.runs('Studio')), ['', 'Studio', '']);
+  picker.query = ' ';
+  assert.equal(picker.expanded('other'), false);
+  picker.appearance.effectStrength = 0;
+  picker.toggleGroup('other');
+  assert.equal(picker.expanded('other'), true);
+  assert.deepEqual(animations, [160, 0]);
+  console.log('PASS provider folding survives search, highlights preserve case and reduced motion disables animation');
+
+  const jumps = [], selections = [];
+  let pickerReturns = 0, pickerFocus = 0;
+  const nav = (step, page = false) => picker.handleKey({ type: 'down', step, page, stopPropagation() {} });
+  Object.assign(picker, { desktop: true, hasEffortPage: true, cursor: 0, pageSize: 5, composing: false, scroller: {
+    scrollToItemInGroup: (...args) => jumps.push(args), scrollEdge: edge => jumps.push(edge)
+  }, onBack: () => pickerReturns++ });
+  picker.getUIContext = () => ({ animateTo: (_, change) => change(),
+    getFocusController: () => ({ activate: active => { if (active) pickerFocus++; } }) });
+  picker.app.selectModel = async (...args) => { selections.push(args); return true; };
+  assert.equal(nav(1, true), true);
+  assert.deepEqual(jumps.pop(), [1, 0, false, 'auto']);
+  await picker.confirm();
+  assert.deepEqual(selections.pop(), ['hinted', 'vision']);
+  assert.equal(pickerReturns, 1);
+  picker.toggleGroup('other'); assert.equal(picker.cursor, 0);
+  nav(-1); assert.deepEqual(jumps.pop(), [1, 0, false, 'auto'], 'Collapsed provider headers are not choices');
+  picker.filter('vision'); assert.equal(jumps.pop(), 'top');
+  nav(1); assert.deepEqual(jumps.pop(), [1, 0, false, 'auto']);
+  nav(-1); await picker.confirm();
+  assert.deepEqual(selections.pop(), ['other', 'vision'], 'Same model ID under another provider keeps its own identity');
+  picker.composing = true; assert.equal(nav(1), false); picker.confirm();
+  picker.composing = false; picker.app.busy = true; picker.confirm(); picker.app.busy = false;
+  picker.filter('no-results'); assert.equal(nav(1), false); picker.confirm();
+  assert.equal(selections.length, 0);
+  assert.equal(picker.handleKey({ keyCode: 27, type: 'down', stopPropagation() {} }), true);
+  assert.equal(pickerReturns, 3); assert.equal(pickerFocus, 3);
+  console.log('PASS desktop model search skips folded groups, respects IME composition and commits only the intended provider');
+
+  const EffortPicker = controller('ReasoningEffortPicker', ['firstRowSize', 'select', 'resetPreview', 'preview']);
+  let saveStop;
+  const effort = Object.assign(new EffortPicker(), { value: 'default', selectionKey: 'm1', onPreview() {},
+    onSelect: value => new Promise(resolve => { selections.push(value); saveStop = resolve; }) });
+  for (let count = 1; count <= 8; count++) {
+    effort.efforts = Array.from({ length: count }, (_, index) => index ? 'stop-' + index : 'default');
+    assert.ok(effort.firstRowSize() <= 4 && count - effort.firstRowSize() <= 4);
+    if (count > 4) assert.ok(Math.abs(2 * effort.firstRowSize() - count) <= 1);
+  }
+  const saving = effort.select(5); await effort.select(7);
+  assert.deepEqual(selections, ['stop-5']); assert.equal(effort.previewIndex, 5);
+  saveStop(false); await saving; assert.equal(effort.previewIndex, 0);
+  effort.busy = true; await effort.select(2); effort.busy = false;
+  effort.disabled = true; await effort.select(1); assert.equal(selections.length, 1);
+  console.log('PASS effort buttons use balanced rows and the same single-commit and rollback rules as touch');
+
+  const Chat = controller('ChatPanel', ['canReference'], {});
+  const chat = Object.assign(new Chat(), { thread: { id: 'here', references: [{ threadId: 'linked' }] } });
+  const lazy = { id: 'earlier', historySize: 6, records: [] };
+  assert.equal(chat.canReference(lazy), true);
+  for (const excluded of [{ id: 'here' }, { id: 'linked' }, { sideChat: true }, { historySize: 0 }]) {
+    assert.equal(chat.canReference({ ...lazy, ...excluded }), false);
+  }
+  assert.equal(chat.canReference({ id: 'other', records: [{ role: 'assistant', status: 'failed' }] }), false);
+  console.log('PASS chat references include deferred history and exclude empty, side, current and already linked chats');
 
   const glyphs = [];
   const picture = 'picture glyph';

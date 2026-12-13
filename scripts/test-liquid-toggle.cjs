@@ -4,17 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || 'D:/DevEco Studio';
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/common/LiquidToggleMotion.ets'), 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
-}).outputText;
+const compiled = compileModule(source);
 const sizeSource = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/common/SwitchSize.ets'), 'utf8');
 const sizeModule = { exports: {} };
-vm.runInNewContext(ts.transpileModule(sizeSource, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
-}).outputText, sizeModule);
+vm.runInNewContext(compileModule(sizeSource), sizeModule);
 const loaded = { exports: {}, require: name => {
   assert.equal(name, './SwitchSize');
   return sizeModule.exports;

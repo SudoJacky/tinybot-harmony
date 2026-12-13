@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="284" height="144" viewBox="0 0 284 144">
+  <defs>
+    <linearGradient id="sky" x1="0%" x2="15%" y1="0%" y2="100%">
+      <stop stop-color="#B1E0DC"/><stop offset="1" stop-color="#F7EDD0"/>
+    </linearGradient>
+    <linearGradient id="ridge" x1="0%" x2="100%" y1="0%" y2="0%">
+      <stop stop-color="#76B8A1"/><stop offset="1" stop-color="#357E70"/>
+    </linearGradient>
+  </defs>
+  <path d="M34 115C49 76 69 73 87 57C113 33 124 6 167 6C211 6 235 38 236 73L257 115Z" fill="url(#sky)"/>
+  <circle cx="197" cy="45" r="22" fill="#FFD385"/>
+  <path d="M200 60H266C260 55 253 54 247 55C243 42 226 41 220 52C210 50 205 53 200 60M47 68H109C106 63 101 62 97 62C92 52 80 51 75 58C62 56 57 63 56 64Z" fill="#FFFFFF" opacity=".88"/>
+  <path fill="#9ECBC2" d="M102 114L180 66L193 78L219 51L248 100L256 114Z"/>
+  <path fill="#F0F7E8" d="M201 70L219 51L234 76L220 65L216 69L212 65Z"/>
+  <path fill="#75ABA2" d="M219 51L230 72L220 66L219 85L178 111L248 104Z" opacity=".5"/>
+  <path fill="#94BFA0" d="M23 117C36 100 57 81 82 87C103 92 115 105 141 106C171 106 205 80 227 82C245 84 252 98 259 117Z"/>
+  <path fill="url(#ridge)" d="M14 116C36 114 61 94 88 95C115 96 134 119 156 112C182 105 208 86 235 94C254 100 260 112 271 116Z"/>
+  <path fill="#D5EAE2" d="M41 116H253L229 121L194 122L217 125L181 127L149 130L103 127L126 125L69 123L89 120Z"/>
+  <path stroke="#FFFFFF" stroke-linecap="round" d="M117 119H152M163 119H182M130 123H166M175 123H190M138 126H149"/>
+  <path fill="#185F54" d="M20 116L39 108L32 108L41 94L37 95L44 80L51 95L48 94L56 109L49 108L57 113L63 104L60 105L66 92L73 105L69 104L78 114Q91 113 111 116ZM181 116L214 109L222 96L218 97L226 81L234 97L230 96L237 110L242 106L239 106L246 94L242 95L249 79L256 95L253 94L260 108L256 107L271 116Z"/>
+  <path fill="none" d="M18 78C28 70 66 87 73 66C80 46 58 42 57 59C56 75 85 84 111 74" stroke="#5D9D92" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="3 5"/>
+  <path fill="none" d="M94 29Q99 28 101 33Q104 27 109 27M67 36Q71 36 73 40Q75 36 79 35" stroke="#40756C" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="35" cy="50" r="2.7" fill="#E6AB53"/>
+  <path d="M255 24Q256 31 262 32Q256 33 255 40Q254 33 248 32Q254 31 255 24" fill="#E6AB53"/>
+</svg>

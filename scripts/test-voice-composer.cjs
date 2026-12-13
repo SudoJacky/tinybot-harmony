@@ -1,14 +1,12 @@
 // Run after devecocli build. Exercise the emitted composer at the recognition callback seam.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 const scope = { Diagnostics: require('./load-diagnostics.cjs').Diagnostics, exports: {}, t: text => text, hilog: { info() {}, error() {} }, Error,
   systemInsets: () => Promise.resolve([0, 0]) };
 for (const file of ['model/DictationDraft', 'model/VoiceGesture']) {
   const source = fs.readFileSync(path.join(root, 'entry/src/main/ets', file + '.ets'), 'utf8');
-  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2021 } }).outputText, { ...scope, require: () => ({ t: scope.t }) });
+  vm.runInNewContext(compileModule(source), { ...scope, require: () => ({ t: scope.t }) });
 }
 scope.DictationDraft = scope.exports.DictationDraft;
 scope.voiceActionAtPoint = scope.exports.voiceActionAtPoint;
@@ -16,9 +14,7 @@ scope.FrameCallback = class { onFrame() {} onIdle() {} };
 const frameFile = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/common/SendBubbleMotion.ts');
 const frameTree = ts.createSourceFile(frameFile, fs.readFileSync(frameFile, 'utf8'), ts.ScriptTarget.Latest, true);
 const sendFrame = frameTree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'SendFrame');
-vm.runInNewContext(ts.transpileModule(`${sendFrame.getText(frameTree)}; exports.SendFrame = SendFrame;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS }
-}).outputText, scope);
+vm.runInNewContext(compileModule(`${sendFrame.getText(frameTree)}; exports.SendFrame = SendFrame;`), scope);
 scope.SendFrame = scope.exports.SendFrame;
 const source = path.join(root, 'entry/src/main/ets/views/ChatPanel.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/ChatPanel.ts');
@@ -26,17 +22,13 @@ assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Rebuild 
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'ChatPanel');
 const layoutFrame = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'ChatLayoutFrame');
-vm.runInNewContext(ts.transpileModule(`${layoutFrame.getText(tree)}; exports.ChatLayoutFrame = ChatLayoutFrame;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS }
-}).outputText, scope);
+vm.runInNewContext(compileModule(`${layoutFrame.getText(tree)}; exports.ChatLayoutFrame = ChatLayoutFrame;`), scope);
 scope.ChatLayoutFrame = scope.exports.ChatLayoutFrame;
 const names = ['aboutToAppear', 'messageSearchChanged', 'historyEnd', 'updateMessageSource', 'afterRender', 'speechActive', 'voiceOverlayVisible', 'canRecordSpeech', 'enterVoiceMode',
   'showSpeechKeyboard', 'queueComposerFocus', 'composerActionCurrent', 'startSpeech', 'voiceTargetRect', 'moveSpeech',
   'cancelSpeechHold', 'releaseSpeech', 'applySpeechDraft', 'completeSpeech', 'endSpeech'];
 const methods = names.map(name => component.members.find(n => n.name?.getText(tree) === name).getText(tree)).join('\n');
-vm.runInNewContext(ts.transpileModule(`class Panel { ${methods} } exports.Panel = Panel;`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2021 }
-}).outputText, scope);
+vm.runInNewContext(compileScript(`class Panel { ${methods} } exports.Panel = Panel;`), scope);
 function panel() {
   const events = [], frames = [];
   const targets = new Map();

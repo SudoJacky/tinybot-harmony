@@ -4,8 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { chromium } = require('playwright');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { compileModule } = require('./arkts-test.cjs');
 const ets = path.resolve(__dirname, '../entry/src/main/ets');
 const raw = path.resolve(ets, '../resources/rawfile');
 const accounts = [{ id: 'browser-fixture', name: 'Test account' }];
@@ -20,9 +19,7 @@ function load(name) {
   const exports = {};
   modules.set(name, exports);
   const file = path.join(ets, name + '.ets');
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
-  }).outputText;
+  const code = compileModule(fs.readFileSync(file, 'utf8'));
   vm.runInNewContext(code, { exports, require(id) {
     if (id === '@kit.ArkTS') return { util: { TextDecoder: { create: () => ({
       decodeToString: bytes => new TextDecoder().decode(bytes)

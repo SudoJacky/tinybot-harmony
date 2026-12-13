@@ -235,7 +235,7 @@ export class CollaborationSessions {
     if (!this.viewers.size) { return; }
     if (event.kind === 'stream') { return; }
     this.flushStreams();
-    if (!['preferences', 'draft', 'selection', 'reasoning-effort'].includes(event.kind)) {
+    if (!['preferences', 'draft', 'selection'].includes(event.kind) && (!event.modelSelection || event.modelSelection.model)) {
       this.refreshCatalog(event);
       for (const id of this.feeds.keys()) {
         const feed = this.feeds.get(id)!;

@@ -2,8 +2,7 @@
 // Method-only controller tests cannot detect stale objects captured by those rows.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
-const studio = process.env.DEVECO_STUDIO_HOME || path.join(process.env.ProgramFiles, 'Huawei/DevEco Studio');
-const ts = require(path.join(studio, 'sdk/default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
 function renderer(name) {
   const input = path.join(root, 'entry/src/main/ets/views', name + '.ets');
@@ -37,7 +36,8 @@ function renderer(name) {
     gradientColor: () => '#FFFFFF', getLocale: () => 'zh-CN', resolvePanelInputs: (_definition, inputs) => inputs,
     panelRunTrigger: () => '手动触发', panelErrorText: text => text,
     t: (text, args = []) => text.replace(/\{(\d+)\}/g, (_, i) => args[i]), relativeTime: time => String(time),
-    Motion:{rise:()=>({}),medium:180,fast:100,thumb:'spring',standard:'ease'},IconButton: class {}, ButtonType: {}, EdgeEffect: {}, Axis: {}, Color: {}, HitTestMode: {None:'none'},LineCapStyle:{Round:'round'},LineJoinStyle:{Round:'round'}, ScrollAlign: {}, Btn: {}, Radius: {}, TextOverflow: {}, VerticalAlign: {}, ViewPU: { create: noop }, ObservedObject: { GetRawObject: value => value }, referenceKey: item => item.workspaceId + '/' + item.panelId,
+    Motion:{rise:()=>({}),medium:220,fast:160,desktop:120,thumb:'spring',standard:'ease',enter:'enter'},IconButton: class {}, ButtonType: {}, EdgeEffect: {}, Axis: {}, Color: {}, HitTestMode: {None:'none'},LineCapStyle:{Round:'round'},LineJoinStyle:{Round:'round'}, ScrollAlign: {}, Btn: {}, Radius: {}, TextOverflow: {}, VerticalAlign: {}, ViewPU: { create: noop }, ObservedObject: { GetRawObject: value => value }, referenceKey: item => item.workspaceId + '/' + item.panelId,
+    TransitionEffect: { OPACITY: 'fade', IDENTITY: 'identity' }, SendFrame: class { constructor(run) { this.onIdle = run; } },
     LifePanelCard: class { constructor(parent, params, _storage, id) { children.set(id, { ...params }); } },
     WebUiView: class { constructor(parent, params, _storage, id) { children.set(id, { ...params }); } },
     Diagnostics: { log: noop }, systemInsets: async () => [0, 24],
@@ -45,9 +45,7 @@ function renderer(name) {
     NestedScrollMode: { PARENT_FIRST: 'parent', SELF_FIRST: 'self' }, BorderStyle: {}, PanelGridGuide: class {}, GestureMode: {}, PanDirection: { Vertical: 'vertical' }, ScrollDirection: {Vertical:1,None:0}, BarState: {}, FontWeight: {}, FlexAlign: {}, TextAlign: {}, HorizontalAlign: {}, Alignment: {TopStart:'top-start',BottomEnd:'bottom-end'},
     GesturePriority: {}, GestureMask: {}, GestureJudgeResult: { REJECT: 0, CONTINUE: 1 }, BarStyle: {}, SheetType: {}, SheetSize: {}, Gesture: element('gesture') };
   for (const name of ['__Common__','Column','Row','Scroll','Stack','Shape','Path','Button','Blank','Text','TextInput','If','ForEach','Checkbox','List','ListItem','Refresh','SymbolGlyph','LoadingProgress','Menu','MenuItem','MenuItemGroup','NavDestination']) globals[name] = element(name);
-  vm.runInNewContext(ts.transpileModule('export class Probe {' + methods + '}', { compilerOptions: {
-    target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS
-  } }).outputText, globals);
+  vm.runInNewContext(compileModule('export class Probe {' + methods + '}'), globals);
   const view = new globals.exports.Probe();
   const invoke = (id, callback, initial) => { const previous = active; active = id; try { callback(id, initial); } finally { active = previous; } };
   Object.assign(view, {
@@ -89,6 +87,59 @@ const panelState={entries:[first],boards:[],boardSelection:'',selected:'',remove
   boardScroller:{scrollToIndex(){}},appearance:{},boardWidth:360,refreshing:false,cardHeights:{},dragging:'',resizing:'',previewRects:[],gestureItems:[],viewportHeight:500,scrollOffset:0,contentScroller:{},cardQuery:'',dragX:0,dragY:0,creating:false,app:{ready:true,busy:false},sheetOpen:false,sheetKind:'',
   rect:()=>({x:0,y:0,width:360,height:180}),boardHeight:()=>180,
   panels:()=>({repository:()=>({isRefreshing:()=>running,binding:()=>undefined})})};
+const animatedPanel = renderer('LifePanelsPanel');
+const cardAnimations = [];
+const panelMotion = Object.assign(animatedPanel.view, panelState, { appearance: { effectStrength: 1 },
+  cardTransitionRevision: 0, cardTransitionKey: '', scrollOffset: 144,
+  getUIContext: () => ({ animateTo(options, apply) { cardAnimations.push(options); apply(); } }) });
+const key = 'workspace/metric';
+animatedPanel.view.initialRender();
+[...animatedPanel.children.values()][0].onOpen();
+assert.equal(panelMotion.selected, key);
+assert.equal(panelMotion.cardTransitionKey, key);
+assert.equal(cardAnimations[0].duration, 220);
+panelMotion.scrollOffset = 0;
+panelMotion.setCardDetail('');
+assert.equal(panelMotion.returnListOffset, 144, 'Closing restores the position of the originating grid');
+cardAnimations[0].onFinish();
+assert.equal(panelMotion.cardTransitionKey, key, 'An interrupted opening cannot clear the closing pair');
+cardAnimations[1].onFinish();
+assert.equal(panelMotion.cardTransitionKey, '');
+panelMotion.appearance.effectStrength = 0.35;
+panelMotion.setCardDetail(key);
+assert.equal(panelMotion.cardTransitionKey, '');
+assert.equal(cardAnimations.at(-1).duration, 120);
+panelMotion.setCardDetail('');
+panelMotion.appearance.effectStrength = 1;
+panelMotion.entries = [{ ...first, panel: { ...first.panel, definition: { ...first.panel.definition, view: 'web' } } }];
+const animationCount = cardAnimations.length;
+panelMotion.setCardDetail(key);
+assert.equal(panelMotion.selected, key);
+assert.equal(panelMotion.cardTransitionKey, '');
+assert.equal(cardAnimations.length, animationCount, 'Web cards retain their existing presentation');
+
+const gallery = renderer('BuiltinWidgetGallery').view, galleryFrames = [];
+Object.assign(gallery, { animateEntrance: true, appearance: { effectStrength: 1 }, columns: 2,
+  getUIContext: () => ({ postFrameCallback: frame => galleryFrames.push(frame) }) });
+for (const columns of [2, 3]) {
+  gallery.columns = columns;
+  assert.equal(gallery.previewAnimation(columns - 1).delay, 0);
+  assert.equal(gallery.previewAnimation(columns).delay, 40);
+  assert.equal(gallery.previewAnimation(columns * 2).duration, 220);
+}
+gallery.aboutToAppear(); gallery.revealPreviews();
+assert.equal(gallery.previewsVisible, false);
+galleryFrames.shift().onIdle();
+assert.equal(gallery.previewsVisible, true);
+gallery.appearance.effectStrength = 0.35;
+assert.equal(gallery.previewAnimation(4).delay, 0);
+assert.equal(gallery.previewAnimation(4).duration, 120);
+gallery.animateEntrance = false; gallery.aboutToAppear(); gallery.revealPreviews();
+assert.equal(gallery.previewsVisible, true);
+assert.equal(galleryFrames.length, 0, 'Inline galleries appear immediately');
+assert.equal(gallery.previewAnimation(4), null);
+console.log('PASS native card detail geometry, scroll restoration, and picker-only stagger at both breakpoints');
+
 Object.assign(p,panelState);
 p.initialRender();
 assert.equal(h.children.size,1);
@@ -304,7 +355,6 @@ scrollingCard.detail=false;scrollingCard.layoutAction='resize';scrollingCard.scr
 assert.equal(scrollCalls.length,4);assert.equal(flings.length,1,'Detail and resize gestures cannot move the board');
 const scrollGesture={getTag:()=> 'panel-scroll'};
 card.view.viewHeight=0;
-web.onHeight(192); assert.equal(card.view.contentHeight,192,'Resizing starts from the measured HTML content');
 let opened=0; card.view.onOpen=()=>opened++;
 const cardRoot = [...card.attributes.values()].find(a=>'bindContextMenu' in a);
 assert.equal(cardRoot.onGestureRecognizerJudgeBegin({},scrollGesture),0,'Chat previews do not capture page pans');
@@ -338,10 +388,10 @@ console.log('PASS published HTML cards mount real content automatically, retain 
 
 const corner = renderer('LifePanelCard').view, gestureCalls = [];
 Object.assign(corner, { panel: initialCard.panel, onBoard: true, interactive: true, detail: false, editing: false,
-  cardWidth: 340, cardHeight: 220, contentHeight: 220, layoutAction: '', menuVisible: false,
+  cardWidth: 340, cardHeight: 220, layoutAction: '', menuVisible: false,
   onMoveStart: e => gestureCalls.push(['start', e]), onMoveUpdate: e => gestureCalls.push(['move', e]),
   onMoveEnd: e => gestureCalls.push(['drop', e]), onMoveCancel: () => gestureCalls.push(['cancel']),
-  onResize: (e, finished, height) => gestureCalls.push(['resize', e, finished, height]) });
+  onResize: (e, finished) => gestureCalls.push(['resize', e, finished]) });
 const point = (x, y) => ({ fingerList: [{ localX: x, localY: y, globalX: x + 100, globalY: y + 400 }] });
 const topLeft=point(24,24), bottomRight=point(320,200), center=point(170,110);
 corner.beginPress(topLeft); assert.equal(corner.layoutAction,'move'); assert.equal(corner.menuVisible,false);
@@ -350,7 +400,7 @@ assert.deepEqual(gestureCalls.map(c=>c[0]),['start','move','drop']); assert.equa
 gestureCalls.length=0;corner.beginPress(bottomRight);
 assert.equal(gestureCalls.length,0,'A resize press alone does not persist or invent pan offsets');
 corner.panLayout(center,false); corner.panLayout(center,true);
-assert.deepEqual(gestureCalls.map(c=>[c[0],c[2],c[3]]),[['resize',false,220],['resize',true,220]]);
+assert.deepEqual(gestureCalls, [['resize', center, false], ['resize', center, true]]);
 gestureCalls.length=0;corner.beginPress(topLeft);corner.cancelPress();
 assert.deepEqual(gestureCalls.map(c=>c[0]),['start','cancel']);assert.equal(corner.layoutAction,'');
 corner.beginPress(center);assert.equal(corner.menuVisible,true);assert.equal(corner.layoutAction,'');
