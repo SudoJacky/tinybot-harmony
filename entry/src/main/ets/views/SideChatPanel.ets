@@ -51,9 +51,11 @@ export struct SideChatPanel {
   @ObjectLink app: ChatViewModel;
   @ObjectLink thread: ThreadViewModel;
   @Prop desktop: boolean = false;
+  @Prop tabbed: boolean = true;
   @Prop active: boolean = true;
   @Prop enterToSend: boolean = false;
   onDelete: () => void = () => {};
+  onBack: () => void = () => {};
   @State private focused: boolean = false;
   @State private composing: boolean = false;
   @State private sending: boolean = false;
@@ -152,6 +154,9 @@ export struct SideChatPanel {
   @Builder
   threadActions() {
     Row({ space: 5 }) {
+      if (!this.tabbed) {
+        IconButton({ chevron: 'left', label: t('返回'), compId: 'side-chat-back', diameter: 44, ghost: true, onTap: this.onBack })
+      }
       SymbolGlyph($r('sys.symbol.lock')).fontSize(13).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
       Text(t('工作区只读')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
         .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -168,7 +173,7 @@ export struct SideChatPanel {
       IconButton({ icon: $r('sys.symbol.trash'), label: t('删除旁聊'), compId: 'side-chat-delete',
         diameter: this.desktop ? 32 : 44, iconSize: 17, ghost: true, disabled: !this.app.canNavigate || this.running(),
         onTap: this.onDelete })
-    }.width('100%').height(this.desktop ? 42 : 52).padding({ left: Space.lg, right: Space.sm })
+    }.width('100%').height(this.desktop ? 42 : 52).padding({ left: this.tabbed ? Space.lg : Space.xs, right: Space.sm })
   }
 
   @Builder
@@ -259,6 +264,6 @@ export struct SideChatPanel {
         }
         this.composer()
       }.width('100%').padding({ left: Space.md, right: Space.md, bottom: Space.md, top: Space.xs })
-    }.width('100%').height('100%')
+    }.width('100%').height('100%').backgroundColor($r('app.color.surface'))
   }
 }

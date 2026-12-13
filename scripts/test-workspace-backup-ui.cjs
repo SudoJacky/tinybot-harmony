@@ -255,8 +255,8 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
 
   const desk = new globals.exports.WorkspacePanel(undefined, { app: { busy: false }, desktop: true });
   const operations = [];
-  const frames = [];
-  desk.getUIContext = () => ({ postFrameCallback: frame => frames.push(frame), getFocusController: () => ({
+  const frames = [], confirmations = [];
+  desk.getUIContext = () => ({ showAlertDialog: dialog => confirmations.push(dialog), postFrameCallback: frame => frames.push(frame), getFocusController: () => ({
     requestFocus: key => operations.push(key), clearFocus: () => operations.push('blur')
   }) });
   desk.searchRequest = 1; desk.focusFileSearch();
@@ -296,11 +296,11 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   desk.busy = false; assert.equal(saveKey('Ctrl'), true);
   assert.deepEqual(operations.splice(0), ['save']);
   desk.original = 'saved'; desk.content = 'draft';
-  desk.leave = next => { operations.push(next); };
   desk.prepareTextPreview = () => {};
   desk.editorKey({ keyCode: 27, type: 'down', stopPropagation() {} });
   assert.equal(desk.content, 'draft');
-  operations.pop()();
+  assert.equal(confirmations.length, 1);
+  confirmations.pop().secondaryButton.action();
   assert.equal(desk.content, 'saved'); assert.equal(desk.editing, false);
   assert.equal(desk.previewing, true);
   desk.previewPresent = true;
@@ -314,7 +314,23 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(emitted, 'utf8'), { compil
   desk.previewPresenceChanged(false);
   assert.deepEqual(operations, []);
   frames.shift().fire();
+  assert.deepEqual(operations.splice(0), ['workspace-search']);
+  desk.ownerWorkspaceId = 'old'; desk.app.activeWorkspaceId = 'next';
+  desk.editing = desk.previewing = desk.previewPresent = true;
+  desk.content = 'keep this edit'; desk.selected = 'notes.md';
+  desk.bindWorkspace = () => { desk.ownerWorkspaceId = 'next'; desk.editing = desk.previewing = false; };
+  desk.searchRequest++; desk.openRequested(); desk.focusFileSearch();
+  assert.notEqual(desk.handledSearch, desk.searchRequest, 'Find waits until the workspace switch is confirmed');
+  const cancelled = confirmations.pop(); cancelled.primaryButton.action(); cancelled.onDidDisappear();
+  assert.deepEqual(operations.splice(0), ['workspace-content']);
+  assert.equal(desk.handledSearch, desk.searchRequest, 'Cancelling cannot steal focus later');
+  assert.equal(desk.ownerWorkspaceId, 'old');
+  desk.searchRequest++; desk.focusFileSearch(); desk.openRequested();
+  const accepted = confirmations.pop(); accepted.secondaryButton.action(); accepted.onDidDisappear();
+  assert.equal(desk.ownerWorkspaceId, 'next'); assert.deepEqual(operations, []);
+  desk.previewPresenceChanged(false); frames.shift().fire();
   assert.deepEqual(operations, ['workspace-search']);
+  console.log('PASS a workspace change restores either the dirty editor or the requested search field');
   console.log('PASS workspace editing saves only for Ctrl+S and Escape honors the unsaved-content guard');
 
   let draft = '';

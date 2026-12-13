@@ -218,12 +218,12 @@ restoredPrefs.savePanelSelection();
 assert.equal(desktopPrefs.panelSelection(), undefined);
 
 
-const Page = probe('pages/Index', 'Index', ['hasPreview', 'detailOpen', 'compactDetailLauncher', 'workbench', 'windowChanged', 'openFiles', 'openImageFile', 'openPreview', 'closePreview', 'previewPresenceChanged', 'onBackPress',
+const Page = probe('pages/Index', 'Index', ['hasPreview', 'detailOpen', 'compactDetailLauncher', 'openConversationDetails', 'launcherInset', 'workbench', 'windowChanged', 'openFiles', 'openImageFile', 'openPreview', 'closePreview', 'previewPresenceChanged', 'onBackPress',
   'beginResize', 'resizeHistory', 'resizeDetail', 'endResize', 'openDetailTab', 'removeDetailTab', 'closeDetailTab',
   'workspaceClosed', 'toggleDetailPane', 'currentDetailTab', 'detailTabVisible', 'detailTabsAvailable',
-  'detailTabPresent', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
+  'detailTabPresent', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'changeDetailLayout', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
   'saveDetailSelection', 'restoreDetailSelection', 'addFilesTab', 'handleWorkbenchEscape', 'selectDetailTab'],
-  { WorkbenchLayout, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
+  { WorkbenchLayout, LAUNCHER_WIDTH: 320, LAUNCHER_GAP: 12, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
 assert.equal(typeof Page.prototype.detailTabsAvailable, 'function', 'Tab availability is part of the emitted page');
 const draft = { text: 'unsent input', attachments: ['image'] }, active = { id: 'thread', draft, messages: [] };
 const session = {}, browser = {};
@@ -365,6 +365,27 @@ restoredPage.selectDetailTab('side:notes');
 assert.equal(desktopPrefs.panelSelection().tab, 'side:notes', 'Switching mounted tabs updates the cold-start selection');
 restoredPage.selectDetailTab('missing');
 assert.equal(restoredPage.currentDetailTab(), 'side:notes');
+restoredPage.openConversationDetails();
+assert.equal(restoredPage.currentDetailTab(), '');
+assert.equal(restoredPage.compactDetailLauncher(), false, 'The desktop context uses the space occupied by its tabs');
+assert.equal(desktopPrefs.panelSelection().tab, 'side:notes', 'A transient details view does not erase startup selection');
+restoredPage.handleWorkbenchEscape({ type: 'down', keyCode: 2070, stopPropagation() {} });
+assert.equal(restoredPage.currentDetailTab(), 'side:notes', 'Esc returns to the selected tab, even when it was not first');
+assert.equal(restoredPage.detailPaneOpen, true);
+const sideWindow = Object.assign(new Page(), restoredPage, { desktop: false, largeScreen: true });
+sideWindow.windowChanged(504);
+assert.equal(sideWindow.detailTabVisible('side:notes'), true);
+sideWindow.setDetailPane(false);
+assert.equal(sideWindow.currentDetailTab(), 'side:notes', 'A back action in a compact window only hides the side chat');
+sideWindow.toggleDetailPane();
+assert.equal(sideWindow.detailTabVisible('side:notes'), true);
+restoredPage.openConversationDetails();
+restoredPage.addFilesTab();
+assert.equal(restoredPage.workspaceRequest, 1, 'The launcher does not reset a retained editor to the root');
+assert.equal(restoredPage.currentDetailTab(), 'files');
+restoredPage.openConversationDetails();
+restoredPage.toggleDetailPane(); restoredPage.toggleDetailPane();
+assert.equal(restoredPage.detailTabVisible('files'), true, 'Reopening a collapsed context restores the selected editor');
 restoredPage.selectDetailTab('files');
 let stopped = false;
 restoredPage.handleWorkbenchEscape({ type: 'down', keyCode: 2070, stopPropagation: () => { stopped = true; } });
@@ -372,6 +393,45 @@ assert.equal(stopped, true);
 assert.equal(restoredPage.detailPaneOpen, false);
 assert.equal(restoredPage.workspaceOpen, true, 'Esc collapses the sidebar without closing the editor');
 assert.equal(desktopPrefs.panelSelection(), undefined);
+
+const details = Object.assign(new Page(), page, { windowWidth: 1440, historyCollapsed: false, desktop: false, largeScreen: true,
+  workspaceOpen: false, workspaceRequest: 0, detailTabs: [], activeDetailTab: '', detailPaneOpen: false, detailReveal: 0 });
+details.toggleDetailPane();
+assert.equal(details.compactDetailLauncher(), true);
+assert.equal(details.launcherInset(), 328, 'Keep all 800vp of conversation while clearing the floating launcher');
+details.windowChanged(2000); assert.equal(details.launcherInset(), 0, 'An existing gutter needs no extra movement');
+details.windowChanged(960);
+assert.equal(details.workbench().docked, true); assert.equal(details.launcherInset(), 0);
+details.windowChanged(520);
+assert.equal(details.detailOpen(), false, 'A phone-width split must never show a blank launcher over the chat');
+details.windowChanged(1440); details.openFiles('keep.md'); details.openPreview('message', 'preview');
+const split = details.workbench().chatWidth;
+details.openConversationDetails();
+assert.equal(details.workbench().chatWidth, split);
+assert.equal(details.onBackPress(), true); assert.equal(details.currentDetailTab(), 'preview');
+details.openConversationDetails(); details.addFilesTab();
+assert.equal(details.workspacePath, 'keep.md'); assert.equal(details.workspaceRequest, 1);
+details.app = { ...details.app, activeWorkspaceId: 'project-two' };
+details.workspaceOwnerId = 'project-one';
+details.addFilesTab();
+assert.equal(details.workspaceRequest, 2, 'An existing tab must resolve an explicit request for another workspace');
+assert.equal(details.workspaceOwnerId, 'project-one', 'Asking to open is not confirmation that the owner changed');
+details.addFilesTab(); assert.equal(details.workspaceRequest, 3, 'Retry after cancelling still targets the new workspace');
+details.workspaceOwnerId = 'project-two';
+details.addFilesTab(); assert.equal(details.workspaceRequest, 3);
+details.openConversationDetails(); details.windowChanged(520);
+assert.equal(details.detailTabVisible('files'), true, 'The editor takes over from details in a narrow split');
+details.windowChanged(1440); details.toggleDetailMaximized();
+details.closePreview(); details.workspaceClosed(); details.addFilesTab();
+assert.equal(details.workbench().docked, true, 'A fresh first tab should not inherit a discarded tab’s maximized state');
+const motionDurations = [];
+details.getUIContext = () => ({ animateTo(options, change) { motionDurations.push(options.duration); change(); } });
+details.appearance = { effectStrength: 1 }; details.toggleDetailMaximized();
+details.desktop = true; details.toggleDetailMaximized();
+details.appearance.effectStrength = 0; details.toggleDetailMaximized();
+assert.deepEqual(motionDurations, [220, 120]);
+assert.equal(details.detailMaximized, true, 'With motion off the new layout is applied immediately');
+console.log('PASS launcher gutter, compact split, context return and mounted editor reuse');
 
 // Docked panes are tabs: opening a second pane keeps the first, the active tab
 // falls back on close, collapsing retains tabs, and the last tab closes the pane.
@@ -647,6 +707,10 @@ for (const token of ["'detail-tab-' + tab.id", "'detail-tab-close-' + tab.id", "
   "'detail-add-browser'", "'detail-collapse'", "'detail-switch-tab'", "'detail-close-active'"]) {
   assert.ok(tabsSource.includes(token), 'The strip keeps ' + token);
 }
+const trailing = tabsSource.slice(tabsSource.indexOf('trailingControls('), tabsSource.lastIndexOf('dockedBar('));
+assert.ok(trailing.indexOf("'detail-collapse'") < trailing.indexOf("'detail-add-tab'") &&
+  trailing.indexOf("'detail-add-tab'") < trailing.indexOf("'detail-toggle-maximized'"),
+  'The collapse button cannot displace Add or Restore on maximization');
 const Tabs = probe('views/DetailTabs', 'DetailTabs', ['useTabPicker', 'tabFocus', 'labelWidth', 'closeVisible'], { TAB_LABEL_WIDTH: 150 });
 const tabs = Object.assign(new Tabs(), { tabs: [{ id: 'files' }, { id: 'preview' }], stripWidth: 320, showMaximize: true, showCollapse: false, touch: false });
 assert.equal(tabs.useTabPicker(), true, 'A narrow dock shows an explicit picker even when the window is wide');
@@ -677,6 +741,8 @@ assert.match(toolScopeSource, /systemInsets/, 'The tool sheet reads the navigati
 assert.match(toolScopeSource, /Space\.lg \+ this\.insetBottom/, 'The last capability clears the navigation indicator');
 assert.match(toolScopeSource, /embedded: true/, 'The capability list joins the sheet\'s single scroll surface');
 assert.match(toolScopeSource, /Scroll\.create\(\)/, 'The tool scope has one outer scroll region');
+assert.match(indexSource, /Column\.backgroundColor\(this\.workbench\(\)\.docked \? [^\n;]+ : Color\.Transparent\)/,
+  'The outgoing full-screen panel must reveal the chat, even while the host is retained');
 assert.match(indexSource, /detailReveal/, 'The column reveal drives one shared animation');
 assert.match(indexSource, /this\.detailGeometry\(\)\.detailWidth \* this\.detailReveal/, 'The chat spacer follows the column reveal');
 assert.match(indexSource, /this\.windowWidth - this\.detailGeometry\(\)\.detailWidth \* this\.detailReveal/, 'The panel slides from the right edge');
@@ -926,7 +992,7 @@ assert.equal(storedResult.excerpt, 'database results');
 console.log('PASS desktop command filtering, message targets and same-conversation jumps');
 
 const dialogs = [], toasts = [];
-const Editor = probe('views/WorkspacePanel', 'WorkspacePanel', ['dirty', 'fileName', 'leave', 'requestClose', 'backRequested', 'openRequested', 'reference'], { t: value => value, $r: value => value });
+const Editor = probe('views/WorkspacePanel', 'WorkspacePanel', ['dirty', 'fileName', 'leave', 'requestClose', 'backRequested', 'openRequested', 'reference', 'ownerName', 'showOwner', 'previewCaption', 'closePreview'], { t: value => value, $r: value => value });
 let closed = 0, rebound = 0;
 const editor = Object.assign(new Editor(), { embedded: true, busy: false, editing: true, previewing: true,
   content: 'unsaved edit', original: 'original', selected: 'note.md', directory: '', ownerWorkspaceId: 'project-one',
@@ -935,8 +1001,28 @@ const editor = Object.assign(new Editor(), { embedded: true, busy: false, editin
   getUIContext: () => ({ showAlertDialog: dialog => dialogs.push(dialog) }), appearance: {} });
 editor.requestClose(); assert.equal(closed, 0); assert.equal(dialogs.length, 1);
 dialogs.at(-1).primaryButton.action(); assert.equal(editor.content, 'unsaved edit'); assert.equal(closed, 0);
-editor.openRequested(); assert.equal(rebound, 0);
-dialogs.at(-1).secondaryButton.action(); assert.equal(rebound, 1);
+const workspaceFocus = [];
+editor.focusWorkspaceField = id => workspaceFocus.push(id);
+dialogs.at(-1).onDidDisappear();
+assert.equal(workspaceFocus.length, 0, 'Returning on touch must not summon the keyboard');
+editor.tabbed = true; editor.desktop = true; editor.initialPath = 'note.md'; editor.ownerProject = true;
+editor.app.projects = [{ workspaceId: 'project-one', name: 'Keep this project' }];
+assert.equal(editor.showOwner(), true); assert.equal(editor.ownerName(), 'Keep this project');
+editor.app.activeWorkspaceId = 'project-one';
+editor.openRequested(); assert.equal(dialogs.length, 1, 'An explicit link to this draft does not ask to discard it');
+assert.equal(rebound, 0);
+editor.ownerProject = false; editor.app.active.id = 'another-chat';
+editor.app.threads = [{ id: 'project-one', displayTitle: 'Original conversation' }];
+assert.equal(editor.showOwner(), true); assert.equal(editor.ownerName(), 'Original conversation');
+assert.equal(editor.previewCaption(), '编辑中 · 未保存 · Original conversation');
+editor.app.activeWorkspaceId = 'project-two';
+editor.openRequested(); assert.equal(rebound, 0); assert.equal(dialogs.length, 2);
+dialogs.at(-1).secondaryButton.action(); dialogs.at(-1).onDidDisappear(); assert.equal(rebound, 1);
+assert.equal(workspaceFocus.length, 0, 'Discarding cannot pull focus back to a closing editor');
+editor.closePreview(); dialogs.at(-1).primaryButton.action();
+assert.equal(workspaceFocus.length, 0, 'The dialog owns focus until it is gone');
+dialogs.at(-1).onDidDisappear(); assert.deepEqual(workspaceFocus, ['workspace-content']);
+assert.equal(editor.content, 'unsaved edit');
 editor.requestClose(); dialogs.at(-1).secondaryButton.action(); assert.equal(closed, 1);
 editor.reference(); assert.equal(editor.app.active.draft, 'keep'); assert.equal(toasts.length, 1);
 editor.busy = true; editor.requestClose(); assert.equal(closed, 1);

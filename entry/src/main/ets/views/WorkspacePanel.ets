@@ -88,8 +88,9 @@ export struct WorkspacePanel {
   // Back performs and still runs the unsaved-changes guard.
   @Prop @Watch('tabCloseRequested') tabCloseRequest: number = 0;
   onClose: () => void = () => {};
+  onWorkspaceBound: (workspaceId: string) => void = () => {};
   @State private workspaceTitle: string = '';
-  private ownerWorkspaceId: string = '';
+  @State private ownerWorkspaceId: string = '';
   private ownerProject: boolean = false;
   @ObjectLink app: ChatViewModel;
   @State private directory: string = '';
@@ -179,6 +180,7 @@ export struct WorkspacePanel {
       this.app.activeProject?.sharedFolders || [], () => this.app.projects.find((project) => project.workspaceId === owner)?.sharedFolders || []);
     this.directory = ''; this.previewing = false; this.editing = false; this.officeDirty = false; this.error = '';
     this.clearListing();
+    this.onWorkspaceBound(owner);
     if (this.initialPath) {
       const slash = this.initialPath.lastIndexOf('/');
       this.directory = slash < 0 ? '' : this.initialPath.slice(0, slash);
@@ -190,11 +192,41 @@ export struct WorkspacePanel {
   private leave(action: () => void): void {
     if (this.busy) { return; }
     if (!this.dirty()) { action(); return; }
+    let discarded = false;
+    const files = this.files;
     this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('放弃未保存的修改？'),
       message: this.fileName(this.selected), primaryButton: { value: t('继续编辑'), action: () => {} },
-      secondaryButton: { value: t('放弃'), fontColor: $r('app.color.danger'), action: action } });
+      secondaryButton: { value: t('放弃'), fontColor: $r('app.color.danger'), action: () => { discarded = true; action(); } },
+      onDidDisappear: () => {
+        if (discarded || files !== this.files) { return; }
+        this.handledSearch = this.searchRequest;
+        if (this.desktop && this.editing && this.previewing) { this.focusWorkspaceField('workspace-content'); }
+      } });
   }
-  private openRequested(): void { this.leave(() => this.bindWorkspace()); }
+  private openRequested(): void {
+    if (this.previewing && this.initialPath === this.selected && this.ownerWorkspaceId === this.app.activeWorkspaceId &&
+      (this.editing || this.officeDirty)) { return; }
+    this.leave(() => this.bindWorkspace());
+  }
+
+  private ownerName(): string {
+    const name = this.ownerProject ? this.app.projects.find(project => project.workspaceId === this.ownerWorkspaceId)?.name :
+      this.app.threads.find(thread => thread.id === this.ownerWorkspaceId)?.displayTitle;
+    return name || this.workspaceTitle;
+  }
+
+  private showOwner(): boolean {
+    return this.embedded && this.tabbed && (!this.desktop || this.ownerProject || this.ownerWorkspaceId !== this.app.active.id);
+  }
+
+  private previewCaption(): string {
+    const status = this.officeDirty ? t('有未保存的修改') : this.editing ? (this.dirty() ? t('编辑中 · 未保存') : t('编辑中')) :
+      this.files?.isCloudPath(this.selected) ? t('WebDAV · {0}', [this.directory]) : this.crumbs().slice(-2).join(' / ');
+    if (!status) { return this.embedded ? this.ownerName() : t('工作区'); }
+    return this.embedded && (this.ownerProject || this.ownerWorkspaceId !== this.app.active.id) ?
+      status + ' · ' + this.ownerName() : status;
+  }
+
   private requestClose(): void { this.leave(this.onClose); }
   private tabCloseRequested(): void { this.requestClose(); }
   private backRequested(): void {
@@ -281,6 +313,8 @@ export struct WorkspacePanel {
   private focusFileSearch(): void {
     if (!this.desktop || !this.searchRequest || this.handledSearch === this.searchRequest) { return; }
     if (this.previewing) {
+      // A workspace change has its own discard prompt. Keep Find pending until the answer.
+      if (this.ownerWorkspaceId && this.ownerWorkspaceId !== this.app.activeWorkspaceId && this.dirty()) { return; }
       // Never unmount an editor (including an embedded document) to satisfy a find request.
       if (this.locked() || this.editing || this.officeSource || this.officeDirty || HTML_FILE.test(this.selected)) {
         this.handledSearch = this.searchRequest;
@@ -801,11 +835,10 @@ export struct WorkspacePanel {
 
   private closePreview(): void {
     if (this.directImage) { this.requestClose(); return; }
-    if (!this.dirty()) { this.previewing = false; this.editing = false; return; }
-    this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t("放弃未保存的修改？"), message: this.fileName(this.selected),
-      primaryButton: { value: t("继续编辑"), action: () => {} },
-      secondaryButton: { value: t("放弃"), fontColor: $r('app.color.danger'),
-        action: () => { this.content = this.original; this.editing = false; this.officeDirty = false; this.previewing = false; } } });
+    this.leave(() => {
+      if (this.editing) { this.content = this.original; }
+      this.editing = false; this.officeDirty = false; this.previewing = false;
+    });
   }
 
   private entryDetail(entry: WorkspaceEntry): string {
@@ -863,13 +896,16 @@ export struct WorkspacePanel {
   breadcrumbs() {
     Scroll(this.crumbScroller) {
       Row({ space: 2 }) {
-        Text(t("工作区")).fontFamily(this.appearance.fontFamily).fontSize(14).padding({ left: 8, right: 8 }).height(32).borderRadius(16)
+        Text(this.showOwner() ? this.ownerName() : t("工作区")).fontFamily(this.appearance.fontFamily).fontSize(14)
+          .padding({ left: 8, right: 8 }).height(this.desktop ? 32 : 44).borderRadius(16)
+          .constraintSize({ maxWidth: 156 }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(this.directory ? this.appearance.accent : $r('app.color.text_primary'))
           .fontWeight(this.directory ? FontWeight.Normal : FontWeight.Medium)
           .onClick(() => { if (this.directory) { this.go(''); } })
         ForEach(this.crumbs(), (part: string, index: number) => {
           Chevron({ pointing: 'right', subtle: true }).scale({ x: 0.72, y: 0.72 })
-          Text(part).fontFamily(this.appearance.fontFamily).fontSize(14).padding({ left: 8, right: 8 }).height(32).borderRadius(16).maxLines(1)
+          Text(part).fontFamily(this.appearance.fontFamily).fontSize(14).padding({ left: 8, right: 8 })
+            .height(this.desktop ? 32 : 44).borderRadius(16).maxLines(1)
             .constraintSize({ maxWidth: 188 }).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(index === this.crumbs().length - 1 ? $r('app.color.text_primary') : this.appearance.accent)
             .fontWeight(index === this.crumbs().length - 1 ? FontWeight.Medium : FontWeight.Normal)
@@ -1023,10 +1059,8 @@ export struct WorkspacePanel {
           Text(this.fileName(this.selected)).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 14 : 16)
             .fontWeight(FontWeight.Medium).maxLines(1).ellipsisMode(this.desktop ? EllipsisMode.CENTER : EllipsisMode.END)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-          if (!this.desktop || this.editing || this.officeDirty || this.directory || this.ownerProject) {
-            Text(this.officeDirty ? t('有未保存的修改') : this.editing ? (this.dirty() ? t("编辑中 · 未保存") : t("编辑中")) :
-              this.files?.isCloudPath(this.selected) ? t('WebDAV · {0}', [this.directory]) :
-              this.directory ? this.crumbs().slice(-2).join(' / ') : this.embedded ? this.workspaceTitle : t("工作区"))
+          if (!this.desktop || this.editing || this.officeDirty || this.directory || this.showOwner()) {
+            Text(this.previewCaption())
               .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontColor(this.dirty() ? this.appearance.accent : $r('app.color.text_tertiary'))
           }
@@ -1250,10 +1284,16 @@ export struct WorkspacePanel {
   listing() {
       Column() {
         if (this.desktop) { this.desktopActions() }
-        if (this.directory || (!this.desktop && (!this.embedded || this.tabbed))) {
+        if (this.directory || this.showOwner() || (!this.desktop && !this.embedded)) {
           Row({ space: Space.sm }) {
             if (this.directory) {
               this.breadcrumbs()
+            } else if (this.showOwner()) {
+              SymbolGlyph(this.ownerProject ? $r('sys.symbol.folder') : $r('sys.symbol.ellipsis_message'))
+                .fontSize(15).fontColor([$r('app.color.text_secondary')]).margin({ left: Space.sm }).accessibilityLevel('no')
+              Text(this.ownerName()).id('workspace-owner').fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+                .fontColor($r('app.color.text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1).height(this.desktop ? 30 : 44)
             } else {
               Blank().layoutWeight(1)
             }

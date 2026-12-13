@@ -140,32 +140,45 @@ export struct DetailTabs {
     }.width(248).radius(Radius.md).font({ size: Font.small })
   }
 
+  private currentLabel(): string {
+    return this.tabs.find(tab => tab.id === this.active)?.label || t('详情');
+  }
+
   @Builder
   compactBar() {
     Row({ space: 4 }) {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 8 }) {
-          Text(this.tabs.find((tab: DetailTabItem) => tab.id === this.active)?.label || t('详情'))
-            .fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary')).layoutWeight(1)
-          if (this.tabs.length > 1) {
+      if (this.tabs.length > 1) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 8 }) {
+            Text(this.currentLabel()).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary')).layoutWeight(1)
             Chevron({ subtle: true, tint: $r('app.color.text_secondary') }).scale({ x: 0.8, y: 0.8 })
-          }
-        }.width('100%')
-      }.id('detail-switch-tab').height(40).layoutWeight(1).attributeModifier(Styles.ghost)
-        .enabled(this.tabs.length > 1)
-        .accessibilityText(t('切换侧栏页签') + ' · ' + (this.tabs.find(tab => tab.id === this.active)?.label || t('详情')))
-        .bindTips(t('切换侧栏页签'), { appearingTime: 550 })
-        .bindMenu(this.switchMenu, { systemMaterial: this.appearance.menu, mask: false })
-      IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭') + ' · ' +
-        (this.tabs.find((tab: DetailTabItem) => tab.id === this.active)?.label || t('详情')), compId: 'detail-close-active',
-        diameter: this.touch ? 44 : 32, iconSize: 15, ghost: true, onTap: () => this.onClose(this.active) })
+          }.width('100%')
+        }.id('detail-switch-tab').height(this.touch ? 44 : 36).layoutWeight(1).attributeModifier(Styles.ghost)
+          .accessibilityText(t('切换侧栏页签') + ' · ' + this.currentLabel())
+          .bindTips(t('切换侧栏页签'), { appearingTime: 550 })
+          .bindMenu(this.switchMenu, { systemMaterial: this.appearance.menu, mask: false })
+      } else {
+        Row({ space: 8 }) {
+          AnimatedIcon({ iconName: this.tabs[0]?.icon || 'document', iconSize: 16, tint: this.appearance.accent })
+          Text(this.currentLabel()).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary')).layoutWeight(1)
+        }.layoutWeight(1).padding({ left: Space.sm })
+      }
+      IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭') + ' · ' + this.currentLabel(),
+        compId: 'detail-close-active', diameter: this.touch ? 44 : 32, iconSize: 15,
+        ghost: true, onTap: () => this.onClose(this.active) })
       this.trailingControls()
     }.width('100%').layoutWeight(1).padding({ left: Space.sm, right: Space.sm })
   }
 
   @Builder
   trailingControls() {
+    // Keep both Add and Restore under the same pointer as the pane grows to full width.
+    if (this.showCollapse) {
+      IconButton({ animatedIcon: 'panelRight', label: t('关闭侧栏'), compId: 'detail-collapse',
+        diameter: this.touch ? 44 : 32, iconSize: 17, ghost: true, onTap: this.onCollapse })
+    }
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph($r('sys.symbol.plus')).fontSize(16).fontColor([$r('app.color.text_secondary')])
     }.id('detail-add-tab').width(this.touch ? 44 : 32).height(this.touch ? 44 : 32).padding(0).attributeModifier(Styles.ghost)
@@ -177,8 +190,6 @@ export struct DetailTabs {
         label: this.maximized ? t('恢复并排显示') : t('最大化侧栏'), compId: 'detail-toggle-maximized',
         diameter: this.touch ? 44 : 32, iconSize: 16, ghost: true, onTap: this.onMaximize })
     }
-    if (this.showCollapse) { IconButton({ animatedIcon: 'panelRight', label: t('关闭侧栏'), compId: 'detail-collapse',
-      diameter: this.touch ? 44 : 32, iconSize: 17, ghost: true, onTap: this.onCollapse }) }
   }
 
   @Builder

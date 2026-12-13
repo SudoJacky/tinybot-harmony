@@ -113,6 +113,8 @@ import { DetailLauncher } from '../views/DetailLauncher';
 import { DetailTabItem, DetailTabs } from '../views/DetailTabs';
 
 const DRAWER_MAX_WIDTH: number = 340;
+const LAUNCHER_WIDTH: number = 320;
+const LAUNCHER_GAP: number = 12;
 const CHAT_HEADER_HEIGHT: number = 56;
 const SETTINGS_PAGE_SPRING: ICurve = curves.interpolatingSpring(-1, 1, 360, 34);
 
@@ -163,6 +165,7 @@ struct Index {
   @State private browserPresent: boolean = false;
   @State private previewVisible: boolean = false;
   private browserClosing: boolean = false;
+  private workspaceOwnerId: string = '';
   @State private workspacePath: string = '';
   @State private workspaceRequest: number = 0;
   @State private workspaceSearchRequest: number = 0;
@@ -547,9 +550,9 @@ struct Index {
       this.closeReviewInvitation(); this.startupBackupDialog?.close();
       this.app.stop(); this.browser.close(); this.showToolScope = false;
       this.voiceRequest = ''; this.paths.clear(); this.rootSection = ''; this.setDrawer(false);
-      this.workspaceOpen = false; this.previewVisible = false; this.previewId = '';
+      this.workspaceOwnerId = ''; this.workspaceOpen = false; this.previewVisible = false; this.previewId = '';
       this.detailAnim++; this.detailPaneOpen = false; this.detailReveal = 0; this.detailClosing = false;
-      this.detailMaximized = false;
+      this.detailMaximized = false; this.showDetailContext = false;
       this.detailClosingLauncher = false; this.detailTabs = []; this.activeDetailTab = '';
       this.workspacePresent = false; this.previewPresent = false; this.browserPresent = false; this.browserClosing = false;
     }
@@ -824,6 +827,7 @@ struct Index {
     this.detailPaneOpen = open;
     this.detailClosing = !open;
     this.detailClosingLauncher = !open && fromLauncher;
+    if (!open) { this.showDetailContext = false; }
     const target = open ? 1 : 0;
     this.getUIContext().animateTo({ duration: this.appearance.effectStrength <= 0 ? 0 :
       this.desktop ? Motion.desktop : open ? Motion.medium : Motion.fast, curve: Motion.standard,
@@ -833,8 +837,14 @@ struct Index {
     this.saveDetailSelection();
   }
 
+  private changeDetailLayout(change: () => void): void {
+    if (this.appearance.effectStrength <= 0) { change(); return; }
+    this.getUIContext().animateTo({ duration: this.desktop || this.appearance.effectStrength <= 0.35 ?
+      Motion.desktop : Motion.medium, curve: Motion.standard }, change);
+  }
+
   private toggleDetailMaximized(): void {
-    this.detailMaximized = !this.detailMaximized;
+    this.changeDetailLayout(() => { this.detailMaximized = !this.detailMaximized; });
   }
 
   // A tab is available while its panel owns content. A preview whose conversation
@@ -882,9 +892,15 @@ struct Index {
   }
 
   private openDetailTab(tab: string): void {
-    if (!this.detailTabs.includes(tab)) { this.detailTabs = this.detailTabs.concat(tab); }
-    this.activeDetailTab = tab;
-    this.showDetailContext = false;
+    const activate = (): void => {
+      if (!this.detailTabs.length) { this.detailMaximized = false; }
+      if (!this.detailTabs.includes(tab)) { this.detailTabs = this.detailTabs.concat(tab); }
+      this.activeDetailTab = tab;
+      this.showDetailContext = false;
+    };
+    // The launcher is already revealed. Animate the new column geometry without replaying its entrance.
+    if (this.detailPaneOpen && !this.detailTabs.length) { this.changeDetailLayout(activate); }
+    else { activate(); }
     this.setDetailPane(true);
     this.getUIContext().getFocusController().clearFocus();
     this.setDrawer(false);
@@ -947,17 +963,55 @@ struct Index {
       .filter((file, index, items) => items.findIndex((item) => item.path === file.path) === index).slice(0, 4);
   }
 
-  private compactDetailLauncher(): boolean {
-    // Below this width the floating card would cover the centered composer.
-    // Keep the outgoing tab in the same layout until its exit completes.
-    const exitingTab = !this.detailPaneOpen && (this.workspacePresent || this.previewPresent || this.browserPresent);
-    return (this.desktop || this.windowWidth >= 1240) &&
-      (this.showDetailContext || (!exitingTab && !this.detailTabsAvailable().length));
+  private openConversationDetails(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    this.showDetailContext = this.detailTabsAvailable().length > 0;
+    if (!this.showDetailContext) { this.detailMaximized = false; }
+    this.setDetailPane(true);
   }
 
-  private compactDetailHeight(): number {
-    const hasContent = this.app.active.records.length > 0 || this.app.sideChats().length > 0;
-    return Math.min(Math.max(160, this.windowHeight - 72), hasContent ? 424 : 208);
+  private compactDetailLauncher(): boolean {
+    // With a tab open, details take its place without moving the divider or the conversation.
+    const exitingTab = !this.detailPaneOpen && (this.workspacePresent || this.previewPresent || this.browserPresent);
+    return (this.desktop || this.windowWidth >= 1240) && !exitingTab && !this.detailTabsAvailable().length;
+  }
+
+  private detailHostVisible(): boolean { return this.detailOpen() && !this.compactDetailLauncher(); }
+
+  private launcherInset(): number {
+    if (!this.detailOpen() || !this.compactDetailLauncher()) { return 0; }
+    const available = this.workbench().chatWidth;
+    const reserve = LAUNCHER_WIDTH + LAUNCHER_GAP * 2;
+    if (available < WorkbenchLayout.CHAT_MIN + reserve) { return 0; }
+    // Move the centered transcript only as far as needed to clear the card.
+    const slack = available - (this.desktop ? 784 : 800);
+    return Math.max(0, Math.min(reserve, 2 * reserve - slack)) * this.detailReveal;
+  }
+
+  @Builder
+  detailLauncher(floating: boolean) {
+    DetailLauncher({ onFiles: () => this.addFilesTab(), onBrowser: () => this.openBrowser(),
+      desktop: this.desktop, floating: floating, maxHeight: Math.max(128, this.windowHeight - 72),
+      project: this.app.activeProject?.name || this.app.active.displayTitle,
+      sideChatAvailable: this.canCreateSideChat(), onSideChat: () => this.createSideChat(),
+      context: () => { this.detailContext() }, canReturn: this.showDetailContext,
+      showCollapse: this.detailCoversChat() || floating, onBack: () => { this.showDetailContext = false; },
+      onClose: () => { this.setDetailPane(false, true); } })
+  }
+
+  @Builder
+  detailLink(icon: Resource, label: string, compId: string, action: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Space.md }) {
+        SymbolGlyph(icon).fontSize(16).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
+        Text(label).fontFamily(this.appearance.fontFamily).fontSize(14).layoutWeight(1).maxLines(1)
+          .fontColor($r('app.color.text_primary')).ellipsisMode(EllipsisMode.CENTER)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('100%')
+    }.id(compId).width('100%').height(this.desktop ? 34 : 44).borderRadius(Radius.sm)
+      .padding({ left: Space.md, right: Space.md }).backgroundColor(Color.Transparent)
+      .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText(label).bindTips(label, { appearingTime: 550 }).onClick(action)
   }
 
   @Builder
@@ -965,27 +1019,28 @@ struct Index {
     if (this.app.sideChats().length) {
       Text(t('旁聊')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
       ForEach(this.app.sideChats(), (thread: ThreadViewModel) => {
-        Button(thread.records.length ? thread.displayTitle : t('旁聊')).attributeModifier(Btn.textSmall)
-          .id('reopen-side-chat-' + thread.id).width('100%').onClick(() => this.openDetailTab('side:' + thread.id))
+        this.detailLink($r('sys.symbol.text_bubble_left_2'), thread.records.length ? thread.displayTitle : t('旁聊'),
+          'reopen-side-chat-' + thread.id, () => this.openDetailTab('side:' + thread.id))
       }, (thread: ThreadViewModel) => thread.id)
     }
     if (this.recentDetailFiles().length) {
       Text(t('最近产物')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
-      ForEach(this.recentDetailFiles(), (file: PresentedFile) => {
-        Button(file.path).attributeModifier(Btn.textSmall).width('100%').onClick(() => this.openFiles(file.path))
+      ForEach(this.recentDetailFiles(), (file: PresentedFile, index: number) => {
+        this.detailLink($r('sys.symbol.doc_text'), file.path, 'detail-file-' + index, () => this.openFiles(file.path))
       }, (file: PresentedFile) => file.path)
     }
     if (this.desktop && this.recentPreviews().length) {
       Text(t('预览')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
       ForEach(this.recentPreviews(), (preview: BrowserStartPreview) => {
-        Button(preview.title || t('预览')).attributeModifier(Btn.textSmall).width('100%')
-          .onClick(() => this.openPreview(preview.messageId, preview.id))
+        this.detailLink($r('sys.symbol.worldclock'), preview.title || t('预览'), 'detail-preview-' + preview.id,
+          () => this.openPreview(preview.messageId, preview.id))
       }, (preview: BrowserStartPreview) => preview.id)
     }
   }
 
   private workspaceClosed(): void {
     this.workspaceSearchRequest = 0;
+    this.workspaceOwnerId = '';
     this.workspaceOpen = false;
     this.removeDetailTab('files');
   }
@@ -995,19 +1050,20 @@ struct Index {
     this.removeDetailTab('preview');
   }
 
-  // The strip's add menu activates an existing tab instead of sending another
-  // open request into a mounted editor.
+  // Reuse an editor only within its workspace. A cancelled discard dialog keeps the old owner.
   private addFilesTab(find: boolean = false): void {
-    if (!this.detailTabPresent('files')) { this.openFiles(); }
-    else if (!this.detailTabVisible('files')) { this.openDetailTab('files'); }
+    if (!this.detailTabPresent('files') || (this.workspaceOwnerId && this.workspaceOwnerId !== this.app.activeWorkspaceId)) {
+      this.openFiles();
+    } else if (!this.detailTabVisible('files')) { this.openDetailTab('files'); }
     if (find && this.desktop) { this.workspaceSearchRequest++; }
   }
 
   private toggleDetailPane(): void {
     this.getUIContext().getFocusController().clearFocus();
     if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || this.detailTabsAvailable().length === 0); return; }
-    this.setDetailPane(true);
     const available = this.detailTabsAvailable();
+    if (!available.length) { this.detailMaximized = false; }
+    this.setDetailPane(true);
     if (!available.includes(this.activeDetailTab)) { this.activeDetailTab = available.length > 0 ? available[0] : ''; }
     this.setDrawer(false);
   }
@@ -1093,7 +1149,7 @@ struct Index {
 
   private saveDetailSelection(): void {
     const preferences = this.desktopLayoutPreferences;
-    if (!this.desktop || !preferences) { return; }
+    if (!this.desktop || !preferences || this.showDetailContext) { return; }
     const tab = this.currentDetailTab();
     try {
       if (this.detailPaneOpen && (tab === 'files' || tab === 'preview' || tab.startsWith('side:'))) {
@@ -1352,6 +1408,11 @@ struct Index {
     if (width <= 0 || width === this.windowWidth) { return; }
     this.windowWidth = width;
     this.largeScreen = this.desktop || width >= WorkbenchLayout.WORKBENCH_MIN;
+    if (!this.largeScreen && this.detailPaneOpen) {
+      // A compact touch window has no launcher. Reveal the retained tab or the chat.
+      this.showDetailContext = false;
+      if (!this.currentDetailTab()) { this.setDetailPane(false, true); }
+    }
     if (this.desktop ? this.workbench().expanded : this.workbench().historyWidth > 0) {
       // Invalidate any closing animation; the same history host becomes the sidebar.
       this.drawerAnimation++; this.drawerOpen = false; this.drawerDragging = false;
@@ -1362,7 +1423,8 @@ struct Index {
   private handleWorkbenchEscape(event: KeyEvent): void {
     if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE || this.paths.size() > 0) { return; }
     if (this.drawerOpen) { this.setDrawer(false); }
-    else if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || !this.currentDetailTab()); }
+    else if (this.detailPaneOpen && this.showDetailContext) { this.showDetailContext = false; }
+    else if (this.detailPaneOpen) { this.setDetailPane(false, !this.currentDetailTab()); }
     else { return; }
     event.stopPropagation();
   }
@@ -1386,6 +1448,7 @@ struct Index {
       this.setDrawer(false);
       return true;
     }
+    if (this.detailPaneOpen && this.showDetailContext) { this.showDetailContext = false; return true; }
     if (this.detailPaneOpen && active === 'preview' && this.hasPreview()) { this.closePreview(); return true; }
     if (this.detailPaneOpen && active === 'files' && this.workspaceOpen) { this.workspaceCloseRequest++; return true; }
     if (this.detailPaneOpen) { this.setDetailPane(false, this.detailTabsAvailable().length === 0); return true; }
@@ -1638,7 +1701,7 @@ struct Index {
       case 'boards': this.openLifePanels(); return;
       case 'shortcuts': this.showKeyboardShortcuts(); return;
       case 'history-search': if (this.app.canNavigate) { this.openHistorySearch(); return; } break;
-      case 'workspace': if (!busy) { this.openFiles(); return; } break;
+      case 'workspace': if (!busy) { this.addFilesTab(); return; } break;
       case 'browser': if (!this.browser.permissionSaving && !this.app.saveError) { this.openBrowser(); return; } break;
       case 'branches': if (!busy) { this.paths.pushPath({ name: 'branches' }); return; } break;
       case 'share-chat': if (!busy) { this.openConversationShare(); return; } break;
@@ -1825,17 +1888,16 @@ struct Index {
           .enabled(this.app.ready && !this.app.busy && !this.app.active.archived && this.app.saveError.length === 0)
           .onClick(() => { this.showToolScope = true; })
         MenuItem(() => this.moreMenuContent($r('sys.symbol.folder'), t('工作区文件')))
-          .enabled(!this.app.busy).onClick(() => this.openFiles())
+          .enabled(!this.app.busy).onClick(() => this.addFilesTab())
         MenuItem(() => this.moreMenuContent($r('sys.symbol.worldclock'), t('应用内浏览器')))
           .id('open-browser').enabled(this.app.ready && !this.browser.permissionSaving && this.app.saveError.length === 0)
           .onClick(() => this.openBrowser())
         if (this.largeScreen) {
           MenuItem(() => this.moreMenuContent($r('sys.symbol.ellipsis_message'), t('会话详情')))
-            .id('open-conversation-detail').enabled(this.app.ready).onClick(() => {
-              this.activeDetailTab = '';
-              this.showDetailContext = true;
-              this.setDetailPane(true);
-            })
+            .id('open-conversation-detail').enabled(this.app.ready).onClick(() => this.openConversationDetails())
+        } else if (this.currentDetailTab().startsWith('side:')) {
+          MenuItem(() => this.moreMenuContent($r('sys.symbol.text_bubble_left_2'), t('旁聊')))
+            .id('resume-side-chat').enabled(this.app.ready).onClick(() => this.toggleDetailPane())
         }
         MenuItem(() => this.moreMenuContent($r('app.media.message_branch'), t('分支关系'), true))
           .enabled(!this.app.busy).onClick(() => this.paths.pushPath({ name: 'branches' }))
@@ -2380,7 +2442,7 @@ struct Index {
           },
           onNewChat: (projectId?: string) => { this.createChat(projectId); },
           active: !this.onboardingActive && (this.workbench().expanded || this.drawerContentActive),
-          onSelected: () => this.leaveRemoteChat(), onFiles: () => { this.remoteChat.close(); this.setDrawer(false); this.openFiles(); }, onSettings: () => {
+          onSelected: () => this.leaveRemoteChat(), onFiles: () => { this.remoteChat.close(); this.setDrawer(false); this.addFilesTab(); }, onSettings: () => {
           this.setDrawer(false);
           this.openSettings();
         } })
@@ -2483,7 +2545,7 @@ struct Index {
                 onHistoryDragUpdate: (event: GestureEvent) => this.updateDrawerDrag(event),
                 onHistoryDragEnd: (event: GestureEvent) => this.endDrawerDrag(event),
                 onHistoryDragCancel: () => this.cancelDrawerDrag(),
-                onFiles: () => { if (!remote) { this.openFiles(); } }, onOpenFile: (path: string) => { if (!remote) { this.openFiles(path); } },
+                onFiles: () => { if (!remote) { this.addFilesTab(); } }, onOpenFile: (path: string) => { if (!remote) { this.openFiles(path); } },
                 onOpenImage: (path: string) => { if (!remote) { this.openImageFile(path); } },
                 previewInspectable: !remote, inspectedPreviewId: !remote && this.hasPreview() ? this.previewId : '',
                 onInspectPreview: (messageId: string, previewId: string) => this.openPreview(messageId, previewId) })
@@ -2528,6 +2590,7 @@ struct Index {
             }.padding(Space.xl).layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).transition(Motion.loadingExit)
           }
         }.width('100%').height('100%')
+        .padding({ right: this.launcherInset() })
         // The page drifts aside a little under the drawer, giving the layers depth.
         .translate({ x: this.desktop ? 0 : this.drawerReveal * 28 })
         WebUiPreflightHost()
@@ -2572,7 +2635,7 @@ struct Index {
       // the Web host keep their state; only the tab strip decides which is shown.
       Stack({ alignContent: Alignment.TopStart }) {
         Column() {
-          if (this.detailOpen() && !this.showDetailContext && (this.largeScreen || this.workbench().docked) && this.detailTabsAvailable().length > 0) {
+          if (this.detailOpen() && !this.showDetailContext && !this.detailClosingLauncher && (this.largeScreen || this.workbench().docked) && this.detailTabsAvailable().length > 0) {
             DetailTabs({ tabs: this.detailTabItems(), active: this.currentDetailTab(), showCollapse: this.largeScreen && this.detailCoversChat(),
               compact: !this.workbench().docked && this.windowWidth < 840, touch: !this.desktop,
               showMaximize: this.largeScreen && this.windowWidth >= 840,
@@ -2584,6 +2647,7 @@ struct Index {
               onAddBrowser: () => this.openBrowser(),
               onAddSideChat: () => this.createSideChat(),
               onCollapse: () => { this.setDetailPane(false); } })
+              .opacity(this.workbench().docked ? 1 : this.detailReveal)
           }
           Stack() {
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('files'), retained: this.workspaceOpen,
@@ -2591,6 +2655,7 @@ struct Index {
               WorkspacePanel({ app: this.app, desktop: this.desktop, embedded: true, tabbed: this.largeScreen || this.workbench().docked,
                 initialPath: this.workspacePath, requestId: this.workspaceRequest, searchRequest: this.workspaceSearchRequest,
                 closeRequest: this.workspaceCloseRequest, tabCloseRequest: this.workspaceTabCloseRequest,
+                onWorkspaceBound: (workspaceId: string) => { this.workspaceOwnerId = workspaceId; },
                 onClose: () => this.workspaceClosed() })
             }
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('preview') && this.hasPreview(),
@@ -2615,39 +2680,50 @@ struct Index {
                 onClose: () => this.closeBrowser(), onDismiss: () => this.hideBrowserTab() })
             }
             ForEach(this.app.sideChats(), (thread: ThreadViewModel) => {
-              AnimatedPage({ visible: this.detailTabVisible('side:' + thread.id) }) {
+              AnimatedPage({ visible: this.detailTabVisible('side:' + thread.id), vertical: !this.largeScreen }) {
                 SideChatPanel({ app: this.app, thread: thread, desktop: this.desktop, enterToSend: this.enterToSend,
+                  tabbed: this.largeScreen, onBack: () => this.setDetailPane(false),
                   active: this.detailTabVisible('side:' + thread.id), onGuideLink: (id: string) => this.openGuideLink(id, true),
                   onDelete: () => this.confirmDeleteSideChat(thread.id) })
               }
             }, (thread: ThreadViewModel) => thread.id)
-            AnimatedPage({ visible: (this.largeScreen || this.workbench().docked) && this.detailOpen() &&
+            AnimatedPage({ visible: this.largeScreen && !this.compactDetailLauncher() && this.detailOpen() &&
               ((this.detailPaneOpen && (this.showDetailContext || this.detailTabsAvailable().length === 0)) ||
                 (this.detailClosing && this.detailClosingLauncher)) }) {
-              DetailLauncher({ onFiles: () => this.openFiles(), onBrowser: () => this.openBrowser(),
-                workbench: this.largeScreen, project: this.app.activeProject?.name || t('普通聊天'),
-                sideChatAvailable: this.canCreateSideChat(), onSideChat: () => this.createSideChat(),
-                context: () => { this.detailContext() }, compact: !this.workbench().docked || this.compactDetailLauncher(),
-                showCollapse: this.detailCoversChat() || this.compactDetailLauncher(),
-                onClose: () => { this.setDetailPane(false, true); } })
+              this.detailLauncher(false)
             }
           }.width('100%').layoutWeight(1)
-        }.width(this.compactDetailLauncher() ? 320 : this.workbench().docked ? this.detailGeometry().detailWidth - (this.desktop ? 0 : 6) : '100%')
-        .height('100%')
-        .backgroundColor(this.detailOpen() ? $r('app.color.surface') : Color.Transparent)
-      }.width(this.compactDetailLauncher() ? 320 : this.workbench().docked ? Math.max(0, this.detailGeometry().detailWidth * this.detailReveal - (this.desktop ? 0 : 6)) : '100%')
-        .height(this.compactDetailLauncher() ? this.compactDetailHeight() : !this.desktop && this.windowWidth >= 840 ? 'calc(100% - 12vp)' : '100%')
-        .borderRadius(this.compactDetailLauncher() || !this.desktop && this.windowWidth >= 840 ? Radius.xl : 0).clip(true)
-        .position({ x: this.compactDetailLauncher() ? this.windowWidth - 332 : this.workbench().docked ? this.windowWidth - this.detailGeometry().detailWidth * this.detailReveal : 0,
-          y: this.compactDetailLauncher() ? 56 : !this.desktop && this.windowWidth >= 840 ? 6 : 0 })
-        .opacity(this.compactDetailLauncher() ? this.detailReveal : 1)
-        .hitTestBehavior(this.detailOpen() ? HitTestMode.Default : HitTestMode.None)
-        .enabled(this.detailOpen())
+        }.width(this.workbench().docked ? this.detailGeometry().detailWidth - (this.desktop ? 0 : 6) : '100%')
+        // A full-screen page carries its own surface. Keeping an opaque host until the
+        // last exit callback would cover the chat after the page itself has faded.
+        .height('100%').backgroundColor(this.workbench().docked ? $r('app.color.surface') : Color.Transparent)
+      }.width(this.compactDetailLauncher() ? LAUNCHER_WIDTH :
+        this.workbench().docked ? Math.max(0, this.detailGeometry().detailWidth * this.detailReveal - (this.desktop ? 0 : 6)) : '100%')
+        .height(!this.desktop && this.windowWidth >= 840 ? 'calc(100% - 12vp)' : '100%')
+        .borderRadius(!this.desktop && this.windowWidth >= 840 ? Radius.xl : 0).clip(true)
+        .position({ x: this.compactDetailLauncher() ? this.windowWidth - LAUNCHER_WIDTH :
+          this.workbench().docked ? this.windowWidth - this.detailGeometry().detailWidth * this.detailReveal : 0,
+          y: !this.desktop && this.windowWidth >= 840 ? 6 : 0 })
+        .hitTestBehavior(this.detailHostVisible() ? HitTestMode.Default : HitTestMode.None)
+        .enabled(this.detailHostVisible())
         // A closed host keeps its retained bodies mounted but must not lay a
         // full-window transparent layer over the page.
-        .visibility(this.detailOpen() ? Visibility.Visible : Visibility.Hidden)
-        .accessibilityLevel(this.detailOpen() ? 'auto' : 'no-hide-descendants')
-        .border({ width: this.compactDetailLauncher() ? 0.5 : { left: this.workbench().docked ? 0.5 : 0 }, color: $r('app.color.divider') })
+        .visibility(this.detailHostVisible() ? Visibility.Visible : Visibility.Hidden)
+        .accessibilityLevel(this.detailHostVisible() ? 'auto' : 'no-hide-descendants')
+        .border({ width: { left: this.workbench().docked ? 0.5 : 0 }, color: $r('app.color.divider') })
+      if (this.detailOpen() && this.compactDetailLauncher() && (this.detailPaneOpen || this.detailClosingLauncher)) {
+        if (this.workbench().chatWidth < WorkbenchLayout.CHAT_MIN + LAUNCHER_WIDTH + 2 * LAUNCHER_GAP) {
+          Column().width('100%').height('100%').accessibilityLevel('no')
+            .onClick(() => this.setDetailPane(false, true))
+        }
+        Column() { this.detailLauncher(true) }
+          .width(LAUNCHER_WIDTH).borderRadius(Radius.lg).clip(true)
+          .position({ x: this.windowWidth - LAUNCHER_WIDTH - LAUNCHER_GAP, y: WORKBENCH_HEADER_HEIGHT + 8 })
+          .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+          .shadow({ radius: 22, offsetY: 6, color: '#18000000' })
+          .opacity(this.detailReveal).translate({ y: (this.detailReveal - 1) * 8 * this.appearance.effectStrength })
+          .enabled(this.detailPaneOpen)
+      }
       // Keep the entire drag target above both panels. The file list otherwise captures its right half.
       if (this.app.ready && this.workbench().docked && !this.compactDetailLauncher() && this.detailReveal >= 1 && !this.drawerOpen && !this.drawerDragging && this.drawerReveal <= 0) {
         PaneDivider({ label: t('调整侧区宽度'), compId: 'workbench-detail-divider', collapseArmed: this.resizeCollapsePane === 'detail',
