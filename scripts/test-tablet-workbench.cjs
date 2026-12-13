@@ -1292,13 +1292,34 @@ function load(file) {
   const fixture = new Fixture(), app = new ChatViewModel();
   await app.initialize(fixture.session);
   const Chat = probe('views/ChatPanel', 'ChatPanel', ['emptyConversation', 'centeredWelcome', 'composerExpanded',
-    'keyboardVisibleInLayout', 'composerActiveInLayout', 'keyboardVisibilityChanged', 'updatePanelArea']);
+    'shortDesktopWindow', 'composerEditorSize', 'keyboardVisibleInLayout', 'composerActiveInLayout',
+    'keyboardVisibilityChanged', 'updatePanelArea'], {}, ['PHONE_COMPOSER_EDITOR_MIN_HEIGHT']);
   const chat = Object.assign(new Chat(), { app, thread: app.active, workbench: true, panelHeight: 800,
     viewport: { keyboardHeight: 0 }, voiceMode: false, composerFocused: false, importing: false,
     showPlus: false, showContext: false, showReasoning: false, showQueue: false,
     hasDraft: () => app.draft.length > 0, voiceOverlayVisible: () => false });
   assert.equal(chat.centeredWelcome(), true); assert.equal(chat.composerExpanded(), true);
-  chat.workbench = false;
+  const editorSize = () => ({ ...chat.composerEditorSize() });
+  chat.panelHeight = 275;
+  assert.deepEqual(editorSize(), { minHeight: 88, maxHeight: 160 }, 'Touch tablets keep their roomy workbench editor');
+  chat.desktop = true;
+  assert.equal(chat.composerExpanded(), false);
+  assert.deepEqual(editorSize(), { minHeight: 44, maxHeight: 44 });
+  chat.composerFocused = true;
+  assert.equal(chat.composerExpanded(), true, 'Focus restores the desktop toolbar');
+  assert.deepEqual(editorSize(), { minHeight: 44, maxHeight: 55 }, 'Long drafts leave part of the conversation visible');
+  chat.composerFocused = false;
+  const small = Object.assign(new Chat(), chat, { app: { generating: true, draft: '' }, thread: { pendingInputs: [] } });
+  assert.equal(small.composerExpanded(), true, 'Keep stop and queue actions available during generation');
+  small.app.generating = false; small.thread.pendingInputs.push({});
+  assert.equal(small.composerExpanded(), true);
+  small.thread.pendingInputs = []; small.app.draft = 'unsent';
+  assert.equal(small.composerExpanded(), true);
+  chat.panelHeight = 800;
+  assert.deepEqual(editorSize(), { minHeight: 64, maxHeight: 160 }, 'Restoring the window restores the full desktop editor');
+  chat.desktop = false; chat.workbench = false;
+  assert.deepEqual(editorSize(), { minHeight: 52, maxHeight: 52 });
+  console.log('PASS compact desktop composer reserves reading space while keeping draft and queue controls accessible');
   assert.equal(chat.centeredWelcome(), true, 'Phone centers the welcome and composer when there is room');
   assert.equal(chat.composerExpanded(), false, 'Phone retains its compact idle composer');
   chat.showPlus = true;

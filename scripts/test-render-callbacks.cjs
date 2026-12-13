@@ -112,7 +112,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     if (key === 'create') editorEvents.push({ text: args[0].text });
     if (key === 'onChange' || key === 'onTextSelectionChange') editorEvents.at(-1)[key] = args[0];
   } });
-  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'draftEnterType', 'updateScrollState', 'transcriptAreaChanged', 'messageAreaChanged',
+  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'composerEditorSize', 'shortDesktopWindow', 'draftEnterType', 'canFollowOutput', 'updateScrollState', 'transcriptAreaChanged', 'messageAreaChanged',
     'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
     'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
     TextArea: editor, EnterKeyType: { NEW_LINE: 8 }, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
@@ -306,8 +306,10 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   const scheduled = new Map();
   let sequence = 0;
   const ReplyScroll = compile(methods('common/ReplyScroll', ['userInput', 'toEnd']), { ScrollSource, Edge: { Bottom: 'bottom' } });
-  const Reader = compile(methods('views/ChatPanel', ['readingScroll', 'follow', 'transcriptAreaChanged']), {
-    ReplyScroll, Diagnostics: { recording: false },
+  const Reader = compile(methods('views/ChatPanel', ['readingScroll', 'canFollowOutput', 'follow',
+    'transcriptAreaChanged', 'updateScrollState', 'lastMessageListIndex']), {
+    ReplyScroll, Diagnostics: { recording: false }, ScrollAlign: { END: 'end' },
+    ChatLayoutFrame: class { constructor(action) { this.onIdle = action; } },
     setTimeout: callback => { scheduled.set(++sequence, callback); return sequence; },
     clearTimeout: id => scheduled.delete(id) });
   const followed = [];
@@ -335,28 +337,45 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   reader.follow(204); tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
   reader.appearance.effectStrength = 0; reader.follow(26); tick(); assert.deepEqual(followed.pop(), ['bottom', undefined]);
   const wide = { width: 760, height: 600 }, tall = { width: 760, height: 940 };
-  let samples = 0;
-  reader.updateScrollState = () => { samples++; };
-  reader.app.generating = false;
+  const resizedFrames = [], corrections = [];
+  Object.assign(reader, { transcriptAttached: true, atBottom: true, scrollSample: undefined,
+    hasEarlierMessages: () => true, messageSource: { totalCount: () => 60 },
+    getUIContext: () => ({ postFrameCallback: frame => resizedFrames.push(frame) }) });
+  Object.assign(reader.scroller, { isAtEnd: () => atEnd, scrollToIndex: (...args) => corrections.push(args) });
+  reader.app.generating = false; atEnd = false;
   reader.transcriptAreaChanged({ width: 0, height: 0 }, wide);
   reader.transcriptAreaChanged(wide, { ...wide, y: 30 });
   reader.transcriptAreaChanged(tall, { width: 0, height: 0 });
-  assert.equal(scheduled.size, 0, 'First layout, translation and hidden viewports must not reposition the list');
+  assert.equal(resizedFrames.length, 0, 'First layout, translation and hidden viewports must not reposition the list');
+  reader.follow(24);
+  reader.updateScrollState(true);
   reader.transcriptAreaChanged(tall, wide);
   reader.transcriptAreaChanged(wide, { width: 500, height: 600 });
-  assert.equal(scheduled.size, 1);
-  tick(); assert.deepEqual(followed.pop(), ['bottom', undefined], 'Rotation keeps the last answer in view');
+  assert.equal(resizedFrames.length, 1);
+  assert.equal(corrections.length, 0, 'Do not reposition during layout');
+  resizedFrames.shift().onIdle();
+  assert.deepEqual(corrections.pop(), [60, false, 'end'], 'Rotation targets the tail even if the last row was recycled');
+  assert.equal(reader.atBottom, true, 'The return button should not flash during resize');
+  assert.equal(scheduled.size, 0, 'Resize replaces a stale growth timer');
+  atEnd = true;
   reader.transcriptAreaChanged(wide, { width: 560, height: 600 });
-  tick(); assert.deepEqual(followed.pop(), ['bottom', undefined], 'A divider can reflow earlier rows only');
+  resizedFrames.shift().onIdle();
+  assert.equal(corrections.length, 0, 'No jump when the last message is still visible');
+  atEnd = false;
   reader.transcriptAreaChanged(tall, wide);
   reader.readingScroll(-24, ScrollSource.DRAG);
-  reader.transcriptAreaChanged(wide, tall);
-  reader.followOutput = true; reader.editingMessage = 'edit';
-  reader.transcriptAreaChanged(tall, wide);
-  reader.editingMessage = ''; reader.hasNewerMessages = () => true;
-  reader.transcriptAreaChanged(wide, tall);
-  reader.hasNewerMessages = () => false;
-  tick(); assert.equal(samples, 3); assert.equal(followed.length, 0, 'Only resample the jump button while reading or editing');
+  resizedFrames.shift().onIdle();
+  assert.equal(reader.atBottom, false, 'Reading takes precedence even after scheduling the resize');
+  reader.followOutput = true;
+  for (const [owner, key, value] of [[reader, 'editingMessage', 'edit'], [reader, 'sendingMessageId', 'sending'],
+    [reader, 'hasNewerMessages', () => true], [reader.app, 'searchMessageId', 'hit'], [reader, 'transcriptAttached', false]]) {
+    const original = owner[key]; owner[key] = value;
+    reader.transcriptAreaChanged(tall, wide);
+    resizedFrames.shift().onIdle();
+    owner[key] = original;
+  }
+  assert.equal(corrections.length, 0, 'Preserve user scroll, edit, send, history, search and detached states');
+  console.log('PASS resize coalesces after layout, anchors a recycled tail and respects user scroll and navigation');
   reader.follow(); reader.thread.id = '2'; tick();
   reader.follow(); reader.app.searchMessageId = 'search'; tick();
   reader.app.searchMessageId = ''; reader.follow(); reader.composerMounted = false; tick();

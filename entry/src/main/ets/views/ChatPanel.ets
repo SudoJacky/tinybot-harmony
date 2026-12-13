@@ -850,15 +850,16 @@ export struct ChatPanel {
     }
   }
 
+  private canFollowOutput(): boolean {
+    return this.followOutput && !this.hasNewerMessages() && !this.app.searchMessageId && !this.editingMessage && !this.sendingMessageId;
+  }
+
   private follow(growth: number = 0): void {
-    if (!this.followOutput || this.hasNewerMessages() || this.editingMessage || this.sendingMessageId || this.scrollTimer !== -1) {
-      return;
-    }
+    if (!this.canFollowOutput() || this.scrollTimer !== -1) { return; }
     const owner = this.thread.id;
     this.scrollTimer = setTimeout(() => {
       this.scrollTimer = -1;
-      if (!this.composerMounted || this.thread.id !== owner || !this.followOutput || this.hasNewerMessages() ||
-        this.app.searchMessageId || this.editingMessage || this.sendingMessageId || !this.thread.records.length) { return; }
+      if (!this.composerMounted || this.thread.id !== owner || !this.canFollowOutput() || !this.thread.records.length) { return; }
       if (Diagnostics.recording) { Diagnostics.event('scroll.follow'); }
       ReplyScroll.toEnd(this.scroller, growth, this.app.generating && this.appearance.effectStrength > 0);
     }, 40);
@@ -868,11 +869,7 @@ export struct ChatPanel {
     // A resize can move the last row offscreen without scrolling or resizing the row itself.
     if (previous.width === current.width && previous.height === current.height) { return; }
     if (Number(previous.height) <= 0 || Number(current.height) <= 0 || Number(current.width) <= 0) { return; }
-    if (this.followOutput && !this.editingMessage && !this.hasNewerMessages()) {
-      this.follow();
-    } else {
-      this.updateScrollState(false, true);
-    }
+    this.updateScrollState(false, true);
   }
 
   private messageAreaChanged(id: string, previous: Area, current: Area): void {
@@ -938,6 +935,12 @@ export struct ChatPanel {
       this.scrollSample = undefined;
       if (!this.composerMounted || this.thread.id !== sample.threadId || this.lifecycle !== sample.lifecycle) { return; }
       const atEnd = !this.hasNewerMessages() && this.scroller.isAtEnd();
+      // A resize can unmount the tail of the lazy list. Align the new layout before showing the return button.
+      if (sample.resized && !atEnd && this.canFollowOutput() && this.transcriptAttached && this.messageSource.totalCount() > 0) {
+        clearTimeout(this.scrollTimer); this.scrollTimer = -1;
+        this.scroller.scrollToIndex(this.lastMessageListIndex(), false, ScrollAlign.END);
+        return;
+      }
       // A taller viewport can expose the last row without the reader scrolling to it.
       if (sample.reachedEnd && !sample.resized && atEnd && !this.inspectingOutput && !this.app.searchMessageId) {
         this.followOutput = true;
@@ -996,10 +999,25 @@ export struct ChatPanel {
     return this.app.draft.trim().length > 0 || this.thread.attachments.length > 0 || this.thread.references.length > 0 || this.thread.annotations.length > 0;
   }
 
+  private shortDesktopWindow(): boolean {
+    return this.desktop && this.panelHeight > 0 && this.panelHeight < 420;
+  }
+
   private composerExpanded(): boolean {
-    return this.workbench || this.composerActiveInLayout() || this.app.draft.length > 0 || this.hasDraft() || this.importing ||
-      this.app.generating || this.thread.pendingInputs.length > 0 || this.showContext ||
-      this.showQueue;
+    return (this.workbench && !this.shortDesktopWindow()) || this.composerActiveInLayout() ||
+      this.app.draft.length > 0 || this.hasDraft() || this.importing || this.app.generating ||
+      this.thread.pendingInputs.length > 0 || this.showContext || this.showQueue;
+  }
+
+  private composerEditorSize(): ConstraintSizeOptions {
+    const expanded = this.composerExpanded();
+    if (!this.workbench) {
+      return { minHeight: PHONE_COMPOSER_EDITOR_MIN_HEIGHT, maxHeight: expanded ? 160 : PHONE_COMPOSER_EDITOR_MIN_HEIGHT };
+    }
+    if (!expanded) { return { minHeight: 44, maxHeight: 44 }; }
+    // Reserve space for the transcript, actions and footer even with a multiline draft.
+    if (this.shortDesktopWindow()) { return { minHeight: 44, maxHeight: Math.max(44, Math.min(160, this.panelHeight - 220)) }; }
+    return { minHeight: this.voiceMode ? 44 : this.desktop ? 64 : 88, maxHeight: 160 };
   }
 
   private canSend(): boolean {
@@ -2731,10 +2749,9 @@ export struct ChatPanel {
         .onDrop((event: DragEvent) => this.composerDrop(event))
         .placeholderColor($r('app.color.text_tertiary')).backgroundColor(Color.Transparent)
         .width('100%')
-        .constraintSize({ minHeight: this.workbench && !this.voiceMode ? (this.desktop ? 64 : 88) :
-          this.workbench ? 44 : PHONE_COMPOSER_EDITOR_MIN_HEIGHT,
-          maxHeight: this.composerExpanded() ? 160 : this.workbench ? 44 : PHONE_COMPOSER_EDITOR_MIN_HEIGHT }).maxLength(24000)
-        .padding({ left: this.remoteSession || this.composerExpanded() ? 6 : this.workbench ? 46 : 54, right: this.composerExpanded() ? 6 : this.workbench ? 42 : 50,
+        .constraintSize(this.composerEditorSize()).maxLength(24000)
+        .padding({ left: this.remoteSession || this.composerExpanded() ? 6 : this.workbench ? 46 : 54,
+          right: this.composerExpanded() ? 6 : this.workbench ? (this.remoteSession ? 46 : 86) : 50,
           top: 10, bottom: this.composerExpanded() ? 4 : 10 }).borderRadius(0)
         .align(this.composerExpanded() ? Alignment.TopStart : Alignment.Start)
         .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
@@ -2861,7 +2878,7 @@ export struct ChatPanel {
           .accessibilityLevel(this.composerExpanded() ? 'auto' : 'no-hide-descendants')
           .hitTestBehavior(this.composerExpanded() ? HitTestMode.Default : HitTestMode.None)
         }
-        if (this.desktop && !this.speechActive() && !this.app.generating &&
+        if (this.desktop && this.composerExpanded() && !this.speechActive() && !this.app.generating &&
           !AdaptiveUi.compactComposer(this.panelWidth) && !this.thread.pendingInputs.length) {
           this.sendShortcut()
         }
