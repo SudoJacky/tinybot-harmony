@@ -11,6 +11,7 @@ for (const file of ['model/MemorySuggestions', 'common/EditorDiscard']) {
     { compilerOptions }).outputText, { exports: helpers, require: () => ({ t }), $r: key => key });
 }
 
+const logs = [];
 function panel(file, name, keys, props) {
   const artifact = debugArtifact('views/' + file);
   const tree = ts.createSourceFile(artifact, fs.readFileSync(artifact, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -18,9 +19,18 @@ function panel(file, name, keys, props) {
   const methods = keys.map(key => cls.members.find(item => item.name?.getText(tree) === key).getText(tree));
   const out = {};
   vm.runInNewContext(ts.transpileModule('class Probe {' + methods.join('\n') + '} exports.Probe = Probe;',
-    { compilerOptions }).outputText, { exports: out, ...helpers, t });
+    { compilerOptions }).outputText, { exports: out, ...helpers, t, Space: { sm: 8 }, Diagnostics: { log: (...args) => logs.push(args) } });
   return Object.assign(new out.Probe(), props);
 }
+
+for (const reply of ['DO_NOT_ECHO_13 invalid', '{"content":"DO_NOT_ECHO_13"}', '["a", false]', '', 'null']) {
+  assert.throws(() => helpers.parseMemorySuggestions(reply), error => /记忆格式有误/.test(error.message) &&
+    !error.message.includes('DO_NOT_ECHO_13'));
+}
+assert.deepEqual(Array.from(helpers.parseMemorySuggestions('```json\n["Tea", " tea "]\n```')), ['Tea']);
+assert.deepEqual(Array.from(helpers.parseMemorySuggestions('[]')), []);
+assert.throws(() => helpers.parseMemorySuggestions(JSON.stringify(['x'.repeat(201)])), /1–200/);
+console.log('PASS invalid model output is distinguished from empty candidates without quoting the response');
 
 const scope = panel('MemoryScopePicker', 'MemoryScopePicker', ['label', 'scopes'],
   { threadLabel: '', projectLabel: '' });
@@ -55,7 +65,7 @@ const app = { active, sharedBusy: false, proposeMemory() { throw Error('unexpect
     events.push([threadId, id, Array.from(helpers.validateMemorySuggestions(items)), scope]); return 1;
   } };
 const draft = panel('MemoryDraftPanel', 'MemoryDraftPanel',
-  ['aboutToAppear', 'aboutToDisappear', 'source', 'chosen', 'ready', 'close', 'requestClose', 'focusDraft', 'save'], {
+  ['aboutToAppear', 'aboutToDisappear', 'source', 'chosen', 'ready', 'close', 'requestClose', 'focusDraft', 'revealDraft', 'save'], {
     app, threadId: 't', messageId: 'm', selection: '', manual: true, loading: true, saving: false,
     appearance: {}, scope: 'thread', onClose: () => events.push('close'),
     getUIContext: () => ({ getPromptAction: () => ({ showToast() {} }) }) });
@@ -78,6 +88,61 @@ app.sharedBusy = false;
   draft.aboutToDisappear();
   assert.deepEqual(events.splice(0), [['t', 'm', ['exact selection'], 'thread'], 'close']);
   console.log('PASS manual drafts preserve selections, never truncate long messages, and use no model before or after confirmation');
+
+  let attempts = 0;
+  const proposals = panel('MemoryDraftPanel', 'MemoryDraftPanel', ['prepare', 'retry', 'addDraft', 'chosen', 'ready'], {
+    app: { sharedBusy: false, async proposeMemory() {
+      attempts++;
+      return helpers.parseMemorySuggestions(attempts === 1 ? 'invalid reply' : '["one"]');
+    } },
+    loading: true, saving: false, disposed: false, items: [], selected: [], error: ''
+  });
+  await proposals.prepare();
+  assert.match(proposals.error, /记忆格式有误/); assert.equal(attempts, 1);
+  proposals.app.sharedBusy = true; proposals.retry(); assert.equal(attempts, 1);
+  proposals.app.sharedBusy = false;
+  proposals.retry(); proposals.retry(); proposals.addDraft();
+  assert.equal(attempts, 2); assert.equal(proposals.loading, true); assert.equal(proposals.items.length, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(proposals.ready(), true); assert.equal(proposals.error, '');
+  assert.deepEqual(Array.from(proposals.chosen()), ['one']);
+  proposals.error = 'save failed'; proposals.retry();
+  assert.equal(attempts, 2, 'Save errors preserve the edited proposals without requesting replacements');
+  Object.assign(proposals, { items: [], selected: [], error: 'proposal failed' });
+  proposals.addDraft(); proposals.retry();
+  assert.equal(attempts, 2); assert.equal(proposals.error, '');
+  assert.deepEqual(Array.from(proposals.chosen()), ['']); assert.equal(proposals.ready(), false);
+  assert.deepEqual(events, []);
+  console.log('PASS extraction retries require a click, stay single-flight and never replace a manual draft');
+
+  const requested = [];
+  Object.assign(draft, { desktop: false, disposed: false, manual: false, initialItems: ['Tea'], items: ['Tea'],
+    getUIContext: () => ({ getFocusController: () => ({ requestFocus: id => requested.push(id) }) }) });
+  draft.focusDraft(0, true); assert.deepEqual(requested, [], 'Reviewing a suggestion keeps the touch keyboard closed');
+  draft.items.push(''); draft.focusDraft(1, true); draft.focusDraft(0, true);
+  assert.deepEqual(requested, ['memory-draft-1'], 'An explicit add focuses only the new draft');
+  draft.disposed = true; draft.focusDraft(1, true); assert.equal(requested.length, 1);
+  draft.manual = true;
+  console.log('PASS touch draft focus follows an explicit add without opening the keyboard for suggestions');
+
+  const offsets = [];
+  const area = (y, height) => ({ windowOffset: { y }, size: { height } });
+  const rectangles = { 'memory-draft-list': area(400, 660), 'memory-draft-3': area(944, 216) };
+  Object.assign(draft, { activeDraft: 3, draftFocused: true, disposed: false, drafts: { scrollBy(x, y) { offsets.push([x, y]); } },
+    getUIContext: () => ({ px2vp: px => px / 3, getComponentUtils: () => ({ getRectangleById: id => rectangles[id] }) }) });
+  draft.revealDraft();
+  assert.ok(Math.abs(offsets[0][1] - (100 / 3 + 8)) < 0.01, 'Expose the field above the footer in logical units');
+  rectangles['memory-draft-3'] = area(450, 220); draft.revealDraft();
+  rectangles['memory-draft-3'] = area(300, 770); draft.revealDraft();
+  rectangles['memory-draft-3'] = area(250, 220); draft.draftFocused = false; draft.revealDraft();
+  assert.equal(offsets.length, 1, 'Visible, oversized and unfocused fields must not take over scrolling');
+  draft.draftFocused = true; draft.revealDraft(); assert.deepEqual(offsets[1], [0, -58]);
+  assert.equal(logs.length, 0);
+  draft.getUIContext = () => ({ getComponentUtils() { return { getRectangleById() { throw Error('unmounted'); } }; } });
+  draft.revealDraft();
+  assert.equal(offsets.length, 2);
+  assert.deepEqual(logs.pop().slice(0, 4), ['warn', 'focus', 'memory_draft_reveal_failed', undefined]);
+  console.log('PASS draft reveal makes the minimum adjustment for clipped fields without chasing manual scroll');
 
   const saved = [{ id: 'a', updatedAt: 1 }, { id: 'b', updatedAt: 2 }];
   app.sourceMemories = (owner, id) => owner === 't' && id === 'm' ? saved.slice() : [];

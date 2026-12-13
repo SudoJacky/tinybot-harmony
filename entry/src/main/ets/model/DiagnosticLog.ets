@@ -75,8 +75,8 @@ EVENTS.speech = ['preparing', 'listening', 'vad', 'complete', 'finishing', 'reco
 EVENTS.voice = ['focus_requested', 'released', 'draft_failed'];
 EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_action_cancelled', 'edit_bubble_origin_unavailable'];
 EVENTS.focus = ['search_requested', 'provider_requested', 'onboarding_requested', 'settings_search_focus_failed',
-  'command_input_focus_failed', 'memory_draft_focus_failed', 'productivity_field_focus_failed', 'side_chat_focus_failed',
-  'workspace_field_focus_failed'];
+  'command_input_focus_failed', 'memory_draft_focus_failed', 'memory_draft_reveal_failed',
+  'productivity_field_focus_failed', 'side_chat_focus_failed', 'workspace_field_focus_failed'];
 EVENTS.onboarding = ['haptic_failed'];
 EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'settings_repeated',
   'new_chat_blocked', 'new_chat_failed', 'new_chat_revealed', 'keyboard_shortcuts_open_failed',

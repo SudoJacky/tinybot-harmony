@@ -34,6 +34,8 @@ export struct MemoryDraftPanel {
   private disposed: boolean = false;
   private initialItems: string[] = [];
   private activeDraft: number = 0;
+  private draftFocused: boolean = false;
+  private drafts: Scroller = new Scroller();
   aboutToAppear(): void {
     if (this.desktop) { this.onReady?.(() => this.requestClose()); }
     if (!this.manual) { this.prepare(); return; }
@@ -55,6 +57,18 @@ export struct MemoryDraftPanel {
     } catch (error) { if (!this.disposed) { this.error = (error as Error).message; } }
     finally { if (!this.disposed) { this.loading = false; } }
   }
+  private retry(): void {
+    if (this.disposed || this.loading || this.saving || this.app.sharedBusy || this.items.length || !this.error) { return; }
+    this.error = ''; this.loading = true;
+    this.prepare();
+  }
+
+  private addDraft(): void {
+    if (this.disposed || this.loading || this.saving || this.items.length >= MEMORY_DRAFT_COUNT) { return; }
+    if (!this.items.length) { this.error = ''; }
+    this.items = this.items.concat(['']); this.selected = this.selected.concat([true]);
+  }
+
   private projectLabel(): string {
     const id = this.app.threads.find((thread) => thread.id === this.threadId)?.projectId;
     if (!id) { return ''; }
@@ -85,10 +99,31 @@ export struct MemoryDraftPanel {
     } catch (error) { this.error = (error as Error).message; }
     finally { this.saving = false; }
   }
-  private focusDraft(index: number): void {
-    if (this.disposed || !this.desktop) { return; }
+  private focusDraft(index: number, appearing: boolean = false): void {
+    if (this.disposed) { return; }
+    // Only an explicit add should raise a touch keyboard. Pre-filled suggestions stay readable.
+    const added = index >= this.initialItems.length;
+    if (appearing && (index !== this.items.length - 1 || (!added && !(this.desktop && this.manual)))) { return; }
     try { this.getUIContext().getFocusController().requestFocus('memory-draft-' + index); }
     catch (error) { Diagnostics.log('warn', 'focus', 'memory_draft_focus_failed', undefined, error as Error); }
+  }
+
+  private revealDraft(): void {
+    if (!this.draftFocused || this.disposed) { return; }
+    const ui = this.getUIContext();
+    try {
+      const viewport = ui.getComponentUtils().getRectangleById('memory-draft-list');
+      const field = ui.getComponentUtils().getRectangleById('memory-draft-' + this.activeDraft);
+      // Leave caret scrolling to the editor when a long draft is taller than the available space.
+      if (field.size.height <= 0 || field.size.height >= viewport.size.height) { return; }
+      const top = ui.px2vp(field.windowOffset.y - viewport.windowOffset.y);
+      const room = ui.px2vp(viewport.size.height - field.size.height);
+      const inset = Math.min(Space.sm, room / 2);
+      const delta = top - Math.min(room - inset, Math.max(inset, top));
+      if (Math.abs(delta) >= 1) { this.drafts.scrollBy(0, delta); }
+    } catch (error) {
+      Diagnostics.log('warn', 'focus', 'memory_draft_reveal_failed', undefined, error as Error);
+    }
   }
 
   @Builder
@@ -106,10 +141,12 @@ export struct MemoryDraftPanel {
           .enabled(!this.saving).onChange((value) => { this.selected[index] = value; this.selected = this.selected.slice(); })
       }
       TextArea({ text: item, placeholder: t("一条简短的事实、偏好或约定") }).fontFamily(this.appearance.fontFamily).id('memory-draft-' + index)
-        .onAppear(() => {
-          if (index === this.items.length - 1 && (this.manual || index >= this.initialItems.length)) { this.focusDraft(index); }
+        .onAppear(() => this.focusDraft(index, true))
+        .onFocus(() => { this.activeDraft = index; this.draftFocused = true; this.revealDraft(); })
+        .onBlur(() => { if (this.activeDraft === index) { this.draftFocused = false; } })
+        .onAreaChange((before: Area, after: Area) => {
+          if (index === this.activeDraft && before.height !== after.height) { this.revealDraft(); }
         })
-        .onFocus(() => { this.activeDraft = index; })
         .onKeyEvent((event: KeyEvent) => {
           if (!this.desktop || event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
           event.stopPropagation(); this.requestClose(); return true;
@@ -135,7 +172,7 @@ export struct MemoryDraftPanel {
           Text(t("确认前不会写入记忆")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
         }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).transition(Motion.loadingExit)
       } else {
-        Scroll() {
+        Scroll(this.drafts) {
           Column({ space: Space.md }) {
             if (this.manual && !this.selection && this.source().trim().length > MEMORY_DRAFT_LIMIT) {
               Text(conversationExcerpt(this.source())).fontFamily(this.appearance.fontFamily).fontSize(14).lineHeight(21).maxLines(2)
@@ -144,7 +181,10 @@ export struct MemoryDraftPanel {
             } else if (!this.manual && this.source().length > 12000) {
               Banner({ text: t("消息较长，仅提炼了前 12000 字符，可手动补充遗漏。"), danger: false })
             }
-            if (this.items.length === 0 && !this.error) {
+            if (!this.items.length && this.error) {
+              Banner({ text: this.error, compId: 'memory-proposal-error', actionLabel: t('重试'), actionId: 'retry-memory-draft',
+                actionEnabled: !this.app.sharedBusy, onAction: () => this.retry() })
+            } else if (!this.items.length) {
               EmptyState({ icon: $r('sys.symbol.lightbulb'), title: t("没有发现新的长期记忆"), caption: t("相关内容可能已经保存过。你也可以手动写一条。") })
                 .id('memory-empty')
             }
@@ -152,23 +192,26 @@ export struct MemoryDraftPanel {
             if (this.items.length < MEMORY_DRAFT_COUNT) {
               Row({ space: 6 }) {
                 SymbolGlyph($r('sys.symbol.plus')).fontSize(16).fontColor([this.appearance.accent])
-                Text(this.manual ? t('再写一条') : t("手动写一条")).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor(this.appearance.accent)
+                Text(this.manual || this.items.length > this.initialItems.length ? t('再写一条') : t("手动写一条")).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor(this.appearance.accent)
               }.id('memory-add-draft').width('100%').height(this.desktop ? 36 : 48).justifyContent(FlexAlign.Center).borderRadius(Radius.lg)
               .backgroundColor(gradientColor(this.appearance.accent, 0.08))
               .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
               .enabled(!this.saving).opacity(this.saving ? 0.4 : 1)
-              .onClick(() => { this.items = this.items.concat(['']); this.selected = this.selected.concat([true]); })
+              .onClick(() => this.addDraft())
             }
-            if (!this.desktop) {
+            if (this.items.length && !this.desktop) {
               Text(t('生效范围')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
                 .width('100%').padding({ left: 4, top: Space.sm })
               this.scopePicker()
             }
-            if (this.error) { Banner({ text: this.error }) }
+            if (this.error && this.items.length) { Banner({ text: this.error }) }
           }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.lg })
-        }.layoutWeight(1).width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off).align(Alignment.Top)
+        }.id('memory-draft-list').layoutWeight(1).width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off).align(Alignment.Top)
+          .onAreaChange((before: Area, after: Area) => {
+            if (Number(before.height) > Number(after.height)) { this.revealDraft(); }
+          })
           .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring).transition(Motion.contentEnter)
-        if (this.desktop) {
+        if (this.items.length && this.desktop) {
           Row() { this.scopePicker() }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
         }
       }

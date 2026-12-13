@@ -532,6 +532,7 @@
   "会话文件索引无效。": "Invalid chat file index.",
   "会话索引与内容不一致。": "The chat index does not match its contents.",
   "本地会话写入未完成。": "The local chat write did not complete.",
+  "模型返回的记忆格式有误，未保存。": "The model returned an invalid format. No memories were saved.",
   "每次最多保存 5 条记忆，每条需为 1–200 字符。": "Save up to 5 memories at a time, each 1–200 characters.",
   "待发送指令无效，正文需要 1 至 24000 字符。": "Invalid queued instruction. Use 1–24000 characters.",
   "每段对话最多保留 20 条待发送指令。": "Each chat can hold up to 20 queued instructions.",

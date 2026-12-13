@@ -16,5 +16,16 @@ export function validateMemorySuggestions(items: string[]): string[] {
 }
 
 export function parseMemorySuggestions(text: string): string[] {
-  return validateMemorySuggestions(JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')) as string[]);
+  const json = text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+  let items: string[];
+  try { items = JSON.parse(json) as string[]; }
+  catch (error) {
+    if (!(error instanceof SyntaxError)) { throw error as Error; }
+    // Native parser messages may quote the model response.
+    throw new Error(t('模型返回的记忆格式有误，未保存。'));
+  }
+  if (!Array.isArray(items) || items.some((item) => typeof item !== 'string')) {
+    throw new Error(t('模型返回的记忆格式有误，未保存。'));
+  }
+  return validateMemorySuggestions(items);
 }
