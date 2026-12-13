@@ -1,5 +1,5 @@
-Tinybot v1.3.9 · 协议与隐私资料来源
-更新日期：2026-12-08
+Tinybot v1.3.10 · 协议与隐私资料来源
+更新日期：2026-12-13
 
 用户协议未托管，随包正文：
 entry/src/main/resources/rawfile/user-agreement.md
