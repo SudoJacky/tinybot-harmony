@@ -55,7 +55,7 @@ async function main() {
     new McpTools([{ id: 'remote', name: 'Remote', enabled: true, url: 'https://example.com/mcp' }], approval, () => ({})), new WebTools({})]);
   const catalog = new OrchestrationTools(base, executor), tools = new ToolCatalog(catalog);
   assert.deepEqual(names(tools), names(catalog).sort(), 'All authorized schemas are visible initially in stable name order');
-  for (const name of ['list_files','find_files','search_file_content','execute_code','read_web','mcp_list_tools','mcp_call',
+  for (const name of ['list_files','find_files','search_file_content','execute_code','read_web','mcp_discover','mcp_call',
     'request_user_input','update_plan','publish_preview','present_files']) assert.ok(names(tools).includes(name), name);
   for (const name of ['tool_search','publish_data_view']) assert.ok(!names(tools).includes(name));
   await assert.rejects(invoke(tools, 'tool_search', {query:'execute_code'}), error=>error.code==='TOOL_UNAVAILABLE');

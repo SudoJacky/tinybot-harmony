@@ -21,6 +21,14 @@ const call = (id, name, args) => ({ content: '', toolCalls: [{ id, type: 'functi
   assert.equal(task.title, 'Verify inventory');
   assert.equal(JSON.parse(f.repository.saved).threads[0].sharedTasks[0].id, task.id);
 
+  const requests = f.provider.requests.length;
+  f.provider.respond = async index => index === requests ? call('list', 'team_task_query', {}) :
+    index === requests + 1 ? call('get', 'team_task_query', { task_id: task.id }) : reply('Checked tasks');
+  f.session.setDraft('Read the saved task'); await f.session.send();
+  const result = id => JSON.parse(f.provider.requests.at(-1).messages.find(m => m.role === 'tool' && m.toolCallId === id).content);
+  assert.equal(result('list')[0].id, task.id);
+  assert.equal(result('get').id, task.id);
+  assert.equal(app.active.visibleSharedTasks[0].revision, task.revision);
   const prior = await f.repository.load(); prior.threads[0].teamEnabled = false;
   const restored = new Fixture(prior), restoredApp = new ChatViewModel(); await restoredApp.initialize(restored.session);
   assert.equal(restoredApp.active.visibleSharedTasks[0].id, task.id, 'Old off switches do not hide persisted work');
@@ -42,6 +50,6 @@ const call = (id, name, args) => ({ content: '', toolCalls: [{ id, type: 'functi
   const readOnlyData = seed(); readOnlyData.productivity.options.readOnly = true;
   const readOnly = new Fixture(readOnlyData); await readOnly.session.initialize();
   readOnly.session.setDraft('List tasks'); await readOnly.session.send();
-  assert.ok(!tools(readOnly.provider.requests[0]).includes('team_task_list'));
+  assert.ok(!tools(readOnly.provider.requests[0]).includes('team_task_query'));
   console.log('PASS on-demand task board, persistence, old switch compatibility, deletion, failed saves and read-only tools');
 })().catch(error => { console.error(error); process.exitCode = 1; });

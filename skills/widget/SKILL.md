@@ -9,7 +9,7 @@ Life Panel is a persistent card, separate from temporary previews. Use the exist
 
 ## Create or edit
 
-1. Identify the intended card and board from the request and board context. For updates, page `list_life_panels` if needed, then read `get_life_panel` for its definition, data and current `configRevision`. Keep its owner `workspaceId` and `panelId`; updating is not creating a replacement.
+1. Identify the intended card and board from the request and board context. For updates, page `query_life_panel` if needed, then repeat with workspaceId and panelId for its definition, data and current `configRevision`. Keep its owner `workspaceId` and `panelId`; updating is not creating a replacement.
 2. Before HTML/CSS, read `read_skill({name:"widget-design"})`. Read `references/definition.md` and `references/runtime.md` for the actual host contract. For a simple starting point, read `assets/counter.html` and `assets/counter.panel.json`. Use native v1 only when its fixed component vocabulary fits; then read `references/native.md` instead of the HTML references.
 3. Write candidate `.panel.json` and optional `.html` files in the current conversation workspace, outside managed `life-panels/`, `life-boards/` and `mini-apps/` directories. Generated HTML is the card surface, with its own title/content. Preserve an existing custom design unless a restyle was requested.
 4. Read `references/validation.md`, add a data schema and meaningful interaction checks, then call `validate_life_panel`. Repair returned diagnostics and repeat. `publish_life_panel` repeats validation. Use a stable `requestId` when creating, or the original `panelId`, owner `workspaceId` and `expectedRevision` when updating. Keep `replaceData` omitted unless replacing live source data is intended; ordinary UI updates retain live data and user edits.
@@ -25,6 +25,6 @@ Choose only the additional references needed:
 
 ## Delivery evidence
 
-Publishing or reading a card does not automatically show it in chat. To show a useful result, optionally copy the tool receipt's `reference` verbatim on its own line in the final answer, outside code fences, at the intended position. Omit it for intermediate/debug cards or when a text answer suffices. Do not invent IDs or republish just to obtain a reference: use `get_life_panel` for an existing card. Repeated references display the card once.
+Publishing or reading a card does not automatically show it in chat. To show a useful result, optionally copy the tool receipt's `reference` verbatim on its own line in the final answer, outside code fences, at the intended position. Omit it for intermediate/debug cards or when a text answer suffices. Do not invent IDs or republish just to obtain a reference: use `query_life_panel` for an existing card. Repeated references display the card once.
 
 Distinguish saved layout, runtime validation, successful data acquisition and visual review. Tools return JSON, not automatic screenshots. Do not claim screenshot review without an actual image. Missing credentials can be explicitly deferred with `checkSource:false`; report setup as pending, not tested. A tested failure must be repaired rather than hidden by deferring the check.
