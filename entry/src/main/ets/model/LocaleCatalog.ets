@@ -2837,7 +2837,7 @@ export const EN_MESSAGES: Record<string, string> = {
   "请你接管浏览器": "Please take over the browser",
   "请你补充信息": "Request information",
   "请允许连接附近设备后再开启同步。": "Allow access to nearby devices to start syncing.",
-  "请先使用 mcp_list_tools 读取目录。": "Use mcp_list_tools to read the catalog first.",
+  "请先使用 mcp_discover 读取目录。": "Use mcp_discover to read the catalog first.",
   "请先保存 WebDAV 连接设置。": "Save the WebDAV connection settings first.",
   "请先保存演示稿。": "Save the presentation first.",
   "请先停止开发者模式中的诊断采集。": "Stop recording in Developer Mode first.",

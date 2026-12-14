@@ -741,8 +741,8 @@ async function test(name, run) {
     const approval=new ToolApproval(),tools=new McpTools([server],approval, server => new McpClient(server)),signal=new Cancellation();
     const call=(name,args)=>({id:'c',type:'function',function:{name,arguments:JSON.stringify(args)}});
     const action=call('mcp_call',{server:'s',tool:'read',arguments:{}});
-    await assert.rejects(tools.execute(action,signal),/mcp_list_tools/);
-    await tools.execute(call('mcp_list_tools',{server:'s'}),signal);
+    await assert.rejects(tools.execute(action,signal),/mcp_discover/);
+    await tools.execute(call('mcp_discover',{server:'s'}),signal);
     const before=calls.length;const denied=tools.execute(action,signal);await new Promise(r=>setTimeout(r,0));
     assert.equal(calls.length,before);assert.match(approval.title,/Fixture/);approval.respond(false);await assert.rejects(denied,/拒绝/);
     const allowed=tools.execute(action,signal);await new Promise(r=>setTimeout(r,0));approval.respond(true);assert.match(await allowed,/done/);
@@ -1099,7 +1099,7 @@ async function test(name, run) {
     const payload='资料🙂'.repeat(24000)+'TAIL-AFTER-48000';
     const mcp=new McpTools([server],approval,()=>({list:async()=>[{name:'large',inputSchema:{type:'object'}}],call:async()=>{invocations++;return{content:[{type:'text',text:payload}]};}}));
     const call=(name,args)=>({id:name,type:'function',function:{name,arguments:JSON.stringify(args)}});
-    await mcp.execute(call('mcp_list_tools',{server:'s'}),signal);
+    await mcp.execute(call('mcp_discover',{server:'s'}),signal);
     const step={content:'',tools:[{call:call('mcp_call',{server:'s',tool:'large',arguments:{}}),status:'pending',output:''}]};
     const approvalReady=approvalRequested(approval);
     const run=executeToolBatch(step,0,mcp,mcp.definitions(),signal,{checkpoint:async()=>{},event:()=>{}});
@@ -1252,7 +1252,7 @@ async function test(name, run) {
     const remote={isError:true,content:[{type:'text',text:'remote failure '+ 'x'.repeat(60000)}],error:{remote:'untouched'}};
     const tools=new McpTools([server],approval,()=>({list:async()=>[{name:'write',inputSchema:{type:'object'}}],call:async()=>{remoteCalls++;return remote;}}));
     const call=(name,args)=>({id:crypto.randomUUID(),type:'function',function:{name,arguments:JSON.stringify(args)}});
-    await tools.execute(call('mcp_list_tools',{server:'s'}),new Cancellation());
+    await tools.execute(call('mcp_discover',{server:'s'}),new Cancellation());
     const run=async(allow)=>{
       const step={content:'',tools:[{call:call('mcp_call',{server:'s',tool:'write',arguments:{}}),status:'pending',output:''}]};
       const ready=approvalRequested(approval);
@@ -1268,7 +1268,7 @@ async function test(name, run) {
     const signal=new Cancellation();let started;const admitted=new Promise(resolve=>{started=resolve;});
     httpScript=()=>{started();};
     const client=new McpClient(server);const adapter={definitions:()=>[],execute:()=>client.list(signal)};
-    const step={content:'',tools:[{call:call('mcp_list_tools',{server:'s'}),status:'pending',output:''}]};
+    const step={content:'',tools:[{call:call('mcp_discover',{server:'s'}),status:'pending',output:''}]};
     const pending=executeToolBatch(step,0,adapter,[],signal,{checkpoint:async()=>{},event:()=>{}});await admitted;signal.cancel();await assert.rejects(pending);
     assert.equal(step.tools[0].status,'cancelled');assert.equal(JSON.parse(step.tools[0].output).code,'CANCELLED');
   });
@@ -2383,12 +2383,29 @@ async function test(name, run) {
           error=>['TOOL_UNAVAILABLE','PERMISSION_DENIED'].includes(error.code));
       }
       assert.ok(tools.definitions().some(tool=>tool.function.name==='publish_preview'),'Ordinary previews remain available');
-      for(const name of ['get_life_panel_catalog','list_life_panels','publish_life_panel']) {
+      for(const name of ['get_life_panel_catalog','query_life_panel','publish_life_panel']) {
         assert.ok(tools.definitions().some(tool=>tool.function.name===name),'Life Panel is independent of the Mini apps laboratory flag');
       }
       const catalog=JSON.parse(await tools.execute({id:'catalog',function:{name:'get_life_panel_catalog',arguments:'{}'}},new Cancellation()));
       assert.equal(catalog.protocol,'tinybot.life-panel');
     }
+  });
+  await test('Life Panel queries distinguish pages from detail and reject mixed selectors',async()=>{
+    const {LifePanelTools}=load(path.join(source,'services/LifePanelTools'));
+    const panels={page:async args=>({nextCursor:'more',limit:args.limit}),
+      repository:()=>({get:async id=>({id,definition:{title:'Weather'},configRevision:3})})};
+    const boards={list:async()=>[],get:async (owner,id)=>({id,title:'Home',items:[]})};
+    const tools=new LifePanelTools(panels,'owner','thread',{},boards);
+    const run=async(name,args)=>JSON.parse(await tools.execute({id:'query',type:'function',
+      function:{name,arguments:JSON.stringify(args)}},new Cancellation()));
+    const card='query_life_panel', board='query_life_board';
+    assert.equal((await run(card,{limit:2})).nextCursor,'more');
+    assert.equal((await run(card,{workspaceId:'owner',panelId:'weather',section:'definition'})).configRevision,3);
+    assert.deepEqual(await run(board,{}),[]);
+    assert.equal((await run(board,{workspaceId:'owner',boardId:'home',viewportWidth:320})).boardId,'home');
+    await assert.rejects(run(card,{workspaceId:'owner',panelId:'weather',limit:1}));
+    await assert.rejects(run(board,{viewportWidth:320}));
+    await assert.rejects(run(board,{boardId:'home'}));
   });
   await test('removed image generation stays unavailable with legacy model configuration', async()=>{
     const {NativeSessionResources}=load(path.join(source,'services/NativeSessionService'));
@@ -2462,7 +2479,7 @@ async function test(name, run) {
     assert.equal(saved.config.configured,true);
     assert.equal(saved.config.model,'chat-test');
     const call=args=>({id:'img',type:'function',function:{name:'image_gen',arguments:JSON.stringify(args)}});
-    const currentTools=(ask=false)=>resources.tools('chat',ext,'',data,[],{askForToolApproval:ask});
+    const currentTools=(ask=false)=>resources.tools('chat',ext,'',data,[],{askForToolApproval:ask,skills:()=>ext.skills,servers:()=>[]});
     for(const profile of profiles){
       const protocol=profile.protocol;
       data.options.imageGeneration={providerId:profile.id,modelId:'image-test'};

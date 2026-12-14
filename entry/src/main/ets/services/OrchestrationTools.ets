@@ -14,7 +14,7 @@ interface ChildFailure { code?: string; recovery?: string; conclusion?: Object; 
 interface ExecutionStatus { status: string; calls?: ChildReference[]; issues?: ChildIssue[]; }
 interface CatalogEntry { name: string; description: string; parameters: Object; }
 const NESTED_TOOLS: string[] = ['find_files', 'list_files', 'read_file', 'read_attachment', 'search_file_content',
-  'write_file', 'edit_file', 'read_web', 'search_web', 'read_reference', 'read_skill', 'mcp_list_tools', 'mcp_search_tools', 'mcp_call',
+  'write_file', 'edit_file', 'read_web', 'search_web', 'read_reference', 'read_skill', 'mcp_discover', 'mcp_call',
   'execute_code', 'publish_preview', 'present_files'];
 
 // Wrap the final policy-filtered catalog, outside any TeamToolLane. Only children enter that lane.

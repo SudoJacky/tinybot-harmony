@@ -711,7 +711,7 @@
   "MCP 服务未启用。": "The MCP service is not enabled.",
   "请提供工具检索关键词。": "Enter keywords to search for tools.",
   "MCP 参数无效。": "Invalid MCP arguments.",
-  "请先使用 mcp_list_tools 读取目录。": "Use mcp_list_tools to read the catalog first.",
+  "请先使用 mcp_discover 读取目录。": "Use mcp_discover to read the catalog first.",
   "工具参数必须为 JSON 对象。": "Tool arguments must be a JSON object.",
   "请先填写此服务的 API Key。": "Enter this provider's API key first.",
   "服务未返回兼容的模型列表。": "The provider returned no compatible model list.",
