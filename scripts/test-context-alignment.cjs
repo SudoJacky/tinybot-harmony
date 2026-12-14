@@ -113,13 +113,10 @@ async function main() {
   assert.ok(writePrompt.context.tokens > readPrompt.context.tokens);
   const web = new WebTools({}).definitions();
   const webPrompt = manager.inspect(web).messages.find(message => message.runtimeContext).content;
-  for (const tool of web) {
-    assert.ok(webPrompt.includes(tool.function.name));
-    for (const guideline of tool.promptGuidelines) {
-      assert.ok(webPrompt.includes(guideline));
-      assert.ok(!readGuidance.includes(guideline));
-    }
-  }
+  assert.equal(webPrompt, readGuidance, 'Read-only file and web tools share only receipt handling');
+  const readWeb = web.find(tool => tool.function.name === 'read_web');
+  assert.match(readWeb.function.description, /URL/);
+  assert.ok(!readWeb.function.description.includes('FilingSummary'));
   const defs = workspace.definitions();
   defs[0].promptGuidelines = ['shared rule', 'shared rule']; defs[1].promptGuidelines = ['shared rule'];
   assert.equal(manager.inspect(defs).messages.find(message => message.runtimeContext).content.split('shared rule').length - 1, 1);

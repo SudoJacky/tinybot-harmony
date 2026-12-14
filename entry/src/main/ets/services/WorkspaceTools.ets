@@ -81,7 +81,7 @@ export class WorkspaceTools implements AgentTools {
     ];
     return definitions.map((definition): ToolDefinition => ({ type: definition.type, function: definition.function,
       executionMode: ['write_file', 'edit_file'].includes(definition.function.name) ? 'sequential' : 'parallel',
-      promptGuidelines: definition.function.name === 'edit_file' ? ['局部修改优先用 edit_file，避免整份覆盖。'] : undefined }));
+      promptGuidelines: definition.function.name === 'edit_file' ? ['局部修改优先用 edit_file。'] : undefined }));
   }
 
   async execute(call: ToolCall, cancellation: Cancellation, context?: ToolInvocationContext): Promise<string> {

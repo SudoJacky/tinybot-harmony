@@ -121,9 +121,11 @@ MCP 已接受的完整工具结果保存在会话回执中，并原样进入模�
 | `function.description` | 何时使用、边界 | 是 |
 | `function.parameters` | JSON Schema，含 `required` 与 `additionalProperties` | 是 |
 | `executionMode` | `parallel`（默认）或 `sequential` | 否 |
-| `promptGuidelines` | 使用规则，进入 `tool_guidelines` 片段 | 否 |
+| `promptGuidelines` | 可选的跨工具选择、跨步骤执行或主动行为规则，按可见目录汇入 `tool_guidelines` | 否 |
 
-`toolSchemas()` 在发送前只保留 `type` 与 `function`，提示字段不会混入 provider 请求。标记为 `sequential` 的工具会让**整批**调用串行：任一步出现写文件、编辑、交互与数据展示、预览发布、看板发布或调整、图片生成、编排或任一 MCP 工具，该步其余调用都排在后面执行。
+`toolSchemas()` 只把 `type` 与 `function` 写入 provider 的工具数组。单个工具的调用和结果处理约定写在 `function.description` 或参数说明中。例如 `mcp_call` 的定义说明如何获取 schema，`present_files` 的定义说明何时会显示文件卡片。跨工具规则随[运行时快照](/internals/prompt)发送。
+
+标记为 `sequential` 的工具会让**整批**调用串行：任一步出现写文件、编辑、交互与数据展示、预览发布、看板发布或调整、图片生成、编排或任一 MCP 工具，该步其余调用都排在后面执行。
 
 ## 执行流水线
 

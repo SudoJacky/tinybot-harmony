@@ -32,8 +32,9 @@ export class PreviewTools implements AgentTools {
   }
   definitions(): ToolDefinition[] {
     return [{ type: 'function', executionMode: 'sequential',
-      promptGuidelines: ['制作交互预览前，若目录有 preview 且消息未附正文，先用 read_skill({name:"preview"}) 读取。用 publish_preview 发布，核对截图。最终回复将成功回执的 reference 原样独占一行放在代码块外，勿重复发布。'],
-      function: { name: 'publish_preview', description: '检查并保存工作区 .js、.html 或 .svg 的隔离预览快照，返回 previewId、reference 和截图。成功结束本轮后展示。JS 支持 DOM 和 await，禁用 imports、网络、文件和存储。',
+      function: { name: 'publish_preview', description: '发布工作区 .js/.html/.svg 的隔离快照。编写前若有 preview Skill 且未附正文，先用 read_skill({name:"preview"}) 读取。' +
+        'JS 支持 DOM 和 await，禁用 imports、网络、文件和存储。核对返回的 previewId 和截图。' +
+        '最终回复将成功回执的 reference 原样独占一行放在代码块外，本轮成功后展示。勿重复发布。',
         parameters: { type: 'object', properties: {
           'path': { type: 'string', description: '现有工作区文件相对路径，.js/.html/.svg' },
           'title': { type: 'string', description: '预览标题，最多 160 字符，默认文件名' },

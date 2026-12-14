@@ -20,7 +20,7 @@
 | 10 | `subagents` | `SUBAGENT_GUIDE` | 非只读会话的委派与协调规则 |
 | 11 | `team` | `SHARED_TASK_GUIDE` | 非只读且任务板可用时的协作规则 |
 | 12 | `subagent-role` | `chatPrompt()` | 子智能体的身份和上级关系 |
-| 13 | `tool_guidelines` | `toolPromptSections()` | 工具回执处理与去重后的使用规则 |
+| 13 | `tool_guidelines` | `toolPromptSections()` | 回执处理、跨工具选择和主动行为 |
 
 `skills`、`memory`、`workspace`、`side_chat`、`subagent-role` 与 `tool_guidelines` 属于动态片段。工具使用规则来自当前授权的工具目录。没有工具时省略该片段。
 
@@ -28,14 +28,21 @@
 
 ## 工具 schema 注入
 
-运行时工具提示与工具数组是两条通道：
+工具目录先按只读模式、会话选择、角色与配置过滤，再按名称稳定排序。普通调用和旧发现回执不会扩展目录。模型通过以下两处获得工具说明。
 
-- **工具数组**：`toolSchemas()` 只保留 `type` 与 `function`，由 provider 适配层按各自协议序列化。
-- **运行时快照**汇总授权工具的 `promptGuidelines`，按文本去重。工具名称、用途和参数由 schema 提供。
+- **工具数组**由 `toolSchemas()` 生成，只保留 `type` 和 `function`。单个工具的用途、参数、限制、返回值和交付方式都随定义发送。
+- **运行时快照**中的 `<tool_guidelines>` 由 `toolPromptSections()` 生成。有工具时先加入通用回执规则，再收集当前可用工具的 `promptGuidelines`，去掉首尾空白，跳过空白和重复规则。没有可用工具时省略整段。
 
-两条通道使用同一份目录。目录已经过只读、会话选择、角色与配置过滤，再按名称稳定排序；所有已启用且获授权的工具都进入工具数组。`tool_search` 默认不提供。
+### 哪些规则进入 tool_guidelines
 
-同一授权目录下，工具清单不随调用增长。旧发现回执不再决定新请求目录。`publish_preview` 启用时只附加简短的读取、核验和引用规则。完整编写指南随内置 `preview` Skill 打包，模型可用 `read_skill({name:"preview"})` 按需读取。用户显式选择 `/skill:preview` 时正文已在消息中。
+| 类别 | 当前示例 | 何时出现 |
+| --- | --- | --- |
+| 跨步骤执行 | 核对回执和子调用，按游标续读，避免重复写入 | 至少有一个工具可用 |
+| 跨工具选择 | 有 `read_web` 时优先用它读公开静态页，交互页面用 `browser_open` | 有浏览器工具 |
+| 跨工具选择 | 局部修改优先用 `edit_file` | 可编辑文件 |
+| 主动行为 | 根据用户明确表达的长期事实或偏好判断是否维护记忆 | `memory` 可用 |
+
+例如，`publish_preview` 的描述负责提示模型读取 `preview` Skill、核对截图和插入回执引用。完整指南按需读取，见[交互预览与 Web UI](/internals/preview)。工具定义与动态快照都占用上下文，评估改动时应在同一授权目录下合计两者的开销。
 
 ## Skills 内容快照
 
@@ -134,10 +141,11 @@ USER.md 是应用管理的全局文档，保存在会话配置的 `userDocument`
 
 | 路径 | 职责 |
 | --- | --- |
-| `entry/src/main/ets/model/SystemPrompt.ets` | 固定身份、运行规则、USER.md 上下文、团队与员工指令 |
+| `entry/src/main/ets/model/SystemPrompt.ets` | 默认身份、运行规则和 USER.md 上下文 |
+| `entry/src/main/ets/services/SubagentTools.ets` | 委派与任务板协作规则 |
 | `entry/src/main/ets/services/SessionContext.ets` | 会话片段顺序与上下文源 |
 | `entry/src/main/ets/services/SessionService.ets` | 记忆、工作区、模式与团队片段追加，手动压缩入口 |
-| `entry/src/main/ets/model/ToolPrompt.ets` | 工具用途与规则片段 |
+| `entry/src/main/ets/model/ToolPrompt.ets` | 工具回执规则和可用工具的 promptGuidelines 去重 |
 | `entry/src/main/ets/model/ContextProjection.ets` | 条目切分、投影历史、摘要锚点 |
 | `entry/src/main/ets/model/ConversationContext.ets` | 预算、估算、压缩计划与校验 |
 | `entry/src/main/ets/services/RequestContext.ets` | 请求组装、触发压缩、诊断与分项统计 |

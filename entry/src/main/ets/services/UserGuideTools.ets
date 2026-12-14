@@ -10,10 +10,9 @@ interface GuideQuery { query?: string; }
 export class UserGuideTools implements AgentTools {
   definitions(): ToolDefinition[] {
     const search: ToolDefinition = { type: 'function',
-      promptGuidelines: ['询问 Tinybot 用法或报错时先用中文关键词调用 search_user_guide，无需先读 Skill。按命中内容回答，相关入口用 [入口名称](原样的 url) 引用 links，无链接则说明手动路径。'],
-      function: { name: 'search_user_guide', description: '按小节搜索随当前 Tinybot 提供的使用手册，返回最多 3 段原文、标题、路径和可用的应用内入口 links。仅搜索本地产品文档。',
+      function: { name: 'search_user_guide', description: 'Tinybot 用法或报错优先查本地手册，无需先读 Skill。返回最多 3 段原文、标题、路径及入口 links。按原文回答，用 [入口名称](原始 URL) 引用相关入口，缺失时说明操作路径。',
         parameters: { type: 'object', properties: {
-          'query': { type: 'string', minLength: 1, maxLength: 160, description: '用户想完成的操作或界面关键词，例如「导入 DeepSeek 会话」。' }
+          'query': { type: 'string', minLength: 1, maxLength: 160, description: '中文操作或界面关键词，例如「导入 DeepSeek 会话」。' }
         }, required: ['query'], additionalProperties: false } } };
     return [search];
   }

@@ -66,7 +66,14 @@ async function main() {
   const source={state:{},entries:()=>[],sections:()=>sessionPromptSections(config,defaultExtensions()),persist:async()=>{},progress(){}};
   const initial=new RequestContext(source,config).inspect(tools.definitions());
   const guidance = initial.messages.find(m => m.runtimeContext).content;
-  assert.ok(guidance.includes('publish_preview') && guidance.includes('reference'));
+  assert.ok(guidance.includes('edit_file') && guidance.includes('记忆变更'));
+  assert.ok(guidance.includes('partial') && !guidance.includes('FilingSummary'));
+  const descriptions = new Map(before.map(({function: fn}) => [fn.name, fn.description]));
+  for (const [name, detail] of [['publish_preview','reference'], ['present_files','文件卡片'],
+    ['mcp_call','schema'], ['skill_manage','用户要求'], ['mcp_manage','用户要求'], ['read_web','URL']]) {
+    assert.ok(descriptions.get(name).includes(detail), name);
+    assert.ok(!guidance.includes(name), name + ' instructions belong in the schema');
+  }
   assert.ok(!guidance.includes('<tools>') && !guidance.includes('tinybot.animate'));
   assert.ok(!new RequestContext(source,config).inspect([]).messages.some(m => m.runtimeContext));
   const inspector=new AgentRuntime(new ProviderRegistry(),{read:async()=>''},undefined,undefined,executor).inspectContext(source,config,base);
@@ -80,7 +87,7 @@ async function main() {
   for(const name of ['publish_preview','execute_code','memory','skill_manage','mcp_call','write_file','edit_file'])assert.ok(!names(restricted).includes(name),name);
   for(const name of ['list_files','find_files','read_file','search_file_content','present_files'])assert.ok(names(restricted).includes(name),name);
   const restrictedMessages = new RequestContext(source,config).inspect(restricted.definitions()).messages;
-  assert.ok(restrictedMessages.every(m => !m.content.includes('publish_preview')));
+  assert.ok(restrictedMessages.every(m => !m.content.includes('记忆变更') && !m.content.includes('edit_file')));
   await assert.rejects(invoke(restricted,'publish_preview',{path:'a.js'}),error=>error.code==='PERMISSION_DENIED');
   let enabled=true;
   const live=new ToolCatalog({definitions:()=>enabled?[definition('read_web')]:[],execute:async()=>{if(!enabled)throw Error('disabled');return '{}';}});
@@ -113,7 +120,9 @@ async function main() {
   }
   assert.ok(system.length < 1500 && system.includes('shared/') && system.includes('200'));
   const context = first.messages.find(m => m.runtimeContext).content;
-  assert.ok(context.includes('read_skill({name:"preview"})') && !context.includes('<tools>'));
+  const preview = first.tools.find(t => t.function.name === 'publish_preview').function.description;
+  assert.ok(preview.includes('read_skill({name:"preview"})') && preview.includes('reference'));
+  assert.ok(!context.includes('publish_preview') && !context.includes('<tools>'));
   assert.ok(!context.includes('tinybot.animate') && !context.includes('OrbitControls'));
   assert.deepEqual(JSON.parse(f.session.active.messages.at(-1).steps[0].tools[0].output).result,{values:[1,2]});
   assert.equal(JSON.parse(f.repository.saved).threads[0].messages.at(-1).steps[0].tools[0].call.function.name,'execute_code');

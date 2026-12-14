@@ -23,10 +23,10 @@ interface ImaArguments {
   title?: string;
 }
 
-const KNOWLEDGE_BASE: ToolProperty = { type: 'string', description: 'Exact target knowledge base ID from ima.' };
+const KNOWLEDGE_BASE: ToolProperty = { type: 'string', description: 'Exact ima destination ID. Write only on user request. Confirm unclear targets.' };
 const FOLDER: ToolProperty = { type: 'string', description: 'Exact target folder ID. Omit for the root.' };
 const MEDIA: ToolProperty = { type: 'string', description: 'Media ID returned by ima list or search.' };
-const CURSOR: ToolProperty = { type: 'string', description: 'ima cursor from the previous page. Omit for the first page.' };
+const CURSOR: ToolProperty = { type: 'string', description: 'Omit initially. Reuse arguments with next_cursor until is_end.' };
 const NAME: ToolProperty = { type: 'string', description: 'Original file name with extension, without a directory.' };
 
 function stringArray(description: string, maximum: number): ToolProperty {
@@ -82,11 +82,11 @@ export class ImaTools implements AgentTools {
   definitions(): ToolDefinition[] {
     if (!this.client.enabled) { return []; }
     const tools: ToolDefinition[] = [
-      { type: 'function', promptGuidelines: ['ima 只发送相关检索词。用原参数和 next_cursor 续页，is_end 时停止。标注实际来源，未读原文须说明。仅按用户要求导入、上传或关联，目标不明先确认。'], function: { name: 'list_ima_knowledge_bases',
+      { type: 'function', function: { name: 'list_ima_knowledge_bases',
         description: 'List the user’s Tencent ima knowledge bases. Optionally filter by knowledge base name. Returns IDs for browsing or searching.',
         parameters: { type: 'object', properties: {
           'query': { type: 'string', description: 'Knowledge base name filter. Omit to list all available knowledge bases.' },
-          'cursor': { type: 'string', description: 'Next cursor returned by ima. Omit on the first page.' },
+          'cursor': CURSOR,
           'limit': { type: 'integer', minimum: 1, maximum: 20, description: 'Page size (default 10).' }
         }, required: [], additionalProperties: false } } },
       { type: 'function', function: { name: 'browse_ima_knowledge',
@@ -94,15 +94,15 @@ export class ImaTools implements AgentTools {
         parameters: { type: 'object', properties: {
           'knowledgeBaseId': { type: 'string', description: 'ID from list_ima_knowledge_bases.' },
           'folderId': { type: 'string', description: 'Folder ID returned by ima. Omit for the root.' },
-          'cursor': { type: 'string', description: 'Next cursor returned by ima. Omit on the first page.' },
+          'cursor': CURSOR,
           'limit': { type: 'integer', minimum: 1, maximum: 50, description: 'Page size (default 10).' }
         }, required: ['knowledgeBaseId'], additionalProperties: false } } },
       { type: 'function', function: { name: 'search_ima_knowledge',
-        description: 'Search one Tencent ima knowledge base for keywords. Returns matching item IDs, titles and highlighted excerpts when available.',
+        description: 'Search one ima knowledge base using only relevant keywords. Cite sources and disclose when relying on excerpts. Returns IDs, titles and available excerpts.',
         parameters: { type: 'object', properties: {
           'knowledgeBaseId': { type: 'string', description: 'ID from list_ima_knowledge_bases.' },
-          'query': { type: 'string', description: 'Relevant keywords, up to 256 characters.' },
-          'cursor': { type: 'string', description: 'Next cursor returned by ima. Omit on the first page.' }
+          'query': { type: 'string', description: 'Keywords, up to 256 characters.' },
+          'cursor': CURSOR
         }, required: ['knowledgeBaseId', 'query'], additionalProperties: false } } },
       definition('get_ima_knowledge_base_details', 'Get the names, descriptions, and recommended questions for known ima knowledge bases.',
         { 'knowledgeBaseIds': stringArray('Knowledge base IDs from ima list or search.', 20) }, ['knowledgeBaseIds']),
