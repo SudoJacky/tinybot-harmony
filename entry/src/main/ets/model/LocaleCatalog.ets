@@ -1236,7 +1236,6 @@ export const EN_MESSAGES: Record<string, string> = {
   "工具与权限": "Tools and permissions",
   "工具仅返回了部分内容": "The tool returned partial content",
   "工具使用规则": "Tool guidelines",
-  "工具使用说明": "Tool instructions",
   "工具参数不符合要求：必须包含 path，写入还需要 content。": "Invalid tool arguments: path is required; writing also requires content.",
   "工具参数必须为 JSON 对象。": "Tool arguments must be a JSON object.",
   "工具参数必须是 JSON 对象。": "Tool arguments must be a JSON object.",

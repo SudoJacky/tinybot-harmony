@@ -34,7 +34,7 @@ const { Cancellation } = from('services/Cancellation');
 const { anthropicRequest, responsesRequest } = from('services/providers/WireProtocols');
 const { chatRequest } = from('services/providers/ChatCompletionsProtocol');
 const { builtinProviderInfos } = from('model/Provider');
-const definition = name => ({ type: 'function', promptSnippet: 'Use ' + name, function: {
+const definition = name => ({ type: 'function', promptGuidelines: ['Use ' + name], function: {
   name, description: name, parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
 } });
 const call = (id, name, args = {}) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });

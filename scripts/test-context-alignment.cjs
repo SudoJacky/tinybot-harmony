@@ -104,11 +104,11 @@ async function main() {
   const manager = new RequestContext(source(fixture()), config());
   const readPrompt = manager.inspect(readonly.definitions());
   const readGuidance = readPrompt.messages.find(message => message.runtimeContext).content;
-  assert.ok(readGuidance.includes('read_file'));
+  assert.ok(!readGuidance.includes('<tools>') && !readGuidance.includes('read_file'));
   assert.ok(!readGuidance.includes('read_file_lines'));
   assert.ok(!readGuidance.includes('write_file') && !readGuidance.includes('edit_file'));
   const writePrompt = manager.inspect(workspace.definitions());
-  assert.ok(writePrompt.messages.find(message => message.runtimeContext).content.includes('write_file 会覆盖同名文件'));
+  assert.ok(writePrompt.messages.find(message => message.runtimeContext).content.includes('edit_file'));
   assert.equal(writePrompt.messages[0].content, readPrompt.messages[0].content);
   assert.ok(writePrompt.context.tokens > readPrompt.context.tokens);
   const web = new WebTools({}).definitions();
@@ -125,7 +125,7 @@ async function main() {
   assert.equal(manager.inspect(defs).messages.find(message => message.runtimeContext).content.split('shared rule').length - 1, 1);
   for (const request of [chatRequest('test', [], defs), responsesRequest('test', [], defs), anthropicRequest('test', [], defs)]) {
     const json = JSON.stringify(request.tools);
-    assert.ok(!json.includes('promptSnippet') && !json.includes('promptGuidelines') && !json.includes('shared rule'));
+    assert.ok(!json.includes('promptGuidelines') && !json.includes('shared rule'));
   }
   const calibrator = new RequestContext(source(fixture()), config());
   await calibrator.prepare({}, defs, new Cancellation());

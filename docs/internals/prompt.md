@@ -8,20 +8,21 @@
 
 | 顺序 | 片段名 | 代码来源 | 内容 |
 | --- | --- | --- | --- |
-| 1 | `identity` | `DEFAULT_SYSTEM_PROMPT` | 身份、工作方式、核验要求与沟通风格 |
-| 2 | `runtime` | `runtimeInstructions(200)` | 工具定义为准、并行/串行、工作区边界、资料不可信、停止不回滚、单轮 200 次上限 |
-| 3 | `user_preferences` | `userDocumentContext()` | USER.md 全文，以 JSON 字符串界定；空白文档不注入 |
-| 4 | `skills` | `skillCatalog()` | 本轮可用 Skill 的名称与用途 JSON，以及读取约束 |
-| 5 | `memory` | `memoryContext()` | 全局、项目与本会话记忆，标注可能过时 |
-| 6 | `workspace` | `projectContext()` | 项目共享说明、项目指令，或会话分支说明 |
-| 7 | `agent-mode` | `addModeInstructions()` | 仅自定义模式：列出被关闭的能力与不可绕过的要求 |
-| 8 | `team` | `CHAT_TEAM_INSTRUCTIONS` | 仅聊天团队启用时：招募、等待、交接与汇总规则 |
-| 9 | `tools` | `toolPromptSections()` | 每个可见工具一行 `name: promptSnippet` |
-| 10 | `tool_guidelines` | `toolPromptSections()` | 去重后的 `promptGuidelines` 列表 |
+| 1 | `identity` | `customSystemPrompt ?? DEFAULT_SYSTEM_PROMPT` | 可整体替换的身份、工作方式与沟通风格，留空时省略 |
+| 2 | `guard` | `CONTENT_GUARD_PROMPT` | 独立的内容审核规则 |
+| 3 | `runtime` | `runtimeInstructions(MAX_AGENT_STEPS)` | 调用依赖、工作区、资料和授权边界、停止与调用上限 |
+| 4 | `user_preferences` | `userDocumentContext()` | USER.md 全文，空白文档省略 |
+| 5 | `skills` | `skillCatalog()` | 本轮可用 Skill 的名称、用途与读取规则 |
+| 6 | `memory` | `memoryPrompt()` | 按请求附到最新运行时快照的记忆 |
+| 7 | `workspace` | `projectContext()` | 项目共享说明、项目指令或会话分支说明 |
+| 8 | `side_chat` | `chatPrompt()` | 旁聊引用的上下文 |
+| 9 | `agent-mode` | `chatPrompt()` | 自定义工具模式中关闭的能力 |
+| 10 | `subagents` | `SUBAGENT_GUIDE` | 非只读会话的委派与协调规则 |
+| 11 | `team` | `SHARED_TASK_GUIDE` | 非只读且任务板可用时的协作规则 |
+| 12 | `subagent-role` | `chatPrompt()` | 子智能体的身份和上级关系 |
+| 13 | `tool_guidelines` | `toolPromptSections()` | 工具回执处理与去重后的使用规则 |
 
-`skills`、`memory`、`workspace`、`tools` 与 `tool_guidelines` 属于动态片段。工具提示在请求准备阶段排在动态会话片段之后，因此反映当前完整授权目录。没有 `promptSnippet` 的工具不会出现在清单里，但完整 schema 仍在工具数组中。
-
-固定团队协作规则进入主 Agent 的 system，团队 ID 与状态另放在动态 `team-state` 片段。员工共享稳定 system 和员工规则，再接公共项目背景与团队名单，最后接各自身份、职责、任务和依赖结果；员工不继承招募指令。
+`skills`、`memory`、`workspace`、`side_chat`、`subagent-role` 与 `tool_guidelines` 属于动态片段。工具使用规则来自当前授权的工具目录。没有工具时省略该片段。
 
 `RequestContext` 比较当前动态片段与保留历史中最新的应用快照：相同则不增加消息，变化则在历史尾部追加新快照，明确覆盖旧版本。快照保存到 `AgentStep.runtimeContext`，在模型请求前通过检查点落盘，保存失败则不发送请求。历史回放保留旧快照原文；压缩遮蔽当前快照后，下一请求重新准入当前状态。模型内部的 `runtimeContext` 来源标记不发送给 provider。
 
@@ -30,11 +31,11 @@
 运行时工具提示与工具数组是两条通道：
 
 - **工具数组**：`toolSchemas()` 只保留 `type` 与 `function`，由 provider 适配层按各自协议序列化。
-- **运行时快照**：每个带 `promptSnippet` 的工具贡献一行用途，`promptGuidelines` 汇总为规则，帮助模型判断何时调用，不重复参数结构。
+- **运行时快照**汇总授权工具的 `promptGuidelines`，按文本去重。工具名称、用途和参数由 schema 提供。
 
-两条通道使用同一份目录。目录已经过只读、会话选择、角色与配置过滤，再按名称稳定排序；所有已启用且获授权的工具都进入工具数组并贡献自己的提示文本。`tool_search` 默认不提供。
+两条通道使用同一份目录。目录已经过只读、会话选择、角色与配置过滤，再按名称稳定排序；所有已启用且获授权的工具都进入工具数组。`tool_search` 默认不提供。
 
-同一授权目录下，工具清单不随调用增长。旧发现回执不再决定新请求目录。预览规则挂在 `publish_preview` 的 `promptGuidelines` 上，该能力启用时从首次请求起提供；关闭后随目录一起移除。
+同一授权目录下，工具清单不随调用增长。旧发现回执不再决定新请求目录。`publish_preview` 启用时只附加简短的读取、核验和引用规则。完整编写指南随内置 `preview` Skill 打包，模型可用 `read_skill({name:"preview"})` 按需读取。用户显式选择 `/skill:preview` 时正文已在消息中。
 
 ## Skills 内容快照
 

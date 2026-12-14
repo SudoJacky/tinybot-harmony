@@ -588,7 +588,7 @@ async function main() {
     f.app.setPanelContext('');
     const before = preview.messages.map(m => m.content);
     assert.ok(before.some(text => text.includes('<team>')));
-    assert.ok(before.some(text => text.includes('shared task board')));
+    assert.ok(before.some(text => text.includes('共享任务板')));
     const previewBeforeSend = preview;
     const run = f.session.send(); await until(() => f.requests.length === 1);
     assert.equal(preview, previewBeforeSend, 'Send does not rebuild the preview before the model request');

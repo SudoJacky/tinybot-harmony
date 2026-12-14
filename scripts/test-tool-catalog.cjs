@@ -22,7 +22,6 @@ const { WebTools } = load('services/WebTools');
 const { ToolApproval } = load('services/ToolApproval');
 const { RequestContext } = load('services/RequestContext');
 const { sessionPromptSections } = load('services/SessionContext');
-const { INTERACTIVE_UI_INSTRUCTIONS } = load('model/InteractiveUiInstructions');
 const { defaultConfig } = load('model/Conversation');
 const { defaultExtensions } = load('model/Skills');
 const { toolSchemas } = load('model/Agent');
@@ -66,7 +65,10 @@ async function main() {
   const config=defaultConfig();config.contextWindow=1000000;
   const source={state:{},entries:()=>[],sections:()=>sessionPromptSections(config,defaultExtensions()),persist:async()=>{},progress(){}};
   const initial=new RequestContext(source,config).inspect(tools.definitions());
-  assert.ok(initial.messages.some(m=>m.runtimeContext&&m.content.includes(INTERACTIVE_UI_INSTRUCTIONS.trim())));
+  const guidance = initial.messages.find(m => m.runtimeContext).content;
+  assert.ok(guidance.includes('publish_preview') && guidance.includes('reference'));
+  assert.ok(!guidance.includes('<tools>') && !guidance.includes('tinybot.animate'));
+  assert.ok(!new RequestContext(source,config).inspect([]).messages.some(m => m.runtimeContext));
   const inspector=new AgentRuntime(new ProviderRegistry(),{read:async()=>''},undefined,undefined,executor).inspectContext(source,config,base);
   assert.equal(inspector.context.toolTokens,initial.context.toolTokens,'Context inspector counts the same full catalog');
   assert.deepEqual(plain(orderedToolDefinitions(catalog.definitions())), plain(tools.definitions()));
@@ -77,6 +79,8 @@ async function main() {
   const restricted=new ToolCatalog(new RuleTools(new SelectedTools(catalog,{agentMode:'custom',disabledTools:['publish_preview','execute_code']}),true));
   for(const name of ['publish_preview','execute_code','memory','skill_manage','mcp_call','write_file','edit_file'])assert.ok(!names(restricted).includes(name),name);
   for(const name of ['list_files','find_files','read_file','search_file_content','present_files'])assert.ok(names(restricted).includes(name),name);
+  const restrictedMessages = new RequestContext(source,config).inspect(restricted.definitions()).messages;
+  assert.ok(restrictedMessages.every(m => !m.content.includes('publish_preview')));
   await assert.rejects(invoke(restricted,'publish_preview',{path:'a.js'}),error=>error.code==='PERMISSION_DENIED');
   let enabled=true;
   const live=new ToolCatalog({definitions:()=>enabled?[definition('read_web')]:[],execute:async()=>{if(!enabled)throw Error('disabled');return '{}';}});
@@ -102,7 +106,15 @@ async function main() {
   const first=f.provider.requests[0];assert.ok(first.tools.some(t=>t.function.name==='execute_code'));
   assert.ok(first.tools.some(t=>t.function.name==='read_web'));assert.ok(!first.tools.some(t=>t.function.name==='tool_search'));
   assert.deepEqual(plain(first.tools),plain(f.provider.requests[1].tools));
-  assert.ok(first.messages.some(m=>m.runtimeContext&&m.content.includes(INTERACTIVE_UI_INSTRUCTIONS.trim())));
+  const system = first.messages.find(m => m.role === 'system').content;
+  for (const tag of ['runtime','guard','identity','subagents','team']) {
+    assert.equal(system.split('<' + tag + '>').length - 1, 1, tag);
+    assert.equal(system.split('</' + tag + '>').length - 1, 1, tag);
+  }
+  assert.ok(system.length < 1500 && system.includes('shared/') && system.includes('200'));
+  const context = first.messages.find(m => m.runtimeContext).content;
+  assert.ok(context.includes('read_skill({name:"preview"})') && !context.includes('<tools>'));
+  assert.ok(!context.includes('tinybot.animate') && !context.includes('OrbitControls'));
   assert.deepEqual(JSON.parse(f.session.active.messages.at(-1).steps[0].tools[0].output).result,{values:[1,2]});
   assert.equal(JSON.parse(f.repository.saved).threads[0].messages.at(-1).steps[0].tools[0].call.function.name,'execute_code');
   // An old completed discovery receipt remains readable history, without influencing the next catalog.

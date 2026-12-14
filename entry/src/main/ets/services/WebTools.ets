@@ -131,9 +131,8 @@ export class WebTools implements AgentTools {
   constructor(transport: WebTransport) { this.transport = transport; }
 
   definitions(): ToolDefinition[] {
-    return [{ type: 'function', promptSnippet: '读取已知 URL 的静态网页',
-      promptGuidelines: ['read_web 不提供联网搜索。引用使用工具返回的来源 URL，区分网页陈述与推断；读取失败、内容过期或截断时说明证据局限。',
-        '按需读取正文，使用 nextOffset 继续读取所需部分，不必把全部脚注放入上下文。SEC 财报先从 FilingSummary.xml 定位报表，不要猜测 R 编号。'], function: {
+    return [{ type: 'function',
+      promptGuidelines: ['引用 read_web 返回的 URL，注明过期、截断等局限。SEC 财报先查 FilingSummary.xml，不猜 R 编号。'], function: {
       name: 'read_web', description: '读取指定 HTTP/HTTPS 网页的静态正文、标题和链接，供引用来源。不是搜索引擎或浏览器；不登录、不执行 JavaScript。下载缓冲预算默认 1 MiB，可调大 maxBytes；正文默认返回 8000 字符，可指定 offset/maxChars 分页或调大每页字符数。truncated 标记非全文；nextOffset 存在时可继续读取。HTTP 403 时可用浏览器或更换有依据的公开来源。',
       parameters: { type: 'object', properties: {
         'url': { type: 'string', description: '用户提供或已知来源的完整网页 URL，不要编造地址。' },

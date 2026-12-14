@@ -66,7 +66,7 @@ async function fixture(data = seed(), beforeSave = async () => {}) {
   const repo = { saved: JSON.stringify(data), beforeSave, load: async () => parseAppData(repo.saved),
     save: async d => { const text = JSON.stringify(d); await repo.beforeSave(d); repo.saved = text; } };
   const provider = { info: { id: 'test', name: 'Test', protocol: 'test', defaultBaseUrl: '', defaultModel: 'model' }, endpoint: b => b,
-    respond: async () => reply(), stream: async (r, c, emit) => { requests.push(r); const result = await provider.respond(r); c.check(); emit(result.content); return result; } };
+    respond: async () => reply(), stream: async (r, c, emit) => { requests.push({ ...r, messages: r.messages.slice() }); const result = await provider.respond(r); c.check(); emit(result.content); return result; } };
   const registry = new ProviderRegistry(); registry.register(provider);
   const keys = { read: async k => secrets.get(k) || '', write: async (k,v) => secrets.set(k,v), remove: async k => secrets.delete(k) };
   const approval = { request: async (_title, _detail, cancel) => cancel.check() };
@@ -97,6 +97,18 @@ async function main() {
   }
   assert.ok(skillCatalog(builtins.session.snapshot().extensions.skills).includes(bundledNames[0]));
   assert.ok(!bundledNames.some(name => ['document-brief', 'web-research', 'notes-to-actions', 'data-analysis'].includes(name)));
+  const previewChat = await fixture();
+  await previewChat.send([call('read_skill', {name:'preview'})]);
+  const initial = previewChat.requests[0];
+  assert.ok(initial.messages.some(m => m.runtimeContext && m.content.includes('"name":"preview"')));
+  assert.ok(initial.messages.every(m => !m.content.includes('tinybot.animate')));
+  const guide = JSON.parse(receipts(previewChat)[0]);
+  assert.equal(guide.kind,'skill_instructions');
+  for (const key of ['tinybot.animate','OrbitControls','echarts','imagePath','browser_open','reference']) {
+    assert.ok(guide.content.includes(key), key);
+  }
+  assert.equal(guide.content, BUILTIN_SKILL_DOCUMENTS.find(item => item.name === 'preview').document);
+  console.log('PASS preview authoring guide travels only in the requested Skill receipt');
   const helpName = 'tinybot-help';
   const helpData = seed();
   helpData.extensions = { webEnabled: false, skills: [], seededBuiltinSkills: bundledNames.filter(name => name !== helpName) };

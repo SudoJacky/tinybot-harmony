@@ -121,7 +121,6 @@ MCP 已接受的完整工具结果保存在会话回执中，并原样进入模�
 | `function.description` | 何时使用、边界 | 是 |
 | `function.parameters` | JSON Schema，含 `required` 与 `additionalProperties` | 是 |
 | `executionMode` | `parallel`（默认）或 `sequential` | 否 |
-| `promptSnippet` | 一行用途，进入运行时快照的工具清单 | 否 |
 | `promptGuidelines` | 使用规则，进入 `tool_guidelines` 片段 | 否 |
 
 `toolSchemas()` 在发送前只保留 `type` 与 `function`，提示字段不会混入 provider 请求。标记为 `sequential` 的工具会让**整批**调用串行：任一步出现写文件、编辑、交互与数据展示、预览发布、看板发布或调整、图片生成、编排或任一 MCP 工具，该步其余调用都排在后面执行。

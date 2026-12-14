@@ -64,11 +64,8 @@ export class ImageGenerationTools implements AgentTools {
       properties['transparent_background'] = { type: 'boolean',
         description: 'Request a transparent background. Requires a model that supports transparency.' };
     }
-    return [{ type: 'function', executionMode: 'sequential', promptSnippet: 'Generate or edit an image',
-      promptGuidelines: ['Use image_gen when the user asks to generate or edit an image. For edits, describe what to change and what to preserve.',
-        'If the image-generation Skill is available, read it before generating or editing unless the user message already includes its instructions.',
-        'Use view_image on the returned path for visual checks when available. Do not infer image quality from the text receipt.',
-        'The successful result is displayed in chat and saved in the workspace. Report the result briefly and use its path for future edits.'],
+    return [{ type: 'function', executionMode: 'sequential',
+      promptGuidelines: ['生成或编辑图片前先读可用的 image-generation Skill，已有正文则跳过。编辑时说明改动和保留项。有 view_image 时用返回路径检查，勿凭文字回执判断画质。'],
       function: { name: 'image_gen', description: 'Generate one image from a text prompt, with optional reference images. Saves and delivers the result in the current workspace.',
         parameters: { type: 'object', properties: properties, required: ['prompt'], additionalProperties: false } } }];
   }

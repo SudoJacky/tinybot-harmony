@@ -33,7 +33,7 @@ export interface AgentTools {
 | `function.description` | 模型路由依据；写清“何时用、何时不用” |
 | `function.parameters` | JSON Schema；数组、对象、枚举和范围都要显式声明 |
 | `executionMode` | `sequential` 会让同一批响应中的所有工具按顺序执行 |
-| `promptSnippet`、`promptGuidelines` | 仅进入系统提示词的本地说明，不会序列化进 provider schema |
+| `promptGuidelines` | 可选的跨工具使用规则，进入运行时快照，发送 schema 时移除 |
 
 硬限制：单步最多 8 个工具调用（`MAX_TOOL_CALLS`），单次参数最多 96 KB（`MAX_TOOL_ARGUMENTS`，`execute_code` 例外），单轮最多 200 次模型请求。
 
@@ -82,7 +82,7 @@ return new RuleTools(new ToolSet(groups), productivity?.options?.readOnly === tr
 
 ## 6. 提示词与 UI 呈现
 
-- 工具的行为约束写在 `promptSnippet` / `promptGuidelines`，不要塞进 `description` 以外的位置；组装顺序见[系统提示词与上下文](/internals/prompt)。
+- 在 `description` 和参数 schema 中说明工具用途和限制。跨工具策略写入 `promptGuidelines`，长篇专业指导放在按需读取的 Skill 中。组装顺序见[系统提示词与上下文](/internals/prompt)。
 - 工具在聊天里的标题来自 `model/ToolPresentation.ets`；分类与分组展示在 `model/ProcessPresentation.ets`。
 - 需要展开/折叠的详细回执由 `views/` 下的工具详情组件渲染，回执结构要与分页、失败状态兼容。
 

@@ -57,8 +57,8 @@ export class BrowserTools implements AgentTools {
     ];
   }
   private definition(name: string, description: string, properties: Record<string, ToolProperty>, required: string[]): ToolDefinition {
-    return { type: 'function', executionMode: 'sequential', promptSnippet: '按需使用应用内浏览器',
-      promptGuidelines: ['优先用 read_web 读取普通公开网页。仅在用户要求浏览器交互，或确实需要动态页面、登录、验证、筛选时使用浏览器。先 browser_open 获得所有权；用户接管后等待明确交还，恢复后使用最新页面。浏览器启用不等于授权提交、支付、删除或发布；这些操作须符合用户任务授权。'],
+    return { type: 'function', executionMode: 'sequential',
+      promptGuidelines: ['有 read_web 时优先用它读公开静态页。动态页或需要交互时先 browser_open。用户接管后等明确交还再查看最新页面。提交、支付、删除、发布须有用户授权。'],
       function: { name: name, description: description, parameters: { type: 'object', properties: properties, required: required, additionalProperties: false } } };
   }
   async execute(call: ToolCall, cancellation: Cancellation, context?: ToolInvocationContext): Promise<string> {

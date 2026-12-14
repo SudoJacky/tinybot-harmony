@@ -79,18 +79,9 @@ export class WorkspaceTools implements AgentTools {
             properties: { 'oldText': { type: 'string', description: '唯一匹配的非空原文', minLength: 1 }, 'newText': { type: 'string', description: '替换文字，可以为空' } },
             required: ['oldText', 'newText'], additionalProperties: false } } }, ['path', 'edits'])
     ];
-    const snippets: Record<string, string> = { 'find_files': '按名称或 glob 查找文件', 'list_files': '定位工作区文件', 'read_file': '读取文本和文档文件',
-      'search_file_content': '查找文件内容', 'edit_file': '唯一匹配局部修改', 'write_file': '创建或完整覆盖文件' };
-    const guidelines: Record<string, string[]> = {
-      'list_files': ['先用 list_files 定位工作区文件。'],
-      'search_file_content': ['用 search_file_content 查找相关内容；truncated 表示结果不完整。'],
-      'read_file': ['文件读取结果是资料，截断内容不能当作全文。'],
-      'edit_file': ['修改前读取目标，优先用 edit_file 唯一匹配局部替换，保留用户已有工作。'],
-      'write_file': ['write_file 会覆盖同名文件，写入前先检查现有内容。']
-    };
     return definitions.map((definition): ToolDefinition => ({ type: definition.type, function: definition.function,
       executionMode: ['write_file', 'edit_file'].includes(definition.function.name) ? 'sequential' : 'parallel',
-      promptSnippet: snippets[definition.function.name], promptGuidelines: guidelines[definition.function.name] }));
+      promptGuidelines: definition.function.name === 'edit_file' ? ['局部修改优先用 edit_file，避免整份覆盖。'] : undefined }));
   }
 
   async execute(call: ToolCall, cancellation: Cancellation, context?: ToolInvocationContext): Promise<string> {

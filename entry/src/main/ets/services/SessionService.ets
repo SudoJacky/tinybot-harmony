@@ -494,7 +494,7 @@ export class SessionService {
     if (toolEnabled('team_task_create', selection)) { sections.push({ name: 'team', content: SHARED_TASK_GUIDE }); }
     if (thread.subagent) {
       sections.push({ name: 'subagent-role', dynamic: true,
-        content: 'You are Agent ' + this.subagentPath(thread) + '. Your lead is in this tree. Your workspace is shared; coordinate writes.' });
+        content: 'You are Agent ' + this.subagentPath(thread) + '. Your lead is in this tree.' });
     }
     return { sections: sections, shared: shared, memory: memory };
   }

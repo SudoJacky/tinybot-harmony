@@ -7,7 +7,6 @@ import { Cancellation } from './Cancellation';
 import { WorkspaceFiles } from './WorkspaceFiles';
 import { workspaceRelativePath } from './WorkspaceTools';
 import { UiDiagnosticError, repairGuidance } from '../model/UiRepair';
-import { INTERACTIVE_UI_INSTRUCTIONS } from '../model/InteractiveUiInstructions';
 import { previewReference } from '../model/PreviewReferences';
 import { PreviewCaptureResult } from './PreviewCapture';
 
@@ -32,9 +31,9 @@ export class PreviewTools implements AgentTools {
     this.files = files; this.preflight = preflight; this.capture = capture; this.saveImage = saveImage;
   }
   definitions(): ToolDefinition[] {
-    return [{ type: 'function', executionMode: 'sequential', promptSnippet: '发布文件预览',
-      promptGuidelines: [INTERACTIVE_UI_INSTRUCTIONS],
-      function: { name: 'publish_preview', description: '准备工作区 .js、.html 或 .svg 的隔离 Web 预览。启动检查和截图通过后保存不可变快照，返回 previewId 与 reference；工具阶段不展示。必须在最终回复的插入位置独占一行复制 reference，不放代码块，turn 成功结束后显示。JS 支持 DOM 和 await；library="three" 提供 THREE 和独立 OrbitControls，library="charts" 提供 Chart.js、ECharts 和 Inter。无 imports、网络、文件或存储权限。JSONL 不支持。',
+    return [{ type: 'function', executionMode: 'sequential',
+      promptGuidelines: ['制作交互预览前，若目录有 preview 且消息未附正文，先用 read_skill({name:"preview"}) 读取。用 publish_preview 发布，核对截图。最终回复将成功回执的 reference 原样独占一行放在代码块外，勿重复发布。'],
+      function: { name: 'publish_preview', description: '检查并保存工作区 .js、.html 或 .svg 的隔离预览快照，返回 previewId、reference 和截图。成功结束本轮后展示。JS 支持 DOM 和 await，禁用 imports、网络、文件和存储。',
         parameters: { type: 'object', properties: {
           'path': { type: 'string', description: '现有工作区文件相对路径，.js/.html/.svg' },
           'title': { type: 'string', description: '预览标题，最多 160 字符，默认文件名' },

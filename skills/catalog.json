@@ -2,6 +2,7 @@
   { "name": "modern-web-guidance", "title": "Modern Web Guidance" },
   { "name": "lieflat-charts", "title": "Lieflat Charts", "resources": true },
   { "name": "sketch-to-prototype", "title": "草图变原型" },
+  { "name": "preview", "title": "交互预览" },
   { "name": "image-generation", "title": "图片生成与编辑" },
   { "name": "widget", "title": "看板小组件" },
   { "name": "widget-design", "title": "小组件设计" },
