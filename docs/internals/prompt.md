@@ -128,12 +128,18 @@ USER.md 是应用管理的全局文档，保存在会话配置的 `userDocument`
 | 动态背景与工具提示快照 | 是 | `step.runtimeContext` 原文，变化时追加 |
 | 用户消息、`skillPrompt` 展开、引用快照 | 是 | 是 |
 | 助手正文与思考内容 | 是 | 是 |
-| 工具结果文本 | 是（保存的结果原文；超预算时压缩历史或终止，不逐条静默截断） | 完整回执 |
+| 工具结果文本 | 活动轮次保留原文，已完成轮次按下述规则精简 | 完整回执 |
 | 文件差异、本轮修改汇总、预览内容 | 否 | 是 |
 | 预览截图 | 是，作为独立 user 消息说明为不可信视觉输出 | 是 |
 | UI 校验失败诊断 | 是，作为带“非指令”说明的 user 消息 | 是 |
 | 续跑提示与重复调用提醒 | 是 | 是 |
 | 上下文占用分类、耗时、诊断事件 | 否 | 是（数值与白名单字段） |
+
+### 已完成轮次的工具回执
+
+组装请求和计算上下文预算时，按时间倒序检查已完成轮次。对至少 2048 个字符的成功读取，若同类工具后来返回完全相同的内容，旧回执改为包含原长度和后续调用 ID 的说明。范围包括文件、网页、搜索、附件、引用和 Skill。成功写入同一路径后，较早的大文件读取标注为旧版本。相同 URL 和正文的重复浏览器快照保留较新的一份，旧快照提示重新获取可操作元素。
+
+失败、部分结果、分页未完的内容、编排回执、写入结果和中断轮次保留原文。模型仍收到每个调用 ID 对应的结果，原始历史和导出不变。完成一轮后，首次应用这些替换可能改变缓存前缀。新一轮执行期间，新产生的观察不会改写先前的投影。
 
 步骤消息按固定顺序生成：assistant 消息（含 `toolCalls`）、每个 `tool_call_id` 对应的结果、预览截图说明、UI 诊断、续跑提示、重复调用提醒。被中断的回答在投影末尾追加说明：已接收的追加指令与工具结果仍保留，文件操作没有回滚。
 
@@ -148,6 +154,7 @@ USER.md 是应用管理的全局文档，保存在会话配置的 `userDocument`
 | `entry/src/main/ets/services/SessionContext.ets` | 会话片段顺序与上下文源 |
 | `entry/src/main/ets/services/SessionService.ets` | 记忆、工作区、模式与团队片段追加，手动压缩入口 |
 | `entry/src/main/ets/model/ToolPrompt.ets` | 工具回执规则和可用工具的 promptGuidelines 去重 |
+| `entry/src/main/ets/model/HistoryObservations.ets` | 识别可省略的重复读取和已过期的文件内容 |
 | `entry/src/main/ets/model/ContextProjection.ets` | 条目切分、投影历史、摘要锚点 |
 | `entry/src/main/ets/model/ConversationContext.ets` | 预算、估算、压缩计划与校验 |
 | `entry/src/main/ets/services/RequestContext.ets` | 请求组装、触发压缩、诊断与分项统计 |

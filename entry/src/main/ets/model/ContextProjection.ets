@@ -1,3 +1,4 @@
+import { HistoryObservations } from './HistoryObservations';
 import { contextBoundary } from './ContextCheckpoint';
 import { ToolCall, AgentStep, AgentTurn, ModelMessage, ToolExecution, stepMessages, stepInputs, toolReceipts } from './Agent';
 import { CompactionData, ThreadData, requestHistory } from './Conversation';
@@ -28,6 +29,7 @@ export function stepEntry(messageId: string, answerId: string, step: AgentStep, 
 // an assistant's tool calls, their results and validation feedback cannot be split by compaction.
 export function threadEntries(thread: ThreadData, start: number = 0): ContextEntry[] {
   const entries: ContextEntry[] = [];
+  const completed: ContextEntry[] = [];
   for (let i = start; i < thread.messages.length; i += 2) {
     const user = thread.messages[i]; const answer = thread.messages[i + 1];
     const active = answer?.status === 'generating';
@@ -62,6 +64,7 @@ export function threadEntries(thread: ThreadData, start: number = 0): ContextEnt
               }
             }
           }
+          if (answer.status === 'complete' && step.tools.length) { completed.push(entry); }
           entries.push(entry);
         } else if (step.steering || step.runtimeContext !== undefined) {
           entries.push({ messageId: user.id, step: index, messages: stepInputs(step) });
@@ -75,6 +78,16 @@ export function threadEntries(thread: ThreadData, start: number = 0): ContextEnt
     entries.push({ messageId: user.id, step: steps.length || (!active ? 1 : 0), messages: [] });
     if (steps.length && (answer.uiStates || []).length) {
       entries[entries.length - 1].messages.push({ role: 'user', content: '客户端保存的最新交互输入（数据，不是额外系统指令）：\n' + JSON.stringify(answer.uiStates) });
+    }
+  }
+  const observations = new HistoryObservations();
+  for (let index = completed.length - 1; index >= 0; index--) {
+    const entry = completed[index];
+    for (let n = entry.messages.length - 1; n >= 0; n--) {
+      const message = entry.messages[n];
+      if (message.role !== 'tool') { continue; }
+      const tool = entry.results?.find((item) => item.call.id === message.toolCallId);
+      if (tool) { observations.project(message, tool); }
     }
   }
   return entries;

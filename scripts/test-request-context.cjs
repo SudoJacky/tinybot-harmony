@@ -112,7 +112,39 @@ async function main() {
   assert.equal(restored.messages[1].steps[0].tools[0].output, 'receipt write1');
   console.log('PASS mid-turn compaction, exact user anchor, no repeated side effects, complete transcript survives reload');
 
-  // Huge results stay byte-for-byte in the transcript and reach the model verbatim; nothing is projected.
+  // A live turn keeps all evidence. Completed turns can refer to later duplicate observations.
+  const observed = fixture(), history = observed.messages[1], text = 'source '.repeat(1000);
+  const record = (id,name,result,status='complete') => ({content:'',tools:[{call:call(id,name),status,output:JSON.stringify(result)}]});
+  const file = {path:'data.txt',content:text,truncated:false};
+  const web = {url:'https://example.org',content:text,offset:0};
+  const snapshot = id => ({page:{url:web.url,text,snapshotId:id,elements:[{id:3}]}});
+  history.steps = [record('r','read_file',file),record('w','edit_file',{path:file.path,written:true}),
+    record('a','read_web',web),record('b','read_web',web),record('c','read_web',{...web,offset:8000}),
+    record('s1','browser_snapshot',snapshot('one')),record('s2','browser_snapshot',snapshot('two')),
+    record('p','read_file',{...file,truncated:true,nextOffset:2}),record('n','read_file',file),
+    record('f','write_file',{path:file.path,written:true},'failed'),
+    record('o','orchestrate',{result:text,issues:[{receipt:file}]})];
+  const projected = () => projectedHistory(threadEntries(observed)).filter(m=>m.role==='tool');
+  const liveReceipts = projected();
+  assert.deepEqual(Array.from(liveReceipts,m=>m.content),history.steps.map(s=>s.tools[0].output));
+  history.status='complete';
+  const persisted = JSON.stringify(observed), reduced=projected();
+  assert.deepEqual(Array.from(reduced,m=>m.toolCallId),Array.from(liveReceipts,m=>m.toolCallId));
+  const output = id=>JSON.parse(reduced.find(m=>m.toolCallId===id).content);
+  assert.match(output('r').history,/Superseded/);
+  assert.equal(output('a').laterCallId,'b');
+  assert.equal(output('s1').laterSnapshotId,'two');
+  for (const id of ['w','b','c','s2','p','n','f','o']) {
+    assert.equal(reduced.find(m=>m.toolCallId===id).content,liveReceipts.find(m=>m.toolCallId===id).content,id);
+  }
+  assert.equal(JSON.stringify(observed),persisted);
+  assert.ok(estimateContextTokens(reduced) < estimateContextTokens(liveReceipts));
+  const inspect = new RequestContext(source(observed), {...config(),contextWindow:400000});
+  assert.equal(inspect.inspect([]).context.tokens,(await inspect.prepare({},[],new Cancellation())).context.tokens);
+  assert.equal(JSON.stringify(projected()),JSON.stringify(reduced));
+  console.log('PASS completed history projection preserves call pairing, pagination, writes, failures, live input and persisted receipts');
+
+  // Unique computation results still reach the model verbatim.
   const big = 'BEGIN\n' + '中文😀'.repeat(14000) + '\nEND';
   const resultThread = fixture(); resultThread.messages[1].status = 'complete';
   resultThread.messages[1].steps = [{ content: '', tools: [{ call: call('large'), status: 'complete', output: big }] }];
