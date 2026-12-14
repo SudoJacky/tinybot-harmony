@@ -1479,7 +1479,7 @@ async function test(name, run) {
         requests++;const names=request.tools.map(tool=>tool.function.name);
         for(const forbidden of ['write_file','edit_file','browser_open','mcp_call','request_user_input','publish_life_panel'])assert.ok(!names.includes(forbidden),forbidden);
         assert.ok(names.includes('read_file'));assert.ok(request.messages.some(m=>m.content.includes('Read count.json')));
-        for(const mail of ['list_mail_accounts','search_mail','read_mail'])assert.ok(names.includes(mail),'Independent panel Agent can use enabled read-only mailbox connections');
+        for(const mail of ['list_mail_accounts','search_mail','read_mail'])assert.ok(!names.includes(mail),'An unconfigured panel Agent does not advertise mail');
         if(mode==='cancel')return new Promise((resolve,reject)=>{entered=true;cancellation.onCancel(()=>reject(Error('cancelled')));});
         if(mode==='bad')return {content:'Unable to obtain a value PRIVATE_MODEL_TEXT',toolCalls:[]};
         if(mode==='error')return {content:'{"status":"error","code":"AUTH_REQUIRED"}',toolCalls:[]};

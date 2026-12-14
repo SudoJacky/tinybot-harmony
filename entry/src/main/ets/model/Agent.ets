@@ -42,7 +42,7 @@ export interface ToolCall {
 
 export interface ToolProperty {
   type?: string;
-  description: string;
+  description?: string;
   anyOf?: ToolProperty[];
   properties?: Record<string, ToolProperty>;
   items?: ToolProperty;

@@ -65,7 +65,7 @@ export class WorkspaceTools implements AgentTools {
     const definitions: ToolDefinition[] = [
       this.extraDefinition('list_files', '列出工作区目录，每页最多 200 项；用 nextOffset 续页。',
         { 'path': { type: 'string', description: '目录相对路径，根目录用 .' }, 'offset': { type: 'integer', description: '列表偏移，默认 0；接续 nextOffset' } }, ['path']),
-      this.extraDefinition('read_file', '按路径读取工作区文件。UTF-8 文本直接读取；PDF、DOCX、XLSX、PPTX 按需提取文字（没有文字层的 PDF 页面使用端侧 OCR，返回文字和页码）。无固定文件大小上限。默认每页 2000 行或 50 KiB，可调大 limit/maxBytes。截断时按 nextOffset/nextColumn 续读。原文件不会被修改。',
+      this.extraDefinition('read_file', '按路径读取工作区文件。UTF-8 文本直接读取；PDF、DOCX、XLSX、PPTX 按需提取文字（没有文字层的 PDF 页面使用端侧 OCR，返回文字和页码）。无固定文件大小上限。截断时按 nextOffset/nextColumn 续读。',
         { 'path': { type: 'string', description: '文件相对路径' }, 'offset': { type: 'integer', description: '起始行，默认 1' },
           'limit': { type: 'integer', description: '最多读取的行数，默认 2000' }, 'maxBytes': { type: 'integer', minimum: 4, description: '本页 UTF-8 正文字节预算，默认 51200，可调大' },
           'column': { type: 'integer', description: '首行起始 UTF-16 列，默认 1；续读时使用 nextColumn' },
@@ -74,7 +74,7 @@ export class WorkspaceTools implements AgentTools {
       this.searchDefinition(false), this.searchDefinition(true),
       this.extraDefinition('edit_file', '按原文批量替换。本轮先读取或成功写入，版本变化后重读。各 oldText 匹配同一份原文，须唯一且不重叠；全部校验后一次写入。仅兼容 CRLF/LF。',
         { 'path': { type: 'string', description: '文件相对路径' },
-          'edits': { type: 'array', description: '1–32 处编辑，针对同一份修改前原文', minItems: 1, maxItems: 32,
+          'edits': { type: 'array', description: '针对同一份修改前原文', minItems: 1, maxItems: 32,
             items: { type: 'object', description: '一处精准替换',
             properties: { 'oldText': { type: 'string', description: '唯一匹配的非空原文', minLength: 1 }, 'newText': { type: 'string', description: '替换文字，可以为空' } },
             required: ['oldText', 'newText'], additionalProperties: false } } }, ['path', 'edits'])
@@ -190,8 +190,8 @@ export class WorkspaceTools implements AgentTools {
     const properties: Record<string, ToolProperty> = {
       'path': { type: 'string', description: '目录相对路径，根目录使用 .' },
       'glob': { type: 'string', description: '文件名或相对路径模式，支持 *、**、?，如 *.md、src/**/*.ts，默认 *' },
-      'limit': { type: 'integer', description: '每页结果数量，1–100，默认 100' },
-      'cursor': { type: 'string', description: '接续 nextCursor；须保持其他参数相同。仅本轮有效，过期后从头搜索' }
+      'limit': { type: 'integer', minimum: 1, maximum: 100, description: '每页结果数，默认 100' },
+      'cursor': { type: 'string', description: '接续 nextCursor，其他参数不变，仅本轮有效' }
     };
     if (!find) {
       properties['query'] = { type: 'string', description: '1–1000 字符的字面关键词' };

@@ -20,12 +20,16 @@ export class McpTools implements AgentTools {
   private live?: () => McpServer[];
   private askForApproval: boolean;
   constructor(servers: McpServer[], approval: ToolApproval, connect: McpConnectionFactory, live?: () => McpServer[], askForApproval: boolean = true) {
-    this.connect = connect; this.servers = servers.filter((item) => item.enabled && supportedMcpAuth(item)); this.approval = approval; this.live = live;
+    this.connect = connect; this.servers = servers; this.approval = approval; this.live = live;
     this.askForApproval = askForApproval;
   }
+  private available(): McpServer[] {
+    return (this.live ? this.live() : this.servers).filter((item) => item.enabled && supportedMcpAuth(item));
+  }
   definitions(): ToolDefinition[] {
-    if (!this.live && !this.servers.length) { return []; }
-    const catalog = JSON.stringify(this.servers.map((item): ServerSummary => { return { id: item.id, name: item.name }; }));
+    const servers = this.available();
+    if (!servers.length) { return []; }
+    const catalog = JSON.stringify(servers.map((item): ServerSummary => { return { id: item.id, name: item.name }; }));
     return [
       // Discovery initializes a mutable MCP session; calls also own the approval dialog.
       { type: 'function', executionMode: 'sequential',
@@ -43,7 +47,7 @@ export class McpTools implements AgentTools {
     cancellation.check();
     const args = parseToolArguments(call.function.arguments) as McpArguments;
     if (!args || typeof args.server !== 'string') { throw new ToolFailure('INVALID_ARGUMENTS', t("MCP 参数无效。"), 'fix_arguments'); }
-    const server = (this.live ? this.live() : this.servers).find((item) => item.id === args.server && item.enabled && supportedMcpAuth(item));
+    const server = this.available().find((item) => item.id === args.server);
     if (!server) { throw new ToolFailure('NOT_CONFIGURED', t("MCP 服务未启用。"), 'check_settings'); }
     const version = JSON.stringify(server);
     if (this.versions.get(server.id) !== version) {

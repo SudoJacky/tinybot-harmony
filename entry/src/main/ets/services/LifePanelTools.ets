@@ -69,13 +69,13 @@ export class LifePanelTools implements AgentTools {
       'path': { type: 'string', description: 'Workspace .panel.json path. For API cards add desktop display fields, e.g. desktop:[{label:"Temperature",path:"/current/temp",suffix:" °C"}], to enable refresh directly on the home screen. Paths select scalar values from transformed card data.' },
       'htmlPath': { type: 'string', description: 'Self-contained HTML; optional when view is embedded. Uses definition view height if supplied, otherwise 320.' },
       'panelId': { type: 'string', description: 'Existing card ID for update/validation against saved user state.' },
-      'workspaceId': { type: 'string', description: 'Existing card owner, defaults to current workspace.' },
+      'workspaceId': { type: 'string', description: 'Owner, defaults to current workspace.' },
       'expectedRevision': { type: 'integer', description: 'Required for updates: configRevision from get_life_panel. Rejects stale edits.', minimum: 1 },
-      'replaceData': { type: 'boolean', description: 'False by default: preserve current live data on updates. True explicitly replaces it with the tested source/initial snapshot.' },
-      'checkSource': { type: 'boolean', description: 'Default true: run configured source without persisting. False explicitly defers connection/source setup and is reported as not_checked.' },
-      'placementWidth': { type: 'number', minimum: 32, maximum: 1200, description: 'Chosen placement width in vp; pair with placementHeight to validate just this viewport' },
-      'placementHeight': { type: 'number', minimum: 76, maximum: 1440, description: 'Chosen placement height in vp; pair with placementWidth' },
-      'viewportWidth': { type: 'integer', description: 'Full-card width in vp from board context, 160–1200; checks run here and half width.', minimum: 160, maximum: 1200 }
+      'replaceData': { type: 'boolean', description: 'True replaces live data with tested data. Default false.' },
+      'checkSource': { type: 'boolean', description: 'Test source without saving. Default true. False reports not_checked.' },
+      'placementWidth': { type: 'number', minimum: 32, maximum: 1200, description: 'Width in vp. Pair with placementHeight to test one viewport.' },
+      'placementHeight': { type: 'number', minimum: 76, maximum: 1440, description: 'Height in vp. Pair with placementWidth.' },
+      'viewportWidth': { type: 'integer', description: 'Board width in vp. Checks run at full and half width.', minimum: 160, maximum: 1200 }
     };
     if (!validateOnly) {
       properties['requestId'] = { type: 'string', description: 'Stable unique identifier (letters/digits/-/_, up to 64) for one new-card intent. Retrying reuses its card; to edit use panelId + expectedRevision.' };

@@ -15,14 +15,14 @@ export class ResourceTools implements AgentTools {
         'install 直接下载 source 原文，不能改写；支持 HTTPS SKILL.md、GitHub blob/tree 或仓库 URL，paths 为相对参考文件路径 JSON 数组。GitHub 目录自动导入全部文件（最多16个参考文件，仅UTF-8文本）。' +
         'install 默认拒绝覆盖，只有用户要求更新时指定 name 为已有名称。remove/enable/disable 需要 name。每文件32000字符；手机不能执行附带脚本。',
       parameters: { type: 'object', properties: {
-        'action': { type: 'string', description: 'Operation or authentication mode.', enum: ['create', 'update', 'install', 'remove', 'enable', 'disable'] },
-        'name': { type: 'string', description: 'See tool description.' }, 'document': { type: 'string', description: 'See tool description.' },
+        'action': { type: 'string', enum: ['create', 'update', 'install', 'remove', 'enable', 'disable'] },
+        'name': { type: 'string' }, 'document': { type: 'string' },
         'files': { type: 'array', description: '完整参考文件数组，update 必填；[] 删除全部参考文件。', maxItems: 16,
           items: { type: 'object', description: '一个参考文件', properties: {
             'path': { type: 'string', description: 'Skill 内相对路径' },
             'content': { type: 'string', description: '完整 UTF-8 文本', maxLength: 32000 }
           }, required: ['path', 'content'], additionalProperties: false } },
-        'source': { type: 'string', description: 'See tool description.' },
+        'source': { type: 'string' },
         'paths': { type: 'array', description: '安装时需要的相对参考文件路径', maxItems: 16,
           items: { type: 'string', description: '相对参考文件路径' } }
       }, required: ['action'], additionalProperties: false } } },
@@ -31,9 +31,9 @@ export class ResourceTools implements AgentTools {
           'auth: none 无鉴权，bearer 弹出原生密码框，oauth 打开原生授权流程，keep 保留相同地址已有凭据。禁止要求用户把密钥发到聊天。' +
           'save 会先连接验证，再保存；失败保留旧配置。支持可选公开 OAuth clientId，不支持 stdio、Shell、npm 和自定义请求头。',
         parameters: { type: 'object', properties: {
-          'action': { type: 'string', description: 'Operation or authentication mode.', enum: ['list', 'save', 'remove', 'enable', 'disable', 'test'] },
-          'id': { type: 'string', description: 'See tool description.' }, 'name': { type: 'string', description: 'See tool description.' }, 'url': { type: 'string', description: 'See tool description.' },
-          'auth': { type: 'string', description: 'Operation or authentication mode.', enum: ['none', 'bearer', 'oauth', 'keep'] }, 'clientId': { type: 'string', description: 'See tool description.' }
+          'action': { type: 'string', enum: ['list', 'save', 'remove', 'enable', 'disable', 'test'] },
+          'id': { type: 'string' }, 'name': { type: 'string' }, 'url': { type: 'string' },
+          'auth': { type: 'string', enum: ['none', 'bearer', 'oauth', 'keep'] }, 'clientId': { type: 'string' }
         }, required: ['action'], additionalProperties: false } } }];
   }
   async execute(call: ToolCall, cancellation: Cancellation): Promise<string> {

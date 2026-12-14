@@ -17,7 +17,7 @@ export class WebSearchTools implements AgentTools {
     return [{ type: 'function', executionMode: this.executionMode,
       function: { name: 'search_web', description: '用已配置的搜索服务查网页，仅返回标题、URL、摘要和来源时间。按需核对原文，只引用返回的 URL，区分原文和推断。',
         parameters: { type: 'object', properties: { 'query': { type: 'string', description: '搜索词，1–128 字符' },
-          'maxResults': { type: 'integer', description: '最多来源数，默认 5，范围 1–10', minimum: 1, maximum: 10 } },
+          'maxResults': { type: 'integer', description: '最多来源数，默认 5', minimum: 1, maximum: 10 } },
           required: ['query'], additionalProperties: false } } }];
   }
   async execute(call: ToolCall, cancellation: Cancellation): Promise<string> {

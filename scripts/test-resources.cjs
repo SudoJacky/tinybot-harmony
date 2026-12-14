@@ -97,6 +97,15 @@ async function main() {
   }
   assert.ok(skillCatalog(builtins.session.snapshot().extensions.skills).includes(bundledNames[0]));
   assert.ok(!bundledNames.some(name => ['document-brief', 'web-research', 'notes-to-actions', 'data-analysis'].includes(name)));
+  const guideFiles = ['docx','xlsx','pptx','pptx-editing','financial-report'];
+  const office = JSON.parse(await invoke(builtinTools,'read_skill',{name:'office'}));
+  for (const id of guideFiles) {
+    const path = 'references/' + id + '.md';
+    assert.ok(office.content.includes(path) && office.files.includes(path));
+    const ref = JSON.parse(await invoke(builtinTools,'read_skill',{name:'office',path}));
+    assert.match(ref.content,/office\./);
+  }
+  assert.match(JSON.parse(await invoke(builtinTools,'read_skill',{name:'orchestration'})).content,/stream_settled/);
   const previewChat = await fixture();
   await previewChat.send([call('read_skill', {name:'preview'})]);
   const initial = previewChat.requests[0];
@@ -399,6 +408,9 @@ async function main() {
   };
   m.session.setDraft('Configure echo'); await m.session.send(); assert.equal(calls.at(-1).args.text,'hello');
   assert.ok(!JSON.stringify(m.requests).includes('PRIVATE-TOKEN')); assert.ok(!m.repo.saved.includes('PRIVATE-TOKEN'));
+  assert.ok(!m.requests[0].tools.some(t=>t.function.name==='mcp_call'));
+  assert.ok(m.requests[1].tools.some(t=>t.function.name==='mcp_call'));
+  assert.ok(m.requests[1].tools.some(t=>t.function.description.includes(serverId)));
   const old = structuredClone(m.session.snapshot().productivity.servers[0]);
   m.resources.testMcp = async () => { throw Error('probe failed'); };
   await m.send([call('mcp_manage',{action:'save',id:serverId,name:'Changed',url:'https://other.example/mcp',auth:'bearer'})]);
@@ -411,6 +423,7 @@ async function main() {
   assert.equal(await m.session.setThreadMcp(serverId, false), true);
   assert.ok(m.session.active.disabledMcpIds.includes(serverId));
   await m.send([call('mcp_manage',{action:'disable',id:serverId}),call('mcp_list_tools',{server:serverId}),call('mcp_manage',{action:'enable',id:serverId}),call('mcp_list_tools',{server:serverId}),call('mcp_manage',{action:'remove',id:serverId})]);
+  assert.ok(!m.requests.at(-1).tools.some(t=>t.function.name==='mcp_call'));
   assert.equal(m.session.snapshot().productivity.servers.length,0);
   assert.ok(!m.session.active.disabledMcpIds.includes(serverId));
   assert.ok(!JSON.parse(m.repo.saved).threads.find(t => t.id === m.session.active.id).disabledMcpIds.includes(serverId));
