@@ -95,7 +95,7 @@ export struct ModelPickerPanel {
     const words = this.query.trim().toLocaleLowerCase().split(/\s+/);
     const result: ProviderGroup[] = [];
     for (const choice of this.app.modelChoices) {
-      const label = (choice.providerName + ' ' + choice.modelId).toLocaleLowerCase();
+      const label = (choice.providerName + ' ' + choice.modelId + ' ' + (choice.alias || '')).toLocaleLowerCase();
       if (!words.every((word) => label.includes(word))) { continue; }
       let group = result.find((item: ProviderGroup) => item.providerId === choice.providerId);
       if (!group) {
@@ -207,13 +207,18 @@ export struct ModelPickerPanel {
       Row({ space: Space.sm }) {
         Column({ space: 2 }) {
           Row({ space: Space.xs }) {
-            Text() { this.highlighted(choice.modelId) }
+            Text() { this.highlighted(choice.alias || choice.modelId) }
               .fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(2)
               .flexShrink(1).constraintSize({ minWidth: 0 }).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontWeight(this.isCurrent(choice) ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(this.isCurrent(choice) ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
             if (media) { ModelMediaGlyphs({ media: media }) }
           }.width('100%')
+          if (choice.alias) {
+            Text() { this.highlighted(choice.modelId) }
+              .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary'))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
           if (this.isDefault(choice)) {
             Text(t('新对话默认')).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary'))
           }
@@ -254,7 +259,7 @@ export struct ModelPickerPanel {
             }, (choice: ModelChoice) => choice.providerId + '/' + choice.modelId)
           }
         }, (group: ProviderGroup) => group.offset + ':' + group.providerId + ':' + group.name + ':' +
-          JSON.stringify(group.choices.map((choice: ModelChoice) => choice.modelId)))
+          JSON.stringify(group.choices.map((choice: ModelChoice) => [choice.modelId, choice.alias])))
       }.layoutWeight(1).width('100%').padding({ right: this.desktop ? 6 : 0 })
         .scrollBar(this.desktop ? BarState.Auto : BarState.Off).sticky(StickyStyle.Header)
         .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)

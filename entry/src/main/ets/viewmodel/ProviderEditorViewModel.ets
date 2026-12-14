@@ -1,4 +1,4 @@
-import { ProviderProfile, modelIds, providerModelSpec, reportedModelSpec } from '../model/ProviderProfiles';
+import { ModelAlias, ProviderProfile, modelIds, providerModelSpec, reportedModelSpec } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
 import { ListedModel } from '../model/ModelMetadata';
 import { ProviderDraft } from '../services/ProfileSettings';
@@ -20,6 +20,7 @@ export class ProviderEditorViewModel {
   hasSavedKey: boolean = false;
   enabled: boolean = true;
   models: string = '';
+  modelAliases: ModelAlias[] = [];
   modelInput: string = '';
   contextWindow: string = '';
   balanceMode: string = 'auto';
@@ -80,7 +81,16 @@ export class ProviderEditorViewModel {
     if (next.length > 10000) { throw new Error(t('模型列表过长，请减少选择。')); }
     this.models = next;
   }
-  removeModel(id: string): void { this.models = this.modelList.filter((value) => value !== id).join('\n'); }
+  removeModel(id: string): void {
+    this.models = this.modelList.filter((value) => value !== id).join('\n');
+    this.modelAliases = this.modelAliases.filter((item) => item.modelId !== id);
+  }
+  aliasFor(id: string): string { return this.modelAliases.find((item) => item.modelId === id)?.alias || ''; }
+  setAlias(id: string, alias: string): void {
+    const others = this.modelAliases.filter((item) => item.modelId !== id);
+    if (alias) { others.push({ modelId: id, alias: alias }); }
+    this.modelAliases = others;
+  }
   fieldError(field: string): string {
     if (field === 'name' && !this.name.trim()) { return t('请填写服务名称。'); }
     if (field === 'url') {
@@ -127,6 +137,8 @@ export class ProviderEditorViewModel {
   snapshot(): ProviderDraft {
     return { id: this.id, name: this.name, presetId: this.presetId, protocol: this.protocol, baseUrl: this.baseUrl,
       apiKey: this.apiKey, noApiKey: this.noApiKey, enabled: this.enabled, models: this.models, contextWindow: this.contextWindow,
+      modelAliases: this.modelAliases.filter((item) => !!item.alias.trim())
+        .map((item): ModelAlias => ({ modelId: item.modelId, alias: item.alias.trim() })),
       discoveredModels: this.reportedModels(), balance: this.balanceSettings(), balanceApiKey: this.balanceApiKey };
   }
 
@@ -160,6 +172,7 @@ export class ProviderEditorViewModel {
     this.noApiKey = profile?.noApiKey === undefined ? preset?.noApiKey === true : profile.noApiKey;
     this.originalNoApiKey = this.noApiKey;
     this.enabled = profile?.enabled === undefined ? true : profile.enabled;
+    this.modelAliases = profile?.modelAliases?.slice() || [];
     this.models = profile ? profile.models.join('\n') : (preset?.models || []).join('\n');
     this.contextWindow = profile?.contextWindow === undefined ? '' : String(profile.contextWindow);
     this.balanceMode = profile?.balance?.mode || 'auto';

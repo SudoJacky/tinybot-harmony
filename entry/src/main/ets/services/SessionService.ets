@@ -70,6 +70,7 @@ import { AgentTools } from './AgentLoop';
 import { CredentialVault, ProfileSettings, ProviderDraft } from './ProfileSettings';
 import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, TranscriptMessage, TranscriptUpdate } from './SessionContracts';
 import { SessionWrite, SessionWrites, ThreadWrite } from './SessionWrites';
+import { DEFAULT_SYSTEM_PROMPT } from '../model/SystemPrompt';
 import { ChatTurnInput, chatTurnInput, prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
 import { PromptSection } from '../model/ContextProjection';
 interface UiComputeReceipt { status: string; result: UiValues; error: string; resultTruncated: boolean; }
@@ -1335,6 +1336,11 @@ export class SessionService {
     return this.mutate(t("删除服务失败："), async () => {
       this.status.error = await this.profiles.remove(this.snapshot(), id, (candidate) => this.commitSettings(candidate));
       this.resources.configureProviders(this.providerProfiles);
+    });
+  }
+  async saveSystemPrompt(text: string): Promise<boolean> {
+    return this.updatePreferences(t('保存助手设置失败：'), (preferences) => {
+      preferences.config.customSystemPrompt = text === DEFAULT_SYSTEM_PROMPT ? undefined : text;
     });
   }
   async saveSettings(userDocument: string, autoCompact: boolean, webEnabled: boolean): Promise<boolean> {

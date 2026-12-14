@@ -40,6 +40,9 @@ function form(app, tab, entryId = '') {
   const searchProfiles = [{ id: 'my-kimi', name: 'Work Kimi', presetId: 'kimi', protocol: 'chat-completions',
     models: ['fixture-alpha-2'], enabled: false }];
   assert.equal(findSettings('  ', searchProfiles, false).length, 0);
+  assert.equal(findSettings('系统提示词', searchProfiles, false)[0].route, 'system-prompt');
+  searchProfiles[0].modelAliases = [{ modelId: 'fixture-alpha-2', alias: 'Query helper' }];
+  assert.equal(findSettings('Query helper', searchProfiles, false)[0].param, 'my-kimi');
   assert.equal(findSettings('ｍｉｍｏ不存在', searchProfiles, false).length, 0);
   assert.equal(findSettings('生图', searchProfiles, false)[0].route, 'image-generation');
   assert.equal(findSettings('dark mode', searchProfiles, false)[0].param, 'mode');
@@ -73,6 +76,30 @@ function form(app, tab, entryId = '') {
     }
   }
   console.log('PASS settings search matches bilingual titles, aliases and configured services across categories');
+
+  const prompts = model('model/SystemPrompt');
+  const PromptEditor = controller('SettingsPanel', ['aboutToAppear', 'save'], prompts, 'SystemPromptPanel');
+  let savedPrompt, closes = 0;
+  const promptApp = { config: { customSystemPrompt: 'Proofreader' }, error: 'disk full',
+    async saveSystemPrompt(value) { savedPrompt = value; return !this.error; } };
+  const panel = Object.assign(new PromptEditor(), { app: promptApp, onSaved() { closes++; } });
+  panel.aboutToAppear();
+  assert.equal(panel.prompt, 'Proofreader');
+  panel.prompt = 'Proofreader. Return corrections only.';
+  await panel.save();
+  assert.equal(panel.error, 'disk full');
+  assert.equal(closes, 0);
+  promptApp.error = '';
+  await panel.save();
+  assert.equal(closes, 1);
+  assert.equal(savedPrompt, panel.prompt);
+  promptApp.config.customSystemPrompt = '';
+  panel.aboutToAppear();
+  assert.equal(panel.prompt, '');
+  delete promptApp.config.customSystemPrompt;
+  panel.aboutToAppear();
+  assert.equal(panel.prompt, prompts.DEFAULT_SYSTEM_PROMPT);
+  console.log('PASS prompt editor distinguishes blank and default prompts and stays open on save failure');
 
   const node = new Proxy({}, { get: () => () => {} });
   let refreshResults;
@@ -363,7 +390,7 @@ function form(app, tab, entryId = '') {
   assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'vision' }).imageInput, true);
   assert.equal(picker.modelMedia({ providerId: 'hinted', modelId: 'unknown' }), undefined);
   picker.app.modelChoices = [
-    { providerId: 'hinted', providerName: 'Primary', modelId: 'vision' },
+    { providerId: 'hinted', providerName: 'Primary', modelId: 'vision', alias: 'My Lens' },
     { providerId: 'other', providerName: 'Studio', modelId: 'vision' },
     { providerId: 'other', providerName: 'Studio', modelId: 'chat-pro' }
   ];
@@ -371,6 +398,10 @@ function form(app, tab, entryId = '') {
   picker.query = '';
   assert.equal(picker.groups()[0].choices[0].modelId, 'chat-pro');
   assert.equal(picker.app.modelChoices[0].providerId, 'hinted');
+  picker.query = 'lens VISION';
+  assert.equal(picker.groups().length, 1);
+  assert.equal(picker.groups()[0].choices[0].modelId, 'vision');
+  assert.equal(picker.groups()[0].providerId, 'hinted');
   picker.query = '  VISION   Studio ';
   assert.equal(picker.groups().length, 1);
   assert.equal(picker.groups()[0].providerId, 'other');

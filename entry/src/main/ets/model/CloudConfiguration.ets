@@ -1,4 +1,12 @@
 import { AppData, ModelConfig } from './Conversation';
+import { ProviderProfile } from './ProviderProfiles';
+
+function cloudProfile(profile: ProviderProfile): ProviderProfile {
+  if (!profile.modelAliases) { return profile; }
+  const copy = JSON.parse(JSON.stringify(profile)) as ProviderProfile;
+  copy.modelAliases = undefined;
+  return copy;
+}
 
 // Allowlist cloud fields before serializing. Skill files, personal documents, memories,
 // projects and transcripts travel only through device sync or legacy full exports.
@@ -11,7 +19,7 @@ export function cloudConfiguration(source: AppData): AppData {
     images: model.images, requestUsage: model.requestUsage };
   return {
     version: 2, activeThreadId: '', threads: [], config: config,
-    lastToolApprovalMode: source.lastToolApprovalMode, providerProfiles: source.providerProfiles,
+    lastToolApprovalMode: source.lastToolApprovalMode, providerProfiles: source.providerProfiles?.map(cloudProfile),
     extensions: source.extensions ? { webEnabled: source.extensions.webEnabled,
       browserPolicy: source.extensions.browserPolicy, skills: [] } : undefined,
     productivity: source.productivity ? { options: source.productivity.options,

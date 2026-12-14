@@ -258,6 +258,7 @@ export type MemoryAction = 'extract' | 'manual' | 'review';
 
 @Component
 export struct MessageBubble {
+  @Prop modelName: string = '';
   onGuideLink?: (id: string) => void;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop latestPreviewIds: string[] = [];
@@ -828,7 +829,7 @@ export struct MessageBubble {
             .transition(this.appearance.effectStrength > 0 ? Motion.rise(0, 3) : TransitionEffect.IDENTITY)
         }
         if (this.message.modelRef) {
-          Text(this.message.modelRef.modelId).fontFamily(this.appearance.fontFamily).fontSize(11).maxLines(1).layoutWeight(1)
+          Text(this.modelName || this.message.modelRef.modelId).fontFamily(this.appearance.fontFamily).fontSize(11).maxLines(1).layoutWeight(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
         } else {
           Blank()

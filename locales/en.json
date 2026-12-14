@@ -1,4 +1,12 @@
 {
+  "系统提示词": "System prompt",
+  "恢复默认": "Reset to default",
+  "留空停用身份和风格提示": "Leave blank to omit identity and style instructions",
+  "系统提示词无效。": "Invalid system prompt.",
+  "模型别名配置无效。": "Invalid model alias settings.",
+  "编辑 {0} 的别名": "Edit alias for {0}",
+  "模型别名": "Model alias",
+  "别名": "Alias",
   "本对话上轮完成时提供给模型且仍有效的记忆，不代表模型已采纳。": "These current entries were provided to the model on the last completed turn. The model may not have used them.",
   "上轮": "Last turn",
   "最近整理的对话 · {0}": "Last reviewed chat · {0}",

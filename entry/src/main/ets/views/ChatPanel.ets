@@ -1614,7 +1614,8 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
-            MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
+            MessageBubble({ onGuideLink: this.onGuideLink, message: message, modelName: this.app.modelDisplayName(message.modelRef),
+              latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
               located: this.app.searchMessageId === message.id,
               findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
               hitAnchor: this.app.searchMessageId === message.id ? this.hitAnchor() : '',
@@ -2489,7 +2490,7 @@ export struct ChatPanel {
       } else {
         Column() {
           ReasoningEffortPicker({ value: this.thread.reasoningEffort, desktop: this.desktop,
-            modelName: this.thread.modelRef?.modelId || '',
+            modelName: this.app.modelDisplayName(this.thread.modelRef),
             providerPreset: this.selectedProvider()?.presetId || '',
             selectionKey: JSON.stringify([this.thread.id, this.thread.modelRef?.providerId, this.thread.modelRef?.modelId]),
             efforts: reasoningEfforts(this.selectedProvider()?.protocol || '', this.thread.modelRef?.modelId || ''),
@@ -2533,7 +2534,7 @@ export struct ChatPanel {
     Button({ type: ButtonType.Capsule }) {
       Row({ space: 6 }) {
         ProviderGlyph({ preset: this.selectedProvider()?.presetId || '', iconSize: 15 })
-        Text(this.thread.modelRef?.modelId || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
+        Text(this.app.modelDisplayName(this.thread.modelRef) || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
           .flexShrink(1).fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis })
         Chevron({ pointing: 'down', subtle: true, tint: $r('app.color.text_secondary') })
           .rotate({ angle: this.showModelMenu ? 180 : 0 })
