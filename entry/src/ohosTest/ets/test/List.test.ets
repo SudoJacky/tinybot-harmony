@@ -1,5 +1,5 @@
 import { abilityDelegatorRegistry } from '@kit.TestKit';
-import { application } from '@kit.AbilityKit';
+import { application, common } from '@kit.AbilityKit';
 import { http } from '@kit.NetworkKit';
 import { BUILTIN_SKILL_DOCUMENTS } from '../../../main/ets/model/BuiltinSkillCatalog';
 import { webOptions } from '../../../main/ets/services/LinuxWeb';
@@ -19,13 +19,18 @@ interface Result { exitCode: number; stdout: string; stderr: string; truncated: 
 interface SampleArgs { count: number; }
 interface Args { args?: SampleArgs; session?: string; language: string; source: string; inputPath?: string; outputPath?: string; inputPaths?: string[]; outputPaths?: string[]; }
 
+function testContext(): Promise<common.Context> {
+  const app = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().getApplicationContext();
+  return application.createModuleContext(app, 'entry_test');
+}
+
 // A separate, explicitly selected run boots a fresh VM with its NIC enabled.
 // The normal device suite stays offline. Never bind a LAN port from a test.
 function webAppSuite(): void {
   describe('LinuxWebApp', () => {
     it('servesTheBuiltInAppAndReleasesItsPort', 0, async () => {
       expect(linuxRuntime.available).assertTrue();
-      const context = await application.createModuleContext(abilityDelegatorRegistry.getAbilityDelegator().getAppContext(), 'entry_test');
+      const context = await testContext();
       linuxRuntime.initialize(context);
       const settings = linuxRuntime.snapshot().settings;
       const example = BUILTIN_SKILL_DOCUMENTS.find((item) => item.name === 'linux')?.files.find((file) =>
@@ -83,7 +88,7 @@ function performanceSuite(): void {
     it('measuresIsolatedJobsAndProjectTransfers', 0, async () => {
       expect(linuxRuntime.available).assertTrue();
       const runner = abilityDelegatorRegistry.getAbilityDelegator();
-      const context = await application.createModuleContext(runner.getAppContext(), 'entry_test');
+      const context = await testContext();
       linuxRuntime.initialize(context);
       const settings = linuxRuntime.snapshot().settings;
       const scope: LinuxWorkspaceScope = { id: 'linux-bench-' + util.generateRandomUUID(), project: true };
@@ -147,7 +152,7 @@ export default function testsuite() {
     it('runsOfflineJobsAndCancelsTheGuest', 0, async () => {
       expect(linuxRuntime.available).assertTrue();
       const runner = abilityDelegatorRegistry.getAbilityDelegator();
-      const context = await application.createModuleContext(runner.getAppContext(), 'entry_test');
+      const context = await testContext();
       linuxRuntime.initialize(context);
       const dir = context.cacheDir + '/test-' + util.generateRandomUUID();
       await fs.mkdir(dir);
@@ -232,7 +237,7 @@ export default function testsuite() {
     });
 
     it('sharesTheGuestAndPreservesTheInteractiveShell', 0, async () => {
-      const context = await application.createModuleContext(abilityDelegatorRegistry.getAbilityDelegator().getAppContext(), 'entry_test');
+      const context = await testContext();
       linuxRuntime.initialize(context);
       const stop = new Cancellation();
       let ready = false;
@@ -308,8 +313,7 @@ export default function testsuite() {
     });
 
     it('restoresOnlySuccessfulProjectJobs', 0, async () => {
-      const runner = abilityDelegatorRegistry.getAbilityDelegator();
-      const context = await application.createModuleContext(runner.getAppContext(), 'entry_test');
+      const context = await testContext();
       linuxRuntime.initialize(context);
       const scope: LinuxWorkspaceScope = { id: 'linux-test-' + util.generateRandomUUID(), project: true };
       const workspaces = new WorkspaceStore(context.getApplicationContext().filesDir);
