@@ -48,7 +48,7 @@ python3 -m http.server "$PORT" --bind 0.0.0.0 --directory /work/inputs/site
 
 ## 处理工作区文件
 
-「终端」保留交互状态。「脚本」的普通运行和助手默认的 `run_linux` 调用在各自的 `/work` 目录中执行，命令和变量不会延续。工作区脚本可以携带文件，助手操作交互终端则需要逐条确认。
+「终端」保留交互状态。「脚本」的普通运行和助手默认的 `run_linux` 调用在各自的 `/work` 目录中执行，命令和变量不会延续。连续运行 Python 脚本时，沙盒会复用已加载的解释器和常用标准库。每次仍会创建新进程，上一轮修改的模块、变量和临时文件不会带到下一轮。工作区脚本可以携带文件，助手操作交互终端则需要逐条确认。
 
 | 操作 | 脚本里的位置 |
 | --- | --- |
@@ -76,7 +76,7 @@ python3 -m pip install --only-binary=:all: --no-cache-dir --disable-pip-version-
 PYTHONPATH="$TINYBOT_PROJECT_DIR/packages" python3 -c 'import humanize; print(humanize.__version__)'
 ```
 
-项目目录在普通任务成功后保存。后续脚本需要显式设置 `PYTHONPATH`。系统根目录只读。离线时也可以把可信的纯 Python 模块作为文件导入。
+项目目录在普通任务成功后保存。失败或取消会丢弃该次修改。同一沙盒中反复读取未改动的项目时，可以复用上次导入的快照。挂载的外部文件夹仍会在每次运行时重新读取。后续脚本需要显式设置 `PYTHONPATH`。系统根目录只读。离线时也可以把可信的纯 Python 模块作为文件导入。
 
 ## 把脚本保存为工具
 
