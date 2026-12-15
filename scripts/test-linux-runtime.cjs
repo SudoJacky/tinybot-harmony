@@ -249,7 +249,10 @@ function load(file) {
 
 async function main() {
   const runtimeModule = path.join(root, 'services/LinuxRuntime');
-  const { linuxRuntime } = load(runtimeModule);
+  const { linuxRuntime, linuxMemoryError } = load(runtimeModule);
+  assert.equal(linuxMemoryError(192, 2048), '');
+  assert.equal(linuxMemoryError(2048, 2048), '');
+  for (const amount of [0, 191, 192.5, 2049, NaN]) assert.ok(linuxMemoryError(amount, 2048));
   const { LinuxTools } = load(path.join(root, 'services/LinuxTools'));
   const { LinuxWorkspace } = load(path.join(root, 'services/LinuxWorkspace'));
   const { ToolSet } = load(path.join(root, 'services/ToolSet'));
@@ -383,6 +386,8 @@ async function main() {
   assert.equal(boots[0].memoryMiB, 256);
   assert.equal(boots[0].bootHeader, '00000000');
   assert.equal(linuxRuntime.snapshot().history[0].kind, 'tool');
+  assert.deepEqual(Array.from(linuxRuntime.snapshot().history.slice(0, 3), item => item.task.kind),
+    ['self-test', 'terminal', 'script']);
   assert.equal(linuxRuntime.snapshot().history[3].kind, 'warm-up');
   await linuxRuntime.save({ timeoutSeconds: 60 });
   await catalog.execute(call({}), new Cancellation());
@@ -540,6 +545,7 @@ async function main() {
   await assert.rejects(actions.remove(fixed.id), { code: 'PERMISSION_DENIED' });
   writable = true;
   await actions.run(fixed.id, { n: 5 }, new Cancellation(), false);
+  assert.equal(linuxRuntime.snapshot().history[0].task.kind,'action');
   assert.equal(requests.at(-1).project, undefined);
   assert.equal(requests.at(-1).mounts, undefined);
   assert.deepEqual(requests.at(-1).args, { name: 'jay', n: 5, active: false });
@@ -839,6 +845,7 @@ async function main() {
   const server = runServer();
   await serving;
   assert.equal(restored.snapshot().webAddress, 'http://127.0.0.1:8080/');
+  assert.equal(restored.snapshot().running.kind, 'web');
   await assert.rejects(runServer(), { code: 'BUSY' });
   await assert.rejects(restored.runTool(context, appJob, workspace, new Cancellation()), { code: 'BUSY' });
   assert.equal(restored.snapshot().queued.length, 0);

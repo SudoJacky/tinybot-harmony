@@ -7,6 +7,10 @@ import { ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
 export interface LinuxCommand extends ScriptSource { session?: string; }
 
+export function linuxDuration(ms: number): string {
+  return ms < 1000 ? ms + ' ms' : t('{0} 秒', [(ms / 1000).toFixed(1)]);
+}
+
 export function linuxMappings(command: LinuxCommand): string[] {
   const labels: string[] = [];
   if (typeof command.inputPath === 'string') { labels.push(command.inputPath + ' → /work/input'); }

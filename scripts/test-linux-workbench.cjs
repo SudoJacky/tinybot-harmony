@@ -43,12 +43,14 @@ const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, cl
 } });
 const { LinuxScript, linuxQuote, insertScriptKey, scriptLines } = load('viewmodel/LinuxScript');
 const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
-const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings, linuxRunDetails } = load('viewmodel/LinuxWorkbenchState');
+const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings, linuxRunDetails, linuxDuration } = load('viewmodel/LinuxWorkbenchState');
 const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
 const { ToolFailure, ToolResultError } = load('model/ToolFailure');
 const { Cancellation, RunCancelledError } = load('services/Cancellation');
 
 async function main() {
+  assert.equal(linuxDuration(875), '875 ms');
+  assert.match(linuxDuration(11945), /^11\.9 /);
   for (const [name, expected] of [['python3', 'python'], ['PY', 'python'], ['sh', 'shell'], ['shell', 'shell'],
     ['bash title', 'shell'], ['js', ''], ['console', ''], ['', '']]) {
     const block = markdownBlocks('~~~' + name + '\nprint(42)\n~~~')[0];

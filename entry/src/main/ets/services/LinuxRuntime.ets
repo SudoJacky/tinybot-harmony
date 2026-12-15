@@ -17,7 +17,7 @@ import { LinuxSerial, LinuxSerialEvents, WebLaunch } from './LinuxSerial';
 import { LinuxWorkspace, LinuxWorkspaceScope } from './LinuxWorkspace';
 import { StreamingJobWorkspace } from './WorkspaceFiles';
 import { LinuxFile, LinuxFileOptions, LinuxTransfer } from './LinuxTransfer';
-import { LinuxQueue, LinuxTask } from './LinuxQueue';
+import { LinuxQueue, LinuxTask, LinuxTaskKind } from './LinuxQueue';
 
 const SETTINGS_KEY: string = 'settings';
 const PREWARM_KEY: string = 'prewarmInProgress';
@@ -25,6 +25,11 @@ const EMBEDDED_CACHE: string = '/tinybot-linux-embedded-v3';
 export const LINUX_TIMEOUTS: number[] = [30, 60, 120, 300];
 export const LINUX_MEMORY: number[] = [192, 256, 384];
 export const MIN_LINUX_MEMORY: number = 192;
+
+export function linuxMemoryError(memory: number, limit: number): string {
+  return Number.isSafeInteger(memory) && memory >= MIN_LINUX_MEMORY && memory <= limit ? '' :
+    t('请输入 {0} 到 {1} MiB 之间的整数。', [MIN_LINUX_MEMORY, limit]);
+}
 type LinuxStartup = 'on-demand' | 'prewarm';
 
 export interface LinuxRuntimeSettings {
@@ -197,9 +202,8 @@ class LinuxRuntime {
   }
 
   private validateMemory(memory: number): void {
-    if (!Number.isSafeInteger(memory) || memory < MIN_LINUX_MEMORY || memory > this.memoryLimit) {
-      throw new Error(t('请输入 {0} 到 {1} MiB 之间的整数。', [MIN_LINUX_MEMORY, this.memoryLimit]));
-    }
+    const error = linuxMemoryError(memory, this.memoryLimit);
+    if (error) { throw new Error(error); }
   }
 
   async save(update: LinuxRuntimeSettingsUpdate): Promise<void> {
@@ -452,7 +456,7 @@ class LinuxRuntime {
       }
       if (web) { return this.serve(context, job, signal, transfer, files, output, web); }
       return this.execute(context, job, signal, transfer, files, scope, output);
-    }, web !== undefined);
+    }, web ? 'web' : job.session === 'terminal' ? 'terminal' : 'script');
   }
 
   private async serve(context: common.Context, job: LinuxJob, signal: Cancellation, transfer: LinuxTransfer,
@@ -504,7 +508,7 @@ class LinuxRuntime {
   // A saved action has no implicit file authority, even inside a project.
   async runAction(context: common.Context, job: LinuxJob, parent: Cancellation, scope: LinuxWorkspaceScope): Promise<LinuxReceipt> {
     return this.withRuntime<LinuxReceipt>(parent, job, scope, (signal) =>
-      this.execute(context, job, signal, new LinuxTransfer({})));
+      this.execute(context, job, signal, new LinuxTransfer({})), 'action');
   }
 
   // Exercise the same serial channel as AI tasks without opening a user's workspace or shell.
@@ -520,11 +524,11 @@ class LinuxRuntime {
       const elapsed = Date.now() - start;
       Diagnostics.log('info', 'linux-runtime', 'self_test_passed', { elapsedMs: elapsed, isolated: this.separateProcess });
       return elapsed;
-    });
+    }, 'self-test');
   }
 
   private async withRuntime<T>(parent: Cancellation, job: LinuxJob, scope: LinuxWorkspaceScope | undefined,
-    operation: (signal: Cancellation) => Promise<T>, web: boolean = false): Promise<T> {
+    operation: (signal: Cancellation) => Promise<T>, kind: LinuxTaskKind): Promise<T> {
     parent.check();
     if (!this.available || !this.store || !this.settings.enabled) {
       throw new ToolFailure('TOOL_UNAVAILABLE', t('Linux 沙盒不可用或已停用。'), 'check_available_tools');
@@ -533,7 +537,7 @@ class LinuxRuntime {
     if (this.saving) { throw new ToolFailure('BUSY', t('请等待当前沙盒操作结束。'), 'wait_then_check'); }
     this.validateMemory(this.memoryInUse ?? this.settings.memoryMiB);
     const task: LinuxTask = { id: ++this.nextTaskId, threadId: scope?.threadId ?? scope?.id ?? '', callId: job.callId ?? '',
-      language: job.language, terminal: job.session === 'terminal', web: web, queuedAt: Date.now() };
+      language: job.language, kind: kind, queuedAt: Date.now() };
     return this.queue.run<T>(task, parent, (signal) => this.runActive<T>(task, signal, operation));
   }
 

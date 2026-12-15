@@ -191,7 +191,7 @@ export struct LinuxWebPanel {
         Text(this.blocked()).id('linux-web-blocked').width('100%').fontFamily(this.appearance.fontFamily)
           .fontSize(Font.small).lineHeight(21).fontColor($r('app.color.text_secondary'))
         if (this.runtime.settings.enabled && this.runtime.settings.allowNetwork && this.runtime.networkInUse === false && !this.runtime.fault) {
-          Button(t('返回代码')).id('linux-web-edit').attributeModifier(Btn.tonal).width('100%').onClick(this.onBack)
+          Button(t('返回代码')).id('linux-web-before-restart').attributeModifier(Btn.tonal).width('100%').onClick(this.onBack)
         } else {
           Button(t('沙盒管理')).id('linux-web-manage').attributeModifier(Btn.tonal).width('100%').onClick(this.onManage)
         }

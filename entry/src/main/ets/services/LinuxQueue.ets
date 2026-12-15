@@ -3,13 +3,14 @@ import { t } from '../model/I18n';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from './Cancellation';
 
+export type LinuxTaskKind = 'script' | 'terminal' | 'web' | 'action' | 'self-test';
+
 export interface LinuxTask {
   id: number;
   threadId: string;
   callId: string;
   language: string;
-  terminal: boolean;
-  web?: boolean;
+  kind: LinuxTaskKind;
   queuedAt: number;
   startedAt?: number;
   metrics?: LinuxJobMetrics;
@@ -48,10 +49,10 @@ export class LinuxQueue {
   async run<T>(task: LinuxTask, parent: Cancellation, execute: (signal: Cancellation) => Promise<T>): Promise<T> {
     parent.check();
     // Never defer an approved command to a later, possibly changed, live shell.
-    if (this.current && (task.web || this.current.task.web)) {
+    if (this.current && (task.kind === 'web' || this.current.task.kind === 'web')) {
       throw new ToolFailure('BUSY', t('Web 应用需要独占任务通道，请先停止当前任务。'), 'wait_then_check');
     }
-    if (this.current && (task.terminal || this.waiting.length >= 16)) {
+    if (this.current && (task.kind === 'terminal' || this.waiting.length >= 16)) {
       throw new ToolFailure('BUSY', t('请等待当前沙盒操作结束。'), 'wait_then_check');
     }
     const signal = new Cancellation();

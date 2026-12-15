@@ -439,7 +439,7 @@ export struct LinuxConsolePanel {
       .onClick(() => {
         if (name === 'interrupt' && this.terminalInUse) {
           const task = linuxRuntime.snapshot().running;
-          if (task?.terminal) { linuxRuntime.stop(task.id); }
+          if (task?.kind === 'terminal') { linuxRuntime.stop(task.id); }
         }
         else { this.evaluate('window.tinybotTerminal.key(' + JSON.stringify(name) + ')'); }
       })

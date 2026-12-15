@@ -3524,5 +3524,13 @@
   "默认参数": "Default arguments",
   "{0} 项参数": "{0} inputs",
   "删除工具「{0}」？": "Delete the tool “{0}”?",
-  "仅本次运行。结果将返回给助手。": "Run once and return the result to the assistant."
+  "仅本次运行。结果将返回给助手。": "Run once and return the result to the assistant.",
+  "卸载目录「{0}」？": "Unmount “{0}”?",
+  "将从当前工作区移除此挂载，设备中的文件会保留。": "Remove this mount from the current workspace. Files on your device will be kept.",
+  "Linux 沙盒已停用": "Linux sandbox disabled",
+  "沙盒自检": "Sandbox self-test",
+  "内核与镜像": "Kernel and image",
+  "可用范围 {0}–{1} MiB": "Range: {0}–{1} MiB",
+  "当前使用 {0} MiB，重启应用后将使用 {1} MiB。": "Using {0} MiB now. Restart the app to use {1} MiB.",
+  "Python 与 SQLite 自检通过": "Python and SQLite checks passed"
 }

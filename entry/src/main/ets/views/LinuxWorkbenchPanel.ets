@@ -16,7 +16,7 @@ import { LinuxScript } from '../viewmodel/LinuxScript';
 import { LinuxWebLink } from './LinuxWebPanel';
 import { LinuxScriptEditor } from './LinuxScriptEditor';
 import { InputListing } from './LinuxScriptFiles';
-import { LinuxRecord, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview, linuxArtifacts, linuxLanguage, linuxReceiptQuote, linuxRecords } from '../viewmodel/LinuxWorkbenchState';
+import { LinuxRecord, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview, linuxArtifacts, linuxDuration, linuxLanguage, linuxReceiptQuote, linuxRecords } from '../viewmodel/LinuxWorkbenchState';
 import { LinuxConsolePanel } from './LinuxConsolePanel';
 import { LinuxToolSheet } from './LinuxToolRow';
 
@@ -55,7 +55,7 @@ struct TaskDetail {
   }
 
   private status(): string {
-    if (this.matches(this.runtime.running) && this.runtime.running?.web && !this.runtime.stopping) {
+    if (this.matches(this.runtime.running) && this.runtime.running?.kind === 'web' && !this.runtime.stopping) {
       return this.runtime.webAddress ? t('Web 应用运行中') : t('正在启动 Web 应用');
     }
     if (this.queuePosition() >= 0) { return t('排队中 · 第 {0} 项', [this.queuePosition() + 1]); }
@@ -250,7 +250,7 @@ export struct LinuxWorkbenchPanel {
               status === 'complete' || status === 'running' ? this.appearance.accentContainer : $r('app.color.surface_variant'))
             .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.sm)
           if (elapsed !== undefined) {
-            Text(elapsed < 1000 ? elapsed + ' ms' : t('{0} 秒', [(elapsed / 1000).toFixed(1)]))
+            Text(linuxDuration(elapsed))
               .fontSize(11).fontColor($r('app.color.text_secondary'))
           }
         }
