@@ -17,15 +17,15 @@ The second engine is for x86-64 emulators. The scripts stage the libraries under
 
 The engine script pins the [HiSH QEMU fork](https://github.com/harmoninux/qemu/tree/50ce7096eb6b338bee88a0960c543f93f1b16959) and checks that TCI and statically linked libslirp are enabled. The guest script verifies the [HiSH kernel release](https://github.com/harmoninux/linux-config/releases/tag/kernel-20260228) and installs signed packages from Alpine v3.22. Patch versions can change within that repository. For redistribution, retain the matching sources, build configuration and license notices for the kernel, emulator and packages.
 
-The v8 guest ships with Flask, requests, Beautiful Soup, feedparser, openpyxl, Pillow, pypdf, PyYAML and pip. Set `TINYBOT_LINUX_PROFILE=minimal` to build a smaller image with the standard library and SQLite. The build checks imports with the target interpreter and sizes the filesystem from the installed files. Run `tinybot-info` in the guest to see installed versions, commands and the availability of project and mount directories. Missing optional packages are reported as `null`.
+The standard v9 guest ships with Flask, requests, Beautiful Soup, feedparser, openpyxl, Pillow, pypdf, PyYAML and pip. Set `TINYBOT_LINUX_PROFILE=minimal` to build a smaller image with the standard library and SQLite. The build checks imports with the target interpreter and sizes the filesystem from the installed files. Run `tinybot-info` in the guest to see installed versions, commands and the availability of project and mount directories. Missing optional packages are reported as `null`.
 
 For project-specific dependencies, enable the project directory and networking, then run `python3 -m pip install --only-binary=:all: --disable-pip-version-check --no-cache-dir --target "$TINYBOT_PROJECT_DIR/packages" "package==version"` with a trusted, pinned wheel. Set `PYTHONPATH="$TINYBOT_PROJECT_DIR/packages"` only for commands that need it. The guest never installs into its read-only system or loads a workspace package implicitly. Only successful workspace tasks save the project snapshot.
 
 ## Run and verify
 
-Run `python scripts/linux-runtime/test-guest-apps.py` on any development host for the guest environment and arguments contract.
+Run `python scripts/linux-runtime/test-guest-apps.py` with Python 3.11 or later for portable checks of arguments, Python exit handling, workspace storage and snapshot contracts.
 
-On the Linux build host, run `python3 scripts/linux-runtime/test-guest-console.py` to check terminal editing state and bounded pipe capture. Run `node scripts/test-linux-console.cjs` to check fragmented serial frames, terminal search, copying and quoting. Use `node scripts/test-linux-runtime.cjs` for runtime lifecycle and file exchange, and `node scripts/test-linux-workbench.cjs` for editor ownership, guarded saves, live receipts and handoff.
+On the Linux build host, run `python3 scripts/linux-runtime/test-guest-console.py` to check terminal editing, bounded capture, descriptor passing, interpreter isolation and cancellation. This test uses real Linux processes with namespace and privilege changes stubbed. Run the device suite for actual guest isolation. Run `node scripts/test-linux-console.cjs` to check fragmented serial frames, terminal search, copying and quoting. Use `node scripts/test-linux-runtime.cjs` for runtime lifecycle and file exchange, and `node scripts/test-linux-workbench.cjs` for editor ownership, guarded saves, live receipts and handoff.
 
 In a chat with code calculation enabled, ask Tinybot to use `run_linux` to query a SQLite database from its private workspace. To run the example below, set `language` to `shell`, `inputPath` to `items.db`, and `outputPath` to `summary.csv`.
 
@@ -41,6 +41,19 @@ In Settings → Tools and permissions → Sandbox management, choose a 30, 60, 1
 
 Enable the persistent directory for the active project to save regular files and directories in `/work/project` after successful jobs. Use the system folder picker to attach local folders to the active project or conversation. Each workspace-mode task receives fresh read-only snapshots under `/work/mounts/<name>`. Directory data is streamed through sparse disks, so available device storage determines capacity. The workspace import and export permissions also apply to these features.
 
+## Execution and isolation
+
+The guest launches a separate, single-threaded Python parent on the first isolated job or during startup prewarm. It preloads the job handler and standard-library modules, including CSV and SQLite. The console sends two file descriptors and a storage flag over a private Unix socket. Only the new PID namespace reads the request. Each script runs as UID 65534 with a fresh working directory, standard streams and task environment. Python uses a forked interpreter. Shell jobs execute BusyBox sh. Cancelling the namespace's PID 1 also stops detached descendants. The interactive terminal remains separate.
+
+| Workspace job | Storage and transfer behavior |
+| --- | --- |
+| No files | Request, output and receipt travel over VirtIO serial. The private working directory is a 24 MiB tmpfs. |
+| Input only, at most 8 MiB total | The exchange disk supplies the input. The working directory stays on tmpfs. |
+| Larger inputs, outputs, projects or shared folders | Format and mount a guest-owned ext4 volume on first use. Create a new private directory per job and remove it after the namespace exits. Output size is unknown in advance, so even one-byte exports take this path. |
+| Unchanged project | Keep one imported base behind a root-only path and use a new OverlayFS upper directory per job. A read-only hit sends zero project bytes in either direction. External folder permissions and contents are rechecked every time. |
+
+The host keeps the project archive as the durable copy. It compares the archive path, inode, size and nanosecond timestamps locally. Only an opaque token crosses the channel. If precise timestamps are unavailable the host transfers the full archive. A changed project is still exported in full and committed with the declared outputs. Any change, failed publication, cancellation or VM restart requires another import before reuse. The pinned kernel must support OverlayFS, ext4, memfd, Unix sockets and PID namespaces. A mismatched token fails the job.
+
 ## Timing isolated jobs
 
 Run the explicitly selected benchmark in a fresh, dedicated test bundle with the Linux assets. It is offline and uses a disposable workspace. Follow the installation precautions below. Capture the first run separately and compare warm medians for the same device, memory, build type and power state.
@@ -50,6 +63,14 @@ hdc -t DEVICE shell aa test -b TEST_BUNDLE -m entry_test -s unittest OpenHarmony
 ```
 
 Each `linux_bench` line contains numeric task timings. The first Python sample includes boot, including image staging if needed. The other cases exercise shell startup, SQLite, Python computation, one-byte export and repeated reads of a 5 MiB project. `queueMs` precedes `elapsedMs`. Inside execution, `guestSetupMs`, `guestRunMs` and `guestCollectMs` break down workspace preparation, child execution and collection. These are subsets of `executeMs`. Do not add guest and host totals. Diagnostic events include the same timings without source, output or arguments.
+
+For the six-run cases, the benchmark excludes the first run from the warm median. The one-off seed and change cases prepare and modify the project, followed by a check of the updated files. For a supported filesystem, repeated `project` samples must show `projectCacheHit=true`, `projectReadBytes=0` and `projectWriteBytes=0`. `diskExchange` records whether the host opened the exchange disk, which can still be needed for a possible write. `scratchDisk` identifies ext4 use. Guest timings exclude the launcher's initial imports and volume setup.
+
+### Compare TCI settings
+
+Use `buildOption.externalNativeOptions.arguments` in `entry/build-profile.json5` for local comparison builds. Pass `-DTINYBOT_LINUX_TB_MIB=64 -DTINYBOT_LINUX_CPU=max` to test a larger translation buffer. CMake accepts 32, 64 or 128 MiB and either `max` (SVE off) or `cortex-a72`. Both the embedded engine and the managed child use these settings. The default remains 32 MiB and `max`, with a single vCPU and the interpreter. The translation buffer consumes host memory in addition to guest RAM.
+
+Reconfigure the native build, install the test package, fully exit the app between runs and check `cpu` and `tbMiB` in the `TinybotLinux` HiLog entry. Change one setting per comparison and record peak memory with the timings. Restore the default options before packaging. No speedup is assumed for a larger buffer or a different CPU model.
 
 ## Script and web app execution
 

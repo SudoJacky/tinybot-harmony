@@ -59,6 +59,13 @@ napi_value MemoryLimit(napi_env env, napi_callback_info)
     return result;
 }
 
+void LogLinuxStart(bool child, bool network, int memory)
+{
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0x0000, "TinybotLinux",
+        "Engine starting child=%{public}d network=%{public}d memoryMiB=%{public}d cpu=%{public}s tbMiB=%{public}d",
+        child, network, memory, LINUX_CPU, LINUX_TB_MIB);
+}
+
 void Execute(napi_env, void *data)
 {
     auto &job = *static_cast<Job *>(data);
@@ -67,6 +74,7 @@ void Execute(napi_env, void *data)
     auto parameters = std::to_string(job.memoryMiB) + (job.network ? "\n1\n" : "\n0\n") + job.dir;
     NativeChildProcess_Args args{parameters.data(), {&control}};
     int32_t pid = 0;
+    LogLinuxStart(true, job.network, job.memoryMiB);
     int rc = OH_Ability_StartNativeChildProcess("libtinybot_linux_child.so:RunLinuxGuest", args, {}, &pid);
     close(job.child);
     job.child = -1;
@@ -153,7 +161,7 @@ napi_value StartEmbedded(napi_env env, napi_callback_info info)
     try {
         auto entry = LoadLinuxEngine();
         std::thread([entry, dir, memory, network]() {
-            OH_LOG_Print(LOG_APP, LOG_INFO, 0x0000, "TinybotLinux", "Embedded engine starting, network=%{public}d memoryMiB=%{public}d", network, memory);
+            LogLinuxStart(false, network, memory);
             int status = RunLinuxEngine(entry, dir, memory, network);
             OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0000, "TinybotLinux", "Embedded engine exited, status=%{public}d", status);
         }).detach();
