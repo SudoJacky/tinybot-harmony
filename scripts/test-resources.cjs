@@ -252,6 +252,8 @@ async function main() {
   assert.equal(installed[0].enabled, false, 'Installing new Skills preserves existing preferences');
   assert.equal(installed.find(item => item.name === 'modern-web-guidance').enabled, true);
   const widgetTools = new SkillTools(installed), discovery = skillCatalog(installed);
+  assert.match(discovery, /run_linux.*scripts\/.*用户确认/);
+  assert.doesNotMatch(discovery, /不能执行 Skill 附带脚本/);
   for (const name of widgetNames) {
     const skill = installed.find(item => item.name === name);
     assert.equal(skill.enabled, true);assert.equal(skill.manualOnly, false);
