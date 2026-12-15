@@ -29,6 +29,7 @@ struct TaskDetail {
   @Prop manual: boolean = false;
   @Prop scriptPath: string = '';
   @Prop showBack: boolean = false;
+  onFocusChange: (focused: boolean) => void = () => {};
   onEdit: (script: LinuxScript) => void = () => {};
   onRun: (script: LinuxScript) => void = () => {};
   onAsk: (text: string) => void = () => {};
@@ -149,7 +150,7 @@ struct TaskDetail {
         LinuxWebLink({ url: this.runtime.webAddress })
       }
       LinuxToolSheet({ argumentsText: this.execution.call.function.arguments, output: this.execution.output,
-        scriptPath: this.scriptPath, waitingMessage: this.waitingMessage(),
+        scriptPath: this.scriptPath, waitingMessage: this.waitingMessage(), onFocusChange: this.onFocusChange,
         status: this.execution.status, transcript: this.execution.linuxTranscript || '', embedded: true }).layoutWeight(1)
       if (this.execution.status === 'complete') { this.artifacts(linuxArtifacts(this.execution.output)) }
     }.width('100%').height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.md })
@@ -333,7 +334,7 @@ export struct LinuxWorkbenchPanel {
         }
         ForEach([this.desk.selected], (execution: ToolExecutionViewModel) => {
           TaskDetail({ execution: execution, threadId: this.thread.id, onFile: this.onFile, showBack: !this.split && (this.tabbed || this.sheet),
-            canAsk: this.canAsk, writable: this.writable,
+            canAsk: this.canAsk, writable: this.writable, onFocusChange: this.onFocusChange,
             onEdit: (script: LinuxScript) => {
               const draft = this.desk.script.sameJob(script) ? this.desk.script : script;
               draft.showCode();

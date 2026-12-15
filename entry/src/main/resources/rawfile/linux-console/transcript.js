@@ -21,13 +21,15 @@
   terminal.parser.registerOscHandler(8, () => true);
   terminal.parser.registerOscHandler(52, () => true);
   const controls = window.terminalControls(terminal);
+  // A focused read-only xterm consumes keydown before it bubbles to document.
   document.addEventListener('keydown', event => {
     if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing &&
         !event.defaultPrevented && event.key.toLowerCase() === 'f') {
       event.preventDefault();
+      event.stopPropagation();
       if (!event.repeat) controls.find();
     }
-  });
+  }, true);
   const resize = () => {
     if (host.clientWidth && host.clientHeight) {
       fit.fit();

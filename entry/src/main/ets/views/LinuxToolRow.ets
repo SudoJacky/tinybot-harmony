@@ -24,6 +24,7 @@ export struct LinuxToolSheet {
   @Prop @Watch('receiptChanged') output: string = '';
   @Prop @Watch('renderTerminal') transcript: string = '';
   @Prop status: string = '';
+  onFocusChange: (focused: boolean) => void = () => {};
   onClose: () => void = () => {};
   @State private page: string = 'output';
   private language: string = '';
@@ -45,7 +46,7 @@ export struct LinuxToolSheet {
     this.caption = linuxLanguage(command) +
       (command.session === 'terminal' ? ' · ' + t('终端') : command.session === 'workspace' ? ' · ' + t('独立任务') : '');
   }
-  aboutToDisappear(): void { this.ready = false; }
+  aboutToDisappear(): void { this.ready = false; this.onFocusChange(false); }
 
   private receiptChanged(): void {
     this.result = resultFrom(this.output);
@@ -205,6 +206,7 @@ export struct LinuxToolSheet {
         Stack({ alignContent: Alignment.TopStart }) {
           Web({ src: PAGE, controller: this.controller })
             .id('linux-receipt-terminal').width('100%').height('100%').backgroundColor(LinuxInk.canvas)
+            .onFocus(() => this.onFocusChange(true)).onBlur(() => this.onFocusChange(false))
             .javaScriptAccess(true).domStorageAccess(false).fileAccess(false).onlineImageAccess(false)
             .blockNetwork(true).multiWindowAccess(false)
             .onLoadIntercept((event) => event.data.isMainFrame() && (this.ready || event.data.getRequestUrl() !== PAGE))

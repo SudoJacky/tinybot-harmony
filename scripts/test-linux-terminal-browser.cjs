@@ -92,7 +92,9 @@ async function main() {
     await page.evaluate(() => transcript.append('\n首行猫[.*]\n' + 'verifying…\n'.repeat(100) + '末行猫[.*]\n'));
     await page.waitForFunction(() => transcript.text().endsWith('末行猫[.*]'));
     assert.equal(await page.locator('#latest').isVisible(), false);
+    await page.locator('#terminal').click();
     await page.keyboard.press('Control+f');
+    await field.waitFor({ state: 'visible', timeout: 2000 });
     assert.equal(await field.getAttribute('placeholder'), 'Find in output');
     await field.fill('猫[.*]');
     await page.keyboard.press('Enter');
