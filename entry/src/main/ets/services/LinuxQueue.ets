@@ -1,3 +1,4 @@
+import { LinuxJobMetrics } from '../model/DiagnosticLog';
 import { t } from '../model/I18n';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from './Cancellation';
@@ -11,6 +12,7 @@ export interface LinuxTask {
   web?: boolean;
   queuedAt: number;
   startedAt?: number;
+  metrics?: LinuxJobMetrics;
 }
 
 interface Ticket {

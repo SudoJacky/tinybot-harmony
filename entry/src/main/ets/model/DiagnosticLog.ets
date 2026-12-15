@@ -1,7 +1,13 @@
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 export const LOG_LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
 export type LogValue = string | number | boolean;
-export interface LogFields {
+// Numeric phase timings stay local to task history and redacted diagnostics.
+export interface LinuxJobMetrics {
+  queueMs?: number; bootMs?: number; prepareMs?: number; executeMs?: number; publishMs?: number; cleanupMs?: number;
+  guestSetupMs?: number; guestRunMs?: number; guestCollectMs?: number;
+  projectReadBytes?: number; projectWriteBytes?: number; diskExchange?: boolean; scratchDisk?: boolean;
+}
+export interface LogFields extends LinuxJobMetrics {
   operation?: string; credentialScope?: string; rpcMethod?: string;
   sdk?: number; initialSupported?: boolean; supported?: boolean; available?: boolean; reason?: string; format?: string;
   scriptSource?: string; line?: number; pageSceneObserver?: boolean;
@@ -124,8 +130,10 @@ EVENTS.diagnostics = ['started', 'stopped', 'marker', 'failed', 'level_changed']
 const NUMBERS: string[] = ['sdk', 'line', 'operationId', 'instanceId', 'generation', 'active', 'count', 'total', 'chars', 'bytes', 'elapsedMs', 'durationMs', 'delayMs', 'firstTokenMs', 'outputTokens', 'http', 'code',
   'commonMessages', 'sharedCharacters', 'systemHash', 'toolsHash', 'dataVersion',
   'messages', 'tools', 'nodes', 'keys', 'width', 'height', 'widthVp', 'request', 'chunk', 'eventCode', 'newChats', 'skippedChats', 'level', 'style',
-  'tokens', 'budget', 'removed', 'retained', 'duplicates', 'characters', 'added', 'updated', 'round', 'revision', 'threads', 'changedThreads', 'selected', 'requests', 'panels', 'boards', 'timeoutSeconds'];
-const BOOLEANS: string[] = ['initialSupported', 'supported', 'available', 'pageSceneObserver', 'mounted', 'attached', 'visible', 'foreground', 'enabled', 'failed', 'cancelled', 'uncertain', 'speaking', 'preflight', 'closed', 'streaming', 'ready', 'hasModel', 'retryable', 'isolated', 'selfTest', 'networkEnabled'];
+  'tokens', 'budget', 'removed', 'retained', 'duplicates', 'characters', 'added', 'updated', 'round', 'revision', 'threads', 'changedThreads', 'selected', 'requests', 'panels', 'boards', 'timeoutSeconds',
+  'queueMs', 'bootMs', 'prepareMs', 'executeMs', 'publishMs', 'cleanupMs', 'guestSetupMs', 'guestRunMs', 'guestCollectMs',
+  'projectReadBytes', 'projectWriteBytes'];
+const BOOLEANS: string[] = ['initialSupported', 'supported', 'available', 'pageSceneObserver', 'mounted', 'attached', 'visible', 'foreground', 'enabled', 'failed', 'cancelled', 'uncertain', 'speaking', 'preflight', 'closed', 'streaming', 'ready', 'hasModel', 'retryable', 'isolated', 'selfTest', 'networkEnabled', 'diskExchange', 'scratchDisk'];
 const REFERENCES: string[] = ['threadId', 'messageId', 'sessionId', 'providerId', 'previewId', 'surfaceId', 'serverId'];
 const STRINGS: Record<string, string[]> = {};
 STRINGS.channel = ['answer', 'reasoning'];

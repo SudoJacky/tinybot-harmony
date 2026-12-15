@@ -80,6 +80,7 @@ function executeGuest(disk) {
   requests.push({ ...request, project, mounts, data });
   const failed = request.source === 'fail';
   const result = { exitCode: failed ? 1 : 0, stdout: request.source.includes('select 6 * 7') ? '42\n' : 'ok\n', stderr: '', truncated: false };
+  Object.assign(result, {guestSetupMs: 4, guestRunMs: 9, guestCollectMs: 1, scratchDisk: !!request.outputs});
   if (project !== undefined) {
     const state = failed || request.source === 'new-value' ? record('discarded', Buffer.from('bad')) :
       Buffer.concat([record('nested'), record('nested/result', LARGE_FILE)]);
@@ -378,6 +379,13 @@ async function main() {
   await linuxRuntime.save({ timeoutSeconds: 60 });
   await catalog.execute(call({}), new Cancellation());
   assert.equal(jobs.at(-1).seconds, 60);
+  const phases = linuxRuntime.snapshot().history[0].task.metrics;
+  for (const key of ['queueMs', 'bootMs', 'prepareMs', 'executeMs', 'publishMs', 'cleanupMs']) {
+    assert.ok(Number.isInteger(phases[key]) && phases[key] >= 0, key);
+  }
+  assert.equal(phases.guestRunMs, 9);
+  assert.equal(logged.at(-1)[3].guestSetupMs, 4);
+  assert.ok(!('guestRunMs' in JSON.parse(await catalog.execute(call({}), new Cancellation()))));
   const io = platform['@kit.CoreFileKit'].fileIo;
   const originalRead = io.read, originalStat = io.stat;
   const exchangeReads = [];

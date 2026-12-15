@@ -8,6 +8,7 @@ import stat
 import struct
 import subprocess
 import sys
+import time
 
 if __name__ == "__main__":
     sys.path.insert(0, "/")  # Allow direct isolated invocation on the guest.
@@ -239,6 +240,7 @@ def job_environment(request):
 
 
 def run_job(request, disk, output=None):
+    started = time.monotonic_ns()
     program = {"shell": ["/bin/sh"], "python": ["/usr/bin/python3", "-B", "-u"]}[request["language"]]
     project = request.get("projectBytes")
     mounts = request.get("mountBytes")
@@ -254,7 +256,8 @@ def run_job(request, disk, output=None):
     capacity = disk.seek(0, os.SEEK_END)
     if TREE_OFFSET + (project or 0) + (mounts or 0) + sum(lengths) > capacity:
         raise ValueError("Linux directory stream exceeds the exchange disk")
-    prepare_workspace(project is not None or mounts is not None or bool(outputs) or sum(lengths) > 8 * 1024 * 1024)
+    on_disk = project is not None or mounts is not None or bool(outputs) or sum(lengths) > 8 * 1024 * 1024
+    prepare_workspace(on_disk)
     os.chdir("/work")
     env = job_environment(request)
     disk.seek(TREE_OFFSET)
@@ -268,13 +271,17 @@ def run_job(request, disk, output=None):
         script.write(request["source"])
     restore_inputs(request, disk)
     prepare_outputs(outputs)
+    running = time.monotonic_ns()
     receipt = run_captured(program + ["task"], env, output)
+    collecting = time.monotonic_ns()
     if receipt["exitCode"] == 0:
         disk.seek(TREE_OFFSET)
         if project is not None:
             receipt["projectBytes"] = collect_tree("project", disk)
         if outputs:
             receipt["sizes"] = collect_outputs(outputs, disk, min(FILE_LIMIT, capacity - disk.tell()))
+    receipt.update(guestSetupMs=(running - started) // 1_000_000, guestRunMs=(collecting - running) // 1_000_000,
+                   guestCollectMs=(time.monotonic_ns() - collecting) // 1_000_000, scratchDisk=on_disk)
     return receipt
 
 

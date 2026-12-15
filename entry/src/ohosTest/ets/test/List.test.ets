@@ -76,7 +76,63 @@ function webAppSuite(): void {
   });
 }
 
+// Select this suite alone in a fresh test process. The first result includes
+// boot. Every other sample still follows the normal tool and receipt path.
+function performanceSuite(): void {
+  describe('LinuxPerformance', () => {
+    it('measuresIsolatedJobsAndProjectTransfers', 0, async () => {
+      expect(linuxRuntime.available).assertTrue();
+      const runner = abilityDelegatorRegistry.getAbilityDelegator();
+      const context = await application.createModuleContext(runner.getAppContext(), 'entry_test');
+      linuxRuntime.initialize(context);
+      const settings = linuxRuntime.snapshot().settings;
+      const scope: LinuxWorkspaceScope = { id: 'linux-bench-' + util.generateRandomUUID(), project: true };
+      const workspaces = new WorkspaceStore(context.getApplicationContext().filesDir);
+      await workspaces.ensureThread(scope.id);
+      const path = workspaces.pathFor(scope.id);
+      const workspace = new LinuxWorkspace(context, scope);
+      const files = new NativeWorkspaceFiles(path);
+      const sample = async (label: string, job: LinuxJob, expected: string, count: number = 6): Promise<void> => {
+        const warm: number[] = [];
+        for (let i = 0; i < count; i++) {
+          if (job.outputPath) { job.outputPath = label + '-' + i + '.bin'; }
+          const result = await linuxRuntime.runTool(context, job, files, new Cancellation(), scope);
+          expect(result.stdout.trim()).assertEqual(expected);
+          if (job.outputPath) { expect(result.bytes).assertEqual(1); }
+          const status = linuxRuntime.snapshot().history[0];
+          if (status.task?.metrics === undefined) { throw new Error('Missing Linux phase metrics'); }
+          await runner.print('linux_bench ' + label + ' sample=' + i + ' ' + JSON.stringify(status.task.metrics) + '\n');
+          if (i > 0) { warm.push(status.elapsedMs); }
+        }
+        if (warm.length) {
+          warm.sort((a, b) => a - b);
+          await runner.print('linux_bench ' + label + ' warm_median_ms=' + warm[Math.floor(warm.length / 2)] + '\n');
+        }
+      };
+      try {
+        await linuxRuntime.save({ enabled: true, allowInput: true, allowOutput: true, allowNetwork: false });
+        await sample('python', { language: 'python', source: 'print(42)' }, '42');
+        await sample('shell', { language: 'shell', source: 'printf 42' }, '42');
+        await sample('sqlite', { language: 'python',
+          source: 'import sqlite3\nprint(sqlite3.connect(":memory:").execute("select 6*7").fetchone()[0])' }, '42');
+        await sample('cpu', { language: 'python', source: 'print(sum(i%10 for i in range(100000)))' }, '450000');
+        await sample('export', { language: 'python', source: 'open("output","wb").write(b"x")', outputPath: 'output' }, '');
+        await linuxRuntime.editWorkspace(() => workspace.setPersistent(true));
+        await sample('seed', { language: 'shell',
+          source: 'dd if=/dev/zero of="$TINYBOT_PROJECT_DIR/data" bs=1048576 count=5 2>/dev/null' }, '', 1);
+        await sample('project', { language: 'python', source: 'import os\nprint(os.stat("project/data").st_size)' }, '5242880');
+      } finally {
+        try {
+          await linuxRuntime.save({ enabled: settings.enabled, allowInput: settings.allowInput,
+            allowOutput: settings.allowOutput, allowNetwork: settings.allowNetwork });
+        } finally { await fs.rmdir(path); }
+      }
+    });
+  });
+}
+
 export default function testsuite() {
+  if (abilityDelegatorRegistry.getArguments().parameters['-s class'] === 'LinuxPerformance') { performanceSuite(); return; }
   if (abilityDelegatorRegistry.getArguments().parameters['-s class'] === 'LinuxWebApp') { webAppSuite(); return; }
   describe('LinuxRuntime', () => {
     it('runsOfflineJobsAndCancelsTheGuest', 0, async () => {

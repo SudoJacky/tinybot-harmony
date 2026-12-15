@@ -41,6 +41,16 @@ In Settings → Tools and permissions → Sandbox management, choose a 30, 60, 1
 
 Enable the persistent directory for the active project to save regular files and directories in `/work/project` after successful jobs. Use the system folder picker to attach local folders to the active project or conversation. Each workspace-mode task receives fresh read-only snapshots under `/work/mounts/<name>`. Directory data is streamed through sparse disks, so available device storage determines capacity. The workspace import and export permissions also apply to these features.
 
+## Timing isolated jobs
+
+Run the explicitly selected benchmark in a fresh, dedicated test bundle with the Linux assets. It is offline and uses a disposable workspace. Follow the installation precautions below. Capture the first run separately and compare warm medians for the same device, memory, build type and power state.
+
+```sh
+hdc -t DEVICE shell aa test -b TEST_BUNDLE -m entry_test -s unittest OpenHarmonyTestRunner -s class LinuxPerformance -s timeout 600000 -w 600
+```
+
+Each `linux_bench` line contains numeric task timings. The first Python sample includes boot, including image staging if needed. The other cases exercise shell startup, SQLite, Python computation, one-byte export and repeated reads of a 5 MiB project. `queueMs` precedes `elapsedMs`. Inside execution, `guestSetupMs`, `guestRunMs` and `guestCollectMs` break down workspace preparation, child execution and collection. These are subsets of `executeMs`. Do not add guest and host totals. Diagnostic events include the same timings without source, output or arguments.
+
 ## Script and web app execution
 
 Use `{"script":"jobs/report.py","args":{"year":2026}}` to run an existing private workspace file. The suffix determines the interpreter. Use `{"skill":"linux","script":"scripts/csv_summary.py","inputPath":"data.csv"}` for a bundled script. Only enabled Skills and explicitly selected manual Skills are eligible. Every direct Skill invocation requires review and is checked again before dispatch. Inline code and file-backed tasks read the optional JSON object from `TINYBOT_ARGS`. Limit arguments to 16 KiB. Live shell commands do not accept arguments or file transfers.
