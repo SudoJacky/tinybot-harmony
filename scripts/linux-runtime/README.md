@@ -52,6 +52,12 @@ Use `{"script":"jobs/report.py","args":{"year":2026}}` to run an existing privat
 
 The guest checks the TCP listener and its owner before sending a dedicated readiness frame. The host issues a typed QMP port-forwarding command only at that point. The normal job timeout bounds startup. Once listening, the app owns the single job channel until it stops or exits. The terminal remains available. Stop or exit tears down the forwarding rule. If removal cannot be confirmed, quit Tinybot completely before continuing. The OS may suspend the process in the background. This feature is intended for local development and temporary sharing.
 
+## Saved tools, previews and panels
+
+Save a script with scalar defaults in the workbench. Each local workspace keeps its own immutable tool IDs. A saved tool receives JSON via `TINYBOT_ARGS` and has no implicit imports, project data or mounted folders. Calls from the assistant and workspace HTML files require one-time native approval. HTML files can call `await tinybot.linux.run(id, {count: 5})` from a click handler. They receive one JSON object from stdout. This bridge is unavailable to external browsers.
+
+To allow a panel to refresh without repeated prompts, enable panel access when saving the tool. Use `{"type":"linux","action":"<tool ID>"}` as the panel source. Declare the permitted inputs in the panel and supply an optional `refreshMinutes` interval from 1 to 1440 for foreground refreshes. Deleting the tool invalidates future calls. Reusing its name creates a different ID.
+
 ## Workbench
 
 On a phone, open **Browser and Linux** from the chat menu and choose **Linux terminal**. A chat receipt opens in a bottom sheet. On tablets and 2-in-1 devices, open the Linux tab alongside the chat and files. Use Ctrl+backtick to toggle the panel. Inside the terminal, Ctrl+F searches the scrollback, Ctrl+Insert or Ctrl+Shift+C copies text and Ctrl+C interrupts the foreground command. The touch key row can follow the keyboard or stay visible or hidden.
@@ -65,8 +71,14 @@ Open the Linux Console from the browser launcher or the **Open terminal** button
 
 For on-device tests, configure a separate test bundle name, use a signing profile for that name, and install the `default` and `ohosTest` HAPs with test data. Removing a test module from an installation that holds real conversations can invalidate the application's HUKS keys and leave its encrypted database unreadable. Use only the signed `default` HAP for an in-place upgrade of a user's installation and verify that an existing conversation opens afterwards. See the [device test and release checklist](../../docs/dev/release.md).
 
-The device suite exercises a Python exception, a binary SQLite round trip, a multi-file transfer with a 5 MiB binary file and an empty file, cancellation of a job with a background process, and execution of a subsequent job. It verifies publication rollback on a name conflict and restoration of a project's last successful snapshot. It also checks that an interactive shell preserves its working directory, receives terminal dimensions and interrupts a running command. Replace `TEST_BUNDLE` with the separate test bundle name and `DEVICE` with its HDC identifier.
+The offline device suite checks `tinybot-info`, JSON arguments, a Python exception, a binary SQLite round trip, a multi-file transfer with a 5 MiB binary file and an empty file, cancellation of a job with a background process, and execution of a subsequent job. It verifies publication rollback on a name conflict and restoration of a project's last successful snapshot. It also checks that an interactive shell preserves its working directory, receives terminal dimensions and interrupts a running command. Replace `TEST_BUNDLE` with the separate test bundle name and `DEVICE` with its HDC identifier.
 
 ```sh
 hdc -t DEVICE shell aa test -b TEST_BUNDLE -m entry_test -s unittest OpenHarmonyTestRunner -s timeout 240000 -w 240
+```
+
+For a separate network-enabled check, use a fresh test process and select the `LinuxWebApp` suite explicitly. It enables the NIC, starts the built-in example on loopback only, checks the HTTP response, stops it, reuses the same port and runs a normal Linux job. It restores the previous networking and enablement settings. Leave TCP port 18080 free on the device.
+
+```sh
+hdc -t DEVICE shell aa test -b TEST_BUNDLE -m entry_test -s unittest OpenHarmonyTestRunner -s class LinuxWebApp -s timeout 360000 -w 360
 ```

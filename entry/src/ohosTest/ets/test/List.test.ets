@@ -1,4 +1,8 @@
 import { abilityDelegatorRegistry } from '@kit.TestKit';
+import { application } from '@kit.AbilityKit';
+import { http } from '@kit.NetworkKit';
+import { BUILTIN_SKILL_DOCUMENTS } from '../../../main/ets/model/BuiltinSkillCatalog';
+import { webOptions } from '../../../main/ets/services/LinuxWeb';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { describe, it, expect } from '@ohos/hypium';
@@ -12,14 +16,73 @@ import { ToolResultError } from '../../../main/ets/model/ToolFailure';
 import { WorkspaceStore } from '../../../main/ets/model/WorkspaceStore';
 
 interface Result { exitCode: number; stdout: string; stderr: string; truncated: boolean; }
-interface Args { session?: string; language: string; source: string; inputPath?: string; outputPath?: string; inputPaths?: string[]; outputPaths?: string[]; }
+interface SampleArgs { count: number; }
+interface Args { args?: SampleArgs; session?: string; language: string; source: string; inputPath?: string; outputPath?: string; inputPaths?: string[]; outputPaths?: string[]; }
+
+// A separate, explicitly selected run boots a fresh VM with its NIC enabled.
+// The normal device suite stays offline. Never bind a LAN port from a test.
+function webAppSuite(): void {
+  describe('LinuxWebApp', () => {
+    it('servesTheBuiltInAppAndReleasesItsPort', 0, async () => {
+      expect(linuxRuntime.available).assertTrue();
+      const context = await application.createModuleContext(abilityDelegatorRegistry.getAbilityDelegator().getAppContext(), 'entry_test');
+      linuxRuntime.initialize(context);
+      const settings = linuxRuntime.snapshot().settings;
+      const example = BUILTIN_SKILL_DOCUMENTS.find((item) => item.name === 'linux')?.files.find((file) =>
+        file.path === 'references/server.py');
+      if (!example) { throw new Error('Missing web app example'); }
+      const files = new NativeWorkspaceFiles(context.cacheDir);
+      const web = await webOptions('18080', '8000', false);
+      const job: LinuxJob = { language: 'python', source: example.content };
+      const launch = async (): Promise<void> => {
+        const signal = new Cancellation();
+        let failure: Error | undefined;
+        const running = linuxRuntime.runTool(context, job, files, signal, undefined, undefined, web)
+          .then(() => { failure = new Error('Web app exited early'); }, (error: Error) => { failure = error; });
+        try {
+          const deadline = Date.now() + 120000;
+          while (!linuxRuntime.snapshot().webAddress) {
+            if (failure) { throw failure; }
+            if (Date.now() >= deadline) { throw new Error('Timed out waiting for the forwarded port'); }
+            await new Promise<void>((resolve) => setTimeout(resolve, 50));
+          }
+          const address = linuxRuntime.snapshot().webAddress;
+          expect(address).assertEqual('http://127.0.0.1:18080/');
+          const client = http.createHttp();
+          try {
+            const result = await client.request(address + '?c=100', {
+              usingProxy: false, usingCache: false, connectTimeout: 5000, readTimeout: 10000,
+              expectDataType: http.HttpDataType.STRING
+            });
+            expect(result.responseCode).assertEqual(200);
+            expect(String(result.result).includes('212.0 °F')).assertTrue();
+          } finally { client.destroy(); }
+        } finally {
+          signal.cancel();
+          await running;
+        }
+        if (!(failure instanceof RunCancelledError)) { throw failure ?? new Error('Missing cancellation acknowledgement'); }
+        expect(linuxRuntime.snapshot().webAddress).assertEqual('');
+      };
+      await linuxRuntime.save({ enabled: true, allowNetwork: true });
+      try {
+        await launch();
+        await launch(); // A stale forwarding rule would fail to bind the same address.
+        await linuxRuntime.selfTest(context);
+      } finally {
+        await linuxRuntime.save({ enabled: settings.enabled, allowNetwork: settings.allowNetwork });
+      }
+    });
+  });
+}
 
 export default function testsuite() {
+  if (abilityDelegatorRegistry.getArguments().parameters['-s class'] === 'LinuxWebApp') { webAppSuite(); return; }
   describe('LinuxRuntime', () => {
     it('runsOfflineJobsAndCancelsTheGuest', 0, async () => {
       expect(linuxRuntime.available).assertTrue();
       const runner = abilityDelegatorRegistry.getAbilityDelegator();
-      const context = runner.getAppContext().createModuleContext('entry_test');
+      const context = await application.createModuleContext(runner.getAppContext(), 'entry_test');
       linuxRuntime.initialize(context);
       const dir = context.cacheDir + '/test-' + util.generateRandomUUID();
       await fs.mkdir(dir);
@@ -41,6 +104,11 @@ export default function testsuite() {
         expect(failure?.stderr.includes('AssertionError: red test')).assertTrue();
         const coldMs = Date.now() - start;
         await runner.print('Cold Python error and stderr: ' + coldMs + ' ms\n');
+        const info = await run({ language: 'shell', source: 'tinybot-info' });
+        expect(info.stdout.includes('"sqlite"')).assertTrue();
+        const sample = await run({ language: 'python', args: { count: 21 }, source:
+          'import os,json\nprint(json.loads(os.environ["TINYBOT_ARGS"])["count"] * 2)' });
+        expect(sample.stdout.trim()).assertEqual('42');
         const large = await run({ session: 'workspace', language: 'shell',
           source: 'dd if=/dev/zero bs=64k count=512 2>/dev/null && printf workspace-ok >&2' });
         expect(large.stdout.length).assertEqual(16 * 1024);
@@ -87,7 +155,7 @@ export default function testsuite() {
     });
 
     it('sharesTheGuestAndPreservesTheInteractiveShell', 0, async () => {
-      const context = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().createModuleContext('entry_test');
+      const context = await application.createModuleContext(abilityDelegatorRegistry.getAbilityDelegator().getAppContext(), 'entry_test');
       linuxRuntime.initialize(context);
       const stop = new Cancellation();
       let ready = false;
@@ -164,7 +232,7 @@ export default function testsuite() {
 
     it('restoresOnlySuccessfulProjectJobs', 0, async () => {
       const runner = abilityDelegatorRegistry.getAbilityDelegator();
-      const context = runner.getAppContext().createModuleContext('entry_test');
+      const context = await application.createModuleContext(runner.getAppContext(), 'entry_test');
       linuxRuntime.initialize(context);
       const scope: LinuxWorkspaceScope = { id: 'linux-test-' + util.generateRandomUUID(), project: true };
       const workspaces = new WorkspaceStore(context.getApplicationContext().filesDir);

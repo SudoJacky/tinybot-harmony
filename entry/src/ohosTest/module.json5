@@ -2,6 +2,7 @@
   "module": {
     "name": "entry_test",
     "type": "feature",
+    "requestPermissions": [{ "name": "ohos.permission.INTERNET" }],
     "deviceTypes": ["phone", "tablet", "2in1"],
     "deliveryWithInstall": true,
     "installationFree": false
