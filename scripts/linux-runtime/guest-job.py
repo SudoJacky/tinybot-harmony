@@ -13,9 +13,9 @@ import time
 if __name__ == "__main__":
     sys.path.insert(0, "/")  # Allow direct isolated invocation on the guest.
 
-from linux_protocol import CapturedOutput, HALF, load_request, pending_bytes, read_exact, store_result, write_all
+from linux_protocol import CapturedOutput, encode_result, pending_bytes, read_exact, uses_exchange, write_all
 
-TREE_OFFSET = 2 * HALF
+TREE_OFFSET = 4 * 1024 * 1024
 FILE_LIMIT = 128 * 1024 * 1024
 CHUNK = 1024 * 1024
 GUEST_USER = 65534
@@ -253,14 +253,15 @@ def run_job(request, disk, output=None):
     for length in (project, mounts):
         if length is not None and (type(length) is not int or length < 0):
             raise ValueError("invalid Linux directory stream length")
-    capacity = disk.seek(0, os.SEEK_END)
-    if TREE_OFFSET + (project or 0) + (mounts or 0) + sum(lengths) > capacity:
-        raise ValueError("Linux directory stream exceeds the exchange disk")
+    if disk is not None:
+        capacity = disk.seek(0, os.SEEK_END)
+        if TREE_OFFSET + (project or 0) + (mounts or 0) + sum(lengths) > capacity:
+            raise ValueError("Linux directory stream exceeds the exchange disk")
+        disk.seek(TREE_OFFSET)
     on_disk = project is not None or mounts is not None or bool(outputs) or sum(lengths) > 8 * 1024 * 1024
     prepare_workspace(on_disk)
     os.chdir("/work")
     env = job_environment(request)
-    disk.seek(TREE_OFFSET)
     if project is not None:
         restore_tree(disk, project, "project", writable=True)
         env["TINYBOT_PROJECT_DIR"] = "/work/project"
@@ -274,7 +275,7 @@ def run_job(request, disk, output=None):
     running = time.monotonic_ns()
     receipt = run_captured(program + ["task"], env, output)
     collecting = time.monotonic_ns()
-    if receipt["exitCode"] == 0:
+    if receipt["exitCode"] == 0 and disk is not None:
         disk.seek(TREE_OFFSET)
         if project is not None:
             receipt["projectBytes"] = collect_tree("project", disk)
@@ -285,16 +286,17 @@ def run_job(request, disk, output=None):
     return receipt
 
 
-def main(output=None):
-    subprocess.run(["/bin/busybox", "mount", "--make-rprivate", "/"], check=True)
-    subprocess.run(["/bin/busybox", "mount", "-t", "proc", "proc", "/proc"], check=True)
-    with open("/dev/vdb", "r+b", buffering=0) as disk:
-        try:
-            result = run_job(load_request(disk), disk, output)
-        except Exception as error:
-            result = {"error": str(error)}
-        store_result(disk, result)
-
-
-if __name__ == "__main__":
-    main()
+def main(request, output, response):
+    try:
+        subprocess.run(["/bin/busybox", "mount", "--make-rprivate", "/"], check=True)
+        subprocess.run(["/bin/busybox", "mount", "-t", "proc", "proc", "/proc"], check=True)
+        if uses_exchange(request):
+            with open("/dev/vdb", "r+b", buffering=0) as disk:
+                result = run_job(request, disk, output)
+                if "sizes" in result or "projectBytes" in result:
+                    os.fsync(disk.fileno())
+        else:
+            result = run_job(request, None, output)
+    except Exception as error:
+        result = {"error": str(error)}
+    write_all(response, encode_result(result))

@@ -4,7 +4,9 @@ import { socket } from '@kit.NetworkKit';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation } from './Cancellation';
 
-const READY: number[] = [84, 66, 67, 50]; // TBC2
+const READY: number[] = [84, 66, 67, 51]; // TBC3
+const ENVELOPE: number = 8;
+const MAX_ENVELOPE: number = 2 * 1024 * 1024;
 const CHUNK: number = 16384;
 const INPUT_LIMIT: number = 128 * 1024;
 
@@ -30,6 +32,7 @@ export class LinuxSerial {
   private headerBytes: number = 0;
   private payload?: Uint8Array;
   private payloadBytes: number = 0;
+  private receipt?: (frame: Uint8Array) => void;
   private jobOutput?: (frame: Uint8Array) => void;
   private webStatus?: (status: number) => void;
   private jobDone?: (error?: Error, busy?: string) => void;
@@ -64,7 +67,7 @@ export class LinuxSerial {
       }
       const kind = this.header[0];
       const size = this.header[1] | (this.header[2] << 8);
-      if (!((kind === 1 || kind === 6) && size > 0 && size <= CHUNK || (kind === 3 || kind === 7) && size === 1)) {
+      if (!((kind === 1 || kind === 6 || kind === ENVELOPE) && size > 0 && size <= CHUNK || (kind === 3 || kind === 7) && size === 1)) {
         this.fail(new Error('Invalid Linux runtime frame'));
         return;
       }
@@ -87,11 +90,16 @@ export class LinuxSerial {
       this.headerBytes = 0;
       if (kind === 1) { this.events.output(frame); }
       else if (kind === 6) { this.jobOutput?.(frame); }
+      else if (kind === ENVELOPE) {
+        if (!this.receipt) { this.fail(new Error('Unexpected Linux response')); return; }
+        this.receipt(frame);
+      }
       else if (kind === 7) {
         if (!this.webStatus) { this.fail(new Error('Unexpected Linux listener status')); return; }
         this.webStatus(frame[0]);
       }
-      else if (this.jobDone) {
+      else {
+        if (!this.jobDone) { this.fail(new Error('Unexpected Linux task status')); return; }
         const status = frame[0];
         if (status > 4) { this.fail(new Error('Invalid Linux task status')); return; }
         const reasons: string[] = ['', '', 'The terminal has an unfinished input line.',
@@ -165,10 +173,16 @@ export class LinuxSerial {
     this.events.failed(error);
   }
 
-  async runJob(signal: Cancellation, seconds: number, shared: boolean, output?: (frame: Uint8Array) => void,
-    web?: WebLaunch): Promise<void> {
+  async runJob(signal: Cancellation, seconds: number, shared: boolean, request: string,
+    output?: (frame: Uint8Array) => void, web?: WebLaunch): Promise<string> {
     signal.check();
     if (!this.ready || this.stopping || this.jobDone) { throw new Error('Linux job channel unavailable'); }
+    const packet = new util.TextEncoder().encodeInto(request);
+    if (!packet.length || packet.length > MAX_ENVELOPE) {
+      throw new ToolFailure('LIMIT_EXCEEDED', 'Invalid Linux request size', 'reduce_input');
+    }
+    const parts: Uint8Array[] = [];
+    let received = 0;
     let abort: Error | undefined;
     let opening: Promise<void> | undefined;
     let watchdog: number = -1;
@@ -187,11 +201,17 @@ export class LinuxSerial {
       'Linux task exceeded ' + seconds + ' seconds')), seconds * 1000);
     try {
       await new Promise<void>((resolve, reject) => {
+        this.receipt = (frame: Uint8Array): void => {
+          received += frame.length;
+          if (received > MAX_ENVELOPE) { this.fail(new Error('Oversized Linux response')); return; }
+          parts.push(frame);
+        };
         this.jobOutput = (frame: Uint8Array): void => {
           if (shared) { this.events.output(frame); }
           output?.(frame);
         };
         this.jobDone = (error?: Error, busy?: string): void => {
+          this.receipt = undefined;
           this.jobOutput = undefined;
           this.webStatus = undefined;
           this.jobDone = undefined;
@@ -199,6 +219,9 @@ export class LinuxSerial {
           else if (busy) { reject(new ToolFailure('BUSY', busy, 'wait_then_check')); }
           else { resolve(); }
         };
+        // Each message is queued as one contiguous sequence, ahead of its start
+        // frame and any cancellation. UTF-8 characters may straddle frames.
+        this.queue(ENVELOPE, packet).catch((error: Error) => this.fail(error));
         if (web) {
           // Only a trusted supervisor frame can remove the normal task deadline.
           this.webStatus = (status: number): void => {
@@ -220,6 +243,11 @@ export class LinuxSerial {
       // Never remove a rule before an in-flight hostfwd_add has settled.
       await opening;
     }
+    if (!received) { throw new Error('Missing Linux task response'); }
+    const bytes = new Uint8Array(received);
+    let offset = 0;
+    for (const part of parts) { bytes.set(part, offset); offset += part.length; }
+    return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
   }
 
   async close(): Promise<void> {

@@ -18,7 +18,7 @@ class LocalSocket {
 }
 
 const platform = {
-  '@kit.ArkTS': { util: { TextDecoder: class { decodeToString(bytes) { return new TextDecoder().decode(bytes); } }, TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value); } } } },
+  '@kit.ArkTS': { util: { TextDecoder: class { static create() { return new this(); } decodeToString(bytes) { return new TextDecoder().decode(bytes); } }, TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value); } } } },
   '@kit.NetworkKit': { socket: { constructLocalSocketInstance: () => new LocalSocket() } },
   '@kit.CoreFileKit': { fileIo: { access: async name => name.endsWith('/tty') || name.endsWith('/qmp') } }
 };
@@ -51,7 +51,7 @@ async function main() {
   await stream.input('ignored before handshake');
   assert.equal(tty.sent.length, 0);
   tty.emit([84, 66]);
-  tty.emit([67, 50, 1, 3]);
+  tty.emit([67, 51, 1, 3]);
   tty.emit([0, 0xe7, 0x8c, 0xab]);
   assert.deepEqual(events, ['ready']);
   assert.equal(Buffer.concat(output).toString(), '猫');
@@ -74,22 +74,37 @@ async function main() {
   assert.equal(tty.sent.at(-1).subarray(3).toString(), 'still connected');
   const transcript = [];
   const record = bytes => transcript.push(Buffer.from(bytes).toString());
-  const job = stream.runJob(new Cancellation(), 30, true, record);
+  const job = stream.runJob(new Cancellation(), 30, true, '{}', record);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([...tty.sent.at(-1)], [5, 1, 0, 0]);
   tty.emit([1, 1, 0, 65, 6, 2, 0, 66]);
-  tty.emit([67, 3, 1, 0, 0, 1, 1, 0, 68]);
-  await job;
+  assert.equal(tty.sent.at(-2).subarray(3).toString(), '{}');
+  assert.equal(tty.sent.at(-2)[0], 8);
+  tty.emit([67, 8, 1, 0, 0xe7, 8, 2, 0, 0x8c]);
+  tty.emit([0xab, 3, 1, 0, 0, 1, 1, 0, 68]);
+  assert.equal(await job, '猫');
   assert.deepEqual(transcript, ['BC']);
   assert.deepEqual(output.slice(-3).map(bytes => bytes.toString()), ['A', 'BC', 'D']);
-  const privateJob = stream.runJob(new Cancellation(), 30, false, record);
-  tty.emit([6, 1, 0, 69, 3, 1, 0, 0]);
-  await privateJob;
+  const long = 'a'.repeat(16383) + '猫'.repeat(24000);
+  const start = tty.sent.length;
+  const privateJob = stream.runJob(new Cancellation(), 30, false, long, record);
+  await new Promise(resolve => setImmediate(resolve));
+  const parts = tty.sent.slice(start, -1);
+  assert.ok(parts.length > 1 && parts.every(p => p[0] === 8 && p.length <= 16387));
+  assert.equal(Buffer.concat(parts.map(p=>p.subarray(3))).toString(), long);
+  tty.emit([6, 1, 0, 69]);
+  for (const part of parts) tty.emit(part);
+  tty.emit([3, 1, 0, 0]);
+  assert.equal(await privateJob, long);
+  const missing = stream.runJob(new Cancellation(), 30, false, '{}');
+  tty.emit([3, 1, 0, 0]);
+  await assert.rejects(missing,/Missing Linux task response/);
+  await assert.rejects(stream.runJob(new Cancellation(), 30, false, 'x'.repeat(2097153)), {code:'LIMIT_EXCEEDED'});
   assert.deepEqual(transcript, ['BC', 'E']);
   assert.equal(output.at(-1).toString(), 'D');
   const web = new Cancellation();
   let releaseOpening;
-  const serving = stream.runJob(web, 30, false, record, { port: 8000, listen() {
+  const serving = stream.runJob(web, 30, false, '{}', record, { port: 8000, listen() {
     return new Promise(resolve => { releaseOpening = resolve; });
   } });
   await new Promise(resolve => setImmediate(resolve));
@@ -105,22 +120,22 @@ async function main() {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(settled, false, 'Cleanup must wait for an in-flight port open');
   releaseOpening(); await stopped;
-  const rejected = stream.runJob(new Cancellation(), 30, false, record, { port: 8000,
+  const rejected = stream.runJob(new Cancellation(), 30, false, '{}', record, { port: 8000,
     async listen() { throw new Error('Port already in use'); } });
   tty.emit([7, 1, 0, 1]);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([...tty.sent.at(-1)], [4, 1, 0, 0]);
   tty.emit([3, 1, 0, 1]);
   await assert.rejects(rejected, /Port already in use/);
-  const lost = stream.runJob(new Cancellation(), 30, false, record, { port: 8000, async listen() {} });
+  const lost = stream.runJob(new Cancellation(), 30, false, '{}', record, { port: 8000, async listen() {} });
   tty.emit([7, 1, 0, 1, 7, 1, 0, 2, 3, 1, 0, 1]);
   await assert.rejects(lost, /listener closed/);
-  const busy = stream.runJob(new Cancellation(), 30, true);
+  const busy = stream.runJob(new Cancellation(), 30, true, '{}');
   await new Promise(resolve => setImmediate(resolve));
   tty.emit([3, 1, 0, 2]);
   await assert.rejects(busy, { code: 'BUSY', message: /unfinished input/ });
   const stop = new Cancellation();
-  const interrupted = stream.runJob(stop, 30, false);
+  const interrupted = stream.runJob(stop, 30, false, '{}');
   stop.cancel();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([...tty.sent.at(-1)], [4, 1, 0, 0]);

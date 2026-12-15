@@ -5,9 +5,8 @@ import os
 import struct
 import termios
 
-HALF = 2 * 1024 * 1024
+MAX_ENVELOPE = 2 * 1024 * 1024
 LOG_LIMIT = 16 * 1024
-HEADER = struct.Struct("<4sI")
 
 
 class CapturedOutput:
@@ -59,18 +58,12 @@ def write_all(stream, data):
         pending = pending[written:]
 
 
-def load_request(disk):
-    magic, size = HEADER.unpack(read_exact(disk, HEADER.size))
-    if magic != b"TBJ3" or not 0 < size <= HALF - HEADER.size:
-        raise ValueError("invalid request frame")
-    return json.loads(read_exact(disk, size))
+def uses_exchange(request):
+    return any(key in request for key in ("projectBytes", "mountBytes", "inputs", "outputs"))
 
 
-def store_result(disk, result):
-    data = json.dumps(result, ensure_ascii=False).encode()
-    if len(data) > HALF - HEADER.size:
-        raise ValueError("response exceeds exchange disk")
-    os.fsync(disk.fileno())
-    disk.seek(HALF)
-    write_all(disk, HEADER.pack(b"TBR3", len(data)) + data)
-    os.fsync(disk.fileno())
+def encode_result(result):
+    data = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(data) > MAX_ENVELOPE:
+        raise ValueError("Linux receipt too large")
+    return data

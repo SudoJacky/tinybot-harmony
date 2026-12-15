@@ -2,7 +2,7 @@
 from contextlib import ExitStack, redirect_stdout
 from http.client import HTTPConnection
 from http.server import HTTPServer
-from io import StringIO
+from io import BytesIO, StringIO
 from tempfile import TemporaryDirectory
 from threading import Thread
 import json
@@ -12,7 +12,7 @@ import runpy
 import sys
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, mock_open, patch
 
 
 ROOT = Path(__file__).resolve().parent
@@ -32,6 +32,45 @@ def guest(name):
 
 
 EXAMPLES = ROOT.parents[1] / 'skills' / 'linux'
+
+
+class SerialTest(unittest.TestCase):
+    def test_multipart_request(self):
+        console = guest("console")
+        data = json.dumps({"language": "python", "source": "猫" * 12000}, ensure_ascii=False).encode()
+        frame = console["HEADER"]
+        stream = b"".join(frame.pack(8, len(data[i:i+16384])) + data[i:i+16384]
+                          for i in range(0, len(data), 16384)) + frame.pack(3, 1) + b"\0"
+        commands, received = [], bytearray()
+
+        def control(kind, payload=None):
+            if kind == 8:
+                received.extend(payload)
+            else:
+                commands.append(kind)
+
+        pending = bytearray()
+        for index in range(0, len(stream), 31):
+            pending.extend(stream[index:index+31])
+            console["handle_frames"](pending, None, None, control)
+        self.assertEqual((pending, received, commands), (b"", data, [3]))
+        for size in (0, 16385):
+            with self.assertRaises(ValueError):
+                console["handle_frames"](bytearray(frame.pack(8, size)), None, None, control)
+
+    def test_no_control_disk(self):
+        job = guest("job")
+        namespace = job["main"].__globals__
+        opening = mock_open()
+        runner = Mock(return_value={"stdout": "猫", "stderr": "", "exitCode": 0, "truncated": False})
+        response = BytesIO()
+        with patch.dict(namespace, {"os": Mock(), "subprocess": Mock(), "open": opening, "run_captured": runner}):
+            job["main"]({"language": "shell", "source": "echo test"}, None, response)
+        opening.assert_called_once_with("task", "x", encoding="utf-8")
+        self.assertEqual(json.loads(response.getvalue())["stdout"], "猫")
+        self.assertFalse(json.loads(response.getvalue())["scratchDisk"])
+        for key in ("inputs", "outputs", "projectBytes", "mountBytes"):
+            self.assertTrue(job["uses_exchange"]({key: 0}))
 
 
 class ExampleTest(unittest.TestCase):

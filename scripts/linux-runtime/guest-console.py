@@ -16,6 +16,7 @@ RUN_SHELL = 5
 RUN_JOB = 3
 JOB_OUTPUT = 6
 RUN_WEB = 7
+ENVELOPE = 8
 CANCEL_JOB = 4
 INPUT = 1
 RESIZE = 2
@@ -26,7 +27,7 @@ QUEUE = 256 * 1024
 def handle_frames(pending, input_data, resize, control):
     while len(pending) >= HEADER.size:
         kind, size = HEADER.unpack_from(pending)
-        if not ((kind == INPUT and 0 < size <= CHUNK) or (kind == RESIZE and size == SIZE.size)
+        if not ((kind in (INPUT, ENVELOPE) and 0 < size <= CHUNK) or (kind == RESIZE and size == SIZE.size)
                 or (kind in (RUN_JOB, CANCEL_JOB, RUN_SHELL) and size == 1) or (kind == RUN_WEB and size == 2)):
             raise ValueError("invalid Linux console frame")
         end = HEADER.size + size
@@ -34,6 +35,8 @@ def handle_frames(pending, input_data, resize, control):
             return
         if kind == INPUT:
             input_data(pending[HEADER.size:end])
+        elif kind == ENVELOPE:
+            control(kind, pending[HEADER.size:end])
         elif kind == RESIZE:
             columns, rows = SIZE.unpack_from(pending, HEADER.size)
             if not 2 <= columns <= 500 or not 2 <= rows <= 300:
@@ -121,7 +124,7 @@ def kill_process(pid):
     os.kill(pid, _signal.SIGKILL)
 
 
-def start_job(output_fd):
+def start_job(output_fd, reply_fd, request):
     # Cache only trusted, read-only modules in the supervisor. The first call
     # loads subprocess and the protocol once. Per-task state is created after
     # fork and user programs still exec in a new unprivileged process.
@@ -144,9 +147,10 @@ def start_job(output_fd):
                 # Give the worker the same clean descriptor table it would
                 # inherit across exec.
                 os.dup2(output_fd, 3)
-                os.closerange(4, os.sysconf("SC_OPEN_MAX"))
-                with os.fdopen(3, "wb", buffering=0) as stream:
-                    run_job(stream)
+                os.dup2(reply_fd, 4)
+                os.closerange(5, os.sysconf("SC_OPEN_MAX"))
+                with os.fdopen(3, "wb", buffering=0) as stream, os.fdopen(4, "wb", buffering=0) as reply:
+                    run_job(request, stream, reply)
                 os._exit(0)
             except BaseException:
                 sys.excepthook(*sys.exc_info())
@@ -212,6 +216,9 @@ def main():
     shell_pid, master = start_shell(serial, window)
     frames, to_shell, to_host = bytearray(), bytearray(), bytearray()
     job = job_done = job_output = shared = None
+    packet = bytearray()
+    reply = None
+    exchange = False
     web_port = 0
     web_ready = False
     next_web_check = 0.0
@@ -265,22 +272,28 @@ def main():
             result = shared.result(task_output, shell_exit)
             if not result:
                 return
-            flush_disk("/dev/vdb")
-            to_host.extend(HEADER.pack(RUN_JOB, 1) + bytes([0]))
+            finish(result)
         except (ValueError, OSError) as error:
             task_error(error)
         shared.close(background)
         shared = None
 
-    def task_error(error):
-        from linux_protocol import store_result
-        with open("/dev/vdb", "r+b", buffering=0) as disk:
-            store_result(disk, {"error": str(error)})
-        flush_disk("/dev/vdb")
-        to_host.extend(HEADER.pack(RUN_JOB, 1) + bytes([0]))
+    def finish(result):
+        from linux_protocol import encode_result
+        output(encode_result(result), ENVELOPE)
+        output(b"\0", RUN_JOB)
 
-    def control(kind, port=0):
-        nonlocal job, job_done, job_output, shared, web_port, web_ready, next_web_check
+    def task_error(error):
+        finish({"error": str(error)})
+
+    def control(kind, value=0):
+        nonlocal job, job_done, job_output, shared, web_port, web_ready, next_web_check, reply, exchange
+        if kind == ENVELOPE:
+            from linux_protocol import MAX_ENVELOPE
+            if job is not None or shared is not None or len(packet) + len(value) > MAX_ENVELOPE:
+                raise ValueError("unexpected Linux request fragment")
+            packet.extend(value)
+            return
         if kind == CANCEL_JOB:
             web_port = 0
             if job is not None:
@@ -290,20 +303,34 @@ def main():
             return
         if job is not None or shared is not None:
             raise RuntimeError("job already active")
-        flush_disk("/dev/vdb")
+        import json
+        from linux_protocol import uses_exchange
+        try:
+            request = json.loads(packet)
+        finally:
+            packet.clear()
+        exchange = uses_exchange(request)
         if kind in (RUN_JOB, RUN_WEB):
+            if exchange:
+                flush_disk("/dev/vdb")
             try:
+                # Only the trusted supervisor and isolated PID 1 share this
+                # anonymous in-memory file. User stdout can never forge a receipt.
+                reply = os.fdopen(os.memfd_create("linux-receipt"), "w+b", buffering=0)
                 reader, writer = os.pipe()
                 try:
-                    job, job_done = start_job(writer)
+                    job, job_done = start_job(writer, reply.fileno(), request)
                     job_output = reader
-                    web_port, web_ready, next_web_check = port, False, 0.0
+                    web_port, web_ready, next_web_check = value, False, 0.0
                 except BaseException:
                     os.close(reader)
                     raise
                 finally:
                     os.close(writer)
             except OSError as error:
+                if reply is not None:
+                    reply.close()
+                    reply = None
                 task_error(error)
         elif not idle_prompt() or time.monotonic() - last_input < 0.12:
             reason = 2 if editing else (3 if to_shell or time.monotonic() - last_input < 0.12 else 4)
@@ -311,14 +338,14 @@ def main():
         else:
             from linux_shell_task import ShellTask
             try:
-                shared = ShellTask(discard_fd)
+                shared = ShellTask(discard_fd, request)
                 to_shell.extend(shared.command)
             except (ValueError, OSError, KeyError) as error:
                 task_error(error)
 
     while True:
         if not ready and idle_prompt():
-            to_host[:0] = b"TBC2"
+            to_host[:0] = b"TBC3"
             ready = True
         reads = [serial] if len(to_shell) < QUEUE else []
         delay = max(0.0, next_pty_read - time.monotonic()) if next_pty_read else 0.0
@@ -380,9 +407,15 @@ def main():
                 os.close(job_done)
                 job = job_done = None
                 web_port = 0
-                flush_disk("/dev/vdc")
-                flush_disk("/dev/vdb")
-                to_host.extend(HEADER.pack(RUN_JOB, 1) + bytes([0 if status == 0 else 1]))
+                if exchange:
+                    flush_disk("/dev/vdc")
+                    flush_disk("/dev/vdb")
+                with reply:
+                    if status == 0:
+                        reply.seek(0)
+                        output(reply.read(), ENVELOPE)
+                reply = None
+                output(bytes([0 if status == 0 else 1]), RUN_JOB)
                 continue
             if fd in background:
                 if not os.splice(fd, discard_fd, 65536):

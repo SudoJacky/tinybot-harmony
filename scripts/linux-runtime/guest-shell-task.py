@@ -2,7 +2,7 @@
 import os
 import time
 from contextlib import ExitStack, contextmanager
-from linux_protocol import CapturedOutput, LOG_LIMIT, load_request, pending_bytes, store_result
+from linux_protocol import CapturedOutput, LOG_LIMIT, pending_bytes
 
 SHELL_OWNER_ID = 65533  # VM-side UID and GID of the terminal namespace’s root.
 
@@ -37,9 +37,7 @@ def command_directory():
 
 
 class ShellTask:
-    def __init__(self, discard_fd):
-        with open("/dev/vdb", "rb", buffering=0) as disk:
-            request = load_request(disk)
+    def __init__(self, discard_fd, request):
         # Only cancellation needs parentage. At submission a PID snapshot is enough.
         self.previous = {int(pid) for pid in os.listdir("/proc") if pid.isdigit()}
         self.cancelled_at = None
@@ -120,6 +118,4 @@ class ShellTask:
         result = self.capture.receipt(code)
         if self.capture.truncated:
             output(f"\r\n[Tinybot: output limited to {LOG_LIMIT // 1024} KiB per stream]\r\n".encode())
-        with open("/dev/vdb", "r+b", buffering=0) as disk:
-            store_result(disk, result)
         return result

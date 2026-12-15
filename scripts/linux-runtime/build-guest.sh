@@ -75,5 +75,5 @@ if [[ ! -f "$out/kernel" ]] || ! echo "$kernel_sha  $out/kernel" | sha256sum --c
   echo "$kernel_sha  kernel" | sha256sum -c -
   install -m 0644 kernel "$out/kernel"
 fi
-install -m 0644 root.qcow2 "$out/root-v8-apps.qcow2"
-sha256sum "$out/root-v8-apps.qcow2" "$out/kernel"
+install -m 0644 root.qcow2 "$out/root-v9-fast.qcow2"
+sha256sum "$out/root-v9-fast.qcow2" "$out/kernel"

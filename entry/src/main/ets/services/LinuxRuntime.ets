@@ -11,7 +11,7 @@ import { ToolFailure, ToolResultError } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from './Cancellation';
 import { LinuxControl } from './LinuxControl';
 import { linuxImageSize, prepareLinuxImages } from './LinuxAssets';
-import { createLinuxDisks, LINUX_TREE_OFFSET, readLinuxResponse, resetLinuxDisk, writeLinuxRequest } from './LinuxExchange';
+import { createLinuxDisks, LINUX_TREE_OFFSET, resetLinuxDisk } from './LinuxExchange';
 import { LinuxWebOptions, validateWebOptions, verifyWebAddress, WEB_LOOPBACK, webUrl } from './LinuxWeb';
 import { LinuxSerial, LinuxSerialEvents, WebLaunch } from './LinuxSerial';
 import { LinuxWorkspace, LinuxWorkspaceScope } from './LinuxWorkspace';
@@ -577,54 +577,58 @@ class LinuxRuntime {
     metrics.bootMs = preparing - started;
     signal.check();
     const dir = context.cacheDir + EMBEDDED_CACHE;
-    const disk = await fs.open(dir + '/exchange', fs.OpenMode.READ_WRITE);
-    metrics.diskExchange = true;
-    const fd = disk.fd;
+    const config = workspace && this.settings.allowInput ? await workspace.config() : undefined;
+    const persistent = scope?.project && config?.persistent && this.settings.allowOutput;
+    const exchange = !!(persistent || config?.mounts.length || transfer.inputs.length || transfer.outputs.length);
+    metrics.diskExchange = exchange;
+    const disk = exchange ? await fs.open(dir + '/exchange', fs.OpenMode.READ_WRITE) : undefined;
     try {
-      if (scope && workspace && this.settings.allowInput) {
-        const config = await workspace.config();
-        if (scope.project && config.persistent && this.settings.allowOutput) {
-          request.projectBytes = await workspace.packProject(fd, signal);
+      if (disk && workspace && config) {
+        if (persistent) {
+          request.projectBytes = await workspace.packProject(disk.fd, signal);
         }
         if (config.mounts.length > 0) {
-          request.mountBytes = await workspace.packMounts(config.mounts, fd, LINUX_TREE_OFFSET + (request.projectBytes ?? 0), signal);
+          request.mountBytes = await workspace.packMounts(config.mounts, disk.fd, LINUX_TREE_OFFSET + (request.projectBytes ?? 0), signal);
         }
       }
-      if (files && transfer.inputs.length) {
+      if (disk && files && transfer.inputs.length) {
         const offset = LINUX_TREE_OFFSET + (request.projectBytes ?? 0) + (request.mountBytes ?? 0);
-        request.inputs = await transfer.pack(files, fd, offset, this.diskBytes, signal);
+        request.inputs = await transfer.pack(files, disk.fd, offset, this.diskBytes, signal);
       }
       signal.check();
-      await writeLinuxRequest(fd, JSON.stringify(request));
+      if (disk && (request.projectBytes || request.mountBytes || request.inputs)) { await fs.fsync(disk.fd); }
       if (job.verify) { await job.verify(); }
       signal.check();
       const dispatch = Date.now();
       metrics.projectReadBytes = request.projectBytes;
       metrics.prepareMs = dispatch - preparing;
       this.terminalInUse = shared;
-      try { this.publish(); await this.serial.runJob(signal, this.settings.timeoutSeconds, shared, output, web); }
+      let json: string;
+      try {
+        this.publish();
+        json = await this.serial.runJob(signal, this.settings.timeoutSeconds, shared, JSON.stringify(request), output, web);
+      }
       finally { metrics.executeMs = Date.now() - dispatch; this.terminalInUse = false; this.publish(); }
       signal.check();
       const publishing = Date.now();
       try {
-        const json = await readLinuxResponse(fd);
-        return await this.finishJob(json, request, transfer, signal, fd, files, workspace);
+        return await this.finishJob(json, request, transfer, signal, disk?.fd, files, workspace);
       } finally { metrics.publishMs = Date.now() - publishing; }
     } finally {
       const cleaning = Date.now();
       try {
-        if (!this.fault) {
-          await resetLinuxDisk(fd, this.diskBytes);
+        if (disk && !this.fault) {
+          await resetLinuxDisk(disk.fd, this.diskBytes);
           if (request.projectBytes !== undefined || request.mountBytes !== undefined || request.inputs || request.outputs) {
             const scratch = await fs.open(dir + '/workspace', fs.OpenMode.READ_WRITE);
             try { await resetLinuxDisk(scratch.fd, this.diskBytes); } finally { await fs.close(scratch); }
           }
         }
-      } finally { await fs.close(disk); metrics.cleanupMs = Date.now() - cleaning; }
+      } finally { if (disk) { await fs.close(disk); } metrics.cleanupMs = Date.now() - cleaning; }
     }
   }
 
-  private async finishJob(json: string, request: GuestRequest, transfer: LinuxTransfer, signal: Cancellation, fd: number,
+  private async finishJob(json: string, request: GuestRequest, transfer: LinuxTransfer, signal: Cancellation, fd?: number,
     files?: StreamingJobWorkspace, workspace?: LinuxWorkspace): Promise<LinuxReceipt> {
     const result = JSON.parse(json) as GuestResponse;
     const metrics = this.queue.running!.metrics!;
@@ -640,6 +644,12 @@ class LinuxRuntime {
     }
     const receipt: LinuxReceipt = { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated };
     if (receipt.exitCode !== 0) { throw new ToolResultError(JSON.stringify(receipt), 'EXECUTION_FAILED', 'fix_code'); }
+    if (fd === undefined) {
+      if (transfer.outputs.length || request.projectBytes !== undefined || result.projectBytes !== undefined || result.sizes) {
+        throw new ToolFailure('INVALID_RESPONSE', 'Unexpected file receipt for an in-memory task.', 'inspect_result_before_retry');
+      }
+      return receipt;
+    }
     if (request.projectBytes !== undefined && (result.projectBytes === undefined || !Number.isSafeInteger(result.projectBytes) ||
       result.projectBytes < 0 || result.projectBytes > (await fs.stat(fd)).size - LINUX_TREE_OFFSET)) {
       throw new ToolFailure('INVALID_RESPONSE', 'Missing Linux project snapshot.', 'inspect_result_before_retry');

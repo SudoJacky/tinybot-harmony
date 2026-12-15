@@ -65,9 +65,8 @@ function inspectTree(disk, offset, length) {
   return files;
 }
 
-function executeGuest(disk) {
-  assert.equal(disk.toString('ascii', 0, 4), 'TBJ3');
-  const request = JSON.parse(disk.toString('utf8', 8, 8 + disk.readUInt32LE(4)));
+function executeGuest(disk, json) {
+  const request = JSON.parse(json);
   const project = request.projectBytes === undefined ? undefined : inspectTree(disk, TREE_OFFSET, request.projectBytes);
   const mounts = request.mountBytes === undefined ? undefined :
     inspectTree(disk, TREE_OFFSET + (request.projectBytes ?? 0), request.mountBytes);
@@ -92,10 +91,7 @@ function executeGuest(disk) {
     result.sizes = request.source === 'bad-size' ? [Number.MAX_SAFE_INTEGER] : payload.map(item => item.length);
     Buffer.concat(payload).copy(disk, TREE_OFFSET + (result.projectBytes ?? 0));
   }
-  const response = Buffer.from(JSON.stringify(result));
-  disk.write('TBR3', 2 * MIB);
-  disk.writeUInt32LE(response.length, 2 * MIB + 4);
-  response.copy(disk, 2 * MIB + 8);
+  return JSON.stringify(result);
 }
 
 function info(file) {
@@ -207,7 +203,7 @@ const platform = {
     async close() {}
     fail(error) { this.events.failed(error); }
     async input(value) { terminalInput.push(value); }
-    async runJob(signal, seconds, shared, output, web) {
+    async runJob(signal, seconds, shared, json, output, web) {
       jobs.push({ seconds, shared });
       if (web && webReady) { assert.equal(web.port, 8000); await web.listen(assert.fail); }
       if (nativeStarted) {
@@ -216,7 +212,7 @@ const platform = {
         await new Promise(resolve => { signal.onCancel(resolve); notify(); });
         signal.check();
       }
-      executeGuest(files.get(this.dir + '/exchange'));
+      return executeGuest(files.get(this.dir + '/exchange'), json);
     }
   } },
   './FileBytes': {
@@ -257,7 +253,7 @@ async function main() {
   const context = { cacheDir: '/cache', filesDir: '/entry/files', getApplicationContext: () => ({ filesDir: '/files' }), resourceManager: {
     getRawFdSync(name) {
       loading.push(name);
-      if (brokenImage && name === 'linux/root-v8-apps.qcow2') throw new Error('Image unavailable');
+      if (brokenImage && name === 'linux/root-v9-fast.qcow2') throw new Error('Image unavailable');
       const data = Buffer.from(name);
       files.set('hap/' + name, Buffer.concat([Buffer.from('zip'), data, Buffer.from('end')]));
       return { fd: 'hap/' + name, offset: 3, length: data.length };
@@ -387,31 +383,17 @@ async function main() {
   assert.equal(logged.at(-1)[3].guestSetupMs, 4);
   assert.ok(!('guestRunMs' in JSON.parse(await catalog.execute(call({}), new Cancellation()))));
   const io = platform['@kit.CoreFileKit'].fileIo;
-  const originalRead = io.read, originalStat = io.stat;
-  const exchangeReads = [];
+  const originalOpen = io.open;
   try {
-    io.read = async (file, buffer, options) => {
-      if (file.endsWith('/exchange')) exchangeReads.push([options.offset, buffer.byteLength]);
-      return originalRead(file, buffer, options);
-    };
-    io.stat = async file => {
-      assert.ok(!file.endsWith('/exchange'), 'The VM owns a fixed-capacity exchange disk');
-      return originalStat(file);
+    io.open = async (file, mode) => {
+      assert.ok(!file.endsWith('/exchange') && !file.endsWith('/workspace'), 'No disk access for small control messages');
+      return originalOpen(file, mode);
     };
     await catalog.execute(call({}), new Cancellation());
-    assert.deepEqual(exchangeReads, [[2 * MIB, 512]], 'A short shell receipt needs one native read');
-    const { readLinuxResponse } = load(path.join(root, 'services/LinuxExchange'));
-    const file = '/fixture/exchange', disk = Buffer.alloc(2 * MIB + 4096);
-    files.set(file, disk);
-    for (const length of [504, 505, 1900]) {
-      disk.write('TBR3', 2 * MIB); disk.writeUInt32LE(length, 2 * MIB + 4);
-      const payload = 'a'.repeat(length); disk.write(payload, 2 * MIB + 8);
-      exchangeReads.length = 0;
-      assert.equal(await readLinuxResponse(file), payload);
-      assert.equal(exchangeReads.length, length <= 504 ? 1 : 2);
-    }
-    files.delete(file);
-  } finally { io.read = originalRead; io.stat = originalStat; }
+    assert.equal(linuxRuntime.snapshot().history[0].task.metrics.diskExchange, false);
+    await interactive();
+    await linuxRuntime.selfTest(context);
+  } finally { io.open = originalOpen; }
   const customMemory = 768;
   await linuxRuntime.save({ memoryMiB: customMemory });
   for (const bad of [191, 192.25, 2049]) {
@@ -420,9 +402,9 @@ async function main() {
   await linuxRuntime.warmUp(context);
   assert.equal(linuxRuntime.snapshot().memoryInUse, 256);
   assert.equal(boots.length, 1);
-  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v8-apps.qcow2', 'linux/root-v8-apps.qcow2']);
-  const image = '/cache/tinybot-linux-assets-v8-apps/root-v8-apps.qcow2';
-  assert.equal(files.get(image).toString(), 'linux/root-v8-apps.qcow2');
+  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v9-fast.qcow2', 'linux/root-v9-fast.qcow2']);
+  const image = '/cache/tinybot-linux-assets-v9-fast/root-v9-fast.qcow2';
+  assert.equal(files.get(image).toString(), 'linux/root-v9-fast.qcow2');
 
   const shellStarted = new Promise(resolve => { nativeStarted = resolve; });
   const handoffJob = interactive();
@@ -766,10 +748,10 @@ async function main() {
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v8-apps.qcow2'));
-  assert.equal(files.get(image).toString(), 'linux/root-v8-apps.qcow2');
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v9-fast.qcow2'));
+  assert.equal(files.get(image).toString(), 'linux/root-v9-fast.qcow2');
   installTime++;
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v8-apps.qcow2'));
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v9-fast.qcow2'));
   deviceInfo.deviceType = 'phone';
   pendingBoot = true;
   modules.delete(runtimeModule);
