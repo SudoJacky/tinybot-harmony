@@ -386,6 +386,33 @@ assert.equal(timers.size, 0);
 console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new gesture and clear pending work when leaving chat');
 
 (async () => {
+  const replies = [];
+  const port = { close() {}, postMessageEvent(data) { replies.push(JSON.parse(data)); } };
+  let calls = 0;
+  const preview = { mounted:true, ready:true, visible:true, interactive:true, ports:[port],
+    onLinuxRun:async (action, inputs, signal) => { signal.check(); calls++; return {action, total:inputs.value*2}; } };
+  const request = JSON.stringify({type:'linuxRun',id:1,action:'lx-demo',inputs:{value:21}});
+  await make(preview).receive(request,0);
+  assert.equal(replies.at(-1).result.total,42);
+  for (const restriction of [{preflight:true},{snapshotMode:true},{foreground:false},{visible:false},{ready:false},
+    {interactive:false},{panelContext:{}},{browserRuntime:{}},{widgetContext:{}},{onLinuxRun:undefined}]) {
+    const view = make({...preview,...restriction});
+    await view.receive(request,0);
+    assert.match(replies.at(-1).error,/unavailable/);
+  }
+  assert.equal(calls,1);
+  for (const hide of [true,false]) {
+    let finish;
+    const view=make({...preview,ports:[port],onLinuxRun:()=>new Promise(resolve=>{finish=resolve;})});
+    const pending=view.receive(request,0),signal=view.linuxRequest;
+    await view.receive(request,0);
+    assert.match(replies.at(-1).error,/already in progress/);
+    if(hide){ view.visible=false;view.sync(); }else{view.generation++;view.closePorts();}
+    assert.equal(signal.cancelled,true);
+    finish({mustNotEscape:true});await pending;
+    assert.ok(!replies.some(message=>message.result?.mustNotEscape));
+  }
+  console.log('PASS native Linux bridge rejects background, panel, browser, preflight and duplicate requests and cancels stale results');
   const mailMessages=[],mailPort={close(){},postMessageEvent(value){mailMessages.push(JSON.parse(value));}};
   let reads=0;
   const mailView=make({mounted:true,visible:true,interactive:true,ports:[mailPort],panelContext:{canReadMail:true},

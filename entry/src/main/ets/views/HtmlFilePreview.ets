@@ -1,3 +1,8 @@
+import { common } from '@kit.AbilityKit';
+import { Cancellation } from '../services/Cancellation';
+import { linuxRuntime } from '../services/LinuxRuntime';
+import { LinuxActions, actionResult } from '../services/LinuxActions';
+import { LinuxAction, LinuxParameters } from '../model/LinuxAction';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Radius, Space } from '../common/Theme';
 import { FileAnnotationTarget, MAX_ANNOTATION_COMMENT } from '../model/FileAnnotation';
@@ -32,6 +37,34 @@ export struct HtmlFilePreview {
 
   aboutToAppear(): void { this.viewport.observe(this.getUIContext()); }
   aboutToDisappear(): void { this.viewport.dispose(); }
+
+  private async review(action: LinuxAction, inputs: Object, signal: Cancellation): Promise<void> {
+    signal.check();
+    let release: () => void = () => {};
+    try {
+      const accepted = await new Promise<boolean>((resolve) => {
+        release = signal.onCancel(() => resolve(false));
+        this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface,
+          title: t('运行 Linux 工具 {0}？', [action.name]),
+          message: t('仅本次运行。结果将返回给页面 {0}。', [this.path]) + '\n\n' + JSON.stringify(inputs, null, 2) + '\n\n' + action.source,
+          primaryButton: { value: t('取消'), action: () => resolve(false) },
+          secondaryButton: { value: t('仅本次允许'), action: () => resolve(true) }, cancel: () => resolve(false) });
+      });
+      signal.check();
+      if (!accepted) { throw new Error(t('已取消')); }
+    } finally { release(); }
+  }
+
+  private async runTool(id: string, inputs: LinuxParameters, signal: Cancellation): Promise<Object> {
+    const owner = this.app.activeWorkspaceId;
+    const threadId = this.threadId;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const tools = new LinuxActions(context, { id: owner, project: !!this.app.activeProject, threadId: threadId }, () =>
+      !this.annotating && !this.app.busy && this.app.canQueueInput && !this.app.saveError &&
+      this.app.active.id === threadId && this.app.activeWorkspaceId === owner && !this.app.productivity.options?.readOnly);
+    const receipt = await tools.run(id, inputs, signal, false, (action, args, cancellation) => this.review(action, args, cancellation));
+    return actionResult(receipt);
+  }
 
   private marks(): WebAnnotationMark[] {
     const marks: WebAnnotationMark[] = [];
@@ -118,6 +151,8 @@ export struct HtmlFilePreview {
       }
       Stack({ alignContent: Alignment.TopStart }) {
         WebUiView({ content: this.content, values: this.values, interactive: !this.annotating && !this.app.busy,
+          onLinuxRun: linuxRuntime.toolEnabled && !this.app.productivity.options?.readOnly ?
+            (id: string, inputs: LinuxParameters, cancellation: Cancellation) => this.runTool(id, inputs, cancellation) : undefined,
           onSave: this.onSave, viewportHeight: this.viewHeight, annotationMode: this.annotating,
           annotationMarks: this.marks(), annotationRevision: this.revision, onAnnotationTarget: (target) => this.select(target) })
         if (this.selection) { this.editor(this.selection) }

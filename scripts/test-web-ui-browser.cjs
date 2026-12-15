@@ -97,10 +97,10 @@ async function checkHtmlAnnotation(page) {
   const page=await browser.newPage({viewport:{width:400,height:600}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const consoleErrors=[];page.on('console',message=>{if(message.type()==='error')consoleErrors.push(message.text());});
   const requests=[];await page.route('**/*',route=>{requests.push(route.request().url());route.abort();});
-  async function mount(values,specOverride=spec,expectedError='',preflight=false,snapshotMode=false,automation=false,panelProbe,panel,placement=!!panel){
+  async function mount(values,specOverride=spec,expectedError='',preflight=false,snapshotMode=false,automation=false,panelProbe,panel,placement=!!panel,linux=false){
    // ArkWeb loadData navigates to a new document for each mounted host.
    const charts = await navigate(page, specOverride.library);
-   await page.evaluate(({spec,values,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement,charts})=>{
+   await page.evaluate(({spec,values,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement,charts,linux})=>{
     window.messages=[];window.saved=values;window.failSave=false;window.probeState={value:{count:9},revision:'initial'};window.placementState={value:null,revision:'initial'};
     const channel=new MessageChannel();window.nativePort=channel.port1;
     channel.port1.onmessage=event=>{const data=JSON.parse(event.data);window.messages.push(data);
@@ -121,8 +121,8 @@ async function checkHtmlAnnotation(page) {
     for (let i = 0; charts && i < charts.script.length; i += size) {
       channel.port1.postMessage(JSON.stringify({ type: 'chartAssetChunk', chunk: charts.script.slice(i, i + size) }));
     }
-    channel.port1.postMessage(JSON.stringify({type:'init',spec,values,active:true,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement,chartFont:charts?.font}));
-   },{spec:specOverride,values,preflight,autoHeight:webUiAutoHeight(specOverride),snapshotMode,automation,panelProbe,panel,placement,charts});
+    channel.port1.postMessage(JSON.stringify({type:'init',spec,values,active:true,preflight,autoHeight,snapshotMode,automation,panelProbe,panel,placement,linux,chartFont:charts?.font}));
+   },{spec:specOverride,values,preflight,autoHeight:webUiAutoHeight(specOverride),snapshotMode,automation,panelProbe,panel,placement,charts,linux});
    try { await page.waitForFunction(()=>window.messages.some(m=>m.type==='ready'||m.type==='error')); }
    catch(error){console.error({errors,consoleErrors,frames:page.frames().map(f=>f.url()),host:await page.evaluate(()=>({ready:window.__tinybotHostReady,messages:window.messages}))});throw error;}
    const messages=await page.evaluate(()=>window.messages);
@@ -376,6 +376,40 @@ async function checkHtmlAnnotation(page) {
   await page.waitForTimeout(100);
   assert.equal(await page.evaluate(()=>messages.some(message=>message.type==='browserResult')),false,'normal previews do not install browser control');
   console.log('PASS isolated preview browser observes/acts through the native port, saves temporary state, rejects stale handles, synchronizes paint and reports late errors');
+  const linuxSpec = { version:1, html:'<button id="compute">Compute</button><output id="result"></output>',
+    css:'', library:'none', height:320, js:"document.querySelector('button').onclick=async()=>{try{const reply=await tinybot.linux.run('lx-sample',{count:21});document.querySelector('output').textContent=reply.total;}catch(error){document.querySelector('output').textContent=error.message;}}" };
+  const mountLinux = (allowed, automation = false) => mount({},linuxSpec,'',false,false,automation,undefined,undefined,false,allowed);
+  for (const disabled of [[false,false],[true,true]]) {
+    frame = await mountLinux(...disabled);
+    assert.equal(await frame.evaluate(()=>tinybot.linux.available),false);
+    await frame.locator('#compute').click();
+    await frame.locator('#result').filter({hasText:'unavailable'}).waitFor();
+    assert.equal(await page.evaluate(()=>messages.some(m=>m.type==='linuxRun')),false);
+  }
+  frame = await mountLinux(true);
+  assert.equal(await frame.evaluate(()=>tinybot.linux.available),true);
+  await frame.locator('#compute').click();
+  await page.waitForFunction(()=>messages.some(m=>m.type==='linuxRun'));
+  const linuxCommand = await page.evaluate(()=>messages.find(m=>m.type==='linuxRun'));
+  assert.equal(parseWebUiMessage(JSON.stringify(linuxCommand)).action,'lx-sample');
+  assert.deepEqual(linuxCommand.inputs,{count:21});
+  await assert.rejects(frame.evaluate(()=>tinybot.linux.run('lx-sample',{})),/already in progress/);
+  await page.evaluate(id=>nativePort.postMessage(JSON.stringify({type:'linuxResult',id,result:{total:42}})),linuxCommand.id);
+  await frame.locator('#result').filter({hasText:'42'}).waitFor();
+  await assert.rejects(frame.evaluate(()=>tinybot.linux.run('lx-sample',{bad:[]})),/Invalid Linux/);
+  await frame.locator('#compute').click();
+  await page.waitForFunction(()=>messages.filter(m=>m.type==='linuxRun').length===2);
+  await page.evaluate(()=>nativePort.postMessage(JSON.stringify({type:'linuxResult',id:messages.filter(m=>m.type==='linuxRun').at(-1).id,error:'Denied'})));
+  await frame.locator('#result').filter({hasText:'Denied'}).waitFor();
+  for (const extra of [{id:0},{action:'bad'},{inputs:[1]},{inputs:{bad:{}}},{inputs:{a:'x'.repeat(4097)}},{source:'true'},{workspaceId:'other'},{script:'x.py'}]) {
+    assert.throws(()=>parseWebUiMessage(JSON.stringify({...linuxCommand,...extra})));
+  }
+  await frame.locator('#compute').click();
+  await page.waitForFunction(()=>messages.filter(m=>m.type==='linuxRun').length===3);
+  await page.evaluate(()=>nativePort.postMessage(JSON.stringify({type:'state',values:{},active:false})));
+  await frame.locator('#result').filter({hasText:'unavailable'}).waitFor();
+  assert.equal(await frame.evaluate(()=>tinybot.linux.available),false);
+  console.log('PASS isolated Linux preview API, action-only requests, JSON results, denial and inactive views');
   const panelSpec={version:1,html:'<input aria-label="Note"><output id="total"></output><button id="refresh">Refresh</button><span id="status"></span>',css:'',library:'none',height:320,
     js:`function render(context){document.querySelector('#total').textContent=context?.data.total ?? 'none';}render(tinybot.panel.context);tinybot.panel.onUpdate(render);
       document.querySelector('#refresh').onclick=async()=>{try{await tinybot.panel.refresh({symbol:'B'});document.querySelector('#status').textContent='done';}catch(e){document.querySelector('#status').textContent=e.message;}};`};

@@ -481,6 +481,7 @@ export const EN_MESSAGES: Record<string, string> = {
   "仅本机启动": "This device only",
   "仅本机采集数值、耗时与固定事件名，不记录密钥、请求地址、对话正文或工具参数。采集会影响被测性能；可随时停止。": "Records measurements, durations and fixed event names locally. Keys, URLs, conversation text and tool arguments are excluded. Recording affects measured performance and can be stopped at any time.",
   "仅本次允许": "Allow once",
+  "仅本次运行。结果将返回给页面 {0}。": "One run only. The result will be shared with the page {0}.",
   "仅此对话": "This chat only",
   "仅预览本次返回内容，详情可分页查看": "Preview of this receipt; open details to read all pages",
   "今天": "Today",

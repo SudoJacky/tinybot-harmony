@@ -3,7 +3,7 @@
   'use strict';
   const config = JSON.parse(document.getElementById('vendor').textContent);
   const library = config.library;
-  let port, frame, paintStrip, paintMark, initialized = false;
+  let port, frame, paintStrip, paintMark, initialized = false, allowLinux = false;
   const chartChunks = [];
   const send = data => port.postMessage(JSON.stringify(data));
   const script = text => '<script>' + text.replace(/<\/script/gi, '<\\/script') + '</script>';
@@ -11,7 +11,7 @@
     let state = initial.values, active = initial.active, seq = 0, pending, animate, raf = 0, previous = 0, failed = false;
     const listeners = new Set();
     const storagePending = new Map();
-    let panel = initial.panel || null, refreshPending, mailPending, checking = false;
+    let panel = initial.panel || null, refreshPending, mailPending, linuxPending, checking = false;
     const panelListeners = new Set();
     function theme() {
       if (!panel) return;
@@ -79,6 +79,10 @@
       const data = event.data;
       if (data.type === 'state') {
         state = data.values; active = data.active;
+        if (!active && linuxPending) {
+          const request = linuxPending; linuxPending = undefined;
+          request.reject(new Error('Linux tools are unavailable in this view.'));
+        }
         if (!active && mailPending) {
           const request = mailPending; mailPending = undefined;
           request.reject(new Error('Mail reading is unavailable in this view.'));
@@ -90,6 +94,9 @@
       } else if (data.type === 'panelResult' && refreshPending?.id === data.id) {
         const request = refreshPending; refreshPending = undefined;
         if (data.error) request.reject(new Error(data.error)); else request.resolve();
+      } else if (data.type === 'linuxResult' && linuxPending?.id === data.id) {
+        const request = linuxPending; linuxPending = undefined;
+        if (data.error) request.reject(new Error(data.error)); else request.resolve(copy(data.result));
       } else if (data.type === 'panelMailResult' && mailPending?.id === data.id) {
         const request = mailPending; mailPending = undefined;
         if (data.error) request.reject(new Error(data.error)); else request.resolve(copy(data.mail));
@@ -195,6 +202,24 @@
       storage: Object.freeze({
         load() { return storageRequest('storageLoad'); },
         save(value, revision) { return storageRequest('storageSave', value, revision); }
+      }),
+      linux: Object.freeze({
+        get available() { return initial.linux && active; },
+        run(action, inputs = {}) {
+          if (!initial.linux || !active) return Promise.reject(new Error('Linux tools are unavailable in this view.'));
+          if (linuxPending) return Promise.reject(new Error('A Linux request is already in progress.'));
+          if (!navigator.userActivation.isActive) return Promise.reject(new Error('Start a Linux tool from a user gesture.'));
+          if (typeof action !== 'string' || !/^lx-[a-zA-Z0-9_-]{1,64}$/.test(action) || !inputs || Array.isArray(inputs) ||
+              typeof inputs !== 'object' || Object.keys(inputs).length > 16 || Object.entries(inputs).some(([key, value]) =>
+                !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) || ['constructor', 'prototype'].includes(key) ||
+                !['boolean','string'].includes(typeof value) && !Number.isFinite(value)) || JSON.stringify(inputs).length > 4096) {
+            return Promise.reject(new Error('Invalid Linux tool ID or parameters.'));
+          }
+          return new Promise((resolve, reject) => {
+            linuxPending = { id: ++seq, resolve, reject };
+            send({ type: 'linuxRun', id: seq, action, inputs });
+          });
+        }
       }),
       panel: Object.freeze({
         get desktopEditor() { return initial.desktopEditor === true; },
@@ -321,6 +346,7 @@
   function mount(data) {
     if (initialized) throw new Error('Web UI already initialized');
     initialized = true;
+    allowLinux = data.linux === true && !data.preflight && !data.snapshotMode && !data.automation && !data.panel;
     const spec = data.spec;
     const chartScript = spec.library === 'charts' ? chartChunks.join('') : '';
     chartChunks.length = 0;
@@ -341,7 +367,7 @@
     if (data.snapshotMode) frame.style.backgroundColor = data.panel?.tokens?.surface || '#ffffff';
     frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
     frame.title = 'Interactive content';
-    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, placement: data.placement, widgetProbe: data.widgetProbe, desktopEditor: data.desktopEditor === true, desktopSurface: !!paintStrip, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
+    const bootstrap = '(' + childRuntime.toString() + ')(' + JSON.stringify({ values: data.values, panel: data.panel, linux: allowLinux, placement: data.placement, widgetProbe: data.widgetProbe, desktopEditor: data.desktopEditor === true, desktopSurface: !!paintStrip, panelProbe: data.panelProbe, active: data.active, preflight: data.preflight === true, autoHeight: data.autoHeight === true, snapshotMode: data.snapshotMode === true }).replace(/</g, '\\u003c') + ');';
     const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" +
       (chartScript ? '; font-src data:' : '');
     frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -385,6 +411,10 @@
       else if (data.type === 'annotationTarget') send({ type: 'annotationTarget', target: data.target });
       else if (data.type === 'storageLoad') send({ type: 'storageLoad', id: data.id, scope: data.scope });
       else if (data.type === 'desktopResult') send({ type: 'desktopResult' });
+      else if (data.type === 'linuxRun') {
+        if (allowLinux && navigator.userActivation.isActive) send({ type: 'linuxRun', id: data.id, action: data.action, inputs: data.inputs });
+        else frame.contentWindow.postMessage({ channel: 'tinybot-host', type: 'linuxResult', id: data.id, error: 'Linux request unavailable' }, '*');
+      }
       else if (data.type === 'panelRefresh') send({ type: 'panelRefresh', id: data.id, inputs: data.inputs });
       else if (data.type === 'panelMailRead') send({ type: 'panelMailRead', id: data.id, mail: data.mail });
       else if (data.type === 'storageSave') send({ type: 'storageSave', id: data.id, value: data.value, revision: data.revision, scope: data.scope });
