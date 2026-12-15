@@ -7,7 +7,7 @@ import { LiquidToggle } from '../common/LiquidToggle';
 import { IS_PC } from '../common/DeviceForm';
 import { LinuxTask } from '../services/LinuxQueue';
 import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
-import { Banner, GroupCard, RowDivider, SectionHeader, Segmented, SwitchRow } from '../common/Widgets';
+import { Banner, GroupCard, IconButton, RowDivider, SectionHeader, Segmented, SwitchRow } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { SharedFolder } from '../model/SharedFolders';
 import { storageSize } from '../model/StoragePlan';
@@ -343,8 +343,10 @@ export struct SandboxManagementPanel {
           }
           Row({ space: Space.sm }) {
             Button(t('打开终端')).id('linux-runtime-open-console').attributeModifier(Btn.primary).height(44)
+              .padding({ left: 8, right: 8 }).labelStyle({ minFontSize: 11, maxFontSize: 15, maxLines: 1 })
               .layoutWeight(1).enabled(this.canStart()).onClick(this.onConsole)
             Button(t('运行自检')).id('linux-self-test').attributeModifier(Btn.tonal)
+              .padding({ left: 8, right: 8 }).labelStyle({ minFontSize: 11, maxFontSize: 15, maxLines: 1 })
               .layoutWeight(1).enabled(this.canStart() && !this.locked()).onClick(() => this.selfTest())
           }.width('100%')
         }
@@ -391,7 +393,7 @@ export struct SandboxManagementPanel {
         Column({ space: Space.md }) {
           Text(t('任务超时')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
           Segmented({ options: LINUX_TIMEOUTS.map((seconds: number) => t('{0} 秒', [seconds])),
-            controlHeight: IS_PC ? 32 : 44, labelSize: 13,
+            controlHeight: IS_PC ? 32 : 44, labelSize: 13, minLabelSize: 10,
             selected: LINUX_TIMEOUTS.indexOf(this.runtime.settings.timeoutSeconds), compIdPrefix: 'linux-runtime-timeout',
             onSelect: (index: number) => this.save({ timeoutSeconds: LINUX_TIMEOUTS[index] }) })
             .width('100%').enabled(!this.locked() && this.runtime.settings.enabled)
@@ -401,7 +403,7 @@ export struct SandboxManagementPanel {
           Text(t('虚拟机内存（MiB）')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
           Segmented({ options: this.presets().map((memory: number) => String(memory)).concat(t('自定义')),
             selected: this.memoryProfile(), compIdPrefix: 'linux-runtime-memory', controlHeight: IS_PC ? 32 : 44,
-            labelSize: 13, onSelect: (index: number) => this.pickMemory(index) })
+            labelSize: 13, minLabelSize: 10, onSelect: (index: number) => this.pickMemory(index) })
             .width('100%').enabled(!this.locked() && this.runtime.settings.enabled)
           if (this.memoryProfile() === this.presets().length) {
             Row({ space: Space.sm }) {
@@ -482,9 +484,10 @@ export struct SandboxManagementPanel {
               .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           if (this.folderSupported) {
-            Button(t('选择目录')).id('linux-mount-add').attributeModifier(Btn.tonal)
-              .enabled(!this.locked() && this.scopeReady && !this.picking && this.runtime.settings.enabled)
-              .onClick(() => this.pickFolder())
+            IconButton({ icon: $r('sys.symbol.plus'), label: t('选择目录'), compId: 'linux-mount-add',
+              diameter: IS_PC ? 36 : 44, iconSize: 17, fill: this.appearance.accentContainer, tint: this.appearance.onAccentContainer,
+              disabled: this.locked() || !this.scopeReady || this.picking || !this.runtime.settings.enabled,
+              onTap: () => this.pickFolder() })
           }
         }.width('100%').padding(Space.lg)
         ForEach(this.workspace.mounts, (mount: SharedFolder) => {

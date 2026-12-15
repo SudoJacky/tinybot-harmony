@@ -169,6 +169,7 @@ struct LinuxActionRun {
         Row({ space: Space.sm }) {
           if (Object.keys(this.item.defaults).length) {
             Button(t('恢复默认')).id('linux-action-reset').attributeModifier(Btn.tonal).layoutWeight(1)
+              .padding({ left: 8, right: 8 }).labelStyle({ minFontSize: 11, maxFontSize: 15, maxLines: 1 })
               .enabled(!this.running && this.writable && Object.keys(this.item.defaults).some((key: string) =>
                 this.fields[key] !== String(this.item.defaults[key]))).onClick(() => this.reset())
           }

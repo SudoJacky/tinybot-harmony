@@ -36,8 +36,10 @@ struct ScriptRequest {
   private buttons(full: boolean) {
     Row({ space: Space.sm }) {
       Button(t('拒绝')).id(full ? 'linux-review-deny' : 'deny-tool').attributeModifier(Btn.tonal).layoutWeight(1)
+        .padding({ left: 8, right: 8 }).labelStyle({ minFontSize: 11, maxFontSize: 15, maxLines: 1 })
         .onClick(() => this.onAnswer(false))
       Button(t('允许本次')).id(full ? 'linux-review-allow' : 'approve-tool').attributeModifier(Btn.primary).height(44)
+        .padding({ left: 8, right: 8 }).labelStyle({ minFontSize: 11, maxFontSize: 15, maxLines: 1 })
         .layoutWeight(1).onClick(() => this.onAnswer(true))
     }.width('100%')
   }

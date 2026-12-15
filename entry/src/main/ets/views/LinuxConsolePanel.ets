@@ -428,7 +428,8 @@ export struct LinuxConsolePanel {
   @Builder
   specialKey(name: string, label: string, accessibility: string) {
     Button(label).id('linux-console-key-' + name).fontFamily('monospace').focusOnTouch(false)
-      .type(ButtonType.Normal).width(label.startsWith('Ctrl+') ? 56 : 44).height(44).padding(0)
+      .type(ButtonType.Normal).constraintSize({ minWidth: label.startsWith('Ctrl+') ? 56 : 44 })
+      .height(44).padding({ left: 5, right: 5 })
       .fontSize(label.length === 1 ? 17 : 13).fontWeight(FontWeight.Medium)
       .fontColor($r('app.color.text_primary'))
       .linearGradient({ angle: 180, colors: [[$r('app.color.console_key_top'), 0], [$r('app.color.console_key_bottom'), 1]] })

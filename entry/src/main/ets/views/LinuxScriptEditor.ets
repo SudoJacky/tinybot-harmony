@@ -142,13 +142,14 @@ export struct LinuxScriptEditor {
     Button() {
       Row({ space: Space.md }) {
         SymbolGlyph(symbol).fontSize(18).fontColor([color])
-        Text(title).fontSize(14).fontFamily(this.appearance.fontFamily).fontColor(LinuxInk.text).layoutWeight(1)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(hint).fontFamily('monospace').fontSize(12).fontColor(LinuxInk.muted)
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween }) {
+          Text(title).fontSize(14).fontFamily(this.appearance.fontFamily).fontColor(LinuxInk.text).padding({ right: 6 })
+          Text(hint).fontFamily('monospace').fontSize(12).fontColor(LinuxInk.muted)
+        }.layoutWeight(1)
         SymbolGlyph($r('sys.symbol.plus')).fontSize(13).fontColor([LinuxInk.muted])
       }.width('100%').accessibilityLevel('no-hide-descendants')
-    }.id('linux-script-' + id).width('100%').type(ButtonType.Normal).height(IS_PC ? 40 : 50)
-      .borderRadius(Radius.md).padding({ left: 14, right: 14 }).backgroundColor(LinuxInk.bar)
+    }.id('linux-script-' + id).width('100%').type(ButtonType.Normal).constraintSize({ minHeight: IS_PC ? 40 : 50 })
+      .borderRadius(Radius.md).padding({ left: 14, right: 14, top: 6, bottom: 6 }).backgroundColor(LinuxInk.bar)
       .accessibilityText(t('插入示例') + ' · ' + title + ' · ' + hint).enabled(!this.composing)
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .onClick(() => {
@@ -296,19 +297,21 @@ export struct LinuxScriptEditor {
   @Builder
   private actions() {
     Row({ space: Space.xs }) {
-      Button(this.script.filesOpen ? t('返回代码') : t('文件和参数') + (this.script.fileCount() ? ' · ' + this.script.fileCount() : ''))
-        .id('linux-script-files').type(ButtonType.Normal).borderRadius(Radius.md)
-        .height(IS_PC ? 34 : 44).fontSize(Font.small).padding({ left: 12, right: 12 })
-        .constraintSize({ maxWidth: '45%' })
-        .backgroundColor(this.script.filesOpen || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
-          this.appearance.accentContainer : $r('app.color.surface'))
-        .fontColor(this.script.filesOpen || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
-          this.appearance.onAccentContainer : $r('app.color.text_primary'))
-        .enabled(!this.composing).onClick(() => {
-          this.getUIContext().getFocusController().clearFocus();
-          this.script.section = '';
-          this.script.filesOpen = !this.script.filesOpen;
-        })
+      Row() {
+        Button(this.script.filesOpen ? t('返回代码') : t('文件和参数') + (this.script.fileCount() ? ' · ' + this.script.fileCount() : ''))
+          .id('linux-script-files').type(ButtonType.Normal).borderRadius(Radius.md)
+          .height(IS_PC ? 34 : 44).fontSize(Font.small).padding({ left: 12, right: 12 })
+          .constraintSize({ maxWidth: '100%' }).labelStyle({ minFontSize: 11, maxFontSize: Font.small, maxLines: 1 })
+          .backgroundColor(this.script.filesOpen || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
+            this.appearance.accentContainer : $r('app.color.surface'))
+          .fontColor(this.script.filesOpen || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
+            this.appearance.onAccentContainer : $r('app.color.text_primary'))
+          .enabled(!this.composing).onClick(() => {
+            this.getUIContext().getFocusController().clearFocus();
+            this.script.section = '';
+            this.script.filesOpen = !this.script.filesOpen;
+          })
+      }.layoutWeight(1)
       if (this.canAsk) {
         IconButton({ icon: $r('sys.symbol.text_bubble_left_2'), label: t('请助手帮忙'), compId: 'linux-script-ask',
           diameter: IS_PC ? 32 : 44, iconSize: 18, onTap: () => this.ask(), disabled: this.composing })
@@ -317,7 +320,6 @@ export struct LinuxScriptEditor {
         SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_primary')])
       }.id('linux-script-more').backgroundColor(Color.Transparent).width(IS_PC ? 32 : 44).height(IS_PC ? 32 : 44)
         .accessibilityText(t('更多')).enabled(!this.composing && !this.script.saving).bindMenu(this.more, { systemMaterial: this.appearance.menu, mask: false })
-      Blank()
       if (this.enabledRuntime) {
         Button() {
           Row({ space: 6 }) {
@@ -333,7 +335,9 @@ export struct LinuxScriptEditor {
           .bindTips((this.script.webExample ? t('启动 Web 应用') : t('独立运行')) + (IS_PC ? ' · Ctrl+Enter' : ''), { appearingTime: 450 })
           .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(() => this.run())
       } else {
-        Button(t('沙盒管理')).id('linux-script-manage').attributeModifier(Btn.tonalSmall).onClick(() => this.onManage())
+        Button(t('沙盒')).id('linux-script-manage').attributeModifier(Btn.tonalSmall).height(IS_PC ? 34 : 44)
+          .accessibilityText(t('沙盒管理')).bindTips(t('Linux 沙盒不可用或已停用。'), { appearingTime: 450 })
+          .onClick(() => this.onManage())
       }
     }.width('100%')
   }

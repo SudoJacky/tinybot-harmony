@@ -170,7 +170,7 @@ export struct LinuxWebPanel {
   private scope() {
     Column({ space: Space.md }) {
       Segmented({ options: [t('仅本机'), t('局域网')], selected: this.lan ? 1 : 0, controlHeight: IS_PC ? 34 : 44,
-        optionIds: ['linux-web-scope-local', 'linux-web-scope-lan'], compIdPrefix: 'linux-web-scope',
+        optionIds: ['linux-web-scope-local', 'linux-web-scope-lan'], compIdPrefix: 'linux-web-scope', minLabelSize: 11,
         onSelect: (index: number) => {
           this.getUIContext().getFocusController().clearFocus();
           this.lan = index === 1;

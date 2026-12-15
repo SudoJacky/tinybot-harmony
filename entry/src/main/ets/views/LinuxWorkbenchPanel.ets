@@ -166,7 +166,6 @@ export struct LinuxWorkbenchPanel {
   @Prop tabbed: boolean = false;
   @Prop sheet: boolean = false;
   onFocusChange: (focused: boolean) => void = () => {};
-  @State private panelWidth: number = 360;
   onBack: () => void = () => {};
   onManage: () => void = () => {};
   onFile: (path: string) => void = () => {};
@@ -212,7 +211,7 @@ export struct LinuxWorkbenchPanel {
         Segmented({ options: [t('终端'), t('脚本'), t('任务')], selected: this.desk.tab === 'terminal' ? 0 : this.desk.tab === 'script' ? 1 : 2,
           compIdPrefix: 'linux-tabs', optionIds: ['linux-tab-terminal', 'linux-tab-script', 'linux-tab-tasks'],
           controlHeight: IS_PC ? 32 : 44, trackRadius: Radius.md, trackFill: $r('app.color.console_key_bottom'),
-          labelSize: this.panelWidth < 355 ? 12 : 14, onSelect: (index: number) => this.selectTab(index) })
+          minLabelSize: 10, onSelect: (index: number) => this.selectTab(index) })
           .constraintSize({ maxWidth: IS_PC ? 276 : 324 })
       }.layoutWeight(1)
       IconButton({ animatedIcon: 'folder', iconSize: 18, diameter: IS_PC ? 32 : 44, label: t('工作区文件'),
@@ -220,7 +219,6 @@ export struct LinuxWorkbenchPanel {
       IconButton({ icon: $r('sys.symbol.gearshape'), iconSize: 18, diameter: IS_PC ? 32 : 44, label: t('沙盒管理'),
         compId: 'linux-open-settings', ghost: true, onTap: this.onManage })
     }.width('100%').height(IS_PC ? 48 : 58).padding({ left: this.tabbed ? Space.md : 4, right: 4 })
-      .onAreaChange((_old: Area, area: Area) => { this.panelWidth = Number(area.width); })
   }
 
   private manualLabel(run: ManualRun): string {
