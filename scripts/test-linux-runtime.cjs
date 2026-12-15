@@ -403,6 +403,38 @@ async function main() {
     await interactive();
     await linuxRuntime.selfTest(context);
   } finally { io.open = originalOpen; }
+  {
+    const { copyLinuxBytes } = load(path.join(root, 'services/LinuxExchange'));
+    const read = io.read, write = io.write, chunks = new Set();
+    const payload = Buffer.alloc(5 * MIB + 42);
+    for (let n = 0; n < payload.length; n += MIB) payload.fill(10 + n / MIB, n, Math.min(n + MIB, payload.length));
+    files.set('copy-from', payload);
+    files.set('copy-to', Buffer.alloc(payload.length));
+    try {
+      io.read = async (file, buffer, options) => {
+        chunks.add(buffer);
+        return read(file, buffer, options);
+      };
+      await copyLinuxBytes('copy-from', 'copy-to', 0, 0, payload.length, new Cancellation());
+      assert.equal(chunks.size, 2, 'All full chunks share one buffer, the tail uses a second');
+      assert.ok(files.get('copy-to').equals(payload));
+      files.get('copy-to').fill(0);
+      io.read = async (file, buffer, {offset}) => files.get(file).copy(Buffer.from(buffer), 0, offset,
+        offset + Math.min(buffer.byteLength, 786432));
+      io.write = (file, buffer, options) => write(file, buffer.slice(0, 819200), options);
+      await copyLinuxBytes('copy-from', 'copy-to', 0, 0, payload.length, new Cancellation());
+      assert.ok(files.get('copy-to').equals(payload), 'Short reads and writes cannot reuse stale bytes');
+      await assert.rejects(copyLinuxBytes('copy-from', 'copy-to', payload.length - 1, 0, 2, new Cancellation()),
+        /Incomplete Linux receipt/);
+      const stopCopy = new Cancellation();
+      io.read = async (...args) => { stopCopy.cancel(); return read(...args); };
+      io.write = assert.fail;
+      await assert.rejects(copyLinuxBytes('copy-from', 'copy-to', 0, 0, MIB, stopCopy), RunCancelledError);
+    } finally {
+      io.read = read; io.write = write;
+      files.delete('copy-from'); files.delete('copy-to');
+    }
+  }
   const customMemory = 768;
   await linuxRuntime.save({ memoryMiB: customMemory });
   for (const bad of [191, 192.25, 2049]) {

@@ -93,6 +93,49 @@ class VolumeTest(unittest.TestCase):
             job["prepare_workspace"](True)
             self.assertTrue(mount.call_args.args[0].endswith("/task/work"))
 
+    def test_copy_uses_one_buffer_and_obeys_record_boundaries(self):
+        job = guest("job")
+        backing = []
+        size = 3 * job["CHUNK"] + 19
+        data = bytes(range(256)) * (size // 256 + 1)
+
+        class ShortRead(BytesIO):
+            def readinto(self, view):
+                backing.append(view.obj)
+                return super().readinto(view[:65537])
+
+        stream, target = ShortRead(data), BytesIO()
+        job["copy_exact"](stream, target, size)
+        self.assertEqual(target.getvalue(), data[:size])
+        self.assertEqual(stream.tell(), size)
+        self.assertTrue(all(chunk is backing[0] for chunk in backing))
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            job["copy_exact"](stream, target, len(data) - size + 1)
+
+    def test_flush_coalesced_records_before_sync(self):
+        job = guest("job")
+        log = []
+
+        class Disk(BytesIO):
+            def flush(self):
+                log.append("flush")
+                super().flush()
+
+            def fileno(self):
+                return 42
+
+        def run(request, disk, output):
+            disk.write(b"payload")
+            return {"projectBytes": 7}
+
+        sync = Mock(side_effect=lambda fd: log.append(("sync", fd)))
+        opening = Mock(return_value=Disk())
+        with patch.dict(job["main"].__globals__, {"open": opening, "mount": Mock(), "run_job": run}), \
+             patch.object(os, "fsync", sync):
+            job["main"]({"projectKey": "key"}, None, BytesIO())
+        opening.assert_called_once_with("/dev/vdb", "r+b", buffering=job["DISK_BUFFER"])
+        self.assertEqual(log, ["flush", ("sync", 42)])
+
     def test_private_project_base_and_per_job_changes(self):
         job = guest("job")
         mount = Mock()

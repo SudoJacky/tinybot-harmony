@@ -128,7 +128,7 @@ export class LinuxSerial {
     cancellation.check();
   }
 
-  private queue(kind: number, bytes: Uint8Array): Promise<void> {
+  private queue(kind: number, bytes: Uint8Array, trailer?: Uint8Array): Promise<void> {
     if (!this.ready || this.stopping || bytes.length === 0) { return Promise.resolve(); }
     if (this.waitingBytes + bytes.length > INPUT_LIMIT && kind === 1) {
       return Promise.reject(new ToolFailure('LIMIT_EXCEEDED', 'Linux console input queue is full', 'reduce_input'));
@@ -139,10 +139,12 @@ export class LinuxSerial {
         for (let from = 0; from < bytes.length; from += CHUNK) {
           if (!this.ready || this.stopping || !this.client) { return; }
           const length = Math.min(CHUNK, bytes.length - from);
-          const frame = new Uint8Array(3 + length);
+          const tail = from + length === bytes.length ? trailer : undefined;
+          const frame = new Uint8Array(3 + length + (tail?.length ?? 0));
           frame[0] = kind;
           new DataView(frame.buffer).setUint16(1, length, true);
           frame.set(bytes.subarray(from, from + length), 3);
+          if (tail) { frame.set(tail, 3 + length); }
           await this.client.send({ data: frame.buffer as ArrayBuffer });
         }
       } finally { this.waitingBytes -= bytes.length; }
@@ -187,13 +189,10 @@ export class LinuxSerial {
     let opening: Promise<void> | undefined;
     let watchdog: number = -1;
     let disconnect: () => void = () => {};
-    const control = (kind: number): void => {
-      this.queue(kind, new Uint8Array([0])).catch((error: Error) => this.fail(error));
-    };
     const cancel = (error: Error): void => {
       if (abort || !this.jobDone) { return; }
       abort = error;
-      control(4);
+      this.queue(4, new Uint8Array(1)).catch((failure: Error) => this.fail(failure));
       watchdog = setTimeout(() => this.fail(new Error('Linux did not acknowledge cancellation')), 10000);
     };
     const timeout = setTimeout(() => cancel(new Error(web ?
@@ -219,9 +218,6 @@ export class LinuxSerial {
           else if (busy) { reject(new ToolFailure('BUSY', busy, 'wait_then_check')); }
           else { resolve(); }
         };
-        // Each message is queued as one contiguous sequence, ahead of its start
-        // frame and any cancellation. UTF-8 characters may straddle frames.
-        this.queue(ENVELOPE, packet).catch((error: Error) => this.fail(error));
         if (web) {
           // Only a trusted supervisor frame can remove the normal task deadline.
           this.webStatus = (status: number): void => {
@@ -233,8 +229,12 @@ export class LinuxSerial {
             clearTimeout(timeout);
             opening = web.listen(cancel).catch((error: Error) => cancel(error));
           };
-          this.queue(7, new Uint8Array([web.port & 255, web.port >> 8])).catch((error: Error) => this.fail(error));
-        } else { control(shared ? 5 : 3); }
+        }
+        // Send the start frame with the final fragment. Cancellation and
+        // terminal input cannot slip between them, even for split UTF-8.
+        const start = web ? new Uint8Array([7, 2, 0, web.port & 255, web.port >> 8]) :
+          new Uint8Array([shared ? 5 : 3, 1, 0, 0]);
+        this.queue(ENVELOPE, packet, start).catch((error: Error) => this.fail(error));
         disconnect = signal.onCancel(() => cancel(new Error('Linux job cancelled')));
       });
     } catch (error) { signal.check(); throw error as Error; }
@@ -244,10 +244,12 @@ export class LinuxSerial {
       await opening;
     }
     if (!received) { throw new Error('Missing Linux task response'); }
+    const decoder = util.TextDecoder.create('utf-8', { fatal: true });
+    if (parts.length === 1) { return decoder.decodeToString(parts[0]); }
     const bytes = new Uint8Array(received);
     let offset = 0;
     for (const part of parts) { bytes.set(part, offset); offset += part.length; }
-    return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
+    return decoder.decodeToString(bytes);
   }
 
   async close(): Promise<void> {

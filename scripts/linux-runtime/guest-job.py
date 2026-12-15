@@ -31,6 +31,7 @@ def linux_mount():
 TREE_OFFSET = 4 * 1024 * 1024
 FILE_LIMIT = 128 * 1024 * 1024
 CHUNK = 1024 * 1024
+DISK_BUFFER = 128 * 1024
 ENTRY = struct.Struct("<IBQ")
 
 
@@ -44,12 +45,15 @@ def safe_parts(path):
 
 
 def copy_exact(source, destination, size):
+    if not size:
+        return
+    data = memoryview(bytearray(min(CHUNK, size)))
     while size > 0:
-        data = source.read(min(CHUNK, size))
-        if not data:
+        count = source.readinto(data[:size])
+        if not count:
             raise ValueError("truncated Linux file")
-        write_all(destination, data)
-        size -= len(data)
+        write_all(destination, data[:count])
+        size -= count
 
 
 def restore_tree(stream, size, root, writable):
@@ -458,9 +462,11 @@ def main(request, output, response):
     try:
         mount("proc", "/proc", "proc")
         if uses_exchange(request):
-            with open("/dev/vdb", "r+b", buffering=0) as disk:
+            # Coalesce directory headers, names and small files on the raw disk.
+            with open("/dev/vdb", "r+b", buffering=DISK_BUFFER) as disk:
                 result = run_job(request, disk, output)
                 if "sizes" in result or "projectBytes" in result:
+                    disk.flush()
                     os.fsync(disk.fileno())
         else:
             result = run_job(request, None, output)
