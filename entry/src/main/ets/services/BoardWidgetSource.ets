@@ -23,7 +23,7 @@ export function widgetStamp(panel: PanelRecord, item: BoardItem): string {
     panel.user, panel.viewState?.revision || '', item.viewState?.revision || '']);
 }
 export function supportsDesktopEditor(panel: PanelRecord): boolean {
-  return !!panel.definition.view && !['agent', 'provider-balance'].includes(panel.definition.source?.type || '');
+  return !!panel.definition.view && !['agent', 'linux', 'provider-balance'].includes(panel.definition.source?.type || '');
 }
 export function supportsInlineRefresh(panel: PanelRecord): boolean {
   return !!panel.definition.desktop && ['api', 'json-url', 'provider-balance'].includes(panel.definition.source?.type || '');

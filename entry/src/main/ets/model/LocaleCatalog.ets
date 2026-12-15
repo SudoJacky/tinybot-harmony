@@ -150,6 +150,7 @@ export const EN_MESSAGES: Record<string, string> = {
   "JSON 包含完整统计、最近 12000 条事件、两份滚动日志及 Chrome Trace 时间线。P50/P95/P99 为直方图上界；资源仅当前应用进程，不含独立 Web 进程。": "JSON includes all statistics, the latest 12,000 events, two rolling logs and a Chrome Trace timeline. P50/P95/P99 are histogram upper bounds. Resources cover this app process, excluding separate Web processes.",
   "Linux 启动 {0} 秒": "Linux boot {0} s",
   "Linux 在控制台就绪前退出。": "Linux exited before the console was ready.",
+  "Linux 工具": "Linux tools",
   "Linux 工具配置无效。": "Invalid Linux tool configuration.",
   "Linux 已就绪": "Linux ready",
   "Linux 控制台": "Linux Console",

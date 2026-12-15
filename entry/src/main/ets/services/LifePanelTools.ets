@@ -129,6 +129,9 @@ export class LifePanelTools implements AgentTools {
       if (args.inputs !== undefined && args.action !== 'refresh') { throw new Error('inputs requires action refresh'); }
       if (Object.keys(args).some((key) => !['panelId', 'workspaceId', 'action', 'inputs'].includes(key)) || typeof args.panelId !== 'string' || typeof args.workspaceId !== 'string' || !['pause', 'resume', 'refresh'].includes(args.action || '')) { throw new Error('Invalid card task operation'); }
       const repository = this.panels.repository(args.workspaceId);
+      if (args.workspaceId !== this.workspaceId && (await repository.get(args.panelId)).definition.source?.type === 'linux') {
+        throw new Error('Manage a Linux panel from its own workspace');
+      }
       return JSON.stringify(args.action === 'refresh' ? await repository.refresh(args.panelId, cancellation, 'manual', args.inputs) : await repository.pause(args.panelId, args.action === 'pause'));
     }
     if (call.function.name === 'manage_life_board') {
@@ -189,6 +192,7 @@ export class LifePanelTools implements AgentTools {
       }
       const spec = parsePanelSpec(JSON.stringify(definition));
       if (spec.view && (!spec.dataSchema || !spec.checks)) { throw new ToolFailure('PANEL_CONTRACT_REQUIRED', 'HTML authoring requires dataSchema and checks (use [] for display-only cards); read_skill widget references/validation.md', 'add_schema_and_interaction_checks', { path: path }); }
+      if (spec.source?.type === 'linux' && owner !== this.workspaceId) { throw new Error('Use a Linux tool in its own workspace'); }
       if (spec.source?.type === 'workspace-json') {
         if (owner !== this.workspaceId && spec.source.workspaceId === undefined) { throw new Error('Cross-chat workspace-json updates require explicit source.workspaceId'); }
         if (spec.source.workspaceId === undefined) { spec.source.workspaceId = this.workspaceId; }

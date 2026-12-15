@@ -3480,5 +3480,6 @@
   "删除工具 {0}？使用它的看板将无法再刷新。": "Delete {0}? Panels using this tool will stop refreshing.",
   "已允许看板调用": "Available to panels",
   "我的工具": "My tools",
-  "此工作区还没有保存的工具。": "No tools saved in this workspace."
+  "此工作区还没有保存的工具。": "No tools saved in this workspace.",
+  "Linux 工具": "Linux tools"
 }

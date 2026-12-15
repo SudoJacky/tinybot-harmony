@@ -29,7 +29,9 @@ import { prepareNativeMcp } from './NativeResourceSetup';
 import { McpClient } from './McpClient';
 import { SkillInstaller } from './SkillInstaller';
 import { CodeExecutionTools } from './CodeExecutionTools';
-import { LinuxActions } from './LinuxActions';
+import { actionInputs } from '../model/LinuxAction';
+import { LinuxActions, actionResult } from './LinuxActions';
+import { PanelLinuxRefresh } from './PanelLinuxRefresh';
 import { LinuxWorkspaceScope } from './LinuxWorkspace';
 import { LinuxTools } from './LinuxTools';
 import { linuxRuntime } from './LinuxRuntime';
@@ -280,6 +282,12 @@ export function createNativeSessionService(context: common.UIAbilityContext, app
     }
   });
   installNativePanelAgent(workspaceFilesDir, providers, credentials, () => session.runtimeSettings());
+  PanelLinuxRefresh.install(new WorkspaceStore(workspaceFilesDir).rootDir, async (owner, id, inputs, signal, validateOnly) => {
+    const actions = new LinuxActions(context, { id: owner, project: false },
+      () => session.runtimeSettings().productivity?.options?.readOnly !== true);
+    if (validateOnly) { return actionInputs(await actions.get(id, true), inputs); }
+    return actionResult(await actions.run(id, inputs, signal, true));
+  });
   backgroundGeneration.attach(session, context); completionNotifications.attach(session, context);
   if (browser) {
     browser.configure((policy) => session.setBrowserPolicy(policy), (event, fields, error) => Diagnostics.log(error === undefined ? 'info' : 'error', 'browser', event, fields, error));

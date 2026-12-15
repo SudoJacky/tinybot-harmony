@@ -38,6 +38,7 @@ const suites = {
     'test-custom-tools.cjs',
     'test-linux-console.cjs',
     'test-linux-runtime.cjs',
+    'test-linux-panel.cjs',
     'test-linux-workbench.cjs',
     'test-feedback.cjs',
     'test-file-attachments.cjs',

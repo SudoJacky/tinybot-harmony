@@ -15,3 +15,4 @@ description: 在 Tinybot 的 Linux 沙盒中运行或排查 Python、Shell、SQL
 - 根文件系统只读。项目依赖见 `references/packages.md`。不要默认下载或升级依赖。
 - 开发 Web 应用时，把程序和所需资源写进私有工作区。参考 `references/server.py`，通过 `PORT` 读取端口，监听 `0.0.0.0`。让用户在脚本编辑器选择“启动 Web 应用”。普通工具调用会超时，不能代替用户发布服务。避免暴露私密文件、调试器、令牌或任意命令接口。
 - 根据退出码、错误和实际生成文件报告结果。输出被截断时，用摘要或导出文件保留需要的数据。
+- 用户保存的工具可以用 `{"action":"用户提供的工具 ID","args":{"count":5}}` 运行，需要确认。要给看板接入 Linux 数据或定时刷新，读取 `references/panels.md`。
