@@ -49,17 +49,23 @@ export class LinuxActions {
     const empty: LinuxParameters = {};
     const action: LinuxAction = { id: 'lx-' + util.generateRandomUUID(), name: name.trim(), language: job.language,
       source: job.source, defaults: linuxParameters(job.args === undefined ? empty : job.args), allowPanels: allowPanels };
-    await linuxRuntime.editWorkspace(() => this.workspace.updateActions((items) => [action].concat(items)));
+    await this.workspace.updateActions((items) => {
+      this.verify();
+      return [action].concat(items);
+    });
     return action;
   }
 
   async remove(id: string): Promise<void> {
     this.verify();
-    await linuxRuntime.editWorkspace(() => this.workspace.updateActions((items) => {
+    // The action file has its own mutation lock. Removing a grant must not
+    // depend on an unrelated long-running Linux job finishing first.
+    await this.workspace.updateActions((items) => {
+      this.verify();
       const next = items.filter((item) => item.id !== id);
       if (next.length === items.length) { throw new Error(t('找不到此工作区的 Linux 工具。')); }
       return next;
-    }));
+    });
   }
 
   async get(id: string, forPanel: boolean): Promise<LinuxAction> {
@@ -81,15 +87,18 @@ export class LinuxActions {
     if (review) {
       await review(action, args, signal);
       signal.check();
-      if (JSON.stringify(action) !== JSON.stringify(await this.get(id, forPanel))) {
-        throw new Error(t('工具已更改，请重新确认。'));
-      }
     }
-    const verify = (): void => {
+    const checkAccess = (): void => {
       this.verify();
       if (forPanel && linuxRuntime.snapshot().prewarmPaused) { throw new Error(t('请先手动预热 Linux 沙盒。')); }
     };
-    verify();
+    checkAccess();
+    // Approval may be revoked during a prompt, a cold start or a queued job.
+    const verify = async (): Promise<void> => {
+      const current = await this.get(id, forPanel);
+      checkAccess();
+      if (JSON.stringify(current) !== JSON.stringify(action)) { throw new Error(t('工具已更改，请重新确认。')); }
+    };
     const job: LinuxJob = { callId: callId, language: action.language, source: action.source, args: args, verify: verify };
     return linuxRuntime.runAction(this.context, job, signal, this.scope);
   }

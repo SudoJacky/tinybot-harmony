@@ -529,7 +529,18 @@ async function main() {
   for (const bad of [{ stdout: 'null' }, { stdout: '[]' }, { stdout: 'text' }, { stdout: '{}', truncated: true }]) {
     assert.throws(() => actionResult(bad));
   }
+  const blocked = new Promise(resolve => { nativeStarted = resolve; });
+  const active = catalog.execute(call({}), new Cancellation());
+  await blocked;
+  const beforeRevocation = jobs.length;
+  const scheduled = actions.run(replacement.id, {}, new Cancellation(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(linuxRuntime.snapshot().queued.length, 1);
   await actions.remove(replacement.id);
+  linuxRuntime.stop();
+  await assert.rejects(active, RunCancelledError);
+  await assert.rejects(scheduled, { code: 'PERMISSION_DENIED' });
+  assert.equal(jobs.length, beforeRevocation, 'A removed action cannot start after leaving the queue');
   assert.equal((await actions.list()).length, 0);
   await exchangeTools.execute(call({ inputPath: 'in', outputPath: 'out' }), new Cancellation());
   assert.equal(requests.at(-1).data[0].toString(), 'imported');
@@ -734,6 +745,9 @@ async function main() {
   restored.stop();
   await assert.rejects(server, RunCancelledError);
   assert.equal(restored.snapshot().webAddress, '');
+  await restored.runTool(context, { language: 'shell', source: 'after-stop' }, workspace, new Cancellation());
+  assert.equal(requests.at(-1).source, 'after-stop');
+  assert.equal(requests.at(-1).webPort, undefined);
   await runServer();
   assert.deepEqual(forwards.map(item => item.open), [true, false, true, false, true, false]);
   forwardFailure = false;

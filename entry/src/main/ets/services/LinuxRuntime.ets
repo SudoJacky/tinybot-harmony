@@ -52,7 +52,7 @@ export interface LinuxJob extends LinuxFileOptions {
   language: string;
   source: string;
   args?: Object;
-  verify?: () => void;
+  verify?: () => void | Promise<void>;
 }
 
 interface GuestRequest {
@@ -583,8 +583,8 @@ class LinuxRuntime {
         request.inputs = await transfer.pack(files, fd, offset, this.diskBytes, signal);
       }
       signal.check();
-      job.verify?.();
       await writeLinuxRequest(fd, JSON.stringify(request));
+      if (job.verify) { await job.verify(); }
       signal.check();
       this.terminalInUse = shared;
       try { this.publish(); await this.serial.runJob(signal, this.settings.timeoutSeconds, shared, output, web); }
