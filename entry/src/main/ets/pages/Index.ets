@@ -1016,7 +1016,7 @@ struct Index {
   @Builder
   detailLauncher(floating: boolean) {
     DetailLauncher({ onFiles: () => this.addFilesTab(), onBrowser: () => this.openBrowser(),
-      onConsole: () => this.openLinuxConsole(),
+      onConsole: () => this.openLinuxConsole(), onScript: () => this.openLinuxConsole('script'),
       desktop: this.desktop, floating: floating, maxHeight: Math.max(128, this.windowHeight - 72),
       project: this.app.activeProject?.name || this.app.active.displayTitle,
       sideChatAvailable: this.canCreateSideChat(), onSideChat: () => this.createSideChat(),
@@ -1233,7 +1233,7 @@ struct Index {
         this.openSettings();
         break;
       case 'linux-console':
-        if (this.detailTabVisible('linux')) { this.setDetailPane(false); }
+        if (this.detailTabVisible('linux') && this.linuxDesk.tab === 'terminal') { this.setDetailPane(false); }
         else { this.openLinuxConsole(); }
         break;
       case 'workspace':
@@ -1293,6 +1293,7 @@ struct Index {
     if (!this.app.busy) { items.push(new DesktopCommandItem('files', t('工作区文件'))); }
     if (!this.browser.permissionSaving && !this.app.saveError) { items.push(new DesktopCommandItem('browser', t('应用内浏览器'))); }
     items.push(new DesktopCommandItem('linux-console', t('Linux 终端')),
+      new DesktopCommandItem('linux-script', t('Linux 脚本'), 'Python · Shell'),
       new DesktopCommandItem('detail', this.detailPaneOpen ? t('关闭侧栏') : t('打开侧栏')),
       new DesktopCommandItem('tools', t('记忆与工具')), new DesktopCommandItem('skills', t('技能')),
       new DesktopCommandItem('life-panels', t('生活看板')), new DesktopCommandItem('settings', t('设置')),
@@ -1375,6 +1376,7 @@ struct Index {
         break;
       case 'browser': if (!this.app.saveError) { this.openBrowser(); } break;
       case 'linux-console': this.openLinuxConsole(); break;
+      case 'linux-script': this.openLinuxConsole('script'); break;
       case 'detail': this.toggleDetailPane(); break;
       case 'side-chat': await this.createSideChat(); break;
       case 'tools': this.openTools('memory'); break;
@@ -1499,11 +1501,13 @@ struct Index {
     try {
       const result = await this.getUIContext().getPromptAction().showActionMenu({ buttons: [
         { text: t('应用内浏览器'), color: $r('app.color.text_primary') },
-        { text: t('Linux 终端'), color: $r('app.color.text_primary') }
+        { text: t('Linux 终端'), color: $r('app.color.text_primary') },
+        { text: t('Linux 脚本'), color: $r('app.color.text_primary') }
       ] });
       if (!this.foreground) { return; }
       if (result.index === 0) { this.openBrowser(); }
       if (result.index === 1) { this.openLinuxConsole(); }
+      if (result.index === 2) { this.openLinuxConsole('script'); }
     } catch (error) {
       const failure = error as BusinessError;
       if (!failure.message.toLowerCase().includes('cancel')) {
@@ -1513,9 +1517,10 @@ struct Index {
     } finally { this.toolMenuOpen = false; }
   }
 
-  private openLinuxConsole(): void {
+  private openLinuxConsole(tab: 'terminal' | 'script' = 'terminal'): void {
     this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
-    this.linuxDesk.tab = 'terminal';
+    // Mounting the terminal starts the VM and fixes the available network adapter for this session.
+    this.linuxDesk.tab = tab;
     if (this.largeScreen && !this.paths.size() && !this.remoteChat.device) {
       this.openDetailTab('linux');
       return;
@@ -2089,6 +2094,8 @@ struct Index {
             .onClick(() => this.openBrowser())
           MenuItem(() => this.moreMenuContent($r('sys.symbol.code_square'), t('Linux 终端')))
             .id('open-linux-console').enabled(this.app.ready).onClick(() => this.openLinuxConsole())
+          MenuItem(() => this.moreMenuContent($r('sys.symbol.square_and_pencil'), t('Linux 脚本')))
+            .id('open-linux-script').enabled(this.app.ready).onClick(() => this.openLinuxConsole('script'))
           MenuItem(() => this.moreMenuContent($r('sys.symbol.ellipsis_message'), t('会话详情')))
             .id('open-conversation-detail').enabled(this.app.ready).onClick(() => this.openConversationDetails())
         } else {
@@ -2873,7 +2880,7 @@ struct Index {
               onClose: (id: string) => this.closeDetailTab(id),
               onAddFiles: () => this.addFilesTab(),
               onAddBrowser: () => this.openBrowser(),
-              onAddConsole: () => this.openLinuxConsole(),
+              onAddConsole: () => this.openLinuxConsole(), onAddScript: () => this.openLinuxConsole('script'),
               onAddSideChat: () => this.createSideChat(),
               onCollapse: () => { this.setDetailPane(false); } })
               .opacity(this.workbench().docked ? 1 : this.detailReveal)

@@ -1142,6 +1142,11 @@ export struct WorkspacePanel {
             compId: 'workspace-reference', diameter: 32, iconSize: 17, ghost: true, disabled: this.locked(),
             tint: this.selection ? this.appearance.accent : $r('app.color.text_primary'), onTap: () => this.reference() })
         }
+        if (this.desktop && !this.editing && this.canOpenScript()) {
+          IconButton({ icon: $r('sys.symbol.code_square'), label: t('在 Linux 中编辑'), compId: 'workspace-open-script',
+            diameter: 32, iconSize: 18, ghost: true, disabled: this.locked(), tint: this.appearance.accent,
+            onTap: () => this.onLinuxScript(this.selected, this.content, this.version) })
+        }
         if (this.editing) {
           Button(this.busy ? t("保存中…") : t("保存")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.primarySmall)
             .enabled(!this.locked() && !this.editorComposing)
@@ -1242,6 +1247,10 @@ export struct WorkspacePanel {
         Row() {
           if (this.canReference()) {
             this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference(), true)
+          }
+          if (this.canOpenScript()) {
+            this.toolbarButton($r('sys.symbol.code_square'), 'Linux', 'workspace-open-script', false,
+              () => this.onLinuxScript(this.selected, this.content, this.version))
           }
           if (!this.files?.isCloudPath(this.selected)) {
             this.toolbarButton($r('sys.symbol.share'), t("分享"), 'workspace-share', false, () => this.fileAction('share', this.selected))

@@ -3532,5 +3532,6 @@
   "内核与镜像": "Kernel and image",
   "可用范围 {0}–{1} MiB": "Range: {0}–{1} MiB",
   "当前使用 {0} MiB，重启应用后将使用 {1} MiB。": "Using {0} MiB now. Restart the app to use {1} MiB.",
-  "Python 与 SQLite 自检通过": "Python and SQLite checks passed"
+  "Python 与 SQLite 自检通过": "Python and SQLite checks passed",
+  "Linux 脚本": "Linux Scripts"
 }

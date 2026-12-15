@@ -163,6 +163,7 @@ export const EN_MESSAGES: Record<string, string> = {
   "Linux 沙盒配置无效。": "Invalid Linux sandbox configuration.",
   "Linux 端口": "Linux port",
   "Linux 终端": "Linux Terminal",
+  "Linux 脚本": "Linux Scripts",
   "Linux 自检结果异常。": "The Linux self-test returned an unexpected result.",
   "Linux 自检返回了意外结果。": "The Linux self-test returned an unexpected result.",
   "Linux 运行时": "Linux runtime",

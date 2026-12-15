@@ -3532,5 +3532,6 @@
   "内核与镜像": "内核与镜像",
   "可用范围 {0}–{1} MiB": "可用范围 {0}–{1} MiB",
   "当前使用 {0} MiB，重启应用后将使用 {1} MiB。": "当前使用 {0} MiB，重启应用后将使用 {1} MiB。",
-  "Python 与 SQLite 自检通过": "Python 与 SQLite 自检通过"
+  "Python 与 SQLite 自检通过": "Python 与 SQLite 自检通过",
+  "Linux 脚本": "Linux 脚本"
 }

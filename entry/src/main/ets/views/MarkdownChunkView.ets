@@ -355,8 +355,9 @@ export struct MarkdownChunkView {
         }
         if (this.onLinuxCode && linuxCodeLanguage(this.model.blocks[index])) {
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.code_square')).fontSize(17).fontColor([$r('app.color.text_secondary')])
-          }.id('linux-edit-code-' + (this.blockOffset + index)).width(32).height(32).padding(0).backgroundColor(Color.Transparent)
+            SymbolGlyph($r('sys.symbol.code_square')).fontSize(19).fontColor([this.appearance.accent])
+          }.id('linux-edit-code-' + (this.blockOffset + index)).width(40).height(40).padding(0).backgroundColor(Color.Transparent)
+            .responseRegion({ x: -2, y: -2, width: 44, height: 44 })
             .accessibilityText(t('在 Linux 中编辑')).bindTips(t('在 Linux 中编辑'), { appearingTime: 450 })
             .hoverEffect(HoverEffect.Highlight)
             .clickEffect(this.appearance.effectStrength > 0 ? Motion.pressSmall : null)

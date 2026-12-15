@@ -678,7 +678,7 @@ async function testUtilityMenu() {
       else routes.push(name);
     } },
     getUIContext: () => ({ getPromptAction: () => ({ showActionMenu: async ({ buttons }) => {
-      assert.equal(buttons.map(button => button.text).join(', '), '应用内浏览器, Linux 终端');
+      assert.equal(buttons.map(button => button.text).join(', '), '应用内浏览器, Linux 终端, Linux 脚本');
       return { index: choice };
     } }) })
   });
@@ -687,23 +687,32 @@ async function testUtilityMenu() {
   await page.openUtilityMenu();
   choice = 1;
   await page.openUtilityMenu();
+  assert.equal(page.linuxDesk.tab, 'terminal');
+  choice = 2;
   await page.openUtilityMenu();
+  assert.equal(page.linuxDesk.tab, 'script', 'Open the editor directly without instantiating a terminal');
   assert.deepEqual(opened, ['browser', false]);
   assert.deepEqual(routes, ['linux-console']);
   routes.length = 0;
   page.desktop = true;
   page.largeScreen = true;
   const commands = page.desktopCommands();
-  for (const action of ['focus', 'model', 'linux-console']) assert.ok(commands.some(item => item.action === action));
+  for (const action of ['focus', 'model', 'linux-console', 'linux-script']) assert.ok(commands.some(item => item.action === action));
   assert.equal(desktopCommandResults(commands, '> Work', [], [], '')[0].action, 'model');
   const [terminal] = desktopCommandResults(commands, '> Linux', [], [], '');
   assert.equal(terminal.action, 'linux-console');
   await page.runDesktopCommand(terminal);
+  assert.equal(page.linuxDesk.tab, 'terminal');
   assert.deepEqual(routes, []);
   assert.deepEqual(docked, ['linux']);
+  const [editor] = desktopCommandResults(commands, '> Python', [], [], '');
+  assert.equal(editor.action, 'linux-script');
+  await page.runDesktopCommand(editor);
+  assert.equal(page.linuxDesk.tab, 'script');
   page.desktop = false;
   page.openLinuxConsole();
-  assert.deepEqual(docked, ['linux', 'linux']);
+  assert.deepEqual(docked, ['linux', 'linux', 'linux']);
+  assert.equal(page.linuxDesk.tab, 'terminal');
   routes.push('sandbox-management');
   page.openLinuxConsole();
   assert.deepEqual(routes, ['sandbox-management', 'linux-console']);
