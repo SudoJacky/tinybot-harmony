@@ -373,6 +373,7 @@ export const EN_MESSAGES: Record<string, string> = {
   "上传失败": "Upload failed",
   "上传文件到腾讯 ima": "Upload a file to Tencent ima",
   "上次会话": "Last chat",
+  "上次启动 Linux 被中断，已暂停自动预热。手动预热成功后将恢复。": "Linux startup was interrupted. Automatic warm-up will resume after a successful manual start.",
   "上次沙盒任务": "Last sandbox job",
   "上次结果 · 本次刷新失败": "Previous result · Refresh failed",
   "上次自检": "Last self-test",

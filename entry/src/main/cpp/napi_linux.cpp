@@ -1,5 +1,6 @@
 #include <napi/native_api.h>
 #include "linux_engine.h"
+#include <hilog/log.h>
 #include <atomic>
 #include <thread>
 #include <AbilityKit/native_child_process.h>
@@ -151,7 +152,11 @@ napi_value StartEmbedded(napi_env env, napi_callback_info info)
     if (embeddedStarted.exchange(true)) { napi_throw_error(env, nullptr, "Linux VM already started"); return nullptr; }
     try {
         auto entry = LoadLinuxEngine();
-        std::thread([entry, dir, memory, network]() { RunLinuxEngine(entry, dir, memory, network); }).detach();
+        std::thread([entry, dir, memory, network]() {
+            OH_LOG_Print(LOG_APP, LOG_INFO, 0x0000, "TinybotLinux", "Embedded engine starting, network=%{public}d memoryMiB=%{public}d", network, memory);
+            int status = RunLinuxEngine(entry, dir, memory, network);
+            OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0000, "TinybotLinux", "Embedded engine exited, status=%{public}d", status);
+        }).detach();
     } catch (const std::exception &error) {
         embeddedStarted = false;
         napi_throw_error(env, nullptr, error.what()); return nullptr;

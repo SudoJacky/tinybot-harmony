@@ -112,6 +112,9 @@ async function main() {
   assert.equal(networkFailure.ready, false);
   await networkFailure.close();
 
+  const engine = fs.readFileSync(path.join(root, '../cpp/linux_engine.h'), 'utf8');
+  assert.match(engine, /virtio-net-pci,netdev=tinybot-net,addr=8,romfile="/, 'Direct boot must never load the PCI option ROM');
+  assert.match(engine, /"-nic", "none"/);
   const { LinuxControl } = load(path.join(root, 'services/LinuxControl'));
   const failures = [];
   const control = new LinuxControl(error => failures.push(error.message));

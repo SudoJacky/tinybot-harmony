@@ -26,6 +26,7 @@ const MIB = 1024 * 1024;
 const TREE_OFFSET = 4 * MIB;
 const LARGE_FILE = Buffer.alloc(5 * MIB + 42, 0x65);
 let saved;
+let pendingBoot = false;
 let failFlush = false;
 let nativeStarted;
 let packingStarted;
@@ -33,8 +34,8 @@ let finishPacking;
 let nextId = 0;
 
 const store = {
-  getSync: (_key, fallback) => saved ?? fallback,
-  putSync: (_key, value) => { saved = value; },
+  getSync: (key, fallback) => key === 'prewarmInProgress' ? pendingBoot : saved ?? fallback,
+  putSync: (key, value) => { if (key === 'prewarmInProgress') pendingBoot = value; else saved = value; },
   async flush() { if (failFlush) throw new Error('Preferences flush failed'); }
 };
 
@@ -589,6 +590,27 @@ async function main() {
   assert.equal(files.get(image).toString(), 'linux/root-v7-files.qcow2');
   installTime++;
   assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v7-files.qcow2'));
+  deviceInfo.deviceType = 'phone';
+  pendingBoot = true;
+  modules.delete(runtimeModule);
+  const recovered = load(runtimeModule).linuxRuntime;
+  recovered.initialize(context);
+  await recovered.prewarmOnStartup(context);
+  assert.equal(boots.length, 2, 'An interrupted prewarm must not restart the engine automatically');
+  assert.equal(recovered.snapshot().prewarmPaused, true);
+  assert.equal(logged.at(-1)[2], 'prewarm_skipped');
+  failFlush = true;
+  await assert.rejects(recovered.warmUp(context), /flush failed/);
+  assert.equal(boots.length, 2, 'Do not launch an unguarded engine');
+  failFlush = false;
+  beforeGuestReady = () => assert.equal(pendingBoot, true);
+  await recovered.warmUp(context);
+  assert.equal(boots.length, 3);
+  assert.equal(boots.at(-1).network, true);
+  assert.equal(pendingBoot, false);
+  assert.equal(recovered.snapshot().prewarmPaused, false);
+  assert.deepEqual(logged.slice(-4).map(item => item[2]), ['engine_starting', 'control_ready', 'serial_connected', 'guest_ready']);
+  beforeGuestReady = undefined;
   await linuxRuntime.save({ enabled: false });
   assert.equal(catalog.definitions().length, 0);
   await assert.rejects(linuxRuntime.runConsole(context, {}, new Cancellation()), { code: 'TOOL_UNAVAILABLE' });

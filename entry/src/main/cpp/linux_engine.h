@@ -54,8 +54,10 @@ inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int me
         "-S", "-no-reboot", "-no-shutdown", "-qmp", "unix:" + dir + "/qmp,server=on,wait=off"
     };
     if (network) {
+        // Direct kernel boot has no PCI option ROMs. A missing default NIC ROM can make
+        // QEMU call exit() inside the phone app before the monitor is available.
         options.insert(options.end(), {"-netdev", "user,id=tinybot-net,ipv6=off",
-            "-device", "virtio-net-pci,netdev=tinybot-net,addr=8"});
+            "-device", "virtio-net-pci,netdev=tinybot-net,addr=8,romfile="});
     } else {
         options.insert(options.end(), {"-nic", "none"});
     }

@@ -18,6 +18,7 @@ import { LinuxFile, LinuxFileOptions, LinuxTransfer } from './LinuxTransfer';
 import { LinuxQueue, LinuxTask } from './LinuxQueue';
 
 const SETTINGS_KEY: string = 'settings';
+const PREWARM_KEY: string = 'prewarmInProgress';
 const EMBEDDED_CACHE: string = '/tinybot-linux-embedded-v3';
 export const LINUX_TIMEOUTS: number[] = [30, 60, 120, 300];
 export const LINUX_MEMORY: number[] = [192, 256, 384];
@@ -84,6 +85,7 @@ export interface LinuxRuntimeSnapshot {
   terminalInUse: boolean;
   fault: string;
   settingsError: string;
+  prewarmPaused: boolean;
   history: LinuxJobStatus[];
   assetsReady: boolean;
   memoryInUse?: number;
@@ -97,6 +99,7 @@ class LinuxRuntime {
     enabled: true, allowInput: true, allowOutput: true, allowNetwork: false, timeoutSeconds: 120, startup: 'on-demand', memoryMiB: 192
   };
   private store?: preferences.Preferences;
+  private prewarmPaused: boolean = false;
   private saving: boolean = false;
   private settingsError: string = '';
   private nextTaskId: number = 0;
@@ -147,6 +150,7 @@ class LinuxRuntime {
       };
       this.validate(settings);
       this.memoryLimit = native.linuxMemoryLimit();
+      this.prewarmPaused = store.getSync(PREWARM_KEY, false) === true;
       this.settings = settings;
       this.store = store;
       this.settingsError = '';
@@ -161,7 +165,7 @@ class LinuxRuntime {
     return { available: this.available, ready: this.store !== undefined, saving: this.saving, separateProcess: this.separateProcess,
       running: this.queue.running, queued: this.queue.queued, terminalInUse: this.terminalInUse,
       active: this.queue.running ? 'tool' : this.starting ? 'warm-up' : undefined,
-      stopping: this.queue.stopping, fault: this.fault, settingsError: this.settingsError,
+      stopping: this.queue.stopping, fault: this.fault, settingsError: this.settingsError, prewarmPaused: this.prewarmPaused,
       history: this.history, assetsReady: this.assetsReady, memoryInUse: this.memoryInUse, networkInUse: this.networkInUse,
       memoryLimit: this.memoryLimit, settings: this.settings };
   }
@@ -212,10 +216,14 @@ class LinuxRuntime {
         if (changeNetwork) { await this.control.setNetwork(settings.allowNetwork); linkChanged = true; }
         if (changePower) { await this.control.setRunning(settings.enabled); powerChanged = true; }
         store.putSync(SETTINGS_KEY, JSON.stringify(settings));
+        if (settings.startup === 'on-demand' && this.prewarmPaused) { store.putSync(PREWARM_KEY, false); }
         await store.flush();
       }
       catch (error) {
-        try { store.putSync(SETTINGS_KEY, JSON.stringify(this.settings)); }
+        try {
+          store.putSync(SETTINGS_KEY, JSON.stringify(this.settings));
+          store.putSync(PREWARM_KEY, this.prewarmPaused);
+        }
         finally {
           try { if (powerChanged) { await this.control.setRunning(this.settings.enabled); } }
           finally { if (linkChanged) { await this.control.setNetwork(this.networkInUse === true); } }
@@ -223,6 +231,7 @@ class LinuxRuntime {
         throw error as Error;
       }
       this.settings = settings;
+      if (settings.startup === 'on-demand') { this.prewarmPaused = false; }
       if (linkChanged) {
         this.networkInUse = settings.allowNetwork;
         Diagnostics.log('info', 'linux-runtime', 'network_changed', { networkEnabled: settings.allowNetwork });
@@ -247,7 +256,21 @@ class LinuxRuntime {
   stop(taskId?: number): void { this.queue.stop(taskId); }
 
   async prewarmOnStartup(context: common.Context): Promise<void> {
-    if (this.toolEnabled && this.settings.startup === 'prewarm') { await this.warmUp(context); }
+    if (!this.toolEnabled || this.settings.startup !== 'prewarm') { return; }
+    if (this.prewarmPaused) {
+      Diagnostics.log('warn', 'linux-runtime', 'prewarm_skipped', { networkEnabled: this.settings.allowNetwork });
+      return;
+    }
+    await this.warmUp(context);
+  }
+
+  // The embedded engine may terminate the process before ArkTS can catch an error.
+  // Persist the guard before crossing that boundary, and disarm only after guest readiness.
+  private async markPrewarm(pending: boolean): Promise<void> {
+    const store = this.store;
+    if (!store) { throw new Error(t('无法读取 Linux 沙盒配置。')); }
+    store.putSync(PREWARM_KEY, pending);
+    await store.flush();
   }
 
   warmUp(context: common.Context, waiting?: Cancellation): Promise<void> {
@@ -303,21 +326,30 @@ class LinuxRuntime {
       await fs.mkdir(dir);
       this.diskBytes = native.linuxStorageBytes(context.cacheDir);
       await createLinuxDisks(dir, this.diskBytes, this.settings.startup === 'prewarm');
+      const guard = !this.separateProcess && this.settings.startup === 'prewarm';
+      if (guard) { await this.markPrewarm(true); }
+      Diagnostics.log('info', 'linux-runtime', 'engine_starting', { isolated: this.separateProcess, networkEnabled: network });
       engineStarted = true;
       if (this.separateProcess) {
         childId = util.generateRandomUUID();
-        native.startLinuxChild(childId, dir, memory, network).then(() => {
-          this.fail(new Error('Linux child exited'));
+        native.startLinuxChild(childId, dir, memory, network).then((detail: string) => {
+          this.fail(new Error('Linux child exited' + (detail ? ': ' + detail.trim().slice(-1000) : '')));
         }, (error: Error) => this.fail(error));
       } else { native.startEmbeddedLinux(dir, memory, network); }
       await this.control.connect(dir);
+      Diagnostics.log('info', 'linux-runtime', 'control_ready', { elapsedMs: Date.now() - started });
       await this.serial.connect(dir + '/tty', startup, () => !!this.fault);
+      Diagnostics.log('info', 'linux-runtime', 'serial_connected', { elapsedMs: Date.now() - started });
       const ready = new Promise<void>((resolve, reject) => {
         this.startupResult = (error?: Error): void => { if (error) { reject(error); } else { resolve(); } };
         timer = setTimeout(() => reject(new Error(t('Linux 控制台启动超时。'))), 45000);
       });
       await Promise.all([ready, this.control.setRunning(true)]);
       if (this.fault) { throw new Error(this.fault); }
+      if (guard || this.prewarmPaused) {
+        await this.markPrewarm(false);
+        this.prewarmPaused = false;
+      }
       this.memoryInUse = memory;
       this.networkAdapter = network;
       this.networkInUse = network;

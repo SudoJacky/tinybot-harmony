@@ -96,7 +96,8 @@ EVENTS.mermaid = ['startup_timeout', 'render_timeout', 'script_failed', 'diagram
 EVENTS.preview = ['failed', 'captured', 'thumbnail_failed', 'surface_moved', 'compare_reference_failed', 'cleanup_failed'];
 EVENTS.sandbox = ['execution_failed', 'orchestration_failed'];
 EVENTS['linux-console'] = ['session_failed', 'clipboard_failed', 'menu_failed', 'appearance_failed'];
-EVENTS['linux-runtime'] = ['settings_load_failed', 'settings_save_failed', 'job_failed', 'images_ready', 'prepare_failed', 'guest_ready', 'guest_failed', 'startup_prewarm_failed', 'network_changed',
+EVENTS['linux-runtime'] = ['engine_starting', 'control_ready', 'serial_connected', 'prewarm_skipped',
+  'settings_load_failed', 'settings_save_failed', 'job_failed', 'images_ready', 'prepare_failed', 'guest_ready', 'guest_failed', 'startup_prewarm_failed', 'network_changed',
   'job_finished', 'self_test_passed'];
 EVENTS['linux-script'] = ['execution_failed'];
 EVENTS.tool = ['failed', 'partial'];

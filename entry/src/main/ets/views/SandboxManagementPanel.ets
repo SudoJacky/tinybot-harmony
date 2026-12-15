@@ -241,6 +241,8 @@ export struct SandboxManagementPanel {
         if (this.error || this.runtime.settingsError || this.runtime.fault) {
           Banner({ text: this.error || this.runtime.settingsError || this.runtime.fault,
             compId: 'linux-runtime-error' })
+        } else if (this.runtime.prewarmPaused && this.runtime.settings.startup === 'prewarm') {
+          Banner({ text: t('上次启动 Linux 被中断，已暂停自动预热。手动预热成功后将恢复。'), compId: 'linux-prewarm-paused' })
         }
         if (this.runtime.available) {
           GroupCard() {

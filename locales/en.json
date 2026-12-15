@@ -3428,5 +3428,6 @@
   "放大幻灯片": "Zoom in on slide",
   "适应窗口": "Fit slide to window",
   "保存并加入": "Save & add",
-  "另存并加入": "Copy & add"
+  "另存并加入": "Copy & add",
+  "上次启动 Linux 被中断，已暂停自动预热。手动预热成功后将恢复。": "Linux startup was interrupted. Automatic warm-up will resume after a successful manual start."
 }
