@@ -170,22 +170,26 @@ async function main() {
   const local = await webOptions('8080', '8000', false);
   assert.equal(webUrl(local), 'http://127.0.0.1:8080/');
   for (const address of ['0.0.0.0', '10.01.2.3', '10.0.0.1234', '8.8.8.8', '::1', '127.0.0.1\nquit', '192.168.2.1 extra']) {
-    await assert.rejects(control.setForward({ ...local, address }, true));
+    await assert.rejects(control.setForward({ ...local, address, netId: 5 }, true));
   }
   for (const invalid of [-1, 0, 80, 1234.5, 65536, '8080-:22']) {
     await assert.rejects(control.setForward({ ...local, hostPort: invalid }, true));
     await assert.rejects(control.setForward({ ...local, guestPort: invalid }, false));
   }
   assert.equal(qmp.sent.length, 4);
-  let address = '192.168.1.20'; let bearer = 1;
+  let address = '192.168.1.20'; let bearer = 1, netId = 5;
   platform['@kit.NetworkKit'].connection = {
-    NetBearType: { BEARER_WIFI: 1, BEARER_ETHERNET: 2 }, async getDefaultNet() { return { netId: 5 }; },
+    NetBearType: { BEARER_WIFI: 1, BEARER_ETHERNET: 2 }, async getDefaultNet() { return { netId }; },
     async getNetCapabilities() { return { bearerTypes: [bearer] }; },
     async getConnectionProperties() { return { linkAddresses: [{ address: { address } }] }; }
   };
   const lan = await webOptions('8181', '8000', true);
   assert.equal(webUrl(lan), 'http://192.168.1.20:8181/');
   await verifyWebAddress(lan);
+  await assert.rejects(verifyWebAddress({ ...lan, netId: undefined }));
+  netId = 6;
+  await assert.rejects(verifyWebAddress(lan), /局域网|network/);
+  netId = 5;
   address = '192.168.2.20';
   await assert.rejects(verifyWebAddress(lan));
   bearer = 0;

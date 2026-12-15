@@ -2865,6 +2865,7 @@ export const EN_MESSAGES: Record<string, string> = {
   "背景已更改，请重新选择图片。": "The background changed. Choose the image again.",
   "背景颜色": "Background color",
   "脚本": "Script",
+  "脚本已更改，请重新确认。": "The script has changed. Review it again before starting.",
   "脚本已退出，未检测到 Web 服务。": "The script exited before a web server started.",
   "脚本路径": "Script path",
   "脚本需监听 0.0.0.0:$PORT。运行期间独占任务通道，仅导入所选输入文件。": "Listen on 0.0.0.0:$PORT. The app occupies the job channel and receives only selected input files.",

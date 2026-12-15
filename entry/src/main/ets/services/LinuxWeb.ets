@@ -1,10 +1,11 @@
 import { t } from '../model/I18n';
-import { defaultLanAddress, privateLanAddress } from './LanAddress';
+import { defaultLanNetwork, privateLanAddress } from './LanAddress';
 
 export const WEB_LOOPBACK: string = '127.0.0.1';
 
 export interface LinuxWebOptions {
   readonly address: string;
+  readonly netId?: number;
   readonly hostPort: number;
   readonly guestPort: number;
 }
@@ -24,7 +25,8 @@ export function validateWebOptions(options: LinuxWebOptions): void {
     throw new Error(t('端口必须是 1024 到 65535 之间的整数。'));
   }
   const host = options.address;
-  if (host !== WEB_LOOPBACK && (!privateLanAddress(host) || host.split('.').some((part) => String(Number(part)) !== part))) {
+  if (host !== WEB_LOOPBACK && (!Number.isInteger(options.netId) || (options.netId ?? 0) <= 0 ||
+    !privateLanAddress(host) || host.split('.').some((part) => String(Number(part)) !== part))) {
     throw new Error(t('请选择可用的局域网地址。'));
   }
 }
@@ -33,8 +35,10 @@ export async function webOptions(host: string, guest: string, lan: boolean): Pro
   if (!/^[1-9]\d{3,4}$/.test(host) || !/^[1-9]\d{3,4}$/.test(guest)) {
     throw new Error(t('端口必须是 1024 到 65535 之间的整数。'));
   }
+  const network = lan ? await defaultLanNetwork() : undefined;
   const options: LinuxWebOptions = {
-    address: lan ? await defaultLanAddress() : WEB_LOOPBACK, hostPort: Number(host), guestPort: Number(guest)
+    address: lan ? network?.address ?? '' : WEB_LOOPBACK, netId: network?.netId,
+    hostPort: Number(host), guestPort: Number(guest)
   };
   validateWebOptions(options);
   return options;
@@ -42,7 +46,10 @@ export async function webOptions(host: string, guest: string, lan: boolean): Pro
 
 export async function verifyWebAddress(options: LinuxWebOptions): Promise<void> {
   validateWebOptions(options);
-  if (options.address !== WEB_LOOPBACK && options.address !== await defaultLanAddress()) {
+  if (options.address === WEB_LOOPBACK) { return; }
+  // Two different Wi-Fi networks can assign the same private address.
+  const network = await defaultLanNetwork();
+  if (network?.netId !== options.netId || network?.address !== options.address) {
     throw new Error(t('局域网已变化，请重新启动 Web 应用。'));
   }
 }

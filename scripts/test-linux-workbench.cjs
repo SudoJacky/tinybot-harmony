@@ -23,8 +23,8 @@ const kits = {
       }
     },
     Diagnostics: { log() {} },
-    linuxRuntime: { runTool(context, job, files, signal, scope, progress) {
-      captured = { job, root: files.root, scope };
+    linuxRuntime: { runTool(context, job, files, signal, scope, progress, web) {
+      captured = { job, root: files.root, scope, web };
       return execute(progress);
     } },
     LINUX_FILE_COUNT: 24
@@ -176,7 +176,11 @@ async function main() {
   await actions.run(desk, script);
   assert.equal(desk.selected.status, 'interrupted');
   execute = () => new Promise(resolve => { finish = resolve; });
-  const stillRunning = actions.run(desk, script);
+  const web = {address:'127.0.0.1',hostPort:8080,guestPort:8000};
+  const stillRunning = actions.run(desk, script, web);
+  assert.equal(captured.web, web);
+  assert.equal(desk.recentRuns()[0].web, true);
+  assert.equal(JSON.parse(desk.selected.call.function.arguments).web, undefined, 'Replaying a script does not publish it');
   const running = desk.selected;
   execute = async () => ({ exitCode: 0 });
   for (let i = 0; i < 18; i++) { await actions.run(desk, script); }

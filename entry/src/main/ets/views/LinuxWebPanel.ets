@@ -67,13 +67,19 @@ export struct LinuxWebPanel {
       if (job.outputPath || job.outputPaths) { throw new Error(t('Web 应用仅支持独立脚本和输入文件。')); }
       const options = await webOptions(this.host, this.guest, lan);
       if (!this.visible || !this.writable) { return; }
-      if (!lan) { this.onStart(options); return; }
-      this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('允许局域网访问？'),
-        message: webUrl(options) + '\n\n' + t('同一网络的其他设备可访问此服务。连接未加密，Tinybot 不提供登录保护。仅在可信网络上分享。'),
-        primaryButton: { value: t('取消'), action: () => {} },
-        secondaryButton: { value: t('仅本次允许'), action: () => {
-          if (this.visible && this.writable && JSON.stringify(this.script.job()) === JSON.stringify(job)) { this.onStart(options); }
-        } } });
+      if (lan) {
+        const approved = await new Promise<boolean>((resolve) => {
+          this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('允许局域网访问？'),
+            message: webUrl(options) + '\n\n' + t('同一网络的其他设备可访问此服务。连接未加密，Tinybot 不提供登录保护。仅在可信网络上分享。'),
+            primaryButton: { value: t('取消'), action: () => resolve(false) }, cancel: () => resolve(false),
+            secondaryButton: { value: t('仅本次允许'), action: () => resolve(true) } });
+        });
+        if (!approved || !this.visible || !this.writable) { return; }
+      }
+      if (JSON.stringify(this.script.job()) !== JSON.stringify(job)) {
+        throw new Error(t('脚本已更改，请重新确认。'));
+      }
+      this.onStart(options);
     } catch (error) { this.script.error = (error as Error).message; }
     finally { this.checking = false; }
   }
