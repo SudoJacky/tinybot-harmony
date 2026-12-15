@@ -20,11 +20,30 @@
   // Treat links and clipboard directives as output in this view.
   terminal.parser.registerOscHandler(8, () => true);
   terminal.parser.registerOscHandler(52, () => true);
-  const resize = () => { if (host.clientWidth && host.clientHeight) fit.fit(); };
+  const controls = window.terminalControls(terminal);
+  document.addEventListener('keydown', event => {
+    if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing &&
+        !event.defaultPrevented && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      if (!event.repeat) controls.find();
+    }
+  });
+  const resize = () => {
+    if (host.clientWidth && host.clientHeight) {
+      fit.fit();
+      controls.updateScrollButton();
+    }
+  };
   new ResizeObserver(resize).observe(host);
   resize();
 
   window.transcript = Object.freeze({
+    find: controls.find,
+    configure(label, language, latestLabel, searchLabel, fontSize) {
+      controls.configure(label, language, latestLabel, searchLabel);
+      terminal.options.fontSize = fontSize;
+      resize();
+    },
     text() {
       const buffer = terminal.buffer.active;
       return window.terminalText(buffer, 0, buffer.length);

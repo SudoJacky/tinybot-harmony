@@ -2190,6 +2190,7 @@ export const EN_MESSAGES: Record<string, string> = {
   "查找文件": "Find files",
   "查找本对话保存的记忆": "Find memories from this chat",
   "查找终端输出": "Find in terminal",
+  "查找输出": "Find in output",
   "查看": "View",
   "查看 Life Panel": "List Life Panels",
   "查看 Skills": "List Skills",

@@ -21,11 +21,27 @@
   window.terminalFind = (terminal, field, counter, previous, next, close, copyShortcut) => {
     const panel = field.parentElement;
     let selected = -1, timer, lastQuery;
-    function search(direction) {
+    // Refresh the count as the command streams. Keep the reader's selection and scroll position.
+    terminal.onWriteParsed(() => {
+      if (panel.hidden || !field.value || timer) return;
+      timer = setTimeout(() => search(0, true), 250);
+    });
+    // ArkWeb changes the viewport after a search field gains focus. Re-resolve
+    // the same match after the keyboard animation and any line reflow.
+    terminal.onResize(() => {
+      if (panel.hidden || !terminal.hasSelection() || lastQuery !== field.value) return;
       clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (terminal.hasSelection()) search(0);
+      }, 60);
+    });
+    function search(direction, streaming = false) {
+      clearTimeout(timer);
+      timer = undefined;
       const query = field.value;
       const buffer = terminal.buffer.active;
-      if (direction === 0 || lastQuery !== query) selected = -1;
+      if (direction === undefined || lastQuery !== query) selected = -1;
       lastQuery = query;
       const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
       const matches = [];
@@ -48,11 +64,12 @@
       }
       const count = matches.length;
       if (count) {
+        const keepPosition = streaming && selected >= 0 && selected < count;
         selected = selected < 0 ? count - 1 : (selected + direction + count) % count;
-        const range = cellRange(buffer, terminal.cols, ...matches[selected]);
+        const range = !keepPosition && cellRange(buffer, terminal.cols, ...matches[selected]);
         if (range) {
-          terminal.select(...range);
           terminal.scrollToLine(Math.max(0, range[1] - Math.floor(terminal.rows / 2)));
+          terminal.select(...range);
         }
       } else {
         selected = -1;
@@ -70,10 +87,11 @@
     }
     field.addEventListener('input', event => {
       clearTimeout(timer);
-      if (!event.isComposing) timer = setTimeout(() => search(0), 100);
+      if (!event.isComposing) timer = setTimeout(() => search(), 100);
     });
     field.addEventListener('keydown', event => {
-      if (event.isComposing || copyShortcut(event)) return;
+      if (event.isComposing || copyShortcut?.(event)) return;
+      if (event.ctrlKey && event.key.toLowerCase() === 'f') { event.preventDefault(); field.select(); }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); hide(); }
       if (event.key === 'Enter') { event.preventDefault(); search(event.shiftKey ? -1 : 1); }
     });
@@ -82,14 +100,55 @@
     close.onclick = hide;
     return () => {
       const zh = document.documentElement.lang.startsWith('zh');
-      field.placeholder = zh ? '查找终端输出' : 'Find in terminal';
+      field.placeholder = field.ariaLabel || (zh ? '查找终端输出' : 'Find in terminal');
       previous.setAttribute('aria-label', zh ? '上一个' : 'Previous');
       next.setAttribute('aria-label', zh ? '下一个' : 'Next');
       close.setAttribute('aria-label', zh ? '关闭' : 'Close');
       panel.hidden = false;
       field.focus();
       field.select();
-      search(0);
+      search();
+    };
+  };
+  // Both terminal surfaces use the same touch targets and scrollback controls.
+  window.terminalControls = (terminal, copyShortcut) => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="find" hidden>
+        <input id="find-text" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="256">
+        <span id="find-count" aria-live="polite"></span>
+        <button id="find-prev" type="button">↑</button>
+        <button id="find-next" type="button">↓</button>
+        <button id="find-close" type="button">×</button>
+      </div>
+      <button id="latest" type="button" hidden>↓</button>`);
+    const byId = id => document.getElementById(id);
+    const latest = byId('latest');
+    function updateScrollButton() {
+      const buffer = terminal.buffer.active;
+      latest.hidden = buffer.viewportY >= buffer.baseY;
+    }
+    terminal.onScroll(updateScrollButton);
+    latest.addEventListener('pointerdown', event => event.preventDefault());
+    latest.addEventListener('click', () => {
+      terminal.clearSelection();
+      terminal.scrollToBottom();
+    });
+    let openSearch;
+    return {
+      updateScrollButton,
+      configure(label, language, latestLabel, searchLabel) {
+        document.documentElement.lang = language;
+        byId('terminal').setAttribute('aria-label', label);
+        terminal.textarea?.setAttribute('aria-label', label);
+        latest.setAttribute('aria-label', latestLabel);
+        latest.title = latestLabel;
+        if (searchLabel) byId('find-text').ariaLabel = searchLabel;
+      },
+      find() {
+        openSearch ??= window.terminalFind(terminal, byId('find-text'), byId('find-count'),
+          byId('find-prev'), byId('find-next'), byId('find-close'), copyShortcut);
+        openSearch();
+      }
     };
   };
 })();

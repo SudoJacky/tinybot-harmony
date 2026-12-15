@@ -196,7 +196,8 @@ export struct LinuxConsolePanel {
     if (!this.mounted || this.pageReady || !this.sandboxEnabled) { return; }
     try {
       await this.controller.runJavaScript('window.tinybotTerminal.configure(' + JSON.stringify(t('Linux 终端')) + ',' +
-        JSON.stringify(this.locale) + ',' + JSON.stringify(t('回到最新输出')) + ',' + String(IS_PC) + ')');
+        JSON.stringify(this.locale) + ',' + JSON.stringify(t('回到最新输出')) + ',' + String(IS_PC) + ',' +
+        JSON.stringify(t('查找终端输出')) + ')');
       if (!this.mounted || !this.sandboxEnabled) { return; }
       this.outputPorts = this.controller.createWebMessagePorts();
       this.outputPorts[0].onMessageEvent((data: webview.WebMessage) => {

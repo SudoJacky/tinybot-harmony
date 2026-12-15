@@ -9,7 +9,7 @@ import { IS_PC } from '../common/DeviceForm';
 import { Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
 import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionViewModels';
-import { t } from '../model/I18n';
+import { getLocale, t } from '../model/I18n';
 import { toolStatusLabel, toolTitle } from '../model/ToolPresentation';
 
 const PAGE = 'resource://rawfile/linux-console/transcript.html';
@@ -71,14 +71,20 @@ export struct LinuxToolSheet {
     const body = this.terminalOutput();
     if (body === this.sent) { return; }
     const append = body.startsWith(this.sent);
-    this.controller.runJavaScript('window.transcript.' + (append ? 'append' : 'replace') +
-      '(' + JSON.stringify(append ? body.slice(this.sent.length) : body) + ')')
-      .catch((error: Error) => { this.webError = error.message; });
+    this.evaluate((append ? 'append' : 'replace') + '(' + JSON.stringify(append ? body.slice(this.sent.length) : body) + ')');
     this.sent = body;
+  }
+
+  private evaluate(command: string): void {
+    this.controller.runJavaScript('window.transcript.' + command).catch((error: Error) => { this.webError = error.message; });
   }
 
   private loaded(): void {
     if (this.ready) { return; }
+    const ui = this.getUIContext();
+    const fontSize = Math.round(ui.px2vp(ui.fp2px(14)));
+    this.evaluate('configure(' + JSON.stringify(t('输出')) + ',' + JSON.stringify(getLocale()) + ',' +
+      JSON.stringify(t('回到最新输出')) + ',' + JSON.stringify(t('查找输出')) + ',' + fontSize + ')');
     this.ready = true;
     this.sent = '';
     this.renderTerminal();
@@ -139,6 +145,11 @@ export struct LinuxToolSheet {
           if (this.details) { this.mode('details', t('详情')) }
         }
       }.layoutWeight(1).align(Alignment.Start).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+      if (this.page === 'output' && this.ready && !this.webError && this.terminalOutput()) {
+        IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: t('查找输出') + (IS_PC ? ' · Ctrl+F' : ''),
+          tint: LinuxInk.text, fill: LinuxInk.bar, compId: 'linux-receipt-find', iconSize: 17, diameter: IS_PC ? 32 : 44,
+          onTap: () => this.evaluate('find()') })
+      }
       IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: this.copyLabel(), tint: LinuxInk.text, fill: LinuxInk.bar,
         compId: 'linux-receipt-copy', iconSize: 17, diameter: IS_PC ? 32 : 44,
         disabled: this.page === 'output' && ((!this.ready && !this.webError) || (!this.terminalOutput() && !this.errorText())),

@@ -22,7 +22,7 @@ async function main() {
     });
     await page.goto(pathToFileURL(path.resolve(__dirname, '../entry/src/main/resources/rawfile/linux-console/index.html')).href);
     await page.evaluate(() => {
-      tinybotTerminal.configure('Terminal', 'zh-CN', 'Latest', true);
+      tinybotTerminal.configure('Terminal', 'zh-CN', 'Latest', true, '查找终端输出');
       tinybotTerminal.setConnected(true);
     });
     await page.waitForFunction(() => window.cols > 6);
@@ -41,6 +41,7 @@ async function main() {
     const field = page.locator('#find-text');
     const counter = page.locator('#find-count');
     await page.keyboard.press('Control+f');
+    assert.equal(await field.getAttribute('aria-label'), '查找终端输出');
     const [bar, output] = await Promise.all([page.locator('#find').boundingBox(), page.locator('#terminal').boundingBox()]);
     assert.ok(bar.y + bar.height <= output.y, 'search must leave the first matching line visible');
     await field.fill('中文[.*]');
@@ -80,6 +81,7 @@ async function main() {
     assert.equal(await field.isVisible(), false);
     await page.goto(pathToFileURL(path.resolve(__dirname, '../entry/src/main/resources/rawfile/linux-console/transcript.html')).href);
     await page.evaluate(() => {
+      transcript.configure('Output', 'en', 'Latest output', 'Find in output', 18);
       transcript.append('\x1b[32m42\x1b[0m\r\n');
       transcript.append('report.csv');
     });
@@ -87,8 +89,41 @@ async function main() {
     await page.evaluate(() => transcript.replace('新的结果'));
     await page.waitForFunction(() => transcript.text() === '新的结果');
     assert.equal(await page.locator('textarea').getAttribute('inputmode'), 'none');
+    await page.evaluate(() => transcript.append('\n首行猫[.*]\n' + 'verifying…\n'.repeat(100) + '末行猫[.*]\n'));
+    await page.waitForFunction(() => transcript.text().endsWith('末行猫[.*]'));
+    assert.equal(await page.locator('#latest').isVisible(), false);
+    await page.keyboard.press('Control+f');
+    assert.equal(await field.getAttribute('placeholder'), 'Find in output');
+    await field.fill('猫[.*]');
+    await page.keyboard.press('Enter');
+    assert.equal(await counter.textContent(), '2/2');
+    await page.keyboard.press('Shift+Enter');
+    assert.equal(await counter.textContent(), '1/2');
+    const latest = page.getByRole('button', { name: 'Latest output' });
+    await latest.waitFor({ state: 'visible' });
+    await page.evaluate(() => transcript.append('第三行猫[.*]\n'));
+    await page.waitForFunction(() => document.querySelector('#find-count').textContent === '1/3');
+    assert.equal(await latest.isVisible(), true, 'streaming must keep the reader on the first match');
+    // The keyboard opening below ArkWeb can shrink the output by many rows.
+    await page.setViewportSize({ width: 280, height: 506 });
+    await page.waitForFunction(() => document.querySelector('.xterm-accessibility-tree')?.textContent.includes('首行猫'), null, { timeout: 3000 });
+    await page.setViewportSize({ width: 280, height: 196 });
+    await page.waitForFunction(() => {
+      const visible = document.querySelector('.xterm-accessibility-tree');
+      return visible?.childElementCount <= 6 && visible.textContent.includes('首行猫');
+    }, null, { timeout: 3000 });
+    assert.equal(await counter.textContent(), '1/3', 'resize must keep the same match selected');
+    await latest.click();
+    await latest.waitFor({ state: 'hidden' });
+    await close.click();
+    assert.equal(await field.isVisible(), false);
+    await page.evaluate(() => transcript.find());
+    assert.equal(await counter.textContent(), '3/3');
+    await page.keyboard.press('Escape');
+    assert.equal(await field.isVisible(), false);
+    assert.equal(await page.evaluate(() => transcript.text().endsWith('第三行猫[.*]')), true);
     assert.deepEqual(errors, []);
-    console.log('PASS xterm binary output, literal search, CJK soft wraps, quoting, copying and Ctrl+C');
+    console.log('PASS xterm binary output, CJK soft wraps, quoting, copying, Ctrl+C and live transcript search');
   } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -273,8 +273,10 @@ function testScreenCopy() {
   const window = { Terminal, FitAddon: { FitAddon: class {} },
     addEventListener(name, callback) { if (name === 'message') connect = callback; },
     tinybotConsoleHost: host, getSelection: () => native };
-  const document = { getElementById: id => id === 'terminal' ? surface : { addEventListener() {} } };
+  const document = { body: { insertAdjacentHTML() {} }, getElementById: id => id === 'terminal' ? surface : { addEventListener() {} } };
   vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-text.js'), 'utf8'), { window });
+  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-find.js'), 'utf8'),
+    { window, document, clearTimeout });
   vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/console.js'), 'utf8'),
     { window, document, requestAnimationFrame: () => 1 });
   const ctrlC = { type: 'keydown', key: 'c', ctrlKey: true, preventDefault() {} };
@@ -312,12 +314,11 @@ function testScreenCopy() {
   const lines = cells.map((line, i) => ({ isWrapped: i === 1, translateToString: () => line.map(c => c[0]).join(''),
     getCell: col => ({ getChars: () => line[col][0], getWidth: () => line[col][1] }) }));
   const findTerm = { cols: 4, rows: 2, buffer: { active: { length: 2, getLine: i => lines[i] } },
-    select: (...range) => selected = range, clearSelection: () => selected = null, scrollToLine() {}, focus() {} };
+    onResize() {}, onWriteParsed() {}, select: (...range) => selected = range,
+    clearSelection: () => selected = null, scrollToLine() {}, focus() {} };
   const field = { parentElement: {}, value: '猫[.*]', addEventListener() {}, focus() {}, select() {} };
   const counter = {}, button = { setAttribute() {} };
   document.documentElement = { lang: 'en' };
-  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-find.js'), 'utf8'),
-    { window, document, clearTimeout });
   const showFind = window.terminalFind(findTerm, field, counter, button, button, button);
   showFind();
   assert.deepEqual(selected, [0, 0, 6]);
