@@ -15,19 +15,28 @@ from linux_job import MS_PRIVATE, MS_REC, ScratchVolume, main as run_job, mount
 from linux_protocol import encode_result, write_all
 
 
+def report_error(packet, error):
+    packet.seek(0)
+    packet.truncate()
+    write_all(packet, encode_result({"error": str(error)}))
+
+
 def run_worker(output, exchange):
     # The parent never reads a request, a result, or terminal data. Only this
     # one-shot namespace sees the packet. The script inherits no supervisor FDs.
     try:
-        os.unshare(os.CLONE_NEWNS)
         os.dup2(output, 3)
         os.dup2(exchange, 4)
         os.closerange(5, os.sysconf("SC_OPEN_MAX"))
         with os.fdopen(3, "wb", buffering=0) as stream, os.fdopen(4, "r+b", buffering=0) as packet:
-            request = json.load(packet)
-            packet.seek(0)
-            packet.truncate()
-            run_job(request, stream, packet)
+            try:
+                os.unshare(os.CLONE_NEWNS)
+                request = json.load(packet)
+                packet.seek(0)
+                packet.truncate()
+                run_job(request, stream, packet)
+            except Exception as error:
+                report_error(packet, error)
         os._exit(0)
     except BaseException:
         sys.excepthook(*sys.exc_info())
@@ -89,9 +98,7 @@ def serve(channel):
                 finally:
                     volume.release()
             except (OSError, subprocess.CalledProcessError) as error:
-                packet.seek(0)
-                packet.truncate()
-                write_all(packet, encode_result({"error": str(error)}))
+                report_error(packet, error)
                 success = True  # The error itself is the response.
         channel.sendall(b"\0" if success else b"\1")
 

@@ -3,7 +3,7 @@ from contextlib import ExitStack, chdir, redirect_stdout
 from http.client import HTTPConnection
 from http.server import HTTPServer
 from io import BytesIO, StringIO
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 import json
 import os
@@ -26,10 +26,14 @@ def guest(name):
             stack.enter_context(patch.dict(sys.modules, {
                 item: types.ModuleType(item) for item in ("resource", "fcntl", "termios")
             }))
-        if name == "job":
+        if name in ("job", "runner"):
             protocol = types.ModuleType("linux_protocol")
             protocol.__dict__.update(guest("protocol"))
             stack.enter_context(patch.dict(sys.modules, {"linux_protocol": protocol}))
+        if name == "runner":
+            job = types.ModuleType("linux_job")
+            job.__dict__.update(guest("job"))
+            stack.enter_context(patch.dict(sys.modules, {"linux_job": job}))
         return runpy.run_path(str(ROOT / ("guest-" + name + ".py")))
 
 
@@ -52,6 +56,27 @@ raise AssertionError("the interpreter returned to privileged code")
             (Path(folder) / "task").write_text(source, encoding="utf-8")
             return subprocess.run([sys.executable, "-I", "-B", "-u", "-c", command, str(Path(__file__).resolve())],
                                   text=True, cwd=folder, capture_output=True, timeout=60)
+
+    def test_launcher_reports_setup_error_instead_of_echoing_request(self):
+        runner = guest("runner")
+        channel, ipc, volume = Mock(), Mock(), Mock()
+        ipc.MSG_CTRUNC, ipc.MSG_TRUNC = 1, 2
+        system = Mock(fdopen=os.fdopen)
+        worker = Mock(side_effect=OSError("private namespace failed"))
+        with TemporaryFile(buffering=0) as output, TemporaryFile(buffering=0) as packet:
+            packet.write(b"private input" * 100)
+            packet.seek(0)
+            ipc.recv_fds.side_effect = [(b"C", [], 0, None),
+                                        (b"D", [os.dup(output.fileno()), os.dup(packet.fileno())], 0, None),
+                                        (b"", [], 0, None)]
+            with patch.dict(runner["serve"].__globals__, {"socket": ipc, "os": system, "mount": Mock(),
+                            "supervise": worker, "ScratchVolume": lambda: volume}):
+                runner["serve"](channel)
+            packet.seek(0)
+            self.assertEqual(json.load(packet), {"error": "private namespace failed"})
+        volume.acquire.assert_called_once_with()
+        volume.release.assert_called_once_with()
+        channel.sendall.assert_called_once_with(b"\0")
 
     def test_main_module_arguments_and_shutdown(self):
         result = self.execute("""
@@ -144,7 +169,8 @@ class VolumeTest(unittest.TestCase):
         with TemporaryDirectory() as directory, patch.object(os, "chown", create=True):
             root = Path(directory)
             task = root / "task"
-            with patch.dict(namespace, {"SCRATCH": str(root), "TASK": str(task), "mount": mount}):
+            with patch.dict(namespace, {"SCRATCH": str(root), "TASK": str(task), "mount": mount,
+                                        "remove_private_tree": shutil.rmtree}):
                 for size in (len(original), None):
                     task.mkdir()
                     request = {"projectKey": "first-base"}
@@ -174,6 +200,12 @@ class VolumeTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)/"volume"
             task = root/"task"
+            def system(command, check):
+                self.assertTrue(check)
+                if command[0] != "/sbin/mke2fs":
+                    self.assertEqual(command, ["/bin/busybox", "rm", "-r", str(task)])
+                    shutil.rmtree(task)
+            disk.run.side_effect = system
             with patch.dict(namespace, {"SCRATCH": str(root), "TASK": str(task), "subprocess": disk, "mount": mount}):
                 volume = job["ScratchVolume"]()
                 volume.release()
@@ -184,7 +216,8 @@ class VolumeTest(unittest.TestCase):
                     (task/"work"/"private").write_text("discard this")
                     volume.release()
                     self.assertFalse(task.exists())
-                self.assertEqual(disk.run.call_count, 1)
+                self.assertEqual(sum(call.args[0][0] == "/sbin/mke2fs" for call in disk.run.call_args_list), 1)
+                self.assertEqual(disk.run.call_count, 4)
                 self.assertEqual(mount.call_count, 1)
                 task.mkdir()
                 with self.assertRaises(FileExistsError):

@@ -5,7 +5,6 @@ import json
 import os
 import resource
 import select
-import shutil
 import signal
 import stat
 import struct
@@ -142,6 +141,12 @@ def mount(source, target, filesystem, flags=0, options=None):
         raise OSError(code, os.strerror(code), target)
 
 
+def remove_private_tree(root):
+    # Never enumerate previous users' file names in the long-lived Python
+    # parent or in the address space inherited by the next program.
+    subprocess.run(["/bin/busybox", "rm", "-r", root], check=True)
+
+
 class ScratchVolume:
     """One guest-owned volume, never truncated underneath the mounted filesystem."""
 
@@ -166,7 +171,7 @@ class ScratchVolume:
     def release(self):
         if self.active:
             # Only after namespace PID 1 and every detached child have exited.
-            shutil.rmtree(TASK)
+            remove_private_tree(TASK)
             self.active = False
 
 
@@ -188,7 +193,7 @@ def mount_project(request, stream):
         if os.path.exists(marker):
             os.unlink(marker)
         if os.path.exists(base):
-            shutil.rmtree(base)
+            remove_private_tree(base)
         if key is None:
             # New projects and legacy JSON imports must produce a canonical tree.
             restore_tree(stream, size, "project", writable=True)
