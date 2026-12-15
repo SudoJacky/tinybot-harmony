@@ -1,6 +1,9 @@
 import { MarkdownSpan } from '../model/Markdown';
 import { scriptLines } from '../viewmodel/LinuxScript';
-import { Space } from '../common/Theme';
+import { IS_PC } from '../common/DeviceForm';
+import { Radius, Space } from '../common/Theme';
+import { IconButton } from '../common/Widgets';
+import { t } from '../model/I18n';
 
 // The code surface stays dark in both appearance modes, like the terminal.
 export class LinuxInk {
@@ -54,6 +57,44 @@ export struct LinuxSource {
         .key((_line: MarkdownSpan[], index: number) => this.revision + '-' + index)
         .virtualScroll()
     }.id('linux-source-preview').width('100%').height('100%').backgroundColor(LinuxInk.canvas)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
       .contentStartOffset(Space.md).contentEndOffset(Space.md).padding({ right: Space.md })
+  }
+}
+
+@Component
+export struct LinuxCodeReview {
+  @Prop source: string = '';
+  @Prop language: string = '';
+  @State private expanded: boolean = false;
+
+  @Builder
+  private bar(full: boolean) {
+    Row({ space: Space.sm }) {
+      Text(this.language === 'python' ? 'Python' : 'Shell').fontFamily('monospace').fontSize(13)
+        .fontColor(LinuxInk.mint).layoutWeight(1)
+      Text(t('{0} 行', [this.source.split('\n').length])).fontSize(12).fontColor(LinuxInk.muted)
+      IconButton({ icon: full ? $r('sys.symbol.xmark') : $r('sys.symbol.arrow_up_left_and_arrow_down_right'),
+        label: full ? t('关闭') : t('预览代码'), compId: full ? 'linux-review-close' : 'linux-review-expand',
+        diameter: IS_PC ? 32 : 44, iconSize: 16, fill: LinuxInk.bar, tint: LinuxInk.text, onTap: () => { this.expanded = !full; } })
+    }.width('100%').padding({ left: 14, right: 4 }).backgroundColor(LinuxInk.bar)
+  }
+
+  @Builder
+  private fullSource() {
+    Column() {
+      this.bar(true)
+      LinuxSource({ source: this.source, language: this.language }).layoutWeight(1)
+    }.width('100%').height('100%').backgroundColor(LinuxInk.canvas)
+  }
+
+  build() {
+    Column() {
+      this.bar(false)
+      LinuxSource({ source: this.source, language: this.language })
+        .height(Math.min(200, Math.max(84, this.source.split('\n').length * 22 + Space.md * 2)))
+    }.width('100%').borderRadius(Radius.lg).clip(true)
+      .bindSheet($$this.expanded, this.fullSource(), { height: '90%', dragBar: false, showClose: false,
+        radius: Radius.sheet, backgroundColor: LinuxInk.canvas, preferType: SheetType.BOTTOM })
   }
 }

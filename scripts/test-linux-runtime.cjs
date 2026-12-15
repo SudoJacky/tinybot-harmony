@@ -505,11 +505,14 @@ async function main() {
   assert.equal(requests.at(-1).project, undefined, 'transfer switch suppresses persistent files');
   assert.equal(requests.at(-1).mounts, undefined, 'transfer switch suppresses mount reads');
   await linuxRuntime.save({ allowInput: true, allowOutput: true });
-  const { LinuxActions, actionResult } = load(path.join(root, 'services/LinuxActions'));
+  const { LinuxActions, actionResult, linuxActionDefaults } = load(path.join(root, 'services/LinuxActions'));
   const { linuxParameters, actionFields, parseActionFields } = load(path.join(root, 'model/LinuxAction'));
   let writable = true;
   const actions = new LinuxActions(context, scope, () => writable);
   const actionJob = { language: 'python', source: 'print(1)', args: { name: 'jay', n: 1, active: false } };
+  assert.equal(linuxActionDefaults(actionJob),actionJob.args);
+  assert.throws(() => linuxActionDefaults({ ...actionJob, outputPaths:['receipt.txt'] }));
+  assert.throws(() => linuxActionDefaults({ ...actionJob, args:{list:[1]} }));
   for (const value of [[], null, { a: [] }, { b: {} }, { c: 1e999 }, { prototype: true }, { constructor: true },
     { 'a b': 1 }, { n: 'x'.repeat(4097) }, Object.fromEntries(Array.from({length: 17}, (_, i) => ['n'+i, i]))]) {
     assert.throws(() => linuxParameters(value));

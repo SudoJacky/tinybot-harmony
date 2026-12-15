@@ -153,6 +153,7 @@ export struct LinuxScriptEditor {
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .onClick(() => {
         if (id === 'server') { this.script.insertWebExample(); }
+        else if (id === 'tool') { this.script.insertToolExample(); }
         else { this.script.example(id === 'csv'); }
       })
   }
@@ -169,6 +170,9 @@ export struct LinuxScriptEditor {
         }
         if (!this.script.outputs.trim()) {
           this.sample('server', $r('sys.symbol.worldclock'), t('温度换算'), t('Web 应用'), '#98CCFF')
+        }
+        if (!this.script.fileCount() && !this.script.parameters.trim() && this.codeHeight >= 354) {
+          this.sample('tool', $r('sys.symbol.wrench_and_screwdriver'), t('计算合计'), t('带参数的工具'), '#FFCA83')
         }
       } else {
         this.sample('example', $r('sys.symbol.code_square'), t('查看系统信息'), 'uname', LinuxInk.mint)
@@ -296,8 +300,10 @@ export struct LinuxScriptEditor {
         .id('linux-script-files').type(ButtonType.Normal).borderRadius(Radius.md)
         .height(IS_PC ? 34 : 44).fontSize(Font.small).padding({ left: 12, right: 12 })
         .constraintSize({ maxWidth: '45%' })
-        .backgroundColor(this.script.filesOpen ? this.appearance.accentContainer : $r('app.color.surface'))
-        .fontColor(this.script.filesOpen ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
+        .backgroundColor(this.script.filesOpen || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
+          this.appearance.accentContainer : $r('app.color.surface'))
+        .fontColor(this.script.filesOpen || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
+          this.appearance.onAccentContainer : $r('app.color.text_primary'))
         .enabled(!this.composing).onClick(() => {
           this.getUIContext().getFocusController().clearFocus();
           this.script.section = '';
@@ -336,10 +342,9 @@ export struct LinuxScriptEditor {
     Column({ space: Space.sm }) {
       if (this.script.error) { Banner({ text: this.script.error, compId: 'linux-script-error' }) }
       if (this.script.section === 'save' || this.script.section === 'actions') {
-        Scroll() {
-          LinuxActionPanel({ script: this.script, workspaceId: this.workspaceId, threadId: this.threadId, project: this.project,
-            writable: this.writable, create: this.script.section === 'save', onBack: () => { this.script.section = ''; } })
-        }.layoutWeight(1).width('100%').align(Alignment.Top)
+        LinuxActionPanel({ script: this.script, workspaceId: this.workspaceId, threadId: this.threadId, project: this.project,
+          writable: this.writable && this.enabledRuntime, showBack: this.showBack, onFocusChange: this.onFocusChange,
+          onBack: () => this.script.showCode() }).layoutWeight(1)
       } else if (this.script.section === 'web') {
         Scroll() {
           LinuxWebPanel({ script: this.script, writable: this.writable, showBack: this.showBack,

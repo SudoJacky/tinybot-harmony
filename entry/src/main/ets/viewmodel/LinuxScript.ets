@@ -65,6 +65,7 @@ export class LinuxScript {
   error: string = '';
   filesOpen: boolean = false;
   section: string = '';
+  toolId: string = '';
   webExample: boolean = false;
   webHost: string = '8080';
   webGuest: string = '8000';
@@ -109,6 +110,7 @@ export class LinuxScript {
 
   showCode(): void {
     this.filesOpen = false;
+    this.toolId = '';
     this.section = '';
     this.error = '';
   }
@@ -159,6 +161,21 @@ export class LinuxScript {
     this.chooseLanguage('python');
     this.source = example.content;
     this.webExample = true;
+    this.showCode();
+  }
+
+  insertToolExample(): void {
+    if (this.source || this.fileCount() || this.parameters.trim()) { return; }
+    this.chooseLanguage('python');
+    if (!this.path && !this.savedPath) { this.path = 'total.py'; }
+    this.source = 'import json, os\n\n' +
+      'args = json.loads(\n    os.environ["TINYBOT_ARGS"]\n)\n' +
+      'price = args["price"]\n' +
+      'total = price * args["count"]\n' +
+      'if args["discount"]:\n    total *= 0.9\n\n' +
+      'print(json.dumps({\n    "total": round(total, 2)\n}))\n';
+    this.parameters = '{\n  "price": 20,\n  "count": 3,\n  "discount": false\n}';
+    this.webExample = false;
     this.showCode();
   }
 

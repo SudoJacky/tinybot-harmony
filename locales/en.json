@@ -3516,5 +3516,12 @@
   "请保存脚本，完全退出并重新打开 Tinybot，联网设置才会生效。": "Save your script, then quit and reopen Tinybot to apply the network setting.",
   "仅本机": "This device",
   "局域网": "Local network",
-  "启动前将确认当前局域网地址": "Confirm the LAN address before sharing"
+  "启动前将确认当前局域网地址": "Confirm the LAN address before sharing",
+  "带参数的工具": "Tool with inputs",
+  "计算合计": "Calculate total",
+  "数字": "Number",
+  "未授权看板": "No panel access",
+  "默认参数": "Default arguments",
+  "{0} 项参数": "{0} inputs",
+  "删除工具「{0}」？": "Delete the tool “{0}”?"
 }

@@ -166,6 +166,10 @@ export class LinuxWorkbenchState {
       return true;
     }
     if (this.tab === 'script' && (this.script.section || this.script.filesOpen)) {
+      if (this.script.section === 'actions' && this.script.toolId) {
+        this.script.toolId = '';
+        return true;
+      }
       this.script.showCode();
       return true;
     }
