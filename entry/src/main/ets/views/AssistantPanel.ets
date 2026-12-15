@@ -27,7 +27,7 @@ export struct ModelSettingsPanel {
   @State private contextWindow: string = '';
   @State private error: string = '';
   aboutToAppear(): void { this.options = JSON.parse(JSON.stringify(this.app.productivity.options || defaultAssistantOptions())) as AssistantOptions; this.loadCapability(); }
-  private choices(): string[] { return [t("跟随当前模型")].concat(this.app.modelChoices.map((item) => item.providerName + ' · ' + item.modelId)); }
+  private choices(): string[] { return [t("跟随当前模型")].concat(this.app.modelChoices.map((item) => item.providerName + ' · ' + (item.alias || item.modelId))); }
   private reference(index: number): ModelReference | undefined { const item = this.app.modelChoices[index - 1]; return item ? { providerId: item.providerId, modelId: item.modelId } : undefined; }
   private efforts(): string[] {
     const reference = this.reference(this.capabilityIndex + 1);

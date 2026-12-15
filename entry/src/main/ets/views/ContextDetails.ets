@@ -66,7 +66,7 @@ export struct ContextDetails {
     if (name === 'history_references') { name = t('会话引用'); }
     const sections: Record<string, string> = { 'identity': t('身份与基础指令'), 'runtime': t('运行规则'),
       'interactive_ui': t('交互界面指令'), 'user_preferences': t('用户偏好'), 'skills': 'Skills', 'memory': t('长期记忆'),
-      'tools': t('工具使用说明'), 'tool_guidelines': t('工具使用规则'), 'team': t('团队指令'), 'branch': t('分支说明') };
+      'tool_guidelines': t('工具使用规则'), 'team': t('团队指令'), 'branch': t('分支说明') };
     if (item.kind === 'system') { name = sections[name] || name; }
     return (label ? label + (name ? ' · ' + name : '') : name) || this.title(item.kind);
   }

@@ -15,6 +15,8 @@ export function toolTitle(name: string): string {
     'upload_ima_file': t('上传文件到腾讯 ima'),
     'import_ima_links': t('导入链接到腾讯 ima'),
     'add_ima_reference': t('添加腾讯 ima 资料'),
+    'query_life_panel': t('查看 Life Panel'), 'query_life_board': t('查看看板'),
+    'team_task_query': t('查看团队任务'), 'mcp_discover': t('查看远程工具'),
     'get_life_panel': t('查看卡片详情'),
     'get_life_panel_catalog': t('查看卡片组件规范'), 'list_life_panels': t('查看 Life Panel'), 'publish_life_panel': t('保存卡片'),
     'get_life_board': t('查看看板'), 'list_life_boards': t('查看看板'), 'manage_life_board': t('管理看板'), 'manage_life_panel_task': t('管理卡片任务'),

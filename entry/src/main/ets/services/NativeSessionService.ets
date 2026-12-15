@@ -9,6 +9,7 @@ import { LifePanels } from './LifePanels';
 import { ProviderBalanceSource } from './ProviderBalanceSource';
 import { LifeBoards } from './LifeBoards';
 import { LifePanelTools } from './LifePanelTools';
+import { MailAccounts } from './MailAccounts';
 import { MailTools } from './MailTools';
 import { ImaTools } from './ImaTools';
 import { imaClient } from './ImaClient';
@@ -131,8 +132,9 @@ export class NativeSessionResources implements SessionResources {
   ensureWorkspace(id: string, sharedWorkspaceId?: string): Promise<void> {
     return sharedWorkspaceId === undefined ? this.workspaces.ensureThread(id) : this.workspaces.requireWorkspace(sharedWorkspaceId);
   }
-  prepareWorkspaces(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void> {
-    return this.workspaces.prepareWorkspaces(projectWorkspaceIds, threadWorkspaceIds);
+  async prepareWorkspaces(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void> {
+    await this.workspaces.prepareWorkspaces(projectWorkspaceIds, threadWorkspaceIds);
+    await new MailAccounts().loadCapabilities();
   }
   async prepareAttachments(items: Attachment[], threadId: string, sharedWorkspaceId?: string): Promise<Attachment[]> {
     await this.ensureWorkspace(threadId, sharedWorkspaceId);

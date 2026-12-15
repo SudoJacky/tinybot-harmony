@@ -70,6 +70,7 @@ import { AgentTools } from './AgentLoop';
 import { CredentialVault, ProfileSettings, ProviderDraft } from './ProfileSettings';
 import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, TranscriptMessage, TranscriptUpdate } from './SessionContracts';
 import { SessionWrite, SessionWrites, ThreadWrite } from './SessionWrites';
+import { DEFAULT_SYSTEM_PROMPT } from '../model/SystemPrompt';
 import { ChatTurnInput, chatTurnInput, prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
 import { PromptSection } from '../model/ContextProjection';
 interface UiComputeReceipt { status: string; result: UiValues; error: string; resultTruncated: boolean; }
@@ -493,7 +494,7 @@ export class SessionService {
     if (toolEnabled('team_task_create', selection)) { sections.push({ name: 'team', content: SHARED_TASK_GUIDE }); }
     if (thread.subagent) {
       sections.push({ name: 'subagent-role', dynamic: true,
-        content: 'You are Agent ' + this.subagentPath(thread) + '. Your lead is in this tree. Your workspace is shared; coordinate writes.' });
+        content: 'You are Agent ' + this.subagentPath(thread) + '. Your lead is in this tree.' });
     }
     return { sections: sections, shared: shared, memory: memory };
   }
@@ -1337,6 +1338,11 @@ export class SessionService {
       this.resources.configureProviders(this.providerProfiles);
     });
   }
+  async saveSystemPrompt(text: string): Promise<boolean> {
+    return this.updatePreferences(t('保存助手设置失败：'), (preferences) => {
+      preferences.config.customSystemPrompt = text === DEFAULT_SYSTEM_PROMPT ? undefined : text;
+    });
+  }
   async saveSettings(userDocument: string, autoCompact: boolean, webEnabled: boolean): Promise<boolean> {
     return this.updatePreferences(t("保存助手设置失败："), (preferences) => {
       preferences.config.userDocument = userDocument; preferences.config.autoCompact = autoCompact;
@@ -1798,11 +1804,11 @@ export class SessionService {
         throw new ToolFailure('TOOL_UNAVAILABLE', 'The shared task board is unavailable in archived or read-only sessions.', 'check_available_tools');
       }
       const tasks = root.sharedTasks || [];
-      if (tool === 'team_task_list') { return JSON.stringify(tasks.filter((task) => task.status !== 'deleted')
+      if (tool === 'team_task_query' && args.task_id === undefined) { return JSON.stringify(tasks.filter((task) => task.status !== 'deleted')
         .map((task) => this.sharedTaskView(task, tasks))); }
       const previous = tasks.find((task) => task.id === args.task_id && task.status !== 'deleted');
       if (tool !== 'team_task_create' && !previous) { throw new ToolFailure('NOT_FOUND', 'No such task.', 'check_resource'); }
-      if (tool === 'team_task_get' && previous) { return JSON.stringify(this.sharedTaskView(previous, tasks)); }
+      if (tool === 'team_task_query' && previous) { return JSON.stringify(this.sharedTaskView(previous, tasks)); }
       const task = previous ? changeSharedTask(previous, args, thread.id, root.id, tasks,
         (name) => this.findSubagent(thread, name).id) : newSharedTask(this.resources.createId(), args);
       const updated = previous ? tasks.map((item) => item === previous ? task : item) : tasks.concat(task);
@@ -2402,7 +2408,7 @@ export class SessionService {
       url: request.url, auth: request.auth, clientId: request.clientId };
     const result = await this.applyMcp(command, cancellation, thread);
     return JSON.stringify({ success: true, action: request.action, id: result.id, tools: result.tools, warning: result.warning,
-      next: 'Use mcp_search_tools or mcp_list_tools before mcp_call.' });
+      next: 'Use mcp_discover before mcp_call.' });
   }
 
   private async commitMemory(thread: ThreadData, change: MemoryChange, reviewedId?: string): Promise<void> {

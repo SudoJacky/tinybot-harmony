@@ -159,7 +159,7 @@
 | --- | --- | --- | --- |
 | `PREVIEW_INVALID` | 预览无法发布 | 预检、编译或截图失败，`details` 带路径、版本、分类与修复建议 | `fix_preview_file` |
 | `UNSUPPORTED_PREVIEW_FORMAT` | 预览格式不支持 | 提交 `.jsonl` 预览 | `write_preview_file` |
-| `SCHEMA_REQUIRED` | 缺少远程工具 schema | 未先 `mcp_list_tools`/`mcp_search_tools` 就调用 | `discover_tools` |
+| `SCHEMA_REQUIRED` | 缺少远程工具 schema | 未先 `mcp_discover` 就调用 | `discover_tools` |
 | `REMOTE_ERROR` | 远程协议错误 | MCP 返回 JSON-RPC 错误，`details.remoteCode` 保留原始码 | `inspect_result_before_retry` |
 | `REMOTE_TOOL_ERROR` | 远程工具报告失败 | 回执 `isError` 为 true，原始结果在 `details.result` | `inspect_result_before_retry` |
 | `UNSUPPORTED_PROTOCOL` | MCP 协议版本不支持 | 协商结果不在受支持版本列表内 | `check_settings` |

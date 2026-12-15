@@ -7,6 +7,8 @@ import { Cancellation } from './Cancellation';
 import { Diagnostics } from '../model/Diagnostics';
 export interface StoredMailAccount { account: MailAccount; secret: string; revision: string; }
 const INDEX: string = 'tinybot-mail-index-v1';
+// Only capability flags are shared with the synchronous tool catalog. Execution always rechecks the vault.
+const enabledAccounts: Map<string, boolean> = new Map<string, boolean>();
 const active: Map<string, Set<Cancellation>> = new Map<string, Set<Cancellation>>();
 function accountSettings(account: MailAccount): MailAccount {
   validateMailAccount(account);
@@ -18,6 +20,17 @@ function accountSettings(account: MailAccount): MailAccount {
 // Backups export these connections only into the account-encrypted credential section.
 export class MailAccounts {
   private vault: CredentialStore = new CredentialStore();
+  static get hasMail(): boolean { return enabledAccounts.size > 0; }
+  static get hasBody(): boolean { return Array.from(enabledAccounts.values()).includes(true); }
+  async loadCapabilities(): Promise<void> {
+    await withFileMutation(INDEX, async () => {
+      const accounts = await this.list();
+      enabledAccounts.clear();
+      for (const account of accounts) {
+        if (account.enabled) { enabledAccounts.set(account.id, account.allowBody); }
+      }
+    });
+  }
   private async ids(): Promise<string[]> {
     const raw = await this.vault.readOptional(INDEX); if (raw === undefined) { return []; }
     const ids = JSON.parse(raw) as string[];
@@ -72,6 +85,8 @@ export class MailAccounts {
           throw error as Error;
         }
       }
+      if (settings.enabled) { enabledAccounts.set(settings.id, settings.allowBody); }
+      else { enabledAccounts.delete(settings.id); }
       Diagnostics.log('info', 'mail', 'account_saved', { serverId: account.id, enabled: account.enabled });
     });
   }
@@ -81,6 +96,7 @@ export class MailAccounts {
       const remaining = ids.filter((value: string) => value !== id);
       if (remaining.length) { await this.index(remaining); }
       else { await this.vault.remove(INDEX); }
+      enabledAccounts.delete(id);
       await this.vault.remove('tinybot-mail-' + id);
       Diagnostics.log('info', 'mail', 'account_removed', { serverId: id });
     });

@@ -6,6 +6,7 @@ import { defaultExtensions } from './Skills';
 // An existing non-default setting wins; factory defaults can be filled on a new installation.
 export function mergeBackupConfig(local: ModelConfig, incoming: ModelConfig): ModelConfig {
   const base = defaultConfig(), merged = JSON.parse(JSON.stringify(local)) as ModelConfig;
+  if (local.customSystemPrompt === undefined) { merged.customSystemPrompt = incoming.customSystemPrompt; }
   if (local.contextWindow === undefined) { merged.contextWindow = incoming.contextWindow; }
   if (local.autoCompact === undefined || local.autoCompact === base.autoCompact) { merged.autoCompact = incoming.autoCompact ?? base.autoCompact; }
   if (local.newChatOnStartup === undefined) { merged.newChatOnStartup = incoming.newChatOnStartup; }

@@ -12,7 +12,7 @@ renderedX = x * columnStep
 renderedY = y * 44
 ```
 
-Choose desired rendered dimensions from the content, then `w=ceil((desiredWidth+12)/columnStep)` and `h=ceil((desiredHeight+12)/44)`, clamped to allowed spans. Recompute the actual dimensions before authoring and pass `placementWidth`/`placementHeight` to `validate_life_panel` and `publish_life_panel`. `get_life_board` reports computed rectangles when supplied with `viewportWidth`; omit unknown width rather than invent exact phone dimensions.
+Choose desired rendered dimensions from the content, then `w=ceil((desiredWidth+12)/columnStep)` and `h=ceil((desiredHeight+12)/44)`, clamped to allowed spans. Recompute the actual dimensions before authoring and pass `placementWidth`/`placementHeight` to `validate_life_panel` and `publish_life_panel`. `query_life_board` reports computed rectangles when supplied with `viewportWidth`; omit unknown width rather than invent exact phone dimensions.
 
 Examples at board width 344vp: `5×8 = 136.3×340vp`, `6×4 = 166×164vp`, `12×8 = 344×340vp`. At 1092vp, columns are 80vp wide and `5×8 = 448×340vp`. The same span has very different usable width on a phone and tablet.
 

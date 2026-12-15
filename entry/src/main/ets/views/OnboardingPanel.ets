@@ -310,7 +310,7 @@ export struct OnboardingPanel {
     const ref = this.app.active.modelRef;
     if (!ref) { return this.app.currentModelLabel; }
     const provider = this.app.providerProfiles.find((profile: ProviderProfile) => profile.id === ref.providerId);
-    return this.modelLabel(provider?.name || '', ref.modelId);
+    return this.modelLabel(provider?.name || '', this.app.modelDisplayName(ref));
   }
 
   private paneTransition(): TransitionEffect {
@@ -501,7 +501,7 @@ export struct OnboardingPanel {
     } else {
       if (!this.providerChoice && !this.app.configured && this.app.modelChoices.length > 0) {
         Select(this.app.modelChoices.map((item: ModelChoice): SelectOption =>
-          ({ value: this.modelLabel(item.providerName, item.modelId) })))
+          ({ value: this.modelLabel(item.providerName, item.alias || item.modelId) })))
           .id('onboarding-provider-existing').width('100%').height(44).value(this.t('选择已有模型'))
           .enabled(!this.saving).accessibilityText(this.t('选择已有模型')).onSelect((index: number) => this.chooseSavedModel(index))
       }

@@ -33,7 +33,7 @@ export interface AgentTools {
 | `function.description` | 模型路由依据；写清“何时用、何时不用” |
 | `function.parameters` | JSON Schema；数组、对象、枚举和范围都要显式声明 |
 | `executionMode` | `sequential` 会让同一批响应中的所有工具按顺序执行 |
-| `promptSnippet`、`promptGuidelines` | 仅进入系统提示词的本地说明，不会序列化进 provider schema |
+| `promptGuidelines` | 可选的跨工具选择、跨步骤执行或主动行为规则，随运行时快照发送 |
 
 硬限制：单步最多 8 个工具调用（`MAX_TOOL_CALLS`），单次参数最多 96 KB（`MAX_TOOL_ARGUMENTS`，`execute_code` 例外），单轮最多 200 次模型请求。
 
@@ -82,7 +82,17 @@ return new RuleTools(new ToolSet(groups), productivity?.options?.readOnly === tr
 
 ## 6. 提示词与 UI 呈现
 
-- 工具的行为约束写在 `promptSnippet` / `promptGuidelines`，不要塞进 `description` 以外的位置；组装顺序见[系统提示词与上下文](/internals/prompt)。
+新增工具时，先把调用所需的信息写进工具定义。按下表选择说明的位置，避免在多个地方重复同一条规则。
+
+| 要说明的内容 | 写在哪里 | 示例 |
+| --- | --- | --- |
+| 单个工具的用途、限制、返回值和后续处理 | `function.description` | `publish_preview` 成功后如何引用 `reference` |
+| 参数格式、范围和分页 | `function.parameters` | `read_web.offset` 如何接续 `nextOffset` |
+| 跨工具选择、跨步骤约定、需要主动触发的行为 | 可选的 `promptGuidelines` | 优先局部编辑、主动维护长期记忆 |
+| 完整操作手册和长示例 | 按需读取的 Skill | `skills/preview/SKILL.md` 中的图表和动画指南 |
+
+规则随提供它的工具生效。引用其他可选工具时说明适用条件，验证它被关闭时仍能正确执行任务。权限和参数校验由执行代码负责。组装过程见[系统提示词与上下文](/internals/prompt)。
+
 - 工具在聊天里的标题来自 `model/ToolPresentation.ets`；分类与分组展示在 `model/ProcessPresentation.ets`。
 - 需要展开/折叠的详细回执由 `views/` 下的工具详情组件渲染，回执结构要与分页、失败状态兼容。
 
@@ -91,7 +101,8 @@ return new RuleTools(new ToolSet(groups), productivity?.options?.readOnly === tr
 | 验证 | 命令或位置 |
 | --- | --- |
 | schema 合法、Chat Completions / Responses / Anthropic 请求结构 | `node scripts/test-tool-schemas.cjs` |
-| 完整目录、稳定排序、权限撤销 | `node scripts/test-tool-catalog.cjs` |
+| 规则去重、只读过滤与上下文预算 | `node scripts/test-context-alignment.cjs` |
+| 工具描述、完整目录、稳定排序、权限撤销 | `node scripts/test-tool-catalog.cjs` |
 | 目录即权限、只读拦截 | `ToolSet.test.ets` 或新增单测 |
 | 自定义能力开关 | `node scripts/test-custom-tools.cjs` |
 

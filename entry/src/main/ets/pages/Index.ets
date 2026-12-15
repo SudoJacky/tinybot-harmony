@@ -79,7 +79,7 @@ import { ShareInbox } from '../services/NativeActions';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { ChatPanel } from '../views/ChatPanel';
 import { SETTINGS_CATEGORIES, SettingsCategory, SettingsCategoryBar, SettingsNavigation, settingsCategoryIndex } from '../views/SettingsNavigation';
-import { SettingsPanel, UserDocumentPanel } from '../views/SettingsPanel';
+import { SettingsPanel, UserDocumentPanel, SystemPromptPanel } from '../views/SettingsPanel';
 import { SettingsSearchPanel } from '../views/SettingsSearchPanel';
 import { GUIDE_SETTINGS, SettingsSearchItem, settingsSectionTitle } from '../model/SettingsSearch';
 import { AppearancePanel, appearanceChoiceTitle } from '../views/AppearancePanel';
@@ -1287,7 +1287,7 @@ struct Index {
       if (this.app.active.records.length) { items.push(new DesktopCommandItem('find', t('在对话中查找'))); }
       if (!this.app.active.archived) { items.push(new DesktopCommandItem('focus', t('聚焦消息输入框'))); }
       if (this.desktop && !this.app.active.archived && !this.app.busy && !this.app.saveError) {
-        items.push(new DesktopCommandItem('model', t('选择模型'), this.app.active.modelRef?.modelId || ''));
+        items.push(new DesktopCommandItem('model', t('选择模型'), this.app.modelDisplayName(this.app.active.modelRef)));
       }
     }
     if (!this.app.busy) { items.push(new DesktopCommandItem('files', t('工作区文件'))); }
@@ -2192,6 +2192,7 @@ struct Index {
       onTools: (tab: string) => this.openSettingPage('productivity', tab),
       onSkills: () => this.openSettingPage('skills'),
       onUserDocument: () => this.openSettingPage('user-document'),
+      onSystemPrompt: () => this.openSettingPage('system-prompt'),
       onEditProvider: (id: string, _preset: string) => this.openSettingPage('provider', id) }).layoutWeight(1)
   }
 
@@ -2403,6 +2404,10 @@ struct Index {
           onOpen: (page: string) => this.openSupport(page), onClose: () => { this.paths.pop(); } })
       }.pageChrome(supportTitle(param as string), this.appearance)
         .hideTitleBar((param as string) === 'feedback')
+    } else if (name === 'system-prompt') {
+      NavDestination() {
+        SystemPromptPanel({ app: this.app, onSaved: () => { this.paths.pop(); } })
+      }.pageChrome(t('系统提示词'), this.appearance)
     } else if (name === 'user-document') {
       NavDestination() {
         UserDocumentPanel({ app: this.app, settings: this.app.settings, onSaved: () => { this.paths.pop(); } })

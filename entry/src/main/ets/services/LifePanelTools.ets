@@ -39,20 +39,17 @@ export class LifePanelTools implements AgentTools {
   definitions(): ToolDefinition[] {
     return [
       { type: 'function', function: { name: 'get_life_panel_catalog', description: 'Return Skill resource names/paths for read_skill; section:balance returns configured provider accounts and a matching card definition. Native mail HTML supports await tinybot.panel.readMail({uidValidity,uid}) -> {message,text}, using the saved source.mail account/folder and mailbox body permission. Retain UID fields, render textContent, and call on a user action in a foreground card; preview/preflight cannot read mail. This API supersedes older Skill text saying only headers are available. Agent sources are for model summaries/extraction, not direct body display.', parameters: { type: 'object', properties: { 'section': { type: 'string', enum: ['all', 'html', 'native', 'sources', 'balance', 'design'], description: 'Requested resource section; defaults to all' } }, required: [], additionalProperties: false } } },
-      { type: 'function', function: { name: 'list_life_panels', description: 'Return compact card summaries and nextCursor. Optional workspace/archived filters; get_life_panel reads full details.', parameters: { type: 'object', properties: {
-        'workspaceId': { type: 'string', description: 'Optional owner workspace filter' }, 'archived': { type: 'boolean', description: 'False by default; true lists archived cards' },
-        'limit': { type: 'integer', description: '1–20 summaries, default 10; at most 50 manifests are read per page' }, 'cursor': { type: 'string', description: 'nextCursor from the same filters' }
-      }, required: [], additionalProperties: false } } },
-      { type: 'function', function: { name: 'get_life_panel', description: 'Read a card by owner workspaceId/panelId; section selects definition, data, task or all. Returns reference: optionally copy it on its own line in the final answer to show this card there; otherwise no chat card is shown.', parameters: { type: 'object', properties: {
-        'workspaceId': { type: 'string', description: 'Owner workspace ID' }, 'panelId': { type: 'string', description: 'Card ID' },
+      { type: 'function', function: { name: 'query_life_panel', description: 'List card summaries with nextCursor. For detail pass workspaceId and panelId with optional section only. To display it, copy the returned reference on its own line in the final answer.', parameters: { type: 'object', properties: {
+        'workspaceId': { type: 'string', description: 'Owner filter for lists, required for detail' }, 'archived': { type: 'boolean', description: 'False by default; true lists archived cards' },
+        'limit': { type: 'integer', minimum: 1, maximum: 20, description: 'Default 10, scans up to 50 manifests per page' },
+        'cursor': { type: 'string', description: 'nextCursor from the same filters' }, 'panelId': { type: 'string' },
         'section': { type: 'string', enum: ['all', 'definition', 'data', 'task'], description: 'Requested detail section' }
-      }, required: ['workspaceId', 'panelId'], additionalProperties: false } } },
+      }, required: [], additionalProperties: false } } },
       this.publicationTool(false), this.publicationTool(true),
-      { type: 'function', function: { name: 'list_life_boards', description: 'List boards and their saved card references.', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } } },
-      { type: 'function', function: { name: 'get_life_board', description: 'Read board references, mountIds and grid layout as JSON. Optional viewportWidth computes rendered rectangles in vp; no screenshot is returned. Optionally copy the returned reference on its own line in the final answer to show the board.', parameters: { type: 'object', properties: {
+      { type: 'function', function: { name: 'query_life_board', description: 'List boards with no arguments. Pass workspaceId and boardId for references, mountIds and grid layout. Optional viewportWidth computes rendered rectangles in vp; no screenshot is returned. Optionally copy the returned reference on its own line in the final answer to show the board.', parameters: { type: 'object', properties: {
         'workspaceId': { type: 'string', description: 'Board owner workspace' }, 'boardId': { type: 'string', description: 'Board ID' },
         'viewportWidth': { type: 'number', minimum: 160, maximum: 1200, description: 'Actual board content width in vp; omit if unknown, do not assume desktop width' }
-      }, required: ['workspaceId', 'boardId'], additionalProperties: false } } },
+      }, required: [], additionalProperties: false } } },
       { type: 'function', executionMode: 'sequential', function: { name: 'manage_life_board', description: 'save creates/updates a board; supplied items replaces its layout. place mounts/moves one existing card using panelId, panelWorkspaceId and layout, pushing collisions down. Board layouts automatically compact upward, retaining horizontal positions and sizes; requested y may settle higher. archive/restore changes board availability. No automatic chat display; optionally copy the returned reference on its own line in the final answer to show the board.', parameters: { type: 'object', properties: {
         'action': { type: 'string', enum: ['save', 'place', 'archive', 'restore'], description: 'Board operation' }, 'boardId': { type: 'string', description: 'Existing board ID' }, 'workspaceId': { type: 'string', description: 'Board owner; defaults to current' }, 'title': { type: 'string', description: 'Required name for a new board' }, 'description': { type: 'string', description: 'Optional description' }, 'items': { type: 'array', description: 'Optional complete grid layout', items: { type: 'object', description: 'Card reference', properties: { 'workspaceId': { type: 'string', description: 'Card owner' }, 'panelId': { type: 'string', description: 'Shared card ID' }, 'x': { type: 'integer', minimum: 0, maximum: 10, description: 'Left column' }, 'y': { type: 'integer', minimum: 0, description: 'Top row' }, 'w': { type: 'integer', minimum: 2, maximum: 12, description: 'Width in cells' }, 'h': { type: 'integer', minimum: 2, maximum: 33, description: 'Height in cells (32vp rows, 12vp gaps)' } }, required: ['workspaceId', 'panelId', 'x', 'y', 'w', 'h'], additionalProperties: false } },
          'panelId': { type: 'string', description: 'Card ID for place' }, 'panelWorkspaceId': { type: 'string', description: 'Card owner for place' },
@@ -69,13 +66,13 @@ export class LifePanelTools implements AgentTools {
       'path': { type: 'string', description: 'Workspace .panel.json path. For API cards add desktop display fields, e.g. desktop:[{label:"Temperature",path:"/current/temp",suffix:" °C"}], to enable refresh directly on the home screen. Paths select scalar values from transformed card data.' },
       'htmlPath': { type: 'string', description: 'Self-contained HTML; optional when view is embedded. Uses definition view height if supplied, otherwise 320.' },
       'panelId': { type: 'string', description: 'Existing card ID for update/validation against saved user state.' },
-      'workspaceId': { type: 'string', description: 'Existing card owner, defaults to current workspace.' },
-      'expectedRevision': { type: 'integer', description: 'Required for updates: configRevision from get_life_panel. Rejects stale edits.', minimum: 1 },
-      'replaceData': { type: 'boolean', description: 'False by default: preserve current live data on updates. True explicitly replaces it with the tested source/initial snapshot.' },
-      'checkSource': { type: 'boolean', description: 'Default true: run configured source without persisting. False explicitly defers connection/source setup and is reported as not_checked.' },
-      'placementWidth': { type: 'number', minimum: 32, maximum: 1200, description: 'Chosen placement width in vp; pair with placementHeight to validate just this viewport' },
-      'placementHeight': { type: 'number', minimum: 76, maximum: 1440, description: 'Chosen placement height in vp; pair with placementWidth' },
-      'viewportWidth': { type: 'integer', description: 'Full-card width in vp from board context, 160–1200; checks run here and half width.', minimum: 160, maximum: 1200 }
+      'workspaceId': { type: 'string', description: 'Owner, defaults to current workspace.' },
+      'expectedRevision': { type: 'integer', description: 'Required for updates: configRevision from query_life_panel. Rejects stale edits.', minimum: 1 },
+      'replaceData': { type: 'boolean', description: 'True replaces live data with tested data. Default false.' },
+      'checkSource': { type: 'boolean', description: 'Test source without saving. Default true. False reports not_checked.' },
+      'placementWidth': { type: 'number', minimum: 32, maximum: 1200, description: 'Width in vp. Pair with placementHeight to test one viewport.' },
+      'placementHeight': { type: 'number', minimum: 76, maximum: 1440, description: 'Height in vp. Pair with placementWidth.' },
+      'viewportWidth': { type: 'integer', description: 'Board width in vp. Checks run at full and half width.', minimum: 160, maximum: 1200 }
     };
     if (!validateOnly) {
       properties['requestId'] = { type: 'string', description: 'Stable unique identifier (letters/digits/-/_, up to 64) for one new-card intent. Retrying reuses its card; to edit use panelId + expectedRevision.' };
@@ -100,8 +97,8 @@ export class LifePanelTools implements AgentTools {
     const args = parseToolArguments(call.function.arguments) as PublishPanelArguments;
     if (!args || typeof args !== 'object' || Array.isArray(args)) { throw new ToolFailure('INVALID_ARGUMENTS', 'Expected an object', 'fix_arguments'); }
     cancellation.check();
-    if (call.function.name === 'list_life_panels') { return JSON.stringify(await this.panels.page(args as PanelListQuery)); }
-    if (call.function.name === 'get_life_panel') {
+    if (call.function.name === 'query_life_panel') {
+      if (args.panelId === undefined) { return JSON.stringify(await this.panels.page(args as PanelListQuery)); }
       if (Object.keys(args).some((key: string) => !['workspaceId', 'panelId', 'section'].includes(key)) || typeof args.workspaceId !== 'string' || typeof args.panelId !== 'string' || !['all', 'definition', 'data', 'task'].includes(args.section || 'all')) { throw new Error('Invalid card detail request'); }
       const panel = await this.panels.repository(args.workspaceId).get(args.panelId);
       const reference = panelReference({ workspaceId: args.workspaceId, panelId: panel.id });
@@ -110,8 +107,14 @@ export class LifePanelTools implements AgentTools {
       if (args.section === 'data') { return JSON.stringify({ workspaceId: args.workspaceId, panelId: panel.id, title: panel.definition.title, reference: reference, data: panel.data, user: panel.user, viewState: panel.viewState, inputs: panel.inputs, refreshedAt: panel.refreshedAt }); }
       return JSON.stringify({ workspaceId: args.workspaceId, panelId: panel.id, title: panel.definition.title, reference: reference, paused: panel.paused, runs: panel.runs || [], error: panel.error, runtimeError: panel.runtimeError, running: this.panels.repository(args.workspaceId).isRefreshing(panel.id) });
     }
-    if (call.function.name === 'get_life_board') {
-      if (!this.boards || Object.keys(args).some((key: string) => !['workspaceId', 'boardId', 'viewportWidth'].includes(key)) ||
+    if (call.function.name === 'query_life_board') {
+      if (!this.boards) { throw new Error('Board store is unavailable'); }
+      if (!Object.keys(args).length) {
+        return JSON.stringify((await this.boards.list()).map((entry: BoardEntry): BoardEntry => {
+          entry.board.items = boardLayoutItems(entry.board.items); return entry;
+        }));
+      }
+      if (Object.keys(args).some((key: string) => !['workspaceId', 'boardId', 'viewportWidth'].includes(key)) ||
         typeof args.workspaceId !== 'string' || typeof args.boardId !== 'string' || args.viewportWidth !== undefined &&
         (!Number.isFinite(args.viewportWidth) || args.viewportWidth < 160 || args.viewportWidth > 1200)) { throw new Error('Provide a board reference and optional actual viewportWidth (160–1200vp)'); }
       const board = await this.boards.get(args.workspaceId, args.boardId);
@@ -120,10 +123,9 @@ export class LifePanelTools implements AgentTools {
         items: board.items.map((item: BoardItem): BoardInspectionItem => ({ mountId: item.mountId, workspaceId: item.workspaceId, panelId: item.panelId,
           x: item.x, y: item.y, w: item.w, h: item.h, rendered: args.viewportWidth === undefined ? undefined : gridPixels(item, args.viewportWidth) })) });
     }
-    if (['get_life_panel_catalog', 'list_life_boards'].includes(call.function.name)) {
-      if (Object.keys(args).some((key: string) => call.function.name !== 'get_life_panel_catalog' || key !== 'section')) { throw new ToolFailure('INVALID_ARGUMENTS', 'Unexpected catalog/list arguments', 'fix_arguments'); }
-      if (call.function.name === 'get_life_panel_catalog') { return args.section === 'balance' ? providerBalanceCatalog() : panelSkillCatalog(args.section); }
-      if (call.function.name === 'list_life_boards') { if (!this.boards) { throw new Error('Board store is unavailable'); } return JSON.stringify((await this.boards.list()).map((entry: BoardEntry): BoardEntry => { entry.board.items = boardLayoutItems(entry.board.items); return entry; })); }
+    if (call.function.name === 'get_life_panel_catalog') {
+      if (Object.keys(args).some((key: string) => key !== 'section')) { throw new ToolFailure('INVALID_ARGUMENTS', 'Unexpected catalog arguments', 'fix_arguments'); }
+      return args.section === 'balance' ? providerBalanceCatalog() : panelSkillCatalog(args.section);
     }
     if (call.function.name === 'manage_life_panel_task') {
       if (args.inputs !== undefined && args.action !== 'refresh') { throw new Error('inputs requires action refresh'); }
@@ -181,7 +183,7 @@ export class LifePanelTools implements AgentTools {
       if (args.boardId) { await this.pinPublished(owner, id, args); }
       return JSON.stringify({ panelId: id, workspaceId: owner, title: previous.definition.title, published: true, reused: true, openFrom: 'Life Panel' });
     }
-    if (previous && (!Number.isInteger(args.expectedRevision) || args.expectedRevision !== previous.configRevision)) { throw new ToolFailure('PANEL_REVISION_CONFLICT', 'Provide current configRevision as expectedRevision', 'get_life_panel', { result: { configRevision: previous.configRevision } as PanelRevisionResult } as ToolFailureDetails); }
+    if (previous && (!Number.isInteger(args.expectedRevision) || args.expectedRevision !== previous.configRevision)) { throw new ToolFailure('PANEL_REVISION_CONFLICT', 'Provide current configRevision as expectedRevision', 'query_life_panel', { result: { configRevision: previous.configRevision } as PanelRevisionResult } as ToolFailureDetails); }
     let stage = 'definition';
     try {
       const definition = JSON.parse((await this.files.read(path, cancellation)).content) as PanelSpec;

@@ -21,17 +21,18 @@
 | 基础文件（固定保留） | `list_files`、`find_files`、`read_file`、`search_file_content`、`write_file`、`edit_file` | 6 | 自定义模式不可关闭 |
 | 附件与历史结果 | `read_attachment`、`read_reference`、`view_image`、`session_search` | 4 | `read_attachment`、`read_reference` 在有对应资源时出现；`view_image` 随会话提供 |
 | 网页读取与搜索 | `read_web`、`search_web` | 2 | `extensions.webEnabled`；`search_web` 还要求搜索服务已启用 |
-| 邮件读取 | `list_mail_accounts`、`search_mail`、`read_mail` | 3 | 始终提供；只返回设置中已启用的连接，`read_mail` 还要求该连接允许读取正文 |
+| 邮件读取 | `list_mail_accounts`、`search_mail`、`read_mail` | 3 | 至少有一个已启用连接时提供列表和搜索，`read_mail` 还要求该连接允许读取正文 |
 | 浏览器 | `browser_open`、`browser_snapshot`、`browser_action`、`browser_capture`、`browser_wait`、`browser_handoff`、`browser_close` | 7 | `extensions.browserPolicy` 为 `disabled` 时整组不出现 |
 | 代码计算 | `execute_code` | 1 | 只读模式仍可用 |
 | 工具编排 | `orchestrate` | 1 | 关闭后仍可直接调用已授权文件工具 |
 | 信息确认 | `request_user_input` | 1 | 只读模式仍可用 |
 | 任务计划 | `update_plan` | 1 | 只读模式仍可用 |
-| 团队协作 | `team_recruit`、`team_wait`、`team_inspect`、`team_read_result`、`team_control`、`team_resume`、`team_complete_task`、`team_list_messages`、`team_read_message` | 9 | 会话启用团队后加入；员工三项只在子任务内出现 |
-| 预览与图表 | `publish_preview`、`get_life_panel_catalog`、`list_life_panels`、`get_life_panel`、`publish_life_panel`、`validate_life_panel`、`list_life_boards`、`get_life_board`、`manage_life_board`、`manage_life_panel_task` | 10 | 只读模式保留读取与 `publish_preview`；发布、校验与调整看板需要非只读 |
+| 子智能体 | `subagent`、`list_agents`、`send_message`、`interrupt_agent`、`wait_agent` | 5 | 普通非只读会话提供 |
+| 共享任务 | `team_task_create`、`team_task_query`、`team_task_update` | 3 | 非只读会话提供，受团队能力开关控制 |
+| 预览与图表 | `publish_preview`、`get_life_panel_catalog`、`query_life_panel`、`publish_life_panel`、`validate_life_panel`、`query_life_board`、`manage_life_board`、`manage_life_panel_task` | 8 | 只读模式保留读取与 `publish_preview`；发布、校验与调整看板需要非只读 |
 | 文件交付 | `present_files` | 1 | 只读模式仍可用 |
 | 生成图片 | `image_gen` | 1 | 仅在配置并选中图片模型后出现；只读模式不可用 |
-| MCP 远程工具 | `mcp_search_tools`、`mcp_list_tools`、`mcp_call` | 3 | 存在已启用且未被本会话停用的服务 |
+| MCP 远程工具 | `mcp_discover`、`mcp_call` | 2 | 存在已启用且未被本会话停用的服务 |
 | MCP 服务管理 | `mcp_manage` | 1 | 只读模式不可用 |
 | Skills | `read_skill`、`list_skills`、`skill_manage` | 3 | Skills 页面逐项启用；`skill_manage` 只读模式不可用 |
 | 长期记忆 | `memory` | 1 | `autoMemory` 开启且非只读 |
@@ -113,12 +114,12 @@
 | 工具 | 用途 | 参数 | 约束与回执 |
 | --- | --- | --- | --- |
 | `get_life_panel_catalog` | 读取看板卡片的资源与接口说明 | `section` 可选：`all`、`html`、`native`、`sources`、`balance`、`design` | `balance` 返回已配置的服务账户与对应卡片定义；原生邮件卡片可在用户操作时读取邮件正文 |
-| `list_life_panels` | 列出卡片摘要 | `workspaceId`、`archived`、`limit`（1–20，默认 10）、`cursor` | 每页最多读取 50 个清单；下一页用返回的 `nextCursor` |
-| `get_life_panel` | 读取单张卡片的定义、数据或任务 | `workspaceId`、`panelId` 必填；`section` 为 `all`/`definition`/`data`/`task` | 回执含可选展示用的 `reference`；更新前应取得 `configRevision` |
+| `query_life_panel` | 省略 panelId 列出卡片摘要 | `workspaceId`、`archived`、`limit`（1–20，默认 10）、`cursor` | 每页最多读取 50 个清单；下一页用返回的 `nextCursor` |
+| `query_life_panel` | 读取单张卡片的定义、数据或任务 | `workspaceId`、`panelId` 必填；`section` 为 `all`/`definition`/`data`/`task` | 回执含可选展示用的 `reference`；更新前应取得 `configRevision` |
 | `publish_life_panel` | 校验并保存卡片，可固定到看板 | `path` 必填（`.panel.json`）；`htmlPath`、`panelId`、`workspaceId`、`expectedRevision`（更新必填）、`replaceData`、`checkSource`、`placementWidth`/`placementHeight`、`viewportWidth`、`requestId`、`boardId`、`boardWorkspaceId` | 更新缺少 `expectedRevision` 或版本过期会被拒绝；默认保留现有数据；新卡片用 `requestId` 去重；成功后回执 `reference`，最终回复可独占一行引用以在聊天下方展示 |
 | `validate_life_panel` | 只校验、不保存卡片 | 参数同 `publish_life_panel`，不含 `requestId` 与看板字段 | 使用独立状态检查定义、数据源与 HTML，不影响已保存卡片 |
-| `list_life_boards` | 列出看板与卡片引用 | 无 | 回执含看板 ID、名称与卡片引用 |
-| `get_life_board` | 读取看板引用与 12 列网格 | `workspaceId`、`boardId` 必填；`viewportWidth` 可选（160–1200 vp） | 提供视口宽度时按实际宽度换算矩形；不返回截图 |
+| `query_life_board` | 列出看板与卡片引用 | 无 | 回执含看板 ID、名称与卡片引用 |
+| `query_life_board` | 读取看板引用与 12 列网格 | `workspaceId`、`boardId` 必填；`viewportWidth` 可选（160–1200 vp） | 提供视口宽度时按实际宽度换算矩形；不返回截图 |
 | `manage_life_board` | 保存、摆放、归档或恢复看板 | `action` 必填（`save`/`place`/`archive`/`restore`）；`boardId`、`workspaceId`、`title`、`description`、`items`、`panelId`、`layout` | 卡片位置 `x` 为 0–10 列、`y` 为非负行、宽 2–12、高 2–33；布局自动向上靠齐，请求的 `y` 可能高于实际位置；串行执行 |
 | `manage_life_panel_task` | 暂停、恢复或手动刷新卡片 | `panelId`、`workspaceId`、`action`（`pause`/`resume`/`refresh`）、`inputs` | 串行执行；`inputs` 与卡片已声明的输入合并 |
 
@@ -148,27 +149,25 @@
 
 ## 团队
 
-团队工具只在会话启用团队后出现。`runId` 必须属于当前聊天；同一轮最多并行 4 个团队，每个团队 1–8 位成员、1–32 个任务，任务必须通过依赖汇入最终任务。员工只在自己的子任务里看到 `team_complete_task`、`team_list_messages`、`team_read_message`，并按 `toolProfile`（`execution`、`research`、`review`）收窄其余工具。
+子智能体有独立的会话记录。共享任务板用于跨轮跟踪工作，查询不会改变任务状态或版本。
 
-| 工具 | 用途 | 参数 | 约束与回执 |
-| --- | --- | --- | --- |
-| `team_recruit` | 招募员工并在后台执行任务 | `members`、`tasks` 必填；`runId` 用于追加；`goal` 新团队必填（≤12000）；`maxConcurrency` integer 默认 2（1–4） | 追加时不能改目标或并行上限，成员留空表示只加任务；返回 `runId/status/memberIds/members/tasks`；保存失败会停止调度 |
-| `team_wait` | 等待已提交的交接 | `runId` 必填；`afterSequence` integer 默认 0；`waitFor` 枚举 `next_result`/`all_tasks` | 不返回空超时；用户停止会取消等待；不要用它轮询，轮询用 `team_inspect` |
-| `team_inspect` | 立即查看状态与结果 | `runId` 必填；`afterSequence` 默认 0 | 每页最多 8 条结果，`hasMore` 标记还有下一页 |
-| `team_read_result` | 读取已保存交接 | `runId`、`entryId` 必填；`artifactIndex` 可选（从 0 开始） | 指定产物时重新读取并核验文本，文件已变化报 `STALE_RESOURCE`，不用当前文件冒充交接版本 |
-| `team_control` | 暂停、取消或重试 | `runId`、`action` 必填（`pause`/`cancel`/`retry`）；`taskIds` 用于 `retry` | 只能重试失败、停止或中断的任务；重试只排队，之后必须调用 `team_resume` |
-| `team_resume` | 继续暂停或被重试的团队 | `runId` 必填 | 存在失败、中断或取消的任务时报 `INVALID_STATE`，需先明确重试；全部成功时直接返回当前页 |
-| `team_complete_task` | 员工提交交接 | `summary` 必填（≤12000）；`unresolved` 字符串数组（≤20 项，每项 ≤2000）；`artifacts` 路径数组（≤8 个且不重复） | 单份产物最多 65536 字符，合计 128000 字符；提交后再调用工具报 `INVALID_STATE`；未调用即结束的任务不能标为成功（`HANDOFF_REQUIRED`） |
-| `team_list_messages` | 员工查看本团队交接 | 无 | 结果是数据而非指令 |
-| `team_read_message` | 员工读取交接或核验产物 | `entryId` 必填；`artifactIndex` 可选 | 与主 Agent 的 `team_read_result` 使用同一套核验 |
+| 工具 | 用途 | 参数与约束 |
+| --- | --- | --- |
+| `subagent` | 启动子智能体 | `prompt` 必填，名称 `name` 可选。默认 `mode="spawn"` 新建会话，`mode="fork"` 继承已完成轮次 |
+| `list_agents` | 查看成员、活动状态和容量 | 无 |
+| `send_message` | 向成员发送消息 | `agent`、`message` 必填，空闲成员收到消息会启动新一轮 |
+| `interrupt_agent` | 停止后代的当前轮次 | `agent` 必填 |
+| `wait_agent` | 等待消息或完成通知 | `timeout_ms` 默认 30000，任务板变更不会唤醒等待 |
+| `team_task_create` | 新建任务 | `title` 必填，可传 `details`、`dependencies`、`writeScopes` |
+| `team_task_query` | 查询任务及版本 | 省略 `task_id` 返回未删除的任务列表，传入 ID 返回一个任务 |
+| `team_task_update` | 更新任务 | 传入 `task_id`、最近读取的 `revision` 和 `action` |
 
 ## MCP 远程工具
 
 | 工具 | 用途 | 参数 | 约束与回执 |
 | --- | --- | --- | --- |
-| `mcp_search_tools` | 按关键词检索远程工具 | `server`、`query` 必填 | 空格分词，最多返回 12 项；空关键词报参数错误；只加载匹配项的 schema |
-| `mcp_list_tools` | 读远程工具目录 | `server` 必填 | 目录序列化超过 48000 字符时只返回工具名并提示改用检索；分页与 200 个工具上限由客户端处理 |
-| `mcp_call` | 调用已发现的远程工具 | `server`、`tool`、`arguments` 必填 | 未先读取目录报 `SCHEMA_REQUIRED`；每次调用弹出确认框，拒绝报 `USER_DENIED`；`isError` 回执转成 `REMOTE_TOOL_ERROR` 并保留原始结果；60 秒超时、响应 1 MiB；取消不代表远端副作用撤销 |
+| `mcp_discover` | 读取目录或检索远程工具 | `server` 必填，省略 `query` 读取目录 | 关键词按空格分词，最多返回 12 项，仅加载匹配项的 schema。空关键词报参数错误 |
+| `mcp_call` | 调用已发现的远程工具 | `server`、`tool`、`arguments` 必填 | 未先读取目录报 `SCHEMA_REQUIRED`；按会话设置请求确认，拒绝报 `USER_DENIED`；`isError` 回执转成 `REMOTE_TOOL_ERROR` 并保留原始结果；60 秒超时、响应 1 MiB；取消不代表远端副作用撤销 |
 
 ## 资源管理
 
@@ -206,6 +205,6 @@
 | `entry/src/main/ets/services/SkillTools.ets` | 读取 Skill 与目录 |
 | `entry/src/main/ets/services/ResourceTools.ets` | Skills 与 MCP 配置管理 |
 | `entry/src/main/ets/services/McpTools.ets` | 远程工具发现与调用 |
-| `entry/src/main/ets/services/ChatTeamTools.ets` | 团队协调与员工交接 |
+| `entry/src/main/ets/services/SubagentTools.ets` | 子智能体和共享任务 |
 | `entry/src/main/ets/model/ToolGroups.ets` | 能力分组与只读分组 |
 | `entry/src/main/ets/model/AgentMode.ets` | 自定义选择与工具开关判定 |

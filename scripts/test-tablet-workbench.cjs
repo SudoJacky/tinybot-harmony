@@ -556,7 +556,8 @@ const Picker = probe('views/ChatPanel', 'ChatPanel', ['modelButton', 'composerFo
 }, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE', 'MODEL_MENU_EXPAND_SPRING', 'MODEL_MENU_COLLAPSE_SPRING']);
 const picker = Object.assign(new Picker(), { desktop: false, showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
   thread: { id: 'chat', modelRef: { providerId: 'openai', modelId: 'gpt-5.4' }, reasoningEffort: 'high' },
-  app: { ready: true, configured: true, error: '', saveError: '', modelChoices: [], providerProfiles: [
+  app: { modelDisplayName: load('viewmodel/ChatViewModel').ChatViewModel.prototype.modelDisplayName,
+    ready: true, configured: true, error: '', saveError: '', modelChoices: [], providerProfiles: [
     { id: 'openai', protocol: 'responses', presetId: 'openai' },
     { id: 'anthropic', protocol: 'anthropic-messages', presetId: 'anthropic' }
   ] },
@@ -581,6 +582,9 @@ assert.equal(picker.showModelMenu, true);
 const renderPicker = () => { popup.builder.builder(); return modelControls.at(-1); };
 const effort = renderPicker();
 assert.equal(effort.type, 'effort'); assert.equal(effort.modelName, 'gpt-5.4'); assert.equal(effort.providerPreset, 'openai');
+picker.app.providerProfiles[0].modelAliases = [{ modelId: 'gpt-5.4', alias: 'Work' }];
+assert.equal(renderPicker().modelName, 'Work');
+assert.equal(picker.thread.modelRef.modelId, 'gpt-5.4');
 effort.onChooseModel();
 const list = renderPicker(); assert.equal(list.type, 'models');
 picker.thread.modelRef = { providerId: 'anthropic', modelId: 'claude-sonnet-4-6' };

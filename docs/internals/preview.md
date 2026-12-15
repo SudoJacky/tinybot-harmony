@@ -2,6 +2,12 @@
 
 模型把 JavaScript、HTML 或 SVG 写进工作区，再调用 `publish_preview` 准备预览快照，最后在回复中插入工具返回的引用；turn 成功结束后，聊天在引用位置挂载隔离的 ArkWeb 页面。这页说明发布参数、从读取到截图的完整生命周期、快照如何随会话保存，以及它和独立浏览器为什么是两套东西。预览对应的源文件如需下载或分享，使用 `present_files` 交付，见[文件与工作区](/guide/files)。
 
+## 模型如何获得预览指南
+
+启用预览时，`publish_preview` 的工具描述随 schema 发送，包含读取指南、检查截图和引用成功回执的要求。运行时的 `tool_guidelines` 不再重复这些说明。
+
+编写预览前，若本轮可用的 Skills 目录含 `preview`，模型应调用 `read_skill({name:"preview"})`。用户已通过 `/skill:preview` 附上正文时可直接使用。指南源文件是 `skills/preview/SKILL.md`，修改后运行 `node scripts/build-builtin-skills.cjs` 更新内置目录。
+
 ## publish_preview 参数
 
 | 参数 | 必填 | 默认 | 约束 |
@@ -150,7 +156,8 @@ workspaceRelativePath(path)        校验相对路径与扩展名
 
 | 路径 | 职责 |
 | --- | --- |
-| `entry/src/main/ets/services/PreviewTools.ets` | 参数校验、读取一次、组装规格、预检与截图、发布回执 |
+| `entry/src/main/ets/services/PreviewTools.ets` | 工具描述、参数校验、快照读取、预检、截图与发布回执 |
+| `skills/preview/SKILL.md` | 按需加载的预览编写和验证指南 |
 | `entry/src/main/ets/model/WebUi.ets` | `WebUiSpec` 校验、宿主文档与 CSP、桥接消息限制 |
 | `entry/src/main/ets/views/WebUiView.ets` | ArkWeb 承载、可见性与前后台生命周期、自适应高度 |
 | `entry/src/main/ets/services/WebUiAssets.ets` | 读取宿主脚本，按需解压预览库并复用加载结果 |
