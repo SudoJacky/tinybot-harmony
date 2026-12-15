@@ -3,6 +3,8 @@ import { util } from '@kit.ArkTS';
 import { fileIo as fs, fileShare, fileUri } from '@kit.CoreFileKit';
 import native from 'libtinybot_sandbox.so';
 import { t } from '../model/I18n';
+import { LinuxAction, validateLinuxActions } from '../model/LinuxAction';
+import { withFileMutation } from './FileMutationQueue';
 import { SharedFolder, sharedFolderNameFromUri, uniqueSharedFolderName, validateSharedFolders } from '../model/SharedFolders';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { Cancellation } from './Cancellation';
@@ -57,6 +59,7 @@ export class LinuxWorkspace {
   private store: WorkspaceStore;
   private scope: LinuxWorkspaceScope;
   private configPath: string;
+  private actionsPath: string;
   private archivePath: string;
   private legacyPath: string;
 
@@ -64,6 +67,7 @@ export class LinuxWorkspace {
     this.store = new WorkspaceStore(context.getApplicationContext().filesDir);
     this.scope = scope;
     const root = this.store.pathFor(scope.id);
+    this.actionsPath = root + '/.tinybot-linux-actions.json';
     this.configPath = root + '/.tinybot-linux-settings.json';
     this.archivePath = root + '/.tinybot-linux-project.tree';
     this.legacyPath = root + '/.tinybot-linux-project.json';
@@ -72,6 +76,25 @@ export class LinuxWorkspace {
   private async preparePath(): Promise<void> {
     if (this.scope.project) { await this.store.requireWorkspace(this.scope.id); }
     else { await this.store.ensureThread(this.scope.id); }
+  }
+
+  // Reserved workspace metadata is excluded from model file tools and backups.
+  async actions(): Promise<LinuxAction[]> {
+    const json = await readJson(this.actionsPath, 4 * 1024 * 1024);
+    if (json === undefined) { return []; }
+    const actions = JSON.parse(json) as LinuxAction[];
+    validateLinuxActions(actions);
+    return actions;
+  }
+
+  async updateActions(change: (actions: LinuxAction[]) => LinuxAction[]): Promise<void> {
+    await this.preparePath();
+    await withFileMutation(this.actionsPath, async () => {
+      const actions = change(await this.actions());
+      validateLinuxActions(actions);
+      const bytes = new util.TextEncoder().encodeInto(JSON.stringify(actions));
+      await replace(this.actionsPath, (temporary) => writeBytes(temporary, bytes.buffer as ArrayBuffer));
+    });
   }
 
   async config(): Promise<LinuxWorkspaceConfig> {

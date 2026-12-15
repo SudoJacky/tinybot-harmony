@@ -495,6 +495,12 @@ class LinuxRuntime {
     }
   }
 
+  // A saved action has no implicit file authority, even inside a project.
+  async runAction(context: common.Context, job: LinuxJob, parent: Cancellation, scope: LinuxWorkspaceScope): Promise<LinuxReceipt> {
+    return this.withRuntime<LinuxReceipt>(parent, job, scope, (signal) =>
+      this.execute(context, job, signal, new LinuxTransfer({})));
+  }
+
   // Exercise the same serial channel as AI tasks without opening a user's workspace or shell.
   async selfTest(context: common.Context): Promise<number> {
     const job: LinuxJob = { language: 'python', source:

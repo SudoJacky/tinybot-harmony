@@ -1,4 +1,5 @@
 import { LinuxWebOptions } from '../services/LinuxWeb';
+import { LinuxActionPanel } from './LinuxActionPanel';
 import { LinuxWebPanel } from './LinuxWebPanel';
 import { KeyCode } from '@kit.InputKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -18,7 +19,10 @@ export struct LinuxScriptEditor {
   @Prop writable: boolean = false;
   @Prop enabledRuntime: boolean = false;
   @Prop canAsk: boolean = false;
-  @State private webOpen: boolean = false;
+  @Prop project: boolean = false;
+  @Prop workspaceId: string = '';
+  @Prop threadId: string = '';
+  @State private section: string = '';
   @State private composing: boolean = false;
   @State private focused: boolean = false;
   @State private cursor: number = 0;
@@ -49,7 +53,7 @@ export struct LinuxScriptEditor {
   }
 
   private shortcut(event: KeyEvent): boolean {
-    if (this.webOpen || event.type !== KeyType.Down || this.composing || event.metaKey || event.getModifierKeyState?.(['Alt']) ||
+    if (this.section || event.type !== KeyType.Down || this.composing || event.metaKey || event.getModifierKeyState?.(['Alt']) ||
       event.getModifierKeyState?.(['Shift']) || !event.getModifierKeyState?.(['Ctrl'])) { return false; }
     if (event.keyCode === KeyCode.KEYCODE_S) {
       if (this.canSave()) { this.onSave(); }
@@ -207,7 +211,11 @@ export struct LinuxScriptEditor {
   private more() {
     Menu() {
       MenuItem({ content: t('启动 Web 应用') }).id('linux-script-web').enabled(this.enabledRuntime && this.writable)
-        .onClick(() => { this.script.error = ''; this.webOpen = true; })
+        .onClick(() => { this.script.error = ''; this.section = 'web'; })
+      MenuItem({ content: t('保存为工具') }).id('linux-script-save-action').enabled(this.canRun())
+        .onClick(() => { this.script.error = ''; this.section = 'save'; })
+      MenuItem({ content: t('我的工具') }).id('linux-script-actions').enabled(this.enabledRuntime && this.writable)
+        .onClick(() => { this.script.error = ''; this.section = 'actions'; })
     }
   }
 
@@ -245,12 +253,17 @@ export struct LinuxScriptEditor {
 
   build() {
     Column({ space: Space.sm }) {
-      if (!this.webOpen) { this.scriptToolbar() }
+      if (!this.section) { this.scriptToolbar() }
       if (this.script.error) { Banner({ text: this.script.error, compId: 'linux-script-error' }) }
-      if (this.webOpen) {
+      if (this.section === 'save' || this.section === 'actions') {
+        Scroll() {
+          LinuxActionPanel({ script: this.script, workspaceId: this.workspaceId, threadId: this.threadId, project: this.project,
+            writable: this.writable, create: this.section === 'save', onBack: () => { this.section = ''; } })
+        }.layoutWeight(1).width('100%').align(Alignment.Top)
+      } else if (this.section === 'web') {
         Scroll() {
           LinuxWebPanel({ script: this.script, writable: this.writable, onStart: (options: LinuxWebOptions) => this.onRun(options),
-            onBack: () => { this.webOpen = false; this.script.filesOpen = false; }, onManage: this.onManage })
+            onBack: () => { this.section = ''; this.script.filesOpen = false; }, onManage: this.onManage })
         }.layoutWeight(1).width('100%').align(Alignment.Top)
       } else if (this.script.filesOpen) {
         TextInput({ text: this.script.parameters, placeholder: 'TINYBOT_ARGS  {"key":"value"}' })
@@ -262,7 +275,7 @@ export struct LinuxScriptEditor {
         this.code()
         if (this.focused && !IS_PC) { this.keyRow() }
       }
-      if (!this.webOpen) { this.actions() }
+      if (!this.section) { this.actions() }
     }.width('100%').height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.sm })
       .onKeyEvent((event: KeyEvent) => this.shortcut(event))
   }

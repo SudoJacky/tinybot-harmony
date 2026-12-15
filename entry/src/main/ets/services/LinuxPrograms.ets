@@ -9,6 +9,7 @@ import { ToolApproval } from './ToolApproval';
 import { FileJobWorkspace } from './WorkspaceFiles';
 import { workspaceRelativePath } from './WorkspaceTools';
 
+export type LinuxActionRunner = (id: string, inputs: Object, signal: Cancellation, callId: string) => Promise<string>;
 export interface LinuxSkillAccess { list: () => SkillData[]; selected: string; }
 
 interface ProgramRequest extends LinuxFileOptions {
@@ -17,6 +18,7 @@ interface ProgramRequest extends LinuxFileOptions {
   session?: string;
   script?: string;
   skill?: string;
+  action?: string;
   args?: Object;
 }
 
@@ -48,8 +50,16 @@ function checkImport(): void {
 }
 
 export function withLinuxJob(text: string, files: FileJobWorkspace, cancellation: Cancellation,
-  run: (job: LinuxJob) => Promise<string>, approval?: ToolApproval, skills?: LinuxSkillAccess): Promise<string> {
+  run: (job: LinuxJob) => Promise<string>, approval?: ToolApproval, skills?: LinuxSkillAccess,
+  action?: LinuxActionRunner, callId: string = ''): Promise<string> {
   const request = parseToolArguments(text) as ProgramRequest;
+  if (request && request.action !== undefined) {
+    if (!action || typeof request.action !== 'string' || !request.action ||
+      Object.keys(request).some((key) => key !== 'action' && key !== 'args')) { throw invalid(); }
+    validateLinuxArgs(request.args);
+    const empty: Record<string, Object> = {};
+    return action(request.action, request.args ?? empty, cancellation, callId);
+  }
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
     Object.keys(request).some((key: string) => !['language', 'source', 'session', 'script', 'skill', 'args',
       'inputPath', 'outputPath', 'inputPaths', 'outputPaths'].includes(key)) ||

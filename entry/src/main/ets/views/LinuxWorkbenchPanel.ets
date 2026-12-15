@@ -146,6 +146,7 @@ export struct LinuxWorkbenchPanel {
   @State private panelShift: number = 0;
   private lastPage: string = '';
   @ObjectLink @Watch('threadChanged') thread: ThreadViewModel;
+  @Prop project: boolean = false;
   @Prop @Watch('threadChanged') workspaceId: string = '';
   @Prop writable: boolean = false;
   @Prop canAsk: boolean = false;
@@ -309,7 +310,7 @@ export struct LinuxWorkbenchPanel {
             canAsk: this.canAsk, onAsk: this.onAsk, allowControl: this.writable, threadId: this.thread.id })
         } else if (this.desk.tab === 'script') {
           ForEach([this.desk.script], (script: LinuxScript) => {
-            LinuxScriptEditor({ script: script, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
+            LinuxScriptEditor({ script: script, threadId: this.thread.id, workspaceId: this.workspaceId, project: this.project, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
               onNew: () => this.onEdit(new LinuxScript()), onRun: (web?: LinuxWebOptions) => this.onRun(script, web), onSave: this.onSave,
               onManage: this.onManage, onAsk: this.onAsk, onFocusChange: this.onFocusChange })
           }, () => this.thread.id + '-' + this.desk.revision)

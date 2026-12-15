@@ -474,6 +474,63 @@ async function main() {
   assert.equal(requests.at(-1).project, undefined, 'transfer switch suppresses persistent files');
   assert.equal(requests.at(-1).mounts, undefined, 'transfer switch suppresses mount reads');
   await linuxRuntime.save({ allowInput: true, allowOutput: true });
+  const { LinuxActions, actionResult } = load(path.join(root, 'services/LinuxActions'));
+  const { linuxParameters, actionFields, parseActionFields } = load(path.join(root, 'model/LinuxAction'));
+  let writable = true;
+  const actions = new LinuxActions(context, scope, () => writable);
+  const actionJob = { language: 'python', source: 'print(1)', args: { name: 'jay', n: 1, active: false } };
+  for (const value of [[], null, { a: [] }, { b: {} }, { c: 1e999 }, { prototype: true }, { constructor: true },
+    { 'a b': 1 }, { n: 'x'.repeat(4097) }, Object.fromEntries(Array.from({length: 17}, (_, i) => ['n'+i, i]))]) {
+    assert.throws(() => linuxParameters(value));
+  }
+  await assert.rejects(actions.save('A', { ...actionJob, inputPath: 'foo' }, false));
+  await assert.rejects(actions.save('A', { ...actionJob, session: 'terminal' }, true));
+  const fixed = await actions.save('Test', actionJob, false);
+  const form = actionFields(fixed);
+  assert.equal(form.n, '1');
+  assert.equal(parseActionFields(fixed, { ...form, n: '42' }).n, 42);
+  assert.equal(parseActionFields(fixed, { ...form, active: 'true' }).active, true);
+  assert.throws(() => parseActionFields(fixed, { ...form, n: ' ' }));
+  await assert.rejects(actions.save('Test', actionJob, true));
+  assert.equal((await new LinuxActions(context, scope, () => true).list())[0].id, fixed.id);
+  const other = new LinuxActions(context, { id: 'other', project: false }, () => true);
+  await assert.rejects(other.get(fixed.id, false), { code: 'PERMISSION_DENIED' });
+  await assert.rejects(actions.run(fixed.id, {}, new Cancellation(), true), { code: 'PERMISSION_DENIED' });
+  await assert.rejects(actions.run(fixed.id, { n: '1' }, new Cancellation(), false));
+  await assert.rejects(actions.run(fixed.id, { injected: 1 }, new Cancellation(), false));
+  writable = false;
+  await assert.rejects(actions.run(fixed.id, {}, new Cancellation(), false), { code: 'PERMISSION_DENIED' });
+  await assert.rejects(actions.remove(fixed.id), { code: 'PERMISSION_DENIED' });
+  writable = true;
+  await actions.run(fixed.id, { n: 5 }, new Cancellation(), false);
+  assert.equal(requests.at(-1).project, undefined);
+  assert.equal(requests.at(-1).mounts, undefined);
+  assert.deepEqual(requests.at(-1).args, { name: 'jay', n: 5, active: false });
+  const runsBeforeRevokeAction = jobs.length;
+  await assert.rejects(actions.run(fixed.id, {}, new Cancellation(), false, async item => actions.remove(item.id)),
+    { code: 'PERMISSION_DENIED' });
+  const replacement = await actions.save('Test', actionJob, true);
+  assert.notEqual(replacement.id, fixed.id);
+  await assert.rejects(actions.get(fixed.id, false), { code: 'PERMISSION_DENIED' });
+  assert.equal(jobs.length, runsBeforeRevokeAction);
+  await actions.run(replacement.id, {}, new Cancellation(), true);
+  let reviewed = 0;
+  const named = new LinuxTools(context, workspace, scope, undefined, undefined, async (id, args, signal, callId) =>
+    JSON.stringify(await actions.run(id, args, signal, false, async () => { reviewed++; }, callId)));
+  const namedCall = extra => call({ language: undefined, source: undefined, action: replacement.id, ...extra });
+  await named.execute(namedCall({ args: { n: 42 } }), new Cancellation());
+  assert.equal(reviewed, 1);
+  assert.equal(requests.at(-1).args.n, 42);
+  for (const extra of [{ source: 'true' }, { script: 'other.sh' }, { session: 'terminal' }, { inputPath: 'file' }]) {
+    await assert.rejects(named.execute(namedCall(extra), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
+  }
+  assert.equal(reviewed, 1);
+  assert.equal(actionResult({ stdout: '{"value":3}', truncated: false }).value, 3);
+  for (const bad of [{ stdout: 'null' }, { stdout: '[]' }, { stdout: 'text' }, { stdout: '{}', truncated: true }]) {
+    assert.throws(() => actionResult(bad));
+  }
+  await actions.remove(replacement.id);
+  assert.equal((await actions.list()).length, 0);
   await exchangeTools.execute(call({ inputPath: 'in', outputPath: 'out' }), new Cancellation());
   assert.equal(requests.at(-1).data[0].toString(), 'imported');
   assert.equal(requests.at(-1).inputs[0].path, 'input');

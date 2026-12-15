@@ -29,6 +29,8 @@ import { prepareNativeMcp } from './NativeResourceSetup';
 import { McpClient } from './McpClient';
 import { SkillInstaller } from './SkillInstaller';
 import { CodeExecutionTools } from './CodeExecutionTools';
+import { LinuxActions } from './LinuxActions';
+import { LinuxWorkspaceScope } from './LinuxWorkspace';
 import { LinuxTools } from './LinuxTools';
 import { linuxRuntime } from './LinuxRuntime';
 import { NativeCodeExecutor } from './NativeCodeExecutor';
@@ -171,8 +173,14 @@ export class NativeSessionResources implements SessionResources {
     async (bytes, cancellation) => (await presentationImage(bytes, cancellation)).bytes) : undefined;
     groups.push(new CodeExecutionTools(new NativeCodeExecutor(), workspaceCode));
     if (context && linuxRuntime.available) {
-      groups.push(new LinuxTools(context, files, { id: workspaceId || id, project: project !== undefined, threadId: id },
-        this.approval, { list: () => live ? live.skills() : extensions.skills, selected: selected }));
+      const scope: LinuxWorkspaceScope = { id: workspaceId || id, project: project !== undefined, threadId: id };
+      const actions = new LinuxActions(context, scope, () => productivity?.options?.readOnly !== true);
+      groups.push(new LinuxTools(context, files, scope, this.approval,
+        { list: () => live ? live.skills() : extensions.skills, selected: selected }, async (key, inputs, signal, callId) => {
+          const result = await actions.run(key, inputs, signal, false, (action, args, cancellation) =>
+            this.approval.request(t('运行 Linux 工具 {0}？', [action.name]), JSON.stringify(args, null, 2) + '\n\n' + action.source, cancellation), callId);
+          return JSON.stringify(result);
+        }));
     }
     groups.push(new LifePanelTools(this.lifePanels, workspaceId || id, id, files, this.lifeBoards,
       (page, storage, context, cancellation, options) => WebUiPreflight.validatePanel(page, storage, context, cancellation, options)));

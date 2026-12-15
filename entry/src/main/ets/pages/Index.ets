@@ -1623,7 +1623,7 @@ struct Index {
 
   @Builder
   private linuxPanel(place: string) {
-    LinuxWorkbenchPanel({ desk: this.linuxDesk, thread: this.app.active, sheet: place === 'sheet',
+    LinuxWorkbenchPanel({ desk: this.linuxDesk, project: !!this.app.activeProject, thread: this.app.active, sheet: place === 'sheet',
       workspaceId: this.app.ready ? this.app.activeWorkspaceId : '', writable: this.canEditLinux(),
       canAsk: !this.remoteChat.device && this.app.canQueueInput,
       onEdit: (script: LinuxScript) => this.editLinuxScript(script),

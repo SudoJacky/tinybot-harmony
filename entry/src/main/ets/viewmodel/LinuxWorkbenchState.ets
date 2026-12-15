@@ -54,6 +54,7 @@ export function commandFrom(text: string): LinuxCommand {
 
 export function commandPreview(text: string): string {
   const command = commandFrom(text);
+  if (typeof command.action === 'string') { return command.action; }
   if (typeof command.script === 'string') { return (command.skill ? command.skill + '/' : '') + command.script; }
   const source = command.source;
   return typeof source === 'string' ? source.trimStart().split('\n', 1)[0].slice(0, 120) : '';

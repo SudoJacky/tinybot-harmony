@@ -1,7 +1,7 @@
 import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
 import { ToolCall, ToolDefinition, ToolExecution, ToolProperty } from '../model/Agent';
-import { LinuxSkillAccess, withLinuxJob } from './LinuxPrograms';
+import { LinuxActionRunner, LinuxSkillAccess, withLinuxJob } from './LinuxPrograms';
 import { ToolApproval } from './ToolApproval';
 import { ToolFailure } from '../model/ToolFailure';
 import { AgentTools, ToolInvocationContext } from './AgentLoop';
@@ -18,13 +18,16 @@ export class LinuxTools implements AgentTools {
   private scope?: LinuxWorkspaceScope;
   private approval?: ToolApproval;
   private skills?: LinuxSkillAccess;
+  private action?: LinuxActionRunner;
 
-  constructor(context: common.Context, files: StreamingJobWorkspace, scope?: LinuxWorkspaceScope, approval?: ToolApproval, skills?: LinuxSkillAccess) {
+  constructor(context: common.Context, files: StreamingJobWorkspace, scope?: LinuxWorkspaceScope, approval?: ToolApproval,
+    skills?: LinuxSkillAccess, action?: LinuxActionRunner) {
     this.context = context;
     this.files = files;
     this.scope = scope;
     this.approval = approval;
     this.skills = skills;
+    this.action = action;
   }
 
   definitions(): ToolDefinition[] {
@@ -44,6 +47,9 @@ export class LinuxTools implements AgentTools {
     }
     if (this.skills && this.approval) {
       properties.skill = { type: 'string', description: 'Enabled Skill name for a scripts/ path. Requires one-time approval.' };
+    }
+    if (this.action) {
+      properties.action = { type: 'string', description: 'Saved Linux tool ID supplied by the user. Only args may accompany it. Requires approval.' };
     }
     const network = (runtime.networkInUse ?? settings.allowNetwork) ? 'Sandbox network access is enabled. ' : 'The sandbox is offline. ';
     let description = 'Run shell or Python in the app’s single ARM64 Alpine Linux. ' + network +
@@ -73,7 +79,7 @@ export class LinuxTools implements AgentTools {
     }
     description += 'Returns exitCode, stdout and stderr. Limit ' + settings.timeoutSeconds + ' seconds, 16 KiB per output stream.';
     return [{ type: 'function', executionMode: 'sequential', function: { name: 'run_linux', description: description,
-      parameters: { type: 'object', properties: properties, required: properties.script ? [] : ['language', 'source'], additionalProperties: false } } }];
+      parameters: { type: 'object', properties: properties, required: properties.script || this.action ? [] : ['language', 'source'], additionalProperties: false } } }];
   }
 
   async execute(call: ToolCall, cancellation: Cancellation, context?: ToolInvocationContext): Promise<string> {
@@ -95,7 +101,8 @@ export class LinuxTools implements AgentTools {
     }
     // Reserve inline jobs in submission order before yielding to other callers.
     return withLinuxJob(call.function.arguments, this.files, cancellation,
-      (job: LinuxJob) => this.runPrepared(job, call.id, cancellation, execution, reportProgress, web), this.approval, this.skills);
+      (job: LinuxJob) => this.runPrepared(job, call.id, cancellation, execution, reportProgress, web), this.approval, this.skills,
+      this.action, call.id);
   }
 
   private async runPrepared(job: LinuxJob, callId: string, cancellation: Cancellation, execution?: ToolExecution,

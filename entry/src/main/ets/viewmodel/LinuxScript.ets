@@ -21,6 +21,7 @@ export interface ScriptSource {
   source?: string;
   script?: string;
   skill?: string;
+  action?: string;
   args?: Object;
   inputPath?: string;
   outputPath?: string;
