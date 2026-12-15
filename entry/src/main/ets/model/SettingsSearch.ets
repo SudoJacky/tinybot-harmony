@@ -42,6 +42,8 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '上下文长度 context length context window', requiresEditable: true },
   { id: 'open-image-generation', section: 'models', title: '图片生成', route: 'image-generation',
     keywords: '生图 文生图 画图 图片模型 image_gen OpenAI Images Seedream Gemini DashScope', requiresEditable: true },
+  { id: 'open-system-prompt', section: 'assistant', title: '系统提示词', route: 'system-prompt',
+    keywords: '助手身份 工作方式 沟通风格 system prompt identity style', requiresEditable: true },
   { id: 'open-user-document', section: 'assistant', title: '称呼与回答偏好', route: 'user-document', keywords: '提示词 用户文档 prompt', requiresEditable: true },
   { id: 'save-summary', section: 'assistant', title: '自动保存任务结果', keywords: '归档 archive summaries' },
   { id: 'auto-memory', section: 'assistant', group: '记忆与上下文', title: '自动提取长期记忆', keywords: '自动记忆 auto memory' },
@@ -168,7 +170,8 @@ export function findSettings(query: string, profiles: ProviderProfile[], develop
   const entries = ITEMS.filter((item) => item.id !== 'open-developer' || developerEnabled);
   for (const profile of profiles) {
     entries.push({ id: 'edit-provider-' + profile.id, title: profile.name, section: 'models', route: 'provider',
-      param: profile.id, keywords: [profile.presetId || '', profile.protocol].concat(profile.models || []).join(' '), requiresEditable: true });
+      param: profile.id, keywords: [profile.presetId || '', profile.protocol, '模型别名 alias'].concat(profile.models || [])
+        .concat((profile.modelAliases || []).map((item) => item.alias)).join(' '), requiresEditable: true });
   }
   const matches: SearchMatch[] = [];
   for (const item of entries) {

@@ -103,6 +103,8 @@ async function main() {
   assert.throws(() => mailBodyText('Content-Type: multipart/mixed\r\n\r\nbad'), /boundary/);
   console.log('PASS byte framing across every split, literal injection, MIME text and folder encoding');
 
+  await store.loadCapabilities();
+  assert.equal(new MailTools(service()).definitions().length, 0);
   await store.save(account, 'app-secret');
   const legacy=JSON.parse(assets.get('tinybot-mail-test-mail'));legacy.account.folders=['INBOX'];
   assets.set('tinybot-mail-test-mail',JSON.stringify(legacy));
@@ -140,7 +142,8 @@ async function main() {
   assert.equal(listed.accounts[0].accountId, account.id); assert.ok(!JSON.stringify(listed).includes(account.username));
   assert.equal('folders' in listed.accounts[0],false,'Tools do not advertise a folder allowlist');
   assert.equal((await invoke(tools, 'search_mail', query)).messages.length, 2);
-  assert.equal(new RuleTools(tools, true).definitions().length, 3);
+  await store.loadCapabilities();
+  assert.deepEqual(Array.from(new RuleTools(tools,true).definitions(), t=>t.function.name), ['list_mail_accounts','search_mail']);
   const denied = new SelectedTools(tools, { agentMode: 'custom', disabledTools: ['search_mail'] });
   assert.equal(denied.definitions().length, 0); await assert.rejects(invoke(denied, 'read_mail', {}), /关闭/);
   validatePanelSource({ type: 'mail', mail: query, pointer: '', transform: { type: 'javascript', code: 'return {unread: input.unread};' } });
@@ -156,6 +159,7 @@ async function main() {
   await assert.rejects(mail.read(account.id, 'Archive', 42, 9, new Cancellation()), /body access/);
   await assert.rejects(mail.read(account.id, 'INBOX', 42, 9, new Cancellation()), /body access/);
   await store.save({ ...account, allowBody: true }, '');
+  assert.ok(tools.definitions().some(t=>t.function.name==='read_mail'));
   assert.equal((await mail.read(account.id,'Archive',42,9,new Cancellation())).message.folder,'Archive');
   assert.equal((await mail.read(account.id, 'INBOX', 42, 9, new Cancellation())).text, '包裹明天送达');
   assert.ok(created.at(-1).commands.some(command => command.includes('BODY.PEEK[]')));
@@ -165,6 +169,7 @@ async function main() {
   await assert.rejects(service({ deleted: true }).read(account.id, 'INBOX', 42, 9, new Cancellation()), /no longer exists/);
   await assert.rejects(service({ authFailure: true }).query(query, new Cancellation()), error => !error.message.includes('PRIVATE') && /rejected/.test(error.message));
   await store.save({ ...account, enabled: false }, '');
+  assert.equal(tools.definitions().length,0);
   assert.equal((await mail.available()).length, 0); await assert.rejects(mail.query(query, new Cancellation()), /disabled/);
   await store.save(account, '');
   console.log('PASS secure account lifecycle, scoped credentials, read-only tools, permissions and stale UID rejection');

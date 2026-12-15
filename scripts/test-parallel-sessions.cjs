@@ -588,7 +588,7 @@ async function main() {
     f.app.setPanelContext('');
     const before = preview.messages.map(m => m.content);
     assert.ok(before.some(text => text.includes('<team>')));
-    assert.ok(before.some(text => text.includes('shared task board')));
+    assert.ok(before.some(text => text.includes('共享任务板')));
     const previewBeforeSend = preview;
     const run = f.session.send(); await until(() => f.requests.length === 1);
     assert.equal(preview, previewBeforeSend, 'Send does not rebuild the preview before the model request');
@@ -612,9 +612,9 @@ async function main() {
     await until(() => f.requests.length === 1);
     const original = copy(f.requests[0].request);
     const names = original.tools.map(entry => entry.function.name);
-    assert.ok(names.includes('subagent_fork') && names.includes('wait_agent'));
+    assert.ok(names.includes('subagent') && !names.includes('subagent_fork') && names.includes('wait_agent'));
     assert.ok(!names.includes('team_recruit') && names.includes('team_task_create'));
-    f.requests[0].finish('', [tool('spawn', 'subagent_fork', { name: 'reader', prompt: 'Verify inventory' })]);
+    f.requests[0].finish('', [tool('spawn', 'subagent', { mode: 'fork', name: 'reader', prompt: 'Verify inventory' })]);
     await until(() => thread(f, 'a', true).subagentIds?.length === 1 && f.requests.length === 3);
     const child = thread(f, 'a', true).subagentIds[0];
     const childRequest = f.requests.find(entry => entry.request.usageOrigin.threadId === child);

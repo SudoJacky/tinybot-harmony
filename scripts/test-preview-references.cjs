@@ -45,8 +45,8 @@ function panelReferences(){
   for(let i=2;i<ref.length;i++)assert.ok(display('Before\n'+ref.slice(0,i),'generating').every(p=>p.kind==='text'||p.kind==='pending'));
   assert.equal(display('[[tinybot-panel:owner/unknown]]')[0].kind,'error');
   assert.equal(display('[[tinybot-panel:../mail]]')[0].kind,'error');
-  for(const name of ['get_life_panel','get_life_board']){
-    const target=name==='get_life_panel'?card:board,reference=panelReference(target);
+  for(const name of ['get_life_panel','get_life_board','query_life_panel','query_life_board']){
+    const target=name.endsWith('_panel')?card:board,reference=panelReference(target);
     const read=[{content:'',tools:[receipt(name,target)]},{content:reference,tools:[]}];
     assert.equal(publishedAnswerParts('read',read,1,'complete',[])[0].kind,'panel','Existing cards/boards can be referenced without publishing again');
   }

@@ -12,9 +12,8 @@ export class PresentTools implements AgentTools {
   private checkFile: (path: string) => Promise<string>;
   constructor(checkFile: (path: string) => Promise<string>) { this.checkFile = checkFile; }
   definitions(): ToolDefinition[] {
-    return [{ type: 'function', executionMode: 'sequential', promptSnippet: '交付工作区文件',
-      promptGuidelines: ['完成文件后用 present_files 交付，成功回执才会显示文件卡片。只交付当前工作区真实存在的文件。'],
-      function: { name: 'present_files', description: '向用户交付 1–8 个已存在的工作区文件，显示可打开、分享和导出的文件卡片。不会创建文件。',
+    return [{ type: 'function', executionMode: 'sequential',
+      function: { name: 'present_files', description: '交付 1–8 个已有工作区文件。成功后显示可打开、分享和导出的文件卡片，不创建文件。',
         parameters: { type: 'object', properties: { 'files': { type: 'array', description: '交付文件', items: {
           type: 'object', description: '文件', properties: { 'path': { type: 'string', description: '当前工作区相对路径' },
             'description': { type: 'string', description: '简短说明，最多 300 字符' } }, required: ['path'], additionalProperties: false } } },

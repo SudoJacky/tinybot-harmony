@@ -42,7 +42,7 @@ export interface ToolCall {
 
 export interface ToolProperty {
   type?: string;
-  description: string;
+  description?: string;
   anyOf?: ToolProperty[];
   properties?: Record<string, ToolProperty>;
   items?: ToolProperty;
@@ -77,8 +77,7 @@ export interface ToolDefinition {
   function: ToolDefinitionFunction;
   // A sequential tool makes its entire model-response batch execute in order.
   executionMode?: ToolExecutionMode;
-  // Local prompt contributions, never serialized into provider tool schemas.
-  promptSnippet?: string;
+  // Cross-tool choices, multi-step rules or proactive behavior only. Keep tool-specific instructions in function.
   promptGuidelines?: string[];
 }
 

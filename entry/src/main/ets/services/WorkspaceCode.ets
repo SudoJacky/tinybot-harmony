@@ -22,35 +22,8 @@ interface CodeResult { status: string; files?: FileOperation[]; issues?: FileIss
 const GUIDE = 'Use await workspace.read(path) for private-workspace bytes or await workspace.readText(path) for UTF-8 text. ' +
   'Use await workspace.write(path, textOrOfficeBytes); it returns a small file receipt. Overwrite text only after readText or read_file; ' +
   'Office outputs normally require a new private workspace path. For your own existing PPTX draft, read with workspace.read in the same call, edit the bytes, then use workspace.write(path, bytes, {replace:true}); the observed version must still match. Permissions are checked on every call. ' +
-  'The bundled office library supports office.text(bytes), office.xlsx([{name:"Sheet1",rows:[["Item",12],[null,{formula:"B1+1"}]]}]), ' +
-  'office.docx([{heading:"Title",level:1},{text:"Paragraph"},{table:[["Item","Value"]]}]), office.pptx([{title:"Overview",body:["Point"]}]), ' +
-  'office.editXlsx(bytes,[{sheet:"Sheet1",cell:"B2",value:15}]), office.editDocx(bytes,[{find:"old",replace:"new"}]), and ' +
-  'office.editPptx(bytes,[{slide:1,find:"old",replace:"new"}]). Text replacement requires unique text within one paragraph. ' +
-  'For PPTX, start with office.pptx({theme:{name,fontFace,background,text,muted,accent,accent2},slides:[{layout:"cover"|"chart"|"summary",title,subtitle,source,points:["Short takeaway"],metrics:[{value:"12%",label:"Growth"}],charts:[{chart:"bar",categories:["2024","2025"],series:[{name:"Revenue",values:[10,12]}]}]}]}). ' +
-  'Cover takes metrics, summary takes up to four points and metrics, chart takes one chart and up to three brief points or two charts and one point. Omit unused fields. Use one takeaway per slide and keep detailed evidence in the appendix. ' +
-  'Before delivering a PPTX, call await workspace.reviewPptx(bytes). It renders every page using Tinybot preview and reports overlap, overflow, off-slide objects and small body text by page and element. Fix issues and rerun review on the revised bytes before saving. Return only compact results (e.g. review.pages.filter(p=>p.issueCount)). ' +
-  'After saving the draft and before present_files, use view_image({path,slide}) when available to see screenshots of the user-requested pages and key created or revised pages. Use 1-based slide numbers. Check readability and visual layout, then fix any problems and recheck the revised pages. Only report screenshot review if the image was received. ' +
-  'For financial PPT reports, start with primary filings and releases (prefer their HTML filing/exhibit when a PDF read fails). Build a single data table with const f=office.financials({source:"https://…",series:[{id:"fcf",label:"Free cash flow",unit:"USD billion",points:[{period:"2024",value:3.581},{period:"2025",value:6.22}]}]}); each series or point may override source. ' +
-  'Use f.value(id,period) for figures, f.yoy(id,period) for percentage growth, and {...f.chart([id],["2024","2025"]),chart:"bar"} for editable chart data. Compare audited actuals separately from management outlook and analyst inference. Put the source and units on slides. ' +
-  'Before creating the deck, use f.verify([{id:"fcf",period:"2025",kind:"yoy",expected:74,decimals:0}]) for headline numbers and historical claims. Kinds: value, yoy, record, first_decline; record/first_decline require boolean expected and consecutive history. Correct failed claims, then verify again. Return a compact record of financial checks and slide review with delivery. ' +
-  'For custom layouts use slides:[{background,elements}] instead. ' +
-  'Each element needs a unique id per slide and x,y,w,h in inches on a 13⅓ × 7.5 slide. Array order is back to front. Optional rotate is in degrees. ' +
-  'Types: text (text,fontSize in points,fontFace,color,bold,italic,align,verticalAlign); image (data: await workspace.readSlideImage(path),alt). ' +
-  'Read generated-images/... or other workspace images with workspace.readSlideImage to get PowerPoint-compatible PNG/JPEG bytes. Pass the bytes as image data to embed them in the presentation. ' +
-  'shape (shape: rect,roundRect,ellipse,triangle,diamond,hexagon,chevron,rightArrow,star5,line). Text and shapes accept fill,stroke,strokeWidth in points. ' +
-  'type:"chart" adds an editable chart with an embedded workbook. Use chart:"bar"|"line"|"doughnut", categories:["Q1","Q2"], series:[{name:"Revenue",values:[12,18]}], optional title, legend and colors. Doughnut uses one nonnegative series. ' +
-  'Colors accept six-digit hex or the theme keys background,text,muted,accent,accent2; use none for transparent fill or stroke. ' +
-  'For PPT annotations, read the recorded file version once per path with await workspace.read(path,version). Check office.inspectPptx(bytes,slide).slideId against the annotation when present. On a stale version or mismatch ask for the target again. ' +
-  'Use office.editPptx(bytes,[{slide,objectId,changes:{x,y,fill}}]) when objectId is present, or element:elementId for older annotations. ' +
-  'Set a slide background with {slide,background:"#EAF0FC"}, {slide,background:{type:"gradient",start:"#EAF0FC",end:"#8CABDA",angle:45}}, ' +
-  '{slide,background:{type:"image",data:imageBytes}} or {slide,background:null} to restore the inherited background. ' +
-  'Apply all approved edits and insertions for the same file in one batch against those bytes. Every slide number refers to the original slide order. Preserve unrelated content and slide comments. ' +
-  'Use {slide,insertSlide:{elements:[...]}} to add a page AFTER that original page, or {slide,insert:[...]} to add editable elements to it. ' +
-  'Multiply normalized bounds x,w by inspectPptx.width and y,h by inspectPptx.height (inches). Honor insert.type, preset, asset and comment. ' +
-  'Use type:"table", rows:[["Name","Cost"],["Plan A",12]] for native editable tables. Ask for missing data instead of inventing it. ' +
-  'Changes may update geometry, text formatting, shape preset, image data, table rows, chart data, title, legend and colors. Pass {theme} as the third argument for theme changes. ' +
-  'Use changes:{duplicate:{id:"newName",x,y}} to make an editable copy on the same slide. Use changes:{remove:true} only for an object the user asked to delete. ' +
-  'Example: const bytes = await workspace.read(input.source); return await workspace.write(input.output, office.editXlsx(bytes,input.edits)); ' +
+  'For DOCX/XLSX/PPTX creation and editing, use the bundled office library. Read the office Skill when available before authoring. ' +
+  'Review slides with await workspace.reviewPptx(bytes) and inspect key slides via view_image if available before delivery. ' +
   'Call present_files for delivery. Await each operation before starting the next; committed writes are kept if later code fails. ' +
   'Limits: 20 MiB total read and 20 MiB total written, 32 operations, 10 seconds of script computation, 120 seconds elapsed, ' +
   '192 MiB runtime memory, and 64 MiB expanded Office archive.';

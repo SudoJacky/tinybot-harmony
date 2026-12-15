@@ -4,7 +4,7 @@ A card's `source`, `inputs`, `dataSchema` and optional `refreshMinutes` connect 
 
 Omit `refreshMinutes` for manual-only refresh. Values 1–1440 enable expiry-based refresh while the app is foreground. Overdue tasks run on return; do not promise scheduled execution while the app is closed. Native API/mail/balance queries do not use an LLM. Failed refresh retains the last successful data and exposes the error.
 
-`manage_life_panel_task({workspaceId,panelId,action:"pause"|"resume"|"refresh",inputs?})` controls an existing card. Pausing stops queued/running automatic updates; manual refresh remains available. Read `get_life_panel({workspaceId,panelId,section:"task"})` for recent runs/errors (last ten). Diagnose source/validation failures from evidence instead of discarding the card or fabricating fresh data. The original chat need not exist.
+`manage_life_panel_task({workspaceId,panelId,action:"pause"|"resume"|"refresh",inputs?})` controls an existing card. Pausing stops queued/running automatic updates; manual refresh remains available. Read `query_life_panel({workspaceId,panelId,section:"task"})` for recent runs/errors (last ten). Diagnose source/validation failures from evidence instead of discarding the card or fabricating fresh data. The original chat need not exist.
 
 ## Agent acquisition
 

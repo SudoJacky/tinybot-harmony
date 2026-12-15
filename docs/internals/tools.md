@@ -32,13 +32,13 @@ SessionResources.tools()
 ├─ PresentTools          present_files
 ├─ PreviewTools          publish_preview
 ├─ ImageGenerationTools  image_gen             （已配置并选中图片模型时）
-├─ LifePanelTools        get_life_panel_catalog / list_life_panels / get_life_panel / publish_life_panel /
-│                        validate_life_panel / list_life_boards / get_life_board / manage_life_board / manage_life_panel_task
-├─ MailTools             list_mail_accounts / search_mail / read_mail   （始终提供，按已启用连接查询）
+├─ LifePanelTools        get_life_panel_catalog / query_life_panel / publish_life_panel /
+│                        validate_life_panel / query_life_board / manage_life_board / manage_life_panel_task
+├─ MailTools             list_mail_accounts / search_mail / read_mail   （按已启用连接和正文读取权限提供）
 ├─ WebTools              read_web              （允许联网时）
 ├─ BrowserTools          browser_*             （浏览器对象存在时）
 ├─ WebSearchTools        search_web            （联网且已配置搜索时）
-└─ McpTools              mcp_list_tools / mcp_search_tools / mcp_call
+└─ McpTools              mcp_discover / mcp_call
         ↓
       ToolSet            目录与路由
         ↓
@@ -66,42 +66,45 @@ SessionResources.tools()
 | `context-read` | 是 | `read_attachment` `read_reference` `view_image` `session_search` |
 | `web` | 是 | `read_web` `search_web` |
 | `mail` | 是 | `list_mail_accounts` `search_mail` `read_mail` |
+| `ima` | 是 | 知识库查询、浏览与读取 |
+| `ima-write` | 否 | 下载、上传、导入与添加引用 |
 | `browser` | 是 | `browser_open` `browser_snapshot` `browser_action` `browser_capture` `browser_wait` `browser_handoff` `browser_close` |
 | `calculation` | 是 | `execute_code` |
 | `orchestration` | 是 | `orchestrate` |
 | `interaction` | 是 | `request_user_input` `update_plan` |
 | `delivery` | 是 | `publish_preview` `present_files` |
 | `image-generation` | 否 | `image_gen` |
-| `life-panel-read` | 是 | `get_life_panel_catalog` `list_life_panels` `get_life_panel` `list_life_boards` `get_life_board` |
+| `life-panel-read` | 是 | `get_life_panel_catalog` `query_life_panel` `query_life_board` |
 | `life-panel-write` | 否 | `publish_life_panel` `validate_life_panel` `manage_life_board` `manage_life_panel_task` |
 | `skill-read` | 是 | `read_skill` `list_skills` |
-| `mcp-discovery` | 是 | `mcp_search_tools` `mcp_list_tools` |
+| `mcp-discovery` | 是 | `mcp_discover` |
 | `mcp-execution` | 否 | `mcp_call` |
 | `extension-management` | 否 | `skill_manage` `mcp_manage` |
 | `memory` | 否 | `memory` |
-| `team-coordination` | 是 | `team_recruit` `team_wait` `team_inspect` `team_read_result` `team_control` `team_resume` |
-| `team-handoff` | 是 | `team_complete_task` `team_list_messages` `team_read_message` |
+| `subagents` | 是 | `subagent` `list_agents` `send_message` `interrupt_agent` `wait_agent` |
+| `shared-tasks` | 是 | `team_task_create` `team_task_query` `team_task_update` |
 
-面向用户的可选能力把上述分组重新打包为 14 项，界面按“资料与检索、执行与协作、预览与交付、MCP 服务”排列。6 个基础文件工具在自定义模式固定保留，4 个记忆/Skills 入口由专门设置控制，都不在这 14 项里。
+面向用户的可选能力把上述分组重新打包为 15 项，界面按“资料与检索、执行与协作、预览与交付、MCP 服务”排列。6 个基础文件工具在自定义模式固定保留，4 个记忆/Skills 入口由专门设置控制，都不在这 15 项里。
 
 | 能力 | 分区 | 包含工具 |
 | --- | --- | --- |
 | `context-read` | 资料与检索 | `read_attachment` `read_reference` `view_image` `session_search` |
 | `web` | 资料与检索 | `read_web` `search_web` |
 | `mail` | 资料与检索 | `list_mail_accounts` `search_mail` `read_mail` |
+| `ima` | 资料与检索 | ima 知识库读取、导入与引用 |
 | `browser` | 资料与检索 | 浏览器 7 个入口 |
 | `calculation` | 执行与协作 | `execute_code` |
 | `orchestration` | 执行与协作 | `orchestrate` |
 | `user-input` | 执行与协作 | `request_user_input` |
 | `plan` | 执行与协作 | `update_plan` |
-| `team` | 执行与协作 | 团队 9 个入口 |
-| `preview` | 预览与交付 | `publish_preview` 与看板 9 个入口 |
+| `team` | 执行与协作 | 共享任务 3 个入口 |
+| `preview` | 预览与交付 | `publish_preview` 与看板 7 个入口 |
 | `file-delivery` | 预览与交付 | `present_files` |
 | `image-generation` | 预览与交付 | `image_gen` |
-| `mcp` | MCP 服务 | 发现与调用 3 个入口 |
+| `mcp` | MCP 服务 | 发现与调用 2 个入口 |
 | `mcp-manage` | MCP 服务 | `mcp_manage` |
 
-完整版（`full`）在注册与只读过滤之后放行全部工具；自定义（`custom`）按能力整组关闭。`toolEnabled()` 对基础文件工具、记忆/Skills 工具始终返回真，其余名字按所属能力判断：能力内任一工具被禁用，整组都不再执行。保存的禁用列表会被 `normalizeDisabledTools()` 归一化为整组，旧配置只关闭部分成员时加载为整组关闭。同一限制同时作用于直接调用、编排子调用和团队员工。
+完整版（`full`）在注册与只读过滤之后放行全部工具；自定义（`custom`）按能力整组关闭。`toolEnabled()` 对基础文件工具、记忆/Skills 工具始终返回真，其余名字按所属能力判断：能力内任一工具被禁用，整组都不再执行。保存的禁用列表会被 `normalizeDisabledTools()` 归一化为整组，旧配置只关闭部分成员时加载为整组关闭。任务、看板、卡片和 MCP 的旧查询工具名会先转换为合并后的名字。历史回执继续按原名展示，旧名称不再注册。启动时按文档和参考文件的版本指纹更新原装的 widget、canvas 指南，保留启停状态。用户改过的副本保持原样，其中的旧工具名需要手动更新。同一限制同时作用于直接调用、编排子调用和团队员工。
 
 ### 旁聊的目录
 
@@ -121,10 +124,11 @@ MCP 已接受的完整工具结果保存在会话回执中，并原样进入模�
 | `function.description` | 何时使用、边界 | 是 |
 | `function.parameters` | JSON Schema，含 `required` 与 `additionalProperties` | 是 |
 | `executionMode` | `parallel`（默认）或 `sequential` | 否 |
-| `promptSnippet` | 一行用途，进入运行时快照的工具清单 | 否 |
-| `promptGuidelines` | 使用规则，进入 `tool_guidelines` 片段 | 否 |
+| `promptGuidelines` | 可选的跨工具选择、跨步骤执行或主动行为规则，按可见目录汇入 `tool_guidelines` | 否 |
 
-`toolSchemas()` 在发送前只保留 `type` 与 `function`，提示字段不会混入 provider 请求。标记为 `sequential` 的工具会让**整批**调用串行：任一步出现写文件、编辑、交互与数据展示、预览发布、看板发布或调整、图片生成、编排或任一 MCP 工具，该步其余调用都排在后面执行。
+`toolSchemas()` 只把 `type` 与 `function` 写入 provider 的工具数组。单个工具的调用和结果处理约定写在 `function.description` 或参数说明中。例如 `mcp_call` 的定义说明如何获取 schema，`present_files` 的定义说明何时会显示文件卡片。跨工具规则随[运行时快照](/internals/prompt)发送。
+
+标记为 `sequential` 的工具会让**整批**调用串行：任一步出现写文件、编辑、交互与数据展示、预览发布、看板发布或调整、图片生成、编排或任一 MCP 工具，该步其余调用都排在后面执行。
 
 ## 执行流水线
 
@@ -152,6 +156,8 @@ MCP 已接受的完整工具结果保存在会话回执中，并原样进入模�
 模型从首次请求起直接获得所有已启用、已配置且通过权限过滤的工具 schema 与使用说明，包括文件、计算、浏览器、交互、预览、图片、看板、邮件、文件交付、MCP 包装入口及当前角色允许的团队工具。目录按名称稳定排序，不再根据本轮调用或旧发现记录逐步扩展。`tool_search` 默认不提供。
 
 工具目录仍受只读、会话能力开关、角色、资源是否存在和服务配置约束。Skills 和记忆工具继续由对应设置控制。停用或撤销的工具不会因为旧消息调用过而重新出现；附件和引用入口只在有对应资源时加入。
+
+邮箱仅在存在启用的账户时提供列表与查询，至少有一个启用账户允许正文访问时才提供 `read_mail`。执行时仍逐账户复核授权。当前会话没有可用的 MCP 服务时省略远程发现和调用工具。若允许管理服务，可通过 `mcp_manage` 配置服务，下一次模型调用即可看到可用工具。
 
 普通工具调用不会改变顶层声明集，也不需要一次发现请求。首次请求会携带更多 schema；同一授权目录下后续请求保持一致，避免因按需加载工具而重建 provider 缓存前缀。用户修改能力配置、服务或角色时，目录仍会相应变化；不承诺固定缓存命中率。
 
@@ -182,7 +188,7 @@ MCP 已接受的完整工具结果保存在会话回执中，并原样进入模�
 | 规则 | 行为 |
 | --- | --- |
 | 计数对象 | 状态为 `complete` 或 `failed` 的调用；编排调用按子调用逐个计数 |
-| 不计数 | `team_wait`、`request_user_input`，以及 `pending`/`running`/`cancelled`/`interrupted` 的调用 |
+| 不计数 | `wait_agent`、`team_wait`、`request_user_input`，以及 `pending`/`running`/`cancelled`/`interrupted` 的调用 |
 | 触发点 | 连续第 3、5、8 次 |
 | 重置 | 用户追加指令、运行结束 |
 | 效果 | 追加一条提醒消息，要求检查进展、换方法或说明阻碍；不阻止调用、不自动重放 |
@@ -191,15 +197,14 @@ MCP 已接受的完整工具结果保存在会话回执中，并原样进入模�
 
 ## MCP 工具接入
 
-`McpTools` 把一个 MCP 服务暴露为三个工具，远端工具不会按名称自动变成独立工具：
+`McpTools` 为已启用且可用的服务提供两个入口。变更配置后，下次读取目录即生效。
 
 | 工具 | 作用 | 约束 |
 | --- | --- | --- |
-| `mcp_list_tools` | 读取远端工具目录与 schema | 每个服务最多 10 页、200 个工具 |
-| `mcp_search_tools` | 按关键词筛选目录 | 空格分词，返回最多 12 项；空查询报 `INVALID_ARGUMENTS` |
-| `mcp_call` | 调用已发现的远端工具 | 必须先读目录，否则 `SCHEMA_REQUIRED`；每次调用单独确认 |
+| `mcp_discover` | 省略 `query` 读取目录，传入关键词筛选 schema | 空格分词，检索最多返回 12 项。空关键词报 `INVALID_ARGUMENTS` |
+| `mcp_call` | 调用已发现的远端工具 | 必须先读目录，否则 `SCHEMA_REQUIRED`；审批遵循会话设置 |
 
-目录输出超过 48000 字符时只返回工具名清单，提示改用检索。客户端按服务配置 JSON 缓存：服务地址、名称、凭据别名或启停状态变化后，旧客户端与已读目录一起失效。
+检索只缓存本次返回的匹配项和此前已发现的工具。客户端按服务配置 JSON 缓存：服务地址、名称、凭据别名或启停状态变化后，旧客户端与已读目录一起失效。
 
 `McpClient` 负责协议层：`initialize` 协商版本并接受 `2025-03-26`、`2025-06-18`、`2025-11-25`，发送 `notifications/initialized`；从响应头读取 `Mcp-Session-Id`；404 清空会话与初始化状态；请求超时 60 秒，响应上限 1 MiB；取消时对 `tools/call` 发送 `notifications/cancelled`，但明确不承诺远端副作用已撤销。`isError` 回执转为 `REMOTE_TOOL_ERROR`，完整结果保存在 `details.result`。
 

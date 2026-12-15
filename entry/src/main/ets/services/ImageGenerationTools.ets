@@ -54,7 +54,7 @@ export class ImageGenerationTools implements AgentTools {
   definitions(): ToolDefinition[] {
     const properties: Record<string, ToolProperty> = {
       'prompt': { type: 'string', minLength: 1, maxLength: 32000,
-        description: 'Describe the image to create or the changes to make, including the subject, composition and style.' },
+        description: 'Describe subject, composition and style. For edits, specify changes and what to preserve.' },
       'reference_images': { type: 'array', maxItems: 4,
         items: { type: 'string', description: 'A PNG, JPEG or WebP workspace path, or the exact photo reference from the conversation.' },
         description: 'For edits or visual references, supply file paths from attachments or previous successful tool results, in order.' },
@@ -64,12 +64,8 @@ export class ImageGenerationTools implements AgentTools {
       properties['transparent_background'] = { type: 'boolean',
         description: 'Request a transparent background. Requires a model that supports transparency.' };
     }
-    return [{ type: 'function', executionMode: 'sequential', promptSnippet: 'Generate or edit an image',
-      promptGuidelines: ['Use image_gen when the user asks to generate or edit an image. For edits, describe what to change and what to preserve.',
-        'If the image-generation Skill is available, read it before generating or editing unless the user message already includes its instructions.',
-        'Use view_image on the returned path for visual checks when available. Do not infer image quality from the text receipt.',
-        'The successful result is displayed in chat and saved in the workspace. Report the result briefly and use its path for future edits.'],
-      function: { name: 'image_gen', description: 'Generate one image from a text prompt, with optional reference images. Saves and delivers the result in the current workspace.',
+    return [{ type: 'function', executionMode: 'sequential',
+      function: { name: 'image_gen', description: 'Generate or edit one image. Read the image-generation Skill first if available and not already supplied. Saves to the workspace and delivers in chat. Check the returned path with view_image when available. Text receipts cannot establish quality.',
         parameters: { type: 'object', properties: properties, required: ['prompt'], additionalProperties: false } } }];
   }
 

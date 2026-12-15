@@ -22,7 +22,7 @@ export function chatTurnInput(text: string, sideChat: boolean, availableSkills?:
 }
 
 export function sessionPromptSections(config: ModelConfig, extensions: ExtensionSettings, selected: string = ''): PromptSection[] {
-  return [{ name: 'identity', content: DEFAULT_SYSTEM_PROMPT },
+  return [{ name: 'identity', content: config.customSystemPrompt ?? DEFAULT_SYSTEM_PROMPT },
     { name: 'guard', content: CONTENT_GUARD_PROMPT },
     { name: 'runtime', content: runtimeInstructions(MAX_AGENT_STEPS) },
     { name: 'user_preferences', content: userDocumentContext(config.userDocument || '') },

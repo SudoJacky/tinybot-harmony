@@ -66,7 +66,7 @@ async function fixture(data = seed(), beforeSave = async () => {}) {
   const repo = { saved: JSON.stringify(data), beforeSave, load: async () => parseAppData(repo.saved),
     save: async d => { const text = JSON.stringify(d); await repo.beforeSave(d); repo.saved = text; } };
   const provider = { info: { id: 'test', name: 'Test', protocol: 'test', defaultBaseUrl: '', defaultModel: 'model' }, endpoint: b => b,
-    respond: async () => reply(), stream: async (r, c, emit) => { requests.push(r); const result = await provider.respond(r); c.check(); emit(result.content); return result; } };
+    respond: async () => reply(), stream: async (r, c, emit) => { requests.push({ ...r, messages: r.messages.slice() }); const result = await provider.respond(r); c.check(); emit(result.content); return result; } };
   const registry = new ProviderRegistry(); registry.register(provider);
   const keys = { read: async k => secrets.get(k) || '', write: async (k,v) => secrets.set(k,v), remove: async k => secrets.delete(k) };
   const approval = { request: async (_title, _detail, cancel) => cancel.check() };
@@ -97,6 +97,27 @@ async function main() {
   }
   assert.ok(skillCatalog(builtins.session.snapshot().extensions.skills).includes(bundledNames[0]));
   assert.ok(!bundledNames.some(name => ['document-brief', 'web-research', 'notes-to-actions', 'data-analysis'].includes(name)));
+  const guideFiles = ['docx','xlsx','pptx','pptx-editing','financial-report'];
+  const office = JSON.parse(await invoke(builtinTools,'read_skill',{name:'office'}));
+  for (const id of guideFiles) {
+    const path = 'references/' + id + '.md';
+    assert.ok(office.content.includes(path) && office.files.includes(path));
+    const ref = JSON.parse(await invoke(builtinTools,'read_skill',{name:'office',path}));
+    assert.match(ref.content,/office\./);
+  }
+  assert.match(JSON.parse(await invoke(builtinTools,'read_skill',{name:'orchestration'})).content,/stream_settled/);
+  const previewChat = await fixture();
+  await previewChat.send([call('read_skill', {name:'preview'})]);
+  const initial = previewChat.requests[0];
+  assert.ok(initial.messages.some(m => m.runtimeContext && m.content.includes('"name":"preview"')));
+  assert.ok(initial.messages.every(m => !m.content.includes('tinybot.animate')));
+  const guide = JSON.parse(receipts(previewChat)[0]);
+  assert.equal(guide.kind,'skill_instructions');
+  for (const key of ['tinybot.animate','OrbitControls','echarts','imagePath','browser_open','reference']) {
+    assert.ok(guide.content.includes(key), key);
+  }
+  assert.equal(guide.content, BUILTIN_SKILL_DOCUMENTS.find(item => item.name === 'preview').document);
+  console.log('PASS preview authoring guide travels only in the requested Skill receipt');
   const helpName = 'tinybot-help';
   const helpData = seed();
   helpData.extensions = { webEnabled: false, skills: [], seededBuiltinSkills: bundledNames.filter(name => name !== helpName) };
@@ -241,6 +262,26 @@ async function main() {
   }
   console.log('PASS startup and backup merge remove an obsolete shipped copy and retain personalized copies');
 
+  // Simulate the preceding bundled guides, including the references that used the old query names.
+  const legacyGuide = text => text
+    .replace('query_life_board\x60 (no arguments lists boards, workspaceId + boardId reads one)', 'list_life_boards\x60, \x60get_life_board\x60')
+    .replace('query_life_panel\x60 if needed, then repeat with workspaceId and panelId','list_life_panels\x60 if needed, then read \x60get_life_panel\x60')
+    .replaceAll('query_life_board','get_life_board').replaceAll('query_life_panel','get_life_panel');
+  for (const name of ['widget','canvas']) {
+    const entry = BUILTIN_SKILL_DOCUMENTS.find(item => item.name === name);
+    const old = {...parseSkill(legacyGuide(entry.document)),enabled:false,
+      files:entry.files.map(file=>({path:file.path,content:legacyGuide(file.content)}))};
+    const saved = {webEnabled:true,skills:[old],seededBuiltinSkills:bundledNames};
+    const custom = JSON.parse(JSON.stringify(saved));
+    custom.skills[0].files[0].content += ' Personal changes';
+    assert.equal(seedBuiltinSkills(custom),false);
+    assert.equal(custom.skills[0].document,old.document);
+    assert.equal(seedBuiltinSkills(saved),true,name);
+    assert.equal(saved.skills[0].enabled,false);
+    assert.equal(saved.skills[0].document,entry.document);
+    assert.equal(JSON.stringify(saved.skills[0].files),JSON.stringify(entry.files));
+    assert.equal(seedBuiltinSkills(saved),false);
+  }
   const widgetNames = ['widget', 'widget-design', 'canvas'];
   const oldEntries = BUILTIN_SKILL_DOCUMENTS.filter(entry => !widgetNames.includes(entry.name) && entry.name !== 'modern-web-guidance');
   const upgradeData = seed();
@@ -327,7 +368,7 @@ async function main() {
   assert.equal(f.session.snapshot().extensions.skills.find(item => item.name === 'test-skill').files.length,0);
   assert.equal((await f.repo.load()).threads[0].messages.at(-1).content,'done');
   const schemas = new Map();
-  for (const request of f.requests) for (const tool of request.tools.filter(t => ['skill_manage','mcp_manage','read_skill','list_skills','mcp_call','mcp_search_tools','mcp_list_tools'].includes(t.function.name))) {
+  for (const request of f.requests) for (const tool of request.tools.filter(t => ['skill_manage','mcp_manage','read_skill','list_skills','mcp_call','mcp_discover'].includes(t.function.name))) {
     const schema = JSON.stringify(tool.function.parameters);
     if (schemas.has(tool.function.name)) assert.equal(schema, schemas.get(tool.function.name));
     else schemas.set(tool.function.name, schema);
@@ -381,24 +422,28 @@ async function main() {
     const count = m.requests.length;
     if (count === 1) return reply('',[call('mcp_manage',{action:'save',name:'Echo',url:'https://echo.example/mcp',auth:'bearer'})]);
     serverId = m.session.snapshot().productivity.servers[0]?.id;
-    if (count === 2) return reply('',[call('mcp_list_tools',{server:serverId})]);
+    if (count === 2) return reply('',[call('mcp_discover',{server:serverId})]);
     if (count === 3) return reply('',[call('mcp_call',{server:serverId,tool:'echo',arguments:{text:'hello'}})]);
     return reply();
   };
   m.session.setDraft('Configure echo'); await m.session.send(); assert.equal(calls.at(-1).args.text,'hello');
   assert.ok(!JSON.stringify(m.requests).includes('PRIVATE-TOKEN')); assert.ok(!m.repo.saved.includes('PRIVATE-TOKEN'));
+  assert.ok(!m.requests[0].tools.some(t=>t.function.name==='mcp_call'));
+  assert.ok(m.requests[1].tools.some(t=>t.function.name==='mcp_call'));
+  assert.ok(m.requests[1].tools.some(t=>t.function.description.includes(serverId)));
   const old = structuredClone(m.session.snapshot().productivity.servers[0]);
   m.resources.testMcp = async () => { throw Error('probe failed'); };
   await m.send([call('mcp_manage',{action:'save',id:serverId,name:'Changed',url:'https://other.example/mcp',auth:'bearer'})]);
   assert.equal(m.session.snapshot().productivity.servers[0].url,old.url); assert.equal(m.secrets.size,1); assert.ok(m.errors.some(e => e.includes('probe failed')));
   m.resources.testMcp = async () => 1;
-  await m.send([call('mcp_list_tools',{server:serverId}),call('mcp_manage',{action:'save',id:serverId,name:'Changed',url:'https://other.example/mcp',auth:'none'}),
-    call('mcp_call',{server:serverId,tool:'echo',arguments:{}}),call('mcp_search_tools',{server:serverId,query:'echo'}),call('mcp_call',{server:serverId,tool:'echo',arguments:{text:'new'}})]);
+  await m.send([call('mcp_discover',{server:serverId}),call('mcp_manage',{action:'save',id:serverId,name:'Changed',url:'https://other.example/mcp',auth:'none'}),
+    call('mcp_call',{server:serverId,tool:'echo',arguments:{}}),call('mcp_discover',{server:serverId,query:'echo'}),call('mcp_call',{server:serverId,tool:'echo',arguments:{text:'new'}})]);
   assert.equal(calls.at(-1).server.url,'https://other.example/mcp'); assert.equal(m.secrets.size,0);
-  assert.ok(receipts(m).some(r => r.includes('mcp_list_tools') && !r.includes('next')));
+  assert.ok(receipts(m).some(r => r.includes('mcp_discover') && !r.includes('next')));
   assert.equal(await m.session.setThreadMcp(serverId, false), true);
   assert.ok(m.session.active.disabledMcpIds.includes(serverId));
-  await m.send([call('mcp_manage',{action:'disable',id:serverId}),call('mcp_list_tools',{server:serverId}),call('mcp_manage',{action:'enable',id:serverId}),call('mcp_list_tools',{server:serverId}),call('mcp_manage',{action:'remove',id:serverId})]);
+  await m.send([call('mcp_manage',{action:'disable',id:serverId}),call('mcp_discover',{server:serverId}),call('mcp_manage',{action:'enable',id:serverId}),call('mcp_discover',{server:serverId}),call('mcp_manage',{action:'remove',id:serverId})]);
+  assert.ok(!m.requests.at(-1).tools.some(t=>t.function.name==='mcp_call'));
   assert.equal(m.session.snapshot().productivity.servers.length,0);
   assert.ok(!m.session.active.disabledMcpIds.includes(serverId));
   assert.ok(!JSON.parse(m.repo.saved).threads.find(t => t.id === m.session.active.id).disabledMcpIds.includes(serverId));

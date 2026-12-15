@@ -16,7 +16,7 @@ import { Attachment, MemoryEntry, MemoryScope, ProductivityData, appliesToMemory
 import { AppData, ModelConfig, ThreadData, defaultConfig, copyModelConfig } from '../model/Conversation';
 import { matchOffset } from '../model/ConversationNavigation';
 import { contextSettings } from '../model/ContextSettings';
-import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels } from '../model/ProviderProfiles';
+import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels, modelAlias } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
 import { ExtensionSettings, SkillData, defaultExtensions, expandSkillCommand } from '../model/Skills';
 import { SkillQuery, skillDraft } from '../model/SkillCompletion';
@@ -335,16 +335,20 @@ export class ChatViewModel {
 
   get currentConfig(): ModelConfig { return this.ready ? this.selectedConfig : copyModelConfig(this.config, false); }
   get configured(): boolean { return this.currentConfig.configured; }
-  get modelChoices(): ModelChoice[] { return availableModels(this.providerProfiles); }
+  get modelChoices(): ModelChoice[] { return availableModels(this.providerProfiles, true); }
   get defaultChatModel(): ModelReference | undefined {
     return this.config.configured ? { providerId: this.config.providerId, modelId: this.config.model } : undefined;
   }
   get chatControlsAvailable(): boolean { return true; }
+  modelDisplayName(ref?: ModelReference): string {
+    if (!ref) { return ''; }
+    return modelAlias(this.providerProfiles.find((item) => item.id === ref.providerId), ref.modelId) || ref.modelId;
+  }
   get currentModelLabel(): string {
     const ref = this.active.modelRef;
     if (!ref) { return t('选择模型'); }
     const name = this.providerProfiles.find((item) => item.id === ref.providerId)?.name || t('已删除服务');
-    return name + ' · ' + ref.modelId + (this.configured ? '' : t(' · 不可用'));
+    return name + ' · ' + this.modelDisplayName(ref) + (this.configured ? '' : t(' · 不可用'));
   }
   private draftContextEstimate(): DraftContextEstimate {
     const draft = this.draft;
@@ -638,6 +642,7 @@ export class ChatViewModel {
     try { return await pending; }
     finally { if (this.pendingSettingsToggle === pending) { this.pendingSettingsToggle = undefined; } }
   }
+  saveSystemPrompt(text: string): Promise<boolean> { return this.requireSession().saveSystemPrompt(text); }
   async saveSettings(): Promise<boolean> {
     const saved = await this.requireSession().saveSettings(this.settings.userDocument, this.settings.autoCompact, this.settings.webEnabled);
     // A refused save (session busy) reports no session error; still tell the user it did not stick.

@@ -29,7 +29,7 @@ export class ImageInspectionTools implements AgentTools {
     if (this.captureSlide) {
       properties['slide'] = { type: 'integer', minimum: 1, description: '1-based slide number for a .pptx file.' };
     }
-    return [{ type: 'function', executionMode: 'sequential', promptSnippet: 'Inspect a local image visually',
+    return [{ type: 'function', executionMode: 'sequential',
       function: { name: 'view_image',
         description: 'Show a PNG, JPEG or WebP from this workspace or a known photo attachment to a vision-capable chat model. Use it to inspect an image_gen result before a targeted revision. ' +
           (this.captureSlide ? 'For a workspace .pptx, pass a 1-based slide number to see that page as rendered by Tinybot. Inspect requested or visually important pages before delivering the deck. ' : '') +

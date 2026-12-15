@@ -20,6 +20,12 @@ export interface ImageGenerationDraft extends ModelReference { protocol: string;
 export interface ImageModelSettings { protocol: string; baseUrl?: string; models: string[]; }
 export interface ImageServiceAccess { id: string; name: string; protocol: string; baseUrl: string; credentialAlias: string; }
 
+export interface ModelAlias { modelId: string; alias: string; }
+
+export function modelAlias(profile: ProviderProfile | undefined, modelId: string): string {
+  return profile?.modelAliases?.find((item) => item.modelId === modelId)?.alias || '';
+}
+
 // An instance is distinct from its preset and wire protocol. Keys stay in AssetStore.
 export interface ProviderProfile {
   id: string;
@@ -31,6 +37,7 @@ export interface ProviderProfile {
   noApiKey: boolean;
   enabled: boolean;
   models: string[];
+  modelAliases?: ModelAlias[];
   imageModels?: ImageModelSettings;
   contextWindow?: number;
   modelSpecs?: ListedModel[];
@@ -70,6 +77,7 @@ export function providerModelLimits(protocol: string, baseUrl: string, modelId: 
 
 export interface ModelChoice extends ModelReference {
   providerName: string;
+  alias?: string;
 }
 
 export function modelIds(value: string): string[] {
@@ -95,6 +103,15 @@ export function validateProfile(profile: ProviderProfile, stored: boolean = fals
   }
   if (isProviderProtocol(profile.protocol)) { protocolUrl(profile.protocol, profile.baseUrl, true); }
   modelIds(profile.models.join('\n'));
+  if (profile.modelAliases !== undefined) {
+    const seen = new Set<string>();
+    if (!Array.isArray(profile.modelAliases) || profile.modelAliases.some((item: ModelAlias) => {
+      if (!item || !profile.models.includes(item.modelId) || seen.has(item.modelId) || typeof item.alias !== 'string' ||
+        !item.alias || item.alias !== item.alias.trim() || item.alias.length > 80 || /[\r\n]/.test(item.alias)) { return true; }
+      seen.add(item.modelId);
+      return false;
+    })) { throw new Error(t('模型别名配置无效。')); }
+  }
   if (profile.imageModels !== undefined) {
     const image = profile.imageModels;
     if (!image || isImageProtocol(profile.protocol) || !isConfigurationName(image.protocol) ||
@@ -177,12 +194,14 @@ export function migrateProfiles(config: ModelConfig): ProviderProfile[] {
   return [profile];
 }
 
-export function availableModels(profiles: ProviderProfile[]): ModelChoice[] {
+export function availableModels(profiles: ProviderProfile[], includeAliases: boolean = false): ModelChoice[] {
   const result: ModelChoice[] = [];
   for (const profile of profiles) {
     if (!profile.enabled || !isSupportedProtocol(profile.protocol)) { continue; }
     for (const id of profile.models) {
-      result.push({ providerId: profile.id, modelId: id, providerName: profile.name });
+      const choice: ModelChoice = { providerId: profile.id, modelId: id, providerName: profile.name };
+      if (includeAliases && profile.modelAliases) { choice.alias = modelAlias(profile, id); }
+      result.push(choice);
     }
   }
   return result;

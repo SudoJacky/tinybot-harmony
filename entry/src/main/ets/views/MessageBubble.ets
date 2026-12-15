@@ -84,7 +84,7 @@ function toolIcon(name: string): Resource {
   if (name === 'list_files') { return $r('sys.symbol.rectangle_stack'); }
   if (name === 'write_file' || name === 'edit_file') { return $r('sys.symbol.square_and_pencil'); }
   if (name === 'read_file' || name === 'read_file_lines' || name === 'read_attachment') { return $r('sys.symbol.doc_text'); }
-  if (name === 'find_files' || name === 'search_file_content' || name === 'search_user_guide' || name === 'mcp_search_tools') { return $r('sys.symbol.magnifyingglass'); }
+  if (name === 'find_files' || name === 'search_file_content' || name === 'search_user_guide' || name === 'mcp_discover' || name === 'mcp_search_tools') { return $r('sys.symbol.magnifyingglass'); }
   if (name === 'generate_image' || name === 'image_gen' || name === 'view_image') { return $r('sys.symbol.picture'); }
   if (name === 'update_plan') { return $r('sys.symbol.list_bullet'); }
   if (name === 'request_user_input') { return $r('sys.symbol.questionmark_circle'); }
@@ -258,6 +258,7 @@ export type MemoryAction = 'extract' | 'manual' | 'review';
 
 @Component
 export struct MessageBubble {
+  @Prop modelName: string = '';
   onGuideLink?: (id: string) => void;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop latestPreviewIds: string[] = [];
@@ -828,7 +829,7 @@ export struct MessageBubble {
             .transition(this.appearance.effectStrength > 0 ? Motion.rise(0, 3) : TransitionEffect.IDENTITY)
         }
         if (this.message.modelRef) {
-          Text(this.message.modelRef.modelId).fontFamily(this.appearance.fontFamily).fontSize(11).maxLines(1).layoutWeight(1)
+          Text(this.modelName || this.message.modelRef.modelId).fontFamily(this.appearance.fontFamily).fontSize(11).maxLines(1).layoutWeight(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
         } else {
           Blank()

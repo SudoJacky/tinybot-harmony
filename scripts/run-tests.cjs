@@ -25,6 +25,7 @@ const suites = {
     'test-browser-annotation.cjs',
     'test-browser.cjs',
     'test-chat-disclosures.cjs',
+    'test-chat-customization.cjs',
     'test-cloud-backup.cjs',
     'test-code-highlight.cjs',
     'test-code-sandbox.cjs',

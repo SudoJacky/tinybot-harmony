@@ -22,7 +22,7 @@ export class InteractionTools implements AgentTools {
               items: { type: 'string', description: '一个选项', minLength: 1, maxLength: 100 } }
           }, required: ['name', 'label', 'type'], additionalProperties: false } }
       }, ['title', 'fields']),
-      this.definition('update_plan', '展示并更新任务步骤。未全部完成时恰好一个进行中步骤。每次提交完整计划。', {
+      this.definition('update_plan', '复杂任务按进展展示并更新步骤。未全部完成时恰好一个进行中步骤。每次提交完整计划。', {
         'explanation': { type: 'string', description: '计划说明', minLength: 1, maxLength: 2000 },
         'steps': { type: 'array', description: '完整任务步骤', minItems: 1, maxItems: 20,
           items: { type: 'object', description: '一个任务步骤', properties: {
@@ -47,12 +47,7 @@ export class InteractionTools implements AgentTools {
     return JSON.stringify(parsePlan(data));
   }
   private definition(name: string, description: string, properties: Record<string, ToolProperty>, required: string[]): ToolDefinition {
-    const snippets: Record<string, string> = { 'request_user_input': '收集必要信息', 'update_plan': '展示任务进展' };
-    const guidelines: Record<string, string> = {
-      'request_user_input': '缺少必要信息时用 request_user_input 集中提出简短问题，不重复确认已经明确的事项。',
-      'update_plan': '复杂任务用 update_plan 展示并随实际进展更新步骤；简单任务不必建计划。'
-    };
-    return { type: 'function', executionMode: 'sequential', promptSnippet: snippets[name], promptGuidelines: [guidelines[name]], function: { name: name, description: description, parameters: { type: 'object',
+    return { type: 'function', executionMode: 'sequential', function: { name: name, description: description, parameters: { type: 'object',
       properties: properties, required: required, additionalProperties: false } } };
   }
 }

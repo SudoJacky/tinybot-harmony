@@ -3,7 +3,7 @@ import { Diagnostics } from '../model/Diagnostics';
 import { contextualError } from '../model/DetailedError';
 import { AppData, copyModelConfig } from '../model/Conversation';
 import { ListedModel } from '../model/ModelMetadata';
-import { ProviderProfile, modelConfig, modelIds, reportedModelSpec, validateProfile } from '../model/ProviderProfiles';
+import { ModelAlias, ProviderProfile, modelConfig, modelIds, reportedModelSpec, validateProfile } from '../model/ProviderProfiles';
 import { CredentialReader } from './providers/Provider';
 import { isSupportedProtocol, sameCredentialScope, sameProviderOrigin } from '../model/ProviderEndpoint';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
@@ -25,6 +25,7 @@ export interface ProviderDraft {
   noApiKey: boolean;
   enabled: boolean;
   models: string;
+  modelAliases?: ModelAlias[];
   contextWindow: string;
   discoveredModels?: ListedModel[];
   balance?: BalanceSettings;
@@ -65,10 +66,12 @@ export class ProfileSettings {
       const spec = reportedModelSpec(draft.protocol, id, draft.discoveredModels, previousSpecs);
       if (spec) { known.push(spec); }
     }
+    const aliases = draft.modelAliases ?? previous?.modelAliases?.filter((item) => models.includes(item.modelId));
     const edited: ProviderProfile = { id: previous?.id || 'provider-' + this.createId(), name: draft.name.trim(),
       presetId: draft.presetId, protocol: draft.protocol, baseUrl: draft.baseUrl.trim().replace(/\/+$/, ''),
       credentialAlias: draft.noApiKey ? '' : key.length > 0 ? 'pending-key' : previous?.credentialAlias || '',
       noApiKey: draft.noApiKey, enabled: draft.enabled, models: models, pendingSetup: undefined,
+      modelAliases: aliases?.length ? aliases : undefined,
       modelSpecs: known.length ? known : undefined,
       contextWindow: draft.contextWindow.trim() ? Number(draft.contextWindow) : undefined,
       imageModels: imageModels,

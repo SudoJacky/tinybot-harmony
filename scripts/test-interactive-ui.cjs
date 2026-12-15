@@ -249,12 +249,20 @@ function fixture(source = answer) {
     const result=vm.runInNewContext('(function(input){'+action.code+'})(input)',{input},{timeout:100});
     ui.validateUiState(document,result);assert.equal(result.each,30);assert.equal(JSON.parse(result.scene).shapes.length,4);
   });
-  test('the session prompt leaves preview instructions to the preview tool',()=>{
-    const {sessionPromptSections}=load('services/SessionContext');
-    const {renderPrompt}=load('model/ContextProjection');
-    const {INTERACTIVE_UI_INSTRUCTIONS}=load('model/InteractiveUiInstructions');
-    const data=seed();const instructions=renderPrompt(sessionPromptSections(data.config,data.extensions));
-    assert.ok(!instructions.includes(INTERACTIVE_UI_INSTRUCTIONS));
+  test('only explicit preview selection expands the guide into the user message',()=>{
+    const {seedBuiltinSkills}=load('model/BuiltinSkills');
+    const {expandSkillCommand,skillCatalog}=load('model/Skills');
+    const {extensions}=seed();seedBuiltinSkills(extensions);
+    const skills=extensions.skills;
+    const preview=skills.find(s=>s.name==='preview');
+    assert.ok(skillCatalog(skills).includes(preview.description));
+    assert.ok(!skillCatalog(skills).includes('tinybot.animate'));
+    const expanded=expandSkillCommand('/skill:preview Draw a cube',skills);
+    assert.equal(expanded.split('tinybot.animate').length-1,1);
+    assert.ok(expanded.endsWith('Draw a cube'));
+    preview.enabled=false;
+    assert.ok(!skillCatalog(skills).includes(preview.description));
+    assert.throws(()=>expandSkillCommand('/skill:preview Draw a cube',skills));
   });
   test('Web content validates before rendering and cannot bind code to mutable state',()=>{
     const spec={version:1,html:'<canvas></canvas>',css:'',js:'document.body.dataset.ready="yes"',library:'three',height:400};

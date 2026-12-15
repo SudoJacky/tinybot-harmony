@@ -138,7 +138,7 @@ async function main() {
   for (const input of [{ values: [1, 2] }, [1, false], false, null, 'literal text', '{"literal":"string"}']) {
     await invoke(code, 'execute_code', { code: 'return input;', input }); assert.deepEqual(codeInputs.at(-1), input);
   }
-  await invoke(mcp, 'mcp_search_tools', { server: 'remote', query: 'echo' });
+  await invoke(mcp, 'mcp_discover', { server: 'remote', query: 'echo' });
   await assert.rejects(invoke(mcp, 'mcp_call', { server: 'remote', tool: 'echo', arguments: '{}' }));
   const remote = invoke(mcp, 'mcp_call', nativeArgs.get('mcp_call'));
   assert.match(approval.details, /"values":\[1,true,null\]/);
@@ -148,7 +148,7 @@ async function main() {
   approval.respond(false); await assert.rejects(denied); assert.equal(remoteCalls.length, 1);
   const directMcp = new McpTools(servers, approval, connect, undefined, false);
   await assert.rejects(invoke(directMcp, 'mcp_call', nativeArgs.get('mcp_call')), { code: 'SCHEMA_REQUIRED' });
-  await invoke(directMcp, 'mcp_list_tools', { server: 'remote' });
+  await invoke(directMcp, 'mcp_discover', { server: 'remote' });
   await invoke(directMcp, 'mcp_call', nativeArgs.get('mcp_call'));
   assert.equal(remoteCalls.length, 2); assert.equal(approval.title, '');
   console.log('PASS native tool execution, artifact validation, form submit/cancel/history, sandbox JSON values and MCP approval/denial');
