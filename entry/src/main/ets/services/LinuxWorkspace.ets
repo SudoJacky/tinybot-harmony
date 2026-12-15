@@ -174,6 +174,16 @@ export class LinuxWorkspace {
     return size;
   }
 
+  // This identity stays on the host. Only reuse an immutable, atomically
+  // published tree when the filesystem can distinguish sub-second changes.
+  async projectStamp(): Promise<string | undefined> {
+    if (!await fs.access(this.archivePath)) { return undefined; }
+    const stat = await fs.lstat(this.archivePath);
+    if (!stat.isFile()) { throw new Error('Invalid Linux project archive'); }
+    if (stat.mtimeNs === undefined || stat.ctimeNs === undefined) { return undefined; }
+    return this.archivePath + '/' + stat.ino + '/' + stat.size + '/' + String(stat.mtimeNs) + '/' + String(stat.ctimeNs);
+  }
+
   async packProject(fd: number, signal: Cancellation): Promise<number> {
     if (await fs.access(this.archivePath)) {
       const file = await fs.open(this.archivePath, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);

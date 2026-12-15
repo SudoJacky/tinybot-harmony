@@ -5,7 +5,7 @@ export type LogValue = string | number | boolean;
 export interface LinuxJobMetrics {
   queueMs?: number; bootMs?: number; prepareMs?: number; executeMs?: number; publishMs?: number; cleanupMs?: number;
   guestSetupMs?: number; guestRunMs?: number; guestCollectMs?: number;
-  projectReadBytes?: number; projectWriteBytes?: number; diskExchange?: boolean; scratchDisk?: boolean;
+  projectReadBytes?: number; projectWriteBytes?: number; projectCacheHit?: boolean; diskExchange?: boolean; scratchDisk?: boolean;
 }
 export interface LogFields extends LinuxJobMetrics {
   operation?: string; credentialScope?: string; rpcMethod?: string;
@@ -133,7 +133,7 @@ const NUMBERS: string[] = ['sdk', 'line', 'operationId', 'instanceId', 'generati
   'tokens', 'budget', 'removed', 'retained', 'duplicates', 'characters', 'added', 'updated', 'round', 'revision', 'threads', 'changedThreads', 'selected', 'requests', 'panels', 'boards', 'timeoutSeconds',
   'queueMs', 'bootMs', 'prepareMs', 'executeMs', 'publishMs', 'cleanupMs', 'guestSetupMs', 'guestRunMs', 'guestCollectMs',
   'projectReadBytes', 'projectWriteBytes'];
-const BOOLEANS: string[] = ['initialSupported', 'supported', 'available', 'pageSceneObserver', 'mounted', 'attached', 'visible', 'foreground', 'enabled', 'failed', 'cancelled', 'uncertain', 'speaking', 'preflight', 'closed', 'streaming', 'ready', 'hasModel', 'retryable', 'isolated', 'selfTest', 'networkEnabled', 'diskExchange', 'scratchDisk'];
+const BOOLEANS: string[] = ['initialSupported', 'supported', 'available', 'pageSceneObserver', 'mounted', 'attached', 'visible', 'foreground', 'enabled', 'failed', 'cancelled', 'uncertain', 'speaking', 'preflight', 'closed', 'streaming', 'ready', 'hasModel', 'retryable', 'isolated', 'selfTest', 'networkEnabled', 'diskExchange', 'scratchDisk', 'projectCacheHit'];
 const REFERENCES: string[] = ['threadId', 'messageId', 'sessionId', 'providerId', 'previewId', 'surfaceId', 'serverId'];
 const STRINGS: Record<string, string[]> = {};
 STRINGS.channel = ['answer', 'reasoning'];

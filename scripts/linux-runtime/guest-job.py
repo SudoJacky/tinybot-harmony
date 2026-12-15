@@ -174,6 +174,46 @@ def prepare_workspace(on_disk):
     os.chmod("/work", 0o1777)
 
 
+def mount_project(request, stream):
+    size, key = request.get("projectBytes"), request.get("projectKey")
+    if key is not None and (not isinstance(key, str) or not 1 <= len(key) <= 64 or not key.isascii()):
+        raise ValueError("invalid Linux project token")
+    base, marker = SCRATCH + "/base", SCRATCH + "/version"
+    if size is not None:
+        # Clear the token first. A cancelled import never identifies a partial base.
+        if os.path.exists(marker):
+            os.unlink(marker)
+        if os.path.exists(base):
+            shutil.rmtree(base)
+        if key is None:
+            # New projects and legacy JSON imports must produce a canonical tree.
+            restore_tree(stream, size, "project", writable=True)
+            return
+        restore_tree(stream, size, base, writable=True)
+        with open(marker, "x", encoding="ascii") as version:
+            version.write(key)
+    else:
+        with open(marker, encoding="ascii") as version:
+            if version.read() != key:
+                raise ValueError("Linux project snapshot no longer matches")
+    # All backing paths live behind a root-only directory. The user sees
+    # only this job's copy-on-write view. An empty upper means no writes.
+    upper, work = TASK + "/upper", TASK + "/overlay-work"
+    os.mkdir(upper, 0o700)
+    os.chown(upper, GUEST_USER, GUEST_USER)
+    os.mkdir(work, 0o700)
+    os.mkdir("project", 0o700)
+    mount("overlay", "project", "overlay", MS_NOSUID | MS_NODEV | MS_NOATIME,
+          f"lowerdir={base},upperdir={upper},workdir={work},redirect_dir=on")
+
+
+def project_unchanged(request):
+    if "projectKey" not in request:
+        return False
+    with os.scandir(TASK + "/upper") as changes:
+        return next(changes, None) is None
+
+
 def drop_privileges():
     os.setgroups([])
     os.setgid(GUEST_USER)
@@ -386,8 +426,9 @@ def run_job(request, disk, output=None):
     prepare_workspace(on_disk)
     os.chdir("/work")
     env = job_environment(request)
-    if project is not None:
-        restore_tree(disk, project, "project", writable=True)
+    persistent = project is not None or "projectKey" in request
+    if persistent:
+        mount_project(request, disk)
         env["TINYBOT_PROJECT_DIR"] = "/work/project"
     if mounts is not None:
         restore_tree(disk, mounts, "mounts", writable=False)
@@ -401,8 +442,11 @@ def run_job(request, disk, output=None):
     collecting = time.monotonic_ns()
     if receipt["exitCode"] == 0 and disk is not None:
         disk.seek(TREE_OFFSET)
-        if project is not None:
-            receipt["projectBytes"] = collect_tree("project", disk)
+        if persistent:
+            if project_unchanged(request):
+                receipt["projectUnchanged"] = True
+            else:
+                receipt["projectBytes"] = collect_tree("project", disk)
         if outputs:
             receipt["sizes"] = collect_outputs(outputs, disk, min(FILE_LIMIT, capacity - disk.tell()))
     receipt.update(guestSetupMs=(running - started) // 1_000_000, guestRunMs=(collecting - running) // 1_000_000,

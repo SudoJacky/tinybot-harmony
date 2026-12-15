@@ -101,6 +101,11 @@ function performanceSuite(): void {
           if (job.outputPath) { expect(result.bytes).assertEqual(1); }
           const status = linuxRuntime.snapshot().history[0];
           if (status.task?.metrics === undefined) { throw new Error('Missing Linux phase metrics'); }
+          if (label === 'project' && i > 0 && await workspace.projectStamp() !== undefined) {
+            expect(status.task.metrics.projectCacheHit).assertTrue();
+            expect(status.task.metrics.projectReadBytes).assertEqual(0);
+            expect(status.task.metrics.projectWriteBytes).assertEqual(0);
+          }
           await runner.print('linux_bench ' + label + ' sample=' + i + ' ' + JSON.stringify(status.task.metrics) + '\n');
           if (i > 0) { warm.push(status.elapsedMs); }
         }
@@ -121,6 +126,10 @@ function performanceSuite(): void {
         await sample('seed', { language: 'shell',
           source: 'dd if=/dev/zero of="$TINYBOT_PROJECT_DIR/data" bs=1048576 count=5 2>/dev/null' }, '', 1);
         await sample('project', { language: 'python', source: 'import os\nprint(os.stat("project/data").st_size)' }, '5242880');
+        await sample('change', { language: 'shell', source:
+          'mkdir project/nested && mv project/data project/nested/data && echo value > project/item' }, '', 1);
+        await sample('updated', { language: 'shell', source:
+          'test -f project/nested/data && cat project/item' }, 'value', 2);
       } finally {
         try {
           await linuxRuntime.save({ enabled: settings.enabled, allowInput: settings.allowInput,

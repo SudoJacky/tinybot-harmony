@@ -1,5 +1,5 @@
 """Portable checks for the Linux app contract. No VM or writable system image needed."""
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, chdir, redirect_stdout
 from http.client import HTTPConnection
 from http.server import HTTPServer
 from io import BytesIO, StringIO
@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import types
@@ -82,6 +83,7 @@ class VolumeTest(unittest.TestCase):
         self.assertFalse(decision({"inputs": [{"bytes": 8 << 20}]}))
         self.assertTrue(decision({"inputs": [{"bytes": 8 << 20}, {"bytes": 1}]}))
         self.assertTrue(decision({"projectBytes": 0}))
+        self.assertTrue(decision({"projectKey": "base"}))
         self.assertTrue(decision({"mountBytes": 0}))
         self.assertTrue(decision({"outputs": ["output"]}))
         mount = Mock()
@@ -90,6 +92,37 @@ class VolumeTest(unittest.TestCase):
             self.assertEqual(mount.call_args.args[2], "tmpfs")
             job["prepare_workspace"](True)
             self.assertTrue(mount.call_args.args[0].endswith("/task/work"))
+
+    def test_private_project_base_and_per_job_changes(self):
+        job = guest("job")
+        mount = Mock()
+        namespace = job["mount_project"].__globals__
+        original = job["ENTRY"].pack(4, 1, 5) + b"file" + b"first"
+        with TemporaryDirectory() as directory, patch.object(os, "chown", create=True):
+            root = Path(directory)
+            task = root / "task"
+            with patch.dict(namespace, {"SCRATCH": str(root), "TASK": str(task), "mount": mount}):
+                for size in (len(original), None):
+                    task.mkdir()
+                    request = {"projectKey": "first-base"}
+                    if size is not None:
+                        request["projectBytes"] = size
+                    with chdir(task):
+                        job["mount_project"](request, BytesIO(original if size else b""))
+                        self.assertTrue(job["project_unchanged"](request))
+                        self.assertFalse(job["project_unchanged"]({}))
+                        self.assertEqual(mount.call_args.args[2], "overlay")
+                        self.assertIn("lowerdir=" + str(root) + "/base", mount.call_args.args[-1])
+                        (task / "upper" / "file").write_text("edited")
+                        self.assertFalse(job["project_unchanged"](request))
+                    shutil.rmtree(task)
+                    self.assertEqual((root / "base" / "file").read_bytes(), b"first")
+                with self.assertRaisesRegex(ValueError, "no longer matches"):
+                    job["mount_project"]({"projectKey": "another-base"}, None)
+                with self.assertRaisesRegex(ValueError, "truncated"):
+                    job["mount_project"]({"projectKey": "second", "projectBytes": len(original)}, BytesIO(original[:-1]))
+                self.assertFalse((root / "version").exists(), "a partial import is never valid")
+                self.assertEqual(mount.call_count, 2)
 
     def test_reuse_volume_never_reuses_a_task(self):
         job = guest("job")
@@ -150,7 +183,7 @@ class SerialTest(unittest.TestCase):
         opening.assert_called_once_with("task", "x", encoding="utf-8")
         self.assertEqual(json.loads(response.getvalue())["stdout"], "猫")
         self.assertFalse(json.loads(response.getvalue())["scratchDisk"])
-        for key in ("inputs", "outputs", "projectBytes", "mountBytes"):
+        for key in ("inputs", "outputs", "projectBytes", "projectKey", "mountBytes"):
             self.assertTrue(job["uses_exchange"]({key: 0}))
 
 

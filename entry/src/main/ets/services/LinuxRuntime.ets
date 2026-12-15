@@ -56,13 +56,14 @@ export interface LinuxJob extends LinuxFileOptions {
   verify?: () => void | Promise<void>;
 }
 
+interface ProjectSnapshot { stamp: string; key: string; }
 interface GuestRequest {
   language: string; source: string; args?: Object; webPort?: number; inputs?: LinuxFile[]; outputs?: string[];
-  projectBytes?: number; mountBytes?: number;
+  projectBytes?: number; projectKey?: string; mountBytes?: number;
 }
 interface GuestResponse {
   exitCode: number; stdout: string; stderr: string; truncated: boolean; error?: string; sizes?: number[];
-  projectBytes?: number;
+  projectBytes?: number; projectUnchanged?: boolean;
   guestSetupMs?: number; guestRunMs?: number; guestCollectMs?: number; scratchDisk?: boolean;
 }
 export interface LinuxReceipt { exitCode: number; stdout: string; stderr: string; truncated: boolean; outputPath?: string; bytes?: number; outputs?: LinuxFile[]; }
@@ -117,6 +118,7 @@ class LinuxRuntime {
   private networkInUse?: boolean;
   private memoryLimit: number = 0;
   private diskBytes: number = 0;
+  private projectCache?: ProjectSnapshot;
   private boot?: Promise<void>;
   private starting: boolean = false;
   private webAddress: string = '';
@@ -250,6 +252,7 @@ class LinuxRuntime {
   async editWorkspace(change: () => Promise<void>): Promise<void> {
     if (this.starting || this.queue.running || this.saving) { throw new Error(t('请等待当前沙盒操作结束。')); }
     this.saving = true;
+    this.projectCache = undefined;
     try { this.publish(); await change(); }
     catch (error) {
       Diagnostics.log('warn', 'linux-runtime', 'settings_save_failed', {}, error as Error);
@@ -332,6 +335,7 @@ class LinuxRuntime {
       if (await fs.access(dir)) { await fs.rmdir(dir); }
       await fs.mkdir(dir);
       this.diskBytes = native.linuxStorageBytes(context.cacheDir);
+      this.projectCache = undefined;
       await createLinuxDisks(dir, this.diskBytes, this.settings.startup === 'prewarm');
       const guard = !this.separateProcess && this.settings.startup === 'prewarm';
       if (guard) { await this.markPrewarm(true); }
@@ -579,12 +583,31 @@ class LinuxRuntime {
     const dir = context.cacheDir + EMBEDDED_CACHE;
     const config = workspace && this.settings.allowInput ? await workspace.config() : undefined;
     const persistent = scope?.project && config?.persistent && this.settings.allowOutput;
+    // Only the active VM may reuse a base. Invalidate it before dispatch so
+    // cancellation, a failed import or failed output publication forces a fresh copy.
+    let snapshot: ProjectSnapshot | undefined;
+    let reuse = false;
+    if (persistent && workspace) {
+      const stamp = await workspace.projectStamp();
+      if (stamp !== undefined) {
+        const previous = this.projectCache;
+        if (previous && previous.stamp === stamp) {
+          snapshot = previous;
+          reuse = true;
+        } else {
+          snapshot = { stamp: stamp, key: util.generateRandomUUID() };
+        }
+        request.projectKey = snapshot.key;
+      }
+      metrics.projectCacheHit = reuse;
+      this.projectCache = undefined;
+    }
     const exchange = !!(persistent || config?.mounts.length || transfer.inputs.length || transfer.outputs.length);
     metrics.diskExchange = exchange;
     const disk = exchange ? await fs.open(dir + '/exchange', fs.OpenMode.READ_WRITE) : undefined;
     try {
       if (disk && workspace && config) {
-        if (persistent) {
+        if (persistent && !reuse) {
           request.projectBytes = await workspace.packProject(disk.fd, signal);
         }
         if (config.mounts.length > 0) {
@@ -600,7 +623,7 @@ class LinuxRuntime {
       if (job.verify) { await job.verify(); }
       signal.check();
       const dispatch = Date.now();
-      metrics.projectReadBytes = request.projectBytes;
+      metrics.projectReadBytes = reuse ? 0 : request.projectBytes;
       metrics.prepareMs = dispatch - preparing;
       this.terminalInUse = shared;
       let json: string;
@@ -612,7 +635,7 @@ class LinuxRuntime {
       signal.check();
       const publishing = Date.now();
       try {
-        return await this.finishJob(json, request, transfer, signal, disk?.fd, files, workspace);
+        return await this.finishJob(json, request, transfer, signal, disk?.fd, files, workspace, snapshot);
       } finally { metrics.publishMs = Date.now() - publishing; }
     } finally {
       const cleaning = Date.now();
@@ -625,14 +648,14 @@ class LinuxRuntime {
   }
 
   private async finishJob(json: string, request: GuestRequest, transfer: LinuxTransfer, signal: Cancellation, fd?: number,
-    files?: StreamingJobWorkspace, workspace?: LinuxWorkspace): Promise<LinuxReceipt> {
+    files?: StreamingJobWorkspace, workspace?: LinuxWorkspace, snapshot?: ProjectSnapshot): Promise<LinuxReceipt> {
     const result = JSON.parse(json) as GuestResponse;
     const metrics = this.queue.running!.metrics!;
     metrics.guestSetupMs = result.guestSetupMs;
     metrics.guestRunMs = result.guestRunMs;
     metrics.guestCollectMs = result.guestCollectMs;
     metrics.scratchDisk = result.scratchDisk;
-    metrics.projectWriteBytes = result.projectBytes;
+    metrics.projectWriteBytes = result.projectUnchanged ? 0 : result.projectBytes;
     if (result.error) { throw new ToolFailure('EXECUTION_FAILED', result.error, 'fix_code'); }
     if (!Number.isInteger(result.exitCode) || typeof result.stdout !== 'string' || typeof result.stderr !== 'string' ||
       typeof result.truncated !== 'boolean') {
@@ -640,20 +663,26 @@ class LinuxRuntime {
     }
     const receipt: LinuxReceipt = { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated };
     if (receipt.exitCode !== 0) { throw new ToolResultError(JSON.stringify(receipt), 'EXECUTION_FAILED', 'fix_code'); }
+    const persistent = request.projectBytes !== undefined || request.projectKey !== undefined;
+    const unchanged = result.projectUnchanged === true;
+    if ((result.projectUnchanged !== undefined && (!unchanged || !snapshot)) ||
+      ((persistent && !unchanged) !== (result.projectBytes !== undefined))) {
+      throw new ToolFailure('INVALID_RESPONSE', 'Inconsistent Linux project receipt.', 'inspect_result_before_retry');
+    }
     if (fd === undefined) {
-      if (transfer.outputs.length || request.projectBytes !== undefined || result.projectBytes !== undefined || result.sizes) {
+      if (transfer.outputs.length || persistent || result.sizes) {
         throw new ToolFailure('INVALID_RESPONSE', 'Unexpected file receipt for an in-memory task.', 'inspect_result_before_retry');
       }
       return receipt;
     }
-    if (request.projectBytes !== undefined && (result.projectBytes === undefined || !Number.isSafeInteger(result.projectBytes) ||
+    if (result.projectBytes !== undefined && (!Number.isSafeInteger(result.projectBytes) ||
       result.projectBytes < 0 || result.projectBytes > (await fs.stat(fd)).size - LINUX_TREE_OFFSET)) {
       throw new ToolFailure('INVALID_RESPONSE', 'Missing Linux project snapshot.', 'inspect_result_before_retry');
     }
     const publishOutput = async (commit: () => Promise<void>): Promise<void> => {
       signal.check();
       if (files && transfer.outputs.length) {
-        const offset = LINUX_TREE_OFFSET + (request.projectBytes === undefined ? 0 : result.projectBytes ?? 0);
+        const offset = LINUX_TREE_OFFSET + (result.projectBytes ?? 0);
         receipt.outputs = await transfer.publish(files, fd, offset, this.diskBytes, result.sizes, signal, commit);
         if (receipt.outputs.length === 1) {
           receipt.outputPath = receipt.outputs[0].path;
@@ -661,11 +690,12 @@ class LinuxRuntime {
         }
       } else { await commit(); }
     };
-    if (request.projectBytes !== undefined && workspace && result.projectBytes !== undefined) {
+    if (workspace && result.projectBytes !== undefined) {
       await workspace.saveProject(fd, result.projectBytes, signal, publishOutput);
     } else {
       await publishOutput(() => Promise.resolve());
     }
+    if (unchanged) { this.projectCache = snapshot; }
     return receipt;
   }
 }

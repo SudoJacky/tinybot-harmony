@@ -35,6 +35,7 @@ let nativeStarted;
 let packingStarted;
 let finishPacking;
 let nextId = 0;
+let projectToken;
 
 const store = {
   getSync: (key, fallback) => key === 'prewarmInProgress' ? pendingBoot : saved ?? fallback,
@@ -80,7 +81,14 @@ function executeGuest(disk, json) {
   const failed = request.source === 'fail';
   const result = { exitCode: failed ? 1 : 0, stdout: request.source.includes('select 6 * 7') ? '42\n' : 'ok\n', stderr: '', truncated: false };
   Object.assign(result, {guestSetupMs: 4, guestRunMs: 9, guestCollectMs: 1, scratchDisk: !!request.outputs});
-  if (project !== undefined) {
+  if (request.projectKey) {
+    if (project !== undefined) { projectToken = request.projectKey; }
+    assert.equal(request.projectKey, projectToken, 'A warm request must refer to the last imported tree');
+  }
+  if (request.projectKey && request.source === 'true') {
+    result.projectUnchanged = true;
+  } else if (project !== undefined || request.projectKey) {
+    if (request.source === 'contradictory') { result.projectUnchanged = true; }
     const state = failed || request.source === 'new-value' ? record('discarded', Buffer.from('bad')) :
       Buffer.concat([record('nested'), record('nested/result', LARGE_FILE)]);
     state.copy(disk, TREE_OFFSET);
@@ -97,7 +105,7 @@ function executeGuest(disk, json) {
 function info(file) {
   const content = files.get(file);
   if (content && !fileIds.has(content)) fileIds.set(content, ++inode);
-  return { size: content?.length ?? 0, ino: content ? fileIds.get(content) : 0, mtime: 1,
+  return { size: content?.length ?? 0, ino: content ? fileIds.get(content) : 0, mtime: 1, mtimeNs: 1n, ctimeNs: 1n,
     isFile: () => files.has(file), isDirectory: () => directories.has(file),
     isSymbolicLink: () => false };
 }
@@ -266,7 +274,7 @@ async function main() {
   };
   const tools = new LinuxTools(context, workspace);
   const outputs = new Map();
-  const exchangeTools = new LinuxTools(context, {
+  const exchangeWorkspace = {
     async streamJobInput(path, maximum, signal, copy) {
       const bytes = path === 'big' ? LARGE_FILE : Buffer.from('imported');
       assert.ok(bytes.length < maximum);
@@ -282,7 +290,8 @@ async function main() {
       }
       await commit();
     }
-  });
+  };
+  const exchangeTools = new LinuxTools(context, exchangeWorkspace);
   const catalog = new ToolSet([tools]);
   const readOnly = new RuleTools(catalog, true);
   const call = args => ({ id: 'call', type: 'function', function: { name: 'run_linux',
@@ -571,6 +580,52 @@ async function main() {
   await assert.rejects(projectTools.execute(call({ source: 'new-value', outputPath: 'blocked' }), new Cancellation()), /Disallowed file was created/);
   await projectRun('true');
   assert.deepEqual(requests.at(-1).project, [{ name: 'nested', dataSize: 0 }, { name: 'nested/result', dataSize: LARGE_FILE.length }]);
+  const archive = legacyPath.replace('.json', '.tree');
+  const original = files.get(archive);
+  const baseKey = requests.at(-1).projectKey;
+  assert.ok(baseKey && !baseKey.includes(scope.id));
+  assert.equal(linuxRuntime.snapshot().history[0].task.metrics.projectCacheHit, false);
+  await projectRun('true');
+  assert.equal(files.get(archive), original, 'Read-only work must not republish the project');
+  assert.equal(requests.at(-1).projectBytes, undefined);
+  assert.equal(requests.at(-1).projectKey, baseKey);
+  assert.equal(requests.at(-1).mounts.length, 311, 'Mounted folders are always resnapshotted');
+  const cached = linuxRuntime.snapshot().history[0].task.metrics;
+  assert.equal(cached.projectReadBytes, 0);
+  assert.equal(cached.projectWriteBytes, 0);
+  assert.equal(cached.projectCacheHit, true);
+  const projectFiles = new LinuxTools(context, exchangeWorkspace, scope);
+  await projectFiles.execute(call({ inputPath: 'in', outputPath: 'cached' }), new Cancellation());
+  assert.equal(requests.at(-1).projectBytes, undefined);
+  assert.equal(requests.at(-1).data[0].toString(), 'imported');
+  assert.equal(outputs.get('cached').toString(), 'exported');
+  assert.equal(files.get(archive), original);
+  await assert.rejects(projectRun('contradictory'), { code: 'INVALID_RESPONSE' });
+  assert.equal(files.get(archive), original);
+  await projectRun('true');
+  assert.equal(requests.at(-1).projectBytes, original.length);
+  assert.notEqual(requests.at(-1).projectKey, baseKey);
+  const dispatched = new Promise(resolve => { nativeStarted = resolve; });
+  const interrupted = projectRun('true');
+  await dispatched;
+  linuxRuntime.stop();
+  await assert.rejects(interrupted, RunCancelledError);
+  await projectRun('true');
+  assert.equal(requests.at(-1).projectBytes, original.length, 'Cancel invalidates the old binding');
+  const newBase = requests.at(-1).projectKey;
+  files.set(archive, Buffer.from(original)); // Same size and mtime, different inode.
+  await projectRun('true');
+  assert.notEqual(requests.at(-1).projectKey, newBase);
+  assert.equal(requests.at(-1).projectBytes, original.length);
+  await projectFiles.execute(call({ source: 'new-value', outputPath: 'changed' }), new Cancellation());
+  assert.equal(outputs.get('changed').toString(), 'exported');
+  assert.equal(requests.at(-1).projectBytes, undefined, 'A warm job can become a writer');
+  assert.equal(linuxRuntime.snapshot().history[0].task.metrics.projectWriteBytes, files.get(archive).length);
+  await projectRun('true');
+  assert.deepEqual(requests.at(-1).project, [{ name: 'discarded', dataSize: 3 }]);
+  await assert.rejects(projectRun('fail'), { code: 'EXECUTION_FAILED' });
+  await projectRun('true');
+  assert.deepEqual(requests.at(-1).project, [{ name: 'discarded', dataSize: 3 }]);
   assert.equal((await new LinuxWorkspace(context, { id: 'other', project: true }).info()).persistent, false);
   const { mounts } = await scoped.info();
   grants.delete(mounts[0].uri);
@@ -578,6 +633,18 @@ async function main() {
   await assert.rejects(projectRun('true'), /expired|授权已失效/);
   assert.equal(jobs.length, runsBeforeRevoke);
   for (const mount of mounts) { await linuxRuntime.editWorkspace(() => scoped.removeMount(mount.id)); }
+  const second = { id: 'project-2', project: true };
+  directories.add('/files/workspace/project-2');
+  await linuxRuntime.editWorkspace(() => new LinuxWorkspace(context, second).setPersistent(true));
+  files.set(archive.replace('project-1', second.id), files.get(archive)); // Same inode, distinct scope.
+  await projectRun('true');
+  await projectRun('true');
+  const firstKey = requests.at(-1).projectKey;
+  await new LinuxTools(context, workspace, second).execute(call({}), new Cancellation());
+  assert.notEqual(requests.at(-1).projectKey, firstKey);
+  assert.equal(requests.at(-1).projectBytes, files.get(archive).length);
+  await projectRun('true');
+  assert.equal(requests.at(-1).projectBytes, files.get(archive).length);
   await linuxRuntime.editWorkspace(() => scoped.clearProject());
   await projectRun('true');
   assert.equal(requests.at(-1).mounts, undefined);
