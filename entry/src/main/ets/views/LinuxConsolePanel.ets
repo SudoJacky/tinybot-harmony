@@ -418,7 +418,7 @@ export struct LinuxConsolePanel {
     if (!this.sandboxEnabled) { return t('已停用'); }
     if (this.phase === 'connected') {
       if (this.terminalInUse) { return t('助手正在执行命令'); }
-      return this.online ? t('终端就绪 · 可联网') : t('终端就绪 · 离线');
+      return this.online ? t('就绪 · 可联网') : t('就绪 · 离线');
     }
     if (this.phase === 'starting') { return this.startLabel; }
     if (this.phase === 'stopping') { return t('正在断开'); }
