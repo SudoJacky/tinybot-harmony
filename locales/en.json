@@ -3505,5 +3505,11 @@
   "同一组路径不能重复或相互包含。": "Paths in a group cannot repeat or contain one another.",
   "此处只能填写一个文件路径。": "Specify a single file path here.",
   "参数必须是 16 KiB 以内的 JSON 对象。": "Arguments must be a JSON object of up to 16 KiB.",
-  "选择输入文件": "Choose input file"
+  "选择输入文件": "Choose input file",
+  "输出文件「{0}」已存在，请更换路径。": "The output file “{0}” already exists. Choose a different path.",
+  "复制详情": "Copy details",
+  "复制输出": "Copy output",
+  "复制完整记录": "Copy full record",
+  "等待输出": "Waiting for output",
+  "输出": "Output"
 }

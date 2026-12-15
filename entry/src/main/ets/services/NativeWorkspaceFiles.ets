@@ -234,7 +234,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
         for (let i = 0; i < paths.length; i++) {
           const target = await this.resolve(paths[i], true, cancellation);
           if (await this.optionalStat(target)) {
-            throw new ToolFailure('FS_NOT_OBSERVED', 'The output already exists: ' + paths[i], 'choose_another_path');
+            throw new ToolFailure('FS_NOT_OBSERVED', t('输出文件「{0}」已存在，请更换路径。', [paths[i]]), 'choose_another_path');
           }
           const temp = target.slice(0, target.lastIndexOf('/') + 1) + '.tinybot-' + util.generateRandomUUID() + '.tmp';
           const file = await fs.open(temp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.NOFOLLOW);
@@ -246,7 +246,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
         cancellation.check();
         for (let i = 0; i < targets.length; i++) {
           if (await this.optionalStat(targets[i])) {
-            throw new ToolFailure('FS_NOT_OBSERVED', 'The output already exists: ' + paths[i], 'choose_another_path');
+            throw new ToolFailure('FS_NOT_OBSERVED', t('输出文件「{0}」已存在，请更换路径。', [paths[i]]), 'choose_another_path');
           }
           await fs.rename(temps[i], targets[i]);
           published++;

@@ -1,4 +1,5 @@
 import { LinuxWebOptions } from '../services/LinuxWeb';
+import { Chevron } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
 import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
@@ -15,7 +16,7 @@ import { LinuxScript } from '../viewmodel/LinuxScript';
 import { LinuxWebLink } from './LinuxWebPanel';
 import { LinuxScriptEditor } from './LinuxScriptEditor';
 import { InputListing } from './LinuxScriptFiles';
-import { LinuxRecord, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview, linuxArtifacts, linuxMappings, linuxReceiptQuote, linuxRecords } from '../viewmodel/LinuxWorkbenchState';
+import { LinuxRecord, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview, linuxArtifacts, linuxLanguage, linuxReceiptQuote, linuxRecords } from '../viewmodel/LinuxWorkbenchState';
 import { LinuxConsolePanel } from './LinuxConsolePanel';
 import { LinuxToolSheet } from './LinuxToolRow';
 
@@ -26,6 +27,7 @@ struct TaskDetail {
   @Prop canAsk: boolean = false;
   @Prop writable: boolean = false;
   @Prop manual: boolean = false;
+  @Prop showBack: boolean = false;
   onEdit: (script: LinuxScript) => void = () => {};
   onRun: (script: LinuxScript) => void = () => {};
   onAsk: (text: string) => void = () => {};
@@ -75,27 +77,43 @@ struct TaskDetail {
   @Builder
   private fileChip(file: LinuxFile) {
     Button() {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.doc')).fontSize(17).fontColor([this.appearance.accent])
+      Row({ space: Space.sm }) {
+        SymbolGlyph($r('sys.symbol.doc')).fontSize(18).fontColor([this.appearance.accent])
         Text(file.path).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_primary'))
-          .constraintSize({ maxWidth: 180 }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(storageSize(file.bytes)).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-      }
-    }.id('linux-file-' + file.path).type(ButtonType.Normal).height(IS_PC ? 34 : 44).padding({ left: 12, right: 12 })
-      .borderRadius(Radius.md).backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
-      .accessibilityText(t('打开') + ' ' + file.path).onClick(() => this.onFile(file.path))
+        Chevron({ pointing: 'right', subtle: true })
+      }.width('100%')
+    }.id('linux-file-' + file.path).type(ButtonType.Normal).height(IS_PC ? 40 : 50).width('100%').padding({ left: 14, right: 12 })
+      .borderRadius(Radius.md).backgroundColor($r('app.color.surface'))
+      .accessibilityText(t('打开') + ' ' + file.path + ' · ' + storageSize(file.bytes)).onClick(() => this.onFile(file.path))
+  }
+
+  @Builder
+  private artifacts(files: LinuxFile[]) {
+    if (files.length === 1) {
+      this.fileChip(files[0])
+    } else if (files.length > 1) {
+      List({ space: Space.sm }) {
+        ForEach(files, (file: LinuxFile) => {
+          ListItem() { this.fileChip(file) }.width(IS_PC ? 240 : 258)
+        }, (file: LinuxFile) => file.path)
+      }.listDirection(Axis.Horizontal).height(IS_PC ? 40 : 50).width('100%').scrollBar(BarState.Off)
+    }
   }
 
   build() {
     Column({ space: Space.sm }) {
       Row({ space: 6 }) {
-        IconButton({ chevron: 'left', label: t('执行记录'), compId: 'linux-tasks-back', diameter: IS_PC ? 32 : 44, onTap: this.onBack })
-        LinuxComputerIcon({ status: this.execution.status, iconSize: 32 })
+        if (this.showBack) {
+          IconButton({ chevron: 'left', label: t('执行记录'), compId: 'linux-tasks-back', diameter: IS_PC ? 32 : 44, onTap: this.onBack })
+        }
+        LinuxComputerIcon({ status: this.execution.status, iconSize: 36 })
         Text(this.status()).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.canAsk) {
           IconButton({ icon: $r('sys.symbol.text_bubble_left_2'), iconSize: 17, label: t('请助手分析结果'),
-            compId: 'linux-task-ask', diameter: IS_PC ? 32 : 42, onTap: () => this.onAsk(linuxReceiptQuote(this.execution)) })
+            compId: 'linux-task-ask', diameter: IS_PC ? 32 : 44, onTap: () => this.onAsk(linuxReceiptQuote(this.execution)) })
         }
         if (this.task()) {
           Button(this.queuePosition() >= 0 ? t('取消排队') : t('停止')).id('linux-task-stop')
@@ -108,11 +126,11 @@ struct TaskDetail {
             })
         } else if (this.writable && this.execution.status !== 'running' && commandFrom(this.execution.call.function.arguments).source) {
           IconButton({ icon: $r('sys.symbol.square_and_pencil'), iconSize: 17, label: t('编辑脚本'),
-            compId: 'linux-task-edit', diameter: IS_PC ? 32 : 42, onTap: () => this.useScript(false) })
+            compId: 'linux-task-edit', diameter: IS_PC ? 32 : 44, onTap: () => this.useScript(false) })
           if (this.manual) {
             IconButton({ icon: $r('sys.symbol.arrow_clockwise'), label: t('重新运行'), iconSize: 17,
               fill: this.appearance.accentContainer, tint: this.appearance.onAccentContainer,
-              compId: 'linux-task-repeat', diameter: IS_PC ? 32 : 42, onTap: () => this.useScript(true) })
+              compId: 'linux-task-repeat', diameter: IS_PC ? 32 : 44, onTap: () => this.useScript(true) })
           }
         }
       }.width('100%')
@@ -121,21 +139,7 @@ struct TaskDetail {
       }
       LinuxToolSheet({ argumentsText: this.execution.call.function.arguments, output: this.execution.output,
         status: this.execution.status, transcript: this.execution.linuxTranscript || '', embedded: true }).layoutWeight(1)
-      if (this.execution.status !== 'complete' && linuxMappings(commandFrom(this.execution.call.function.arguments)).length) {
-        Scroll() {
-          Text(linuxMappings(commandFrom(this.execution.call.function.arguments)).join('    ·    '))
-            .fontFamily('monospace').fontSize(12).fontColor($r('app.color.text_secondary')).copyOption(CopyOptions.LocalDevice)
-        }.id('linux-task-mappings').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-      }
-      if (this.execution.status === 'complete' && linuxArtifacts(this.execution.output).length) {
-        Scroll() {
-          Row({ space: Space.sm }) {
-            ForEach(linuxArtifacts(this.execution.output), (file: LinuxFile) => {
-              this.fileChip(file)
-            }, (file: LinuxFile) => file.path)
-          }
-        }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
-      }
+      if (this.execution.status === 'complete') { this.artifacts(linuxArtifacts(this.execution.output)) }
     }.width('100%').height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.md })
   }
 }
@@ -219,36 +223,54 @@ export struct LinuxWorkbenchPanel {
       .onAreaChange((_old: Area, area: Area) => { this.panelWidth = Number(area.width); })
   }
 
-  private manualLabel(startedAt: number): string {
-    const time = new Date(startedAt);
-    return t('手动运行') + ' · ' + String(time.getHours()).padStart(2, '0') + ':' + String(time.getMinutes()).padStart(2, '0');
+  private manualLabel(run: ManualRun): string {
+    const time = new Date(run.startedAt);
+    const stamp = String(time.getHours()).padStart(2, '0') + ':' + String(time.getMinutes()).padStart(2, '0');
+    return t('手动运行') + ' · ' + stamp;
   }
 
   @Builder
-  private recordRow(command: string, status: string, owner: string, id: string, open: () => void) {
+  private recordRow(command: string, status: string, owner: string, id: string, open: () => void, web: boolean = false, elapsed?: number) {
     Button() {
-      Row({ space: 12 }) {
-        LinuxComputerIcon({ status: status, iconSize: 34 })
-        Column({ space: 3 }) {
-          Text(commandPreview(command) || t('运行 Linux 脚本'))
-            .fontFamily('monospace').fontSize(13).fontColor($r('app.color.text_primary'))
+      Row({ space: Space.md }) {
+        LinuxComputerIcon({ status: status, iconSize: 38 })
+        Column({ space: 5 }) {
+          Text(web ? t('Web 应用') : commandPreview(command) || t('运行 Linux 脚本'))
+            .fontFamily(web ? this.appearance.fontFamily : 'monospace').fontSize(14).fontColor($r('app.color.text_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(owner + '  ·  ' + (commandFrom(command).language === 'python' ? 'Python' : 'Shell') + '  ·  ' + toolStatusLabel(status))
+          Text(linuxLanguage(commandFrom(command)) + ' · ' + owner)
             .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        Column({ space: 4 }) {
+          Text(toolStatusLabel(status)).fontFamily(this.appearance.fontFamily).fontSize(12).fontWeight(FontWeight.Medium)
+            .fontColor(status === 'failed' ? $r('app.color.danger') :
+              status === 'complete' || status === 'running' ? this.appearance.onAccentContainer : $r('app.color.text_secondary'))
+            .backgroundColor(status === 'failed' ? $r('app.color.danger_container') :
+              status === 'complete' || status === 'running' ? this.appearance.accentContainer : $r('app.color.surface_variant'))
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.sm)
+          if (elapsed !== undefined) {
+            Text(elapsed < 1000 ? elapsed + ' ms' : t('{0} 秒', [(elapsed / 1000).toFixed(1)]))
+              .fontSize(11).fontColor($r('app.color.text_secondary'))
+          }
+        }
+        Chevron({ pointing: 'right', subtle: true })
       }.width('100%')
-    }.id(id).type(ButtonType.Normal).backgroundColor($r('app.color.surface')).padding(12).borderRadius(Radius.md)
-      .clickEffect(this.appearance.effectStrength > 0 ? Motion.pressSmall : null).onClick(open)
+    }.id(id).type(ButtonType.Normal).backgroundColor($r('app.color.surface')).padding(12).borderRadius(Radius.lg)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(open)
   }
 
   @Builder
   private history() {
     if (this.desk.selected && this.desk.threadId === this.thread.id) {
       ForEach([this.desk.selected], (execution: ToolExecutionViewModel) => {
-        TaskDetail({ execution: execution, threadId: this.thread.id, onFile: this.onFile,
+        TaskDetail({ execution: execution, threadId: this.thread.id, onFile: this.onFile, showBack: this.tabbed || this.sheet,
           canAsk: this.canAsk, writable: this.writable,
-          onEdit: (script: LinuxScript) => this.onEdit(this.desk.script.sameJob(script) ? this.desk.script : script),
+          onEdit: (script: LinuxScript) => {
+            const draft = this.desk.script.sameJob(script) ? this.desk.script : script;
+            draft.showCode();
+            this.onEdit(draft);
+          },
           onRun: this.onRun, onAsk: this.onAsk,
           manual: this.desk.recentRuns().some((run: ManualRun) => !run.web && run.execution.call.id === execution.call.id),
           onBack: () => this.desk.inspect(this.thread.id) })
@@ -270,8 +292,8 @@ export struct LinuxWorkbenchPanel {
         }
         ForEach(this.desk.recentRuns(), (run: ManualRun) => {
           ListItem() {
-            this.recordRow(run.execution.call.function.arguments, run.execution.status, this.manualLabel(run.startedAt),
-              'linux-history-' + run.execution.call.id, () => this.desk.inspect(this.thread.id, run.execution))
+            this.recordRow(run.execution.call.function.arguments, run.execution.status, this.manualLabel(run),
+              'linux-history-' + run.execution.call.id, () => this.desk.inspect(this.thread.id, run.execution), run.web, run.elapsedMs)
           }
         }, (run: ManualRun) => run.execution.call.id + ':' + run.execution.status)
         ForEach(linuxRecords(this.thread.records), (record: LinuxRecord) => {
@@ -280,7 +302,7 @@ export struct LinuxWorkbenchPanel {
               'linux-history-' + record.id, () => this.desk.select(this.thread, record))
           }
         }, (record: LinuxRecord) => record.id + ':' + record.execution.call.id + ':' + record.execution.status)
-      }.id('linux-recent').width('100%').height('100%').padding(Space.md).scrollBar(BarState.Auto)
+      }.id('linux-recent').width('100%').constraintSize({ maxWidth: 780 }).height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.md }).scrollBar(BarState.Auto)
     } else {
       Column({ space: Space.md }) {
         LinuxComputerIcon({ status: 'complete', iconSize: 72 })

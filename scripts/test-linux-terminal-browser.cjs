@@ -78,6 +78,15 @@ async function main() {
     assert.ok(rect.x + rect.width <= 280 && (await field.boundingBox()).width > 64);
     await close.click();
     assert.equal(await field.isVisible(), false);
+    await page.goto(pathToFileURL(path.resolve(__dirname, '../entry/src/main/resources/rawfile/linux-console/transcript.html')).href);
+    await page.evaluate(() => {
+      transcript.append('\x1b[32m42\x1b[0m\r\n');
+      transcript.append('report.csv');
+    });
+    await page.waitForFunction(() => transcript.text() === '42\nreport.csv');
+    await page.evaluate(() => transcript.replace('新的结果'));
+    await page.waitForFunction(() => transcript.text() === '新的结果');
+    assert.equal(await page.locator('textarea').getAttribute('inputmode'), 'none');
     assert.deepEqual(errors, []);
     console.log('PASS xterm binary output, literal search, CJK soft wraps, quoting, copying and Ctrl+C');
   } finally { await browser.close(); }

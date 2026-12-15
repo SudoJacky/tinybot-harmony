@@ -90,6 +90,6 @@ export class LinuxScriptActions {
       execution.status = interrupted ? 'interrupted' : 'failed';
       if (!interrupted) { Diagnostics.log('warn', 'linux-script', 'execution_failed', {}, error as Error); }
       return false;
-    } finally { desk.finish(); }
+    } finally { desk.finish(execution); }
   }
 }

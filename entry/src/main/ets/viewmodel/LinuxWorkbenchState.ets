@@ -11,13 +11,26 @@ export function linuxMappings(command: LinuxCommand): string[] {
   const labels: string[] = [];
   if (typeof command.inputPath === 'string') { labels.push(command.inputPath + ' → /work/input'); }
   if (Array.isArray(command.inputPaths)) {
-    for (const path of command.inputPaths) { if (typeof path === 'string') { labels.push('→ /work/inputs/' + path); } }
+    for (const path of command.inputPaths) { if (typeof path === 'string') { labels.push(path + ' → /work/inputs/' + path); } }
   }
   if (typeof command.outputPath === 'string') { labels.push('/work/output → ' + command.outputPath); }
   if (Array.isArray(command.outputPaths)) {
-    for (const path of command.outputPaths) { if (typeof path === 'string') { labels.push('/work/outputs/' + path + ' →'); } }
+    for (const path of command.outputPaths) { if (typeof path === 'string') { labels.push('/work/outputs/' + path + ' → ' + path); } }
   }
   return labels;
+}
+
+export function linuxRunDetails(text: string): string {
+  const command = commandFrom(text);
+  if (typeof command.source !== 'string') { return text; }
+  const parts = linuxMappings(command);
+  if (command.args !== undefined) { parts.push('TINYBOT_ARGS\n' + JSON.stringify(command.args, null, 2)); }
+  return parts.join('\n\n');
+}
+
+export function linuxLanguage(command: LinuxCommand): string {
+  if (command.action) { return t('Linux 工具'); }
+  return command.language === 'python' ? 'Python' : 'Shell';
 }
 
 export function linuxReceiptQuote(execution: ToolExecutionViewModel): string {
@@ -28,7 +41,7 @@ export function linuxReceiptQuote(execution: ToolExecutionViewModel): string {
   const output = execution.linuxTranscript || [result.stdout, result.stderr].filter((text: string | undefined) => !!text).join('\n');
   const message = typeof result.error === 'string' && result.error !== 'Tool execution failed' ? result.error : '';
   return linuxQuote(t('帮我分析这次 Linux 执行，说明结果并给出改进建议。'),
-    [command.language === 'python' ? 'Python' : 'Shell', command.session === 'terminal' ? t('终端') : t('独立任务'),
+    [linuxLanguage(command), command.session === 'terminal' ? t('终端') : t('独立任务'),
       linuxMappings(command).join('\n'), command.args ? JSON.stringify(command.args) : '', code, status, output, message].filter((s: string) => !!s).join('\n'));
 }
 
@@ -110,6 +123,7 @@ export interface ManualRun {
   workspaceId: string;
   execution: ToolExecutionViewModel;
   startedAt: number;
+  elapsedMs?: number;
 }
 
 @Observed
@@ -164,7 +178,9 @@ export class LinuxWorkbenchState {
     this.inspect(this.threadId, execution);
   }
 
-  finish(): void {
+  finish(execution: ToolExecutionViewModel): void {
+    const run = this.runs.find((item) => item.execution === execution);
+    if (run) { run.elapsedMs = Math.max(0, Date.now() - run.startedAt); }
     let completed = 0;
     this.runs = this.runs.filter((run) => run.execution.status === 'running' || ++completed <= 16);
   }

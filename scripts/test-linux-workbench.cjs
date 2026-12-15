@@ -43,7 +43,7 @@ const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, cl
 } });
 const { LinuxScript, linuxQuote, insertScriptKey, scriptLines } = load('viewmodel/LinuxScript');
 const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
-const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings } = load('viewmodel/LinuxWorkbenchState');
+const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings, linuxRunDetails } = load('viewmodel/LinuxWorkbenchState');
 const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
 const { ToolFailure, ToolResultError } = load('model/ToolFailure');
 const { Cancellation, RunCancelledError } = load('services/Cancellation');
@@ -120,6 +120,10 @@ async function main() {
   assert.deepEqual(Array.from(csv.job().outputPaths), ['report.csv']);
   assert.match(csv.job().source, /report\.csv/);
   assert.equal(csv.job().session, 'workspace');
+  assert.equal(linuxRunDetails(JSON.stringify(csv.job())), '/work/outputs/report.csv → report.csv');
+  assert.equal(linuxRunDetails('{"action":"daily"}'), '{"action":"daily"}');
+  assert.equal(linuxRunDetails('{"source":"print(42)"}'), '');
+  assert.match(linuxRunDetails('{"source":"pass","args":{"count":2}}'), /TINYBOT_ARGS[\s\S]*"count": 2/);
   const script = LinuxScript.fromFile('demo.py', 'print(42)', 'v1');
   assert.ok(!script.dirty());
   script.addInput('data/a.csv');
@@ -214,6 +218,7 @@ async function main() {
   desk.bind('one', 'alpha');
   assert.equal(desk.script, script);
   assert.equal(desk.recentRuns()[0].execution, receipt);
+  assert.ok(desk.recentRuns()[0].elapsedMs >= 0);
   assert.ok(script.sameJob(LinuxScript.fromCommand(commandFrom(receipt.call.function.arguments))));
   assert.match(linuxReceiptQuote(receipt), /\/work\/outputs\/summary\.csv/);
   execute = async () => { throw new ToolResultError('{"exitCode":2,"stderr":"invalid"}'); };
