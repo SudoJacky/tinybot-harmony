@@ -8,6 +8,17 @@ import { LinuxWebOptions, webOptions, webUrl } from '../services/LinuxWeb';
 import { linuxRuntime } from '../services/LinuxRuntime';
 import { LinuxScript } from '../viewmodel/LinuxScript';
 
+export function insertWebExample(script: LinuxScript): void {
+  if (script.source || script.outputs.trim()) { return; }
+  const example = BUILTIN_SKILL_DOCUMENTS.find((item) => item.name === 'linux')?.files.find((file) =>
+    file.path === 'references/server.py');
+  if (!example) { script.error = t('找不到内置 Web 示例。'); return; }
+  script.chooseLanguage('python');
+  script.source = example.content;
+  script.webExample = true;
+  script.showCode();
+}
+
 @Component
 export struct LinuxWebLink {
   @Prop url: string = '';
@@ -46,17 +57,6 @@ export struct LinuxWebPanel {
 
   aboutToAppear(): void { this.visible = true; }
   aboutToDisappear(): void { this.visible = false; }
-
-  private example(): void {
-    if (!this.writable || this.script.source.length > 0) { return; }
-    const example = BUILTIN_SKILL_DOCUMENTS.find((item) => item.name === 'linux')?.files.find((file) =>
-      file.path === 'references/server.py');
-    if (!example) { throw new Error('Missing built-in web example'); }
-    this.script.language = 'python';
-    this.script.source = example.content;
-    this.script.error = '';
-    this.onBack();
-  }
 
   private async start(lan: boolean): Promise<void> {
     if (!this.writable || this.checking) { return; }
@@ -101,8 +101,8 @@ export struct LinuxWebPanel {
         IconButton({ chevron: 'left', label: t('返回代码'), compId: 'linux-web-back', onTap: this.onBack })
         Text(t('Web 应用')).fontSize(Font.title).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
         Blank()
-        if (!this.script.source && this.writable) {
-          Button(t('插入示例')).id('linux-web-example').attributeModifier(Btn.tonalSmall).onClick(() => this.example())
+        if (!this.script.source && !this.script.outputs.trim() && this.writable) {
+          Button(t('插入示例')).id('linux-web-example').attributeModifier(Btn.tonalSmall).onClick(() => insertWebExample(this.script))
         }
       }.width('100%')
       Row({ space: Space.md }) {

@@ -1,7 +1,22 @@
 import { t } from '../model/I18n';
 import { LinuxJob } from '../services/LinuxRuntime';
+import { highlightCode } from '../model/CodeHighlight';
+import { MarkdownSpan } from '../model/Markdown';
 
 export const SCRIPT_LIMIT: number = 32768;
+
+// Tokenize before splitting so multi-line strings retain their colour.
+export function scriptLines(source: string, language: string): MarkdownSpan[][] {
+  const lines: MarkdownSpan[][] = [[]];
+  for (const token of highlightCode(source, language)) {
+    const parts = token.text.split('\n');
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) { lines.push([]); }
+      if (parts[i]) { lines[lines.length - 1].push({ text: parts[i], kind: token.kind, url: '' }); }
+    }
+  }
+  return lines;
+}
 
 function fileLines(value: string): string[] {
   return value.split('\n').map((line: string) => line.trim()).filter((line: string) => !!line);
@@ -47,6 +62,8 @@ export class LinuxScript {
   saving: boolean = false;
   error: string = '';
   filesOpen: boolean = false;
+  section: string = '';
+  webExample: boolean = false;
 
   static fromCommand(command: ScriptSource): LinuxScript {
     const script = new LinuxScript();
@@ -84,6 +101,14 @@ export class LinuxScript {
 
   dirty(): boolean { return this.source !== this.savedSource || this.path !== this.savedPath; }
 
+  hasDraft(): boolean { return this.dirty() || this.fileCount() > 0 || !!this.parameters.trim(); }
+
+  showCode(): void {
+    this.filesOpen = false;
+    this.section = '';
+    this.error = '';
+  }
+
   sameJob(other: LinuxScript): boolean {
     return this.parameters === other.parameters && this.source === other.source && this.language === other.language && this.inputs === other.inputs &&
       this.outputs === other.outputs && this.singleInput === other.singleInput && this.singleOutput === other.singleOutput;
@@ -100,6 +125,7 @@ export class LinuxScript {
 
   chooseLanguage(language: string): void {
     if (language !== this.language) {
+      this.webExample = false;
       this.language = language;
       this.path = this.path.replace(/\.(py|sh)$/i, language === 'python' ? '.py' : '.sh');
     }
@@ -107,6 +133,7 @@ export class LinuxScript {
 
   example(csv: boolean = false): void {
     if (this.source) { return; }
+    this.webExample = false;
     if (csv && this.language === 'python' && !this.fileCount() && !this.singleOutput) {
       this.outputs = 'report.csv';
       this.source = "from pathlib import Path\n\nout = Path('outputs')\nfile = out / 'report.csv'\n" +
@@ -127,6 +154,7 @@ export class LinuxScript {
       if (path !== path.trim() || /[\r\n]/.test(path)) { throw new Error(t('请检查脚本的输入和输出路径。')); }
       this.inputs = entries.concat([path]).join('\n');
     }
+    this.section = '';
     this.filesOpen = true;
   }
 

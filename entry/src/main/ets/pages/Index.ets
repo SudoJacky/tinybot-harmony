@@ -1481,6 +1481,7 @@ struct Index {
       return true;
     }
     if (this.detailPaneOpen && this.showDetailContext) { this.showDetailContext = false; return true; }
+    if (this.detailPaneOpen && active === 'linux' && this.linuxDesk.back()) { return true; }
     if (this.detailPaneOpen && active === 'preview' && this.hasPreview()) { this.closePreview(); return true; }
     if (this.detailPaneOpen && active === 'files' && this.workspaceOpen) { this.workspaceCloseRequest++; return true; }
     if (this.detailPaneOpen) { this.setDetailPane(false, this.detailTabsAvailable().length === 0); return true; }
@@ -1555,9 +1556,9 @@ struct Index {
         this.paths.pushPath({ name: 'linux-console' }, { launchMode: LaunchMode.POP_TO_SINGLETON });
       }
     };
-    if (current !== script && (current.dirty() || current.fileCount())) {
+    if (current !== script && current.hasDraft()) {
       this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('替换当前脚本草稿？'),
-        message: t('未保存的代码和文件映射会被替换。'),
+        message: t('当前代码、文件映射和参数将被替换。'),
         primaryButton: { value: t('继续编辑'), action: () => {} },
         secondaryButton: { value: t('替换'), fontColor: $r('app.color.danger'), action: open } });
     } else { open(); }
@@ -1635,6 +1636,7 @@ struct Index {
         place === 'sheet' ? this.linuxSheetOpen : this.detailTabVisible('linux') && !this.paths.size() && !this.linuxSheetOpen),
       onBack: () => {
         if (place === 'sheet') { this.linuxSheetOpen = false; }
+        else if (this.linuxDesk.back()) { return; }
         else if (place === 'page') { this.paths.pop(); }
         else { this.setDetailPane(false); }
       },
@@ -2246,6 +2248,7 @@ struct Index {
         this.linuxPanel('page')
       }
         .hideTitleBar(true).backgroundColor($r('app.color.console_canvas'))
+        .onBackPressed(() => this.linuxDesk.back())
         .onShown(() => { this.linuxConsoleShown = true; })
         .onHidden(() => { this.linuxConsoleShown = false; })
     } else if (name === 'life-panels') {

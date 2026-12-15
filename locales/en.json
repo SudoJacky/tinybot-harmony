@@ -3492,5 +3492,13 @@
   "仅本次运行。结果将返回给页面 {0}。": "One run only. The result will be shared with the page {0}.",
   "脚本已更改，请重新确认。": "The script has changed. Review it again before starting.",
   "已连接 · 可联网": "Connected · Network on",
-  "已连接 · 离线": "Connected · Offline"
+  "已连接 · 离线": "Connected · Offline",
+  "当前代码、文件映射和参数将被替换。": "This will replace your code, file mappings and arguments.",
+  "找不到内置 Web 示例。": "The built-in web example is missing.",
+  "查询 SQLite": "SQLite query",
+  "生成 CSV": "Export CSV",
+  "温度换算": "Temperature converter",
+  "查看系统信息": "System info",
+  "在此编写 {0} 代码": "Write {0} code here",
+  "预览代码": "Preview code"
 }

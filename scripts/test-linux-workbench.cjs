@@ -36,7 +36,7 @@ const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, cl
   }
   return source;
 } });
-const { LinuxScript, linuxQuote, insertScriptKey } = load('viewmodel/LinuxScript');
+const { LinuxScript, linuxQuote, insertScriptKey, scriptLines } = load('viewmodel/LinuxScript');
 const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
 const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings } = load('viewmodel/LinuxWorkbenchState');
 const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
@@ -82,6 +82,10 @@ async function main() {
   assert.throws(() => legacy.addInput('more'));
   legacy.source = 'x'.repeat(32769);
   assert.throws(() => legacy.job());
+  const sampleSource = 'text = """Hello\n\n世界"""\nprint(text)\n';
+  const lines = scriptLines(sampleSource, 'python');
+  assert.equal(lines.map(line => line.map(token => token.text).join('')).join('\n'), sampleSource);
+  assert.equal(lines[2][0].kind, 'syntax-string');
   const example = new LinuxScript();
   example.example();
   assert.equal(example.job().language, 'python');
@@ -114,6 +118,17 @@ async function main() {
   const app = { active: { id: 'one' }, activeWorkspaceId: 'alpha', activeProject: { sharedFolders: [] },
     productivity: { options: { readOnly: false } }, projects: [], canQueueInput: true };
   desk.bind('one', 'alpha');
+  desk.tab = 'script';
+  desk.script.parameters = '{"city":"Singapore"}';
+  assert.equal(desk.script.hasDraft(), true, 'new script must warn even for an args-only draft');
+  desk.script.section = 'web';
+  assert.equal(desk.back(), true);
+  assert.equal(desk.script.section, '');
+  assert.equal(desk.script.parameters, '{"city":"Singapore"}');
+  desk.script.addInput('report.csv');
+  assert.equal(desk.back(), true);
+  assert.equal(desk.script.filesOpen, false);
+  assert.equal(desk.back(), false);
   desk.edit(script);
   const actions = new LinuxScriptActions(context, app, desk);
   assert.throws(() => new LinuxScriptActions(context, { ...app, activeWorkspaceId: 'changed' }, desk));
@@ -175,6 +190,10 @@ async function main() {
   execute = async () => { throw new RunCancelledError(); };
   await actions.run(desk, script);
   assert.equal(desk.selected.status, 'interrupted');
+  assert.equal(desk.back(), true);
+  assert.equal(desk.selected, undefined);
+  assert.equal(desk.tab, 'tasks');
+  assert.equal(desk.back(), false);
   execute = () => new Promise(resolve => { finish = resolve; });
   const web = {address:'127.0.0.1',hostPort:8080,guestPort:8000};
   const stillRunning = actions.run(desk, script, web);

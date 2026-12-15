@@ -146,6 +146,18 @@ export class LinuxWorkbenchState {
     return this.runs.filter((run) => run.threadId === this.threadId && run.workspaceId === this.workspaceId);
   }
 
+  back(): boolean {
+    if (this.tab === 'tasks' && this.selected) {
+      this.inspect(this.threadId);
+      return true;
+    }
+    if (this.tab === 'script' && (this.script.section || this.script.filesOpen)) {
+      this.script.showCode();
+      return true;
+    }
+    return false;
+  }
+
   start(execution: ToolExecutionViewModel, web: boolean = false): void {
     const run: ManualRun = { web: web, threadId: this.threadId, workspaceId: this.workspaceId, execution: execution, startedAt: Date.now() };
     this.runs = [run].concat(this.runs);
