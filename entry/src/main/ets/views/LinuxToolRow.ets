@@ -3,14 +3,14 @@ import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
 import { webview } from '@kit.ArkWeb';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Chevron } from '../common/Chevron';
-import { LinuxResult, commandFrom, commandPreview, linuxLanguage, linuxRunDetails, resultFrom } from '../viewmodel/LinuxWorkbenchState';
+import { LinuxResult, commandFrom, commandPreview, linuxInvocation, linuxLanguage, linuxRunDetails, resultFrom } from '../viewmodel/LinuxWorkbenchState';
 import { LinuxInk, LinuxSource } from './LinuxSource';
 import { IS_PC } from '../common/DeviceForm';
-import { Radius, Space } from '../common/Theme';
+import { Motion, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
 import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionViewModels';
 import { getLocale, t } from '../model/I18n';
-import { toolStatusLabel, toolTitle } from '../model/ToolPresentation';
+import { toolStatusLabel } from '../model/ToolPresentation';
 
 const PAGE = 'resource://rawfile/linux-console/transcript.html';
 
@@ -43,8 +43,9 @@ export struct LinuxToolSheet {
     this.language = command.language === 'python' ? 'python' : 'sh';
     this.source = typeof command.source === 'string' ? command.source : '';
     this.details = linuxRunDetails(this.argumentsText);
-    this.caption = linuxLanguage(command) +
-      (command.session === 'terminal' ? ' · ' + t('终端') : command.session === 'workspace' ? ' · ' + t('独立任务') : '');
+    const reference = this.source ? '' : commandPreview(this.argumentsText);
+    this.caption = this.source ? linuxLanguage(command) + ' · ' + (command.session === 'terminal' ? t('终端') : t('独立任务')) :
+      linuxInvocation(command) + (reference ? ' · ' + reference : '');
   }
   aboutToDisappear(): void { this.ready = false; this.onFocusChange(false); }
 
@@ -96,16 +97,16 @@ export struct LinuxToolSheet {
     return this.page === 'details' ? t('复制详情') : t('复制输出');
   }
 
-  private async copyRecord(all: boolean = false): Promise<void> {
+  private async copyRecord(mode: string = this.page): Promise<void> {
     const prompt = this.getUIContext().getPromptAction();
     try {
-      let text = this.page === 'code' ? this.source : this.details;
-      if (all || this.page === 'output') {
+      let text = mode === 'code' ? this.source : mode === 'raw' ? this.argumentsText : this.details;
+      if (mode === 'all' || mode === 'output') {
         const output = this.webError ? this.terminalOutput() :
           JSON.parse(await this.controller.runJavaScript('window.transcript.text()')) as string;
-        const parts = all ? [this.caption, this.source, this.details, output] : [output];
+        const parts = mode === 'all' ? [this.caption, this.source, this.details, output] : [output];
         if (this.errorText()) { parts.push(this.errorText()); }
-        if (all) {
+        if (mode === 'all') {
           if (this.result.truncated) { parts.push(t('输出已截断')); }
           parts.push(typeof this.result.exitCode === 'number' ? t('退出码 {0}', [this.result.exitCode]) : toolStatusLabel(this.status));
         }
@@ -123,7 +124,10 @@ export struct LinuxToolSheet {
   private copyMenu() {
     Menu() {
       MenuItem({ content: t('复制完整记录') }).id('linux-receipt-copy-all').enabled(this.ready || !!this.webError)
-        .onClick(() => this.copyRecord(true))
+        .onClick(() => this.copyRecord('all'))
+      if (this.argumentsText) {
+        MenuItem({ content: t('复制原始调用参数') }).id('linux-receipt-copy-arguments').onClick(() => this.copyRecord('raw'))
+      }
     }
   }
 
@@ -254,9 +258,11 @@ export struct LinuxToolRow {
   onInspect: () => void = () => {};
   @State private open: boolean = false;
   @State private preview: string = '';
+  @State private title: string = '';
 
   aboutToAppear(): void {
     this.preview = commandPreview(this.argumentsText);
+    this.title = linuxInvocation(commandFrom(this.argumentsText));
   }
 
   private computerStatus(): string {
@@ -270,18 +276,26 @@ export struct LinuxToolRow {
   }
 
   build() {
-    Row({ space: 8 }) {
-      LinuxComputerIcon({ status: this.computerStatus(), iconSize: 28 })
-      Text(toolTitle('run_linux')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
-        .fontColor($r('app.color.text_secondary'))
-      Text(this.preview).fontFamily('monospace').fontSize(11).maxLines(1).layoutWeight(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
-      if (this.status === 'running') { LoadingProgress().width(14).height(14).color(this.appearance.accent) }
-      Text(toolStatusLabel(this.status)).fontFamily(this.appearance.fontFamily).fontSize(12)
-        .fontColor(this.status === 'failed' ? $r('app.color.danger') : $r('app.color.text_tertiary'))
-      Chevron({ pointing: 'right', subtle: true })
-    }.id(this.rowId).width('100%').constraintSize({ minHeight: 44 })
-      .accessibilityText([t('Tinybot 的电脑'), toolTitle('run_linux'), this.preview, toolStatusLabel(this.status)].join(' · '))
+    Button() {
+      Row({ space: 8 }) {
+        LinuxComputerIcon({ status: this.computerStatus(), iconSize: 32 })
+        Column({ space: 3 }) {
+          Text(this.title).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.preview) {
+            Text(this.preview).fontFamily('monospace').fontSize(12).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (this.status === 'running') { LoadingProgress().width(14).height(14).color(this.appearance.accent) }
+        Text(toolStatusLabel(this.computerStatus())).fontFamily(this.appearance.fontFamily).fontSize(12)
+          .fontColor(this.status === 'failed' ? $r('app.color.danger') : $r('app.color.text_secondary'))
+        Chevron({ pointing: 'right', subtle: true })
+      }.width('100%')
+    }.id(this.rowId).width('100%').constraintSize({ minHeight: 48 }).type(ButtonType.Normal)
+      .padding({ top: 5, bottom: 5 }).backgroundColor(Color.Transparent).borderRadius(Radius.sm)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText([this.title, this.preview, toolStatusLabel(this.computerStatus())].join(' · '))
       .onClick(() => {
         this.onInspect();
         if (this.onOpen) { this.onOpen(); } else { this.open = true; }
@@ -325,15 +339,16 @@ export struct ComposerLinuxCard {
             Row({ space: 8 }) {
               LinuxComputerIcon({ status: this.thread.activeLinux.linuxTranscript === undefined ? 'pending' : 'running',
                 iconSize: 32 })
-              Text(t('Tinybot 的电脑')).fontFamily(this.appearance.fontFamily).fontSize(14)
+              Text(linuxInvocation(commandFrom(this.thread.activeLinux.call.function.arguments))).fontFamily(this.appearance.fontFamily).fontSize(14)
                 .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).layoutWeight(1)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(toolStatusLabel(this.thread.activeLinux.linuxTranscript === undefined ? 'pending' : 'running'))
                 .fontSize(12).fontColor($r('app.color.text_secondary'))
               Chevron({ pointing: 'right', tint: $r('app.color.text_secondary') })
-            }.width('100%').constraintSize({ minHeight: 36 }).padding({ left: 12, right: 12, top: 3, bottom: 3 })
+            }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12, top: 3, bottom: 3 })
           }.id('composer-linux-computer').width('100%').type(ButtonType.Normal).padding(0)
-            .backgroundColor($r('app.color.surface_variant')).borderRadius(12)
+            .backgroundColor(this.appearance.accentTint).borderRadius(12)
+            .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
             .onClick(() => {
               if (this.thread.activeLinux) {
                 if (this.onOpen) { this.onOpen(this.thread.activeLinux); }

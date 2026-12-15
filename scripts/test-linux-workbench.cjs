@@ -43,7 +43,7 @@ const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, cl
 } });
 const { LinuxScript, linuxQuote, insertScriptKey, scriptLines, scriptLineLabel } = load('viewmodel/LinuxScript');
 const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
-const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings, linuxRunDetails, linuxDuration } = load('viewmodel/LinuxWorkbenchState');
+const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings, linuxRunDetails, linuxDuration, linuxInvocation } = load('viewmodel/LinuxWorkbenchState');
 const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
 const { ToolFailure, ToolResultError } = load('model/ToolFailure');
 const { Cancellation, RunCancelledError } = load('services/Cancellation');
@@ -150,7 +150,15 @@ async function main() {
   assert.match(csv.job().source, /report\.csv/);
   assert.equal(csv.job().session, 'workspace');
   assert.equal(linuxRunDetails(JSON.stringify(csv.job())), '/work/outputs/report.csv → report.csv');
-  assert.equal(linuxRunDetails('{"action":"daily"}'), '{"action":"daily"}');
+  assert.equal(linuxRunDetails('{"action":"daily"}'), '工具 ID\ndaily');
+  assert.equal(linuxRunDetails('{"action":"daily","args":{"count":2}}'), '工具 ID\ndaily\n\n工具调用参数\n{\n  "count": 2\n}');
+  assert.equal(linuxRunDetails('{"script":"scripts/a.py","skill":"table","inputPath":"x.csv"}'),
+    'Skill\ntable\n\n脚本路径\nscripts/a.py\n\nx.csv → /work/input');
+  assert.equal(linuxRunDetails('{"legacy":true}'), '{"legacy":true}');
+  assert.equal(linuxInvocation(commandFrom('{"script":"reports/month.py"}')), '工作区 · Python');
+  assert.equal(linuxInvocation(commandFrom('{"skill":"table","script":"scripts/a.sh"}')), 'Skill · Shell');
+  assert.equal(linuxInvocation(commandFrom('{"language":"shell","session":"terminal"}')), 'Linux 终端');
+  assert.equal(linuxInvocation(commandFrom('{"action":"total"}')), 'Linux 工具');
   assert.equal(linuxRunDetails('{"source":"print(42)"}'), '');
   assert.match(linuxRunDetails('{"source":"pass","args":{"count":2}}'), /TINYBOT_ARGS[\s\S]*"count": 2/);
   const script = LinuxScript.fromFile('demo.py', 'print(42)', 'v1');

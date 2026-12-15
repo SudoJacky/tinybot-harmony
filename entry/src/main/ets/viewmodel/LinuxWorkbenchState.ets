@@ -26,15 +26,31 @@ export function linuxMappings(command: LinuxCommand): string[] {
 
 export function linuxRunDetails(text: string): string {
   const command = commandFrom(text);
-  if (typeof command.source !== 'string') { return text; }
-  const parts = linuxMappings(command);
-  if (command.args !== undefined) { parts.push('TINYBOT_ARGS\n' + JSON.stringify(command.args, null, 2)); }
+  const parts: string[] = [];
+  if (typeof command.action === 'string') {
+    parts.push(t('工具 ID') + '\n' + command.action);
+  } else if (typeof command.script === 'string') {
+    if (command.skill) { parts.push('Skill\n' + command.skill); }
+    parts.push(t('脚本路径') + '\n' + command.script);
+  } else if (typeof command.source !== 'string') { return text; }
+  parts.push(...linuxMappings(command));
+  if (command.args !== undefined) {
+    parts.push((command.action ? t('工具调用参数') : 'TINYBOT_ARGS') + '\n' + JSON.stringify(command.args, null, 2));
+  }
   return parts.join('\n\n');
 }
 
 export function linuxLanguage(command: LinuxCommand): string {
   if (command.action) { return t('Linux 工具'); }
   return command.language === 'python' ? 'Python' : 'Shell';
+}
+
+export function linuxInvocation(command: LinuxCommand): string {
+  if (command.action) { return t('Linux 工具'); }
+  if (command.session === 'terminal') { return t('Linux 终端'); }
+  if (!command.language) { return t('运行 Linux 脚本'); }
+  const origin = command.skill ? 'Skill' : command.script ? t('工作区') : 'Linux';
+  return origin + ' · ' + linuxLanguage(command);
 }
 
 export function linuxReceiptQuote(execution: ToolExecutionViewModel): string {

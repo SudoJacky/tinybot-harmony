@@ -3491,8 +3491,8 @@
   "Linux 工具": "Linux tools",
   "仅本次运行。结果将返回给页面 {0}。": "One run only. The result will be shared with the page {0}.",
   "脚本已更改，请重新确认。": "The script has changed. Review it again before starting.",
-  "已连接 · 可联网": "Connected · Network on",
-  "已连接 · 离线": "Connected · Offline",
+  "终端就绪 · 可联网": "Ready · Network on",
+  "终端就绪 · 离线": "Ready · Offline",
   "当前代码、文件映射和参数将被替换。": "This will replace your code, file mappings and arguments.",
   "找不到内置 Web 示例。": "The built-in web example is missing.",
   "查询 SQLite": "SQLite query",
@@ -3541,5 +3541,7 @@
   "查找输出": "Find in output",
   "增加缩进": "Indent",
   "减少缩进": "Outdent",
-  "插入 {0}": "Insert {0}"
+  "插入 {0}": "Insert {0}",
+  "复制原始调用参数": "Copy original arguments",
+  "工具 ID": "Tool ID"
 }
