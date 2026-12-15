@@ -41,7 +41,7 @@ const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, cl
   }
   return source;
 } });
-const { LinuxScript, linuxQuote, insertScriptKey, scriptLines } = load('viewmodel/LinuxScript');
+const { LinuxScript, linuxQuote, insertScriptKey, scriptLines, scriptLineLabel } = load('viewmodel/LinuxScript');
 const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
 const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings, linuxRunDetails, linuxDuration } = load('viewmodel/LinuxWorkbenchState');
 const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
@@ -65,6 +65,23 @@ async function main() {
   assert.equal(insertScriptKey('print', 5, 5, '()').cursor, 6);
   assert.equal(insertScriptKey('a猫b', 1, 2, '[]').text, 'a[猫]b');
   assert.equal(insertScriptKey('abc', 0, 0, 'Tab').text, '    abc');
+  assert.equal(scriptLineLabel('single'), '1 行');
+  assert.equal(scriptLineLabel('a\nb'), '2 行');
+  const block = 'head\n猫\n    print(1)\nafter';
+  const indented = insertScriptKey(block, 5, block.indexOf('after'), 'Tab');
+  assert.equal(indented.text, 'head\n    猫\n        print(1)\nafter');
+  assert.equal(indented.text.slice(indented.cursor, indented.selectedEnd), '    猫\n        print(1)');
+  assert.equal(insertScriptKey(indented.text, indented.cursor, indented.selectedEnd, 'Outdent').text, block);
+  assert.equal(insertScriptKey('x\n\ty', 3, 3, 'Outdent').cursor, 2);
+  assert.equal(insertScriptKey('x\n  y', 2, 2, 'Outdent').text, 'x\ny');
+  assert.equal(insertScriptKey('foo', 2, 2, 'Indent').cursor, 6);
+  assert.equal(insertScriptKey('猫🙂b', 3, 3, '←').cursor, 1);
+  assert.equal(insertScriptKey('猫🙂b', 1, 1, '→').cursor, 3);
+  assert.equal(insertScriptKey('abc', 0, 2, '→').text, 'abc');
+  assert.equal(insertScriptKey('abc', 0, 2, '→').cursor, 2);
+  assert.equal(insertScriptKey('abc', 1, 3, '←').cursor, 1);
+  assert.equal(insertScriptKey('abc', 0, 0, '←').cursor, 0);
+  assert.equal(insertScriptKey('abc', 3, 3, '→').cursor, 3);
   let nested = { text: '', cursor: 0 };
   for (const key of ['()', '[]', "''", '$']) {
     nested = insertScriptKey(nested.text, nested.cursor, nested.cursor, key);

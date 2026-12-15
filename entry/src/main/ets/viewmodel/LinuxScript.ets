@@ -7,6 +7,11 @@ import { MarkdownSpan } from '../model/Markdown';
 
 export const SCRIPT_LIMIT: number = 32768;
 
+export function scriptLineLabel(source: string): string {
+  const count = source.split('\n').length;
+  return count === 1 ? t('1 行') : t('{0} 行', [count]);
+}
+
 // Tokenize before splitting so multi-line strings retain their colour.
 export function scriptLines(source: string, language: string): MarkdownSpan[][] {
   const lines: MarkdownSpan[][] = [[]];
@@ -244,11 +249,38 @@ export class LinuxScript {
   }
 }
 
-export interface ScriptInsertion { text: string; cursor: number; }
+export interface ScriptInsertion { text: string; cursor: number; selectedEnd?: number; }
+
+function indentScript(text: string, left: number, right: number, remove: boolean): ScriptInsertion {
+  const start = text.slice(0, left).lastIndexOf('\n') + 1;
+  // A selection ending at column one does not include the next line.
+  const last = right > left && text[right - 1] === '\n' ? right - 1 : right;
+  const newline = text.indexOf('\n', last);
+  const end = newline < 0 ? text.length : newline;
+  const lines = text.slice(start, end).split('\n');
+  const first = lines[0].length;
+  for (let i = 0; i < lines.length; i++) {
+    lines[i] = remove ? lines[i].replace(/^(?:\t| {1,4})/, '') : '    ' + lines[i];
+  }
+  const result = text.slice(0, start) + lines.join('\n') + text.slice(end);
+  if (left === right) { return { text: result, cursor: Math.max(start, left + lines[0].length - first) }; }
+  return { text: result, cursor: start, selectedEnd: end + result.length - text.length };
+}
 
 export function insertScriptKey(text: string, start: number, end: number, key: string): ScriptInsertion {
   const left = Math.max(0, Math.min(text.length, start));
   const right = Math.max(left, Math.min(text.length, end));
+  if (key === '←' || key === '→') {
+    const forward = key === '→';
+    if (right > left) { return { text: text, cursor: forward ? right : left }; }
+    let pos = Math.max(0, Math.min(text.length, left + (forward ? 1 : -1)));
+    // TextArea uses UTF-16 offsets. Never put the insertion point inside a surrogate pair.
+    if (pos > 0 && (text.codePointAt(pos - 1) ?? 0) > 0xffff) { pos += forward ? 1 : -1; }
+    return { text: text, cursor: pos };
+  }
+  if (key === 'Indent' || key === 'Outdent' || (key === 'Tab' && right > left)) {
+    return indentScript(text, left, right, key === 'Outdent');
+  }
   const pair = ['()', '[]', '{}', "''", '""'].includes(key);
   const value = pair ? key[0] + text.substring(left, right) + key[1] : key === 'Tab' ? '    ' : key;
   return { text: text.slice(0, left) + value + text.slice(right),

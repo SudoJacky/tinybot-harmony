@@ -136,8 +136,8 @@ export struct LinuxWebPanel {
         .type(InputType.Number).maxLength(5).enabled(this.writable && !this.checking)
         .fontFamily('monospace').fontSize(19).textAlign(TextAlign.Center).height(IS_PC ? 40 : 48)
         .backgroundColor($r('app.color.surface_variant')).fontColor($r('app.color.text_primary'))
-        .caretColor(this.appearance.accent).borderRadius(Radius.md)
-        .border({ width: 1, color: validWebPort(host ? this.script.webHost : this.script.webGuest) ?
+        .caretColor(this.appearance.accent)
+        .border({ width: 1, radius: Radius.md, color: validWebPort(host ? this.script.webHost : this.script.webGuest) ?
           Color.Transparent : $r('app.color.danger') })
         .accessibilityText(host ? t('访问端口') : t('Linux 端口'))
         .onFocus(() => this.onFocusChange(true)).onBlur(() => this.onFocusChange(false))

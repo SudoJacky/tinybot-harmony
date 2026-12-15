@@ -1,5 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
+import { linuxKeyStyle } from '../common/LinuxKeyStyle';
 import { KeyCode } from '@kit.InputKit';
 import { linuxQuote } from '../viewmodel/LinuxScript';
 import { WindowViewport } from '../viewmodel/WindowViewport';
@@ -428,14 +429,8 @@ export struct LinuxConsolePanel {
 
   @Builder
   specialKey(name: string, label: string, accessibility: string) {
-    Button(label).id('linux-console-key-' + name).fontFamily('monospace').focusOnTouch(false)
-      .type(ButtonType.Normal).constraintSize({ minWidth: label.startsWith('Ctrl+') ? 56 : 44 })
-      .height(44).padding({ left: 5, right: 5 })
-      .fontSize(label.length === 1 ? 17 : 13).fontWeight(FontWeight.Medium)
-      .fontColor($r('app.color.text_primary'))
-      .linearGradient({ angle: 180, colors: [[$r('app.color.console_key_top'), 0], [$r('app.color.console_key_bottom'), 1]] })
-      .border({ width: { top: 0.5, left: 0.5, right: 0.5, bottom: 1 }, color: $r('app.color.console_key_edge'), radius: 9 })
-      .shadow({ radius: 2, offsetY: 1, color: '#17000000' })
+    Button(label).id('linux-console-key-' + name).attributeModifier(linuxKeyStyle)
+      .constraintSize({ minWidth: label.startsWith('Ctrl+') ? 56 : 44 }).fontSize(label.length === 1 ? 17 : 13)
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.pressSmall : null)
       .enabled(this.phase === 'connected' && (!this.terminalInUse || name === 'interrupt')).accessibilityText(accessibility)
       .onClick(() => {

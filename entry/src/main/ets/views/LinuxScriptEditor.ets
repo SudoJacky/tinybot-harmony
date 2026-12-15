@@ -10,9 +10,10 @@ import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
 import { Banner, IconButton } from '../common/Widgets';
 import { t } from '../model/I18n';
-import { insertScriptKey, LinuxScript, linuxQuote, SCRIPT_LIMIT } from '../viewmodel/LinuxScript';
+import { insertScriptKey, LinuxScript, linuxQuote, scriptLineLabel, SCRIPT_LIMIT } from '../viewmodel/LinuxScript';
+import { linuxKeyStyle } from '../common/LinuxKeyStyle';
 
-const PAIRS: string[] = ['Tab', '()', '[]', '{}', ':', '""', "''", '/', '$', '|'];
+const SCRIPT_KEYS: string[] = ['Tab', 'Outdent', '←', '→', '()', '[]', ':', '{}', '""', "''", '/', '$', '|'];
 
 @Component
 export struct LinuxScriptEditor {
@@ -32,6 +33,7 @@ export struct LinuxScriptEditor {
   @State private focused: boolean = false;
   @State private cursor: number = 0;
   private selectedEnd: number = 0;
+  private keySelection?: TextRange;
   private controller: TextAreaController = new TextAreaController();
   onListInputs?: InputListing;
   onFocusChange: (focused: boolean) => void = () => {};
@@ -61,7 +63,10 @@ export struct LinuxScriptEditor {
   private shortcut(event: KeyEvent): boolean {
     if ((this.script.section && !this.reading()) || event.type !== KeyType.Down || this.composing || event.metaKey || event.getModifierKeyState?.(['Alt']) ||
       event.getModifierKeyState?.(['Shift']) || !event.getModifierKeyState?.(['Ctrl'])) { return false; }
-    if (event.keyCode === KeyCode.KEYCODE_S) {
+    if (this.focused && !this.reading() && (event.keyCode === KeyCode.KEYCODE_LEFT_BRACKET ||
+      event.keyCode === KeyCode.KEYCODE_RIGHT_BRACKET)) {
+      this.insert(event.keyCode === KeyCode.KEYCODE_LEFT_BRACKET ? 'Outdent' : 'Indent');
+    } else if (event.keyCode === KeyCode.KEYCODE_S) {
       if (this.canSave()) { this.onSave(); }
     } else if (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER) {
       if (this.canRun()) { this.run(); }
@@ -70,18 +75,28 @@ export struct LinuxScriptEditor {
     return true;
   }
 
-  private insert(key: string): void {
+  private insert(key: string, selection?: TextRange): void {
     if (this.composing || !this.writable) { return; }
-    const edit = insertScriptKey(this.script.source, this.cursor, this.selectedEnd, key);
+    const edit = insertScriptKey(this.script.source, selection?.start ?? this.cursor, selection?.end ?? this.selectedEnd, key);
+    if (edit.text === this.script.source) {
+      if (key === '←' || key === '→') {
+        this.cursor = edit.cursor;
+        this.selectedEnd = edit.cursor;
+        this.controller.caretPosition(edit.cursor);
+      }
+      return;
+    }
     this.script.source = edit.text;
     this.script.error = '';
     this.cursor = edit.cursor;
-    this.selectedEnd = edit.cursor;
+    this.selectedEnd = edit.selectedEnd ?? edit.cursor;
     // ArkUI applies controlled text on the next layout pass and otherwise
     // moves the caret past both delimiters. Keep a newer edit's cursor intact.
     this.getUIContext().postFrameCallback(new PageEnterFrame(() => {
       if (this.focused && !this.composing && this.script.source === edit.text) {
-        this.controller.caretPosition(edit.cursor);
+        if (edit.selectedEnd !== undefined) {
+          this.controller.setTextSelection(edit.cursor, edit.selectedEnd, { menuPolicy: MenuPolicy.HIDE });
+        } else { this.controller.caretPosition(edit.cursor); }
       }
     }));
   }
@@ -190,7 +205,7 @@ export struct LinuxScriptEditor {
     if (this.script.source.length > SCRIPT_LIMIT - 500) { return this.script.source.length + ' / ' + SCRIPT_LIMIT; }
     if (this.focused) { return this.cursorLabel(); }
     if (!this.script.source) { return t('独立任务'); }
-    return t('{0} 行', [this.script.source.split('\n').length]);
+    return scriptLineLabel(this.script.source);
   }
 
   @Builder
@@ -258,13 +273,23 @@ export struct LinuxScriptEditor {
   private keyRow() {
     Scroll() {
       Row({ space: 6 }) {
-        ForEach(PAIRS, (key: string) => {
-          Button(key).type(ButtonType.Normal).id('linux-insert-' + key).width(44).height(44).padding(0)
-            .fontSize(14).fontFamily('monospace').fontColor($r('app.color.text_primary'))
-            .borderRadius(Radius.sm).backgroundColor($r('app.color.surface')).focusOnTouch(false)
-            .border({ width: 0.5, color: $r('app.color.divider') }).enabled(!this.composing)
+        ForEach(SCRIPT_KEYS, (key: string) => {
+          Button(key === 'Outdent' ? '⇤' : key).id('linux-insert-' + key).attributeModifier(linuxKeyStyle)
+            .fontSize(key === 'Outdent' || key.length === 1 ? 17 : 13).enabled(!this.composing)
+            .accessibilityText(key === 'Tab' ? t('增加缩进') : key === 'Outdent' ? t('减少缩进') :
+              key === '←' ? t('向左键') : key === '→' ? t('向右键') : t('插入 {0}', [key]))
             .clickEffect(this.appearance.effectStrength > 0 ? Motion.pressSmall : null)
-            .onClick(() => this.insert(key))
+            // An outside touch collapses TextArea's selection before the click.
+            // Capture it during hit testing, but only edit after a confirmed tap.
+            .onTouchIntercept((event: TouchEvent) => {
+              if (event.type === TouchType.Down) { this.keySelection = this.controller.getSelection(); }
+              return HitTestMode.Default;
+            })
+            .onTouch((event: TouchEvent) => { if (event.type === TouchType.Cancel) { this.keySelection = undefined; } })
+            .onClick(() => {
+              this.insert(key, this.keySelection);
+              this.keySelection = undefined;
+            })
         }, (key: string) => key)
       }
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)

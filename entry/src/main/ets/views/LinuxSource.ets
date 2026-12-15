@@ -1,5 +1,5 @@
 import { MarkdownSpan } from '../model/Markdown';
-import { scriptLines } from '../viewmodel/LinuxScript';
+import { scriptLineLabel, scriptLines } from '../viewmodel/LinuxScript';
 import { IS_PC } from '../common/DeviceForm';
 import { Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
@@ -73,7 +73,7 @@ export struct LinuxCodeReview {
     Row({ space: Space.sm }) {
       Text(this.language === 'python' ? 'Python' : 'Shell').fontFamily('monospace').fontSize(13)
         .fontColor(LinuxInk.mint).layoutWeight(1)
-      Text(t('{0} 行', [this.source.split('\n').length])).fontSize(12).fontColor(LinuxInk.muted)
+      Text(scriptLineLabel(this.source)).fontSize(12).fontColor(LinuxInk.muted)
       IconButton({ icon: full ? $r('sys.symbol.xmark') : $r('sys.symbol.arrow_up_left_and_arrow_down_right'),
         label: full ? t('关闭') : t('预览代码'), compId: full ? 'linux-review-close' : 'linux-review-expand',
         diameter: IS_PC ? 32 : 44, iconSize: 16, fill: LinuxInk.bar, tint: LinuxInk.text, onTap: () => { this.expanded = !full; } })

@@ -165,10 +165,10 @@ export struct LinuxScriptFiles {
       TextArea({ text: id === 'args' ? this.script.parameters : id === 'inputs' ? this.script.inputs : this.script.outputs,
         placeholder: placeholder }).id('linux-script-' + id)
         .width('100%').constraintSize({ minHeight: id === 'args' ? 54 : 76, maxHeight: 160 })
-        .fontFamily('monospace').fontSize(14).lineHeight(22).padding(Space.md).borderRadius(Radius.sm)
+        .fontFamily('monospace').fontSize(14).lineHeight(22).padding(Space.md)
         .backgroundColor($r('app.color.surface_variant')).fontColor($r('app.color.text_primary'))
         .placeholderColor($r('app.color.text_tertiary')).caretColor(this.appearance.accent)
-        .border({ width: 1, color: this.editing === id ? this.appearance.accent : Color.Transparent })
+        .border({ width: 1, radius: Radius.sm, color: this.editing === id ? this.appearance.accent : Color.Transparent })
         .accessibilityText(title + ' · ' + location).accessibilityDescription(placeholder)
         .enabled(this.writable).onKeyPreIme((event: KeyEvent) => this.onShortcut(event))
         .onFocus(() => { this.editing = id; this.onFocusChange(true); })

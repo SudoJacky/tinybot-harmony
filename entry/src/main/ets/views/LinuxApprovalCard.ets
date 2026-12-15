@@ -6,6 +6,7 @@ import { IconButton } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { ReviewedScript, ToolApproval } from '../services/ToolApproval';
 import { LinuxInk, LinuxSource } from './LinuxSource';
+import { scriptLineLabel } from '../viewmodel/LinuxScript';
 
 @Component
 struct ScriptRequest {
@@ -63,7 +64,7 @@ struct ScriptRequest {
         Row() {
           Text(this.script.language === 'python' ? 'Python' : 'Shell').fontFamily('monospace').fontSize(13).fontColor(LinuxInk.mint)
           Blank()
-          Text(t('{0} 行', [this.script.source.split('\n').length])).fontSize(12).fontColor(LinuxInk.muted)
+          Text(scriptLineLabel(this.script.source)).fontSize(12).fontColor(LinuxInk.muted)
         }.width('100%').padding(Space.md).backgroundColor(LinuxInk.bar)
         LinuxSource({ source: this.script.source, language: this.script.language }).layoutWeight(1)
       }.width('100%').layoutWeight(1).clip(true).borderRadius(Radius.lg)
@@ -90,8 +91,8 @@ struct ScriptRequest {
           .onClick(() => { this.expanded = true; })
         this.buttons(false)
       }
-    }.width('100%').padding(this.modal ? 0 : Space.md).borderRadius(Radius.lg)
-      .backgroundColor($r('app.color.surface')).border({ width: this.modal ? 0 : 0.5, color: $r('app.color.divider') })
+    }.width('100%').padding(this.modal ? 0 : Space.md)
+      .backgroundColor($r('app.color.surface')).border({ width: this.modal ? 0 : 0.5, radius: Radius.lg, color: $r('app.color.divider') })
       .bindSheet($$this.expanded, this.review(), { height: '90%', dragBar: false, showClose: false, radius: Radius.sheet,
         preferType: SheetType.BOTTOM, backgroundColor: $r('app.color.surface'),
         onDisappear: () => { if (this.modal) { this.onAnswer(false); } } })
