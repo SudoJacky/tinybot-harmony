@@ -196,6 +196,18 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     }
   }
 
+  // Only list siblings when the target is taken. Probing must not create
+  // directories or follow links. The publisher still checks under its locks.
+  async jobOutputConflicts(path: string, cancellation: Cancellation): Promise<string[]> {
+    this.checkJobOutput(path);
+    const target = await this.resolve(path, false, cancellation, true);
+    if (!target) { return []; }
+    const prefix = path.slice(0, path.lastIndexOf('/') + 1);
+    const names = await fs.listFile(target.slice(0, target.lastIndexOf('/')), { recursion: false });
+    cancellation.check();
+    return names.filter((name: string) => !name.startsWith('.tinybot-')).map((name: string) => prefix + name);
+  }
+
   async createJobOutput(path: string, bytes: Uint8Array, cancellation: Cancellation, expectedVersion?: string): Promise<void> {
     this.checkJobOutput(path);
     await withFileMutation(this.root + '/' + path, async () => {
@@ -900,7 +912,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
   }
 
   // Every component is checked: a nested symlink must never widen the workspace.
-  private async resolve(path: string, createParents: boolean, cancellation: Cancellation): Promise<string> {
+  private async resolve(path: string, createParents: boolean, cancellation: Cancellation, probe: boolean = false): Promise<string> {
     cancellation.check();
     if (!this.root.startsWith('/') || this.root.endsWith('/')) {
       throw new Error(t("会话工作区尚未就绪。"));
@@ -914,6 +926,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
       cancellation.check();
       current += '/' + parts[index];
       let stat = await this.optionalStat(current);
+      if (!stat && probe) { return ''; }
       if (!stat && createParents && index < parts.length - 1) {
         await fs.mkdir(current, true);
         stat = await fs.lstat(current);

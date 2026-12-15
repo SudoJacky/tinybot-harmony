@@ -3543,5 +3543,8 @@
   "减少缩进": "Outdent",
   "插入 {0}": "Insert {0}",
   "复制原始调用参数": "Copy original arguments",
-  "工具 ID": "Tool ID"
+  "工具 ID": "Tool ID",
+  "「{0}」与输入文件冲突，请更换输出路径。": "“{0}” conflicts with an input file. Choose a different output path.",
+  "另存运行结果": "Save output as",
+  "已有文件不会被覆盖。": "Existing files won’t be overwritten."
 }

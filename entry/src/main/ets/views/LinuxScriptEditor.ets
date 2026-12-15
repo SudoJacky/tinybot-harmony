@@ -53,7 +53,8 @@ export struct LinuxScriptEditor {
 
   private canRun(): boolean {
     return this.writable && this.enabledRuntime && !this.composing && !this.script.saving &&
-      this.script.source.length <= SCRIPT_LIMIT && !!this.script.source.trim();
+      this.script.source.length <= SCRIPT_LIMIT && !!this.script.source.trim() &&
+      (!this.showingFiles() || !this.script.invalidConfig());
   }
 
   private canSave(): boolean {
@@ -296,7 +297,7 @@ export struct LinuxScriptEditor {
   }
 
   private run(allowWeb: boolean = true): void {
-    if (this.script.configError('inputs') || this.script.configError('outputs') || this.script.configError('args')) {
+    if (this.script.invalidConfig()) {
       this.script.section = '';
       this.filesCollapsed = false;
       this.script.filesOpen = !this.split;

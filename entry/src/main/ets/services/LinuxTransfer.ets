@@ -28,7 +28,7 @@ export class LinuxTransfer {
 
   constructor(options: LinuxFileOptions) {
     this.inputs = linuxTransferPaths(options.inputPath, options.inputPaths);
-    this.outputs = linuxTransferPaths(options.outputPath, options.outputPaths);
+    this.outputs = linuxTransferPaths(options.outputPath, options.outputPaths, this.inputs);
     this.singleInput = options.inputPath !== undefined;
     this.guestOutputs = this.outputs.map((path) => options.outputPath === undefined ? 'outputs/' + path : 'output');
   }

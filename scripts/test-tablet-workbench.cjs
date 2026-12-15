@@ -656,12 +656,13 @@ header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-mo
 console.log('PASS phone header keeps the actions menu available before the first message');
 
 {
-  const Editor = probe('views/LinuxScriptEditor', 'LinuxScriptEditor', ['showingFiles', 'toggleFiles', 'run']);
+  const Editor = probe('views/LinuxScriptEditor', 'LinuxScriptEditor', ['showingFiles', 'toggleFiles', 'run', 'canRun'],
+    { SCRIPT_LIMIT: load('viewmodel/LinuxScript').SCRIPT_LIMIT });
   const script = new (load('viewmodel/LinuxScript').LinuxScript)();
   script.insertToolExample();
   const original = script.parameters;
   let runs = 0;
-  const editor = Object.assign(new Editor(), { script, filesCollapsed: false, split: false,
+  const editor = Object.assign(new Editor(), { script, filesCollapsed: false, split: false, writable: true, enabledRuntime: true,
     getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }) }), onRun: () => runs++ });
   assert.equal(editor.showingFiles(), false);
   editor.split = true;
@@ -669,13 +670,16 @@ console.log('PASS phone header keeps the actions menu available before the first
   editor.toggleFiles();
   assert.equal(editor.showingFiles(), false);
   script.parameters = '{';
+  assert.equal(editor.canRun(), true, 'the button can reveal a hidden error');
   editor.run();
   assert.equal(runs, 0);
+  assert.equal(editor.canRun(), false, 'visible validation errors disable submission');
   assert.equal(editor.showingFiles(), true, 'invalid parameters reveal a collapsed pane');
   editor.split = false;
   editor.run();
   assert.equal(script.filesOpen, true, 'the same error opens the files page in a narrow editor');
   script.parameters = original;
+  assert.equal(editor.canRun(), true);
   editor.toggleFiles();
   assert.equal(script.filesOpen, false);
   assert.equal(script.job().args.price, 20, 'resizing keeps the draft and arguments intact');
@@ -686,6 +690,42 @@ console.log('PASS phone header keeps the actions menu available before the first
   editor.run(false);
   assert.equal(runs, 1);
   console.log('PASS split and compact Linux editors retain arguments and reveal validation errors before running');
+}
+
+async function testExportName() {
+  const { LinuxScript } = load('viewmodel/LinuxScript');
+  const { LinuxWorkbenchState } = load('viewmodel/LinuxWorkbenchState');
+  const Panel = probe('views/LinuxWorkbenchPanel', 'LinuxWorkbenchPanel', ['run', 'threadChanged'],
+    { Cancellation: load('services/Cancellation').Cancellation, t: key => key });
+  const csv = new LinuxScript();
+  csv.example(true);
+  const runs = [];
+  const panel = Object.assign(new Panel(), {
+    desk: new LinuxWorkbenchState(), thread: { id: 'one' }, workspaceId: 'first', naming: false,
+    active: true, enabledRuntime: true, writable: true, onRun: script => runs.push(script.job()),
+    onOutputConflicts: async () => ['report.csv', 'report-2.csv'],
+    getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }) })
+  });
+  panel.threadChanged();
+  await panel.run(csv);
+  assert.equal(runs.length, 0, 'no execution before naming an existing output');
+  assert.equal(panel.copy.outputs, 'report-3.csv');
+  panel.copy.outputs = 'report.csv';
+  await panel.run(panel.copy);
+  assert.ok(panel.copy.error); assert.equal(runs.length, 0);
+  panel.copy.outputs = 'renamed.csv'; panel.copy.error = '';
+  await panel.run(panel.copy);
+  assert.equal(runs[0].outputPath, 'renamed.csv');
+  assert.equal(csv.outputs, 'report.csv');
+  let finish;
+  panel.onOutputConflicts = () => new Promise(resolve => { finish = resolve; });
+  const pending = panel.run(csv);
+  panel.thread.id = 'two'; panel.threadChanged();
+  finish([]);
+  await pending;
+  assert.equal(runs.length, 1, 'an old workspace check cannot run code in a new conversation');
+  assert.equal(panel.naming, false);
+  console.log('PASS Linux output conflicts ask before running, keep the draft and cancel on thread changes');
 }
 
 async function testUtilityMenu() {
@@ -1410,6 +1450,7 @@ console.log('PASS emitted final-answer preview wires side-panel availability, ac
 // Use the real session/runtime and a gated streaming provider, without any network or credentials.
 (async () => {
   await testUtilityMenu();
+  await testExportName();
   const { ChatViewModel } = load('viewmodel/ChatViewModel');
   const { stepPreviews } = load('model/PublishedPreview');
   const SidePreview = probe('views/PreviewPanel', 'PreviewPanel', ['message', 'previews'], { stepPreviews });

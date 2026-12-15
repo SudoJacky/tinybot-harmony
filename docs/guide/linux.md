@@ -59,15 +59,17 @@ python3 -m http.server "$PORT" --bind 0.0.0.0 --directory /work/inputs/site
 
 ## 处理工作区文件
 
-在「文件和参数」中从工作区选择输入文件，也可以在文件预览菜单中选择「加入 Linux 输入文件」。运行成功后，在任务结果里点输出文件即可预览。例如，空白编辑器的「生成 CSV」会把结果写入 `report.csv`。如果工作区已经有同名文件，请同时修改示例代码里的文件名和输出路径。
+在「文件和参数」中从工作区选择输入文件，也可以在文件预览菜单中选择「加入 Linux 输入文件」。运行成功后，点任务下方的文件即可预览。在手机上返回会回到刚才的任务。
+
+「生成 CSV」示例把数据写到 `/work/output`，导出到工作区时默认叫 `report.csv`。改名只需调整「文件和参数」里的输出路径。再次运行这条任务时，可以确认建议的新文件名或自行修改。输入和输出不能使用同一个文件。
 
 「终端」保留交互状态。「脚本」的普通运行和助手默认的 `run_linux` 调用在各自的 `/work` 目录中执行，命令和变量不会延续。连续运行 Python 脚本时，沙盒会复用已加载的解释器和常用标准库。每次仍会创建新进程，上一轮修改的模块、变量和临时文件不会带到下一轮。工作区脚本可以携带文件，助手操作交互终端则需要逐条确认。
 
 | 操作 | 脚本里的位置 |
 | --- | --- |
 | 编辑器输入文件，或 `inputPaths` | `/work/inputs/原相对路径` |
-| 编辑器输出文件，或 `outputPaths` | `/work/outputs/原相对路径` |
-| 助手调用的 `inputPath` 和 `outputPath` | `/work/input` 和 `/work/output` |
+| 多文件输出，或 `outputPaths` | `/work/outputs/原相对路径` |
+| 单文件参数 `inputPath` 和 `outputPath` | `/work/input` 和 `/work/output` |
 | 允许的只读挂载快照 | `$TINYBOT_MOUNTS_DIR` |
 | 已启用的项目目录 | `$TINYBOT_PROJECT_DIR` |
 

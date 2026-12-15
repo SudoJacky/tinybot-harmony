@@ -1,4 +1,5 @@
 import { LinuxWebOptions } from '../services/LinuxWeb';
+import { Cancellation } from '../services/Cancellation';
 import { Chevron } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
@@ -164,6 +165,9 @@ export struct LinuxWorkbenchPanel {
   @State private panelShift: number = 0;
   @State private split: boolean = false;
   private lastPage: string = '';
+  @State private naming: boolean = false;
+  @State private copy: LinuxScript = new LinuxScript();
+  private checking?: Cancellation;
   @ObjectLink @Watch('threadChanged') thread: ThreadViewModel;
   @Prop project: boolean = false;
   @Prop @Watch('threadChanged') workspaceId: string = '';
@@ -175,6 +179,7 @@ export struct LinuxWorkbenchPanel {
   onEdit: (script: LinuxScript) => void = () => {};
   onSave: () => void = () => {};
   onListInputs?: InputListing;
+  onOutputConflicts: (path: string, signal: Cancellation) => Promise<string[]> = async () => [];
   onRun: (script: LinuxScript, web?: LinuxWebOptions) => void = () => {};
   onAsk: (text: string) => void = () => {};
   @Prop active: boolean = false;
@@ -192,7 +197,7 @@ export struct LinuxWorkbenchPanel {
     this.unsubscribe = linuxRuntime.subscribe(() => this.runtimeChanged());
   }
 
-  aboutToDisappear(): void { this.unsubscribe?.(); }
+  aboutToDisappear(): void { this.checking?.cancel(); this.unsubscribe?.(); }
 
   private runtimeChanged(): void {
     this.enabledRuntime = linuxRuntime.toolEnabled;
@@ -217,7 +222,69 @@ export struct LinuxWorkbenchPanel {
     }
   }
 
-  private threadChanged(): void { this.desk.bind(this.thread.id, this.workspaceId); }
+  private threadChanged(): void {
+    this.checking?.cancel();
+    this.naming = false;
+    this.desk.bind(this.thread.id, this.workspaceId);
+  }
+
+  private async run(script: LinuxScript, web?: LinuxWebOptions): Promise<void> {
+    if (this.checking) { return; }
+    if (web || !script.singleOutput || !script.outputs.trim()) { this.onRun(script, web); return; }
+    const signal = new Cancellation();
+    this.checking = signal;
+    const submitted = script.withOutput(script.outputs.trim());
+    const confirming = this.naming;
+    try {
+      const existing = await this.onOutputConflicts(submitted.outputs, signal);
+      if (signal.cancelled || !this.active || !this.writable || !this.enabledRuntime ||
+        this.naming !== confirming || !script.sameJob(submitted)) { return; }
+      const suggested = this.desk.suggestOutput(submitted, existing);
+      if (!suggested) {
+        this.naming = false;
+        this.onRun(submitted);
+      } else if (confirming) {
+        this.copy.error = t('输出文件「{0}」已存在，请更换路径。', [submitted.outputs]);
+      } else {
+        submitted.outputs = suggested;
+        this.copy = submitted;
+        this.getUIContext().getFocusController().clearFocus();
+        this.naming = true;
+      }
+    } catch (error) {
+      if (signal.cancelled) { return; }
+      if (confirming) { this.copy.error = (error as Error).message; }
+      else { this.getUIContext().getPromptAction().showToast({ message: (error as Error).message }); }
+    } finally { this.checking = undefined; }
+  }
+
+  private runCopy(): void {
+    if (!this.naming || !this.active || !this.writable || !this.enabledRuntime ||
+      !this.copy.outputs.trim() || this.copy.configError('outputs') || this.copy.error) { return; }
+    this.run(this.copy);
+  }
+
+  @Builder
+  private outputName() {
+    Column({ space: Space.sm }) {
+      Row({ space: Space.xs }) {
+        Text(t('另存运行结果')).fontFamily(this.appearance.fontFamily).fontSize(Font.title).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary')).layoutWeight(1)
+        Button(t('取消')).id('linux-output-cancel').attributeModifier(Btn.textSmall).height(IS_PC ? 34 : 44)
+          .onClick(() => { this.naming = false; })
+        Button(t('运行')).id('linux-output-confirm').attributeModifier(Btn.primarySmall).height(IS_PC ? 34 : 44)
+          .enabled(this.writable && this.enabledRuntime && !!this.copy.outputs.trim() && !this.copy.configError('outputs') && !this.copy.error)
+          .onClick(() => this.runCopy())
+      }.width('100%')
+      Text(this.copy.configError('outputs') || this.copy.error || t('已有文件不会被覆盖。')).fontSize(Font.caption)
+        .fontColor(this.copy.configError('outputs') || this.copy.error ? $r('app.color.danger') : $r('app.color.text_secondary'))
+      TextInput({ text: this.copy.outputs, placeholder: t('工作区相对路径') }).id('linux-output-filename')
+        .fontFamily('monospace').fontSize(15).height(48).borderRadius(Radius.md).caretColor(this.appearance.accent)
+        .backgroundColor($r('app.color.surface_variant')).fontColor($r('app.color.text_primary'))
+        .accessibilityText(t('输出文件')).enterKeyType(EnterKeyType.Done)
+        .onChange((value: string) => { this.copy.outputs = value; this.copy.error = ''; }).onSubmit(() => this.runCopy())
+    }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 20, right: 20, top: 12, bottom: 24 })
+  }
 
   private selectTab(index: number): void {
     const tab = ['terminal', 'script', 'tasks'][index];
@@ -340,7 +407,7 @@ export struct LinuxWorkbenchPanel {
               draft.showCode();
               this.onEdit(draft);
             },
-            onRun: this.onRun, onAsk: this.onAsk,
+            onRun: (script: LinuxScript) => this.run(script), onAsk: this.onAsk,
             manual: this.desk.selectedRun?.web === false, scriptPath: this.desk.selectedRun?.path || '',
             onBack: () => this.desk.inspect(this.thread.id) }).layoutWeight(1)
         }, () => this.thread.id + '-' + this.desk.revision)
@@ -370,7 +437,7 @@ export struct LinuxWorkbenchPanel {
           ForEach([this.desk.script], (script: LinuxScript) => {
             LinuxScriptEditor({ script: script, split: this.split, threadId: this.thread.id, workspaceId: this.workspaceId, project: this.project, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
               showBack: this.tabbed || this.sheet, onListInputs: this.onListInputs, onNew: () => this.onEdit(new LinuxScript()),
-              onRun: (web?: LinuxWebOptions) => this.onRun(script, web), onSave: this.onSave,
+              onRun: (web?: LinuxWebOptions) => this.run(script, web), onSave: this.onSave,
               onManage: this.onManage, onAsk: this.onAsk, onFocusChange: this.onFocusChange })
           }, () => this.thread.id + '-' + this.desk.revision)
         } else {
@@ -380,5 +447,9 @@ export struct LinuxWorkbenchPanel {
         .opacity(1 - this.panelShift * 0.22).translate({ y: this.panelShift * (IS_PC ? 3 : 5) })
     }.width('100%').height('100%').backgroundColor($r('app.color.console_canvas'))
       .onAreaChange((_old: Area, area: Area) => { this.split = Number(area.width) >= 880; })
+      .bindSheet($$this.naming, this.outputName(), { height: SheetSize.FIT_CONTENT,
+        preferType: IS_PC ? SheetType.CENTER : SheetType.BOTTOM, radius: Radius.sheet,
+        keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+        dragBar: !IS_PC, showClose: false, backgroundColor: $r('app.color.surface') })
   }
 }

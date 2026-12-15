@@ -38,6 +38,10 @@ export class LinuxScriptActions {
       () => app.projects.find((project) => project.workspaceId === id)?.sharedFolders || []);
   }
 
+  async outputConflicts(path: string, signal: Cancellation): Promise<string[]> {
+    return this.files.jobOutputConflicts(path, signal);
+  }
+
   async listInputs(directory: string, signal: Cancellation, offset: number): Promise<WorkspaceListing> {
     const result = await this.files.list(directory || '.', signal, offset);
     result.entries = result.entries.filter((entry) => {

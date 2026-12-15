@@ -1656,6 +1656,8 @@ struct Index {
       onEdit: (script: LinuxScript) => this.editLinuxScript(script),
       onListInputs: (directory, signal, offset) => new LinuxScriptActions(
         this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, this.linuxDesk).listInputs(directory, signal, offset),
+      onOutputConflicts: (path, signal) => new LinuxScriptActions(
+        this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, this.linuxDesk).outputConflicts(path, signal),
       onSave: () => this.saveLinuxScript(), onRun: (script: LinuxScript, web?: LinuxWebOptions) => this.runLinuxScript(script, web),
       onAsk: (text: string) => this.quoteLinux(text),
       onFocusChange: (focused: boolean) => { this.linuxFocus = focused; },

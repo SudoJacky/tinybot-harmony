@@ -183,6 +183,29 @@ export class LinuxWorkbenchState {
     return this.runs.filter((run) => run.threadId === this.threadId && run.workspaceId === this.workspaceId);
   }
 
+  // Only the single-file protocol has a guest path independent of the user's
+  // filename. This is a suggestion, never permission to replace a disk file.
+  suggestOutput(script: LinuxScript, existing: string[]): string {
+    if (!script.singleOutput || !script.outputs.trim()) { return ''; }
+    const path = script.outputs.trim();
+    const used = new Set<string>(existing);
+    for (const run of this.recentRuns()) {
+      if (run.execution.status !== 'running') { continue; }
+      const command = commandFrom(run.execution.call.function.arguments);
+      if (command.outputPath) { used.add(command.outputPath); }
+      for (const output of command.outputPaths || []) { used.add(output); }
+    }
+    if (!used.has(path)) { return ''; }
+    const dot = path.lastIndexOf('.');
+    const extension = dot > path.lastIndexOf('/') + 1 ? path.slice(dot) : '';
+    const stem = path.slice(0, path.length - extension.length);
+    const suffix = /-([1-9][0-9]{0,6})$/.exec(stem);
+    const base = suffix ? stem.slice(0, suffix.index) : stem;
+    let n = suffix ? Number(suffix[1]) + 1 : 2;
+    while (used.has(base + '-' + n + extension) || script.hasInput(base + '-' + n + extension)) { n++; }
+    return base + '-' + n + extension;
+  }
+
   back(): boolean {
     if (this.tab === 'tasks' && this.selected) {
       this.inspect(this.threadId);

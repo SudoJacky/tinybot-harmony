@@ -603,6 +603,7 @@ async function main() {
   assert.equal(outputs.get('notes.txt').toString(), 'imported');
   assert.equal(outputs.get('empty').length, 0);
   for (const args of [{ inputPath: 'x', inputPaths: ['y'] }, { outputPaths: ['a', 'a'] },
+    { inputPath: 'x', outputPath: 'x' }, { inputPath: 'x', outputPaths: ['x/y'] }, { inputPaths: ['x/y'], outputPath: 'x' },
     { outputPaths: ['a', 'a/b'] }, { inputPaths: [] }, { outputPaths: ['valid', 1] }, { inputPaths: 'bad' },
     { inputPaths: Array.from({ length: 25 }, (_, i) => String(i)) }]) {
     await assert.rejects(exchangeTools.execute(call(args), new Cancellation()), { code: 'INVALID_ARGUMENTS' });

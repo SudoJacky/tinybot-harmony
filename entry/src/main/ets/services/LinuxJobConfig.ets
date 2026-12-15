@@ -17,7 +17,7 @@ export function validateLinuxArgs(args?: Object): void {
   }
 }
 
-export function linuxTransferPaths(single?: string, batch?: string[]): string[] {
+export function linuxTransferPaths(single?: string, batch?: string[], inputs?: string[]): string[] {
   if (single === undefined && batch === undefined) { return []; }
   const list = single !== undefined ? [single] : batch;
   if ((single !== undefined && batch !== undefined) || !Array.isArray(list) || !list.length ||
@@ -27,6 +27,14 @@ export function linuxTransferPaths(single?: string, batch?: string[]): string[] 
   const result = list.map((path: string) => workspaceRelativePath(path, false));
   if (new Set(result).size !== result.length || result.some((path) => result.some((other) => other.startsWith(path + '/')))) {
     throw new ToolFailure('INVALID_ARGUMENTS', t('同一组路径不能重复或相互包含。'), 'fix_arguments');
+  }
+  // Inputs must exist as files and outputs may only create new files.
+  if (inputs?.length) {
+    const conflict = result.find((path) => inputs.some((other) =>
+      path === other || path.startsWith(other + '/') || other.startsWith(path + '/')));
+    if (conflict) {
+      throw new ToolFailure('INVALID_ARGUMENTS', t('「{0}」与输入文件冲突，请更换输出路径。', [conflict]), 'fix_arguments');
+    }
   }
   return result;
 }

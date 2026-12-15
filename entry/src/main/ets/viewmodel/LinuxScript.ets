@@ -121,8 +121,11 @@ export class LinuxScript {
   }
 
   sameJob(other: LinuxScript): boolean {
-    return this.parameters === other.parameters && this.source === other.source && this.language === other.language && this.inputs === other.inputs &&
-      this.outputs === other.outputs && this.singleInput === other.singleInput && this.singleOutput === other.singleOutput;
+    if ((other.path && this.path !== other.path) || this.source !== other.source || this.language !== other.language) { return false; }
+    // The receipt stores parsed arguments and trimmed paths. Preserve the user's
+    // formatting and saved file version when it represents the same request.
+    try { return JSON.stringify(this.job()) === JSON.stringify(other.job()); }
+    catch (_) { return false; } // An invalid draft still needs the replacement prompt.
   }
 
   destination(): string { return this.path.trim() || (this.language === 'python' ? 'main.py' : 'main.sh'); }
@@ -147,8 +150,9 @@ export class LinuxScript {
     this.webExample = false;
     if (csv && this.language === 'python' && !this.fileCount() && !this.singleOutput) {
       if (!this.path && !this.savedPath) { this.path = 'export.py'; }
+      this.singleOutput = true;
       this.outputs = 'report.csv';
-      this.source = "from pathlib import Path\n\nout = Path('outputs')\nfile = out / 'report.csv'\n" +
+      this.source = "from pathlib import Path\n\nfile = Path('output')\n" +
         "rows = ['item,amount',\n        'A,12', 'B,30']\ndata = '\\n'.join(rows) + '\\n'\nfile.write_text(data)\nprint(data, end='')\n";
     } else if (this.language === 'python') {
       if (!this.path && !this.savedPath) { this.path = 'query.py'; }
@@ -190,6 +194,19 @@ export class LinuxScript {
 
   hasInput(path: string): boolean { return fileLines(this.inputs).includes(path); }
 
+  withOutput(path: string): LinuxScript {
+    const copy = new LinuxScript();
+    copy.language = this.language;
+    copy.path = this.path;
+    copy.source = this.source;
+    copy.inputs = this.inputs;
+    copy.singleInput = this.singleInput;
+    copy.parameters = this.parameters;
+    copy.singleOutput = true;
+    copy.outputs = path;
+    return copy;
+  }
+
   addInput(path: string): void {
     const entries = fileLines(this.inputs);
     if (!entries.includes(path)) {
@@ -219,7 +236,7 @@ export class LinuxScript {
     if ((input ? this.singleInput : this.singleOutput) && paths.length > 1) {
       throw new Error(t('此处只能填写一个文件路径。'));
     }
-    return linuxTransferPaths(undefined, paths);
+    return linuxTransferPaths(undefined, paths, input ? undefined : fileLines(this.inputs));
   }
 
   configError(field: string): string {
@@ -228,6 +245,10 @@ export class LinuxScript {
       else { this.paths(field === 'inputs'); }
       return '';
     } catch (error) { return (error as Error).message; }
+  }
+
+  invalidConfig(): boolean {
+    return !!(this.configError('inputs') || this.configError('outputs') || this.configError('args'));
   }
 
   job(): LinuxJob {

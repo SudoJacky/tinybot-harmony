@@ -153,6 +153,9 @@ async function main() {
   await workspace.ensureThread('linux-exports');
   const batch = files('linux-exports');
   const exportsRoot = disk(workspace.pathFor('linux-exports'));
+  const probe = name => batch.jobOutputConflicts(name, new Cancellation());
+  assert.equal((await probe('new/deep/file.csv')).length, 0);
+  assert.deepEqual(fs.readdirSync(exportsRoot), [], 'An output check cannot create directories');
   const names = ['first.txt', 'second.txt'];
   const fill = async (i, fd) => { await fileIo.write(fd, new TextEncoder().encode('data-' + i), { offset: 0 }); };
   const publish = (commit = async () => {}, signal = new Cancellation()) =>
@@ -172,7 +175,15 @@ async function main() {
   fs.unlinkSync(path.join(exportsRoot, names[1]));
   await publish();
   assert.deepEqual(names.map(name => fs.readFileSync(path.join(exportsRoot, name), 'utf8')), ['data-0', 'data-1']);
+  assert.deepEqual(Array.from(await probe('first.txt')).sort(), names);
+  assert.equal((await probe('third.txt')).length, 0);
+  await assert.rejects(probe('first.txt/sub.txt'));
+  fs.mkdirSync(path.join(exportsRoot, 'nested'));
+  fs.writeFileSync(path.join(exportsRoot, 'nested', 'first.txt'), 'preserve');
+  assert.deepEqual(Array.from(await probe('nested/first.txt')), ['nested/first.txt']);
+  await assert.rejects(batch.jobOutputConflicts('first.txt', cancelled), { code: 'CANCELLED' });
   for (const invalid of ['attachments/input', '../escape', '.tinybot-control', 'life-boards/b/data']) {
+    await assert.rejects(probe(invalid), { code: 'FS_INVALID_PATH' });
     await assert.rejects(batch.createJobOutputs([invalid], new Cancellation(), assert.fail, assert.fail), { code: 'FS_INVALID_PATH' });
   }
   const originalAccess = fileIo.access, originalStat = fileIo.lstat;
