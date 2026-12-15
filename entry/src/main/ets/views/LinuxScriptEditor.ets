@@ -1,3 +1,5 @@
+import { LinuxWebOptions } from '../services/LinuxWeb';
+import { LinuxWebPanel } from './LinuxWebPanel';
 import { KeyCode } from '@kit.InputKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageEnterFrame } from '../common/AnimatedPage';
@@ -16,6 +18,7 @@ export struct LinuxScriptEditor {
   @Prop writable: boolean = false;
   @Prop enabledRuntime: boolean = false;
   @Prop canAsk: boolean = false;
+  @State private webOpen: boolean = false;
   @State private composing: boolean = false;
   @State private focused: boolean = false;
   @State private cursor: number = 0;
@@ -24,7 +27,7 @@ export struct LinuxScriptEditor {
   onFocusChange: (focused: boolean) => void = () => {};
   onNew: () => void = () => {};
   onSave: () => void = () => {};
-  onRun: () => void = () => {};
+  onRun: (web?: LinuxWebOptions) => void = () => {};
   onManage: () => void = () => {};
   onAsk: (text: string) => void = () => {};
 
@@ -46,7 +49,7 @@ export struct LinuxScriptEditor {
   }
 
   private shortcut(event: KeyEvent): boolean {
-    if (event.type !== KeyType.Down || this.composing || event.metaKey || event.getModifierKeyState?.(['Alt']) ||
+    if (this.webOpen || event.type !== KeyType.Down || this.composing || event.metaKey || event.getModifierKeyState?.(['Alt']) ||
       event.getModifierKeyState?.(['Shift']) || !event.getModifierKeyState?.(['Ctrl'])) { return false; }
     if (event.keyCode === KeyCode.KEYCODE_S) {
       if (this.canSave()) { this.onSave(); }
@@ -201,6 +204,14 @@ export struct LinuxScriptEditor {
   }
 
   @Builder
+  private more() {
+    Menu() {
+      MenuItem({ content: t('启动 Web 应用') }).id('linux-script-web').enabled(this.enabledRuntime && this.writable)
+        .onClick(() => { this.script.error = ''; this.webOpen = true; })
+    }
+  }
+
+  @Builder
   private actions() {
     Row({ space: Space.sm }) {
       Button(this.script.filesOpen ? t('返回代码') : t('文件和参数') + (this.script.fileCount() ? ' · ' + this.script.fileCount() : ''))
@@ -216,6 +227,10 @@ export struct LinuxScriptEditor {
         IconButton({ icon: $r('sys.symbol.text_bubble_left_2'), label: t('请助手帮忙'), compId: 'linux-script-ask',
           diameter: IS_PC ? 32 : 44, iconSize: 18, onTap: () => this.ask(), disabled: this.composing })
       }
+      Button() {
+        SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_primary')])
+      }.id('linux-script-more').backgroundColor(Color.Transparent).width(IS_PC ? 32 : 40).height(IS_PC ? 32 : 44)
+        .accessibilityText(t('更多')).enabled(!this.composing && !this.script.saving).bindMenu(this.more, { mask: false })
       Blank()
       if (this.enabledRuntime) {
         Button(t('运行')).id('linux-script-run').attributeModifier(Btn.primarySmall).height(IS_PC ? 34 : 44)
@@ -230,9 +245,14 @@ export struct LinuxScriptEditor {
 
   build() {
     Column({ space: Space.sm }) {
-      this.scriptToolbar()
+      if (!this.webOpen) { this.scriptToolbar() }
       if (this.script.error) { Banner({ text: this.script.error, compId: 'linux-script-error' }) }
-      if (this.script.filesOpen) {
+      if (this.webOpen) {
+        Scroll() {
+          LinuxWebPanel({ script: this.script, writable: this.writable, onStart: (options: LinuxWebOptions) => this.onRun(options),
+            onBack: () => { this.webOpen = false; this.script.filesOpen = false; }, onManage: this.onManage })
+        }.layoutWeight(1).width('100%').align(Alignment.Top)
+      } else if (this.script.filesOpen) {
         TextInput({ text: this.script.parameters, placeholder: 'TINYBOT_ARGS  {"key":"value"}' })
           .id('linux-script-args').fontFamily('monospace').fontSize(Font.small).enabled(this.writable)
           .onChange((value: string) => { this.script.parameters = value; this.script.error = ''; })
@@ -242,7 +262,7 @@ export struct LinuxScriptEditor {
         this.code()
         if (this.focused && !IS_PC) { this.keyRow() }
       }
-      this.actions()
+      if (!this.webOpen) { this.actions() }
     }.width('100%').height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.sm })
       .onKeyEvent((event: KeyEvent) => this.shortcut(event))
   }

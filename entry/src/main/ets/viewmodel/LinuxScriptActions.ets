@@ -1,3 +1,4 @@
+import { LinuxWebOptions } from '../services/LinuxWeb';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
@@ -58,7 +59,7 @@ export class LinuxScriptActions {
     } finally { script.saving = false; }
   }
 
-  async run(desk: LinuxWorkbenchState, script: LinuxScript): Promise<boolean> {
+  async run(desk: LinuxWorkbenchState, script: LinuxScript, web?: LinuxWebOptions): Promise<boolean> {
     const job = script.job();
     const execution = new ToolExecutionViewModel({
       call: { id: util.generateRandomUUID(), type: 'function', function: { name: 'run_linux', arguments: JSON.stringify(job) } },
@@ -67,9 +68,9 @@ export class LinuxScriptActions {
     const tools = new LinuxTools(this.context, this.files, {
       id: this.workspaceId, project: this.project, threadId: this.threadId
     });
-    desk.start(execution);
+    desk.start(execution, web !== undefined);
     try {
-      execution.output = await tools.runScript(execution, new Cancellation());
+      execution.output = await tools.runScript(execution, new Cancellation(), web);
       execution.status = 'complete';
       return linuxArtifacts(execution.output).length > 0;
     } catch (error) {

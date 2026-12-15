@@ -104,6 +104,7 @@ export function linuxRecords(records: MessageData[]): LinuxRecord[] {
 }
 
 export interface ManualRun {
+  web: boolean;
   threadId: string;
   workspaceId: string;
   execution: ToolExecutionViewModel;
@@ -144,8 +145,8 @@ export class LinuxWorkbenchState {
     return this.runs.filter((run) => run.threadId === this.threadId && run.workspaceId === this.workspaceId);
   }
 
-  start(execution: ToolExecutionViewModel): void {
-    const run: ManualRun = { threadId: this.threadId, workspaceId: this.workspaceId, execution: execution, startedAt: Date.now() };
+  start(execution: ToolExecutionViewModel, web: boolean = false): void {
+    const run: ManualRun = { web: web, threadId: this.threadId, workspaceId: this.workspaceId, execution: execution, startedAt: Date.now() };
     this.runs = [run].concat(this.runs);
     this.inspect(this.threadId, execution);
   }

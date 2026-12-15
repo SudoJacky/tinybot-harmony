@@ -8,6 +8,7 @@ export interface LinuxTask {
   callId: string;
   language: string;
   terminal: boolean;
+  web?: boolean;
   queuedAt: number;
   startedAt?: number;
 }
@@ -45,6 +46,9 @@ export class LinuxQueue {
   async run<T>(task: LinuxTask, parent: Cancellation, execute: (signal: Cancellation) => Promise<T>): Promise<T> {
     parent.check();
     // Never defer an approved command to a later, possibly changed, live shell.
+    if (this.current && (task.web || this.current.task.web)) {
+      throw new ToolFailure('BUSY', t('Web 应用需要独占任务通道，请先停止当前任务。'), 'wait_then_check');
+    }
     if (this.current && (task.terminal || this.waiting.length >= 16)) {
       throw new ToolFailure('BUSY', t('请等待当前沙盒操作结束。'), 'wait_then_check');
     }

@@ -15,6 +15,7 @@ WINDOW = struct.Struct("HHHH")
 RUN_SHELL = 5
 RUN_JOB = 3
 JOB_OUTPUT = 6
+RUN_WEB = 7
 CANCEL_JOB = 4
 INPUT = 1
 RESIZE = 2
@@ -26,7 +27,7 @@ def handle_frames(pending, input_data, resize, control):
     while len(pending) >= HEADER.size:
         kind, size = HEADER.unpack_from(pending)
         if not ((kind == INPUT and 0 < size <= CHUNK) or (kind == RESIZE and size == SIZE.size)
-                or (kind in (RUN_JOB, CANCEL_JOB, RUN_SHELL) and size == 1)):
+                or (kind in (RUN_JOB, CANCEL_JOB, RUN_SHELL) and size == 1) or (kind == RUN_WEB and size == 2)):
             raise ValueError("invalid Linux console frame")
         end = HEADER.size + size
         if len(pending) < end:
@@ -38,9 +39,23 @@ def handle_frames(pending, input_data, resize, control):
             if not 2 <= columns <= 500 or not 2 <= rows <= 300:
                 raise ValueError("invalid Linux console dimensions")
             resize(columns, rows)
+        elif kind == RUN_WEB:
+            port = int.from_bytes(pending[HEADER.size:end], 'little')
+            if port < 1024:
+                raise ValueError('invalid Linux app port')
+            control(kind, port)
         else:
             control(kind)
         del pending[:end]
+
+
+def web_listener(lines, port, owner):
+    # Only expose a listener from the unprivileged workspace namespace. Shell
+    # UIDs are disjoint. /proc/net/tcp uses little-endian IPv4 on our ARM guest.
+    endpoints = {f'{address}:{port:04X}' for address in ('00000000', '0F02000A')}
+    listeners = [row[7] for row in map(str.split, lines)
+                 if len(row) > 7 and row[1] in endpoints and row[3] == '0A']
+    return bool(listeners) and all(uid == str(owner) for uid in listeners)
 
 
 def shell(serial, mapped):
@@ -197,6 +212,9 @@ def main():
     shell_pid, master = start_shell(serial, window)
     frames, to_shell, to_host = bytearray(), bytearray(), bytearray()
     job = job_done = job_output = shared = None
+    web_port = 0
+    web_ready = False
+    next_web_check = 0.0
     background = set()
     ready = editing = False
     last_input = 0.0
@@ -261,9 +279,10 @@ def main():
         flush_disk("/dev/vdb")
         to_host.extend(HEADER.pack(RUN_JOB, 1) + bytes([0]))
 
-    def control(kind):
-        nonlocal job, job_done, job_output, shared
+    def control(kind, port=0):
+        nonlocal job, job_done, job_output, shared, web_port, web_ready, next_web_check
         if kind == CANCEL_JOB:
+            web_port = 0
             if job is not None:
                 kill_process(job)
             elif shared is not None:
@@ -272,12 +291,13 @@ def main():
         if job is not None or shared is not None:
             raise RuntimeError("job already active")
         flush_disk("/dev/vdb")
-        if kind == RUN_JOB:
+        if kind in (RUN_JOB, RUN_WEB):
             try:
                 reader, writer = os.pipe()
                 try:
                     job, job_done = start_job(writer)
                     job_output = reader
+                    web_port, web_ready, next_web_check = port, False, 0.0
                 except BaseException:
                     os.close(reader)
                     raise
@@ -317,7 +337,25 @@ def main():
         reads.extend(background)
         writes = ([serial] if ready and to_host else []) + ([master] if to_shell else [])
         check_exit = not ready or (shared is not None and shared.cancelled_at is not None)
-        readable, writable, _ = select.select(reads, writes, [], delay or (0.05 if check_exit else None))
+        timeout = delay or (0.05 if check_exit else None)
+        if web_port:
+            now = time.monotonic()
+            if now >= next_web_check:
+                from linux_job import GUEST_USER
+                try:
+                    with open('/proc/net/tcp', encoding='ascii') as table:
+                        listening = web_listener(table, web_port, GUEST_USER)
+                    if listening != web_ready:
+                        web_ready = listening
+                        output(bytes([1 if listening else 2]), RUN_WEB)
+                        if not listening:
+                            web_port = 0
+                except OSError:
+                    output(bytes([3]), RUN_WEB)
+                    web_port = 0
+                next_web_check = now + (1.0 if web_ready else 0.2)
+            timeout = min(timeout if timeout is not None else 1.0, max(0.0, next_web_check - now))
+        readable, writable, _ = select.select(reads, writes, [], timeout)
         for fd in writable:
             target = to_host if fd == serial else to_shell
             try:
@@ -341,6 +379,7 @@ def main():
                 _, status = os.waitpid(job, 0)
                 os.close(job_done)
                 job = job_done = None
+                web_port = 0
                 flush_disk("/dev/vdc")
                 flush_disk("/dev/vdb")
                 to_host.extend(HEADER.pack(RUN_JOB, 1) + bytes([0 if status == 0 else 1]))

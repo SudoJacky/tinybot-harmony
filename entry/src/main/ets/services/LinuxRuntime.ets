@@ -11,7 +11,8 @@ import { Cancellation, RunCancelledError } from './Cancellation';
 import { LinuxControl } from './LinuxControl';
 import { linuxImageSize, prepareLinuxImages } from './LinuxAssets';
 import { createLinuxDisks, LINUX_TREE_OFFSET, readLinuxResponse, resetLinuxDisk, writeLinuxRequest } from './LinuxExchange';
-import { LinuxSerial, LinuxSerialEvents } from './LinuxSerial';
+import { LinuxWebOptions, validateWebOptions, verifyWebAddress, WEB_LOOPBACK, webUrl } from './LinuxWeb';
+import { LinuxSerial, LinuxSerialEvents, WebLaunch } from './LinuxSerial';
 import { LinuxWorkspace, LinuxWorkspaceScope } from './LinuxWorkspace';
 import { StreamingJobWorkspace } from './WorkspaceFiles';
 import { LinuxFile, LinuxFileOptions, LinuxTransfer } from './LinuxTransfer';
@@ -55,7 +56,7 @@ export interface LinuxJob extends LinuxFileOptions {
 }
 
 interface GuestRequest {
-  language: string; source: string; args?: Object; inputs?: LinuxFile[]; outputs?: string[];
+  language: string; source: string; args?: Object; webPort?: number; inputs?: LinuxFile[]; outputs?: string[];
   projectBytes?: number; mountBytes?: number;
 }
 interface GuestResponse {
@@ -85,6 +86,7 @@ export interface LinuxRuntimeSnapshot {
   queued: LinuxTask[];
   stopping: boolean;
   terminalInUse: boolean;
+  webAddress: string;
   fault: string;
   settingsError: string;
   prewarmPaused: boolean;
@@ -115,6 +117,7 @@ class LinuxRuntime {
   private diskBytes: number = 0;
   private boot?: Promise<void>;
   private starting: boolean = false;
+  private webAddress: string = '';
   private terminalInUse: boolean = false;
   private fault: string = '';
   private startupResult?: (error?: Error) => void;
@@ -165,7 +168,7 @@ class LinuxRuntime {
 
   snapshot(): LinuxRuntimeSnapshot {
     return { available: this.available, ready: this.store !== undefined, saving: this.saving, separateProcess: this.separateProcess,
-      running: this.queue.running, queued: this.queue.queued, terminalInUse: this.terminalInUse,
+      running: this.queue.running, queued: this.queue.queued, terminalInUse: this.terminalInUse, webAddress: this.webAddress,
       active: this.queue.running ? 'tool' : this.starting ? 'warm-up' : undefined,
       stopping: this.queue.stopping, fault: this.fault, settingsError: this.settingsError, prewarmPaused: this.prewarmPaused,
       history: this.history, assetsReady: this.assetsReady, memoryInUse: this.memoryInUse, networkInUse: this.networkInUse,
@@ -423,8 +426,14 @@ class LinuxRuntime {
   }
 
   async runTool(context: common.Context, job: LinuxJob, files: StreamingJobWorkspace, parent: Cancellation,
-    scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void): Promise<LinuxReceipt> {
+    scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void, web?: LinuxWebOptions): Promise<LinuxReceipt> {
     const transfer = new LinuxTransfer(job);
+    if (web) {
+      validateWebOptions(web);
+      if (job.session === 'terminal' || transfer.outputs.length) { throw new Error(t('Web 应用仅支持独立脚本和输入文件。')); }
+      if (!this.settings.allowNetwork) { throw new Error(t('请先在沙盒管理中允许联网。')); }
+      if (this.networkInUse === false) { throw new Error(t('联网设置将在应用重启后生效。')); }
+    }
     return this.withRuntime<LinuxReceipt>(parent, job, scope, async (signal) => {
       if (job.session === 'terminal' && (transfer.inputs.length || transfer.outputs.length)) {
         throw new ToolFailure('INVALID_ARGUMENTS', 'File transfers require a workspace task.', 'use_workspace');
@@ -435,8 +444,55 @@ class LinuxRuntime {
       if (transfer.outputs.length && (!this.settings.allowOutput || !files)) {
         throw new ToolFailure('PERMISSION_DENIED', t('Linux 沙盒未获准向工作区导出文件。'), 'check_permissions');
       }
+      if (web) { return this.serve(context, job, signal, transfer, files, output, web); }
       return this.execute(context, job, signal, transfer, files, scope, output);
-    });
+    }, web !== undefined);
+  }
+
+  private async serve(context: common.Context, job: LinuxJob, signal: Cancellation, transfer: LinuxTransfer,
+    files: StreamingJobWorkspace, output: ((frame: Uint8Array) => void) | undefined, options: LinuxWebOptions): Promise<LinuxReceipt> {
+    let attempted = false;
+    let closed = false;
+    let timer = -1;
+    const launch: WebLaunch = { port: options.guestPort, listen: async (stop: (error: Error) => void) => {
+      await verifyWebAddress(options);
+      signal.check();
+      attempted = true;
+      await this.control.setForward(options, true);
+      signal.check();
+      this.webAddress = webUrl(options);
+      this.publish();
+      Diagnostics.log('info', 'linux-runtime', 'web_started', {});
+      if (options.address !== WEB_LOOPBACK) {
+        const check = (): void => {
+          verifyWebAddress(options).then(() => {
+            if (!closed) { timer = setTimeout(check, 3000); }
+          }, (error: Error) => { if (!closed) { stop(error); } });
+        };
+        timer = setTimeout(check, 3000);
+      }
+    } };
+    try {
+      // No implicit project directory, mounted folders or output publication for servers.
+      const receipt = await this.execute(context, job, signal, transfer, files, undefined, output, launch);
+      if (!this.webAddress) { throw new Error(t('脚本已退出，未检测到 Web 服务。')); }
+      return receipt;
+    } finally {
+      closed = true;
+      clearTimeout(timer);
+      if (attempted) {
+        try {
+          await this.control.setForward(options, false);
+          this.webAddress = '';
+          Diagnostics.log('info', 'linux-runtime', 'web_stopped', {});
+        } catch (error) {
+          // Do not let a later job inherit a listener whose removal was not acknowledged.
+          const failure = new Error(t('无法确认端口已关闭，请完全退出应用。') + ' ' + (error as Error).message);
+          this.fail(failure);
+          throw failure;
+        }
+      }
+    }
   }
 
   // Exercise the same serial channel as AI tasks without opening a user's workspace or shell.
@@ -456,7 +512,7 @@ class LinuxRuntime {
   }
 
   private async withRuntime<T>(parent: Cancellation, job: LinuxJob, scope: LinuxWorkspaceScope | undefined,
-    operation: (signal: Cancellation) => Promise<T>): Promise<T> {
+    operation: (signal: Cancellation) => Promise<T>, web: boolean = false): Promise<T> {
     parent.check();
     if (!this.available || !this.store || !this.settings.enabled) {
       throw new ToolFailure('TOOL_UNAVAILABLE', t('Linux 沙盒不可用或已停用。'), 'check_available_tools');
@@ -465,7 +521,7 @@ class LinuxRuntime {
     if (this.saving) { throw new ToolFailure('BUSY', t('请等待当前沙盒操作结束。'), 'wait_then_check'); }
     this.validateMemory(this.memoryInUse ?? this.settings.memoryMiB);
     const task: LinuxTask = { id: ++this.nextTaskId, threadId: scope?.threadId ?? scope?.id ?? '', callId: job.callId ?? '',
-      language: job.language, terminal: job.session === 'terminal', queuedAt: Date.now() };
+      language: job.language, terminal: job.session === 'terminal', web: web, queuedAt: Date.now() };
     return this.queue.run<T>(task, parent, (signal) => this.runActive<T>(task, signal, operation));
   }
 
@@ -496,8 +552,8 @@ class LinuxRuntime {
   }
 
   private async execute(context: common.Context, job: LinuxJob, signal: Cancellation, transfer: LinuxTransfer, files?: StreamingJobWorkspace,
-    scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void): Promise<LinuxReceipt> {
-    const request: GuestRequest = { language: job.language, source: job.source, args: job.args };
+    scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void, web?: WebLaunch): Promise<LinuxReceipt> {
+    const request: GuestRequest = { language: job.language, source: job.source, args: job.args, webPort: web?.port };
     if (transfer.outputs.length) { request.outputs = transfer.guestOutputs; }
     const shared = job.session === 'terminal';
     const workspace = !shared && scope ? new LinuxWorkspace(context, scope) : undefined;
@@ -525,7 +581,7 @@ class LinuxRuntime {
       await writeLinuxRequest(fd, JSON.stringify(request));
       signal.check();
       this.terminalInUse = shared;
-      try { this.publish(); await this.serial.runJob(signal, this.settings.timeoutSeconds, shared, output); }
+      try { this.publish(); await this.serial.runJob(signal, this.settings.timeoutSeconds, shared, output, web); }
       finally { this.terminalInUse = false; this.publish(); }
       signal.check();
       const json = await readLinuxResponse(fd);

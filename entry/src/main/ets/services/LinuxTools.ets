@@ -7,6 +7,7 @@ import { ToolFailure } from '../model/ToolFailure';
 import { AgentTools, ToolInvocationContext } from './AgentLoop';
 import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
+import { LinuxWebOptions } from './LinuxWeb';
 import { LinuxWorkspaceScope } from './LinuxWorkspace';
 import { StreamingJobWorkspace } from './WorkspaceFiles';
 import { LINUX_FILE_COUNT } from './LinuxTransfer';
@@ -82,23 +83,23 @@ export class LinuxTools implements AgentTools {
     return this.run(call, cancellation, context?.execution, context?.reportProgress);
   }
 
-  runScript(execution: ToolExecution, cancellation: Cancellation): Promise<string> {
-    return this.run(execution.call, cancellation, execution);
+  runScript(execution: ToolExecution, cancellation: Cancellation, web?: LinuxWebOptions): Promise<string> {
+    return this.run(execution.call, cancellation, execution, undefined, web);
   }
 
   private async run(call: ToolCall, cancellation: Cancellation, execution?: ToolExecution,
-    reportProgress?: () => void): Promise<string> {
+    reportProgress?: () => void, web?: LinuxWebOptions): Promise<string> {
     cancellation.check();
     if (call.function.name !== 'run_linux') {
       throw new ToolFailure('TOOL_UNAVAILABLE', 'Linux runtime cannot execute this tool.', 'check_available_tools');
     }
     // Reserve inline jobs in submission order before yielding to other callers.
     return withLinuxJob(call.function.arguments, this.files, cancellation,
-      (job: LinuxJob) => this.runPrepared(job, call.id, cancellation, execution, reportProgress), this.approval, this.skills);
+      (job: LinuxJob) => this.runPrepared(job, call.id, cancellation, execution, reportProgress, web), this.approval, this.skills);
   }
 
   private async runPrepared(job: LinuxJob, callId: string, cancellation: Cancellation, execution?: ToolExecution,
-    reportProgress?: () => void): Promise<string> {
+    reportProgress?: () => void, web?: LinuxWebOptions): Promise<string> {
     job.callId = callId;
     if (!execution) { return JSON.stringify(await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope)); }
     // Tool execution starts after approval, including for commands that never print.
@@ -119,7 +120,7 @@ export class LinuxTools implements AgentTools {
       const receipt = await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope, (frame: Uint8Array) => {
         pending += decoder.decodeToString(frame, { stream: true });
         if (timer === -1) { timer = setTimeout(flush, 120); }
-      });
+      }, web);
       return JSON.stringify(receipt);
     } finally {
       clearTimeout(timer);

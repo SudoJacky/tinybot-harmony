@@ -1,0 +1,48 @@
+import { t } from '../model/I18n';
+import { defaultLanAddress, privateLanAddress } from './LanAddress';
+
+export const WEB_LOOPBACK: string = '127.0.0.1';
+
+export interface LinuxWebOptions {
+  readonly address: string;
+  readonly hostPort: number;
+  readonly guestPort: number;
+}
+
+export function webUrl(options: LinuxWebOptions): string {
+  return 'http://' + options.address + ':' + options.hostPort + '/';
+}
+
+function validPort(value: number): boolean {
+  return Number.isInteger(value) && value >= 1024 && value <= 65535;
+}
+
+// HMP has a text-based command parser. Only canonical, typed numbers and IPv4
+// literals may cross this boundary, even if a future caller bypasses the UI.
+export function validateWebOptions(options: LinuxWebOptions): void {
+  if (!validPort(options.guestPort) || !validPort(options.hostPort)) {
+    throw new Error(t('端口必须是 1024 到 65535 之间的整数。'));
+  }
+  const host = options.address;
+  if (host !== WEB_LOOPBACK && (!privateLanAddress(host) || host.split('.').some((part) => String(Number(part)) !== part))) {
+    throw new Error(t('请选择可用的局域网地址。'));
+  }
+}
+
+export async function webOptions(host: string, guest: string, lan: boolean): Promise<LinuxWebOptions> {
+  if (!/^[1-9]\d{3,4}$/.test(host) || !/^[1-9]\d{3,4}$/.test(guest)) {
+    throw new Error(t('端口必须是 1024 到 65535 之间的整数。'));
+  }
+  const options: LinuxWebOptions = {
+    address: lan ? await defaultLanAddress() : WEB_LOOPBACK, hostPort: Number(host), guestPort: Number(guest)
+  };
+  validateWebOptions(options);
+  return options;
+}
+
+export async function verifyWebAddress(options: LinuxWebOptions): Promise<void> {
+  validateWebOptions(options);
+  if (options.address !== WEB_LOOPBACK && options.address !== await defaultLanAddress()) {
+    throw new Error(t('局域网已变化，请重新启动 Web 应用。'));
+  }
+}

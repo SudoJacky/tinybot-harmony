@@ -1,11 +1,14 @@
 import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { socket } from '@kit.NetworkKit';
+import { LinuxWebOptions, validateWebOptions } from './LinuxWeb';
 
 interface QmpError { desc: string; }
-interface QmpMessage { QMP?: Object; event?: string; id?: number; error?: QmpError; }
+interface QmpMessage { return?: Object; QMP?: Object; event?: string; id?: number; error?: QmpError; }
 interface QmpLinkArguments { name: string; up: boolean; }
-interface QmpCommand { execute: string; id: number; arguments?: QmpLinkArguments; }
+interface MonitorArguments { 'command-line': string; }
+type QmpArguments = QmpLinkArguments | MonitorArguments;
+interface QmpCommand { execute: string; id: number; arguments?: QmpArguments; }
 
 function pause(): Promise<void> { return new Promise<void>((resolve) => setTimeout(resolve, 30)); }
 
@@ -67,7 +70,7 @@ export class LinuxControl {
     return this.reply;
   }
 
-  private async command(name: string, args?: QmpLinkArguments): Promise<void> {
+  private async command(name: string, args?: QmpArguments): Promise<QmpMessage> {
     if (!this.client || this.fault) { throw new Error(this.fault || 'Linux control socket is unavailable'); }
     this.reply = undefined;
     const cmd: QmpCommand = { execute: name, id: ++this.sequence, arguments: args };
@@ -75,6 +78,7 @@ export class LinuxControl {
     await this.until(() => this.reply !== undefined, 5000, name);
     const message = this.lastReply();
     if (message.error) { throw new Error('QMP ' + name + ': ' + message.error.desc); }
+    return message;
   }
 
   async connect(dir: string): Promise<void> {
@@ -103,6 +107,22 @@ export class LinuxControl {
 
   async setRunning(running: boolean): Promise<void> {
     await this.command(running ? 'cont' : 'stop');
+  }
+
+  // Avoid -netdev hostfwd at boot. An occupied host port must fail only this launch.
+  async setForward(options: LinuxWebOptions, open: boolean): Promise<void> {
+    validateWebOptions(options);
+    const endpoint = 'tcp:' + options.address + ':' + options.hostPort;
+    const command = open ? 'hostfwd_add tinybot-net ' + endpoint + '-10.0.2.15:' + options.guestPort :
+      'hostfwd_remove tinybot-net ' + endpoint;
+    const args: MonitorArguments = { 'command-line': command };
+    const result = (await this.command('human-monitor-command', args)).return;
+    if (typeof result !== 'string') { throw new Error('Missing Linux port forwarding response'); }
+    const reply = result.trim();
+    if (open ? reply !== '' : reply !== 'host forwarding rule for ' + endpoint + ' removed' &&
+      reply !== 'host forwarding rule for ' + endpoint + ' not found') {
+      throw new Error('Linux port forwarding failed: ' + reply.slice(0, 300));
+    }
   }
 
   async setNetwork(online: boolean): Promise<void> {

@@ -22,6 +22,9 @@ const terminalInput = [];
 let beforeGuestReady;
 const power = [];
 const links = [];
+const forwards = [];
+let webReady = true;
+let forwardFailure;
 const MIB = 1024 * 1024;
 const TREE_OFFSET = 4 * MIB;
 const LARGE_FILE = Buffer.alloc(5 * MIB + 42, 0x65);
@@ -130,6 +133,7 @@ const native = {
 };
 
 const platform = {
+  '@kit.NetworkKit': { connection: {} },
   '@kit.AbilityKit': { bundleManager: { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 },
     getBundleInfoForSelf: async () => ({ updateTime: installTime }) } },
   '@kit.ArkData': { preferences: { getPreferencesSync: () => store } },
@@ -191,14 +195,20 @@ const platform = {
     async connect(dir) { assert.ok(files.has(dir + '/exchange')); }
     async setRunning(running) { power.push(running); if (running) { if (beforeGuestReady) await beforeGuestReady(); serialEvents.ready(); } }
     async setNetwork(online) { links.push(online); }
+    async setForward(options, open) {
+      forwards.push({ open, ...options });
+      if (open === forwardFailure) throw new Error('forwarding failed');
+    }
   } },
   './LinuxSerial': { LinuxSerial: class {
     constructor(events) { this.events = events; }
     async connect(path) { this.dir = path.slice(0, -4); serialEvents = this.events; }
     async close() {}
+    fail(error) { this.events.failed(error); }
     async input(value) { terminalInput.push(value); }
-    async runJob(signal, seconds, shared) {
+    async runJob(signal, seconds, shared, output, web) {
       jobs.push({ seconds, shared });
+      if (web && webReady) { assert.equal(web.port, 8000); await web.listen(assert.fail); }
       if (nativeStarted) {
         const notify = nativeStarted;
         nativeStarted = undefined;
@@ -566,6 +576,12 @@ async function main() {
   await skillRun();
   assert.equal(requests.at(-1).source, 'echo abc');
   assert.equal(requests.at(-1).language, 'shell');
+  const web = { address: '127.0.0.1', hostPort: 8080, guestPort: 8000 };
+  const appJob = { language: 'python', source: 'server', session: 'workspace' };
+  await assert.rejects(linuxRuntime.runTool(context, appJob, workspace, new Cancellation(), undefined, undefined, web), /重启|restart|relaunch/);
+  for (const hidden of [{ web }, { webPort: 8000 }, { port: 8000 }, { forward: true }]) {
+    await assert.rejects(catalog.execute(call(hidden), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
+  }
   deviceInfo.deviceType = 'tablet';
   modules.delete(runtimeModule);
   const restored = load(runtimeModule).linuxRuntime;
@@ -632,6 +648,42 @@ async function main() {
   await restored.runConsole(context, { ready() {}, failed: assert.fail,
     output: block => history.push(Buffer.from(block)) }, wrappedView);
   assert.deepEqual(Buffer.concat(history), over.subarray(61));
+
+  const runServer = (job = appJob) => restored.runTool(context, job, workspace, new Cancellation(), scope, undefined, web);
+  await restored.save({ allowNetwork: false });
+  await assert.rejects(runServer(), /network|联网/);
+  await restored.save({ allowNetwork: true });
+  await assert.rejects(runServer({ ...appJob, outputPath: 'public' }), /input|独立/);
+  await assert.rejects(runServer({ ...appJob, session: 'terminal' }), /input|独立/);
+  webReady = false;
+  await assert.rejects(runServer(), /未检测|exited/);
+  assert.equal(forwards.length, 0);
+  assert.equal(requests.at(-1).webPort, web.guestPort);
+  assert.equal(requests.at(-1).project, undefined, 'Servers must not inherit a project directory');
+  assert.equal(requests.at(-1).mounts, undefined);
+  webReady = true;
+  forwardFailure = true;
+  await assert.rejects(runServer(), /forwarding failed/);
+  assert.deepEqual(forwards.map(item => item.open), [true, false]);
+  assert.equal(restored.snapshot().webAddress, '');
+  forwardFailure = undefined;
+  const serving = new Promise(resolve => { nativeStarted = resolve; });
+  const server = runServer();
+  await serving;
+  assert.equal(restored.snapshot().webAddress, 'http://127.0.0.1:8080/');
+  await assert.rejects(runServer(), { code: 'BUSY' });
+  await assert.rejects(restored.runTool(context, appJob, workspace, new Cancellation()), { code: 'BUSY' });
+  assert.equal(restored.snapshot().queued.length, 0);
+  restored.stop();
+  await assert.rejects(server, RunCancelledError);
+  assert.equal(restored.snapshot().webAddress, '');
+  await runServer();
+  assert.deepEqual(forwards.map(item => item.open), [true, false, true, false, true, false]);
+  forwardFailure = false;
+  await assert.rejects(runServer(), /端口|port/);
+  assert.match(restored.snapshot().fault, /端口|port/);
+  assert.equal(restored.toolEnabled, false);
+  forwardFailure = undefined;
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));

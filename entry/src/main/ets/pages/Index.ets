@@ -1,3 +1,4 @@
+import { LinuxWebOptions } from '../services/LinuxWeb';
 import { DeviceGroup } from '../services/DeviceGroup';
 import { CollaborationHistoryEntry, GroupDevice } from '../model/DeviceCollaboration';
 import { deviceFormIcon, IS_PC, localDeviceIcon } from '../common/DeviceForm';
@@ -1585,7 +1586,7 @@ struct Index {
     } catch (error) { script.error = (error as Error).message; }
   }
 
-  private async runLinuxScript(script: LinuxScript): Promise<void> {
+  private async runLinuxScript(script: LinuxScript, web?: LinuxWebOptions): Promise<void> {
     const desk = this.linuxDesk;
     const owner = desk.workspaceId;
     if (script.saving || !this.canEditLinux()) { return; }
@@ -1593,7 +1594,7 @@ struct Index {
     try {
       this.getUIContext().getFocusController().clearFocus();
       const actions = new LinuxScriptActions(this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, desk);
-      const published = await actions.run(desk, script);
+      const published = await actions.run(desk, script, web);
       if (published && owner === this.workspaceOwnerId) { this.linuxFilesChanged++; }
     } catch (error) {
       if (desk.script === script && desk.tab === 'script') { script.error = (error as Error).message; }
@@ -1626,7 +1627,7 @@ struct Index {
       workspaceId: this.app.ready ? this.app.activeWorkspaceId : '', writable: this.canEditLinux(),
       canAsk: !this.remoteChat.device && this.app.canQueueInput,
       onEdit: (script: LinuxScript) => this.editLinuxScript(script),
-      onSave: () => this.saveLinuxScript(), onRun: (script: LinuxScript) => this.runLinuxScript(script),
+      onSave: () => this.saveLinuxScript(), onRun: (script: LinuxScript, web?: LinuxWebOptions) => this.runLinuxScript(script, web),
       onAsk: (text: string) => this.quoteLinux(text),
       onFocusChange: (focused: boolean) => { this.linuxFocus = focused; },
       tabbed: place === 'detail' && (this.largeScreen || this.workbench().docked),

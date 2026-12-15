@@ -87,6 +87,34 @@ async function main() {
   await privateJob;
   assert.deepEqual(transcript, ['BC', 'E']);
   assert.equal(output.at(-1).toString(), 'D');
+  const web = new Cancellation();
+  let releaseOpening;
+  const serving = stream.runJob(web, 30, false, record, { port: 8000, listen() {
+    return new Promise(resolve => { releaseOpening = resolve; });
+  } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...tty.sent.at(-1)], [7, 2, 0, 0x40, 0x1f]);
+  tty.emit([6, 1, 0, 1]);
+  assert.equal(releaseOpening, undefined, 'Script output cannot announce a listener');
+  tty.emit([7, 1]); tty.emit([0, 1]);
+  assert.equal(typeof releaseOpening, 'function');
+  web.cancel();
+  let settled = false;
+  const stopped = assert.rejects(serving, { code: 'CANCELLED' }).then(() => { settled = true; });
+  tty.emit([3, 1, 0, 1]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false, 'Cleanup must wait for an in-flight port open');
+  releaseOpening(); await stopped;
+  const rejected = stream.runJob(new Cancellation(), 30, false, record, { port: 8000,
+    async listen() { throw new Error('Port already in use'); } });
+  tty.emit([7, 1, 0, 1]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...tty.sent.at(-1)], [4, 1, 0, 0]);
+  tty.emit([3, 1, 0, 1]);
+  await assert.rejects(rejected, /Port already in use/);
+  const lost = stream.runJob(new Cancellation(), 30, false, record, { port: 8000, async listen() {} });
+  tty.emit([7, 1, 0, 1, 7, 1, 0, 2, 3, 1, 0, 1]);
+  await assert.rejects(lost, /listener closed/);
   const busy = stream.runJob(new Cancellation(), 30, true);
   await new Promise(resolve => setImmediate(resolve));
   tty.emit([3, 1, 0, 2]);
@@ -138,6 +166,45 @@ async function main() {
   assert.deepEqual(JSON.parse(qmp.sent.at(-1)), { execute: 'set_link', id: 4, arguments: { name: 'tinybot-net', up: false } });
   qmp.emit(Buffer.from('{"id":4,"return":{}}\n'));
   await disconnect;
+  const { webOptions, webUrl, verifyWebAddress } = load(path.join(root, 'services/LinuxWeb'));
+  const local = await webOptions('8080', '8000', false);
+  assert.equal(webUrl(local), 'http://127.0.0.1:8080/');
+  for (const address of ['0.0.0.0', '10.01.2.3', '10.0.0.1234', '8.8.8.8', '::1', '127.0.0.1\nquit', '192.168.2.1 extra']) {
+    await assert.rejects(control.setForward({ ...local, address }, true));
+  }
+  for (const invalid of [-1, 0, 80, 1234.5, 65536, '8080-:22']) {
+    await assert.rejects(control.setForward({ ...local, hostPort: invalid }, true));
+    await assert.rejects(control.setForward({ ...local, guestPort: invalid }, false));
+  }
+  assert.equal(qmp.sent.length, 4);
+  let address = '192.168.1.20'; let bearer = 1;
+  platform['@kit.NetworkKit'].connection = {
+    NetBearType: { BEARER_WIFI: 1, BEARER_ETHERNET: 2 }, async getDefaultNet() { return { netId: 5 }; },
+    async getNetCapabilities() { return { bearerTypes: [bearer] }; },
+    async getConnectionProperties() { return { linkAddresses: [{ address: { address } }] }; }
+  };
+  const lan = await webOptions('8181', '8000', true);
+  assert.equal(webUrl(lan), 'http://192.168.1.20:8181/');
+  await verifyWebAddress(lan);
+  address = '192.168.2.20';
+  await assert.rejects(verifyWebAddress(lan));
+  bearer = 0;
+  await assert.rejects(webOptions('8181', '8000', true));
+  const expose = control.setForward(lan, true);
+  assert.deepEqual(JSON.parse(qmp.sent.at(-1)), { execute: 'human-monitor-command', id: 5,
+    arguments: { 'command-line': 'hostfwd_add tinybot-net tcp:192.168.1.20:8181-10.0.2.15:8000' } });
+  qmp.emit(Buffer.from('{"id":5,"return":""}\n'));
+  await expose;
+  const hide = control.setForward(lan, false);
+  assert.equal(JSON.parse(qmp.sent.at(-1)).arguments['command-line'], 'hostfwd_remove tinybot-net tcp:192.168.1.20:8181');
+  qmp.emit(Buffer.from('{"id":6,"return":"host forwarding rule for tcp:192.168.1.20:8181 removed\\r\\n"}\n'));
+  await hide;
+  const conflict = control.setForward(local, true);
+  qmp.emit(Buffer.from('{"id":7,"return":"Could not set up host forwarding rule"}\n'));
+  await assert.rejects(conflict, /Could not set up/);
+  const invalidReply = control.setForward(local, false);
+  qmp.emit(Buffer.from('{"id":8,"return":{}}\n'));
+  await assert.rejects(invalidReply, /Missing Linux/);
   const interruptedControl = control.setRunning(true);
   await tick(); await qmp.close();
   await assert.rejects(interruptedControl, /closed its control connection/);

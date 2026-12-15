@@ -81,6 +81,32 @@ class GuestAppsTest(unittest.TestCase):
             with self.subTest(invalid=type(invalid)), self.assertRaises(ValueError):
                 environment({"args": invalid})
 
+    def test_web_job(self):
+        job = guest('job')
+        environment = job['job_environment']
+        self.assertNotIn('PORT', environment({}))
+        self.assertEqual(environment({'webPort': 8123})['PORT'], '8123')
+        for invalid in (True, 80, 65536, '8080'):
+            with self.assertRaises(ValueError):
+                environment({'webPort': invalid})
+        console = guest('console')
+        calls = []
+        pending = bytearray([7, 2, 0, 0x40])
+        control = lambda *args: calls.append(args)
+        console['handle_frames'](pending, None, None, control)
+        self.assertEqual(calls, [])
+        pending.append(0x1f)
+        console['handle_frames'](pending, None, None, control)
+        self.assertEqual(calls, [(7, 8000)])
+        row = ' 0: 00000000:1F40 00000000:0000 0A 0:0 0:0 0 65534 0 123'
+        listener = console['web_listener']
+        self.assertTrue(listener([row], 8000, job['GUEST_USER']))
+        self.assertTrue(listener([row.replace('00000000:', '0F02000A:')], 8000, 65534))
+        self.assertFalse(listener([row], 8001, 65534))
+        for wrong in (row.replace('65534', '65533'), row.replace('00000000:', '0100007F:'), row.replace('0A', '01')):
+            self.assertFalse(listener([wrong], 8000, 65534))
+        self.assertFalse(listener([row, row.replace('65534', '65533')], 8000, 65534))
+
     def test_info(self):
         with patch.dict(os.environ, {"TINYBOT_PROJECT_DIR": "/private/not-for-logs", "SECRET": "not-for-logs"}):
             info = guest("info")["capabilities"]()

@@ -8,6 +8,11 @@ const READY: number[] = [84, 66, 67, 50]; // TBC2
 const CHUNK: number = 16384;
 const INPUT_LIMIT: number = 128 * 1024;
 
+export interface WebLaunch {
+  port: number;
+  listen: (stop: (error: Error) => void) => Promise<void>;
+}
+
 export interface LinuxSerialEvents {
   ready: () => void;
   output: (bytes: Uint8Array, history?: boolean) => void;
@@ -26,6 +31,7 @@ export class LinuxSerial {
   private payload?: Uint8Array;
   private payloadBytes: number = 0;
   private jobOutput?: (frame: Uint8Array) => void;
+  private webStatus?: (status: number) => void;
   private jobDone?: (error?: Error, busy?: string) => void;
   private events: LinuxSerialEvents;
 
@@ -58,7 +64,7 @@ export class LinuxSerial {
       }
       const kind = this.header[0];
       const size = this.header[1] | (this.header[2] << 8);
-      if (!((kind === 1 || kind === 6) && size > 0 && size <= CHUNK || kind === 3 && size === 1)) {
+      if (!((kind === 1 || kind === 6) && size > 0 && size <= CHUNK || (kind === 3 || kind === 7) && size === 1)) {
         this.fail(new Error('Invalid Linux runtime frame'));
         return;
       }
@@ -81,6 +87,10 @@ export class LinuxSerial {
       this.headerBytes = 0;
       if (kind === 1) { this.events.output(frame); }
       else if (kind === 6) { this.jobOutput?.(frame); }
+      else if (kind === 7) {
+        if (!this.webStatus) { this.fail(new Error('Unexpected Linux listener status')); return; }
+        this.webStatus(frame[0]);
+      }
       else if (this.jobDone) {
         const status = frame[0];
         if (status > 4) { this.fail(new Error('Invalid Linux task status')); return; }
@@ -155,10 +165,12 @@ export class LinuxSerial {
     this.events.failed(error);
   }
 
-  async runJob(signal: Cancellation, seconds: number, shared: boolean, output?: (frame: Uint8Array) => void): Promise<void> {
+  async runJob(signal: Cancellation, seconds: number, shared: boolean, output?: (frame: Uint8Array) => void,
+    web?: WebLaunch): Promise<void> {
     signal.check();
     if (!this.ready || this.stopping || this.jobDone) { throw new Error('Linux job channel unavailable'); }
     let abort: Error | undefined;
+    let opening: Promise<void> | undefined;
     let watchdog: number = -1;
     let disconnect: () => void = () => {};
     const control = (kind: number): void => {
@@ -170,7 +182,9 @@ export class LinuxSerial {
       control(4);
       watchdog = setTimeout(() => this.fail(new Error('Linux did not acknowledge cancellation')), 10000);
     };
-    const timeout = setTimeout(() => cancel(new Error('Linux task exceeded ' + seconds + ' seconds')), seconds * 1000);
+    const timeout = setTimeout(() => cancel(new Error(web ?
+      'Linux web app did not listen on 0.0.0.0:' + web.port + ' within ' + seconds + ' seconds' :
+      'Linux task exceeded ' + seconds + ' seconds')), seconds * 1000);
     try {
       await new Promise<void>((resolve, reject) => {
         this.jobOutput = (frame: Uint8Array): void => {
@@ -179,16 +193,33 @@ export class LinuxSerial {
         };
         this.jobDone = (error?: Error, busy?: string): void => {
           this.jobOutput = undefined;
+          this.webStatus = undefined;
           this.jobDone = undefined;
           if (abort || error) { reject(abort ?? error); }
           else if (busy) { reject(new ToolFailure('BUSY', busy, 'wait_then_check')); }
           else { resolve(); }
         };
-        control(shared ? 5 : 3);
+        if (web) {
+          // Only a trusted supervisor frame can remove the normal task deadline.
+          this.webStatus = (status: number): void => {
+            if (abort) { return; }
+            if (status !== 1 || opening) {
+              cancel(new Error(status === 2 ? 'Linux web listener closed' : 'Linux web listener check failed'));
+              return;
+            }
+            clearTimeout(timeout);
+            opening = web.listen(cancel).catch((error: Error) => cancel(error));
+          };
+          this.queue(7, new Uint8Array([web.port & 255, web.port >> 8])).catch((error: Error) => this.fail(error));
+        } else { control(shared ? 5 : 3); }
         disconnect = signal.onCancel(() => cancel(new Error('Linux job cancelled')));
       });
     } catch (error) { signal.check(); throw error as Error; }
-    finally { disconnect(); clearTimeout(timeout); clearTimeout(watchdog); }
+    finally {
+      disconnect(); clearTimeout(timeout); clearTimeout(watchdog);
+      // Never remove a rule before an in-flight hostfwd_add has settled.
+      await opening;
+    }
   }
 
   async close(): Promise<void> {

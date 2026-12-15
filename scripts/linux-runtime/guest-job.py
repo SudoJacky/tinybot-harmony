@@ -228,8 +228,14 @@ def job_environment(request):
     encoded = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     if len(encoded.encode("utf-8")) > 16384:
         raise ValueError("args exceed 16 KiB")
-    return {"PATH": "/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8",
-            "TINYBOT_ARGS": encoded}
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8",
+           "TINYBOT_ARGS": encoded}
+    if "webPort" in request:
+        port = request["webPort"]
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise ValueError("invalid web app port")
+        env["PORT"] = str(port)
+    return env
 
 
 def run_job(request, disk, output=None):

@@ -1,3 +1,4 @@
+import { LinuxWebOptions } from '../services/LinuxWeb';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
 import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
@@ -11,6 +12,7 @@ import { linuxRuntime, LinuxRuntimeSnapshot } from '../services/LinuxRuntime';
 import { LinuxFile } from '../services/LinuxTransfer';
 import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionViewModels';
 import { LinuxScript } from '../viewmodel/LinuxScript';
+import { LinuxWebLink } from './LinuxWebPanel';
 import { LinuxScriptEditor } from './LinuxScriptEditor';
 import { LinuxRecord, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview, linuxArtifacts, linuxMappings, linuxReceiptQuote, linuxRecords } from '../viewmodel/LinuxWorkbenchState';
 import { LinuxConsolePanel } from './LinuxConsolePanel';
@@ -50,6 +52,9 @@ struct TaskDetail {
   }
 
   private status(): string {
+    if (this.matches(this.runtime.running) && this.runtime.running?.web && !this.runtime.stopping) {
+      return this.runtime.webAddress ? t('Web 应用运行中') : t('正在启动 Web 应用');
+    }
     if (this.queuePosition() >= 0) { return t('排队中 · 第 {0} 项', [this.queuePosition() + 1]); }
     if (this.matches(this.runtime.running) && this.runtime.stopping) { return t('正在停止任务'); }
     if (this.execution.status === 'running' && this.execution.linuxTranscript === undefined) { return toolStatusLabel('pending'); }
@@ -110,6 +115,9 @@ struct TaskDetail {
           }
         }
       }.width('100%')
+      if (this.matches(this.runtime.running) && this.runtime.webAddress) {
+        LinuxWebLink({ url: this.runtime.webAddress })
+      }
       LinuxToolSheet({ argumentsText: this.execution.call.function.arguments, output: this.execution.output,
         status: this.execution.status, transcript: this.execution.linuxTranscript || '', embedded: true }).layoutWeight(1)
       if (this.execution.status !== 'complete' && linuxMappings(commandFrom(this.execution.call.function.arguments)).length) {
@@ -145,7 +153,7 @@ export struct LinuxWorkbenchPanel {
   private unsubscribe?: () => void;
   onEdit: (script: LinuxScript) => void = () => {};
   onSave: () => void = () => {};
-  onRun: (script: LinuxScript) => void = () => {};
+  onRun: (script: LinuxScript, web?: LinuxWebOptions) => void = () => {};
   onAsk: (text: string) => void = () => {};
   @Prop active: boolean = false;
   @Prop tabbed: boolean = false;
@@ -249,7 +257,7 @@ export struct LinuxWorkbenchPanel {
           canAsk: this.canAsk, writable: this.writable,
           onEdit: (script: LinuxScript) => this.onEdit(this.desk.script.sameJob(script) ? this.desk.script : script),
           onRun: this.onRun, onAsk: this.onAsk,
-          manual: this.desk.recentRuns().some((run: ManualRun) => run.execution.call.id === execution.call.id),
+          manual: this.desk.recentRuns().some((run: ManualRun) => !run.web && run.execution.call.id === execution.call.id),
           onBack: () => this.desk.inspect(this.thread.id) })
       }, () => this.thread.id + '-' + this.desk.revision)
     } else if (this.thread.activeLinux || this.desk.recentRuns().length || linuxRecords(this.thread.records).length) {
@@ -302,7 +310,7 @@ export struct LinuxWorkbenchPanel {
         } else if (this.desk.tab === 'script') {
           ForEach([this.desk.script], (script: LinuxScript) => {
             LinuxScriptEditor({ script: script, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
-              onNew: () => this.onEdit(new LinuxScript()), onRun: () => this.onRun(script), onSave: this.onSave,
+              onNew: () => this.onEdit(new LinuxScript()), onRun: (web?: LinuxWebOptions) => this.onRun(script, web), onSave: this.onSave,
               onManage: this.onManage, onAsk: this.onAsk, onFocusChange: this.onFocusChange })
           }, () => this.thread.id + '-' + this.desk.revision)
         } else {

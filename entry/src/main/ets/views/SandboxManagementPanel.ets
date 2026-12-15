@@ -9,6 +9,7 @@ import { t } from '../model/I18n';
 import { SharedFolder } from '../model/SharedFolders';
 import { storageSize } from '../model/StoragePlan';
 import { RunCancelledError } from '../services/Cancellation';
+import { LinuxWebLink } from './LinuxWebPanel';
 import { LINUX_MEMORY, LINUX_TIMEOUTS, LinuxJobStatus, LinuxRuntimeSettingsUpdate, LinuxRuntimeSnapshot, linuxRuntime } from '../services/LinuxRuntime';
 import { LinuxWorkspace, LinuxWorkspaceInfo } from '../services/LinuxWorkspace';
 import { ProjectFolderAccess } from '../services/ProjectFolderAccess';
@@ -212,6 +213,7 @@ export struct SandboxManagementPanel {
                 Text(t('内核与镜像 {0} MiB', [(this.assetBytes / 1048576).toFixed(1)])).fontFamily(this.appearance.fontFamily)
                   .fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
               }
+              if (this.runtime.webAddress) { LinuxWebLink({ url: this.runtime.webAddress }) }
               if (this.testMs >= 0) {
                 Text(t('独立工作区 · Python 与 SQLite 自检通过 · {0} ms', [this.testMs])).id('linux-self-test-result')
                   .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.accent'))
