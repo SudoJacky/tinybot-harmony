@@ -665,7 +665,10 @@ async function testUtilityMenu() {
   const docked = [];
   let choice = -1;
   const page = Object.assign(new MenuPage(), {
-    app: { ready: true, active: { records: [] } }, foreground: true, browser: {}, canCreateSideChat: () => false,
+    app: { ready: true, active: { records: [], modelRef: { providerId: 'local', modelId: 'model-1' } },
+      providerProfiles: [{ id: 'local', modelAliases: [{ modelId: 'model-1', alias: 'Work' }] }],
+      modelDisplayName: load('viewmodel/ChatViewModel').ChatViewModel.prototype.modelDisplayName },
+    foreground: true, browser: {}, canCreateSideChat: () => false,
     desktop: false, largeScreen: false, remoteChat: {}, detailCoversChat: () => false,
     linuxDesk: { bind() {} }, openDetailTab: tab => docked.push(tab),
     detailOpen: () => !opened.includes(false), setDetailPane: open => opened.push(open), openBrowser: () => opened.push('browser'),
@@ -692,6 +695,7 @@ async function testUtilityMenu() {
   page.largeScreen = true;
   const commands = page.desktopCommands();
   for (const action of ['focus', 'model', 'linux-console']) assert.ok(commands.some(item => item.action === action));
+  assert.equal(desktopCommandResults(commands, '> Work', [], [], '')[0].action, 'model');
   const [terminal] = desktopCommandResults(commands, '> Linux', [], [], '');
   assert.equal(terminal.action, 'linux-console');
   await page.runDesktopCommand(terminal);
