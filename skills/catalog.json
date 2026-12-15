@@ -6,5 +6,6 @@
   { "name": "widget", "title": "看板小组件" },
   { "name": "widget-design", "title": "小组件设计" },
   { "name": "canvas", "title": "看板布局" },
+  { "name": "linux", "title": "Linux 沙盒" },
   { "name": "tinybot-help", "title": "Tinybot 使用手册", "userGuide": true }
 ]

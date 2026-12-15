@@ -23,13 +23,13 @@ export function linuxMappings(command: LinuxCommand): string[] {
 export function linuxReceiptQuote(execution: ToolExecutionViewModel): string {
   const command = commandFrom(execution.call.function.arguments);
   const result = resultFrom(execution.output);
-  const code = typeof command.source === 'string' ? command.source : '';
+  const code = typeof command.source === 'string' ? command.source : commandPreview(execution.call.function.arguments);
   const status = typeof result.exitCode === 'number' ? t('退出码 {0}', [result.exitCode]) : execution.status;
   const output = execution.linuxTranscript || [result.stdout, result.stderr].filter((text: string | undefined) => !!text).join('\n');
   const message = typeof result.error === 'string' && result.error !== 'Tool execution failed' ? result.error : '';
   return linuxQuote(t('帮我分析这次 Linux 执行，说明结果并给出改进建议。'),
     [command.language === 'python' ? 'Python' : 'Shell', command.session === 'terminal' ? t('终端') : t('独立任务'),
-      linuxMappings(command).join('\n'), code, status, output, message].filter((s: string) => !!s).join('\n'));
+      linuxMappings(command).join('\n'), command.args ? JSON.stringify(command.args) : '', code, status, output, message].filter((s: string) => !!s).join('\n'));
 }
 
 export interface LinuxResult {
@@ -44,11 +44,18 @@ export interface LinuxResult {
 }
 
 export function commandFrom(text: string): LinuxCommand {
-  try { return (JSON.parse(text) as LinuxCommand) || {}; } catch (_) { return {}; }
+  try {
+    const command = JSON.parse(text) as LinuxCommand;
+    if (!command || typeof command !== 'object') { return {}; }
+    if (typeof command.script === 'string' && !command.language) { command.language = /\.py$/i.test(command.script) ? 'python' : 'shell'; }
+    return command;
+  } catch (_) { return {}; }
 }
 
 export function commandPreview(text: string): string {
-  const source = commandFrom(text).source;
+  const command = commandFrom(text);
+  if (typeof command.script === 'string') { return (command.skill ? command.skill + '/' : '') + command.script; }
+  const source = command.source;
   return typeof source === 'string' ? source.trimStart().split('\n', 1)[0].slice(0, 120) : '';
 }
 

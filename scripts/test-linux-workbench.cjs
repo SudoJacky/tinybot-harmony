@@ -64,6 +64,11 @@ async function main() {
   }
   assert.equal(nested.text, "(['$'])");
   assert.equal(nested.cursor, 4);
+  const parameterized = LinuxScript.fromCommand({ language: 'python', source: 'pass', args: { n: 42 } });
+  assert.equal(parameterized.job().args.n, 42);
+  parameterized.parameters = '[42]';
+  assert.throws(() => parameterized.job());
+  assert.equal(commandFrom('{"script":"main.py"}').language, 'python');
   const isolated = LinuxScript.fromCommand({ session: 'terminal', language: 'shell', source: 'pwd' });
   assert.equal(isolated.job().session, 'workspace');
   assert.equal(isolated.destination(), 'main.sh');

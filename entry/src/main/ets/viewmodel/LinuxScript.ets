@@ -19,6 +19,9 @@ function fileList(paths?: string[]): string {
 export interface ScriptSource {
   language?: string;
   source?: string;
+  script?: string;
+  skill?: string;
+  args?: Object;
   inputPath?: string;
   outputPath?: string;
   inputPaths?: string[];
@@ -30,6 +33,7 @@ export class LinuxScript {
   language: string = 'python';
   source: string = '';
   path: string = '';
+  parameters: string = '';
   inputs: string = '';
   outputs: string = '';
   // Single-file calls use /work/input and /work/output. Changing these to
@@ -51,6 +55,7 @@ export class LinuxScript {
     }
     script.language = command.language;
     script.source = command.source;
+    script.parameters = command.args === undefined ? '' : JSON.stringify(command.args);
     script.singleInput = command.inputPath !== undefined;
     script.singleOutput = command.outputPath !== undefined;
     if ((script.singleInput && command.inputPaths !== undefined) || (script.singleOutput && command.outputPaths !== undefined)) {
@@ -79,7 +84,7 @@ export class LinuxScript {
   dirty(): boolean { return this.source !== this.savedSource || this.path !== this.savedPath; }
 
   sameJob(other: LinuxScript): boolean {
-    return this.source === other.source && this.language === other.language && this.inputs === other.inputs &&
+    return this.parameters === other.parameters && this.source === other.source && this.language === other.language && this.inputs === other.inputs &&
       this.outputs === other.outputs && this.singleInput === other.singleInput && this.singleOutput === other.singleOutput;
   }
 
@@ -131,6 +136,11 @@ export class LinuxScript {
     // Even when the original command ran in the live terminal, editor runs
     // always go through the isolated workspace queue.
     const job: LinuxJob = { language: this.language, source: this.source, session: 'workspace' };
+    if (this.parameters.trim()) {
+      try { job.args = JSON.parse(this.parameters) as Object; }
+      catch (_) { throw new Error(t('参数需要使用 JSON 对象。')); }
+      if (!job.args || Array.isArray(job.args) || typeof job.args !== 'object') { throw new Error(t('参数需要使用 JSON 对象。')); }
+    }
     const inputs = fileLines(this.inputs);
     const outputs = fileLines(this.outputs);
     if ((this.singleInput && inputs.length > 1) || (this.singleOutput && outputs.length > 1)) {

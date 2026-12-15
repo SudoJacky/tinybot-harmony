@@ -1,9 +1,9 @@
 import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
 import { ToolCall, ToolDefinition, ToolExecution, ToolProperty } from '../model/Agent';
-import { t } from '../model/I18n';
+import { LinuxSkillAccess, withLinuxJob } from './LinuxPrograms';
 import { ToolApproval } from './ToolApproval';
-import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
+import { ToolFailure } from '../model/ToolFailure';
 import { AgentTools, ToolInvocationContext } from './AgentLoop';
 import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
@@ -16,12 +16,14 @@ export class LinuxTools implements AgentTools {
   private files: StreamingJobWorkspace;
   private scope?: LinuxWorkspaceScope;
   private approval?: ToolApproval;
+  private skills?: LinuxSkillAccess;
 
-  constructor(context: common.Context, files: StreamingJobWorkspace, scope?: LinuxWorkspaceScope, approval?: ToolApproval) {
+  constructor(context: common.Context, files: StreamingJobWorkspace, scope?: LinuxWorkspaceScope, approval?: ToolApproval, skills?: LinuxSkillAccess) {
     this.context = context;
     this.files = files;
     this.scope = scope;
     this.approval = approval;
+    this.skills = skills;
   }
 
   definitions(): ToolDefinition[] {
@@ -30,14 +32,22 @@ export class LinuxTools implements AgentTools {
     const settings = runtime.settings;
     const properties: Record<string, ToolProperty> = {
       'language': { type: 'string', description: 'Interpreter.', enum: ['shell', 'python'] },
-      'source': { type: 'string', description: 'Program source.' },
+      'source': { type: 'string', description: 'Inline program. Supply with language.' },
+      'args': { type: 'object', additionalProperties: true, description: 'Optional JSON object in $TINYBOT_ARGS, up to 16 KiB.' },
       'session': { type: 'string', enum: this.approval ? ['workspace', 'terminal'] : ['workspace'],
         description: 'Default workspace runs an isolated task. Use terminal only when asked to operate the user’s live shell.' }
     };
+    if (settings.allowInput || (this.skills && this.approval)) {
+      properties.script = { type: 'string', description: 'Instead of language + source, use a .py or .sh path' +
+        (settings.allowInput ? ' in the private workspace or a named Skill.' : ' in a named Skill.') };
+    }
+    if (this.skills && this.approval) {
+      properties.skill = { type: 'string', description: 'Enabled Skill name for a scripts/ path. Requires one-time approval.' };
+    }
     const network = (runtime.networkInUse ?? settings.allowNetwork) ? 'Sandbox network access is enabled. ' : 'The sandbox is offline. ';
     let description = 'Run shell or Python in the app’s single ARM64 Alpine Linux. ' + network +
       'Each workspace task starts fresh as an unprivileged user in /work. No variables or current directory carry over. ' +
-      'Python sqlite3 and the sqlite3 CLI are installed. ';
+      'SQLite is installed. Run tinybot-info in shell for packages and versions. ';
     if (this.approval) {
       description += 'Explicit terminal access requires confirmation for each command, shares the interactive shell state and cannot transfer files. ';
     }
@@ -62,7 +72,7 @@ export class LinuxTools implements AgentTools {
     }
     description += 'Returns exitCode, stdout and stderr. Limit ' + settings.timeoutSeconds + ' seconds, 16 KiB per output stream.';
     return [{ type: 'function', executionMode: 'sequential', function: { name: 'run_linux', description: description,
-      parameters: { type: 'object', properties: properties, required: ['language', 'source'], additionalProperties: false } } }];
+      parameters: { type: 'object', properties: properties, required: properties.script ? [] : ['language', 'source'], additionalProperties: false } } }];
   }
 
   async execute(call: ToolCall, cancellation: Cancellation, context?: ToolInvocationContext): Promise<string> {
@@ -82,25 +92,14 @@ export class LinuxTools implements AgentTools {
     if (call.function.name !== 'run_linux') {
       throw new ToolFailure('TOOL_UNAVAILABLE', 'Linux runtime cannot execute this tool.', 'check_available_tools');
     }
-    const args = parseToolArguments(call.function.arguments) as LinuxJob;
-    if (!args || !['shell', 'python'].includes(args.language) || typeof args.source !== 'string' ||
-      !args.source.trim() || args.source.length > 32768 ||
-      Object.keys(args).some((key: string) => !['language', 'source', 'session', 'inputPath', 'outputPath', 'inputPaths', 'outputPaths'].includes(key)) ||
-      (args.session !== undefined && !['terminal', 'workspace'].includes(args.session)) ||
-      (args.session === 'terminal' && (args.inputPath !== undefined || args.outputPath !== undefined ||
-        args.inputPaths !== undefined || args.outputPaths !== undefined)) ||
-      (args.inputPath !== undefined && typeof args.inputPath !== 'string') ||
-      (args.outputPath !== undefined && typeof args.outputPath !== 'string')) {
-      throw new ToolFailure('INVALID_ARGUMENTS', 'Expected shell or python, up to 32768 characters of source, and optional file paths.', 'fix_arguments');
-    }
-    const job: LinuxJob = { callId: call.id, language: args.language, source: args.source, session: args.session,
-      inputPath: args.inputPath, outputPath: args.outputPath, inputPaths: args.inputPaths, outputPaths: args.outputPaths };
-    if (job.session === 'terminal') {
-      if (!this.approval) { throw new ToolFailure('PERMISSION_DENIED', 'Interactive terminal approval unavailable.', 'use_workspace'); }
-      await this.approval.request(t('允许助手操作当前终端？'),
-        t('仅允许本次执行。命令可以读取和修改当前终端的环境。') + '\n\n' + job.language + '\n' + job.source, cancellation);
-      cancellation.check();
-    }
+    // Reserve inline jobs in submission order before yielding to other callers.
+    return withLinuxJob(call.function.arguments, this.files, cancellation,
+      (job: LinuxJob) => this.runPrepared(job, call.id, cancellation, execution, reportProgress), this.approval, this.skills);
+  }
+
+  private async runPrepared(job: LinuxJob, callId: string, cancellation: Cancellation, execution?: ToolExecution,
+    reportProgress?: () => void): Promise<string> {
+    job.callId = callId;
     if (!execution) { return JSON.stringify(await linuxRuntime.runTool(this.context, job, this.files, cancellation, this.scope)); }
     // Tool execution starts after approval, including for commands that never print.
     execution.linuxTranscript = '';

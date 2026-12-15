@@ -3429,5 +3429,11 @@
   "适应窗口": "Fit slide to window",
   "保存并加入": "Save & add",
   "另存并加入": "Copy & add",
-  "上次启动 Linux 被中断，已暂停自动预热。手动预热成功后将恢复。": "Linux startup was interrupted. Automatic warm-up will resume after a successful manual start."
+  "上次启动 Linux 被中断，已暂停自动预热。手动预热成功后将恢复。": "Linux startup was interrupted. Automatic warm-up will resume after a successful manual start.",
+  "当前无法使用此 Skill 脚本。": "This Skill script is unavailable.",
+  "Skill 脚本已更改，请重新确认。": "The Skill script has changed. Please review it again.",
+  "允许执行此 Skill 脚本？": "Run this Skill script?",
+  "仅允许本次执行。请检查代码、参数和文件路径。": "One run only. Check the code, arguments and file paths.",
+  "参数需要使用 JSON 对象。": "Provide parameters as a JSON object.",
+  "文件和参数": "Files & args"
 }

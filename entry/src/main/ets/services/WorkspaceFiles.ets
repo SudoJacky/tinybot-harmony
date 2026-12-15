@@ -46,7 +46,7 @@ export interface WorkspaceWrite {
 }
 export interface FileBaseline { path: string; existed: boolean; content: string; sourceUri?: string; }
 
-export interface StreamingJobWorkspace {
+export interface StreamingJobWorkspace extends FileJobWorkspace {
   streamJobInput(path: string, maximum: number, cancellation: Cancellation,
     consume: (source: number | Uint8Array, size: number) => Promise<void>): Promise<number>;
   createJobOutputs(paths: string[], cancellation: Cancellation, fill: (index: number, fd: number) => Promise<void>,

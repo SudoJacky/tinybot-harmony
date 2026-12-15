@@ -100,7 +100,7 @@ struct TaskDetail {
               const task = this.task();
               if (task) { linuxRuntime.stop(task.id); }
             })
-        } else if (this.writable && this.execution.status !== 'running') {
+        } else if (this.writable && this.execution.status !== 'running' && commandFrom(this.execution.call.function.arguments).source) {
           IconButton({ icon: $r('sys.symbol.square_and_pencil'), iconSize: 17, label: t('编辑脚本'),
             compId: 'linux-task-edit', diameter: IS_PC ? 32 : 42, onTap: () => this.useScript(false) })
           if (this.manual) {

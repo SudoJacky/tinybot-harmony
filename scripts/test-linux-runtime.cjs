@@ -140,7 +140,7 @@ const platform = {
       decodeSync(value) { return Uint8Array.from(Buffer.from(value, 'base64')); }
     },
     TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value); } },
-    TextDecoder: { create: () => ({ decodeToString: value => new TextDecoder().decode(value) }) }
+    TextDecoder: { create: (encoding, options) => ({ decodeToString: value => new TextDecoder(encoding, options).decode(value) }) }
   } },
   '@kit.BasicServicesKit': { deviceInfo },
   '@kit.CoreFileKit': {
@@ -289,7 +289,7 @@ async function main() {
   assert.equal(linuxRuntime.snapshot().settings.allowNetwork, false, 'Legacy settings remain offline');
   await linuxRuntime.prewarmOnStartup(context);
   assert.equal(jobs.length, 0);
-  assert.deepEqual(properties(), ['language', 'source', 'session', 'inputPath', 'inputPaths', 'outputPath', 'outputPaths']);
+  assert.deepEqual(properties(), ['language', 'source', 'args', 'session', 'script', 'inputPath', 'inputPaths', 'outputPath', 'outputPaths']);
   assert.equal(readOnly.definitions().length, 0);
   await assert.rejects(readOnly.execute(call({}), new Cancellation()), { code: 'PERMISSION_DENIED' });
   assert.equal(findSettings('Linux Runtime', [], false)[0].route, 'sandbox-management');
@@ -298,7 +298,7 @@ async function main() {
   const settings = { enabled: true, allowInput: false, allowOutput: false, allowNetwork: false, timeoutSeconds: 30, startup: 'on-demand', memoryMiB: 256 };
   await linuxRuntime.save(settings);
   assert.deepEqual(JSON.parse(saved), settings);
-  assert.deepEqual(properties(), ['language', 'source', 'session']);
+  assert.deepEqual(properties(), ['language', 'source', 'args', 'session']);
   await assert.rejects(catalog.execute(call({ inputPath: 'input' }), new Cancellation()), { code: 'PERMISSION_DENIED' });
   await assert.rejects(catalog.execute(call({ outputPath: 'output' }), new Cancellation()), { code: 'PERMISSION_DENIED' });
   assert.equal(jobs.length, 0);
@@ -517,6 +517,55 @@ async function main() {
   assert.equal(linuxRuntime.snapshot().networkInUse, false, 'An offline boot cannot attach an adapter until restart');
   assert.match(catalog.definitions()[0].function.description, /sandbox is offline/);
   assert.deepEqual(links, []);
+  const scriptCall = args => call({ language: undefined, source: undefined, ...args });
+  const sourceFiles = { ...workspace, async readJobInput(path, maximum) {
+    assert.equal(maximum, 4 * 32768);
+    if (path === 'bad.py') return Buffer.from([0xff]);
+    if (path === 'huge.py') return Buffer.alloc(32769, 0x61);
+    assert.equal(path, 'scripts/sample.py');
+    return Buffer.from('print(42)');
+  } };
+  const scripts = new LinuxTools(context, sourceFiles);
+  const scriptJob = { script: 'scripts/sample.py', args: { quote: "a' $HOME", nested: [true, 42] } };
+  await scripts.execute(scriptCall(scriptJob), new Cancellation());
+  assert.equal(requests.at(-1).language, 'python');
+  assert.equal(requests.at(-1).source, 'print(42)');
+  assert.deepEqual(requests.at(-1).args, scriptJob.args);
+  const beforeInvalid = jobs.length;
+  for (const args of [{ script: 'bad.py' }, { script: 'huge.py' }, { script: 'script.js' }, { ...scriptJob, language: 'shell' },
+    { ...scriptJob, source: 'true' }, { ...scriptJob, args: null }, { ...scriptJob, args: [] }, { ...scriptJob, session: 'terminal' },
+    { ...scriptJob, args: { a: '猫'.repeat(6000) } }, { source: 'true', language: 'shell', session: 'terminal', args: {} }]) {
+    await assert.rejects(scripts.execute(scriptCall(args), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
+  }
+  await linuxRuntime.save({ allowInput: false });
+  await assert.rejects(scripts.execute(scriptCall(scriptJob), new Cancellation()), { code: 'PERMISSION_DENIED' });
+  await linuxRuntime.save({ allowInput: true });
+  assert.equal(jobs.length, beforeInvalid);
+  const installed = { name: 'demo', enabled: true, manualOnly: true, files: [{ path: 'scripts/run.sh', content: 'echo abc' }] };
+  const access = { list: () => [installed], selected: '' };
+  let consent = 'deny';
+  const skillTools = new LinuxTools(context, workspace, undefined, { async request(_, details) {
+    assert.match(details, /echo abc/); assert.match(details, /scripts\/run.sh/);
+    if (consent === 'deny') throw Object.assign(new Error('denied'), { code: 'USER_DENIED' });
+    if (consent === 'edit') installed.files[0].content = 'changed';
+  } }, access);
+  const skillRun = (script = 'scripts/run.sh') => skillTools.execute(scriptCall({ script, skill: 'demo' }), new Cancellation());
+  await assert.rejects(skillRun(), { code: 'PERMISSION_DENIED' });
+  access.selected = 'demo';
+  installed.enabled = false;
+  await assert.rejects(skillRun(), { code: 'PERMISSION_DENIED' });
+  installed.enabled = true;
+  await assert.rejects(skillRun('scripts/../run.sh'), { code: 'INVALID_ARGUMENTS' });
+  await assert.rejects(skillRun('references/run.sh'), { code: 'INVALID_ARGUMENTS' });
+  await assert.rejects(skillRun(), { code: 'USER_DENIED' });
+  consent = 'edit';
+  await assert.rejects(skillRun(), { code: 'PERMISSION_DENIED' });
+  assert.equal(jobs.length, beforeInvalid);
+  installed.files[0].content = 'echo abc';
+  consent = 'allow';
+  await skillRun();
+  assert.equal(requests.at(-1).source, 'echo abc');
+  assert.equal(requests.at(-1).language, 'shell');
   deviceInfo.deviceType = 'tablet';
   modules.delete(runtimeModule);
   const restored = load(runtimeModule).linuxRuntime;

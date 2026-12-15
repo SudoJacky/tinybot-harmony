@@ -51,6 +51,7 @@ export interface LinuxJob extends LinuxFileOptions {
   language: string;
   source: string;
   args?: Object;
+  verify?: () => void;
 }
 
 interface GuestRequest {
@@ -520,6 +521,7 @@ class LinuxRuntime {
         request.inputs = await transfer.pack(files, fd, offset, this.diskBytes, signal);
       }
       signal.check();
+      job.verify?.();
       await writeLinuxRequest(fd, JSON.stringify(request));
       signal.check();
       this.terminalInUse = shared;

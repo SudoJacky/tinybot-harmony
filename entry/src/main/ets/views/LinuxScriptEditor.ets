@@ -203,7 +203,7 @@ export struct LinuxScriptEditor {
   @Builder
   private actions() {
     Row({ space: Space.sm }) {
-      Button(this.script.filesOpen ? t('返回代码') : t('文件') + (this.script.fileCount() ? ' · ' + this.script.fileCount() : ''))
+      Button(this.script.filesOpen ? t('返回代码') : t('文件和参数') + (this.script.fileCount() ? ' · ' + this.script.fileCount() : ''))
         .id('linux-script-files').type(ButtonType.Normal).borderRadius(Radius.md)
         .height(IS_PC ? 34 : 44).fontSize(Font.small).padding({ left: 14, right: 14 })
         .backgroundColor(this.script.filesOpen ? this.appearance.accentContainer : $r('app.color.surface'))
@@ -233,6 +233,9 @@ export struct LinuxScriptEditor {
       this.scriptToolbar()
       if (this.script.error) { Banner({ text: this.script.error, compId: 'linux-script-error' }) }
       if (this.script.filesOpen) {
+        TextInput({ text: this.script.parameters, placeholder: 'TINYBOT_ARGS  {"key":"value"}' })
+          .id('linux-script-args').fontFamily('monospace').fontSize(Font.small).enabled(this.writable)
+          .onChange((value: string) => { this.script.parameters = value; this.script.error = ''; })
         this.transfer(true)
         this.transfer(false)
       } else {

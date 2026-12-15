@@ -17,7 +17,7 @@ import { WebDavMount as MountPath, WebDavWorkspaceFiles } from './WebDavWorkspac
 import { ArkDataWorkspace, isManagedWorkspaceRecord } from './ArkDataWorkspace';
 
 import { WorkspaceFiles, WorkspaceEntry, WorkspaceListing, WorkspaceText, WorkspaceWrite, WorkspaceWriteGuard,
-  FileBaseline, FileJobWorkspace, StreamingJobWorkspace, WORKSPACE_PAGE_SIZE, workspaceListing, workspacePage } from './WorkspaceFiles';
+  FileBaseline, StreamingJobWorkspace, WORKSPACE_PAGE_SIZE, workspaceListing, workspacePage } from './WorkspaceFiles';
 
 async function contentVersion(content: string): Promise<string> {
   const hash = cryptoFramework.createMd('SHA256');
@@ -38,7 +38,7 @@ function statEntry(name: string, stat: fs.Stat | undefined, metadata: boolean): 
   return entry;
 }
 
-export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace, StreamingJobWorkspace {
+export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspace {
   static contentRevision: number = 0;
   private root: string;
   private initialMounts: SharedFolder[];

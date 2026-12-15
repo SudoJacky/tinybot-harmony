@@ -1,5 +1,10 @@
 """Portable checks for the Linux app contract. No VM or writable system image needed."""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+from http.client import HTTPConnection
+from http.server import HTTPServer
+from io import StringIO
+from tempfile import TemporaryDirectory
+from threading import Thread
 import json
 import os
 from pathlib import Path
@@ -24,6 +29,44 @@ def guest(name):
             protocol.__dict__.update(guest("protocol"))
             stack.enter_context(patch.dict(sys.modules, {"linux_protocol": protocol}))
         return runpy.run_path(str(ROOT / ("guest-" + name + ".py")))
+
+
+EXAMPLES = ROOT.parents[1] / 'skills' / 'linux'
+
+
+class ExampleTest(unittest.TestCase):
+    def test_csv(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {'TINYBOT_ARGS': '{"delimiter":";"}'}):
+            previous = os.getcwd()
+            try:
+                os.chdir(directory)
+                Path('input').write_text('a;b\n1;2\n3\n;4\n', encoding='utf-8-sig')
+                with redirect_stdout(StringIO()) as result:
+                    runpy.run_path(str(EXAMPLES / 'scripts' / 'csv_summary.py'))
+                self.assertEqual(json.loads(result.getvalue()), {'rows': 3, 'irregular': 1,
+                    'columns': [{'name': 'a', 'empty': 1}, {'name': 'b', 'empty': 1}]})
+            finally:
+                os.chdir(previous)
+
+    def test_http(self):
+        handler = runpy.run_path(str(EXAMPLES / 'references' / 'server.py'))['App']
+        with HTTPServer(('127.0.0.1', 0), handler) as server, patch.object(handler, 'log_message'):
+            worker = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+            worker.start()
+            try:
+                for path, status in (('/?c=100', 200), ('/?c=NaN', 400), ('/?c=%3Cscript%3E', 400), ('/task', 404)):
+                    client = HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+                    try:
+                        client.request('GET', path)
+                        response = client.getresponse()
+                        self.assertEqual(response.status, status)
+                        if status == 200:
+                            self.assertIn('212.0 °F', response.read().decode())
+                    finally:
+                        client.close()
+            finally:
+                server.shutdown()
+                worker.join(5)
 
 
 class GuestAppsTest(unittest.TestCase):
