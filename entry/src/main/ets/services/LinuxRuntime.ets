@@ -50,10 +50,11 @@ export interface LinuxJob extends LinuxFileOptions {
   session?: string;
   language: string;
   source: string;
+  args?: Object;
 }
 
 interface GuestRequest {
-  language: string; source: string; inputs?: LinuxFile[]; outputs?: string[];
+  language: string; source: string; args?: Object; inputs?: LinuxFile[]; outputs?: string[];
   projectBytes?: number; mountBytes?: number;
 }
 interface GuestResponse {
@@ -495,7 +496,7 @@ class LinuxRuntime {
 
   private async execute(context: common.Context, job: LinuxJob, signal: Cancellation, transfer: LinuxTransfer, files?: StreamingJobWorkspace,
     scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void): Promise<LinuxReceipt> {
-    const request: GuestRequest = { language: job.language, source: job.source };
+    const request: GuestRequest = { language: job.language, source: job.source, args: job.args };
     if (transfer.outputs.length) { request.outputs = transfer.guestOutputs; }
     const shared = job.session === 'terminal';
     const workspace = !shared && scope ? new LinuxWorkspace(context, scope) : undefined;

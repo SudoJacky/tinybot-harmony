@@ -1,4 +1,5 @@
 """Run one unprivileged Linux job and stream its optional directory snapshots."""
+import json
 import os
 import resource
 import select
@@ -220,6 +221,17 @@ def collect_outputs(paths, stream, remaining):
     return sizes
 
 
+def job_environment(request):
+    arguments = request.get("args", {})
+    if not isinstance(arguments, dict):
+        raise ValueError("args must be a JSON object")
+    encoded = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if len(encoded.encode("utf-8")) > 16384:
+        raise ValueError("args exceed 16 KiB")
+    return {"PATH": "/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8",
+            "TINYBOT_ARGS": encoded}
+
+
 def run_job(request, disk, output=None):
     program = {"shell": ["/bin/sh"], "python": ["/usr/bin/python3", "-B", "-u"]}[request["language"]]
     project = request.get("projectBytes")
@@ -238,7 +250,7 @@ def run_job(request, disk, output=None):
         raise ValueError("Linux directory stream exceeds the exchange disk")
     prepare_workspace(project is not None or mounts is not None or bool(outputs) or sum(lengths) > 8 * 1024 * 1024)
     os.chdir("/work")
-    env = {"PATH": "/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8"}
+    env = job_environment(request)
     disk.seek(TREE_OFFSET)
     if project is not None:
         restore_tree(disk, project, "project", writable=True)

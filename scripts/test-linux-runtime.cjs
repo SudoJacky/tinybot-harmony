@@ -246,7 +246,7 @@ async function main() {
   const context = { cacheDir: '/cache', filesDir: '/entry/files', getApplicationContext: () => ({ filesDir: '/files' }), resourceManager: {
     getRawFdSync(name) {
       loading.push(name);
-      if (brokenImage && name === 'linux/root-v7-files.qcow2') throw new Error('Image unavailable');
+      if (brokenImage && name === 'linux/root-v8-apps.qcow2') throw new Error('Image unavailable');
       const data = Buffer.from(name);
       files.set('hap/' + name, Buffer.concat([Buffer.from('zip'), data, Buffer.from('end')]));
       return { fd: 'hap/' + name, offset: 3, length: data.length };
@@ -402,9 +402,9 @@ async function main() {
   await linuxRuntime.warmUp(context);
   assert.equal(linuxRuntime.snapshot().memoryInUse, 256);
   assert.equal(boots.length, 1);
-  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v7-files.qcow2', 'linux/root-v7-files.qcow2']);
-  const image = '/cache/tinybot-linux-assets-v7-files/root-v7-files.qcow2';
-  assert.equal(files.get(image).toString(), 'linux/root-v7-files.qcow2');
+  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v8-apps.qcow2', 'linux/root-v8-apps.qcow2']);
+  const image = '/cache/tinybot-linux-assets-v8-apps/root-v8-apps.qcow2';
+  assert.equal(files.get(image).toString(), 'linux/root-v8-apps.qcow2');
 
   const shellStarted = new Promise(resolve => { nativeStarted = resolve; });
   const handoffJob = interactive();
@@ -586,10 +586,10 @@ async function main() {
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v7-files.qcow2'));
-  assert.equal(files.get(image).toString(), 'linux/root-v7-files.qcow2');
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v8-apps.qcow2'));
+  assert.equal(files.get(image).toString(), 'linux/root-v8-apps.qcow2');
   installTime++;
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v7-files.qcow2'));
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v8-apps.qcow2'));
   deviceInfo.deviceType = 'phone';
   pendingBoot = true;
   modules.delete(runtimeModule);

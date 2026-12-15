@@ -15,14 +15,26 @@ b=$(mktemp -d)
 trap 'rm -rf -- "$b"' EXIT
 mkdir -p "$out" "$b/root" "$b/keys"
 cd "$b"
-main=https://dl-cdn.alpinelinux.org/alpine/v3.22/main
+repo=https://dl-cdn.alpinelinux.org/alpine/v3.22
+main=$repo/main
+packages=(alpine-baselayout-data musl busybox python3 sqlite e2fsprogs ncurses-terminfo-base curl ca-certificates-bundle)
+modules=(sqlite3 ssl)
+case "${TINYBOT_LINUX_PROFILE:-standard}" in
+  minimal) ;;
+  standard)
+    packages+=(py3-beautifulsoup4 py3-feedparser py3-flask py3-openpyxl py3-pillow py3-pip py3-pypdf py3-requests py3-yaml)
+    modules+=(bs4 feedparser flask openpyxl PIL.Image pip pypdf requests yaml)
+    ;;
+  *) echo 'TINYBOT_LINUX_PROFILE must be standard or minimal' >&2; exit 1 ;;
+esac
 curl -fsSL --retry 2 "$main/x86_64/apk-tools-static-2.14.14-r0.apk" -o apk.tar.gz
 curl -fsSL --retry 2 "$main/aarch64/alpine-keys-2.5-r0.apk" -o keys.tar.gz
 echo 'f2d3e4815cb92e3be16e0fed045e183f02536eb3cfef0c54cab37b077117f559  apk.tar.gz
 2e4c85ae16cabeb53b4145006f883bf8e57d454bd3faff14d35ec7d8a0d05b1a  keys.tar.gz' | sha256sum -c -
 tar -xzf apk.tar.gz sbin/apk.static
 tar -xzf keys.tar.gz etc/apk/keys
-./sbin/apk.static --root "$b/root" --arch aarch64 --keys-dir "$b/etc/apk/keys" --repository "$main" --no-cache --no-scripts --initdb add alpine-baselayout-data musl busybox python3 sqlite e2fsprogs ncurses-terminfo-base curl ca-certificates-bundle
+./sbin/apk.static --root "$b/root" --arch aarch64 --keys-dir "$b/etc/apk/keys" --repository "$main" --repository "$repo/community" \
+  --no-cache --no-scripts --initdb add "${packages[@]}"
 # Shell identity comes from the user namespace. Keep password login locked.
 sed -i 's/^root:[^:]*:/root:!:/' root/etc/shadow
 grep -q '^root:!:' root/etc/shadow
@@ -34,6 +46,7 @@ while IFS= read -r applet; do
   if [[ ! -e "root/$applet" && ! -L "root/$applet" ]]; then ln -s /bin/busybox "root/$applet"; fi
 done < root/etc/busybox-paths.d/busybox
 install -m 0755 "$here/guest-init" root/linux-init
+install -Dm 0755 "$here/guest-info.py" root/usr/bin/tinybot-info
 install -m 0644 "$here/guest-protocol.py" root/linux_protocol.py
 install -m 0644 "$here/guest-job.py" root/linux_job.py
 install -m 0644 "$here/guest-shell-task.py" root/linux_shell_task.py
@@ -48,8 +61,12 @@ chroot root /build-python /usr/bin/python3 -I -S -m compileall -q -f --invalidat
 chroot root /build-python /usr/bin/python3 -I -S -m py_compile \
   /linux-console.py /linux_job.py /linux_shell_task.py /linux_protocol.py
 mv root/__pycache__/linux-console.*.pyc root/linux-console.pyc
+# Validate imports with the actual aarch64 interpreter before publishing the image.
+chroot root /build-python /usr/bin/python3 -I -B -c 'import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]' "${modules[@]}"
+chroot root /build-python /usr/bin/python3 -I -B /usr/bin/tinybot-info
 rm root/build-python
-truncate -s 160M root.ext4
+used=$(du -sm root | cut -f1)
+truncate -s "$((used + used / 4 + 48))M" root.ext4
 mke2fs -q -F -t ext4 -d root -E root_owner=0:0 root.ext4
 qemu-img convert -f raw -O qcow2 -c root.ext4 root.qcow2
 kernel_sha=914e3d790e191c17e7e1a845418c1deaede5bff318eb69754382f6deadd156f5
@@ -58,5 +75,5 @@ if [[ ! -f "$out/kernel" ]] || ! echo "$kernel_sha  $out/kernel" | sha256sum --c
   echo "$kernel_sha  kernel" | sha256sum -c -
   install -m 0644 kernel "$out/kernel"
 fi
-install -m 0644 root.qcow2 "$out/root-v7-files.qcow2"
-sha256sum "$out/root-v7-files.qcow2" "$out/kernel"
+install -m 0644 root.qcow2 "$out/root-v8-apps.qcow2"
+sha256sum "$out/root-v8-apps.qcow2" "$out/kernel"
