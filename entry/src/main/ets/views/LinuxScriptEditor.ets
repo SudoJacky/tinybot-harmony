@@ -22,6 +22,8 @@ export struct LinuxScriptEditor {
   @Prop enabledRuntime: boolean = false;
   @Prop canAsk: boolean = false;
   @Prop showBack: boolean = false;
+  @Prop split: boolean = false;
+  @State private filesCollapsed: boolean = false;
   @Prop project: boolean = false;
   @Prop workspaceId: string = '';
   @Prop threadId: string = '';
@@ -268,13 +270,14 @@ export struct LinuxScriptEditor {
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
   }
 
-  private run(): void {
+  private run(allowWeb: boolean = true): void {
     if (this.script.configError('inputs') || this.script.configError('outputs') || this.script.configError('args')) {
       this.script.section = '';
-      this.script.filesOpen = true;
+      this.filesCollapsed = false;
+      this.script.filesOpen = !this.split;
       return;
     }
-    if (this.script.webExample) { this.script.section = 'web'; }
+    if (allowWeb && this.script.webExample) { this.script.section = 'web'; }
     else { this.onRun(); }
   }
 
@@ -282,7 +285,7 @@ export struct LinuxScriptEditor {
   private more() {
     Menu() {
       if (this.script.webExample) {
-        MenuItem({ content: t('独立运行') }).id('linux-script-isolated').enabled(this.canRun()).onClick(() => this.onRun())
+        MenuItem({ content: t('独立运行') }).id('linux-script-isolated').enabled(this.canRun()).onClick(() => this.run(false))
       } else {
         MenuItem({ content: t('启动 Web 应用') }).id('linux-script-web').enabled(this.enabledRuntime && this.writable)
           .onClick(() => { this.script.error = ''; this.script.section = 'web'; })
@@ -294,32 +297,64 @@ export struct LinuxScriptEditor {
     }
   }
 
+  private showingFiles(): boolean {
+    return this.script.filesOpen || (this.split && !this.filesCollapsed);
+  }
+
+  private toggleFiles(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    if (this.split) {
+      this.filesCollapsed = this.showingFiles();
+      this.script.filesOpen = false;
+    } else {
+      this.script.section = '';
+      this.script.filesOpen = !this.script.filesOpen;
+    }
+  }
+
+  @Builder
+  private wideActions() {
+    Button(t('我的工具')).id('linux-open-tools').attributeModifier(Btn.textSmall).height(IS_PC ? 34 : 44)
+      .enabled(this.enabledRuntime && this.writable && !this.composing && !this.script.saving)
+      .onClick(() => { this.script.error = ''; this.script.section = 'actions'; })
+    Button(t('保存为工具')).id('linux-save-tool').attributeModifier(Btn.textSmall).height(IS_PC ? 34 : 44)
+      .enabled(this.canRun()).onClick(() => { this.script.error = ''; this.script.section = 'save'; })
+    if (this.script.webExample) {
+      Button(t('独立运行')).id('linux-run-isolated').attributeModifier(Btn.tonalSmall).height(IS_PC ? 34 : 44)
+        .enabled(this.canRun()).onClick(() => this.run(false))
+    } else {
+      Button(t('Web 应用')).id('linux-open-web').attributeModifier(Btn.tonalSmall).height(IS_PC ? 34 : 44)
+        .enabled(this.enabledRuntime && this.writable && !this.composing && !this.script.saving)
+        .onClick(() => { this.script.error = ''; this.script.section = 'web'; })
+    }
+  }
+
   @Builder
   private actions() {
     Row({ space: Space.xs }) {
       Row() {
-        Button(this.script.filesOpen ? t('返回代码') : t('文件和参数') + (this.script.fileCount() ? ' · ' + this.script.fileCount() : ''))
+        Button(this.showingFiles() ? (this.split ? t('收起文件和参数') : t('返回代码')) : t('文件和参数') + (this.script.fileCount() ? ' · ' + this.script.fileCount() : ''))
           .id('linux-script-files').type(ButtonType.Normal).borderRadius(Radius.md)
           .height(IS_PC ? 34 : 44).fontSize(Font.small).padding({ left: 12, right: 12 })
           .constraintSize({ maxWidth: '100%' }).labelStyle({ minFontSize: 11, maxFontSize: Font.small, maxLines: 1 })
-          .backgroundColor(this.script.filesOpen || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
+          .backgroundColor(this.showingFiles() || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
             this.appearance.accentContainer : $r('app.color.surface'))
-          .fontColor(this.script.filesOpen || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
+          .fontColor(this.showingFiles() || !!this.script.parameters.trim() || this.script.fileCount() > 0 ?
             this.appearance.onAccentContainer : $r('app.color.text_primary'))
-          .enabled(!this.composing).onClick(() => {
-            this.getUIContext().getFocusController().clearFocus();
-            this.script.section = '';
-            this.script.filesOpen = !this.script.filesOpen;
-          })
+          .enabled(!this.composing).onClick(() => this.toggleFiles())
       }.layoutWeight(1)
       if (this.canAsk) {
         IconButton({ icon: $r('sys.symbol.text_bubble_left_2'), label: t('请助手帮忙'), compId: 'linux-script-ask',
           diameter: IS_PC ? 32 : 44, iconSize: 18, onTap: () => this.ask(), disabled: this.composing })
       }
-      Button() {
-        SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_primary')])
-      }.id('linux-script-more').backgroundColor(Color.Transparent).width(IS_PC ? 32 : 44).height(IS_PC ? 32 : 44)
-        .accessibilityText(t('更多')).enabled(!this.composing && !this.script.saving).bindMenu(this.more, { systemMaterial: this.appearance.menu, mask: false })
+      if (this.split) {
+        this.wideActions()
+      } else {
+        Button() {
+          SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(19).fontColor([$r('app.color.text_primary')])
+        }.id('linux-script-more').backgroundColor(Color.Transparent).width(IS_PC ? 32 : 44).height(IS_PC ? 32 : 44)
+          .accessibilityText(t('更多')).enabled(!this.composing && !this.script.saving).bindMenu(this.more, { systemMaterial: this.appearance.menu, mask: false })
+      }
       if (this.enabledRuntime) {
         Button() {
           Row({ space: 6 }) {
@@ -355,11 +390,19 @@ export struct LinuxScriptEditor {
             onStart: (options: LinuxWebOptions) => this.onRun(options),
             onBack: () => this.script.showCode(), onManage: this.onManage, onFocusChange: this.onFocusChange })
         }.layoutWeight(1).width('100%').align(Alignment.Top)
-      } else if (this.script.filesOpen) {
-        LinuxScriptFiles({ script: this.script, writable: this.writable, onListInputs: this.onListInputs,
-          onFocusChange: this.onFocusChange, onShortcut: (event: KeyEvent) => this.shortcut(event) }).layoutWeight(1)
       } else {
-        this.code()
+        Row({ space: Space.md }) {
+          if (this.split || !this.script.filesOpen) {
+            Column() { this.code() }.layoutWeight(1).height('100%')
+          }
+          if (this.showingFiles()) {
+            Column() {
+              LinuxScriptFiles({ script: this.script, writable: this.writable, onListInputs: this.onListInputs,
+                onFocusChange: this.onFocusChange, onShortcut: (event: KeyEvent) => this.shortcut(event) })
+            }.width(this.split ? '35%' : '100%').height('100%')
+              .constraintSize(this.split ? { minWidth: 336, maxWidth: 464 } : { maxWidth: '100%' })
+          }
+        }.width('100%').layoutWeight(1)
         if (this.focused && !IS_PC && !this.reading()) { this.keyRow() }
       }
       if (!this.script.section || this.reading()) { this.actions() }

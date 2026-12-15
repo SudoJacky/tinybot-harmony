@@ -655,8 +655,41 @@ header.app.active.records.push({ role: 'user' });
 header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-more', 'new-chat']);
 console.log('PASS phone header keeps the actions menu available before the first message');
 
+{
+  const Editor = probe('views/LinuxScriptEditor', 'LinuxScriptEditor', ['showingFiles', 'toggleFiles', 'run']);
+  const script = new (load('viewmodel/LinuxScript').LinuxScript)();
+  script.insertToolExample();
+  const original = script.parameters;
+  let runs = 0;
+  const editor = Object.assign(new Editor(), { script, filesCollapsed: false, split: false,
+    getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }) }), onRun: () => runs++ });
+  assert.equal(editor.showingFiles(), false);
+  editor.split = true;
+  assert.equal(editor.showingFiles(), true, 'a large editor shows its input fields next to the code');
+  editor.toggleFiles();
+  assert.equal(editor.showingFiles(), false);
+  script.parameters = '{';
+  editor.run();
+  assert.equal(runs, 0);
+  assert.equal(editor.showingFiles(), true, 'invalid parameters reveal a collapsed pane');
+  editor.split = false;
+  editor.run();
+  assert.equal(script.filesOpen, true, 'the same error opens the files page in a narrow editor');
+  script.parameters = original;
+  editor.toggleFiles();
+  assert.equal(script.filesOpen, false);
+  assert.equal(script.job().args.price, 20, 'resizing keeps the draft and arguments intact');
+  script.webExample = true;
+  editor.run();
+  assert.equal(script.section, 'web');
+  script.showCode();
+  editor.run(false);
+  assert.equal(runs, 1);
+  console.log('PASS split and compact Linux editors retain arguments and reveal validation errors before running');
+}
+
 async function testUtilityMenu() {
-  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'openLinuxConsole', 'desktopCommands', 'runDesktopCommand'], {
+  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'manageLinux', 'openLinuxConsole', 'desktopCommands', 'runDesktopCommand'], {
     t: value => value, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 'singleton' },
     DesktopCommandItem, chatShortcuts: () => []
   });
@@ -672,7 +705,7 @@ async function testUtilityMenu() {
     desktop: false, largeScreen: false, remoteChat: {}, detailCoversChat: () => false,
     linuxDesk: { bind() {} }, openDetailTab: tab => docked.push(tab),
     detailOpen: () => !opened.includes(false), setDetailPane: open => opened.push(open), openBrowser: () => opened.push('browser'),
-    paths: { size: () => routes.length, pushPath: ({ name }, options) => {
+    paths: { size: () => routes.length, pop: () => routes.pop(), pushPath: ({ name }, options) => {
       assert.equal(options.launchMode, 'singleton');
       if (routes.includes(name)) routes.splice(routes.indexOf(name) + 1);
       else routes.push(name);
@@ -713,6 +746,18 @@ async function testUtilityMenu() {
   page.openLinuxConsole();
   assert.deepEqual(docked, ['linux', 'linux', 'linux']);
   assert.equal(page.linuxDesk.tab, 'terminal');
+  page.detailMaximized = true;
+  page.detailTabVisible = tab => tab === 'linux';
+  page.linuxDesk.tab = 'script';
+  page.manageLinux('detail');
+  assert.equal(page.rootSection, 'settings', 'sandbox management must cover a maximized workbench');
+  assert.equal(page.settingsSection, 'tools');
+  assert.deepEqual(routes, ['sandbox-management']);
+  assert.equal(page.linuxDesk.tab, 'script');
+  page.openLinuxConsole('terminal', true);
+  assert.deepEqual(routes, [], 'the terminal shortcut must return to the same dock');
+  assert.equal(page.linuxDesk.tab, 'terminal');
+  assert.equal(page.detailMaximized, true);
   routes.push('sandbox-management');
   page.openLinuxConsole();
   assert.deepEqual(routes, ['sandbox-management', 'linux-console']);

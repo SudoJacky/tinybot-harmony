@@ -1517,10 +1517,25 @@ struct Index {
     } finally { this.toolMenuOpen = false; }
   }
 
-  private openLinuxConsole(tab: 'terminal' | 'script' = 'terminal'): void {
+  private manageLinux(place: string): void {
+    this.linuxSheetOpen = false;
+    // Keep the dock mounted, but yield its full window to the settings destination.
+    // Returning to the navigation bar restores the same pane and its maximization.
+    if (place === 'detail') {
+      this.settingsSection = 'tools';
+      this.rootSection = 'settings';
+    }
+    this.paths.pushPath({ name: 'sandbox-management', param: place }, { launchMode: LaunchMode.POP_TO_SINGLETON });
+  }
+
+  private openLinuxConsole(tab: 'terminal' | 'script' = 'terminal', fromDetailSettings: boolean = false): void {
     this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
     // Mounting the terminal starts the VM and fixes the available network adapter for this session.
     this.linuxDesk.tab = tab;
+    if (fromDetailSettings && this.detailTabVisible('linux')) {
+      this.paths.pop();
+      return;
+    }
     if (this.largeScreen && !this.paths.size() && !this.remoteChat.device) {
       this.openDetailTab('linux');
       return;
@@ -1640,17 +1655,14 @@ struct Index {
       onFocusChange: (focused: boolean) => { this.linuxFocus = focused; },
       tabbed: place === 'detail' && (this.largeScreen || this.workbench().docked),
       active: this.foreground && (place === 'page' ? this.linuxConsoleShown :
-        place === 'sheet' ? this.linuxSheetOpen : this.detailTabVisible('linux') && !this.paths.size() && !this.linuxSheetOpen),
+        place === 'sheet' ? this.linuxSheetOpen : this.detailTabVisible('linux') && this.chatVisible && !this.rootSection && !this.linuxSheetOpen),
       onBack: () => {
         if (place === 'sheet') { this.linuxSheetOpen = false; }
         else if (this.linuxDesk.back()) { return; }
         else if (place === 'page') { this.paths.pop(); }
         else { this.setDetailPane(false); }
       },
-      onManage: () => {
-        this.linuxSheetOpen = false;
-        this.paths.pushPath({ name: 'sandbox-management' }, { launchMode: LaunchMode.POP_TO_SINGLETON });
-      },
+      onManage: () => this.manageLinux(place),
       onFile: (path: string) => {
         this.linuxSheetOpen = false;
         if (place === 'page') { this.returnFromSettings(false, () => { this.revealChat(); this.openFiles(path); }); }
@@ -2314,7 +2326,7 @@ struct Index {
       }.pageChrome(t(storageCategoryKey(param as string)), this.appearance)
     } else if (name === 'sandbox-management') {
       NavDestination() {
-        SandboxManagementPanel({ readOnly: this.app.productivity.options?.readOnly === true, onConsole: () => this.openLinuxConsole(),
+        SandboxManagementPanel({ readOnly: this.app.productivity.options?.readOnly === true, onConsole: () => this.openLinuxConsole('terminal', param === 'detail'),
           workspaceId: this.app.ready ? this.app.activeWorkspaceId : '', projectName: this.app.activeProject?.name || '' })
       }.pageChrome(t('沙盒管理'), this.appearance)
     } else if (name === 'productivity') {

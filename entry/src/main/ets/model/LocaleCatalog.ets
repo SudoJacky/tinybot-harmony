@@ -1809,6 +1809,7 @@ export const EN_MESSAGES: Record<string, string> = {
   "收起 {0} 的子智能体": "Collapse subagents of {0}",
   "收起会话栏": "Collapse conversation list",
   "收起执行过程": "Hide execution details",
+  "收起文件和参数": "Hide files & args",
   "收起查询设置": "Collapse query settings",
   "收起浏览器": "Collapse browser",
   "收起用量详情": "Collapse usage details",

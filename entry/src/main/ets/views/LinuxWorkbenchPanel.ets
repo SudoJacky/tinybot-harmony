@@ -161,6 +161,7 @@ export struct LinuxWorkbenchPanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink @Watch('deskChanged') desk: LinuxWorkbenchState;
   @State private panelShift: number = 0;
+  @State private split: boolean = false;
   private lastPage: string = '';
   @ObjectLink @Watch('threadChanged') thread: ThreadViewModel;
   @Prop project: boolean = false;
@@ -231,11 +232,12 @@ export struct LinuxWorkbenchPanel {
           diameter: IS_PC ? 32 : 44, ghost: true, onTap: this.onBack })
       }
       Row() {
-        Segmented({ options: [t('终端'), t('脚本'), t('Linux 任务')], selected: this.desk.tab === 'terminal' ? 0 : this.desk.tab === 'script' ? 1 : 2,
-          compIdPrefix: 'linux-tabs', optionIds: ['linux-tab-terminal', 'linux-tab-script', 'linux-tab-tasks'],
-          controlHeight: IS_PC ? 32 : 44, trackRadius: Radius.md, trackFill: $r('app.color.console_key_bottom'),
-          minLabelSize: 10, onSelect: (index: number) => this.selectTab(index) })
-          .constraintSize({ maxWidth: IS_PC ? 276 : 324 })
+        Row() {
+          Segmented({ options: [t('终端'), t('脚本'), t('Linux 任务')], selected: this.desk.tab === 'terminal' ? 0 : this.desk.tab === 'script' ? 1 : 2,
+            compIdPrefix: 'linux-tabs', optionIds: ['linux-tab-terminal', 'linux-tab-script', 'linux-tab-tasks'],
+            controlHeight: IS_PC ? 32 : 44, trackRadius: Radius.md, trackFill: $r('app.color.console_key_bottom'),
+            minLabelSize: 10, onSelect: (index: number) => this.selectTab(index) })
+        }.width('100%').constraintSize({ maxWidth: IS_PC ? 320 : 390 })
       }.layoutWeight(1)
       IconButton({ animatedIcon: 'folder', iconSize: 18, diameter: IS_PC ? 32 : 44, label: t('工作区文件'),
         compId: 'linux-open-files', ghost: true, onTap: () => this.onFile('') })
@@ -251,7 +253,8 @@ export struct LinuxWorkbenchPanel {
   }
 
   @Builder
-  private recordRow(command: string, status: string, owner: string, id: string, open: () => void, run?: ManualRun) {
+  private recordRow(command: string, status: string, owner: string, id: string,
+    callId: string, open: () => void, run?: ManualRun) {
     Button() {
       Row({ space: Space.md }) {
         LinuxComputerIcon({ status: status, iconSize: 38 })
@@ -277,55 +280,72 @@ export struct LinuxWorkbenchPanel {
               .fontSize(11).fontColor($r('app.color.text_secondary'))
           }
         }
-        Chevron({ pointing: 'right', subtle: true })
+        if (!this.split) { Chevron({ pointing: 'right', subtle: true }) }
       }.width('100%')
-    }.id(id).type(ButtonType.Normal).backgroundColor($r('app.color.surface')).padding(12).borderRadius(Radius.lg)
+    }.id(id).type(ButtonType.Normal).padding(12)
+      .backgroundColor(this.desk.selected?.call.id === callId ? this.appearance.accentTint : $r('app.color.surface'))
+      .border({ width: 1, radius: Radius.lg, color: this.desk.selected?.call.id === callId ? this.appearance.accentOutline : Color.Transparent })
+      .accessibilitySelected(this.desk.selected?.call.id === callId)
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null).onClick(open)
+  }
+
+  private hasRecords(): boolean {
+    return !!this.thread.activeLinux || this.desk.recentRuns().length > 0 || linuxRecords(this.thread.records).length > 0;
+  }
+
+  @Builder
+  private records() {
+    List({ space: Space.sm }) {
+      if (this.thread.activeLinux) {
+        ListItem() {
+          Button() {
+            Row({ space: 10 }) {
+              LinuxComputerIcon({ status: 'running', iconSize: 32 })
+              Text(t('查看当前任务')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+                .fontColor(this.appearance.onAccentContainer).layoutWeight(1)
+              LoadingProgress().width(18).height(18).color(this.appearance.accent)
+            }.width('100%')
+          }.id('linux-active-job').type(ButtonType.Normal).padding(12).borderRadius(Radius.md)
+            .backgroundColor(this.appearance.accentContainer).onClick(() => this.desk.inspect(this.thread.id, this.thread.activeLinux))
+        }
+      }
+      ForEach(this.desk.recentRuns(), (run: ManualRun) => {
+        ListItem() {
+          this.recordRow(run.execution.call.function.arguments, this.queuedRun(run) ? 'queued' : run.execution.status, this.manualLabel(run),
+            'linux-history-' + run.execution.call.id, run.execution.call.id, () => this.desk.inspectRun(run.execution.call.id), run)
+        }
+      }, (run: ManualRun) => run.execution.call.id + ':' + run.execution.status + ':' + this.queuedRun(run))
+      ForEach(linuxRecords(this.thread.records), (record: LinuxRecord) => {
+        ListItem() {
+          this.recordRow(record.execution.call.function.arguments, record.execution.status, t('助手'),
+            'linux-history-' + record.id, record.execution.call.id, () => this.desk.select(this.thread, record))
+        }
+      }, (record: LinuxRecord) => record.id + ':' + record.execution.call.id + ':' + record.execution.status)
+    }.id('linux-recent').width('100%').constraintSize({ maxWidth: 780 }).height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.md }).scrollBar(BarState.Auto)
   }
 
   @Builder
   private history() {
     if (this.desk.selected && this.desk.threadId === this.thread.id) {
-      ForEach([this.desk.selected], (execution: ToolExecutionViewModel) => {
-        TaskDetail({ execution: execution, threadId: this.thread.id, onFile: this.onFile, showBack: this.tabbed || this.sheet,
-          canAsk: this.canAsk, writable: this.writable,
-          onEdit: (script: LinuxScript) => {
-            const draft = this.desk.script.sameJob(script) ? this.desk.script : script;
-            draft.showCode();
-            this.onEdit(draft);
-          },
-          onRun: this.onRun, onAsk: this.onAsk,
-          manual: this.desk.selectedRun?.web === false, scriptPath: this.desk.selectedRun?.path || '',
-          onBack: () => this.desk.inspect(this.thread.id) })
-      }, () => this.thread.id + '-' + this.desk.revision)
-    } else if (this.thread.activeLinux || this.desk.recentRuns().length || linuxRecords(this.thread.records).length) {
-      List({ space: Space.sm }) {
-        if (this.thread.activeLinux) {
-          ListItem() {
-            Button() {
-              Row({ space: 10 }) {
-                LinuxComputerIcon({ status: 'running', iconSize: 32 })
-                Text(t('查看当前任务')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
-                  .fontColor(this.appearance.onAccentContainer).layoutWeight(1)
-                LoadingProgress().width(18).height(18).color(this.appearance.accent)
-              }.width('100%')
-            }.id('linux-active-job').type(ButtonType.Normal).padding(12).borderRadius(Radius.md)
-              .backgroundColor(this.appearance.accentContainer).onClick(() => this.desk.inspect(this.thread.id, this.thread.activeLinux))
-          }
+      Row() {
+        if (this.split && this.hasRecords()) {
+          Column() { this.records() }.width('32%').constraintSize({ minWidth: 320, maxWidth: 414 }).height('100%')
         }
-        ForEach(this.desk.recentRuns(), (run: ManualRun) => {
-          ListItem() {
-            this.recordRow(run.execution.call.function.arguments, this.queuedRun(run) ? 'queued' : run.execution.status, this.manualLabel(run),
-              'linux-history-' + run.execution.call.id, () => this.desk.inspectRun(run.execution.call.id), run)
-          }
-        }, (run: ManualRun) => run.execution.call.id + ':' + run.execution.status + ':' + this.queuedRun(run))
-        ForEach(linuxRecords(this.thread.records), (record: LinuxRecord) => {
-          ListItem() {
-            this.recordRow(record.execution.call.function.arguments, record.execution.status, t('助手'),
-              'linux-history-' + record.id, () => this.desk.select(this.thread, record))
-          }
-        }, (record: LinuxRecord) => record.id + ':' + record.execution.call.id + ':' + record.execution.status)
-      }.id('linux-recent').width('100%').constraintSize({ maxWidth: 780 }).height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.md }).scrollBar(BarState.Auto)
+        ForEach([this.desk.selected], (execution: ToolExecutionViewModel) => {
+          TaskDetail({ execution: execution, threadId: this.thread.id, onFile: this.onFile, showBack: !this.split && (this.tabbed || this.sheet),
+            canAsk: this.canAsk, writable: this.writable,
+            onEdit: (script: LinuxScript) => {
+              const draft = this.desk.script.sameJob(script) ? this.desk.script : script;
+              draft.showCode();
+              this.onEdit(draft);
+            },
+            onRun: this.onRun, onAsk: this.onAsk,
+            manual: this.desk.selectedRun?.web === false, scriptPath: this.desk.selectedRun?.path || '',
+            onBack: () => this.desk.inspect(this.thread.id) }).layoutWeight(1)
+        }, () => this.thread.id + '-' + this.desk.revision)
+      }.width('100%').height('100%')
+    } else if (this.hasRecords()) {
+      this.records()
     } else {
       Column({ space: Space.md }) {
         LinuxComputerIcon({ status: 'complete', iconSize: 72 })
@@ -347,7 +367,7 @@ export struct LinuxWorkbenchPanel {
             canAsk: this.canAsk, onAsk: this.onAsk, allowControl: this.writable, threadId: this.thread.id })
         } else if (this.desk.tab === 'script') {
           ForEach([this.desk.script], (script: LinuxScript) => {
-            LinuxScriptEditor({ script: script, threadId: this.thread.id, workspaceId: this.workspaceId, project: this.project, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
+            LinuxScriptEditor({ script: script, split: this.split, threadId: this.thread.id, workspaceId: this.workspaceId, project: this.project, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
               showBack: this.tabbed || this.sheet, onListInputs: this.onListInputs, onNew: () => this.onEdit(new LinuxScript()),
               onRun: (web?: LinuxWebOptions) => this.onRun(script, web), onSave: this.onSave,
               onManage: this.onManage, onAsk: this.onAsk, onFocusChange: this.onFocusChange })
@@ -358,5 +378,6 @@ export struct LinuxWorkbenchPanel {
       }.width('100%').layoutWeight(1)
         .opacity(1 - this.panelShift * 0.22).translate({ y: this.panelShift * (IS_PC ? 3 : 5) })
     }.width('100%').height('100%').backgroundColor($r('app.color.console_canvas'))
+      .onAreaChange((_old: Area, area: Area) => { this.split = Number(area.width) >= 880; })
   }
 }

@@ -3536,5 +3536,6 @@
   "Linux 脚本": "Linux Scripts",
   "沙盒": "Sandbox",
   "排队中": "Queued",
-  "Linux 任务": "Tasks"
+  "Linux 任务": "Tasks",
+  "收起文件和参数": "Hide files & args"
 }
