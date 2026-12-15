@@ -16,6 +16,7 @@ export struct MarkdownView {
   @Prop @Watch('findBlock') findText: string = '';
   @Prop hitAnchor: string = '';
   onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
+  onLinuxCode?: (language: string, source: string) => void;
   @State private hitIndex: number = -1;
   @State private chunks: MarkdownChunkModel[] = [];
   private perfId: number = Diagnostics.nextId();
@@ -85,7 +86,7 @@ export struct MarkdownView {
           interrupted: this.interrupted && index === this.chunks.length - 1,
           hitBlock: Math.floor(this.hitIndex / MARKDOWN_CHUNK_BLOCKS) === index ? this.hitIndex % MARKDOWN_CHUNK_BLOCKS : -1,
           fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing, findText: this.findText,
-          hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout })
+          hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout, onLinuxCode: this.onLinuxCode })
       }, (_chunk: MarkdownChunkModel, index: number) => `${index}`)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

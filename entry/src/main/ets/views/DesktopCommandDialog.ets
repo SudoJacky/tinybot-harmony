@@ -88,6 +88,7 @@ export struct DesktopCommandDialog {
       case 'life-panels': return $r('sys.symbol.square_grid_2x2');
       case 'skills': return $r('sys.symbol.wand_and_stars');
       case 'browser': return $r('sys.symbol.worldclock');
+      case 'linux-console': return $r('sys.symbol.code_square');
       case 'detail': return $r('sys.symbol.grid');
     }
   }

@@ -169,6 +169,7 @@ export class UsageAccumulator {
     if (!period) { period = new UsagePeriod(); period.key = week; this.weeks.set(week, period); result.weeks.push(period); }
     add(period, item);
     addUsageGroup(period.purposes, this.groups, purpose, purpose, item, JSON.stringify(['week', week, purpose]));
+    if (!origin?.skill && !item.tools?.length) { return; }
     const skills = new Set<string>();
     if (origin?.skill) { skills.add(origin.skill); }
     for (const tool of item.tools || []) {

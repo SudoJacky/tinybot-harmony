@@ -30,6 +30,12 @@ import { prepareNativeMcp } from './NativeResourceSetup';
 import { McpClient } from './McpClient';
 import { SkillInstaller } from './SkillInstaller';
 import { CodeExecutionTools } from './CodeExecutionTools';
+import { actionInputs } from '../model/LinuxAction';
+import { LinuxActions, actionResult } from './LinuxActions';
+import { PanelLinuxRefresh } from './PanelLinuxRefresh';
+import { LinuxWorkspaceScope } from './LinuxWorkspace';
+import { LinuxTools } from './LinuxTools';
+import { linuxRuntime } from './LinuxRuntime';
 import { NativeCodeExecutor } from './NativeCodeExecutor';
 import { WorkspaceCode } from './WorkspaceCode';
 import { MAX_PRESENTATION_BYTES, OfficeLayoutReview } from './OfficeLayoutReview';
@@ -170,6 +176,16 @@ export class NativeSessionResources implements SessionResources {
     }, (encoded, cancellation) => OfficeLayoutReview.check(encoded, cancellation),
     async (bytes, cancellation) => (await presentationImage(bytes, cancellation)).bytes) : undefined;
     groups.push(new CodeExecutionTools(new NativeCodeExecutor(), workspaceCode));
+    if (context && linuxRuntime.available) {
+      const scope: LinuxWorkspaceScope = { id: workspaceId || id, project: project !== undefined, threadId: id };
+      const actions = new LinuxActions(context, scope, () => productivity?.options?.readOnly !== true);
+      groups.push(new LinuxTools(context, files, scope, this.approval,
+        { list: () => live ? live.skills() : extensions.skills, selected: selected }, async (key, inputs, signal, callId) => {
+          const result = await actions.run(key, inputs, signal, false, (action, args, cancellation) =>
+            this.approval.request(t('运行 Linux 工具 {0}？', [action.name]), JSON.stringify(args, null, 2) + '\n\n' + action.source, cancellation), callId);
+          return JSON.stringify(result);
+        }));
+    }
     groups.push(new LifePanelTools(this.lifePanels, workspaceId || id, id, files, this.lifeBoards,
       (page, storage, context, cancellation, options) => WebUiPreflight.validatePanel(page, storage, context, cancellation, options)));
     groups.push(new MailTools());
@@ -268,6 +284,12 @@ export function createNativeSessionService(context: common.UIAbilityContext, app
     }
   });
   installNativePanelAgent(workspaceFilesDir, providers, credentials, () => session.runtimeSettings());
+  PanelLinuxRefresh.install(new WorkspaceStore(workspaceFilesDir).rootDir, async (owner, id, inputs, signal, validateOnly) => {
+    const actions = new LinuxActions(context, { id: owner, project: false },
+      () => session.runtimeSettings().productivity?.options?.readOnly !== true);
+    if (validateOnly) { return actionInputs(await actions.get(id, true), inputs); }
+    return actionResult(await actions.run(id, inputs, signal, true));
+  });
   backgroundGeneration.attach(session, context); completionNotifications.attach(session, context);
   if (browser) {
     browser.configure((policy) => session.setBrowserPolicy(policy), (event, fields, error) => Diagnostics.log(error === undefined ? 'info' : 'error', 'browser', event, fields, error));

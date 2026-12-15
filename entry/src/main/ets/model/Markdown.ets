@@ -10,6 +10,15 @@ export function markdownBlocks(source: string): MarkdownBlock[] {
 export function isMermaidBlock(block: MarkdownBlock): boolean {
   return block.kind === 'code' && block.fenceClosed === true && /^mermaid(?:\s|$)/i.test(block.rows[0][0]);
 }
+// The editor is opt-in and only offered for complete, labelled programs.
+export function linuxCodeLanguage(block: MarkdownBlock): string {
+  if (block.kind !== 'code' || !block.fenceClosed || !block.text.trim()) { return ''; }
+  const name = block.rows[0][0].split(/\s+/, 1)[0].toLowerCase();
+  if (['py', 'python', 'python3'].includes(name)) { return 'python'; }
+  if (['sh', 'shell', 'ash', 'bash'].includes(name)) { return 'shell'; }
+  return '';
+}
+
 function parseMarkdown(source: string): MarkdownParse {
   const lines = source.split('\n'); const blocks: MarkdownBlock[] = [];
   const offsets: number[] = []; let offset = 0;

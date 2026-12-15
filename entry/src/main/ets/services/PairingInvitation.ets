@@ -2,7 +2,8 @@ import { util } from '@kit.ArkTS';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { GroupDevice } from '../model/DeviceCollaboration';
 import { t } from '../model/I18n';
-import { privateLanAddress, validDeviceKey } from './LanCollaborationCrypto';
+import { validDeviceKey } from './LanCollaborationCrypto';
+import { privateLanAddress } from './LanAddress';
 
 export interface PairingInvitation { group: string; address: string; ticket: string; identity: string; }
 interface LegacyInvitation { group: string; device: GroupDevice; ticket: string; }

@@ -1986,7 +1986,7 @@ export class SessionService {
       } else if (event.type === 'run_end' && event.run.status !== 'complete') {
         thread.memoryPending = thread.memoryPending?.filter((item) => item.answerId !== answer.id);
       }
-      if (event.type === 'tool_start' || event.type === 'tool_end') {
+      if (event.type === 'tool_start' || event.type === 'tool_progress' || event.type === 'tool_end') {
         const step = answer.steps[event.step || 0];
         const parent = event.parentToolCallId ? toolReceipts(step.tools).find((tool) => tool.call.id === event.parentToolCallId) : undefined;
         const tool = (parent ? parent.children || [] : step.tools).find((item) => item.call.id === event.toolCallId);

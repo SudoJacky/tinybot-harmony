@@ -1,3 +1,4 @@
+import { linuxActionId, linuxParameters } from './LinuxAction';
 import { PanelInputs } from './PanelContract';
 import { parseUiJson } from './UiJson';
 import { UiDiagnosticError } from './UiRepair';
@@ -22,7 +23,7 @@ export function htmlPreviewLibrary(html: string): string {
   return /<meta\s+name=["']tinybot-library["']\s+content=["']charts["']\s*\/?>/i.test(html) ? 'charts' : 'none';
 }
 export interface WebUiPanelContext { data: Object; title: string; status: string; canRefresh: boolean; canReadMail?: boolean; locale: string; inputs?: PanelInputs; theme?: string; tokens?: Record<string, string>; }
-export interface WebUiMessage { type: string; id?: number; values?: Record<string, string | number | boolean>; message?: string; height?: number; value?: Object | null; revision?: string; inputs?: PanelInputs; scope?: string; mail?: MailReadRequest; target?: WebAnnotationTarget; }
+export interface WebUiMessage { type: string; action?: string; id?: number; values?: Record<string, string | number | boolean>; message?: string; height?: number; value?: Object | null; revision?: string; inputs?: PanelInputs; scope?: string; mail?: MailReadRequest; target?: WebAnnotationTarget; }
 export function webUiAutoHeight(spec: WebUiSpec): boolean {
   // Previously published SVG/HTML snapshots used this exact wrapper. Keep those compact too.
   return spec.autoHeight ?? (spec.library === 'none' && spec.js === '' &&
@@ -48,6 +49,14 @@ export function parseWebUi(source: string): WebUiSpec {
 }
 export function parseWebUiMessage(source: string): WebUiMessage {
   const message = JSON.parse(source) as WebUiMessage;
+  if (message?.type === 'linuxRun') {
+    if (!Number.isSafeInteger(message.id) || (message.id || 0) < 1 || !message.action || !linuxActionId(message.action) ||
+      !message.inputs || Object.keys(message).some((key) => !['type', 'id', 'action', 'inputs'].includes(key))) {
+      throw new Error('Web UI: invalid Linux tool request');
+    }
+    linuxParameters(message.inputs);
+    return message;
+  }
   if (!message || typeof message !== 'object' || Array.isArray(message) || !['ready', 'error', 'save', 'resize', 'snapshotReady', 'browserResult', 'storageLoad', 'storageSave', 'panelRefresh', 'panelMailRead', 'desktopResult', 'annotationTarget'].includes(message.type) ||
     Object.keys(message).some((key) => !['type', 'id', 'values', 'message', 'height', 'value', 'revision', 'inputs', 'scope', 'mail', 'target'].includes(key))) { throw new Error('Web UI: invalid bridge message'); }
   if (message.type === 'annotationTarget') {

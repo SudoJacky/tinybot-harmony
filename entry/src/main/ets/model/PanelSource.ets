@@ -1,3 +1,4 @@
+import { linuxActionId } from './LinuxAction';
 import { PanelInputs } from './PanelContract';
 import { PanelSourceTransform, pointerParts, validatePanelSourceTransform } from './PanelTransform';
 import { MailQuery, validateMailQuery } from './Mail';
@@ -10,6 +11,7 @@ export interface PanelSource {
   mail?: MailQuery;
   workspaceId?: string;
   providerIds?: string[];
+  action?: string;
 }
 function fields(value: Object, allowed: string[]): void {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some((key: string) => !allowed.includes(key))) { throw new Error('Invalid source fields'); }
@@ -18,7 +20,14 @@ export function panelHttps(address: string): string {
   if (typeof address !== 'string' || !/^https:\/\/[^\s/?#@\\]+(?:[/?][^\s#\\]*)?$/.test(address)) { throw new Error('API endpoints require HTTPS without credentials or fragments'); } return address;
 }
 export function validatePanelSource(source: PanelSource): void {
-  fields(source, ['type', 'url', 'path', 'pointer', 'method', 'headers', 'body', 'auth', 'transform', 'prompt', 'mail', 'workspaceId', 'query', 'providerIds']);
+  fields(source, ['type', 'url', 'path', 'pointer', 'method', 'headers', 'body', 'auth', 'transform', 'prompt', 'mail', 'workspaceId', 'query', 'providerIds', 'action']);
+  if (source.type === 'linux') {
+    if (!source.action || !linuxActionId(source.action) || Object.keys(source).some((key) => key !== 'type' && key !== 'action')) {
+      throw new Error('Linux sources accept only type and an approved tool ID');
+    }
+    return;
+  }
+  if (source.action !== undefined) { throw new Error('action requires a Linux source'); }
   if (source.type === 'provider-balance') {
     if (Object.keys(source).some((key) => !['type', 'providerIds'].includes(key)) || !Array.isArray(source.providerIds) ||
       !source.providerIds.length || source.providerIds.length > 100 || new Set(source.providerIds).size !== source.providerIds.length ||

@@ -51,6 +51,7 @@ export struct SettingsPanel {
   onSystemPrompt: () => void = () => {};
   onUsage: () => void = () => {};
   onStorage: () => void = () => {};
+  onSandbox: () => void = () => {};
   onModels: () => void = () => {};
   onImageGeneration: () => void = () => {};
   onSearch: () => void = () => {};
@@ -275,6 +276,8 @@ export struct SettingsPanel {
             RowDivider({ inset: 58 })
             NavRow({ iconTint: this.appearance.accent, title: t('知识库'), icon: $r('sys.symbol.bookmark_notepad'), subtitle: t('为助手连接可检索的资料源'),
               compId: 'open-knowledge-base-settings', onTap: this.onKnowledgeBases })
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: this.appearance.accent, title: t('沙盒管理'), icon: $r('sys.symbol.lock'), compId: 'open-sandbox-management', onTap: this.onSandbox })
             RowDivider({ inset: 58 })
             SwitchRow({ iconTint: this.appearance.accent, title: t('应用内浏览器'), icon: $r('sys.symbol.worldclock'), compId: 'browser-enabled', isOn: this.browser.policy === 'enabled',
               highlighted: this.searchTarget === 'browser-enabled',

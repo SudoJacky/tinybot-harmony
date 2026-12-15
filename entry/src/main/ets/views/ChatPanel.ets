@@ -54,13 +54,14 @@ import { selectAttachments } from '../services/NativeActions';
 import { captureAttachment } from '../services/CameraCapture';
 import { ToolApproval } from '../services/ToolApproval';
 import { BrowserSession } from '../services/BrowserSession';
+import { ComposerLinuxCard } from './LinuxToolRow';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
 import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
 import { MemoryDraftPanel, MessageMemories } from './MemoryDraftPanel';
 import { ConversationNavigator, MessageLocationBar } from './ConversationNavigator';
-import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
+import { ChatViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
 import { UiValues } from '../model/InteractiveUi';
 import { BubbleAnchor, TurnEditor } from './TurnEditor';
 import { MemoryAction, MessageBubble } from './MessageBubble';
@@ -291,6 +292,9 @@ export struct ChatPanel {
   @Prop @Watch('openNavigator') navigatorRequest: number = 0;
   @State private showNavigator: boolean = false;
   private focusNavigatorSearch: boolean = false;
+  @Prop linuxFocus: boolean = false;
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
+  onLinuxCode?: (language: string, source: string) => void;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
   @Prop @Watch('openModelList') modelPickerRequest: number = 0;
@@ -1070,8 +1074,9 @@ export struct ChatPanel {
   }
 
   private shortcutAvailable(action: ChatShortcutAction): boolean {
+    if (this.linuxFocus && action !== 'linux-console') { return false; }
     const menuAction = this.desktop && (action === 'attach' || action === 'workspace');
-    return this.chatShortcutsAvailable(menuAction) && (!this.shortcutsCovered || (this.commandSearch && action === 'search'));
+    return this.chatShortcutsAvailable(menuAction) && (!this.shortcutsCovered || (this.commandSearch && (action === 'search' || action === 'linux-console')));
   }
 
   @Builder
@@ -1614,7 +1619,8 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
-            MessageBubble({ onGuideLink: this.onGuideLink, message: message, modelName: this.app.modelDisplayName(message.modelRef),
+            MessageBubble({ onGuideLink: this.onGuideLink, onLinuxTask: this.onLinuxTask, onLinuxCode: this.onLinuxCode,
+              message: message, modelName: this.app.modelDisplayName(message.modelRef),
               latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
               located: this.app.searchMessageId === message.id,
               findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
@@ -2674,7 +2680,7 @@ export struct ChatPanel {
   contextUsageButton() {
     Button({ type: ButtonType.Circle }) {
       Progress({ value: this.contextRatio() * 100, total: 100, type: ProgressType.Ring })
-        .width(24).height(24).style({ strokeWidth: 3 })
+        .width(17).height(17).style({ strokeWidth: 1.5 })
         .color(this.contextRatio() >= 0.85 ? $r('app.color.danger') : this.appearance.accent)
         .backgroundColor($r('app.color.divider')).accessibilityLevel('no')
     }.id('context-usage').width(this.workbench ? 36 : 44).height(this.workbench ? 36 : 44)
@@ -3185,6 +3191,9 @@ export struct ChatPanel {
             actionLabel: t('去登录'), actionId: 'chat-open-account', onAction: this.onAccount })
         }
         if (!this.remoteSession && this.workbench && this.thread.records.length === 0) { this.workbenchContext() }
+        ForEach([this.thread], (thread: ThreadViewModel) => {
+          ComposerLinuxCard({ thread: thread, onOpen: this.onLinuxTask })
+        }, (thread: ThreadViewModel) => thread.id)
         this.composer()
         Row() {
           if (this.remoteSession && !this.app.chatControlsAvailable) {

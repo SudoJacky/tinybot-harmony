@@ -655,6 +655,61 @@ header.app.active.records.push({ role: 'user' });
 header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-more', 'new-chat']);
 console.log('PASS phone header keeps the actions menu available before the first message');
 
+async function testUtilityMenu() {
+  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'openLinuxConsole', 'desktopCommands', 'runDesktopCommand'], {
+    t: value => value, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 'singleton' },
+    DesktopCommandItem, chatShortcuts: () => []
+  });
+  const opened = [];
+  const routes = [];
+  const docked = [];
+  let choice = -1;
+  const page = Object.assign(new MenuPage(), {
+    app: { ready: true, active: { records: [], modelRef: { providerId: 'local', modelId: 'model-1' } },
+      providerProfiles: [{ id: 'local', modelAliases: [{ modelId: 'model-1', alias: 'Work' }] }],
+      modelDisplayName: load('viewmodel/ChatViewModel').ChatViewModel.prototype.modelDisplayName },
+    foreground: true, browser: {}, canCreateSideChat: () => false,
+    desktop: false, largeScreen: false, remoteChat: {}, detailCoversChat: () => false,
+    linuxDesk: { bind() {} }, openDetailTab: tab => docked.push(tab),
+    detailOpen: () => !opened.includes(false), setDetailPane: open => opened.push(open), openBrowser: () => opened.push('browser'),
+    paths: { size: () => routes.length, pushPath: ({ name }, options) => {
+      assert.equal(options.launchMode, 'singleton');
+      if (routes.includes(name)) routes.splice(routes.indexOf(name) + 1);
+      else routes.push(name);
+    } },
+    getUIContext: () => ({ getPromptAction: () => ({ showActionMenu: async ({ buttons }) => {
+      assert.equal(buttons.map(button => button.text).join(', '), '应用内浏览器, Linux 终端');
+      return { index: choice };
+    } }) })
+  });
+  await page.openUtilityMenu();
+  choice = 0;
+  await page.openUtilityMenu();
+  choice = 1;
+  await page.openUtilityMenu();
+  await page.openUtilityMenu();
+  assert.deepEqual(opened, ['browser', false]);
+  assert.deepEqual(routes, ['linux-console']);
+  routes.length = 0;
+  page.desktop = true;
+  page.largeScreen = true;
+  const commands = page.desktopCommands();
+  for (const action of ['focus', 'model', 'linux-console']) assert.ok(commands.some(item => item.action === action));
+  assert.equal(desktopCommandResults(commands, '> Work', [], [], '')[0].action, 'model');
+  const [terminal] = desktopCommandResults(commands, '> Linux', [], [], '');
+  assert.equal(terminal.action, 'linux-console');
+  await page.runDesktopCommand(terminal);
+  assert.deepEqual(routes, []);
+  assert.deepEqual(docked, ['linux']);
+  page.desktop = false;
+  page.openLinuxConsole();
+  assert.deepEqual(docked, ['linux', 'linux']);
+  routes.push('sandbox-management');
+  page.openLinuxConsole();
+  assert.deepEqual(routes, ['sandbox-management', 'linux-console']);
+  console.log('PASS Linux is docked on tablets and desktops and stays in phone or settings navigation otherwise');
+}
+
 // The tablet plus opens the add menu in place, while the phone opens a sheet.
 const addAt = chatSource.indexOf("'add-attachment'");
 assert.ok(addAt > 0, 'Locate the emitted composer add trigger');
@@ -963,6 +1018,10 @@ const paletteHost = Object.assign(new PaletteHost(), { largeScreen: true, foregr
   desktopCommands: () => commands, offerAnnouncement: () => { announcementsOffered++; },
   getUIContext() { throw Error('The detached dialog cannot transfer focus to its host'); }
 });
+paletteHost.announcementDialog = {};
+paletteHost.showDesktopCommands();
+assert.equal(paletteHost.desktopCommandsDialog, undefined, 'Search waits for the announcement to close');
+paletteHost.announcementDialog = undefined;
 paletteHost.showDesktopCommands();
 const openedDialog = paletteHost.desktopCommandsDialog;
 assert.ok(openedDialog.options.autoCancel, 'Tapping outside can dismiss the modal');
@@ -1268,6 +1327,7 @@ console.log('PASS emitted final-answer preview wires side-panel availability, ac
 
 // Use the real session/runtime and a gated streaming provider, without any network or credentials.
 (async () => {
+  await testUtilityMenu();
   const { ChatViewModel } = load('viewmodel/ChatViewModel');
   const { stepPreviews } = load('model/PublishedPreview');
   const SidePreview = probe('views/PreviewPanel', 'PreviewPanel', ['message', 'previews'], { stepPreviews });

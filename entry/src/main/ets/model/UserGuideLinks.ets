@@ -26,6 +26,7 @@ export const GUIDE_SECTIONS: Record<string, string> = {
   'guide/chat.md#上下文压缩': 'auto-compact capability-context',
   'guide/chat.md#团队协作': 'model-team-worker tool-scope',
   'guide/files.md': 'workspace',
+  'guide/linux.md': 'open-sandbox-management workspace',
   'guide/files.md#写入规则': 'read-only workspace',
   'guide/files.md#已下线的小程序': '',
   'guide/cloud-backup.md': 'open-backup',

@@ -6,7 +6,7 @@ const { RequestContext } = load('services/RequestContext');
 const { contextBreakdown, draftBreakdown } = load('model/ContextBreakdown');
 const { threadEntries, projectedHistory } = load('model/ContextProjection');
 const { sessionContextSource } = load('services/SessionContext');
-const { estimateTextTokens, estimateContextTokens } = load('model/ConversationContext');
+const { estimateTextTokens, estimateContextTokens, planContextCompaction } = load('model/ConversationContext');
 const { validateCompaction } = load('model/ContextCheckpoint');
 const { emptyData, parseAppData } = load('model/Conversation');
 const { Cancellation } = load('services/Cancellation');
@@ -24,6 +24,31 @@ function fixture() {
 }
 function source(thread, persist = async () => {}) { return sessionContextSource(thread, () => [{ name: 'rules', content: 'Follow the user.' }], persist, () => {}); }
 async function main() {
+  // A checkpoint may begin inside a turn. Retaining a later step still charges
+  // the original user anchor, even though that entry predates the checkpoint.
+  const part = (id, step, role, content) => ({ messageId: id, step, messages: role ? [{ role, content }] : [] });
+  const compactEntries = [part('a', undefined, 'user', '123456789'), part('a', 0, 'assistant', 'old'),
+    part('a', 1), part('a', 2, 'tool', 'receipt'), part('a', 3, 'assistant', '猫'),
+    part('b', undefined, 'user', 'abc'), part('b', 0, 'assistant', 'ok'), part('b', 1)];
+  const checkpoint = { firstKeptMessageId: 'a', firstKeptStep: 0, summary: 'past' };
+  for (const start of [0, 1]) {
+    for (let budget = 0; budget <= 95; budget++) {
+      const plan = planContextCompaction(compactEntries, start ? checkpoint : undefined, budget, 100);
+      // Enumerate legal boundaries independently and compare against the
+      // estimator on the *actual retained messages*, including an in-turn anchor.
+      const boundaries = compactEntries.slice(start + 1).filter((entry, offset) => {
+        const removed = compactEntries.slice(start, start + offset + 1).flatMap(e => e.messages);
+        return removed.some(m => ['assistant', 'tool'].includes(m.role)) && (entry.messages.length || entry === compactEntries.at(-1));
+      });
+      const expected = boundaries.find(entry => {
+        const history = compactEntries.slice(compactEntries.indexOf(entry)).flatMap(e => e.messages);
+        const anchor = entry.step === undefined ? [] : compactEntries.find(e => e.messageId === entry.messageId && e.step === undefined).messages;
+        return estimateContextTokens(anchor.concat(history)) - 3 <= budget;
+      }) || boundaries.at(-1);
+      assert.equal(plan.firstKeptMessageId, expected.messageId);
+      assert.equal(plan.firstKeptStep, expected.step);
+    }
+  }
   const schemaTools = Array.from({ length: 48 }, (_, i) => ({
     type: 'function', function: { name: 'fixture_' + i, description: '混合 ABC 😀 '.repeat(i % 9) + '\n"x"',
       parameters: { type: 'object', properties: {}, additionalProperties: false } }

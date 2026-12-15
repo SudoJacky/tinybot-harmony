@@ -4,12 +4,6 @@ import { CollaborationPacket, MAX_PACKET_CHARS } from '../model/DeviceCollaborat
 
 export interface LanEnvelope { sequence: number; iv: string; data: string; }
 export function validDeviceKey(key: string): boolean { return typeof key === 'string' && /^[a-zA-Z0-9+/]{100,180}={0,2}$/.test(key); }
-export function privateLanAddress(address: string): boolean {
-  if (typeof address !== 'string' || !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(address)) { return false; }
-  const parts = address.split('.').map((part) => Number(part));
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) { return false; }
-  return parts[0] === 10 || (parts[0] === 192 && parts[1] === 168) || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31);
-}
 export class LanCollaborationCrypto {
   private key?: cryptoFramework.SymKey;
   static async secret(): Promise<string> {

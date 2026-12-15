@@ -17,7 +17,7 @@ import { WebDavMount as MountPath, WebDavWorkspaceFiles } from './WebDavWorkspac
 import { ArkDataWorkspace, isManagedWorkspaceRecord } from './ArkDataWorkspace';
 
 import { WorkspaceFiles, WorkspaceEntry, WorkspaceListing, WorkspaceText, WorkspaceWrite, WorkspaceWriteGuard,
-  FileBaseline, FileJobWorkspace, WORKSPACE_PAGE_SIZE, workspaceListing, workspacePage } from './WorkspaceFiles';
+  FileBaseline, StreamingJobWorkspace, WORKSPACE_PAGE_SIZE, workspaceListing, workspacePage } from './WorkspaceFiles';
 
 async function contentVersion(content: string): Promise<string> {
   const hash = cryptoFramework.createMd('SHA256');
@@ -38,7 +38,7 @@ function statEntry(name: string, stat: fs.Stat | undefined, metadata: boolean): 
   return entry;
 }
 
-export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
+export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspace {
   static contentRevision: number = 0;
   private root: string;
   private initialMounts: SharedFolder[];
@@ -110,6 +110,19 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
     });
   }
 
+  async streamJobInput(path: string, maximum: number, cancellation: Cancellation,
+    consume: (source: number | Uint8Array, size: number) => Promise<void>): Promise<number> {
+    if (this.managed(path)) {
+      const bytes = await this.readJobInput(path, maximum, cancellation);
+      await consume(bytes, bytes.length);
+      return bytes.length;
+    }
+    return this.withJobInput<number>(path, maximum, cancellation, async (fd, size) => {
+      await consume(fd, size);
+      return size;
+    });
+  }
+
   async withJobInput<T>(path: string, maximum: number, cancellation: Cancellation,
     transfer: (fd: number, size: number, modifiedAt: number) => Promise<T>): Promise<T> {
     if (this.isShared(path) || this.managed(path)) {
@@ -176,11 +189,15 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
     return /\.pptx$/i.test(path) && !this.isShared(path) && !/^(attachments|mini-apps|life-panels|life-boards)(\/|$)/.test(path);
   }
 
-  async createJobOutput(path: string, bytes: Uint8Array, cancellation: Cancellation, expectedVersion?: string): Promise<void> {
+  private checkJobOutput(path: string): void {
     workspaceRelativePath(path, false);
     if (this.isShared(path) || /^(attachments|mini-apps|life-panels|life-boards)(\/|$)/.test(path)) {
       throw new ToolFailure('FS_INVALID_PATH', 'File jobs write only to the private workspace.', 'fix_path', { path: path });
     }
+  }
+
+  async createJobOutput(path: string, bytes: Uint8Array, cancellation: Cancellation, expectedVersion?: string): Promise<void> {
+    this.checkJobOutput(path);
     await withFileMutation(this.root + '/' + path, async () => {
       const absolute = await this.resolve(path, true, cancellation);
       const existing = await this.optionalStat(absolute);
@@ -194,6 +211,59 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, FileJobWorkspace {
       }
       await this.replaceBytes(absolute, bytes, cancellation);
     });
+  }
+
+  // Writers use the same ordered locks as the editor. Stage all files before
+  // publishing any of them, then commit the associated project snapshot last.
+  async createJobOutputs(paths: string[], cancellation: Cancellation, fill: (index: number, fd: number) => Promise<void>,
+    commit: () => Promise<void>): Promise<void> {
+    const ordered = paths.slice().sort();
+    for (let i = 0; i < ordered.length; i++) {
+      this.checkJobOutput(ordered[i]);
+      if (i && ordered[i - 1] === ordered[i]) { throw new Error('Duplicate job destination'); }
+    }
+    const lock = async (index: number): Promise<void> => {
+      cancellation.check();
+      if (index < ordered.length) {
+        return withFileMutation(this.root + '/' + ordered[index], () => lock(index + 1));
+      }
+      const targets: string[] = [];
+      const temps: string[] = [];
+      let published = 0;
+      try {
+        for (let i = 0; i < paths.length; i++) {
+          const target = await this.resolve(paths[i], true, cancellation);
+          if (await this.optionalStat(target)) {
+            throw new ToolFailure('FS_NOT_OBSERVED', 'The output already exists: ' + paths[i], 'choose_another_path');
+          }
+          const temp = target.slice(0, target.lastIndexOf('/') + 1) + '.tinybot-' + util.generateRandomUUID() + '.tmp';
+          const file = await fs.open(temp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.NOFOLLOW);
+          targets.push(target);
+          temps.push(temp);
+          try { await fill(i, file.fd); await fs.fsync(file.fd); }
+          finally { await fs.close(file); }
+        }
+        cancellation.check();
+        for (let i = 0; i < targets.length; i++) {
+          if (await this.optionalStat(targets[i])) {
+            throw new ToolFailure('FS_NOT_OBSERVED', 'The output already exists: ' + paths[i], 'choose_another_path');
+          }
+          await fs.rename(temps[i], targets[i]);
+          published++;
+        }
+        await commit();
+        NativeWorkspaceFiles.contentRevision++;
+      } catch (error) {
+        const failures: string[] = [];
+        for (let i = 0; i < temps.length; i++) {
+          try { await fs.unlink(i < published ? targets[i] : temps[i]); }
+          catch (cleanup) { failures.push((cleanup as Error).message); }
+        }
+        if (failures.length) { throw new Error((error as Error).message + t('；临时文件清理也失败：') + failures.join(', ')); }
+        throw error as Error;
+      }
+    };
+    await lock(0);
   }
 
   private assertTextWritable(path: string): void {

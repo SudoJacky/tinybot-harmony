@@ -9,6 +9,7 @@ import { searchExcerpt, ThreadSearchMatch } from '../model/SessionManagement';
 import { ThreadReference } from '../model/ThreadReferences';
 import { AgentStep, ToolCall, ToolExecution, RequestRetry, PreviewScreenshot, toolReceipts } from '../model/Agent';
 import { CompactionData, MessageData, ThreadData } from '../model/Conversation';
+import { TeamRun } from '../model/Team';
 import { ModelReference } from '../model/ProviderProfiles';
 import { PendingInput } from '../model/PendingInput';
 import { ToolApprovalMode, toolApprovalMode } from '../model/ToolApprovalMode';
@@ -23,6 +24,7 @@ import { TranscriptMessage, TranscriptUpdate } from '../services/SessionContract
 
 @Observed
 export class ToolExecutionViewModel implements ToolExecution {
+  linuxTranscript: string | undefined = undefined;
   previewScreenshot?: PreviewScreenshot;
   previewContent?: string;
   turnFileChange?: TurnFileChange;
@@ -34,6 +36,7 @@ export class ToolExecutionViewModel implements ToolExecution {
   children: ToolExecution[] = [];
   constructor(data: ToolExecution) { this.call = data.call; this.status = data.status; this.output = data.output; this.update(data); }
   update(data: ToolExecution): void {
+    this.linuxTranscript = data.linuxTranscript;
     this.output = data.output; this.previewScreenshot = data.previewScreenshot; this.previewContent = data.previewContent;
     this.turnFileChange = data.turnFileChange; this.fileDiff = data.fileDiff; this.websiteIcon = data.websiteIcon;
     this.children = data.children?.slice() || [];
@@ -195,6 +198,65 @@ function unsentMatch(needle: string, text: string, attachments: Attachment[] = [
 
 @Observed
 export class ThreadViewModel {
+  activeLinux: ToolExecutionViewModel | undefined = undefined;
+  private linuxOwner: string = '';
+
+  updateLinux(owner: string, tool: ToolExecution): void {
+    if (tool.call.function.name !== 'run_linux') { return; }
+    const running = tool.status === 'running' && tool.linuxTranscript !== undefined;
+    const current = this.activeLinux;
+    if (current && this.linuxOwner === owner && current.call.id === tool.call.id) {
+      // An open sheet holds this execution even after the composer starts showing another call.
+      current.update(tool);
+      if (!running) { this.activeLinux = undefined; this.linuxOwner = ''; }
+    } else if (!current && running) {
+      this.linuxOwner = owner;
+      this.activeLinux = new ToolExecutionViewModel(tool);
+    }
+  }
+
+  syncLinuxTurn(owner: string, steps: AgentStep[], running: boolean): void {
+    // Only the latest round can still be executing. Older receipts are only
+    // needed to settle an already-open sheet across a full session snapshot.
+    if (this.activeLinux && this.linuxOwner === owner) {
+      const id = this.activeLinux.call.id;
+      let match: ToolExecution | undefined;
+      for (let i = steps.length - 1; i >= 0 && !match; i--) {
+        match = toolReceipts(steps[i].tools).find((tool) => tool.call.id === id);
+      }
+      if (match) { this.updateLinux(owner, match); }
+      if ((!running || !match) && this.activeLinux) {
+        this.activeLinux.status = 'interrupted';
+        this.activeLinux = undefined; this.linuxOwner = '';
+      }
+    }
+    if (running && !this.activeLinux && steps.length) {
+      for (const tool of toolReceipts(steps[steps.length - 1].tools)) { this.updateLinux(owner, tool); }
+    }
+  }
+
+  syncLinuxTeams(teams: TeamRun[]): void {
+    // A retry can already be visible when the last update for the previous worker arrives.
+    if (this.activeLinux && this.linuxOwner.startsWith('team/')) {
+      const parts = this.linuxOwner.split('/');
+      const team = teams.find((run) => run.id === parts[1]);
+      const task = team?.tasks.find((record) => record.task.id === parts[2]);
+      const attempt = task?.attempts.find((item) => item.id === parts[3]);
+      this.syncLinuxTurn(this.linuxOwner, attempt?.turn.steps || [], attempt?.status === 'running');
+    }
+    if (this.activeLinux) { return; }
+    for (const team of teams) {
+      if (team.status !== 'running') { continue; }
+      for (const task of team.tasks) {
+        const attempt = task.attempts[task.attempts.length - 1];
+        if (attempt?.status === 'running') {
+          this.syncLinuxTurn('team/' + team.id + '/' + task.task.id + '/' + attempt.id, attempt.turn.steps, true);
+          if (this.activeLinux) { return; }
+        }
+      }
+    }
+  }
+
   panelContext?: string;
   latestPreviewIds: string[] = [];
   private previewPathsByMessage: Map<string, Map<string, string>> = new Map();
@@ -321,6 +383,7 @@ export class ThreadViewModel {
     if (index < 0) { throw new Error('Message update has no matching row: ' + data.id); }
     this.records[index] = data;
     this.messageViews.get(data.id)?.update(data);
+    this.syncLinuxTurn(data.id, data.steps || [], data.status === 'generating');
     if (this.capturePreviews(data)) { this.refreshPreviews(); }
   }
   updateStream(id: string, step: number, content?: string, stepContent?: string, reasoningContent?: string): boolean {
@@ -338,6 +401,7 @@ export class ThreadViewModel {
     const message = this.message(messageId);
     if (!message) { throw new Error('Tool update has no matching message: ' + messageId); }
     if (message.updateTool(step, tool, parentId) && this.capturePreviews(message)) { this.refreshPreviews(); }
+    this.updateLinux(message.id, tool);
   }
   updateTranscript(update: TranscriptUpdate): void {
     if (update.start < 0 || update.start > this.records.length) { throw new Error('Invalid transcript offset: ' + update.start); }
@@ -354,6 +418,7 @@ export class ThreadViewModel {
       this.transcriptVersions.set(message.data.id, message);
       if (this.capturePreviews(message.data)) { previewsChanged = true; }
     }
+    this.syncLinuxTranscript();
     if (previewsChanged) { this.refreshPreviews(); }
   }
   updateMetadata(data: ThreadData): void {
@@ -391,6 +456,17 @@ export class ThreadViewModel {
       if (view) { view.update(message); this.setVersion(view, message, index); this.messageViews.set(view.id, view); }
       this.capturePreviews(message);
     });
+    this.syncLinuxTeams(data.teams || []);
+    this.syncLinuxTranscript();
     this.refreshPreviews();
+  }
+
+  private syncLinuxTranscript(): void {
+    const tail = this.records[this.records.length - 1];
+    if (this.activeLinux && this.linuxOwner !== tail?.id && !this.linuxOwner.startsWith('team/')) {
+      const previous = this.records.find((message) => message.id === this.linuxOwner);
+      this.syncLinuxTurn(this.linuxOwner, previous?.steps || [], previous?.status === 'generating');
+    }
+    if (tail) { this.syncLinuxTurn(tail.id, tail.steps || [], tail.status === 'generating'); }
   }
 }

@@ -50,6 +50,7 @@ export default defineConfig({
           items: [
             { text: '模型服务与上下文', link: '/guide/models' },
             { text: '网页、搜索与 Skills', link: '/guide/web-and-skills' },
+            { text: 'Linux 沙盒', link: '/guide/linux' },
             { text: '连接邮箱和 MCP 服务', link: '/guide/connections' },
             { text: '团队协作', link: '/guide/teams' },
             { text: '生活看板', link: '/guide/life-boards' },

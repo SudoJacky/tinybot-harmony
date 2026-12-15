@@ -9,7 +9,7 @@ import { ToolApproval } from './ToolApproval';
 const APPROVAL_TOOLS = new Set(TOOL_GROUPS.filter((group) => !group.readOnly).flatMap((group) => group.tools)
   .filter((name) => !['mcp_call', 'validate_life_panel', 'image_gen'].includes(name)));
 
-interface ApprovalArguments { action?: string; path?: string; operations?: Object[]; }
+interface ApprovalArguments { skill?: string; session?: string; action?: string; path?: string; operations?: Object[]; }
 
 export class ApprovalTools implements AgentTools {
   private inner: AgentTools;
@@ -42,7 +42,9 @@ export class ApprovalTools implements AgentTools {
         this.handlesFileApproval?.(args.path);
       const readOnly = (name === 'mcp_manage' && (args?.action === 'list' || args?.action === 'test')) ||
         (name === 'memory' && Array.isArray(args?.operations) && args.operations.length === 0);
-      if (!folderApproval && !readOnly) {
+      // LinuxTools requires a separate, single-command confirmation even in automatic mode.
+      const linuxReview = name === 'run_linux' && (args?.session === 'terminal' || args?.skill !== undefined || args?.action !== undefined);
+      if (!folderApproval && !readOnly && !linuxReview) {
         this.waiting?.(call.id, true);
         try { await this.approval.request(this.threadTitle + ' · ' + name, call.function.arguments, cancellation); }
         finally { this.waiting?.(call.id, false); }

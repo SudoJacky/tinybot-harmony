@@ -1,0 +1,172 @@
+import { ToolExecution } from '../model/Agent';
+import { MessageData } from '../model/Conversation';
+import { LinuxScript, ScriptSource, linuxQuote } from './LinuxScript';
+import { t } from '../model/I18n';
+import { LinuxFile } from '../services/LinuxTransfer';
+import { ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
+
+export interface LinuxCommand extends ScriptSource { session?: string; }
+
+export function linuxMappings(command: LinuxCommand): string[] {
+  const labels: string[] = [];
+  if (typeof command.inputPath === 'string') { labels.push(command.inputPath + ' → /work/input'); }
+  if (Array.isArray(command.inputPaths)) {
+    for (const path of command.inputPaths) { if (typeof path === 'string') { labels.push('→ /work/inputs/' + path); } }
+  }
+  if (typeof command.outputPath === 'string') { labels.push('/work/output → ' + command.outputPath); }
+  if (Array.isArray(command.outputPaths)) {
+    for (const path of command.outputPaths) { if (typeof path === 'string') { labels.push('/work/outputs/' + path + ' →'); } }
+  }
+  return labels;
+}
+
+export function linuxReceiptQuote(execution: ToolExecutionViewModel): string {
+  const command = commandFrom(execution.call.function.arguments);
+  const result = resultFrom(execution.output);
+  const code = typeof command.source === 'string' ? command.source : commandPreview(execution.call.function.arguments);
+  const status = typeof result.exitCode === 'number' ? t('退出码 {0}', [result.exitCode]) : execution.status;
+  const output = execution.linuxTranscript || [result.stdout, result.stderr].filter((text: string | undefined) => !!text).join('\n');
+  const message = typeof result.error === 'string' && result.error !== 'Tool execution failed' ? result.error : '';
+  return linuxQuote(t('帮我分析这次 Linux 执行，说明结果并给出改进建议。'),
+    [command.language === 'python' ? 'Python' : 'Shell', command.session === 'terminal' ? t('终端') : t('独立任务'),
+      linuxMappings(command).join('\n'), command.args ? JSON.stringify(command.args) : '', code, status, output, message].filter((s: string) => !!s).join('\n'));
+}
+
+export interface LinuxResult {
+  exitCode?: number;
+  stdout?: string;
+  stderr?: string;
+  truncated?: boolean;
+  error?: string;
+  outputPath?: string;
+  bytes?: number;
+  outputs?: LinuxFile[];
+}
+
+export function commandFrom(text: string): LinuxCommand {
+  try {
+    const command = JSON.parse(text) as LinuxCommand;
+    if (!command || typeof command !== 'object') { return {}; }
+    if (typeof command.script === 'string' && !command.language) { command.language = /\.py$/i.test(command.script) ? 'python' : 'shell'; }
+    return command;
+  } catch (_) { return {}; }
+}
+
+export function commandPreview(text: string): string {
+  const command = commandFrom(text);
+  if (typeof command.action === 'string') { return command.action; }
+  if (typeof command.script === 'string') { return (command.skill ? command.skill + '/' : '') + command.script; }
+  const source = command.source;
+  return typeof source === 'string' ? source.trimStart().split('\n', 1)[0].slice(0, 120) : '';
+}
+
+export function resultFrom(text: string): LinuxResult {
+  if (!text) { return {}; }
+  try { return (JSON.parse(text) as LinuxResult) || {}; } catch (_) { return { error: text }; }
+}
+
+export function linuxArtifacts(text: string): LinuxFile[] {
+  const result = resultFrom(text);
+  if (result.exitCode !== 0) { return []; }
+  const outputs = Array.isArray(result.outputs) ? result.outputs :
+    result.outputPath ? [{ path: result.outputPath, bytes: result.bytes ?? 0 } as LinuxFile] : [];
+  return outputs.filter((file: LinuxFile) => !!file && typeof file.path === 'string' && !!file.path &&
+    Number.isSafeInteger(file.bytes) && file.bytes >= 0).slice(0, 24);
+}
+
+export interface LinuxRecord {
+  id: string;
+  index: number;
+  step: number;
+  tool: number;
+  execution: ToolExecution;
+}
+
+// Read raw records. Materializing every chat bubble to find the last few
+// receipts would defeat the transcript's lazy rendering on long threads.
+export function linuxRecords(records: MessageData[]): LinuxRecord[] {
+  const result: LinuxRecord[] = [];
+  for (let index = records.length - 1; index >= 0; index--) {
+    const message = records[index];
+    const steps = message.steps;
+    if (!steps) { continue; }
+    for (let step = steps.length - 1; step >= 0; step--) {
+      const tools = steps[step].tools;
+      for (let tool = tools.length - 1; tool >= 0; tool--) {
+        const execution = tools[tool];
+        if (execution.call.function.name === 'run_linux') {
+          result.push({ id: message.id + ':' + step + ':' + tool, index: index, step: step, tool: tool, execution: execution });
+          if (result.length === 32) { return result; }
+        }
+      }
+    }
+  }
+  return result;
+}
+
+export interface ManualRun {
+  web: boolean;
+  threadId: string;
+  workspaceId: string;
+  execution: ToolExecutionViewModel;
+  startedAt: number;
+}
+
+@Observed
+export class LinuxWorkbenchState {
+  threadId: string = '';
+  tab: string = 'terminal';
+  selected?: ToolExecutionViewModel;
+  revision: number = 0;
+
+  workspaceId: string = '';
+  script: LinuxScript = new LinuxScript();
+  runs: ManualRun[] = [];
+  private drafts: Map<string, LinuxScript> = new Map<string, LinuxScript>();
+
+  bind(threadId: string, workspaceId: string = threadId): void {
+    if (this.threadId === threadId && this.workspaceId === workspaceId) { return; }
+    this.threadId = threadId;
+    this.workspaceId = workspaceId;
+    this.selected = undefined;
+    const key = JSON.stringify([threadId, workspaceId]);
+    this.script = this.drafts.get(key) ?? new LinuxScript();
+    this.drafts.set(key, this.script);
+    this.revision++;
+  }
+
+  edit(script: LinuxScript): void {
+    this.drafts.set(JSON.stringify([this.threadId, this.workspaceId]), script);
+    this.script = script;
+    this.revision++;
+    this.tab = 'script';
+  }
+
+  recentRuns(): ManualRun[] {
+    return this.runs.filter((run) => run.threadId === this.threadId && run.workspaceId === this.workspaceId);
+  }
+
+  start(execution: ToolExecutionViewModel, web: boolean = false): void {
+    const run: ManualRun = { web: web, threadId: this.threadId, workspaceId: this.workspaceId, execution: execution, startedAt: Date.now() };
+    this.runs = [run].concat(this.runs);
+    this.inspect(this.threadId, execution);
+  }
+
+  finish(): void {
+    let completed = 0;
+    this.runs = this.runs.filter((run) => run.execution.status === 'running' || ++completed <= 16);
+  }
+
+  inspect(threadId: string, execution?: ToolExecutionViewModel): void {
+    if (threadId !== this.threadId) { this.bind(threadId); }
+    this.selected = execution;
+    this.revision++;
+    this.tab = 'tasks';
+  }
+
+  select(thread: ThreadViewModel, record: LinuxRecord): void {
+    if (record.id !== thread.records[record.index]?.id + ':' + record.step + ':' + record.tool) { return; }
+    const execution = thread.messageAt(record.index)?.stepViews[record.step]?.tools[record.tool];
+    if (execution && execution.call.id === record.execution.call.id) { this.inspect(thread.id, execution); }
+  }
+}

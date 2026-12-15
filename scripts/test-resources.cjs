@@ -262,8 +262,10 @@ async function main() {
   }
   console.log('PASS startup and backup merge remove an obsolete shipped copy and retain personalized copies');
 
-  // Simulate the preceding bundled guides, including the references that used the old query names.
+  // Reconstruct the 1.3.10 guides before Linux data sources and the consolidated queries.
   const legacyGuide = text => text
+    .replace('local JSON, saved Linux tools, public/API queries','local JSON, public/API queries')
+    .replace(/^\| Linux tool \| .*\n/m, '')
     .replace('query_life_board\x60 (no arguments lists boards, workspaceId + boardId reads one)', 'list_life_boards\x60, \x60get_life_board\x60')
     .replace('query_life_panel\x60 if needed, then repeat with workspaceId and panelId','list_life_panels\x60 if needed, then read \x60get_life_panel\x60')
     .replaceAll('query_life_board','get_life_board').replaceAll('query_life_panel','get_life_panel');
@@ -293,6 +295,8 @@ async function main() {
   assert.equal(installed[0].enabled, false, 'Installing new Skills preserves existing preferences');
   assert.equal(installed.find(item => item.name === 'modern-web-guidance').enabled, true);
   const widgetTools = new SkillTools(installed), discovery = skillCatalog(installed);
+  assert.match(discovery, /run_linux.*scripts\/.*用户确认/);
+  assert.doesNotMatch(discovery, /不能执行 Skill 附带脚本/);
   for (const name of widgetNames) {
     const skill = installed.find(item => item.name === name);
     assert.equal(skill.enabled, true);assert.equal(skill.manualOnly, false);

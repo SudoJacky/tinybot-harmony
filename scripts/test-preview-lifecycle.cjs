@@ -386,6 +386,62 @@ assert.equal(timers.size, 0);
 console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new gesture and clear pending work when leaving chat');
 
 (async () => {
+  const starts = [], dialogs = [];
+  const WebPanel = native('LinuxWebPanel','LinuxWebPanel',['start','example','aboutToDisappear'],{
+    t: text => text, webUrl: o => 'http://' + o.address + ':8080/',
+    webOptions: async (host, guest, lan) => ({address:lan?'192.168.1.20':'127.0.0.1',hostPort:+host,guestPort:+guest}),
+    BUILTIN_SKILL_DOCUMENTS: from('model/BuiltinSkillCatalog').BUILTIN_SKILL_DOCUMENTS
+  });
+  const editor = {source:'',job(){return {source:this.source,outputPaths:this.outputs};}};
+  const page = Object.assign(new WebPanel(), { host:'8080',guest:'8000',script:editor,appearance:{},writable:true,visible:true,
+    onBack() {}, onStart: options => starts.push(options),getUIContext:()=>({showAlertDialog:d=>dialogs.push(d)}) });
+  page.example();
+  assert.match(editor.source,/HTTPServer/); assert.equal(editor.language,'python');
+  await page.start(false); assert.equal(starts[0].address,'127.0.0.1'); assert.equal(dialogs.length,0);
+  editor.outputs=['result.json']; await page.start(false); assert.match(editor.error,/输入文件/); editor.outputs=undefined;
+  for (const choice of ['dismiss','cancel','changed','accept','closed']) {
+    const pending = page.start(true);
+    await new Promise(resolve=>setImmediate(resolve));
+    const dialog = dialogs.pop(); assert.match(dialog.message,/192\.168\.1\.20:8080/);
+    assert.equal(page.checking,true); await page.start(false);
+    if(choice==='changed') editor.source+='\n# changed';
+    if(choice==='closed') page.aboutToDisappear();
+    if(choice==='dismiss') dialog.cancel();
+    else if(choice==='cancel') dialog.primaryButton.action();
+    else dialog.secondaryButton.action();
+    await pending; assert.equal(page.checking,false);
+    if(choice==='changed') assert.match(editor.error,/已更改/);
+    assert.equal(starts.length,['accept','closed'].includes(choice)?2:1);
+  }
+  assert.equal(starts[1].address,'192.168.1.20');
+  console.log('PASS web app example, local launch, LAN consent, changed scripts, cancellation and closed views');
+  const replies = [];
+  const port = { close() {}, postMessageEvent(data) { replies.push(JSON.parse(data)); } };
+  let calls = 0;
+  const preview = { mounted:true, ready:true, visible:true, interactive:true, ports:[port],
+    onLinuxRun:async (action, inputs, signal) => { signal.check(); calls++; return {action, total:inputs.value*2}; } };
+  const request = JSON.stringify({type:'linuxRun',id:1,action:'lx-demo',inputs:{value:21}});
+  await make(preview).receive(request,0);
+  assert.equal(replies.at(-1).result.total,42);
+  for (const restriction of [{preflight:true},{snapshotMode:true},{foreground:false},{visible:false},{ready:false},
+    {interactive:false},{panelContext:{}},{browserRuntime:{}},{widgetContext:{}},{onLinuxRun:undefined}]) {
+    const view = make({...preview,...restriction});
+    await view.receive(request,0);
+    assert.match(replies.at(-1).error,/unavailable/);
+  }
+  assert.equal(calls,1);
+  for (const hide of [true,false]) {
+    let finish;
+    const view=make({...preview,ports:[port],onLinuxRun:()=>new Promise(resolve=>{finish=resolve;})});
+    const pending=view.receive(request,0),signal=view.linuxRequest;
+    await view.receive(request,0);
+    assert.match(replies.at(-1).error,/already in progress/);
+    if(hide){ view.visible=false;view.sync(); }else{view.generation++;view.closePorts();}
+    assert.equal(signal.cancelled,true);
+    finish({mustNotEscape:true});await pending;
+    assert.ok(!replies.some(message=>message.result?.mustNotEscape));
+  }
+  console.log('PASS native Linux bridge rejects background, panel, browser, preflight and duplicate requests and cancels stale results');
   const mailMessages=[],mailPort={close(){},postMessageEvent(value){mailMessages.push(JSON.parse(value));}};
   let reads=0;
   const mailView=make({mounted:true,visible:true,interactive:true,ports:[mailPort],panelContext:{canReadMail:true},

@@ -31,6 +31,8 @@ export struct WebUiView {
   onPanelRefresh?: (inputs?: PanelInputs) => Promise<void>;
   onPanelReadMail?: (request: MailReadRequest, cancellation: Cancellation) => Promise<MailBody>;
   private mailRequest?: Cancellation;
+  private linuxRequest?: Cancellation;
+  onLinuxRun?: (id: string, inputs: PanelInputs, cancellation: Cancellation) => Promise<Object>;
   panelProbe?: PanelProbeOptions;
   onRuntimeError: (message: string) => void = () => {};
   @Prop preflight: boolean = false;
@@ -158,6 +160,7 @@ export struct WebUiView {
     } catch (error) { this.report(error as Error); }
   }
   private closePorts(): void {
+    this.linuxRequest?.cancel();
     this.mailRequest?.cancel();
     this.browserRuntime?.detach(this.browserAttachment); this.browserAttachment = -1;
     clearTimeout(this.timer);
@@ -248,12 +251,13 @@ export struct WebUiView {
       }
       this.ports[0].postMessageEvent(JSON.stringify({ type: 'init', spec: this.spec, chartFont: this.chartAssets?.font,
         autoHeight: webUiAutoHeight(this.spec), values: this.values, panel: this.panelContext, placement: !!this.viewStorage,
+        linux: !!this.onLinuxRun && !this.panelContext && !this.browserRuntime && !this.widgetContext,
         active: this.renderActive() && (this.preflight || (this.interactive && this.visible)), preflight: this.preflight,
         desktopEditor: !!this.onEditorReady, paintStrip: this.widgetContext ? WIDGET_PAINT_STRIP : 0, widgetProbe: probe, panelProbe: this.panelProbe, snapshotMode: this.snapshotMode, automation: !!this.browserRuntime, annotations: !!this.onAnnotationTarget }));
     } catch (error) { this.report(error as Error); }
   }
   private sync(): void {
-    if (!this.foreground || !this.visible || !this.interactive) { this.mailRequest?.cancel(); }
+    if (!this.foreground || !this.visible || !this.interactive) { this.mailRequest?.cancel(); this.linuxRequest?.cancel(); }
     if (!this.mounted || !this.ports.length) { return; }
     try { this.ports[0].postMessageEvent(JSON.stringify({ type: 'state', values: this.values, panel: this.panelContext, placement: !!this.viewStorage, active: this.renderActive() && (this.preflight || (this.interactive && this.visible)) })); }
     catch (error) { this.report(error as Error); }
@@ -282,6 +286,26 @@ export struct WebUiView {
         if (this.ready && this.foreground && this.visible && this.annotationMode && !this.annotationSelection &&
           this.onAnnotationTarget?.(message.target!) === true) { this.annotationSelection = message.target!.location; }
         this.syncAnnotations();
+        return;
+      }
+      if (message.type === 'linuxRun') {
+        const signal = new Cancellation();
+        let failure = '';
+        let result: Object | undefined = undefined;
+        try {
+          if (!this.ready || this.preflight || this.snapshotMode || !this.foreground || !this.visible || !this.interactive ||
+            this.panelContext || this.browserRuntime || this.widgetContext || !this.onLinuxRun) {
+            throw new Error('Linux tools are unavailable in this view');
+          }
+          if (this.linuxRequest) { throw new Error('A Linux request is already in progress'); }
+          this.linuxRequest = signal;
+          result = await this.onLinuxRun(message.action!, message.inputs!, signal);
+          signal.check();
+        } catch (error) { failure = (error as Error).message; }
+        finally { if (this.linuxRequest === signal) { this.linuxRequest = undefined; } }
+        if (this.mounted && generation === this.generation && this.ports.length && !signal.cancelled) {
+          this.ports[0].postMessageEvent(JSON.stringify({ type: 'linuxResult', id: id, result: failure ? undefined : result, error: failure }));
+        }
         return;
       }
       if (message.type === 'panelMailRead') {
