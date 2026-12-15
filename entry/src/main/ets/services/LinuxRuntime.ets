@@ -90,6 +90,7 @@ export interface LinuxRuntimeSnapshot {
   saving: boolean;
   separateProcess: boolean;
   active?: LinuxJobKind;
+  starting: boolean;
   running?: LinuxTask;
   queued: LinuxTask[];
   stopping: boolean;
@@ -178,7 +179,7 @@ class LinuxRuntime {
   snapshot(): LinuxRuntimeSnapshot {
     return { available: this.available, ready: this.store !== undefined, saving: this.saving, separateProcess: this.separateProcess,
       running: this.queue.running, queued: this.queue.queued, terminalInUse: this.terminalInUse, webAddress: this.webAddress,
-      active: this.queue.running ? 'tool' : this.starting ? 'warm-up' : undefined,
+      active: this.queue.running ? 'tool' : this.starting ? 'warm-up' : undefined, starting: this.starting,
       stopping: this.queue.stopping, fault: this.fault, settingsError: this.settingsError, prewarmPaused: this.prewarmPaused,
       history: this.history, assetsReady: this.assetsReady, memoryInUse: this.memoryInUse, networkInUse: this.networkInUse,
       memoryLimit: this.memoryLimit, settings: this.settings };

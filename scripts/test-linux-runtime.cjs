@@ -352,6 +352,7 @@ async function main() {
   await Promise.all([assert.rejects(toolWait, RunCancelledError), assert.rejects(viewWait, RunCancelledError)]);
   assert.equal(requests.length, 0);
   assert.equal(linuxRuntime.snapshot().active, 'warm-up');
+  assert.equal(linuxRuntime.snapshot().starting, true);
   const next = catalog.execute(call({}), new Cancellation());
   beforeGuestReady = undefined; releaseBoot();
   await Promise.all([boot, next]);
@@ -380,6 +381,7 @@ async function main() {
   await assert.rejects(handoff.execute(call({ session: 'terminal', inputPath: 'a' }), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
   assert.equal(confirmed, 2);
   assert.ok(await linuxRuntime.selfTest(context) >= 0);
+  assert.equal(linuxRuntime.snapshot().starting, false);
   assert.equal(jobs.at(-1).shared, false);
   assert.equal(requests.at(-1).projectBytes, undefined);
   assert.equal(requests.at(-1).mountBytes, undefined);

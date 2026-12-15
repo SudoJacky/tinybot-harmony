@@ -123,6 +123,7 @@ export function linuxRecords(records: MessageData[]): LinuxRecord[] {
 
 export interface ManualRun {
   web: boolean;
+  path: string;
   threadId: string;
   workspaceId: string;
   execution: ToolExecutionViewModel;
@@ -135,6 +136,7 @@ export class LinuxWorkbenchState {
   threadId: string = '';
   tab: string = 'terminal';
   selected?: ToolExecutionViewModel;
+  selectedRun?: ManualRun;
   revision: number = 0;
 
   workspaceId: string = '';
@@ -147,6 +149,7 @@ export class LinuxWorkbenchState {
     this.threadId = threadId;
     this.workspaceId = workspaceId;
     this.selected = undefined;
+    this.selectedRun = undefined;
     const key = JSON.stringify([threadId, workspaceId]);
     this.script = this.drafts.get(key) ?? new LinuxScript();
     this.drafts.set(key, this.script);
@@ -180,10 +183,18 @@ export class LinuxWorkbenchState {
     return false;
   }
 
-  start(execution: ToolExecutionViewModel, web: boolean = false): void {
-    const run: ManualRun = { web: web, threadId: this.threadId, workspaceId: this.workspaceId, execution: execution, startedAt: Date.now() };
+  // ForEach can wrap a row in a new observed object. Resolve manual clicks against
+  // local history, never infer replay permission from a chat tool's call ID.
+  inspectRun(id: string): void {
+    const run = this.recentRuns().find((item) => item.execution.call.id === id);
+    if (run) { this.showTask(run.execution, run); }
+  }
+
+  start(execution: ToolExecutionViewModel, web: boolean = false, path: string = ''): void {
+    const run: ManualRun = { web: web, path: path, threadId: this.threadId, workspaceId: this.workspaceId,
+      execution: execution, startedAt: Date.now() };
     this.runs = [run].concat(this.runs);
-    this.inspect(this.threadId, execution);
+    this.showTask(execution, run);
   }
 
   finish(execution: ToolExecutionViewModel): void {
@@ -195,6 +206,11 @@ export class LinuxWorkbenchState {
 
   inspect(threadId: string, execution?: ToolExecutionViewModel): void {
     if (threadId !== this.threadId) { this.bind(threadId); }
+    this.showTask(execution);
+  }
+
+  private showTask(execution?: ToolExecutionViewModel, run?: ManualRun): void {
+    this.selectedRun = run;
     this.selected = execution;
     this.revision++;
     this.tab = 'tasks';

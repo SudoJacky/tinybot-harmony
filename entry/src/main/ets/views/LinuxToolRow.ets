@@ -19,6 +19,8 @@ export struct LinuxToolSheet {
   @Prop embedded: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop argumentsText: string = '';
+  @Prop scriptPath: string = '';
+  @Prop waitingMessage: string = '';
   @Prop @Watch('receiptChanged') output: string = '';
   @Prop @Watch('renderTerminal') transcript: string = '';
   @Prop status: string = '';
@@ -168,7 +170,7 @@ export struct LinuxToolSheet {
           LoadingProgress().width(16).height(16).color(LinuxInk.mint)
         }
         Text(this.status === 'complete' ? t('命令没有输出') :
-          this.status === 'running' ? t('等待输出') : toolStatusLabel(this.status))
+          this.status === 'running' ? this.waitingMessage || t('等待输出') : toolStatusLabel(this.status))
           .fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(LinuxInk.muted)
       }.padding(Space.md).hitTestBehavior(HitTestMode.None)
     }
@@ -213,8 +215,9 @@ export struct LinuxToolSheet {
         }.width('100%').layoutWeight(1)
         Divider().color(LinuxInk.edge).strokeWidth(0.5)
         Row({ space: Space.sm }) {
-          Text(this.caption).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor(LinuxInk.muted)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          Text(this.scriptPath || this.caption).fontFamily(this.scriptPath ? 'monospace' : this.appearance.fontFamily)
+            .fontSize(12).fontColor(LinuxInk.muted).maxLines(1).ellipsisMode(EllipsisMode.CENTER)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).bindTips(this.scriptPath || this.caption, { appearingTime: 450 })
           if (typeof this.result.exitCode === 'number') {
             Text(t('退出码 {0}', [this.result.exitCode as number])).id('linux-receipt-exit')
               .fontSize(12).fontFamily('monospace').fontColor(this.result.exitCode === 0 ? LinuxInk.mint : '#FFB4AB')

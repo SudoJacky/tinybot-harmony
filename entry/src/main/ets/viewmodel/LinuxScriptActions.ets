@@ -78,7 +78,8 @@ export class LinuxScriptActions {
     const tools = new LinuxTools(this.context, this.files, {
       id: this.workspaceId, project: this.project, threadId: this.threadId
     });
-    desk.start(execution, web !== undefined);
+    // Keep the draft name in the local history. The guest only receives the submitted source and file mappings.
+    desk.start(execution, web !== undefined, script.path.trim());
     try {
       execution.output = await tools.runScript(execution, new Cancellation(), web);
       execution.status = 'complete';

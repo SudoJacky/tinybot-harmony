@@ -36,14 +36,14 @@
   "请助手分析结果": "Ask about this result",
   "编辑脚本": "Edit script",
   "重新运行": "Run again",
-  "手动运行": "Manual run",
+  "手动运行": "Manual",
   "脚本": "Script",
   "请解释下面的 Linux 终端输出，给出下一步建议。": "Explain this Linux terminal output and suggest next steps.",
   "请助手分析选区或当前屏幕": "Ask about selection or screen",
   "请助手操作当前终端": "Ask to control this terminal",
   "请使用 run_linux 的 terminal 会话操作当前终端，每条命令等我确认。我的需求是": "Use the terminal session of run_linux to work in my live shell. Ask me before every command. I need",
   "终端选项": "Terminal options",
-  "排队中 · 第 {0} 项": "Queued · {0} in line",
+  "排队中 · 第 {0} 项": "Position in queue: {0}",
   "取消排队": "Cancel queued task",
   "查看当前任务": "View current task",
   "当前对话还没有 Linux 任务": "No Linux tasks in this chat yet",
@@ -3534,5 +3534,7 @@
   "当前使用 {0} MiB，重启应用后将使用 {1} MiB。": "Using {0} MiB now. Restart the app to use {1} MiB.",
   "Python 与 SQLite 自检通过": "Python and SQLite checks passed",
   "Linux 脚本": "Linux Scripts",
-  "沙盒": "Sandbox"
+  "沙盒": "Sandbox",
+  "排队中": "Queued",
+  "Linux 任务": "Tasks"
 }

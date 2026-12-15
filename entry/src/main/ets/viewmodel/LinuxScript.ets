@@ -141,13 +141,16 @@ export class LinuxScript {
     if (this.source) { return; }
     this.webExample = false;
     if (csv && this.language === 'python' && !this.fileCount() && !this.singleOutput) {
+      if (!this.path && !this.savedPath) { this.path = 'export.py'; }
       this.outputs = 'report.csv';
       this.source = "from pathlib import Path\n\nout = Path('outputs')\nfile = out / 'report.csv'\n" +
         "rows = ['item,amount',\n        'A,12', 'B,30']\ndata = '\\n'.join(rows) + '\\n'\nfile.write_text(data)\nprint(data, end='')\n";
     } else if (this.language === 'python') {
+      if (!this.path && !this.savedPath) { this.path = 'query.py'; }
       this.source = "import sqlite3 as sql\n\ndb = sql.connect(':memory:')\nquery = 'SELECT 6 * 7'\n" +
         'rows = db.execute(query)\nprint(rows.fetchone()[0])\ndb.close()\n';
     } else {
+      if (!this.path && !this.savedPath) { this.path = 'system.sh'; }
       this.source = 'printf "Hello from Linux\\n"\npwd\nuname -m\n';
     }
     this.error = '';
@@ -159,6 +162,7 @@ export class LinuxScript {
       file.path === 'references/server.py');
     if (!example) { this.error = t('找不到内置 Web 示例。'); return; }
     this.chooseLanguage('python');
+    if (!this.path && !this.savedPath) { this.path = 'server.py'; }
     this.source = example.content;
     this.webExample = true;
     this.showCode();

@@ -404,6 +404,7 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
   editor.insertWebExample();
   assert.match(editor.source,/HTTPServer/); assert.equal(editor.language,'python');
   assert.equal(editor.webExample,true); assert.equal(editor.webGuest,'8000');
+  assert.equal(editor.path,'server.py');
   await page.start(false); assert.equal(starts[0].address,'127.0.0.1'); assert.equal(dialogs.length,0);
   editor.outputs='result.json'; await page.start(false); assert.match(editor.error,/输入文件/); editor.outputs='';
   for (const choice of ['dismiss','cancel','changed','ports','accept','closed']) {

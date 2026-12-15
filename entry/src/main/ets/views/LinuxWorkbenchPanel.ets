@@ -27,6 +27,7 @@ struct TaskDetail {
   @Prop canAsk: boolean = false;
   @Prop writable: boolean = false;
   @Prop manual: boolean = false;
+  @Prop scriptPath: string = '';
   @Prop showBack: boolean = false;
   onEdit: (script: LinuxScript) => void = () => {};
   onRun: (script: LinuxScript) => void = () => {};
@@ -58,15 +59,24 @@ struct TaskDetail {
     if (this.matches(this.runtime.running) && this.runtime.running?.kind === 'web' && !this.runtime.stopping) {
       return this.runtime.webAddress ? t('Web 应用运行中') : t('正在启动 Web 应用');
     }
-    if (this.queuePosition() >= 0) { return t('排队中 · 第 {0} 项', [this.queuePosition() + 1]); }
+    if (this.queuePosition() >= 0) { return t('排队中'); }
     if (this.matches(this.runtime.running) && this.runtime.stopping) { return t('正在停止任务'); }
     if (this.execution.status === 'running' && this.execution.linuxTranscript === undefined) { return toolStatusLabel('pending'); }
     return toolStatusLabel(this.execution.status);
   }
 
+  private waitingMessage(): string {
+    if (this.queuePosition() >= 0) { return t('排队中 · 第 {0} 项', [this.queuePosition() + 1]); }
+    if (this.matches(this.runtime.running) && this.runtime.starting && !this.runtime.stopping) {
+      return this.runtime.assetsReady ? t('正在启动 Linux') : t('正在准备 Linux 镜像');
+    }
+    return '';
+  }
+
   private useScript(repeat: boolean): void {
     try {
       const script = LinuxScript.fromCommand(commandFrom(this.execution.call.function.arguments));
+      script.path = this.scriptPath;
       if (repeat && this.manual) { this.onRun(script); }
       else { this.onEdit(script); }
     } catch (error) {
@@ -116,7 +126,8 @@ struct TaskDetail {
             compId: 'linux-task-ask', diameter: IS_PC ? 32 : 44, onTap: () => this.onAsk(linuxReceiptQuote(this.execution)) })
         }
         if (this.task()) {
-          Button(this.queuePosition() >= 0 ? t('取消排队') : t('停止')).id('linux-task-stop')
+          Button(this.queuePosition() >= 0 ? t('取消') : t('停止')).id('linux-task-stop')
+            .accessibilityText(this.queuePosition() >= 0 ? t('取消排队') : t('停止'))
             .type(ButtonType.Normal).attributeModifier(Styles.ghost).borderRadius(Radius.sm).fontColor($r('app.color.danger'))
             .height(IS_PC ? 32 : 44).padding({ left: 12, right: 12 })
             .enabled(!this.matches(this.runtime.running) || !this.runtime.stopping)
@@ -138,6 +149,7 @@ struct TaskDetail {
         LinuxWebLink({ url: this.runtime.webAddress })
       }
       LinuxToolSheet({ argumentsText: this.execution.call.function.arguments, output: this.execution.output,
+        scriptPath: this.scriptPath, waitingMessage: this.waitingMessage(),
         status: this.execution.status, transcript: this.execution.linuxTranscript || '', embedded: true }).layoutWeight(1)
       if (this.execution.status === 'complete') { this.artifacts(linuxArtifacts(this.execution.output)) }
     }.width('100%').height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.md })
@@ -156,6 +168,7 @@ export struct LinuxWorkbenchPanel {
   @Prop writable: boolean = false;
   @Prop canAsk: boolean = false;
   @State private enabledRuntime: boolean = linuxRuntime.toolEnabled;
+  @State private queued: LinuxTask[] = [];
   private unsubscribe?: () => void;
   onEdit: (script: LinuxScript) => void = () => {};
   onSave: () => void = () => {};
@@ -173,11 +186,21 @@ export struct LinuxWorkbenchPanel {
   aboutToAppear(): void {
     this.threadChanged();
     this.lastPage = this.pageKey();
-    this.enabledRuntime = linuxRuntime.toolEnabled;
-    this.unsubscribe = linuxRuntime.subscribe(() => { this.enabledRuntime = linuxRuntime.toolEnabled; });
+    this.runtimeChanged();
+    this.unsubscribe = linuxRuntime.subscribe(() => this.runtimeChanged());
   }
 
   aboutToDisappear(): void { this.unsubscribe?.(); }
+
+  private runtimeChanged(): void {
+    this.enabledRuntime = linuxRuntime.toolEnabled;
+    const queued = linuxRuntime.snapshot().queued;
+    if (this.queued.length || queued.length) { this.queued = queued; }
+  }
+
+  private queuedRun(run: ManualRun): boolean {
+    return this.queued.some((task: LinuxTask) => task.threadId === run.threadId && task.callId === run.execution.call.id);
+  }
 
   private pageKey(): string {
     return this.desk.tab === 'tasks' && this.desk.selected ? 'receipt' : this.desk.tab;
@@ -208,7 +231,7 @@ export struct LinuxWorkbenchPanel {
           diameter: IS_PC ? 32 : 44, ghost: true, onTap: this.onBack })
       }
       Row() {
-        Segmented({ options: [t('终端'), t('脚本'), t('任务')], selected: this.desk.tab === 'terminal' ? 0 : this.desk.tab === 'script' ? 1 : 2,
+        Segmented({ options: [t('终端'), t('脚本'), t('Linux 任务')], selected: this.desk.tab === 'terminal' ? 0 : this.desk.tab === 'script' ? 1 : 2,
           compIdPrefix: 'linux-tabs', optionIds: ['linux-tab-terminal', 'linux-tab-script', 'linux-tab-tasks'],
           controlHeight: IS_PC ? 32 : 44, trackRadius: Radius.md, trackFill: $r('app.color.console_key_bottom'),
           minLabelSize: 10, onSelect: (index: number) => this.selectTab(index) })
@@ -223,32 +246,34 @@ export struct LinuxWorkbenchPanel {
 
   private manualLabel(run: ManualRun): string {
     const time = new Date(run.startedAt);
-    const stamp = String(time.getHours()).padStart(2, '0') + ':' + String(time.getMinutes()).padStart(2, '0');
-    return t('手动运行') + ' · ' + stamp;
+    const stamp = [time.getHours(), time.getMinutes(), time.getSeconds()].map((v: number) => String(v).padStart(2, '0')).join(':');
+    return (run.web ? t('Web 应用') : t('手动运行')) + ' · ' + stamp;
   }
 
   @Builder
-  private recordRow(command: string, status: string, owner: string, id: string, open: () => void, web: boolean = false, elapsed?: number) {
+  private recordRow(command: string, status: string, owner: string, id: string, open: () => void, run?: ManualRun) {
     Button() {
       Row({ space: Space.md }) {
         LinuxComputerIcon({ status: status, iconSize: 38 })
         Column({ space: 5 }) {
-          Text(web ? t('Web 应用') : commandPreview(command) || t('运行 Linux 脚本'))
-            .fontFamily(web ? this.appearance.fontFamily : 'monospace').fontSize(14).fontColor($r('app.color.text_primary'))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(linuxLanguage(commandFrom(command)) + ' · ' + owner)
+          Text(run?.path || (run?.web ? t('Web 应用') : commandPreview(command) || t('运行 Linux 脚本')))
+            .fontFamily('monospace').fontSize(14).fontColor($r('app.color.text_primary'))
+            .maxLines(1).ellipsisMode(run?.path ? EllipsisMode.CENTER : EllipsisMode.END)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(run?.path ? owner : linuxLanguage(commandFrom(command)) + ' · ' + owner)
             .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         Column({ space: 4 }) {
-          Text(toolStatusLabel(status)).fontFamily(this.appearance.fontFamily).fontSize(12).fontWeight(FontWeight.Medium)
+          Text(status === 'queued' ? t('排队中') : status === 'interrupted' ? t('已停止') : toolStatusLabel(status))
+            .fontFamily(this.appearance.fontFamily).fontSize(12).fontWeight(FontWeight.Medium)
             .fontColor(status === 'failed' ? $r('app.color.danger') :
               status === 'complete' || status === 'running' ? this.appearance.onAccentContainer : $r('app.color.text_secondary'))
             .backgroundColor(status === 'failed' ? $r('app.color.danger_container') :
               status === 'complete' || status === 'running' ? this.appearance.accentContainer : $r('app.color.surface_variant'))
             .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.sm)
-          if (elapsed !== undefined) {
-            Text(linuxDuration(elapsed))
+          if (run?.elapsedMs !== undefined) {
+            Text(linuxDuration(run.elapsedMs))
               .fontSize(11).fontColor($r('app.color.text_secondary'))
           }
         }
@@ -270,7 +295,7 @@ export struct LinuxWorkbenchPanel {
             this.onEdit(draft);
           },
           onRun: this.onRun, onAsk: this.onAsk,
-          manual: this.desk.recentRuns().some((run: ManualRun) => !run.web && run.execution.call.id === execution.call.id),
+          manual: this.desk.selectedRun?.web === false, scriptPath: this.desk.selectedRun?.path || '',
           onBack: () => this.desk.inspect(this.thread.id) })
       }, () => this.thread.id + '-' + this.desk.revision)
     } else if (this.thread.activeLinux || this.desk.recentRuns().length || linuxRecords(this.thread.records).length) {
@@ -290,10 +315,10 @@ export struct LinuxWorkbenchPanel {
         }
         ForEach(this.desk.recentRuns(), (run: ManualRun) => {
           ListItem() {
-            this.recordRow(run.execution.call.function.arguments, run.execution.status, this.manualLabel(run),
-              'linux-history-' + run.execution.call.id, () => this.desk.inspect(this.thread.id, run.execution), run.web, run.elapsedMs)
+            this.recordRow(run.execution.call.function.arguments, this.queuedRun(run) ? 'queued' : run.execution.status, this.manualLabel(run),
+              'linux-history-' + run.execution.call.id, () => this.desk.inspectRun(run.execution.call.id), run)
           }
-        }, (run: ManualRun) => run.execution.call.id + ':' + run.execution.status)
+        }, (run: ManualRun) => run.execution.call.id + ':' + run.execution.status + ':' + this.queuedRun(run))
         ForEach(linuxRecords(this.thread.records), (record: LinuxRecord) => {
           ListItem() {
             this.recordRow(record.execution.call.function.arguments, record.execution.status, t('助手'),
