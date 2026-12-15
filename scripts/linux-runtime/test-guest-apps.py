@@ -34,6 +34,48 @@ def guest(name):
 EXAMPLES = ROOT.parents[1] / 'skills' / 'linux'
 
 
+class VolumeTest(unittest.TestCase):
+    def test_mount_policy(self):
+        job = guest("job")
+        decision = job["needs_scratch"]
+        self.assertFalse(decision({}))
+        self.assertFalse(decision({"inputs": [{"bytes": 8 << 20}]}))
+        self.assertTrue(decision({"inputs": [{"bytes": 8 << 20}, {"bytes": 1}]}))
+        self.assertTrue(decision({"projectBytes": 0}))
+        self.assertTrue(decision({"mountBytes": 0}))
+        self.assertTrue(decision({"outputs": ["output"]}))
+        mount = Mock()
+        with patch.dict(job["prepare_workspace"].__globals__, {"os": Mock(), "mount": mount}):
+            job["prepare_workspace"](False)
+            self.assertEqual(mount.call_args.args[2], "tmpfs")
+            job["prepare_workspace"](True)
+            self.assertTrue(mount.call_args.args[0].endswith("/task/work"))
+
+    def test_reuse_volume_never_reuses_a_task(self):
+        job = guest("job")
+        namespace = job["ScratchVolume"].acquire.__globals__
+        disk, mount = Mock(), Mock()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)/"volume"
+            task = root/"task"
+            with patch.dict(namespace, {"SCRATCH": str(root), "TASK": str(task), "subprocess": disk, "mount": mount}):
+                volume = job["ScratchVolume"]()
+                volume.acquire({})
+                volume.release()
+                disk.run.assert_not_called()
+                for _ in range(3):
+                    volume.acquire({"outputs": ["output"]})
+                    self.assertEqual(list((task/"work").iterdir()), [])
+                    (task/"work"/"private").write_text("discard this")
+                    volume.release()
+                    self.assertFalse(task.exists())
+                self.assertEqual(disk.run.call_count, 1)
+                self.assertEqual(mount.call_count, 1)
+                task.mkdir()
+                with self.assertRaises(FileExistsError):
+                    volume.acquire({"projectBytes": 0})
+
+
 class SerialTest(unittest.TestCase):
     def test_multipart_request(self):
         console = guest("console")
@@ -64,7 +106,7 @@ class SerialTest(unittest.TestCase):
         opening = mock_open()
         runner = Mock(return_value={"stdout": "猫", "stderr": "", "exitCode": 0, "truncated": False})
         response = BytesIO()
-        with patch.dict(namespace, {"os": Mock(), "subprocess": Mock(), "open": opening, "run_captured": runner}):
+        with patch.dict(namespace, {"os": Mock(), "subprocess": Mock(), "mount": Mock(), "open": opening, "run_captured": runner}):
             job["main"]({"language": "shell", "source": "echo test"}, None, response)
         opening.assert_called_once_with("task", "x", encoding="utf-8")
         self.assertEqual(json.loads(response.getvalue())["stdout"], "猫")

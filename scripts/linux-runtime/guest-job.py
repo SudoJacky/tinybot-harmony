@@ -1,8 +1,11 @@
 """Run one unprivileged Linux job and stream its optional directory snapshots."""
+import ctypes
+from functools import cache
 import json
 import os
 import resource
 import select
+import shutil
 import signal
 import stat
 import struct
@@ -14,6 +17,14 @@ if __name__ == "__main__":
     sys.path.insert(0, "/")  # Allow direct isolated invocation on the guest.
 
 from linux_protocol import CapturedOutput, encode_result, pending_bytes, read_exact, uses_exchange, write_all
+
+@cache
+def linux_mount():
+    call = ctypes.CDLL(None, use_errno=True).mount
+    call.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_char_p]
+    call.restype = ctypes.c_int
+    return call
+
 
 TREE_OFFSET = 4 * 1024 * 1024
 FILE_LIMIT = 128 * 1024 * 1024
@@ -109,13 +120,63 @@ def collect_tree(root, stream):
         os.close(fd)
 
 
+# Only trusted, fixed paths cross the mount boundary. No helper processes
+# are needed for the three per-job namespace mounts.
+MS_NOSUID, MS_NODEV, MS_NOATIME = 2, 4, 1024
+MS_BIND, MS_REC, MS_PRIVATE = 4096, 16384, 1 << 18
+SCRATCH = "/run/tinybot/volume"
+TASK = SCRATCH + "/task"
+
+
+def mount(source, target, filesystem, flags=0, options=None):
+    def encoded(value):
+        return None if value is None else os.fsencode(value)
+
+    if linux_mount()(encoded(source), encoded(target), encoded(filesystem), flags, encoded(options)) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), target)
+
+
+def needs_scratch(request):
+    return ("projectBytes" in request or "mountBytes" in request or bool(request.get("outputs")) or
+            sum(item["bytes"] for item in request.get("inputs", ())) > 8 * 1024 * 1024)
+
+
+class ScratchVolume:
+    """One guest-owned volume, never truncated underneath the mounted filesystem."""
+
+    def __init__(self):
+        self.mounted = False
+        self.active = False
+
+    def acquire(self, request):
+        if not needs_scratch(request):
+            return
+        if not self.mounted:
+            os.makedirs(SCRATCH, mode=0o700, exist_ok=True)
+            subprocess.run(["/sbin/mke2fs", "-t", "ext4", "-q", "-F", "-m", "0",
+                            "-O", "^has_journal", "-E", "lazy_itable_init=1,nodiscard", "/dev/vdc"], check=True)
+            mount("/dev/vdc", SCRATCH, "ext4", MS_NOSUID | MS_NODEV | MS_NOATIME, "discard")
+            os.chmod(SCRATCH, 0o700)
+            self.mounted = True
+        # mkdir is deliberately exclusive. Even an interrupted cleanup can
+        # never make the next task inherit an earlier writable directory.
+        os.mkdir(TASK, 0o700)
+        self.active = True
+        os.mkdir(TASK + "/work", 0o700)
+
+    def release(self):
+        if self.active:
+            # Only after namespace PID 1 and every detached child have exited.
+            shutil.rmtree(TASK)
+            self.active = False
+
+
 def prepare_workspace(on_disk):
     if on_disk:
-        subprocess.run(["/sbin/mke2fs", "-t", "ext4", "-q", "-F", "-m", "0",
-                        "-O", "^has_journal", "-E", "lazy_itable_init=1,nodiscard", "/dev/vdc"], check=True)
-        subprocess.run(["/bin/busybox", "mount", "-t", "ext4", "-o", "nosuid,nodev", "/dev/vdc", "/work"], check=True)
+        mount(TASK + "/work", "/work", None, MS_BIND)
     else:
-        subprocess.run(["/bin/busybox", "mount", "-t", "tmpfs", "-o", "size=24m,nosuid,nodev", "tmpfs", "/work"], check=True)
+        mount("tmpfs", "/work", "tmpfs", MS_NOSUID | MS_NODEV, "size=24m")
     os.chmod("/work", 0o1777)
 
 
@@ -258,7 +319,7 @@ def run_job(request, disk, output=None):
         if TREE_OFFSET + (project or 0) + (mounts or 0) + sum(lengths) > capacity:
             raise ValueError("Linux directory stream exceeds the exchange disk")
         disk.seek(TREE_OFFSET)
-    on_disk = project is not None or mounts is not None or bool(outputs) or sum(lengths) > 8 * 1024 * 1024
+    on_disk = needs_scratch(request)
     prepare_workspace(on_disk)
     os.chdir("/work")
     env = job_environment(request)
@@ -288,8 +349,8 @@ def run_job(request, disk, output=None):
 
 def main(request, output, response):
     try:
-        subprocess.run(["/bin/busybox", "mount", "--make-rprivate", "/"], check=True)
-        subprocess.run(["/bin/busybox", "mount", "-t", "proc", "proc", "/proc"], check=True)
+        mount(None, "/", None, MS_REC | MS_PRIVATE)
+        mount("proc", "/proc", "proc")
         if uses_exchange(request):
             with open("/dev/vdb", "r+b", buffering=0) as disk:
                 result = run_job(request, disk, output)

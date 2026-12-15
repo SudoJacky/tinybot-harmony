@@ -619,10 +619,6 @@ class LinuxRuntime {
       try {
         if (disk && !this.fault) {
           await resetLinuxDisk(disk.fd, this.diskBytes);
-          if (request.projectBytes !== undefined || request.mountBytes !== undefined || request.inputs || request.outputs) {
-            const scratch = await fs.open(dir + '/workspace', fs.OpenMode.READ_WRITE);
-            try { await resetLinuxDisk(scratch.fd, this.diskBytes); } finally { await fs.close(scratch); }
-          }
         }
       } finally { if (disk) { await fs.close(disk); } metrics.cleanupMs = Date.now() - cleaning; }
     }

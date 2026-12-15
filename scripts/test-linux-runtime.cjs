@@ -532,7 +532,10 @@ async function main() {
   await assert.rejects(scheduled, { code: 'PERMISSION_DENIED' });
   assert.equal(jobs.length, beforeRevocation, 'A removed action cannot start after leaving the queue');
   assert.equal((await actions.list()).length, 0);
+  const scratchDisk = files.get(boots[0].dir + '/workspace');
   await exchangeTools.execute(call({ inputPath: 'in', outputPath: 'out' }), new Cancellation());
+  assert.ok(scratchDisk);
+  assert.equal(files.get(boots[0].dir + '/workspace'), scratchDisk, 'The host never truncates the mounted guest volume');
   assert.equal(requests.at(-1).data[0].toString(), 'imported');
   assert.equal(requests.at(-1).inputs[0].path, 'input');
   assert.equal(outputs.get('out').toString(), 'exported');

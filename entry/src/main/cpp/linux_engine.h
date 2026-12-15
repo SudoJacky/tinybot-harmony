@@ -49,7 +49,7 @@ inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int me
         "-device", "virtio-blk-pci,drive=root,addr=4",
         "-drive", "if=none,id=job,format=raw,file=" + dir + "/exchange",
         "-device", "virtio-blk-pci,drive=job,addr=5",
-        "-drive", "if=none,id=workspace,format=raw,file=" + dir + "/workspace",
+        "-drive", "if=none,id=workspace,format=raw,discard=unmap,file=" + dir + "/workspace",
         "-device", "virtio-blk-pci,drive=workspace,addr=6",
         "-S", "-no-reboot", "-no-shutdown", "-qmp", "unix:" + dir + "/qmp,server=on,wait=off"
     };

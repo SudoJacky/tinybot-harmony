@@ -18,7 +18,7 @@ cd "$b"
 repo=https://dl-cdn.alpinelinux.org/alpine/v3.22
 main=$repo/main
 packages=(alpine-baselayout-data musl busybox python3 sqlite e2fsprogs ncurses-terminfo-base curl ca-certificates-bundle)
-modules=(sqlite3 ssl)
+modules=(ctypes sqlite3 ssl)
 case "${TINYBOT_LINUX_PROFILE:-standard}" in
   minimal) ;;
   standard)

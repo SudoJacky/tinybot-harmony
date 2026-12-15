@@ -216,6 +216,7 @@ def main():
     shell_pid, master = start_shell(serial, window)
     frames, to_shell, to_host = bytearray(), bytearray(), bytearray()
     job = job_done = job_output = shared = None
+    volume = None
     packet = bytearray()
     reply = None
     exchange = False
@@ -287,7 +288,7 @@ def main():
         finish({"error": str(error)})
 
     def control(kind, value=0):
-        nonlocal job, job_done, job_output, shared, web_port, web_ready, next_web_check, reply, exchange
+        nonlocal job, job_done, job_output, shared, web_port, web_ready, next_web_check, reply, exchange, volume
         if kind == ENVELOPE:
             from linux_protocol import MAX_ENVELOPE
             if job is not None or shared is not None or len(packet) + len(value) > MAX_ENVELOPE:
@@ -311,9 +312,14 @@ def main():
             packet.clear()
         exchange = uses_exchange(request)
         if kind in (RUN_JOB, RUN_WEB):
-            if exchange:
-                flush_disk("/dev/vdb")
+            from linux_job import ScratchVolume
+            from subprocess import CalledProcessError
+            if volume is None:
+                volume = ScratchVolume()
             try:
+                if exchange:
+                    flush_disk("/dev/vdb")
+                volume.acquire(request)
                 # Only the trusted supervisor and isolated PID 1 share this
                 # anonymous in-memory file. User stdout can never forge a receipt.
                 reply = os.fdopen(os.memfd_create("linux-receipt"), "w+b", buffering=0)
@@ -327,7 +333,8 @@ def main():
                     raise
                 finally:
                     os.close(writer)
-            except OSError as error:
+            except (OSError, CalledProcessError) as error:
+                volume.release()
                 if reply is not None:
                     reply.close()
                     reply = None
@@ -407,10 +414,15 @@ def main():
                 os.close(job_done)
                 job = job_done = None
                 web_port = 0
-                if exchange:
-                    flush_disk("/dev/vdc")
-                    flush_disk("/dev/vdb")
                 with reply:
+                    try:
+                        volume.release()
+                        if exchange:
+                            flush_disk("/dev/vdb")
+                    except OSError as error:
+                        task_error(error)
+                        reply = None
+                        continue
                     if status == 0:
                         reply.seek(0)
                         output(reply.read(), ENVELOPE)
