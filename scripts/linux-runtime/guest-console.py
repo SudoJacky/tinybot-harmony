@@ -124,47 +124,37 @@ def kill_process(pid):
     os.kill(pid, _signal.SIGKILL)
 
 
-def start_job(output_fd, reply_fd, request):
-    # Cache only trusted, read-only modules in the supervisor. The first call
-    # loads subprocess and the protocol once. Per-task state is created after
-    # fork and user programs still exec in a new unprivileged process.
-    from linux_job import main as run_job
+class Runner:
+    def __init__(self):
+        import socket
+        import subprocess
+        self.channel, worker = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with worker:
+            # exec a clean parent so forked scripts cannot inspect the console's
+            # terminal history or prior requests through inherited Python memory.
+            self.process = subprocess.Popen(
+                ["/usr/bin/python3", "-s", "-B", "-u", "/linux_runner.py", str(worker.fileno())],
+                stdin=subprocess.DEVNULL, pass_fds=(worker.fileno(),),
+                env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/work"})
 
-    # Fork PID 1 of a private namespace. Killing this PID also kills detached
-    # descendants. The console supervisor can wait for the entire job to end.
-    original = os.open("/proc/self/ns/pid", os.O_RDONLY)
-    try:
-        os.unshare(os.CLONE_NEWPID)
-        pid = -1
-        try:
-            pid = os.fork()
-        finally:
-            if pid != 0:
-                os.setns(original, os.CLONE_NEWPID)
-        if pid == 0:
-            try:
-                os.unshare(os.CLONE_NEWNS)
-                # Give the worker the same clean descriptor table it would
-                # inherit across exec.
-                os.dup2(output_fd, 3)
-                os.dup2(reply_fd, 4)
-                os.closerange(5, os.sysconf("SC_OPEN_MAX"))
-                with os.fdopen(3, "wb", buffering=0) as stream, os.fdopen(4, "wb", buffering=0) as reply:
-                    run_job(request, stream, reply)
-                os._exit(0)
-            except BaseException:
-                sys.excepthook(*sys.exc_info())
-            finally:
-                os._exit(125)
-        try:
-            return pid, os.pidfd_open(pid)
-        except OSError:
-            # A worker without a completion notification must not outlive this request.
-            kill_process(pid)
-            os.waitpid(pid, 0)
-            raise
-    finally:
-        os.close(original)
+    def start(self, request, data, output, packet):
+        import socket
+        from linux_protocol import needs_scratch, write_all
+        write_all(packet, data)
+        packet.seek(0)
+        command = b"D" if needs_scratch(request) else b"M"
+        if socket.send_fds(self.channel, [command], [output, packet.fileno()]) != 1:
+            raise OSError("failed to submit Linux worker request")
+        return self.channel.fileno()
+
+    def cancel(self):
+        self.channel.sendall(b"C")
+
+    def result(self):
+        status = self.channel.recv(1)
+        if status not in (b"\0", b"\1"):
+            raise RuntimeError("Linux worker supervisor disconnected")
+        return status
 
 
 def flush_disk(path):
@@ -215,8 +205,7 @@ def main():
     window = WINDOW.pack(24, 80, 0, 0)
     shell_pid, master = start_shell(serial, window)
     frames, to_shell, to_host = bytearray(), bytearray(), bytearray()
-    job = job_done = job_output = shared = None
-    volume = None
+    job_done = job_output = shared = runner = None
     packet = bytearray()
     reply = None
     exchange = False
@@ -230,10 +219,10 @@ def main():
     sys.path.insert(0, "/")  # Only init's read-only image contains these modules.
 
     # At startup the exchange disk is private to init. The host submits its first
-    # command only after our ready frame. Importing the handlers runs no job.
+    # command only after our ready frame. Prewarm launches no user code.
     with open("/dev/vdb", "rb", buffering=0) as disk:
         if disk.read(4) == b"TBW1":
-            import linux_job
+            runner = Runner()
             import linux_shell_task
 
     def resize(columns, rows):
@@ -288,44 +277,40 @@ def main():
         finish({"error": str(error)})
 
     def control(kind, value=0):
-        nonlocal job, job_done, job_output, shared, web_port, web_ready, next_web_check, reply, exchange, volume
+        nonlocal job_done, job_output, shared, web_port, web_ready, next_web_check, reply, exchange, runner
         if kind == ENVELOPE:
             from linux_protocol import MAX_ENVELOPE
-            if job is not None or shared is not None or len(packet) + len(value) > MAX_ENVELOPE:
+            if job_done is not None or shared is not None or len(packet) + len(value) > MAX_ENVELOPE:
                 raise ValueError("unexpected Linux request fragment")
             packet.extend(value)
             return
         if kind == CANCEL_JOB:
             web_port = 0
-            if job is not None:
-                kill_process(job)
+            if job_done is not None:
+                runner.cancel()
             elif shared is not None:
                 shared.stop(shell_pid)
             return
-        if job is not None or shared is not None:
+        if job_done is not None or shared is not None:
             raise RuntimeError("job already active")
         import json
         from linux_protocol import uses_exchange
-        try:
-            request = json.loads(packet)
-        finally:
-            packet.clear()
+        data = bytes(packet)
+        packet.clear()
+        request = json.loads(data)
         exchange = uses_exchange(request)
         if kind in (RUN_JOB, RUN_WEB):
-            from linux_job import ScratchVolume
-            from subprocess import CalledProcessError
-            if volume is None:
-                volume = ScratchVolume()
             try:
+                if runner is None:
+                    runner = Runner()
                 if exchange:
                     flush_disk("/dev/vdb")
-                volume.acquire(request)
                 # Only the trusted supervisor and isolated PID 1 share this
                 # anonymous in-memory file. User stdout can never forge a receipt.
-                reply = os.fdopen(os.memfd_create("linux-receipt"), "w+b", buffering=0)
+                reply = os.fdopen(os.memfd_create("linux-packet"), "w+b", buffering=0)
                 reader, writer = os.pipe()
                 try:
-                    job, job_done = start_job(writer, reply.fileno(), request)
+                    job_done = runner.start(request, data, writer, reply)
                     job_output = reader
                     web_port, web_ready, next_web_check = value, False, 0.0
                 except BaseException:
@@ -333,8 +318,7 @@ def main():
                     raise
                 finally:
                     os.close(writer)
-            except (OSError, CalledProcessError) as error:
-                volume.release()
+            except OSError as error:
                 if reply is not None:
                     reply.close()
                     reply = None
@@ -375,7 +359,7 @@ def main():
         if web_port:
             now = time.monotonic()
             if now >= next_web_check:
-                from linux_job import GUEST_USER
+                from linux_protocol import GUEST_USER
                 try:
                     with open('/proc/net/tcp', encoding='ascii') as table:
                         listening = web_listener(table, web_port, GUEST_USER)
@@ -410,24 +394,22 @@ def main():
                     job_output = None
                 continue
             if fd == job_done:
-                _, status = os.waitpid(job, 0)
-                os.close(job_done)
-                job = job_done = None
+                status = runner.result()
+                job_done = None
                 web_port = 0
                 with reply:
                     try:
-                        volume.release()
                         if exchange:
                             flush_disk("/dev/vdb")
                     except OSError as error:
                         task_error(error)
                         reply = None
                         continue
-                    if status == 0:
+                    if status == b"\0":
                         reply.seek(0)
                         output(reply.read(), ENVELOPE)
                 reply = None
-                output(bytes([0 if status == 0 else 1]), RUN_JOB)
+                output(status, RUN_JOB)
                 continue
             if fd in background:
                 if not os.splice(fd, discard_fd, 65536):
@@ -478,8 +460,10 @@ def main():
         # As init, also reap orphaned interactive subprocesses.
         while True:
             child = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-            if not child or child.si_pid in (shell_pid, job):
+            if not child or child.si_pid == shell_pid:
                 break
+            if runner is not None and child.si_pid == runner.process.pid:
+                raise RuntimeError(f"Linux worker supervisor exited: {runner.process.wait()}")
             os.waitpid(child.si_pid, 0)
 
 

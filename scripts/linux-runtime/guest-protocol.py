@@ -7,6 +7,7 @@ import termios
 
 MAX_ENVELOPE = 2 * 1024 * 1024
 LOG_LIMIT = 16 * 1024
+GUEST_USER = 65534
 
 
 class CapturedOutput:
@@ -56,6 +57,11 @@ def write_all(stream, data):
         if not written:
             raise OSError("incomplete Linux directory stream")
         pending = pending[written:]
+
+
+def needs_scratch(request):
+    return ("projectBytes" in request or "mountBytes" in request or bool(request.get("outputs")) or
+            sum(item["bytes"] for item in request.get("inputs", ())) > 8 * 1024 * 1024)
 
 
 def uses_exchange(request):

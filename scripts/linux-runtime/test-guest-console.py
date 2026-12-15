@@ -1,6 +1,10 @@
 """Exercise terminal input and bounded pipe capture on Linux or WSL."""
 import io
 import itertools
+import json
+import select
+import socket
+import subprocess
 import sys
 import tempfile
 import types
@@ -62,6 +66,79 @@ class FileExchangeTest(unittest.TestCase):
             for name in ("parent/item", "file", "pipe", "../other/item"):
                 with self.subTest(name=name), self.assertRaises((ValueError, OSError)):
                     self.job["collect_outputs"](["outputs/" + name], io.BytesIO(), 100)
+
+
+class WorkerTest(unittest.TestCase):
+    def test_fresh_interpreter_cancel_and_resume(self):
+        # Real exec, SCM_RIGHTS, memfd, pidfd, capture and cancellation. Only
+        # mount/PID namespaces and UID changes require the guest's privileges.
+        root = Path(__file__).resolve().parent
+        protocol = types.ModuleType("linux_protocol")
+        protocol.__dict__.update(runpy.run_path(str(root / "guest-protocol.py")))
+        console = runpy.run_path(str(root / "guest-console.py"))
+        script = """
+import os, socket, sys, time
+import linux_job, linux_runner
+os.CLONE_NEWPID = os.CLONE_NEWNS = 0
+os.unshare = os.setns = linux_runner.mount = lambda *args: None
+linux_job.drop_privileges = lambda: None
+
+def run(request, output, packet):
+    if request.get("wait"):
+        output.write(b"ready")
+        time.sleep(60)
+        raise AssertionError("cancellation lost")
+    with open("task", "w") as file:
+        file.write(request["source"])
+    result = linux_job.run_captured(request["language"], linux_job.job_environment(request), output)
+    packet.write(linux_runner.encode_result(result))
+
+linux_runner.run_job = run
+with socket.socket(fileno=int(sys.argv[1])) as control:
+    linux_runner.serve(control)
+"""
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {"linux_protocol": protocol}):
+            for module in ("runner", "job", "protocol"):
+                Path(directory, "linux_" + module + ".py").write_bytes((root / ("guest-" + module + ".py")).read_bytes())
+            Path(directory, "test.py").write_text(script)
+            runner = console["Runner"].__new__(console["Runner"])
+            runner.channel, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            with child:
+                runner.process = subprocess.Popen([sys.executable, "-B", "-s", "-u", "test.py", str(child.fileno())],
+                    pass_fds=(child.fileno(),), stdin=subprocess.DEVNULL, cwd=directory)
+            self.addCleanup(runner.process.wait)
+            self.addCleanup(runner.process.kill)
+            self.addCleanup(runner.channel.close)
+
+            def execute(source, wait=False):
+                read_fd, write_fd = os.pipe()
+                data = {"language": "python", "source": source, "wait": wait}
+                with (os.fdopen(os.memfd_create("test"), "w+b", buffering=0) as packet,
+                      os.fdopen(read_fd, "rb", buffering=0) as reader):
+                    with os.fdopen(write_fd, "wb", buffering=0):
+                        runner.start(data, json.dumps(data).encode(), write_fd, packet)
+                    if wait:
+                        self.assertTrue(select.select([reader], [], [], 10)[0])
+                        self.assertEqual(reader.read(5), b"ready")
+                        runner.cancel()
+                    self.assertTrue(select.select([runner.channel], [], [], 10)[0])
+                    status = runner.result()
+                    if wait:
+                        self.assertEqual(status, b"\1")
+                        return
+                    self.assertEqual(status, b"\0")
+                    packet.seek(0)
+                    result = json.load(packet)
+                    self.assertEqual(reader.read().decode(), result["stdout"])
+                    self.assertEqual(result["stderr"], "")
+                    return result
+
+            self.assertEqual(execute("import sqlite3; sqlite3.private = True; print(42)")["stdout"], "42\n")
+            execute("", wait=True)
+            runner.cancel()  # Late cancel cannot abort the next job.
+            self.assertEqual(execute("import sqlite3; assert not hasattr(sqlite3,'private'); exit(7)")["exitCode"], 7)
+            runner.channel.close()
+            self.assertEqual(runner.process.wait(timeout=5), 0)
 
 
 class CaptureTest(unittest.TestCase):

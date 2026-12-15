@@ -16,7 +16,9 @@ import time
 if __name__ == "__main__":
     sys.path.insert(0, "/")  # Allow direct isolated invocation on the guest.
 
-from linux_protocol import CapturedOutput, encode_result, pending_bytes, read_exact, uses_exchange, write_all
+from linux_protocol import (CapturedOutput, GUEST_USER, encode_result, needs_scratch, pending_bytes, read_exact,
+                            uses_exchange, write_all)
+
 
 @cache
 def linux_mount():
@@ -29,7 +31,6 @@ def linux_mount():
 TREE_OFFSET = 4 * 1024 * 1024
 FILE_LIMIT = 128 * 1024 * 1024
 CHUNK = 1024 * 1024
-GUEST_USER = 65534
 ENTRY = struct.Struct("<IBQ")
 
 
@@ -137,11 +138,6 @@ def mount(source, target, filesystem, flags=0, options=None):
         raise OSError(code, os.strerror(code), target)
 
 
-def needs_scratch(request):
-    return ("projectBytes" in request or "mountBytes" in request or bool(request.get("outputs")) or
-            sum(item["bytes"] for item in request.get("inputs", ())) > 8 * 1024 * 1024)
-
-
 class ScratchVolume:
     """One guest-owned volume, never truncated underneath the mounted filesystem."""
 
@@ -149,9 +145,7 @@ class ScratchVolume:
         self.mounted = False
         self.active = False
 
-    def acquire(self, request):
-        if not needs_scratch(request):
-            return
+    def acquire(self):
         if not self.mounted:
             os.makedirs(SCRATCH, mode=0o700, exist_ok=True)
             subprocess.run(["/sbin/mke2fs", "-t", "ext4", "-q", "-F", "-m", "0",
@@ -187,12 +181,82 @@ def drop_privileges():
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
 
 
-def run_captured(program, env, output=None):
-    with (open(os.devnull, "wb", buffering=0) as discard,
-          subprocess.Popen(program, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           env=env, preexec_fn=drop_privileges, start_new_session=True) as process):
+def run_python(env):
+    import types
+
+    os.environ.clear()
+    os.environ.update(env)
+    path = os.path.abspath("task")
+    sys.path[0] = os.getcwd()
+    sys.argv = ["task"]
+    sys.orig_argv = [sys.executable, "-B", "-u", "task"]
+    main = types.ModuleType("__main__")
+    main.__file__ = path
+    main.__builtins__ = sys.modules["builtins"]
+    sys.modules["__main__"] = main
+    sys.modules.pop("linux_job", None)
+    sys.modules.pop("linux_protocol", None)
+
+    # Finalize CPython in the one-shot child, including non-daemon threads,
+    # atexit handlers and buffered streams. Never run them in the parent.
+    finish = ctypes.pythonapi.Py_Exit
+    code = 0
+    try:
+        with open(path, "rb") as script:
+            source = compile(script.read(), path, "exec", dont_inherit=True)
+        exec(source, main.__dict__)
+    except SystemExit as exit_request:
+        status = exit_request.code
+        if isinstance(status, int):
+            code = status & 255
+        elif status is not None:
+            print(status, file=sys.stderr)
+            code = 1
+    except BaseException:
+        kind, value, trace = sys.exc_info()
+        sys.excepthook(kind, value, trace.tb_next or trace)
+        code = 1
+    finish(code)
+
+
+def run_child(language, env, stdout, stderr):
+    try:
+        os.setsid()
+        os.dup2(stdout, 1)
+        os.dup2(stderr, 2)
+        os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+        drop_privileges()
+        if language == "python":
+            run_python(env)
+        elif language == "shell":
+            signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+            signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+            os.execve("/bin/sh", ["/bin/sh", "task"], env)
+        else:
+            raise ValueError("unsupported Linux job language")
+    except BaseException:
+        sys.excepthook(*sys.exc_info())
+    finally:
+        os._exit(125)
+
+
+def run_captured(language, env, output=None):
+    # The launcher starts with /dev/null on stdin. Only the two capture pipes
+    # go to the script. The pidfd also wakes us for detached/background writers.
+    stdout, out = os.pipe()
+    stderr, err = os.pipe()
+    with (os.fdopen(stdout, "rb", buffering=0), os.fdopen(stderr, "rb", buffering=0),
+          open(os.devnull, "wb", buffering=0) as discard):
+        try:
+            pid = os.fork()
+            if pid == 0:
+                run_child(language, env, out, err)
+        finally:
+            os.close(out)
+            os.close(err)
         capture = CapturedOutput(discard.fileno())
-        pipes = {process.stdout.fileno(): "stdout", process.stderr.fileno(): "stderr"}
+        pipes = {stdout: "stdout", stderr: "stderr"}
+
         def drain(fd, name, limit=65536):
             count, sample = capture.drain(fd, name, limit)
             if output is not None and sample:
@@ -200,7 +264,7 @@ def run_captured(program, env, output=None):
             return count
 
         try:
-            done = os.pidfd_open(process.pid)
+            done = os.pidfd_open(pid)
             try:
                 while True:
                     ready, _, _ = select.select([done, *pipes], [], [])
@@ -214,7 +278,7 @@ def run_captured(program, env, output=None):
                 os.close(done)
         finally:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                os.killpg(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
         # A detached writer must not hold the receipt open after the command exits.
@@ -223,7 +287,7 @@ def run_captured(program, env, output=None):
             while remaining:
                 count = drain(fd, name, remaining)
                 remaining -= count
-        return capture.receipt(process.wait())
+        return capture.receipt(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 
 
 def restore_inputs(request, stream):
@@ -302,7 +366,6 @@ def job_environment(request):
 
 def run_job(request, disk, output=None):
     started = time.monotonic_ns()
-    program = {"shell": ["/bin/sh"], "python": ["/usr/bin/python3", "-B", "-u"]}[request["language"]]
     project = request.get("projectBytes")
     mounts = request.get("mountBytes")
     inputs, outputs = request.get("inputs", []), request.get("outputs", [])
@@ -334,7 +397,7 @@ def run_job(request, disk, output=None):
     restore_inputs(request, disk)
     prepare_outputs(outputs)
     running = time.monotonic_ns()
-    receipt = run_captured(program + ["task"], env, output)
+    receipt = run_captured(request["language"], env, output)
     collecting = time.monotonic_ns()
     if receipt["exitCode"] == 0 and disk is not None:
         disk.seek(TREE_OFFSET)
@@ -349,7 +412,6 @@ def run_job(request, disk, output=None):
 
 def main(request, output, response):
     try:
-        mount(None, "/", None, MS_REC | MS_PRIVATE)
         mount("proc", "/proc", "proc")
         if uses_exchange(request):
             with open("/dev/vdb", "r+b", buffering=0) as disk:

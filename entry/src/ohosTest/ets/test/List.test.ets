@@ -165,6 +165,18 @@ export default function testsuite() {
         const sample = await run({ language: 'python', args: { count: 21 }, source:
           'import os,json\nprint(json.loads(os.environ["TINYBOT_ARGS"])["count"] * 2)' });
         expect(sample.stdout.trim()).assertEqual('42');
+        const changed = await run({ session: 'workspace', language: 'python', source:
+          'import os, sys, sqlite3, atexit\n' +
+          'assert os.getuid() == os.getgid() == 65534\n' +
+          'assert not any(os.path.exists("/proc/self/fd/"+str(i)) for i in range(3,64))\n' +
+          'os.environ["PRIVATE_TEST"]="private"\nsqlite3.private=True\nprivate=True\n' +
+          'open("private","w").close()\natexit.register(print,"done")' });
+        expect(changed.stdout.trim()).assertEqual('done');
+        const fresh = await run({ session: 'workspace', language: 'python', source:
+          'import os, sqlite3\nassert not hasattr(sqlite3,"private")\n' +
+          'assert "private" not in globals() and "PRIVATE_TEST" not in os.environ\n' +
+          'assert not os.path.exists("private")\nprint("fresh")' });
+        expect(fresh.stdout.trim()).assertEqual('fresh');
         const large = await run({ session: 'workspace', language: 'shell',
           source: 'dd if=/dev/zero bs=64k count=512 2>/dev/null && printf workspace-ok >&2' });
         expect(large.stdout.length).assertEqual(16 * 1024);

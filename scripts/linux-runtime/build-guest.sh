@@ -18,7 +18,7 @@ cd "$b"
 repo=https://dl-cdn.alpinelinux.org/alpine/v3.22
 main=$repo/main
 packages=(alpine-baselayout-data musl busybox python3 sqlite e2fsprogs ncurses-terminfo-base curl ca-certificates-bundle)
-modules=(ctypes sqlite3 ssl)
+modules=(ctypes csv socket sqlite3 ssl)
 case "${TINYBOT_LINUX_PROFILE:-standard}" in
   minimal) ;;
   standard)
@@ -49,6 +49,7 @@ install -m 0755 "$here/guest-init" root/linux-init
 install -Dm 0755 "$here/guest-info.py" root/usr/bin/tinybot-info
 install -m 0644 "$here/guest-protocol.py" root/linux_protocol.py
 install -m 0644 "$here/guest-job.py" root/linux_job.py
+install -m 0644 "$here/guest-runner.py" root/linux_runner.py
 install -m 0644 "$here/guest-shell-task.py" root/linux_shell_task.py
 install -m 0644 "$here/guest-console.py" root/linux-console.py
 # Compile with the packaged interpreter so the bytecode matches the guest ABI.
@@ -59,10 +60,19 @@ install -m 0755 "$guest_emulator" root/build-python
 # entire source of each standard library module at every interpreter start.
 chroot root /build-python /usr/bin/python3 -I -S -m compileall -q -f --invalidation-mode timestamp /usr/lib
 chroot root /build-python /usr/bin/python3 -I -S -m py_compile \
-  /linux-console.py /linux_job.py /linux_shell_task.py /linux_protocol.py
+  /linux-console.py /linux_runner.py /linux_job.py /linux_shell_task.py /linux_protocol.py
 mv root/__pycache__/linux-console.*.pyc root/linux-console.pyc
 # Validate imports with the actual aarch64 interpreter before publishing the image.
-chroot root /build-python /usr/bin/python3 -I -B -c 'import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]' "${modules[@]}"
+chroot root /build-python /usr/bin/python3 -I -B -c '
+import ctypes, importlib, os, socket, sys
+sys.path.insert(0, "/")
+import linux_runner
+for module in sys.argv[1:]:
+    importlib.import_module(module)
+for required in (ctypes.pythonapi.Py_Exit, os.memfd_create, os.pidfd_open, os.setns, os.unshare,
+                 socket.send_fds, socket.recv_fds):
+    assert callable(required)
+' "${modules[@]}"
 chroot root /build-python /usr/bin/python3 -I -B /usr/bin/tinybot-info
 rm root/build-python
 used=$(du -sm root | cut -f1)

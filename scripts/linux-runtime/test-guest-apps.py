@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import types
 import unittest
@@ -32,6 +33,45 @@ def guest(name):
 
 
 EXAMPLES = ROOT.parents[1] / 'skills' / 'linux'
+
+
+class InterpreterTest(unittest.TestCase):
+    @staticmethod
+    def execute(source):
+        # Run the real CPython finalization path in a disposable process. Only
+        # namespace setup and privilege changes require a Linux host.
+        command = """
+import runpy, sys
+driver = runpy.run_path(sys.argv[1])
+job = driver["guest"]("job")
+job["run_python"]({"LANG": "C.UTF-8", "TINYBOT_ARGS": "42"})
+raise AssertionError("the interpreter returned to privileged code")
+"""
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "task").write_text(source, encoding="utf-8")
+            return subprocess.run([sys.executable, "-I", "-B", "-u", "-c", command, str(Path(__file__).resolve())],
+                                  text=True, cwd=folder, capture_output=True, timeout=60)
+
+    def test_main_module_arguments_and_shutdown(self):
+        result = self.execute("""
+import __main__, atexit, os, sys, sqlite3
+assert __main__.__dict__ is globals() and __name__ == '__main__'
+assert __file__ == os.path.abspath('task') and sys.argv == ['task']
+assert sys.path[0] == os.getcwd() and sys.dont_write_bytecode
+assert os.environ['TINYBOT_ARGS'] == '42'
+assert 'linux_job' not in sys.modules
+print(sqlite3.connect(':memory:').execute('select 6*7').fetchone()[0])
+atexit.register(print, 'done')
+sys.exit(7)
+""")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (7, "42\ndone\n", ""))
+
+    def test_failed_programs(self):
+        for source, error in [('raise RuntimeError("bad data")', 'RuntimeError: bad data'),
+                              ('raise SystemExit("stopped")', 'stopped'), ("if", "SyntaxError")]:
+            result = self.execute(source)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(error, result.stderr)
 
 
 class VolumeTest(unittest.TestCase):
@@ -60,11 +100,10 @@ class VolumeTest(unittest.TestCase):
             task = root/"task"
             with patch.dict(namespace, {"SCRATCH": str(root), "TASK": str(task), "subprocess": disk, "mount": mount}):
                 volume = job["ScratchVolume"]()
-                volume.acquire({})
                 volume.release()
                 disk.run.assert_not_called()
                 for _ in range(3):
-                    volume.acquire({"outputs": ["output"]})
+                    volume.acquire()
                     self.assertEqual(list((task/"work").iterdir()), [])
                     (task/"work"/"private").write_text("discard this")
                     volume.release()
@@ -73,7 +112,7 @@ class VolumeTest(unittest.TestCase):
                 self.assertEqual(mount.call_count, 1)
                 task.mkdir()
                 with self.assertRaises(FileExistsError):
-                    volume.acquire({"projectBytes": 0})
+                    volume.acquire()
 
 
 class SerialTest(unittest.TestCase):
