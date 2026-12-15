@@ -77,6 +77,7 @@ export struct WorkspacePanel {
   @Prop initialPath: string = '';
   @Prop initialFocus: SlideFocusRequest | undefined = undefined;
   @Prop directImage: boolean = false;
+  @Prop returnFromPreview: boolean = false;
   @Prop embedded: boolean = false;
   @Prop desktop: boolean = false;
   // The docked detail strip owns the title and close control; keep only the
@@ -880,7 +881,7 @@ export struct WorkspacePanel {
   }
 
   private closePreview(): void {
-    if (this.directImage) { this.requestClose(); return; }
+    if (this.directImage || (this.returnFromPreview && this.initialPath === this.selected)) { this.requestClose(); return; }
     this.leave(() => {
       if (this.editing) { this.content = this.original; }
       this.editing = false; this.officeDirty = false; this.previewing = false;
@@ -1167,7 +1168,7 @@ export struct WorkspacePanel {
             .enabled(!this.locked())
             .bindMenu(this.fileMenu, { systemMaterial: this.appearance.menu, mask: false })
         }
-        if (this.embedded && !this.tabbed) {
+        if (this.embedded && !this.tabbed && !(this.returnFromPreview && this.initialPath === this.selected)) {
           IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-file-preview',
             disabled: this.busy, onTap: () => this.requestClose() })
         }

@@ -689,7 +689,8 @@ console.log('PASS phone header keeps the actions menu available before the first
 }
 
 async function testUtilityMenu() {
-  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'manageLinux', 'openLinuxConsole', 'desktopCommands', 'runDesktopCommand'], {
+  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'manageLinux', 'openLinuxConsole',
+    'openLinuxFiles', 'closeLinuxFiles', 'desktopCommands', 'runDesktopCommand'], {
     t: value => value, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 'singleton' },
     DesktopCommandItem, chatShortcuts: () => []
   });
@@ -726,9 +727,25 @@ async function testUtilityMenu() {
   assert.equal(page.linuxDesk.tab, 'script', 'Open the editor directly without instantiating a terminal');
   assert.deepEqual(opened, ['browser', false]);
   assert.deepEqual(routes, ['linux-console']);
+  const files = [];
+  page.openFiles = path => files.push(path);
+  page.workspaceOwnerId = 'hidden-editor';
+  page.openLinuxFiles('page', 'result.csv');
+  assert.deepEqual(routes, ['linux-console', 'linux-files']);
+  page.closeLinuxFiles({ fromSheet: false });
+  assert.deepEqual(routes, ['linux-console'], 'An output preview returns directly to the running phone workbench');
+  assert.equal(page.linuxDesk.tab, 'script');
   routes.length = 0;
+  page.linuxSheetOpen = true;
+  page.openLinuxFiles('sheet', 'result.csv');
+  assert.equal(page.linuxSheetOpen, false);
+  page.closeLinuxFiles({ fromSheet: true });
+  assert.equal(page.linuxSheetOpen, true, 'A chat receipt returns to its sheet');
+  page.linuxSheetOpen = false;
   page.desktop = true;
   page.largeScreen = true;
+  page.openLinuxFiles('detail', 'result.csv');
+  assert.deepEqual(files, ['result.csv'], 'Wide panes reuse the workspace tab without changing navigation');
   const commands = page.desktopCommands();
   for (const action of ['focus', 'model', 'linux-console', 'linux-script']) assert.ok(commands.some(item => item.action === action));
   assert.equal(desktopCommandResults(commands, '> Work', [], [], '')[0].action, 'model');
@@ -1152,6 +1169,17 @@ assert.equal(editor.content, 'unsaved edit');
 editor.requestClose(); dialogs.at(-1).secondaryButton.action(); assert.equal(closed, 1);
 editor.reference(); assert.equal(editor.app.active.draft, 'keep'); assert.equal(toasts.length, 1);
 editor.busy = true; editor.requestClose(); assert.equal(closed, 1);
+editor.busy = false;
+editor.returnFromPreview = true;
+editor.backRequested(); dialogs.at(-1).primaryButton.action();
+assert.equal(editor.content, 'unsaved edit'); assert.equal(closed, 1);
+editor.backRequested(); dialogs.at(-1).secondaryButton.action();
+assert.equal(closed, 2, 'A direct task artifact must pass the unsaved editor guard before returning to Linux');
+editor.editing = false;
+editor.returnFromPreview = false;
+editor.backRequested();
+assert.equal(editor.previewing, false);
+assert.equal(closed, 2, 'A preview opened inside a folder still goes back to the folder');
 console.log('PASS unsaved editor requires explicit discard, cancel retains content, cross-workspace reference is rejected');
 
 const { tree, cls } = emitted('views/PreviewPanel', 'PreviewPanel');

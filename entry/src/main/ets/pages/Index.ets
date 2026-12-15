@@ -133,6 +133,11 @@ class SessionStreamFrame extends FrameCallback {
   onFrame(): void { this.flush(); }
 }
 
+interface LinuxFilesRoute {
+  path: string;
+  fromSheet: boolean;
+}
+
 class SessionStartupFrame extends FrameCallback {
   private readonly flush: () => void;
   constructor(flush: () => void) { super(); this.flush = flush; }
@@ -264,6 +269,7 @@ struct Index {
   @State private linuxSheetOpen: boolean = false;
   @State private linuxFocus: boolean = false;
   @State private linuxFilesChanged: number = 0;
+  @State private linuxFilesBack: number = 0;
   @State private linuxDesk: LinuxWorkbenchState = new LinuxWorkbenchState();
   private toolMenuOpen: boolean = false;
   @State private rootSection: string = '';
@@ -1559,7 +1565,7 @@ struct Index {
     return this.app.canQueueInput && !this.app.saveError && this.app.productivity.options?.readOnly !== true && !this.remoteChat.device;
   }
 
-  private editLinuxScript(script: LinuxScript, openPanel: boolean = false): void {
+  private editLinuxScript(script: LinuxScript, reveal?: () => void): void {
     if (!this.canEditLinux()) { return; }
     const threadId = this.app.active.id;
     const owner = this.app.activeWorkspaceId;
@@ -1570,7 +1576,7 @@ struct Index {
       if (this.app.active.id !== threadId || this.app.activeWorkspaceId !== owner || !this.canEditLinux()) { return; }
       this.getUIContext().getFocusController().clearFocus();
       this.linuxDesk.edit(script);
-      if (openPanel) { this.openDetailTab('linux'); }
+      if (reveal) { reveal(); }
       else if (this.linuxSheetOpen) {
         this.linuxSheetOpen = false;
         this.paths.pushPath({ name: 'linux-console' }, { launchMode: LaunchMode.POP_TO_SINGLETON });
@@ -1584,12 +1590,12 @@ struct Index {
     } else { open(); }
   }
 
-  private linuxInput(path: string): void {
+  private linuxInput(path: string, reveal: () => void): void {
     if (!this.canEditLinux()) { return; }
     this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
     try {
       this.linuxDesk.script.addInput(path);
-      this.editLinuxScript(this.linuxDesk.script, true);
+      this.editLinuxScript(this.linuxDesk.script, reveal);
     } catch (error) { this.linuxNotice((error as Error).message); }
   }
 
@@ -1663,11 +1669,41 @@ struct Index {
         else { this.setDetailPane(false); }
       },
       onManage: () => this.manageLinux(place),
-      onFile: (path: string) => {
-        this.linuxSheetOpen = false;
-        if (place === 'page') { this.returnFromSettings(false, () => { this.revealChat(); this.openFiles(path); }); }
-        else { this.openFiles(path); }
-      } })
+      onFile: (path: string) => this.openLinuxFiles(place, path) })
+  }
+
+  private openLinuxFiles(place: string, path: string): void {
+    if (place === 'detail' && (this.largeScreen || this.workbench().docked)) {
+      this.openFiles(path);
+      return;
+    }
+    // Stack the file over the phone workbench. Clearing the stack here loses
+    // the live receipt, terminal viewport and any settings page underneath.
+    if (place === 'detail') { this.rootSection = 'files'; }
+    const route: LinuxFilesRoute = { path: path, fromSheet: place === 'sheet' };
+    this.linuxSheetOpen = false;
+    this.paths.pushPath({ name: 'linux-files', param: route }, { launchMode: LaunchMode.POP_TO_SINGLETON });
+  }
+
+  private closeLinuxFiles(route: LinuxFilesRoute): void {
+    this.paths.pop();
+    if (route.fromSheet) { this.linuxSheetOpen = true; }
+    if (this.workspaceOwnerId === this.app.activeWorkspaceId) { this.linuxFilesChanged++; }
+  }
+
+  @Builder
+  private linuxFilesPage(route: LinuxFilesRoute) {
+    NavDestination() {
+      WorkspacePanel({ app: this.app, desktop: this.desktop, embedded: true, initialPath: route.path,
+        returnFromPreview: !!route.path, closeRequest: this.linuxFilesBack,
+        linuxFilesChanged: this.linuxFilesChanged, linuxEditable: this.canEditLinux() && linuxRuntime.available,
+        onLinuxScript: (path: string, content: string, version: string) =>
+          this.editLinuxScript(LinuxScript.fromFile(path, content, version), () => this.closeLinuxFiles(route)),
+        onLinuxInput: (path: string) => this.linuxInput(path, () => this.closeLinuxFiles(route)),
+        onClose: () => this.closeLinuxFiles(route) })
+    }
+      .hideTitleBar(true).backgroundColor($r('app.color.page_background'))
+      .onBackPressed(() => { this.linuxFilesBack++; return true; })
   }
 
   private openBrowser(): void {
@@ -2272,6 +2308,8 @@ struct Index {
         .onBackPressed(() => this.linuxDesk.back())
         .onShown(() => { this.linuxConsoleShown = true; })
         .onHidden(() => { this.linuxConsoleShown = false; })
+    } else if (name === 'linux-files') {
+      this.linuxFilesPage(param as LinuxFilesRoute)
     } else if (name === 'life-panels') {
       LifePanelsPanel({ app: this.app, onShown: () => { this.rootSection = 'life-panels'; }, onChat: () => this.revealChat(), requestedTarget: this.lifePanelTarget })
     } else if (name === 'branches') {
@@ -2781,7 +2819,8 @@ struct Index {
                 onBrowser: () => this.revealBrowserTab(),
                 onLinuxTask: remote ? undefined : (execution: ToolExecutionViewModel) => this.inspectLinuxTask(execution),
                 onLinuxCode: remote || !linuxRuntime.available || !this.canEditLinux() ? undefined :
-                  (language: string, source: string) => this.editLinuxScript(LinuxScript.fromCommand({ language: language, source: source }), true),
+                  (language: string, source: string) => this.editLinuxScript(LinuxScript.fromCommand({ language: language, source: source }),
+                    () => this.openDetailTab('linux')),
                 onSettings: () => this.openSettings(),
                 topInset: this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
                 voiceRequest: this.voiceRequest, onVoiceShortcutConsumed: () => { this.voiceRequest = ''; },
@@ -2910,8 +2949,8 @@ struct Index {
                 onWorkspaceBound: (workspaceId: string) => { this.workspaceOwnerId = workspaceId; },
                 linuxFilesChanged: this.linuxFilesChanged, linuxEditable: this.canEditLinux() && linuxRuntime.available,
                 onLinuxScript: (path: string, content: string, version: string) =>
-                  this.editLinuxScript(LinuxScript.fromFile(path, content, version), true),
-                onLinuxInput: (path: string) => this.linuxInput(path),
+                  this.editLinuxScript(LinuxScript.fromFile(path, content, version), () => this.openDetailTab('linux')),
+                onLinuxInput: (path: string) => this.linuxInput(path, () => this.openDetailTab('linux')),
                 onClose: () => this.workspaceClosed() })
             }
             AnimatedPage({ fullScreen: this.detailCoversChat(), visible: this.detailTabVisible('preview') && this.hasPreview(),
