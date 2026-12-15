@@ -1,3 +1,5 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
 import { KeyCode } from '@kit.InputKit';
 import { linuxQuote } from '../viewmodel/LinuxScript';
 import { WindowViewport } from '../viewmodel/WindowViewport';
@@ -414,7 +416,7 @@ export struct LinuxConsolePanel {
     if (!this.sandboxEnabled) { return t('已停用'); }
     if (this.phase === 'connected') {
       if (this.terminalInUse) { return t('助手正在执行命令'); }
-      return t('已连接') + ' · ' + (this.online ? t('允许联网') : t('离线模式'));
+      return this.online ? t('已连接 · 可联网') : t('已连接 · 离线');
     }
     if (this.phase === 'starting') { return this.startLabel; }
     if (this.phase === 'stopping') { return t('正在断开'); }
@@ -425,9 +427,9 @@ export struct LinuxConsolePanel {
 
   @Builder
   specialKey(name: string, label: string, accessibility: string) {
-    Button(label).id('linux-console-key-' + name).fontFamily(this.appearance.fontFamily)
+    Button(label).id('linux-console-key-' + name).fontFamily('monospace').focusOnTouch(false)
       .type(ButtonType.Normal).width(label.startsWith('Ctrl+') ? 56 : 44).height(44).padding(0)
-      .fontSize(Font.caption + 1).fontWeight(FontWeight.Medium)
+      .fontSize(label.length === 1 ? 17 : 13).fontWeight(FontWeight.Medium)
       .fontColor($r('app.color.text_primary'))
       .linearGradient({ angle: 180, colors: [[$r('app.color.console_key_top'), 0], [$r('app.color.console_key_bottom'), 1]] })
       .border({ width: { top: 0.5, left: 0.5, right: 0.5, bottom: 1 }, color: $r('app.color.console_key_edge'), radius: 9 })
@@ -465,9 +467,9 @@ export struct LinuxConsolePanel {
             .onClick(() => this.onAsk(t('请使用 run_linux 的 terminal 会话操作当前终端，每条命令等我确认。我的需求是') + ' '))
         }
       }
-      if (this.barWidth < 298) {
+      if (!this.inlineFind()) {
         MenuItem({ content: t('查找终端输出') }).id('linux-find-menu')
-          .onClick(() => this.evaluate('window.tinybotTerminal.find()'))
+          .enabled(this.pageReady && !this.connecting()).onClick(() => this.evaluate('window.tinybotTerminal.find()'))
       }
       MenuItem({ content: t('显示屏幕快捷键') }).id('linux-console-toggle-keys')
         .selected(this.showKeys()).selectIcon(true)
@@ -494,31 +496,35 @@ export struct LinuxConsolePanel {
 
   @Builder
   sessionButton(stop: boolean) {
-    IconButton({ icon: $r('sys.symbol.power'), iconSize: 17, diameter: IS_PC ? 32 : 42,
-      fill: this.phase === 'connected' ? this.appearance.accentContainer : $r('app.color.surface_variant'),
-      tint: this.phase === 'connected' ? this.appearance.onAccentContainer : $r('app.color.text_secondary'),
+    IconButton({ icon: $r('sys.symbol.power'), iconSize: 17, diameter: IS_PC ? 32 : 44,
+      fill: stop ? TERMINAL_BACKGROUND : this.appearance.accentContainer,
+      tint: stop ? TOOLBAR_INK : this.appearance.onAccentContainer,
       label: stop ? t('断开连接') : t('连接终端'), compId: stop ? 'linux-console-stop' : 'linux-console-start',
       disabled: stop ? this.phase === 'stopping' : !this.pageReady || !this.active || this.running,
       onTap: () => { if (stop) { this.autoStart = false; this.stop(); } else { this.start(); } } })
   }
 
+  private inlineFind(): boolean { return this.barWidth >= (IS_PC ? 306 : 330); }
+
+  private connecting(): boolean { return this.phase === 'loading' || this.phase === 'starting'; }
+
   @Builder
   header() {
     Row({ space: IS_PC ? 4 : 0 }) {
       this.connectionStatus()
-      if (this.barWidth >= 298) {
+      if (this.inlineFind()) {
         IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: t('查找终端输出') + (IS_PC ? ' · Ctrl+F' : ''), compId: 'linux-find',
-          tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND, iconSize: 17, diameter: IS_PC ? 32 : 42,
-          onTap: () => this.evaluate('window.tinybotTerminal.find()') })
+          tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND, iconSize: 17, diameter: IS_PC ? 32 : 44,
+          disabled: !this.pageReady || this.connecting(), onTap: () => this.evaluate('window.tinybotTerminal.find()') })
       }
       this.clipboardControls()
       if (this.canAsk && this.barWidth >= 425) {
-        IconButton({ icon: $r('sys.symbol.text_bubble_left_2'), iconSize: 17, diameter: IS_PC ? 32 : 42, tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND,
+        IconButton({ icon: $r('sys.symbol.text_bubble_left_2'), iconSize: 17, diameter: IS_PC ? 32 : 44, tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND,
           label: t('请助手分析选区或当前屏幕'), compId: 'linux-quote', disabled: !this.pageReady, onTap: () => this.requestQuote() })
       }
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(18).fontColor([TOOLBAR_INK])
-      }.id('linux-console-appearance').width(IS_PC ? 32 : 42).height(IS_PC ? 32 : 42).padding(0).backgroundColor(Color.Transparent)
+      }.id('linux-console-appearance').width(IS_PC ? 32 : 44).height(IS_PC ? 32 : 44).padding(0).backgroundColor(Color.Transparent)
         .accessibilityText(t('终端选项')).bindTips(t('终端选项'), { appearingTime: 550 })
         .bindMenu(this.styleMenu, { systemMaterial: this.appearance.menu, mask: false })
       // Recreate the button when its action changes. IconButton retains its
@@ -528,7 +534,7 @@ export struct LinuxConsolePanel {
       } else {
         this.sessionButton(false)
       }
-    }.width('100%').height(IS_PC ? 42 : 50).padding({ left: 12, right: 6 })
+    }.width('100%').height(IS_PC ? 40 : 48).padding({ left: 12, right: 4 })
       .onAreaChange((_old: Area, area: Area) => { this.barWidth = Number(area.width); })
   }
 
@@ -536,11 +542,11 @@ export struct LinuxConsolePanel {
   connectionStatus() {
     Row({ space: Space.xs }) {
       Row().width(8).height(8).borderRadius(4).backgroundColor(this.statusColor()).accessibilityLevel('no')
-      Text(this.barWidth < 375 && this.phase === 'connected' && !this.terminalInUse ? t('已连接') : this.status())
+      Text(this.connecting() ? 'Linux' : this.status())
         .id('linux-console-status').fontFamily(this.appearance.fontFamily).margin({ left: 3 })
         .accessibilityText(this.status()).bindTips(this.status(), { appearingTime: 450 })
-        .fontSize(Font.small).fontColor(TOOLBAR_INK)
-        .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontSize(13).fontWeight(FontWeight.Medium).fontColor(TOOLBAR_INK)
+        .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
     }.layoutWeight(1)
   }
 
@@ -556,12 +562,12 @@ export struct LinuxConsolePanel {
   @Builder
   clipboardControls() {
     IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), iconSize: 19,
-      tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND, compId: 'linux-console-copy', diameter: IS_PC ? 32 : 42,
+      tint: TOOLBAR_INK, fill: TERMINAL_BACKGROUND, compId: 'linux-console-copy', diameter: IS_PC ? 32 : 44,
       label: t('复制选区或当前屏幕') + (IS_PC ? ' · Ctrl+Insert' : ''),
       disabled: this.phase !== 'connected' && this.phase !== 'stopped',
       onTap: () => this.evaluate('window.tinybotTerminal.copy()') })
     PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Normal })
-      .id('linux-console-paste').width(IS_PC ? 32 : 42).height(IS_PC ? 32 : 42).iconSize(19)
+      .id('linux-console-paste').width(IS_PC ? 32 : 44).height(IS_PC ? 32 : 44).iconSize(19)
       .iconColor(TOOLBAR_INK)
       .backgroundColor(TERMINAL_BACKGROUND).borderRadius(8)
       .enabled(this.phase === 'connected' && !this.terminalInUse).onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
@@ -570,35 +576,51 @@ export struct LinuxConsolePanel {
       })
   }
 
+  @Builder
+  private boot() {
+    Column({ space: Space.md }) {
+      LinuxComputerIcon({ status: 'running', iconSize: 68 })
+      Row({ space: Space.sm }) {
+        LoadingProgress().width(16).height(16).color('#9ADBC5')
+        Text(this.status()).id('linux-console-progress').fontFamily(this.appearance.fontFamily)
+          .fontSize(Font.small).fontColor(TOOLBAR_INK).maxLines(2).textAlign(TextAlign.Center)
+      }
+    }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor(TERMINAL_BACKGROUND)
+      .transition(Motion.loadingExit)
+  }
+
   build() {
     Column({ space: Space.sm }) {
       if (this.error) { Banner({ text: this.error, compId: 'linux-console-error' }) }
       if (linuxRuntime.available && this.sandboxEnabled) {
         Column() {
           this.header()
-          Divider().strokeWidth(0.5).color('#464848').width('94%')
-          Web({ src: TERMINAL_PAGE, controller: this.controller })
-            .id('linux-console-web').width('100%').layoutWeight(1)
-            .defaultFocus(IS_PC && this.active)
-            .onFocus(() => this.onFocusChange(true)).onBlur(() => this.onFocusChange(false))
-            .onKeyEvent((event: KeyEvent) => {
-              if (event.type !== KeyType.Down) { return; }
-              if (this.viewport.keyboardHeight === 0) { this.hardware = true; }
-              if (event.keyCode === KeyCode.KEYCODE_ESCAPE) { event.stopPropagation(); }
-            })
-            .backgroundColor(TERMINAL_BACKGROUND).javaScriptAccess(true).domStorageAccess(false)
-            .fileAccess(false).onlineImageAccess(false).blockNetwork(true).multiWindowAccess(false)
-            .javaScriptProxy({ object: this.bridge, name: 'tinybotConsoleHost',
-              methodList: ['consoleInput', 'consoleSize', 'consoleCopy', 'consoleQuote'], controller: this.controller })
-            .onLoadIntercept((event) => event.data.isMainFrame() && (this.pageReady || event.data.getRequestUrl() !== TERMINAL_PAGE))
-            .onPageEnd(() => this.pageLoaded())
-            .onPermissionRequest((event) => event.request.deny())
-            .onErrorReceive((event) => this.fail(new Error(event.error.getErrorInfo())))
-            .onRenderExited(() => {
-              this.closeOutputPorts();
-              this.fail(new Error(t('终端界面已退出，请重新打开。')));
-            })
-        }.width('100%').layoutWeight(1).backgroundColor(TERMINAL_BACKGROUND).borderRadius(Radius.md).clip(true)
+          Divider().strokeWidth(0.5).color('#3A3F42').width('100%')
+          Stack() {
+            Web({ src: TERMINAL_PAGE, controller: this.controller })
+              .id('linux-console-web').width('100%').height('100%')
+              .defaultFocus(IS_PC && this.active)
+              .onFocus(() => this.onFocusChange(true)).onBlur(() => this.onFocusChange(false))
+              .onKeyEvent((event: KeyEvent) => {
+                if (event.type !== KeyType.Down) { return; }
+                if (this.viewport.keyboardHeight === 0) { this.hardware = true; }
+                if (event.keyCode === KeyCode.KEYCODE_ESCAPE) { event.stopPropagation(); }
+              })
+              .backgroundColor(TERMINAL_BACKGROUND).javaScriptAccess(true).domStorageAccess(false)
+              .fileAccess(false).onlineImageAccess(false).blockNetwork(true).multiWindowAccess(false)
+              .javaScriptProxy({ object: this.bridge, name: 'tinybotConsoleHost',
+                methodList: ['consoleInput', 'consoleSize', 'consoleCopy', 'consoleQuote'], controller: this.controller })
+              .onLoadIntercept((event) => event.data.isMainFrame() && (this.pageReady || event.data.getRequestUrl() !== TERMINAL_PAGE))
+              .onPageEnd(() => this.pageLoaded())
+              .onPermissionRequest((event) => event.request.deny())
+              .onErrorReceive((event) => this.fail(new Error(event.error.getErrorInfo())))
+              .onRenderExited(() => {
+                this.closeOutputPorts();
+                this.fail(new Error(t('终端界面已退出，请重新打开。')));
+              })
+            if (this.connecting()) { this.boot() }
+          }.width('100%').layoutWeight(1)
+        }.width('100%').layoutWeight(1).backgroundColor(TERMINAL_BACKGROUND).borderRadius(Radius.lg).clip(true)
         if (this.showKeys()) {
           Scroll() {
             Row({ space: Space.xs }) {
@@ -615,13 +637,14 @@ export struct LinuxConsolePanel {
               this.specialKey('pipe', '|', t('管道符'))
               this.specialKey('slash', '/', t('斜杠'))
             }.padding({ top: 2, bottom: 3, left: 1, right: 1 }).constraintSize({ minHeight: 44 })
-          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto).width('100%').align(Alignment.Start)
+          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+            .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(12) }).align(Alignment.Start)
         }
       } else {
         Column({ space: Space.md }) {
-          Text(this.status()).id('linux-console-unavailable').fontSize(Font.small).fontColor($r('app.color.text_secondary'))
+          LinuxComputerIcon({ status: 'pending', iconSize: 72 })
           Text(linuxRuntime.available ? t('启用 Linux 沙盒后即可使用控制台。') : t('当前安装包未包含 Linux 运行时。')).fontFamily(this.appearance.fontFamily)
-            .fontSize(Font.body).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
+            .id('linux-console-unavailable').fontSize(Font.body).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
           if (linuxRuntime.available) {
             Button(t('沙盒管理')).id('linux-console-manage').attributeModifier(Btn.tonal).onClick(() => this.onManage())
           }

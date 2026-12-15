@@ -1430,6 +1430,8 @@ export const EN_MESSAGES: Record<string, string> = {
   "已达到本轮 {0} 次模型调用上限，执行已停止。你可以继续发送指令。": "Reached this turn's limit of {0} model calls. Execution stopped. Send another instruction to continue.",
   "已达到每条消息 {0} 个附件的上限": "The limit of {0} attachments per message has been reached",
   "已连接": "Configured",
+  "已连接 · 可联网": "Connected · Network on",
+  "已连接 · 离线": "Connected · Offline",
   "已连接的模型服务": "Connected providers",
   "已选": "Selected",
   "已选 {0} 条消息": "{0} messages selected",

@@ -45,12 +45,14 @@ async function main() {
     assert.ok(bar.y + bar.height <= output.y, 'search must leave the first matching line visible');
     await field.fill('中文[.*]');
     await page.waitForFunction(() => document.querySelector('#find-count').textContent === '2/2');
+    assert.equal(await page.locator('#find-prev').isEnabled(), true);
     await page.evaluate(() => tinybotTerminal.quote());
     await page.keyboard.press('Shift+Enter');
     assert.equal(await counter.textContent(), '1/2');
     await field.fill('foobar');
     await page.keyboard.press('Enter');
     assert.equal(await counter.textContent(), '1/1');
+    assert.equal(await page.locator('#find-next').isEnabled(), false);
     await page.keyboard.press('Control+Insert');
     await field.fill('a猫b');
     await page.keyboard.press('Enter');
@@ -66,6 +68,16 @@ async function main() {
     assert.equal(data.copies[1][1], true);
     assert.ok(data.copies[1][0].endsWith('a猫b'));
     assert.deepEqual(data.inputs, ['\x03']);
+    await page.setViewportSize({ width: 280, height: 196 });
+    await page.keyboard.press('Control+f');
+    await field.fill('nonexistent');
+    await page.keyboard.press('Enter');
+    assert.equal(await counter.textContent(), '0/0');
+    const close = page.locator('#find-close');
+    const rect = await close.boundingBox();
+    assert.ok(rect.x + rect.width <= 280 && (await field.boundingBox()).width > 64);
+    await close.click();
+    assert.equal(await field.isVisible(), false);
     assert.deepEqual(errors, []);
     console.log('PASS xterm binary output, literal search, CJK soft wraps, quoting, copying and Ctrl+C');
   } finally { await browser.close(); }

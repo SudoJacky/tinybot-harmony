@@ -3,7 +3,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
 import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
 import { Btn, Font, Motion, Radius, Space, Styles } from '../common/Theme';
-import { IconButton } from '../common/Widgets';
+import { IconButton, Segmented } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { storageSize } from '../model/StoragePlan';
 import { toolStatusLabel } from '../model/ToolPresentation';
@@ -160,7 +160,7 @@ export struct LinuxWorkbenchPanel {
   @Prop tabbed: boolean = false;
   @Prop sheet: boolean = false;
   onFocusChange: (focused: boolean) => void = () => {};
-  @State private hovered: string = '';
+  @State private panelWidth: number = 360;
   onBack: () => void = () => {};
   onManage: () => void = () => {};
   onFile: (path: string) => void = () => {};
@@ -189,42 +189,32 @@ export struct LinuxWorkbenchPanel {
 
   private threadChanged(): void { this.desk.bind(this.thread.id, this.workspaceId); }
 
-  @Builder
-  private tab(id: string, title: string) {
-    Button(title).id('linux-tab-' + id).type(ButtonType.Normal)
-      .height(IS_PC ? 32 : 42).padding({ left: this.tabbed ? 12 : 8, right: this.tabbed ? 12 : 8 })
-      .fontSize(Font.small).fontFamily(this.appearance.fontFamily).fontWeight(this.desk.tab === id ? FontWeight.Medium : FontWeight.Regular)
-      .fontColor(this.desk.tab === id ? this.appearance.accent : $r('app.color.text_secondary'))
-      .backgroundColor(this.desk.tab === id ? this.appearance.accentContainer :
-        this.hovered === id ? $r('app.color.surface_variant') : Color.Transparent)
-      .borderRadius(Radius.md).accessibilitySelected(this.desk.tab === id)
-      .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
-      .onHover((inside) => { this.hovered = inside ? id : ''; })
-      .onClick(() => {
-        if (this.desk.tab === 'tasks' && id === 'tasks') { this.desk.inspect(this.thread.id); }
-        else { this.desk.tab = id; }
-      })
+  private selectTab(index: number): void {
+    const tab = ['terminal', 'script', 'tasks'][index];
+    if (tab === 'tasks' && this.desk.tab === tab) { this.desk.inspect(this.thread.id); }
+    else { this.desk.tab = tab; }
   }
 
   @Builder
   private header() {
-    Row({ space: 4 }) {
+    Row({ space: Space.xs }) {
       if (!this.tabbed) {
         IconButton({ chevron: this.sheet ? 'down' : 'left', label: t('返回'), compId: 'linux-console-back',
-          diameter: IS_PC ? 32 : 44, onTap: this.onBack })
+          diameter: IS_PC ? 32 : 44, ghost: true, onTap: this.onBack })
       }
-      Scroll() {
-        Row({ space: 4 }) {
-          this.tab('terminal', t('终端'))
-          this.tab('script', t('脚本'))
-          this.tab('tasks', t('任务'))
-        }
-      }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).layoutWeight(1).align(Alignment.Start)
+      Row() {
+        Segmented({ options: [t('终端'), t('脚本'), t('任务')], selected: this.desk.tab === 'terminal' ? 0 : this.desk.tab === 'script' ? 1 : 2,
+          compIdPrefix: 'linux-tabs', optionIds: ['linux-tab-terminal', 'linux-tab-script', 'linux-tab-tasks'],
+          controlHeight: IS_PC ? 32 : 44, trackRadius: Radius.md, trackFill: $r('app.color.console_key_bottom'),
+          labelSize: this.panelWidth < 355 ? 12 : 14, onSelect: (index: number) => this.selectTab(index) })
+          .constraintSize({ maxWidth: IS_PC ? 276 : 324 })
+      }.layoutWeight(1)
       IconButton({ animatedIcon: 'folder', iconSize: 18, diameter: IS_PC ? 32 : 44, label: t('工作区文件'),
-        compId: 'linux-open-files', onTap: () => this.onFile('') })
+        compId: 'linux-open-files', ghost: true, onTap: () => this.onFile('') })
       IconButton({ icon: $r('sys.symbol.gearshape'), iconSize: 18, diameter: IS_PC ? 32 : 44, label: t('沙盒管理'),
-        compId: 'linux-open-settings', onTap: this.onManage })
-    }.width('100%').height(IS_PC ? 44 : 54).padding({ left: Space.sm, right: Space.sm })
+        compId: 'linux-open-settings', ghost: true, onTap: this.onManage })
+    }.width('100%').height(IS_PC ? 48 : 58).padding({ left: this.tabbed ? Space.md : 4, right: 4 })
+      .onAreaChange((_old: Area, area: Area) => { this.panelWidth = Number(area.width); })
   }
 
   private manualLabel(startedAt: number): string {

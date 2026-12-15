@@ -20,12 +20,13 @@
 
   window.terminalFind = (terminal, field, counter, previous, next, close, copyShortcut) => {
     const panel = field.parentElement;
-    let selected = -1, timer;
+    let selected = -1, timer, lastQuery;
     function search(direction) {
       clearTimeout(timer);
       const query = field.value;
       const buffer = terminal.buffer.active;
-      if (direction === 0) selected = -1;
+      if (direction === 0 || lastQuery !== query) selected = -1;
+      lastQuery = query;
       const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
       const matches = [];
       if (query) {
@@ -58,6 +59,7 @@
         terminal.clearSelection();
       }
       counter.textContent = query ? (selected + 1) + '/' + count + (count >= 5000 ? '+' : '') : '';
+      previous.disabled = next.disabled = count < 2;
     }
 
     function hide() {
@@ -66,9 +68,9 @@
       terminal.clearSelection();
       terminal.focus();
     }
-    field.addEventListener('input', () => {
+    field.addEventListener('input', event => {
       clearTimeout(timer);
-      timer = setTimeout(() => search(0), 100);
+      if (!event.isComposing) timer = setTimeout(() => search(0), 100);
     });
     field.addEventListener('keydown', event => {
       if (event.isComposing || copyShortcut(event)) return;

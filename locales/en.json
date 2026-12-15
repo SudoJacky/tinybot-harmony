@@ -3490,5 +3490,7 @@
   "此工作区还没有保存的工具。": "No tools saved in this workspace.",
   "Linux 工具": "Linux tools",
   "仅本次运行。结果将返回给页面 {0}。": "One run only. The result will be shared with the page {0}.",
-  "脚本已更改，请重新确认。": "The script has changed. Review it again before starting."
+  "脚本已更改，请重新确认。": "The script has changed. Review it again before starting.",
+  "已连接 · 可联网": "Connected · Network on",
+  "已连接 · 离线": "Connected · Offline"
 }
