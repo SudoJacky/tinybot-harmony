@@ -49,7 +49,7 @@ import { ModelMessage, ContextDiagnostics } from '../model/Agent';
 import { Cancellation } from './Cancellation';
 import { RuleTools } from './RuleTools';
 import { McpTools } from './McpTools';
-import { ToolApproval } from './ToolApproval';
+import { ToolApproval, requestScript } from './ToolApproval';
 import { BrowserSession } from './BrowserSession';
 import { BrowserTools } from './BrowserTools';
 import { Attachments } from './Attachments';
@@ -182,7 +182,10 @@ export class NativeSessionResources implements SessionResources {
       groups.push(new LinuxTools(context, files, scope, this.approval,
         { list: () => live ? live.skills() : extensions.skills, selected: selected }, async (key, inputs, signal, callId) => {
           const result = await actions.run(key, inputs, signal, false, (action, args, cancellation) =>
-            this.approval.request(t('运行 Linux 工具 {0}？', [action.name]), JSON.stringify(args, null, 2) + '\n\n' + action.source, cancellation), callId);
+            requestScript(this.approval, t('运行 Linux 工具 {0}？', [action.name]), {
+              language: action.language, source: action.source, parameters: JSON.stringify(args, null, 2),
+              notice: t('仅本次运行。结果将返回给助手。')
+            }, cancellation), callId);
           return JSON.stringify(result);
         }));
     }

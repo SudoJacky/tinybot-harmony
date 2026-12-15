@@ -1,5 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { Cancellation } from '../services/Cancellation';
+import { ToolApproval, requestScript } from '../services/ToolApproval';
+import { LinuxApprovalCard } from './LinuxApprovalCard';
 import { linuxRuntime } from '../services/LinuxRuntime';
 import { LinuxActions, actionResult } from '../services/LinuxActions';
 import { LinuxAction, LinuxParameters } from '../model/LinuxAction';
@@ -34,25 +36,16 @@ export struct HtmlFilePreview {
   @State private viewTop: number = 0;
   @State private editorHeight: number = 160;
   @State private viewport: WindowViewport = new WindowViewport();
+  @State private approval: ToolApproval = new ToolApproval();
 
   aboutToAppear(): void { this.viewport.observe(this.getUIContext()); }
-  aboutToDisappear(): void { this.viewport.dispose(); }
+  aboutToDisappear(): void { this.approval.respond(false); this.viewport.dispose(); }
 
-  private async review(action: LinuxAction, inputs: Object, signal: Cancellation): Promise<void> {
-    signal.check();
-    let release: () => void = () => {};
-    try {
-      const accepted = await new Promise<boolean>((resolve) => {
-        release = signal.onCancel(() => resolve(false));
-        this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface,
-          title: t('运行 Linux 工具 {0}？', [action.name]),
-          message: t('仅本次运行。结果将返回给页面 {0}。', [this.path]) + '\n\n' + JSON.stringify(inputs, null, 2) + '\n\n' + action.source,
-          primaryButton: { value: t('取消'), action: () => resolve(false) },
-          secondaryButton: { value: t('仅本次允许'), action: () => resolve(true) }, cancel: () => resolve(false) });
-      });
-      signal.check();
-      if (!accepted) { throw new Error(t('已取消')); }
-    } finally { release(); }
+  private review(action: LinuxAction, inputs: Object, signal: Cancellation): Promise<void> {
+    return requestScript(this.approval, t('运行 Linux 工具 {0}？', [action.name]), {
+      notice: t('仅本次运行。结果将返回给页面 {0}。', [this.path]),
+      language: action.language, source: action.source, parameters: JSON.stringify(inputs, null, 2)
+    }, signal);
   }
 
   private async runTool(id: string, inputs: LinuxParameters, signal: Cancellation): Promise<Object> {
@@ -162,6 +155,7 @@ export struct HtmlFilePreview {
           this.viewHeight = Number(area.height);
           this.viewTop = Number(area.globalPosition.y);
         })
+      if (this.approval.script) { LinuxApprovalCard({ approval: this.approval, modal: true }) }
     }.width('100%').height('100%')
   }
 }

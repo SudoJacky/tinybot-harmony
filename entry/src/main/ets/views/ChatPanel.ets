@@ -55,6 +55,7 @@ import { captureAttachment } from '../services/CameraCapture';
 import { ToolApproval } from '../services/ToolApproval';
 import { BrowserSession } from '../services/BrowserSession';
 import { ComposerLinuxCard } from './LinuxToolRow';
+import lazy { LinuxApprovalCard } from './LinuxApprovalCard';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
 import { SubagentPanel } from './SubagentPanel';
@@ -3129,7 +3130,9 @@ export struct ChatPanel {
           BrowserStatusCard({ browser: this.browser, onOpen: this.onBrowser })
         }
         if (!this.remoteSession && this.approval.form) { InputFormCard({ approval: this.approval }) }
-        if (!this.remoteSession && this.approval.title) {
+        if (!this.remoteSession && this.approval.script) {
+          LinuxApprovalCard({ approval: this.approval })
+        } else if (!this.remoteSession && this.approval.title) {
           this.approvalCard()
         }
         if (this.thread.subagent?.mode === 'history') {

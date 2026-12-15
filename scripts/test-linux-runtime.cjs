@@ -239,7 +239,7 @@ function load(file) {
   const { outputText } = ts.transpileModule(fs.readFileSync(file + '.ets', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
   });
-  vm.runInNewContext(outputText, { exports, setTimeout, clearTimeout, require: id => {
+  vm.runInNewContext(outputText, { exports, Observed: cls => cls, setTimeout, clearTimeout, require: id => {
     if (Object.hasOwn(platform, id)) return platform[id];
     if (!id.startsWith('.')) throw new Error('Unexpected platform dependency ' + id);
     return load(path.resolve(path.dirname(file), id));
@@ -358,9 +358,12 @@ async function main() {
   await assert.rejects(catalog.execute(call({ session: 'terminal' }), new Cancellation()), { code: 'PERMISSION_DENIED' });
   let allow = false, confirmed = 0;
   const handoff = new LinuxTools(context, workspace, undefined, {
-    async request(title, details) {
+    async request(title, details, cancellation, script) {
       confirmed++;
       assert.ok(details.endsWith('shell\npwd'));
+      assert.equal(script.source, 'pwd');
+      assert.equal(script.language, 'shell');
+      assert.equal(script.parameters, undefined);
       if (!allow) throw Object.assign(new Error('denied'), { code: 'USER_DENIED' });
     }
   });
@@ -717,8 +720,10 @@ async function main() {
   const installed = { name: 'demo', enabled: true, manualOnly: true, files: [{ path: 'scripts/run.sh', content: 'echo abc' }] };
   const access = { list: () => [installed], selected: '' };
   let consent = 'deny';
-  const skillTools = new LinuxTools(context, workspace, undefined, { async request(_, details) {
+  const skillTools = new LinuxTools(context, workspace, undefined, { async request(_, details, signal, script) {
     assert.match(details, /echo abc/); assert.match(details, /scripts\/run.sh/);
+    assert.match(script.source, /echo abc/);
+    assert.equal(JSON.parse(script.parameters).script, 'scripts/run.sh');
     if (consent === 'deny') throw Object.assign(new Error('denied'), { code: 'USER_DENIED' });
     if (consent === 'edit') installed.files[0].content = 'changed';
   } }, access);

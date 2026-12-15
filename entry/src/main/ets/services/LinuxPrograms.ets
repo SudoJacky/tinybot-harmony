@@ -6,7 +6,7 @@ import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
 import { validateLinuxArgs } from './LinuxJobConfig';
 import { LinuxFileOptions } from './LinuxTransfer';
-import { ToolApproval } from './ToolApproval';
+import { ToolApproval, requestScript } from './ToolApproval';
 import { FileJobWorkspace } from './WorkspaceFiles';
 import { workspaceRelativePath } from './WorkspaceTools';
 
@@ -95,10 +95,12 @@ export function withLinuxJob(text: string, files: FileJobWorkspace, cancellation
   const job = buildJob(request, language, source, verify);
   if (skill === undefined && job.session !== 'terminal') { return run(job); }
   if (!approval) { throw new ToolFailure('PERMISSION_DENIED', 'Execution approval unavailable.', 'use_workspace'); }
-  const permission = skill !== undefined ? approval.request(t('允许执行此 Skill 脚本？'),
-    t('仅允许本次执行。请检查代码、参数和文件路径。') + '\n\n' + JSON.stringify(request, null, 2) + '\n\n' + job.source, cancellation) :
-    approval.request(t('允许助手操作当前终端？'),
-      t('仅允许本次执行。命令可以读取和修改当前终端的环境。') + '\n\n' + job.language + '\n' + job.source, cancellation);
+  const permission = requestScript(approval, skill !== undefined ? t('允许执行此 Skill 脚本？') : t('允许助手操作当前终端？'), {
+    language: job.language, source: job.source,
+    notice: skill !== undefined ? t('仅允许本次执行。请检查代码、参数和文件路径。') :
+      t('仅允许本次执行。命令可以读取和修改当前终端的环境。'),
+    parameters: skill !== undefined ? JSON.stringify(request, null, 2) : undefined
+  }, cancellation);
   return permission.then(() => {
     cancellation.check();
     verify?.();

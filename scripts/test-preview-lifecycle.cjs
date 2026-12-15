@@ -424,6 +424,28 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
   }
   assert.equal(starts[1].address,'192.168.1.20');
   console.log('PASS web app example, local launch, LAN consent, changed scripts, cancellation and closed views');
+  const { ToolApproval, requestScript } = from('services/ToolApproval');
+  const { Cancellation } = from('services/Cancellation');
+  const FilePreview = native('HtmlFilePreview','HtmlFilePreview',['review','aboutToDisappear'], {
+    requestScript, t: (message, args) => message.replace('{0}', args[0])
+  });
+  const filePreview = Object.assign(new FilePreview(), { path:'views/totals.html',
+    viewport:{dispose(){}}, approval:new ToolApproval() });
+  for (const reply of ['cancel','deny','disappear','allow']) {
+    const signal = new Cancellation();
+    const review = filePreview.review({name:'sum',language:'python',source:'print(2)'},{amount:2},signal);
+    const pending = filePreview.approval;
+    assert.match(pending.script.notice,/views\/totals\.html/);
+    assert.equal(pending.script.source,'print(2)');
+    assert.equal(JSON.parse(pending.script.parameters).amount,2);
+    if (reply === 'cancel') signal.cancel();
+    else if (reply === 'disappear') filePreview.aboutToDisappear();
+    else pending.respond(reply === 'allow',pending.revision);
+    if (reply === 'allow') await review;
+    else await assert.rejects(review, error => error.code === (reply === 'cancel' ? 'CANCELLED' : 'USER_DENIED'));
+    assert.equal(pending.script,undefined);
+  }
+  console.log('PASS file preview discloses the receiving page, full Linux script and arguments, then releases each request');
   const replies = [];
   const port = { close() {}, postMessageEvent(data) { replies.push(JSON.parse(data)); } };
   let calls = 0;
