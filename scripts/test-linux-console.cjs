@@ -187,7 +187,13 @@ async function main() {
   assert.deepEqual(JSON.parse(qmp.sent.at(-1)), { execute: 'set_link', id: 4, arguments: { name: 'tinybot-net', up: false } });
   qmp.emit(Buffer.from('{"id":4,"return":{}}\n'));
   await disconnect;
-  const { webOptions, webUrl, verifyWebAddress } = load(path.join(root, 'services/LinuxWeb'));
+  const { validWebPort, webOptions, webUrl, verifyWebAddress } = load(path.join(root, 'services/LinuxWeb'));
+  for (const port of ['1024', '8080', '65535']) assert.ok(validWebPort(port));
+  for (const port of ['', '1023', '65536', ' 8080', '01024', '8e03', '88.8', '8080\n']) {
+    assert.equal(validWebPort(port), false);
+    await assert.rejects(webOptions(port, '8000', false));
+    await assert.rejects(webOptions('8080', port, false));
+  }
   const local = await webOptions('8080', '8000', false);
   assert.equal(webUrl(local), 'http://127.0.0.1:8080/');
   for (const address of ['0.0.0.0', '10.01.2.3', '10.0.0.1234', '8.8.8.8', '::1', '127.0.0.1\nquit', '192.168.2.1 extra']) {

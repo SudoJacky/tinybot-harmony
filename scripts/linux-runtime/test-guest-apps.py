@@ -283,14 +283,20 @@ class ExampleTest(unittest.TestCase):
             worker = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
             worker.start()
             try:
-                for path, status in (('/?c=100', 200), ('/?c=NaN', 400), ('/?c=%3Cscript%3E', 400), ('/task', 404)):
+                for path, status in (('/?c=100', 200), ('/?c=NaN', 400), ('/?c=%3Cscript%3E', 400),
+                                     ('/favicon.ico', 204), ('/task', 404)):
                     client = HTTPConnection('127.0.0.1', server.server_port, timeout=5)
                     try:
-                        client.request('GET', path)
+                        client.request('GET', path, headers={'Accept-Language': 'en-US,zh;q=0.9'})
                         response = client.getresponse()
                         self.assertEqual(response.status, status)
+                        body = response.read().decode()
                         if status == 200:
-                            self.assertIn('212.0 °F', response.read().decode())
+                            self.assertIn('212.0 °F', body)
+                            self.assertIn('Celsius to Fahrenheit', body)
+                        elif status == 400:
+                            self.assertIn('Invalid temperature', body)
+                            self.assertNotIn('<script>', body)
                     finally:
                         client.close()
             finally:

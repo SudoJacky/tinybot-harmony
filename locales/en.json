@@ -3511,5 +3511,10 @@
   "复制输出": "Copy output",
   "复制完整记录": "Copy full record",
   "等待输出": "Waiting for output",
-  "输出": "Output"
+  "输出": "Output",
+  "Web 应用已停止。": "The web app has stopped.",
+  "请保存脚本，完全退出并重新打开 Tinybot，联网设置才会生效。": "Save your script, then quit and reopen Tinybot to apply the network setting.",
+  "仅本机": "This device",
+  "局域网": "Local network",
+  "启动前将确认当前局域网地址": "Confirm the LAN address before sharing"
 }

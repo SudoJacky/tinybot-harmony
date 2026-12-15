@@ -1,28 +1,36 @@
+import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Btn, Font, Space } from '../common/Theme';
-import { IconButton } from '../common/Widgets';
-import { BUILTIN_SKILL_DOCUMENTS } from '../model/BuiltinSkillCatalog';
+import { IS_PC } from '../common/DeviceForm';
+import { Btn, Font, Radius, Space } from '../common/Theme';
+import { IconButton, Segmented } from '../common/Widgets';
 import { t } from '../model/I18n';
-import { LinuxWebOptions, webOptions, webUrl } from '../services/LinuxWeb';
-import { linuxRuntime } from '../services/LinuxRuntime';
+import { Diagnostics } from '../model/Diagnostics';
+import { LinuxWebOptions, validWebPort, webOptions, webUrl, WEB_LOOPBACK } from '../services/LinuxWeb';
+import { linuxRuntime, LinuxRuntimeSnapshot } from '../services/LinuxRuntime';
 import { LinuxScript } from '../viewmodel/LinuxScript';
-
-export function insertWebExample(script: LinuxScript): void {
-  if (script.source || script.outputs.trim()) { return; }
-  const example = BUILTIN_SKILL_DOCUMENTS.find((item) => item.name === 'linux')?.files.find((file) =>
-    file.path === 'references/server.py');
-  if (!example) { script.error = t('找不到内置 Web 示例。'); return; }
-  script.chooseLanguage('python');
-  script.source = example.content;
-  script.webExample = true;
-  script.showCode();
-}
+import { LinuxInk } from './LinuxSource';
 
 @Component
 export struct LinuxWebLink {
   @Prop url: string = '';
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+
+  private async open(): Promise<void> {
+    const prompt = this.getUIContext().getPromptAction();
+    const runtime = linuxRuntime.snapshot();
+    if (!this.url || this.url !== runtime.webAddress || runtime.stopping || runtime.fault) {
+      prompt.showToast({ message: t('Web 应用已停止。') });
+      return;
+    }
+    try {
+      await (this.getUIContext().getHostContext() as common.UIAbilityContext)
+        .startAbility({ action: 'ohos.want.action.viewData', uri: this.url });
+    } catch (error) {
+      Diagnostics.log('warn', 'linux-web', 'open_link_failed', {}, error as Error);
+      prompt.showToast({ message: t('无法打开链接，可复制后在浏览器中打开。') });
+    }
+  }
 
   private async copy(): Promise<void> {
     const prompt = this.getUIContext().getPromptAction();
@@ -33,12 +41,19 @@ export struct LinuxWebLink {
   }
 
   build() {
-    Row({ space: Space.sm }) {
-      Text(this.url).id('linux-web-url').fontFamily('monospace').fontSize(14).fontColor(this.appearance.accent)
-        .layoutWeight(1).copyOption(CopyOptions.LocalDevice)
-      IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: t('复制'), compId: 'linux-web-copy',
-        iconSize: 17, onTap: () => this.copy() })
-    }.width('100%')
+    Row({ space: 4 }) {
+      Button() {
+        Row({ space: Space.sm }) {
+          Text(this.url).id('linux-web-url').fontFamily('monospace').fontSize(14).fontColor(this.appearance.onAccentContainer)
+            .layoutWeight(1).maxLines(2).wordBreak(WordBreak.BREAK_ALL)
+          SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize(16).fontColor([this.appearance.onAccentContainer])
+        }.width('100%')
+      }.id('linux-web-open').type(ButtonType.Normal).backgroundColor(Color.Transparent).layoutWeight(1)
+        .padding({ left: 12, right: 4, top: 6, bottom: 6 }).constraintSize({ minHeight: IS_PC ? 36 : 44 })
+        .accessibilityText(t('打开浏览器') + ' ' + this.url).onClick(() => this.open())
+      IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: t('复制链接'), compId: 'linux-web-copy',
+        iconSize: 17, diameter: IS_PC ? 32 : 44, ghost: true, tint: this.appearance.onAccentContainer, onTap: () => this.copy() })
+    }.width('100%').backgroundColor(this.appearance.accentContainer).borderRadius(Radius.md)
   }
 }
 
@@ -47,16 +62,28 @@ export struct LinuxWebPanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink script: LinuxScript;
   @Prop writable: boolean = false;
-  @State private guest: string = '8000';
-  @State private host: string = '8080';
+  @Prop showBack: boolean = false;
+  @State private lan: boolean = false;
   @State private checking: boolean = false;
+  @State private runtime: LinuxRuntimeSnapshot = linuxRuntime.snapshot();
   onStart: (options: LinuxWebOptions) => void = () => {};
   onBack: () => void = () => {};
   onManage: () => void = () => {};
+  onFocusChange: (focused: boolean) => void = () => {};
   private visible: boolean = false;
+  private unsubscribe?: () => void;
 
-  aboutToAppear(): void { this.visible = true; }
-  aboutToDisappear(): void { this.visible = false; }
+  aboutToAppear(): void {
+    this.visible = true;
+    this.runtime = linuxRuntime.snapshot();
+    this.unsubscribe = linuxRuntime.subscribe(() => { this.runtime = linuxRuntime.snapshot(); });
+  }
+
+  aboutToDisappear(): void {
+    this.visible = false;
+    this.unsubscribe?.();
+    this.onFocusChange(false);
+  }
 
   private async start(lan: boolean): Promise<void> {
     if (!this.writable || this.checking) { return; }
@@ -65,7 +92,7 @@ export struct LinuxWebPanel {
     try {
       const job = this.script.job();
       if (job.outputPath || job.outputPaths) { throw new Error(t('Web 应用仅支持独立脚本和输入文件。')); }
-      const options = await webOptions(this.host, this.guest, lan);
+      const options = await webOptions(this.script.webHost, this.script.webGuest, lan);
       if (!this.visible || !this.writable) { return; }
       if (lan) {
         const approved = await new Promise<boolean>((resolve) => {
@@ -76,7 +103,8 @@ export struct LinuxWebPanel {
         });
         if (!approved || !this.visible || !this.writable) { return; }
       }
-      if (JSON.stringify(this.script.job()) !== JSON.stringify(job)) {
+      if (String(options.hostPort) !== this.script.webHost || String(options.guestPort) !== this.script.webGuest ||
+        JSON.stringify(this.script.job()) !== JSON.stringify(job)) {
         throw new Error(t('脚本已更改，请重新确认。'));
       }
       this.onStart(options);
@@ -84,41 +112,117 @@ export struct LinuxWebPanel {
     finally { this.checking = false; }
   }
 
+  private blocked(): string {
+    if (!this.runtime.available || !this.runtime.settings.enabled || this.runtime.fault) {
+      return this.runtime.fault || t('Linux 沙盒不可用或已停用。');
+    }
+    if (!this.runtime.settings.allowNetwork) { return t('请先在沙盒管理中允许联网。'); }
+    if (this.runtime.networkInUse === false) { return t('请保存脚本，完全退出并重新打开 Tinybot，联网设置才会生效。'); }
+    if (this.runtime.running || this.runtime.queued.length) { return t('Web 应用需要独占任务通道，请先停止当前任务。'); }
+    return '';
+  }
+
+  private portsValid(): boolean {
+    return validWebPort(this.script.webHost) && validWebPort(this.script.webGuest);
+  }
+
   @Builder
   private port(host: boolean) {
     Column({ space: Space.sm }) {
       Text(host ? t('访问端口') : t('Linux 端口')).fontFamily(this.appearance.fontFamily)
-        .fontColor($r('app.color.text_primary')).fontSize(Font.small)
-      TextInput({ text: host ? this.host : this.guest }).id(host ? 'linux-web-host-port' : 'linux-web-guest-port')
-        .type(InputType.Number).maxLength(5).enabled(!this.checking)
-        .onChange((value: string) => { if (host) { this.host = value; } else { this.guest = value; } })
-    }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        .fontColor($r('app.color.text_primary')).fontWeight(FontWeight.Medium).fontSize(Font.small)
+      TextInput({ text: host ? this.script.webHost : this.script.webGuest })
+        .id(host ? 'linux-web-host-port' : 'linux-web-guest-port')
+        .type(InputType.Number).maxLength(5).enabled(this.writable && !this.checking)
+        .fontFamily('monospace').fontSize(19).textAlign(TextAlign.Center).height(IS_PC ? 40 : 48)
+        .backgroundColor($r('app.color.surface_variant')).fontColor($r('app.color.text_primary'))
+        .caretColor(this.appearance.accent).borderRadius(Radius.md)
+        .border({ width: 1, color: validWebPort(host ? this.script.webHost : this.script.webGuest) ?
+          Color.Transparent : $r('app.color.danger') })
+        .accessibilityText(host ? t('访问端口') : t('Linux 端口'))
+        .onFocus(() => this.onFocusChange(true)).onBlur(() => this.onFocusChange(false))
+        .onChange((value: string) => {
+          if (host) { this.script.webHost = value; } else { this.script.webGuest = value; }
+          this.script.error = '';
+        })
+    }.layoutWeight(1)
+  }
+
+  @Builder
+  private forwarding() {
+    Column({ space: Space.md }) {
+      Row({ space: Space.md }) {
+        this.port(true)
+        SymbolGlyph($r('sys.symbol.arrow_right')).fontSize(19).fontColor([$r('app.color.text_secondary')])
+          .margin({ top: 24 }).accessibilityLevel('no')
+        this.port(false)
+      }.width('100%')
+      if (!this.portsValid()) {
+        Text(t('端口必须是 1024 到 65535 之间的整数。')).id('linux-web-port-error')
+          .fontSize(Font.caption).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.danger'))
+      }
+      Text(t('脚本需监听 0.0.0.0:$PORT。运行期间独占任务通道，仅导入所选输入文件。'))
+        .width('100%').fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(20).fontColor($r('app.color.text_secondary'))
+    }.width('100%').padding(Space.lg).backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
+  }
+
+  @Builder
+  private scope() {
+    Column({ space: Space.md }) {
+      Segmented({ options: [t('仅本机'), t('局域网')], selected: this.lan ? 1 : 0, controlHeight: IS_PC ? 34 : 44,
+        optionIds: ['linux-web-scope-local', 'linux-web-scope-lan'], compIdPrefix: 'linux-web-scope',
+        onSelect: (index: number) => {
+          this.getUIContext().getFocusController().clearFocus();
+          this.lan = index === 1;
+          this.script.error = '';
+        } }).enabled(!this.checking)
+      Row({ space: Space.sm }) {
+        SymbolGlyph($r('sys.symbol.worldclock')).fontSize(17).fontColor([this.lan ? '#FFCA83' : LinuxInk.mint])
+        Text(this.lan ? t('启动前将确认当前局域网地址') :
+          'http://' + WEB_LOOPBACK + ':' + (validWebPort(this.script.webHost) ? this.script.webHost : '…') + '/')
+          .id('linux-web-target').fontSize(14).fontFamily(this.lan ? this.appearance.fontFamily : 'monospace')
+          .fontColor(this.lan ? '#FFCA83' : LinuxInk.mint).layoutWeight(1)
+      }.width('100%').padding(Space.md).backgroundColor(LinuxInk.bar).borderRadius(Radius.sm)
+      if (this.script.outputs.trim()) {
+        Text(t('Web 应用仅支持独立脚本和输入文件。')).fontSize(Font.small).fontColor($r('app.color.danger'))
+        Button(t('文件和参数')).id('linux-web-files').attributeModifier(Btn.tonal).width('100%')
+          .onClick(() => { this.script.section = ''; this.script.filesOpen = true; })
+      } else if (this.blocked()) {
+        Text(this.blocked()).id('linux-web-blocked').width('100%').fontFamily(this.appearance.fontFamily)
+          .fontSize(Font.small).lineHeight(21).fontColor($r('app.color.text_secondary'))
+        if (this.runtime.settings.enabled && this.runtime.settings.allowNetwork && this.runtime.networkInUse === false && !this.runtime.fault) {
+          Button(t('返回代码')).id('linux-web-edit').attributeModifier(Btn.tonal).width('100%').onClick(this.onBack)
+        } else {
+          Button(t('沙盒管理')).id('linux-web-manage').attributeModifier(Btn.tonal).width('100%').onClick(this.onManage)
+        }
+      } else if (!this.script.source.trim()) {
+        Button(t('返回代码')).id('linux-web-edit').attributeModifier(Btn.tonal).width('100%').onClick(this.onBack)
+      } else {
+        Button(this.lan ? t('局域网启动') : t('仅本机启动')).id(this.lan ? 'linux-web-lan' : 'linux-web-local')
+          .attributeModifier(Btn.primary).width('100%').enabled(this.writable && !this.checking && this.portsValid())
+          .onClick(() => { this.getUIContext().getFocusController().clearFocus(); this.start(this.lan); })
+      }
+    }.width('100%').padding(Space.lg).backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
   }
 
   build() {
     Column({ space: Space.md }) {
-      Row() {
-        IconButton({ chevron: 'left', label: t('返回代码'), compId: 'linux-web-back', onTap: this.onBack })
-        Text(t('Web 应用')).fontSize(Font.title).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
-        Blank()
-        if (!this.script.source && !this.script.outputs.trim() && this.writable) {
-          Button(t('插入示例')).id('linux-web-example').attributeModifier(Btn.tonalSmall).onClick(() => insertWebExample(this.script))
+      Row({ space: Space.sm }) {
+        if (this.showBack) {
+          IconButton({ chevron: 'left', label: t('返回代码'), compId: 'linux-web-back', ghost: true,
+            diameter: IS_PC ? 32 : 44, onTap: this.onBack })
         }
-      }.width('100%')
-      Row({ space: Space.md }) {
-        this.port(true)
-        this.port(false)
-      }.width('100%')
-      Text(t('脚本需监听 0.0.0.0:$PORT。运行期间独占任务通道，仅导入所选输入文件。'))
-        .fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_secondary'))
-      if (!linuxRuntime.snapshot().settings.allowNetwork) {
-        Button(t('沙盒管理')).id('linux-web-manage').attributeModifier(Btn.tonalSmall).onClick(this.onManage)
-      } else {
-        Row({ space: Space.sm }) {
-          Button(t('仅本机启动')).id('linux-web-local').attributeModifier(Btn.primarySmall).onClick(() => this.start(false))
-          Button(t('局域网启动')).id('linux-web-lan').attributeModifier(Btn.tonalSmall).onClick(() => this.start(true))
-        }.enabled(this.writable && !!this.script.source.trim() && !this.checking)
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+        Text(t('Web 应用')).fontFamily(this.appearance.fontFamily).fontSize(Font.title)
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).layoutWeight(1)
+        if (!this.script.source && !this.script.outputs.trim() && this.writable) {
+          Button(t('插入示例')).id('linux-web-example').attributeModifier(Btn.tonal).onClick(() => this.script.insertWebExample())
+        } else if (this.script.source.trim()) {
+          Text(this.script.destination()).fontSize(13).fontFamily('monospace').fontColor($r('app.color.text_secondary'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '45%' })
+        }
+      }.width('100%').constraintSize({ minHeight: IS_PC ? 32 : 44 }).padding({ left: this.showBack ? 0 : Space.sm, right: Space.sm })
+      this.forwarding()
+      this.scope()
+    }.width('100%').constraintSize({ maxWidth: 560 }).padding({ bottom: Space.lg })
   }
 }

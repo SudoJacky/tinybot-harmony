@@ -2,7 +2,7 @@ import { LinuxWebOptions } from '../services/LinuxWeb';
 import { InputListing, LinuxScriptFiles } from './LinuxScriptFiles';
 import { LinuxActionPanel } from './LinuxActionPanel';
 import { LinuxInk, LinuxSource } from './LinuxSource';
-import { insertWebExample, LinuxWebPanel } from './LinuxWebPanel';
+import { LinuxWebPanel } from './LinuxWebPanel';
 import { KeyCode } from '@kit.InputKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageEnterFrame } from '../common/AnimatedPage';
@@ -21,6 +21,7 @@ export struct LinuxScriptEditor {
   @Prop writable: boolean = false;
   @Prop enabledRuntime: boolean = false;
   @Prop canAsk: boolean = false;
+  @Prop showBack: boolean = false;
   @Prop project: boolean = false;
   @Prop workspaceId: string = '';
   @Prop threadId: string = '';
@@ -151,7 +152,7 @@ export struct LinuxScriptEditor {
       .accessibilityText(t('插入示例') + ' · ' + title + ' · ' + hint).enabled(!this.composing)
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .onClick(() => {
-        if (id === 'server') { insertWebExample(this.script); }
+        if (id === 'server') { this.script.insertWebExample(); }
         else { this.script.example(id === 'csv'); }
       })
   }
@@ -341,8 +342,9 @@ export struct LinuxScriptEditor {
         }.layoutWeight(1).width('100%').align(Alignment.Top)
       } else if (this.script.section === 'web') {
         Scroll() {
-          LinuxWebPanel({ script: this.script, writable: this.writable, onStart: (options: LinuxWebOptions) => this.onRun(options),
-            onBack: () => { this.script.section = ''; this.script.filesOpen = false; }, onManage: this.onManage })
+          LinuxWebPanel({ script: this.script, writable: this.writable, showBack: this.showBack,
+            onStart: (options: LinuxWebOptions) => this.onRun(options),
+            onBack: () => this.script.showCode(), onManage: this.onManage, onFocusChange: this.onFocusChange })
         }.layoutWeight(1).width('100%').align(Alignment.Top)
       } else if (this.script.filesOpen) {
         LinuxScriptFiles({ script: this.script, writable: this.writable, onListInputs: this.onListInputs,

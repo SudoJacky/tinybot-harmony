@@ -387,30 +387,39 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
 
 (async () => {
   const starts = [], dialogs = [];
-  const WebPanel = native('LinuxWebPanel','LinuxWebPanel',['start','example','aboutToDisappear'],{
+  const WebPanel = native('LinuxWebPanel','LinuxWebPanel',['start','blocked','aboutToDisappear'],{
     t: text => text, webUrl: o => 'http://' + o.address + ':8080/',
-    webOptions: async (host, guest, lan) => ({address:lan?'192.168.1.20':'127.0.0.1',hostPort:+host,guestPort:+guest}),
-    BUILTIN_SKILL_DOCUMENTS: from('model/BuiltinSkillCatalog').BUILTIN_SKILL_DOCUMENTS
+    webOptions: async (host, guest, lan) => ({address:lan?'192.168.1.20':'127.0.0.1',hostPort:+host,guestPort:+guest})
   });
-  const editor = {source:'',job(){return {source:this.source,outputPaths:this.outputs};}};
-  const page = Object.assign(new WebPanel(), { host:'8080',guest:'8000',script:editor,appearance:{},writable:true,visible:true,
-    onBack() {}, onStart: options => starts.push(options),getUIContext:()=>({showAlertDialog:d=>dialogs.push(d)}) });
-  page.example();
+  const editor = new (from('viewmodel/LinuxScript').LinuxScript)();
+  const runtime = {available:true,settings:{enabled:true,allowNetwork:false},queued:[]};
+  const page = Object.assign(new WebPanel(), { script:editor,appearance:{},writable:true,visible:true,runtime,
+    onFocusChange() {}, onStart: options => starts.push(options),getUIContext:()=>({showAlertDialog:d=>dialogs.push(d)}) });
+  assert.match(page.blocked(),/沙盒管理/);
+  runtime.settings.allowNetwork = true; runtime.networkInUse = false;
+  assert.match(page.blocked(),/重新打开/);
+  runtime.networkInUse = true; runtime.running = {};
+  assert.match(page.blocked(),/停止当前任务/);
+  runtime.running = undefined; assert.equal(page.blocked(),'');
+  editor.insertWebExample();
   assert.match(editor.source,/HTTPServer/); assert.equal(editor.language,'python');
+  assert.equal(editor.webExample,true); assert.equal(editor.webGuest,'8000');
   await page.start(false); assert.equal(starts[0].address,'127.0.0.1'); assert.equal(dialogs.length,0);
-  editor.outputs=['result.json']; await page.start(false); assert.match(editor.error,/输入文件/); editor.outputs=undefined;
-  for (const choice of ['dismiss','cancel','changed','accept','closed']) {
+  editor.outputs='result.json'; await page.start(false); assert.match(editor.error,/输入文件/); editor.outputs='';
+  for (const choice of ['dismiss','cancel','changed','ports','accept','closed']) {
     const pending = page.start(true);
     await new Promise(resolve=>setImmediate(resolve));
     const dialog = dialogs.pop(); assert.match(dialog.message,/192\.168\.1\.20:8080/);
     assert.equal(page.checking,true); await page.start(false);
     if(choice==='changed') editor.source+='\n# changed';
+    if(choice==='ports') editor.webHost='8081';
     if(choice==='closed') page.aboutToDisappear();
     if(choice==='dismiss') dialog.cancel();
     else if(choice==='cancel') dialog.primaryButton.action();
     else dialog.secondaryButton.action();
     await pending; assert.equal(page.checking,false);
-    if(choice==='changed') assert.match(editor.error,/已更改/);
+    if(choice==='changed'||choice==='ports') assert.match(editor.error,/已更改/);
+    editor.webHost='8080';
     assert.equal(starts.length,['accept','closed'].includes(choice)?2:1);
   }
   assert.equal(starts[1].address,'192.168.1.20');

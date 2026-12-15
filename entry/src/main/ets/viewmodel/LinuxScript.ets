@@ -1,4 +1,5 @@
 import { t } from '../model/I18n';
+import lazy { BUILTIN_SKILL_DOCUMENTS } from '../model/BuiltinSkillCatalog';
 import { LinuxJob } from '../services/LinuxRuntime';
 import { linuxTransferPaths, validateLinuxArgs } from '../services/LinuxJobConfig';
 import { highlightCode } from '../model/CodeHighlight';
@@ -65,6 +66,8 @@ export class LinuxScript {
   filesOpen: boolean = false;
   section: string = '';
   webExample: boolean = false;
+  webHost: string = '8080';
+  webGuest: string = '8000';
 
   static fromCommand(command: ScriptSource): LinuxScript {
     const script = new LinuxScript();
@@ -146,6 +149,17 @@ export class LinuxScript {
       this.source = 'printf "Hello from Linux\\n"\npwd\nuname -m\n';
     }
     this.error = '';
+  }
+
+  insertWebExample(): void {
+    if (this.source || this.outputs.trim()) { return; }
+    const example = BUILTIN_SKILL_DOCUMENTS.find((item) => item.name === 'linux')?.files.find((file) =>
+      file.path === 'references/server.py');
+    if (!example) { this.error = t('找不到内置 Web 示例。'); return; }
+    this.chooseLanguage('python');
+    this.source = example.content;
+    this.webExample = true;
+    this.showCode();
   }
 
   hasInput(path: string): boolean { return fileLines(this.inputs).includes(path); }

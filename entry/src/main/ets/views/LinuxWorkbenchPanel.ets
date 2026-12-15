@@ -325,7 +325,7 @@ export struct LinuxWorkbenchPanel {
         } else if (this.desk.tab === 'script') {
           ForEach([this.desk.script], (script: LinuxScript) => {
             LinuxScriptEditor({ script: script, threadId: this.thread.id, workspaceId: this.workspaceId, project: this.project, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
-              onListInputs: this.onListInputs, onNew: () => this.onEdit(new LinuxScript()),
+              showBack: this.tabbed || this.sheet, onListInputs: this.onListInputs, onNew: () => this.onEdit(new LinuxScript()),
               onRun: (web?: LinuxWebOptions) => this.onRun(script, web), onSave: this.onSave,
               onManage: this.onManage, onAsk: this.onAsk, onFocusChange: this.onFocusChange })
           }, () => this.thread.id + '-' + this.desk.revision)
