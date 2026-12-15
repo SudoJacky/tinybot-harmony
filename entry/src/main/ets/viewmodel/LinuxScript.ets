@@ -1,5 +1,6 @@
 import { t } from '../model/I18n';
 import { LinuxJob } from '../services/LinuxRuntime';
+import { linuxTransferPaths, validateLinuxArgs } from '../services/LinuxJobConfig';
 import { highlightCode } from '../model/CodeHighlight';
 import { MarkdownSpan } from '../model/Markdown';
 
@@ -147,12 +148,14 @@ export class LinuxScript {
     this.error = '';
   }
 
+  hasInput(path: string): boolean { return fileLines(this.inputs).includes(path); }
+
   addInput(path: string): void {
     const entries = fileLines(this.inputs);
     if (!entries.includes(path)) {
       if (this.singleInput && entries.length) { throw new Error(t('此脚本使用单个输入文件，请先更改输入路径。')); }
       if (path !== path.trim() || /[\r\n]/.test(path)) { throw new Error(t('请检查脚本的输入和输出路径。')); }
-      this.inputs = entries.concat([path]).join('\n');
+      this.inputs = linuxTransferPaths(undefined, entries.concat([path])).join('\n');
     }
     this.section = '';
     this.filesOpen = true;
@@ -160,21 +163,42 @@ export class LinuxScript {
 
   fileCount(): number { return fileLines(this.inputs).length + fileLines(this.outputs).length; }
 
+  private args(): Object | undefined {
+    if (!this.parameters.trim()) { return undefined; }
+    let args: Object;
+    try { args = JSON.parse(this.parameters) as Object; }
+    catch (_) { throw new Error(t('参数需要使用 JSON 对象。')); }
+    if (!args || Array.isArray(args) || typeof args !== 'object') { throw new Error(t('参数需要使用 JSON 对象。')); }
+    validateLinuxArgs(args);
+    return args;
+  }
+
+  private paths(input: boolean): string[] {
+    const paths = fileLines(input ? this.inputs : this.outputs);
+    if (!paths.length) { return []; }
+    if ((input ? this.singleInput : this.singleOutput) && paths.length > 1) {
+      throw new Error(t('此处只能填写一个文件路径。'));
+    }
+    return linuxTransferPaths(undefined, paths);
+  }
+
+  configError(field: string): string {
+    try {
+      if (field === 'args') { this.args(); }
+      else { this.paths(field === 'inputs'); }
+      return '';
+    } catch (error) { return (error as Error).message; }
+  }
+
   job(): LinuxJob {
     if (!this.source.trim() || this.source.length > SCRIPT_LIMIT) { throw new Error(t('脚本需要包含 1 至 32768 个字符。')); }
     // Even when the original command ran in the live terminal, editor runs
     // always go through the isolated workspace queue.
     const job: LinuxJob = { language: this.language, source: this.source, session: 'workspace' };
-    if (this.parameters.trim()) {
-      try { job.args = JSON.parse(this.parameters) as Object; }
-      catch (_) { throw new Error(t('参数需要使用 JSON 对象。')); }
-      if (!job.args || Array.isArray(job.args) || typeof job.args !== 'object') { throw new Error(t('参数需要使用 JSON 对象。')); }
-    }
-    const inputs = fileLines(this.inputs);
-    const outputs = fileLines(this.outputs);
-    if ((this.singleInput && inputs.length > 1) || (this.singleOutput && outputs.length > 1)) {
-      throw new Error(t('请检查脚本的输入和输出路径。'));
-    }
+    const args = this.args();
+    if (args) { job.args = args; }
+    const inputs = this.paths(true);
+    const outputs = this.paths(false);
     if (inputs.length) {
       if (this.singleInput) { job.inputPath = inputs[0]; } else { job.inputPaths = inputs; }
     }

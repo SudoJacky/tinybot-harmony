@@ -1628,6 +1628,8 @@ struct Index {
       workspaceId: this.app.ready ? this.app.activeWorkspaceId : '', writable: this.canEditLinux(),
       canAsk: !this.remoteChat.device && this.app.canQueueInput,
       onEdit: (script: LinuxScript) => this.editLinuxScript(script),
+      onListInputs: (directory, signal, offset) => new LinuxScriptActions(
+        this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, this.linuxDesk).listInputs(directory, signal, offset),
       onSave: () => this.saveLinuxScript(), onRun: (script: LinuxScript, web?: LinuxWebOptions) => this.runLinuxScript(script, web),
       onAsk: (text: string) => this.quoteLinux(text),
       onFocusChange: (focused: boolean) => { this.linuxFocus = focused; },

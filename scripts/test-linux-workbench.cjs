@@ -8,7 +8,8 @@ let nextId = 0, execute, write, captured;
 const writes = [];
 const { TextDecoder } = require('node:util');
 const kits = {
-  '@kit.ArkTS': { util: { generateRandomUUID: () => 'manual-' + ++nextId, TextDecoder: { create() {
+  '@kit.ArkTS': { util: { generateRandomUUID: () => 'manual-' + ++nextId,
+    TextDecoder: { create() {
     const decoder = new TextDecoder();
     return { decodeToString: (bytes, options) => decoder.decode(bytes, options) };
   } } } },
@@ -16,7 +17,12 @@ const kits = {
     WorkspaceStore: class { pathFor(name) { return 'root/' + name; } },
     NativeWorkspaceFiles: class {
       constructor(name) { this.root = name; }
-      isShared(name) { return name.startsWith('shared/'); }
+      isShared(name) { return name === 'shared' || name.startsWith('shared/'); }
+      async list(path, signal, offset) {
+        signal.check();
+        return {path, entries: [{kind:'file',name:'plot.csv'}, {kind:'directory',name:'shared'},
+          {kind:'symlink',name:'link'}], nextOffset:offset+3};
+      }
       write(name, source, signal, guard) {
         writes.push([this.root, name, source, guard.version]);
         return write();
@@ -26,12 +32,11 @@ const kits = {
     linuxRuntime: { runTool(context, job, files, signal, scope, progress, web) {
       captured = { job, root: files.root, scope, web };
       return execute(progress);
-    } },
-    LINUX_FILE_COUNT: 24
+    } }
   }
 };
 const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, clearTimeout }, transform(file, source) {
-  if (['NativeWorkspaceFiles', 'Diagnostics', 'WorkspaceStore', 'LinuxRuntime', 'LinuxTransfer'].includes(path.basename(file, '.ets'))) {
+  if (['NativeWorkspaceFiles', 'Diagnostics', 'WorkspaceStore', 'LinuxRuntime'].includes(path.basename(file, '.ets'))) {
     return 'Object.assign(exports, require("testPlatform"));';
   }
   return source;
@@ -41,7 +46,7 @@ const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
 const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings } = load('viewmodel/LinuxWorkbenchState');
 const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
 const { ToolFailure, ToolResultError } = load('model/ToolFailure');
-const { RunCancelledError } = load('services/Cancellation');
+const { Cancellation, RunCancelledError } = load('services/Cancellation');
 
 async function main() {
   for (const [name, expected] of [['python3', 'python'], ['PY', 'python'], ['sh', 'shell'], ['shell', 'shell'],
@@ -68,6 +73,24 @@ async function main() {
   assert.equal(parameterized.job().args.n, 42);
   parameterized.parameters = '[42]';
   assert.throws(() => parameterized.job());
+  assert.ok(parameterized.configError('args'));
+  parameterized.parameters = JSON.stringify({text: '猫'.repeat(6000)});
+  assert.match(parameterized.configError('args'), /16 KiB/);
+  for (const part of ['x', '猫', '🎨', '%20']) {
+    const count = Math.floor((16384 - Buffer.byteLength('{"x":""}')) / Buffer.byteLength(part));
+    parameterized.parameters = JSON.stringify({x: part.repeat(count)});
+    assert.equal(parameterized.configError('args'), '');
+    parameterized.parameters = JSON.stringify({x: part.repeat(count + 1)});
+    assert.match(parameterized.configError('args'), /16 KiB/);
+  }
+  parameterized.parameters = '{}';
+  assert.equal(parameterized.configError('args'), '');
+  for (const paths of ['../secret', 'a\na', 'a\na/b', Array.from({ length: 25 }, (_, i) => 'file' + i).join('\n')]) {
+    parameterized.inputs = paths;
+    assert.ok(parameterized.configError('inputs'));
+    assert.equal(parameterized.configError('outputs'), '');
+    assert.throws(() => parameterized.job());
+  }
   assert.equal(commandFrom('{"script":"main.py"}').language, 'python');
   const isolated = LinuxScript.fromCommand({ session: 'terminal', language: 'shell', source: 'pwd' });
   assert.equal(isolated.job().session, 'workspace');
@@ -102,6 +125,10 @@ async function main() {
   script.addInput('data/a.csv');
   script.addInput('data/a.csv');
   script.addInput('data/b.csv');
+  assert.equal(script.hasInput('data/a.csv'), true);
+  assert.equal(script.hasInput('a.csv'), false);
+  assert.throws(() => script.addInput('data'), 'a directory cannot shadow a file');
+  assert.throws(() => script.addInput('../outside'));
   script.outputs = 'summary.csv\nplot.png';
   assert.equal(script.fileCount(), 4);
   assert.deepEqual(Array.from(script.job().inputPaths), ['data/a.csv', 'data/b.csv']);
@@ -131,6 +158,12 @@ async function main() {
   assert.equal(desk.back(), false);
   desk.edit(script);
   const actions = new LinuxScriptActions(context, app, desk);
+  const listing = await actions.listInputs('', new Cancellation(), 0);
+  assert.deepEqual(Array.from(listing.entries, e => e.name), ['plot.csv']);
+  assert.equal(listing.nextOffset, 3);
+  const aborted = new Cancellation();
+  aborted.cancel();
+  await assert.rejects(actions.listInputs('', aborted, 0), RunCancelledError);
   assert.throws(() => new LinuxScriptActions(context, { ...app, activeWorkspaceId: 'changed' }, desk));
   assert.throws(() => new LinuxScriptActions(context, { ...app, canQueueInput: false }, desk));
   assert.throws(() => new LinuxScriptActions(context, { ...app, productivity: {options: {readOnly: true}} }, desk));

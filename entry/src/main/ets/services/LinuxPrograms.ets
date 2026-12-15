@@ -4,6 +4,7 @@ import { SkillData, skillPath } from '../model/Skills';
 import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
 import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
+import { validateLinuxArgs } from './LinuxJobConfig';
 import { LinuxFileOptions } from './LinuxTransfer';
 import { ToolApproval } from './ToolApproval';
 import { FileJobWorkspace } from './WorkspaceFiles';
@@ -25,14 +26,6 @@ interface ProgramRequest extends LinuxFileOptions {
 function invalid(): ToolFailure {
   return new ToolFailure('INVALID_ARGUMENTS', 'Use language + source or a .py/.sh script (up to 32768 characters). ' +
     'Only inline source without files or args can run in the live terminal.', 'fix_arguments');
-}
-
-export function validateLinuxArgs(args?: Object): void {
-  if (args === undefined) { return; }
-  if (!args || typeof args !== 'object' || Array.isArray(args) ||
-    new util.TextEncoder().encodeInto(JSON.stringify(args)).length > 16384) {
-    throw new ToolFailure('INVALID_ARGUMENTS', 'args must be a JSON object of up to 16 KiB.', 'fix_arguments');
-  }
 }
 
 function readSkillScript(access: LinuxSkillAccess | undefined, name: string, path: string): string {

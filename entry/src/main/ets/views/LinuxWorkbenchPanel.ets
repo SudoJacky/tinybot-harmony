@@ -14,6 +14,7 @@ import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionVie
 import { LinuxScript } from '../viewmodel/LinuxScript';
 import { LinuxWebLink } from './LinuxWebPanel';
 import { LinuxScriptEditor } from './LinuxScriptEditor';
+import { InputListing } from './LinuxScriptFiles';
 import { LinuxRecord, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview, linuxArtifacts, linuxMappings, linuxReceiptQuote, linuxRecords } from '../viewmodel/LinuxWorkbenchState';
 import { LinuxConsolePanel } from './LinuxConsolePanel';
 import { LinuxToolSheet } from './LinuxToolRow';
@@ -154,6 +155,7 @@ export struct LinuxWorkbenchPanel {
   private unsubscribe?: () => void;
   onEdit: (script: LinuxScript) => void = () => {};
   onSave: () => void = () => {};
+  onListInputs?: InputListing;
   onRun: (script: LinuxScript, web?: LinuxWebOptions) => void = () => {};
   onAsk: (text: string) => void = () => {};
   @Prop active: boolean = false;
@@ -301,7 +303,8 @@ export struct LinuxWorkbenchPanel {
         } else if (this.desk.tab === 'script') {
           ForEach([this.desk.script], (script: LinuxScript) => {
             LinuxScriptEditor({ script: script, threadId: this.thread.id, workspaceId: this.workspaceId, project: this.project, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
-              onNew: () => this.onEdit(new LinuxScript()), onRun: (web?: LinuxWebOptions) => this.onRun(script, web), onSave: this.onSave,
+              onListInputs: this.onListInputs, onNew: () => this.onEdit(new LinuxScript()),
+              onRun: (web?: LinuxWebOptions) => this.onRun(script, web), onSave: this.onSave,
               onManage: this.onManage, onAsk: this.onAsk, onFocusChange: this.onFocusChange })
           }, () => this.thread.id + '-' + this.desk.revision)
         } else {

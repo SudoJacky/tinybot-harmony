@@ -10,7 +10,7 @@ import { LinuxJob, linuxRuntime } from './LinuxRuntime';
 import { LinuxWebOptions } from './LinuxWeb';
 import { LinuxWorkspaceScope } from './LinuxWorkspace';
 import { StreamingJobWorkspace } from './WorkspaceFiles';
-import { LINUX_FILE_COUNT } from './LinuxTransfer';
+import { LINUX_FILE_COUNT } from './LinuxJobConfig';
 
 export class LinuxTools implements AgentTools {
   private context: common.Context;

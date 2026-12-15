@@ -1,4 +1,5 @@
 import { LinuxWebOptions } from '../services/LinuxWeb';
+import { InputListing, LinuxScriptFiles } from './LinuxScriptFiles';
 import { LinuxActionPanel } from './LinuxActionPanel';
 import { LinuxInk, LinuxSource } from './LinuxSource';
 import { insertWebExample, LinuxWebPanel } from './LinuxWebPanel';
@@ -29,6 +30,7 @@ export struct LinuxScriptEditor {
   @State private cursor: number = 0;
   private selectedEnd: number = 0;
   private controller: TextAreaController = new TextAreaController();
+  onListInputs?: InputListing;
   onFocusChange: (focused: boolean) => void = () => {};
   onNew: () => void = () => {};
   onSave: () => void = () => {};
@@ -132,29 +134,6 @@ export struct LinuxScriptEditor {
         fill: LinuxInk.bar, tint: LinuxInk.text, compId: 'linux-script-new',
         disabled: !this.writable || this.script.saving || this.composing, onTap: this.onNew })
     }.width('100%').padding({ right: 4 }).height(IS_PC ? 40 : 48).backgroundColor(LinuxInk.bar)
-  }
-
-  @Builder
-  private transfer(input: boolean) {
-    Column({ space: 4 }) {
-      Row({ space: Space.sm }) {
-        Text(input ? t('输入文件') : t('输出文件')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
-          .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
-        Text(input ? (this.script.singleInput ? '/work/input' : '/work/inputs/') :
-          (this.script.singleOutput ? '/work/output' : '/work/outputs/')).fontFamily('monospace').fontSize(12)
-          .fontColor($r('app.color.text_secondary')).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%')
-      TextArea({ text: input ? this.script.inputs : this.script.outputs, placeholder:
-        (input ? this.script.singleInput : this.script.singleOutput) ? t('工作区相对路径') : t('每行一个工作区相对路径') })
-        .id(input ? 'linux-script-inputs' : 'linux-script-outputs').width('100%').layoutWeight(1)
-        .fontFamily('monospace').fontSize(13).lineHeight(21).padding(10).borderRadius(Radius.md)
-        .fontColor($r('app.color.text_primary')).backgroundColor($r('app.color.surface')).enabled(this.writable)
-        .onKeyPreIme((event: KeyEvent) => this.shortcut(event))
-        .onChange((value: string) => {
-          if (input) { this.script.inputs = value; } else { this.script.outputs = value; }
-          this.script.error = '';
-        }).onFocus(() => this.onFocusChange(true)).onBlur(() => this.onFocusChange(false))
-    }.width('100%').layoutWeight(1)
   }
 
   @Builder
@@ -284,6 +263,11 @@ export struct LinuxScriptEditor {
   }
 
   private run(): void {
+    if (this.script.configError('inputs') || this.script.configError('outputs') || this.script.configError('args')) {
+      this.script.section = '';
+      this.script.filesOpen = true;
+      return;
+    }
     if (this.script.webExample) { this.script.section = 'web'; }
     else { this.onRun(); }
   }
@@ -306,10 +290,11 @@ export struct LinuxScriptEditor {
 
   @Builder
   private actions() {
-    Row({ space: Space.sm }) {
+    Row({ space: Space.xs }) {
       Button(this.script.filesOpen ? t('返回代码') : t('文件和参数') + (this.script.fileCount() ? ' · ' + this.script.fileCount() : ''))
         .id('linux-script-files').type(ButtonType.Normal).borderRadius(Radius.md)
-        .height(IS_PC ? 34 : 44).fontSize(Font.small).padding({ left: 14, right: 14 })
+        .height(IS_PC ? 34 : 44).fontSize(Font.small).padding({ left: 12, right: 12 })
+        .constraintSize({ maxWidth: '45%' })
         .backgroundColor(this.script.filesOpen ? this.appearance.accentContainer : $r('app.color.surface'))
         .fontColor(this.script.filesOpen ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
         .enabled(!this.composing).onClick(() => {
@@ -360,11 +345,8 @@ export struct LinuxScriptEditor {
             onBack: () => { this.script.section = ''; this.script.filesOpen = false; }, onManage: this.onManage })
         }.layoutWeight(1).width('100%').align(Alignment.Top)
       } else if (this.script.filesOpen) {
-        TextInput({ text: this.script.parameters, placeholder: 'TINYBOT_ARGS  {"key":"value"}' })
-          .id('linux-script-args').fontFamily('monospace').fontSize(Font.small).enabled(this.writable)
-          .onChange((value: string) => { this.script.parameters = value; this.script.error = ''; })
-        this.transfer(true)
-        this.transfer(false)
+        LinuxScriptFiles({ script: this.script, writable: this.writable, onListInputs: this.onListInputs,
+          onFocusChange: this.onFocusChange, onShortcut: (event: KeyEvent) => this.shortcut(event) }).layoutWeight(1)
       } else {
         this.code()
         if (this.focused && !IS_PC && !this.reading()) { this.keyRow() }

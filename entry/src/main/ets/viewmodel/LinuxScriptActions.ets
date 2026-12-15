@@ -8,6 +8,7 @@ import { ToolFailure, ToolResultError } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from '../services/Cancellation';
 import { LinuxTools } from '../services/LinuxTools';
 import { NativeWorkspaceFiles } from '../services/NativeWorkspaceFiles';
+import { WorkspaceListing } from '../services/WorkspaceFiles';
 import { ChatViewModel } from './ChatViewModel';
 import { ToolExecutionViewModel } from './SessionViewModels';
 import { LinuxScript } from './LinuxScript';
@@ -35,6 +36,15 @@ export class LinuxScriptActions {
     const id = this.workspaceId;
     this.files = new NativeWorkspaceFiles(store.pathFor(id), app.activeProject?.sharedFolders || [],
       () => app.projects.find((project) => project.workspaceId === id)?.sharedFolders || []);
+  }
+
+  async listInputs(directory: string, signal: Cancellation, offset: number): Promise<WorkspaceListing> {
+    const result = await this.files.list(directory || '.', signal, offset);
+    result.entries = result.entries.filter((entry) => {
+      const path = directory ? directory + '/' + entry.name : entry.name;
+      return (entry.kind === 'file' || entry.kind === 'directory') && !this.files.isShared(path);
+    });
+    return result;
   }
 
   async save(script: LinuxScript): Promise<void> {
