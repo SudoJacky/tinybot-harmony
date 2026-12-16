@@ -16,7 +16,10 @@ function controller(name, names, globals = {}, className = name) {
   const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
   const sandbox = { exports: {}, t, ...globals };
-  vm.runInNewContext(compileScript(`class Page {
+  const inputExtensions = tree.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text.startsWith('__TextInput__'));
+  vm.runInNewContext(compileScript(`'use strict';
+  ${inputExtensions.map(node => node.getText(tree)).join('\n')}
+  class Page {
     ${component.members.filter(node => names.includes(node.name?.getText(tree))).map(node => node.getText(tree)).join('\n')}
   } exports.Page = Page;`), sandbox);
   return sandbox.exports.Page;
@@ -175,6 +178,32 @@ function form(app, tab, entryId = '') {
   reveal.revealSearchTarget(); reveal.searchTarget = ''; frames.shift().onIdle();
   assert.deepEqual(offsets, [47], 'A stale frame cannot scroll after leaving the result');
   console.log('PASS a switch result scrolls to its row after the settings page is shown');
+
+  // ArkUI calls createOrGetNode on the view bound to attributeModifier.
+  const widget = new Proxy({}, { get: () => () => {} });
+  const fields = [];
+  const Editor = controller('ProductivityPanel', ['scrollingFields'], {
+    Scroll: widget, Column: widget, If: widget, Row: widget, Text: widget, Toggle: widget,
+    BarState: {}, Alignment: {}, Space: {}, InputType: {}, Radius: {}, Font: {}, ToggleType: {},
+    Motion: { rise() {} }, systemMaterialAttribute() {}, Styles: { input: 'input' },
+    TextInput: {
+      create() {}, fontFamily() {}, defaultFocus() {}, type() {}, onKeyEvent() {}, maxLength() {},
+      backgroundColor() {}, border() {}, transition() {}, onChange() {},
+      id(id) { fields.push({ id }); },
+      attributeModifier(style) { 'use strict'; this.createOrGetNode().style = style; },
+      height(height) { fields.at(-1).height = height; }
+    }
+  });
+  for (const desktop of [false, true]) {
+    fields.length = 0;
+    Object.assign(new Editor(), { tab: 'mcp', desktop, noAuth: false, appearance: {}, error: '',
+      fieldLabel() {}, observeComponentCreation2: render => render(1, true),
+      ifElseBranchUpdateFunction: (_, render) => render(), createOrGetNode: () => fields.at(-1)
+    }).scrollingFields();
+    assert.deepEqual(fields, ['productivity-name', 'mcp-url', 'mcp-token'].map(id =>
+      ({ id, style: 'input', height: desktop ? 42 : 48 })));
+  }
+  console.log('PASS MCP editor input modifiers retain the ArkUI view on phone and desktop');
 
   const library = new Forms();
   const scrolls = [];
