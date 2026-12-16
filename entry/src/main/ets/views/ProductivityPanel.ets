@@ -24,9 +24,10 @@ const SCOPE_WIDTH: number = 296;
 const LIBRARY_WIDTH: number = SCOPE_WIDTH + Space.xl + AdaptiveUi.formWidth + Space.page * 2;
 const LIBRARY_FILTERS: number[] = [0, 1, 2, 3, 5, 4];
 
+// Keep attributeModifier on each TextInput. @Extend runs without the owning view.
 @Extend(TextInput)
 function editorField(desktop: boolean) {
-  .attributeModifier(Styles.input).height(desktop ? 42 : 48)
+  .height(desktop ? 42 : 48)
   .backgroundColor($r('app.color.surface'))
   .border({ width: desktop ? 1 : 0, color: $r('app.color.divider') })
 }
@@ -716,12 +717,12 @@ export struct ProductivityPanel {
         if (this.tab === 'mcp') {
           this.fieldLabel(t("服务名称"), 0)
           TextInput({ text: this.name, placeholder: t("例如：公司知识库") }).fontFamily(this.appearance.fontFamily)
-            .id('productivity-name').defaultFocus(this.desktop).editorField(this.desktop)
+            .id('productivity-name').defaultFocus(this.desktop).attributeModifier(Styles.input).editorField(this.desktop)
             .onKeyEvent((event: KeyEvent) => this.editorKey(event))
             .maxLength(40).onChange((value) => { this.name = value; })
           this.fieldLabel(t("服务地址"), Space.sm)
           TextInput({ text: this.url, placeholder: 'https://example.com/mcp' }).fontFamily(this.appearance.fontFamily).id('mcp-url').type(InputType.URL)
-            .editorField(this.desktop)
+            .attributeModifier(Styles.input).editorField(this.desktop)
             .onKeyEvent((event: KeyEvent) => this.editorKey(event))
             .onChange((value) => { this.url = value; })
           Row({ space: Space.md }) {
@@ -735,7 +736,7 @@ export struct ProductivityPanel {
           .borderRadius(Radius.sm).backgroundColor($r('app.color.surface'))
           if (!this.noAuth) {
             TextInput({ text: this.token, placeholder: this.editingId ? t("留空则保留已有 Token") : 'Bearer Token' }).fontFamily(this.appearance.fontFamily)
-              .id('mcp-token').type(InputType.Password).editorField(this.desktop)
+              .id('mcp-token').type(InputType.Password).attributeModifier(Styles.input).editorField(this.desktop)
               .onKeyEvent((event: KeyEvent) => this.editorKey(event))
               .transition(Motion.rise(0, 5))
               .onChange((value) => { this.token = value; })
