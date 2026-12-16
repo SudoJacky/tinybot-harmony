@@ -6,6 +6,7 @@ import { IS_PC } from '../common/DeviceForm';
 import { LiquidToggle } from '../common/LiquidToggle';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
 import { Banner, IconButton, SwitchRow } from '../common/Widgets';
+import { linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { LinuxAction, LinuxParameters, actionFields, parseActionFields } from '../model/LinuxAction';
 import { ToolResultError } from '../model/ToolFailure';
@@ -335,7 +336,7 @@ export struct LinuxActionPanel {
         Column({ space: 5 }) {
           Text(item.name).fontSize(Font.body).fontFamily(this.appearance.fontFamily).fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text((item.language === 'python' ? 'Python' : 'Shell') + ' · ' + t('{0} 项参数', [Object.keys(item.defaults).length]) +
+          Text(linuxLanguageLabel(item.language) + ' · ' + t('{0} 项参数', [Object.keys(item.defaults).length]) +
             ' · ' + (item.allowPanels ? t('已允许看板调用') : t('未授权看板')))
             .fontSize(Font.caption).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary'))
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)

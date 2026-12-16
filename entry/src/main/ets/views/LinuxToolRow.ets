@@ -4,7 +4,8 @@ import { webview } from '@kit.ArkWeb';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Chevron } from '../common/Chevron';
 import { LinuxResult, commandFrom, commandPreview, linuxInvocation, linuxLanguage, linuxRunDetails, resultFrom } from '../viewmodel/LinuxWorkbenchState';
-import { LinuxInk, LinuxSource } from './LinuxSource';
+import { LinuxWebPreview } from './LinuxWebPreview';
+import { LinuxInk, LinuxProgressText, LinuxSource } from './LinuxSource';
 import { IS_PC } from '../common/DeviceForm';
 import { Motion, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
@@ -17,15 +18,21 @@ const PAGE = 'resource://rawfile/linux-console/transcript.html';
 @Component
 export struct LinuxToolSheet {
   @Prop embedded: boolean = false;
+  @Prop served: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop argumentsText: string = '';
   @Prop scriptPath: string = '';
   @Prop waitingMessage: string = '';
+  @Prop startedAt: number = 0;
+  @Prop @Watch('pageChanged') webAddress: string = '';
+  @Prop @Watch('pageChanged') webHtml: string = '';
+  @State private reload: number = 0;
   @Prop @Watch('receiptChanged') output: string = '';
   @Prop @Watch('renderTerminal') transcript: string = '';
   @Prop status: string = '';
   onFocusChange: (focused: boolean) => void = () => {};
   onClose: () => void = () => {};
+  onExport?: () => void;
   @State private page: string = 'output';
   private language: string = '';
   private caption: string = '';
@@ -40,7 +47,8 @@ export struct LinuxToolSheet {
   aboutToAppear(): void {
     this.result = resultFrom(this.output);
     const command = commandFrom(this.argumentsText);
-    this.language = command.language === 'python' ? 'python' : 'sh';
+    if (this.webAddress || this.webHtml) { this.page = 'web'; }
+    this.language = command.language ?? 'shell';
     this.source = typeof command.source === 'string' ? command.source : '';
     this.details = linuxRunDetails(this.argumentsText);
     const reference = this.source ? '' : commandPreview(this.argumentsText);
@@ -49,6 +57,11 @@ export struct LinuxToolSheet {
   }
   aboutToDisappear(): void { this.ready = false; this.onFocusChange(false); }
 
+  private pageChanged(): void {
+    if (this.webAddress || this.webHtml) { this.page = 'web'; }
+    else if (this.page === 'web') { this.page = 'output'; }
+  }
+
   private receiptChanged(): void {
     this.result = resultFrom(this.output);
     this.renderTerminal();
@@ -56,6 +69,7 @@ export struct LinuxToolSheet {
 
   private errorText(): string {
     if (typeof this.result.error !== 'string') { return ''; }
+    if (this.served && this.status === 'interrupted' && this.result.error === t('已停止')) { return ''; }
     // A numeric exit already has a localized status and the command's own stderr.
     if (typeof this.result.exitCode === 'number' && this.result.error === 'Tool execution failed') { return ''; }
     return this.result.error;
@@ -145,6 +159,7 @@ export struct LinuxToolSheet {
     Row({ space: 4 }) {
       Scroll() {
         Row({ space: 2 }) {
+          if (this.webAddress || this.webHtml) { this.mode('web', t('网页')) }
           this.mode('output', t('输出'))
           if (this.source) { this.mode('code', t('代码')) }
           if (this.details) { this.mode('details', t('详情')) }
@@ -155,12 +170,23 @@ export struct LinuxToolSheet {
           tint: LinuxInk.text, fill: LinuxInk.bar, compId: 'linux-receipt-find', iconSize: 17, diameter: IS_PC ? 32 : 44,
           onTap: () => this.evaluate('find()') })
       }
-      IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: this.copyLabel(), tint: LinuxInk.text, fill: LinuxInk.bar,
-        compId: 'linux-receipt-copy', iconSize: 17, diameter: IS_PC ? 32 : 44,
-        disabled: this.page === 'output' && ((!this.ready && !this.webError) || (!this.terminalOutput() && !this.errorText())),
-        onTap: () => { this.copyRecord(); } })
-        .bindContextMenu(this.copyMenu, IS_PC ? ResponseType.RightClick : ResponseType.LongPress,
-          { systemMaterial: this.appearance.menu, mask: false })
+      if (this.page === 'web') {
+        IconButton({ icon: $r('sys.symbol.arrow_clockwise'), label: t('刷新网页'), tint: LinuxInk.text, fill: LinuxInk.bar,
+          compId: 'linux-preview-refresh', iconSize: 17, diameter: IS_PC ? 32 : 44, onTap: () => { this.reload++; } })
+        if (this.webHtml && this.onExport) {
+          Button(t('导出')).id('linux-preview-export').type(ButtonType.Normal).height(IS_PC ? 32 : 44)
+            .fontColor(LinuxInk.mint).backgroundColor('#354440').borderRadius(Radius.sm).fontSize(13)
+            .padding({ left: Space.md, right: Space.md }).accessibilityText(t('导出 HTML'))
+            .bindTips(t('导出 HTML'), { appearingTime: 450 }).onClick(() => this.onExport?.())
+        }
+      } else {
+        IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: this.copyLabel(), tint: LinuxInk.text, fill: LinuxInk.bar,
+          compId: 'linux-receipt-copy', iconSize: 17, diameter: IS_PC ? 32 : 44,
+          disabled: this.page === 'output' && ((!this.ready && !this.webError) || (!this.terminalOutput() && !this.errorText())),
+          onTap: () => { this.copyRecord(); } })
+          .bindContextMenu(this.copyMenu, IS_PC ? ResponseType.RightClick : ResponseType.LongPress,
+            { systemMaterial: this.appearance.menu, mask: false })
+      }
     }.width('100%').padding({ left: 6, right: 4, top: 4, bottom: 4 }).backgroundColor(LinuxInk.bar)
   }
 
@@ -183,12 +209,18 @@ export struct LinuxToolSheet {
     } else if (!this.terminalOutput() && !this.errorText() && !this.webError) {
       Row({ space: Space.sm }) {
         if (this.status === 'running' || this.status === 'pending') {
-          LoadingProgress().width(16).height(16).color(LinuxInk.mint)
+          LoadingProgress().width(22).height(22).color(LinuxInk.mint)
         }
-        Text(this.status === 'complete' ? t('命令没有输出') :
-          this.status === 'running' ? this.waitingMessage || t('等待输出') : toolStatusLabel(this.status))
-          .fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(LinuxInk.muted)
-      }.padding(Space.md).hitTestBehavior(HitTestMode.None)
+        if (this.status === 'running' && this.startedAt) {
+          LinuxProgressText({ compId: 'linux-task-progress', label: this.waitingMessage || t('等待输出'),
+            dark: true, startedAt: this.startedAt })
+        } else {
+          Text(this.status === 'complete' ? t('命令没有输出') :
+            this.status === 'running' ? this.waitingMessage || t('等待输出') :
+            this.served && this.status === 'interrupted' ? t('已停止') : toolStatusLabel(this.status))
+            .fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(LinuxInk.muted)
+        }
+      }.width('100%').height('100%').justifyContent(FlexAlign.Center).padding(Space.md).hitTestBehavior(HitTestMode.None)
     }
   }
 
@@ -218,28 +250,36 @@ export struct LinuxToolSheet {
             .onErrorReceive((event) => { this.webError = event.error.getErrorInfo(); })
             .onRenderExited(() => { this.ready = false; this.webError = t('终端界面已退出，请重新打开。'); })
             .visibility(this.webError || this.page !== 'output' ? Visibility.Hidden : Visibility.Visible)
+          if (this.webAddress || this.webHtml) {
+            ForEach([this.reload], (_value: number) => {
+              LinuxWebPreview({ address: this.webAddress, html: this.webHtml, onFocusChange: this.onFocusChange })
+                .visibility(this.page === 'web' ? Visibility.Visible : Visibility.Hidden)
+            }, (value: number) => String(value))
+          }
           if (this.page === 'code') {
             LinuxSource({ source: this.source, language: this.language })
-          } else if (this.page === 'details' || this.webError) {
+          } else if (this.page === 'details' || (this.page === 'output' && this.webError)) {
             Scroll() {
               Text(this.page === 'details' ? this.details : this.terminalOutput())
                 .id('linux-task-mappings').width('100%').fontFamily('monospace')
                 .fontSize(13).lineHeight(21).fontColor(LinuxInk.text).copyOption(CopyOptions.LocalDevice)
             }.width('100%').height('100%').padding(14).align(Alignment.TopStart)
-          } else {
+          } else if (this.page === 'output') {
             this.placeholder()
           }
         }.width('100%').layoutWeight(1)
-        Divider().color(LinuxInk.edge).strokeWidth(0.5)
-        Row({ space: Space.sm }) {
-          Text(this.scriptPath || this.caption).fontFamily(this.scriptPath ? 'monospace' : this.appearance.fontFamily)
-            .fontSize(12).fontColor(LinuxInk.muted).maxLines(1).ellipsisMode(EllipsisMode.CENTER)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).bindTips(this.scriptPath || this.caption, { appearingTime: 450 })
-          if (typeof this.result.exitCode === 'number') {
-            Text(t('退出码 {0}', [this.result.exitCode as number])).id('linux-receipt-exit')
-              .fontSize(12).fontFamily('monospace').fontColor(this.result.exitCode === 0 ? LinuxInk.mint : '#FFB4AB')
-          }
-        }.width('100%').height(36).padding({ left: 14, right: 14 }).backgroundColor(LinuxInk.bar)
+        if (this.page !== 'web') {
+          Divider().color(LinuxInk.edge).strokeWidth(0.5)
+          Row({ space: Space.sm }) {
+            Text(this.scriptPath || this.caption).fontFamily(this.scriptPath ? 'monospace' : this.appearance.fontFamily)
+              .fontSize(12).fontColor(LinuxInk.muted).maxLines(1).ellipsisMode(EllipsisMode.CENTER)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).bindTips(this.scriptPath || this.caption, { appearingTime: 450 })
+            if (typeof this.result.exitCode === 'number') {
+              Text(t('退出码 {0}', [this.result.exitCode as number])).id('linux-receipt-exit')
+                .fontSize(12).fontFamily('monospace').fontColor(this.result.exitCode === 0 ? LinuxInk.mint : '#FFB4AB')
+            }
+          }.width('100%').height(36).padding({ left: 14, right: 14 }).backgroundColor(LinuxInk.bar)
+        }
       }.width('100%').layoutWeight(1).backgroundColor(LinuxInk.canvas).borderRadius(Radius.lg).clip(true)
     }.width('100%').height('100%').alignItems(HorizontalAlign.Start)
       .padding(this.embedded ? 0 : { left: 16, right: 16, top: 6, bottom: 20 })
@@ -309,6 +349,7 @@ export struct LinuxToolRow {
 struct ComposerLinuxSheet {
   @ObjectLink execution: ToolExecutionViewModel;
   onClose: () => void = () => {};
+  onExport?: () => void;
 
   build() {
     LinuxToolSheet({ argumentsText: this.execution.call.function.arguments, output: this.execution.output,

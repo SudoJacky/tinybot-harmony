@@ -51,7 +51,7 @@ export function validateLinuxActions(actions: LinuxAction[]): void {
   for (const action of actions) {
     if (!action || !linuxActionId(action.id) || ids.has(action.id) || typeof action.name !== 'string' ||
       !action.name.trim() || action.name.length > 64 || /[\x00-\x1f]/.test(action.name) ||
-      !['python', 'shell'].includes(action.language) || typeof action.source !== 'string' ||
+      !['python', 'shell', 'javascript'].includes(action.language) || typeof action.source !== 'string' ||
       !action.source.trim() || action.source.length > 32768 || action.source.includes('\0') ||
       typeof action.allowPanels !== 'boolean') { throw new Error(t('Linux 工具配置无效。')); }
     if (names.has(action.name)) { throw new Error(t('此名称已被使用，请换一个工具名称。')); }

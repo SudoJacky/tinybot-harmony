@@ -1,5 +1,6 @@
 import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
+import { t } from '../model/I18n';
 import { ToolCall, ToolDefinition, ToolExecution, ToolProperty } from '../model/Agent';
 import { LinuxActionRunner, LinuxSkillAccess, withLinuxJob } from './LinuxPrograms';
 import { ToolApproval } from './ToolApproval';
@@ -11,6 +12,8 @@ import { LinuxWebOptions } from './LinuxWeb';
 import { LinuxWorkspaceScope } from './LinuxWorkspace';
 import { StreamingJobWorkspace } from './WorkspaceFiles';
 import { LINUX_FILE_COUNT } from './LinuxJobConfig';
+import { workspaceRelativePath } from './WorkspaceTools';
+import { LINUX_LANGUAGES, linuxFileLanguage } from '../model/LinuxLanguage';
 
 export class LinuxTools implements AgentTools {
   private context: common.Context;
@@ -35,14 +38,14 @@ export class LinuxTools implements AgentTools {
     const runtime = linuxRuntime.snapshot();
     const settings = runtime.settings;
     const properties: Record<string, ToolProperty> = {
-      'language': { type: 'string', description: 'Interpreter.', enum: ['shell', 'python'] },
+      'language': { type: 'string', description: 'javascript runs Node.js. tsx builds a browser page with esbuild. Use outputPath to save its HTML.', enum: LINUX_LANGUAGES.slice() },
       'source': { type: 'string', description: 'Inline program. Supply with language.' },
       'args': { type: 'object', additionalProperties: true, description: 'Optional JSON object in $TINYBOT_ARGS, up to 16 KiB.' },
       'session': { type: 'string', enum: this.approval ? ['workspace', 'terminal'] : ['workspace'],
         description: 'Default workspace runs an isolated task. Use terminal only when asked to operate the user’s live shell.' }
     };
     if (settings.allowInput || (this.skills && this.approval)) {
-      properties.script = { type: 'string', description: 'Instead of language + source, use a .py or .sh path' +
+      properties.script = { type: 'string', description: 'Instead of language + source, use a .py, .sh, .js, .mjs, .cjs, .jsx, .ts or .tsx path' +
         (settings.allowInput ? ' in the private workspace or a named Skill.' : ' in a named Skill.') };
     }
     if (this.skills && this.approval) {
@@ -52,9 +55,9 @@ export class LinuxTools implements AgentTools {
       properties.action = { type: 'string', description: 'Saved Linux tool ID supplied by the user. Only args may accompany it. Requires approval.' };
     }
     const network = (runtime.networkInUse ?? settings.allowNetwork) ? 'Sandbox network access is enabled. ' : 'The sandbox is offline. ';
-    let description = 'Run shell or Python in the app’s single ARM64 Alpine Linux. ' + network +
+    let description = 'Run shell, Python, Node.js or build TSX in the app’s ARM64 Alpine Linux. ' + network +
       'Each workspace task starts fresh as an unprivileged user in /work. No variables or current directory carry over. ' +
-      'SQLite is installed. Run tinybot-info in shell for packages and versions. ';
+      'SQLite is installed. Run tinybot-info to check web tools. TSX targets #root and accepts one HTML outputPath. ';
     if (this.approval) {
       description += 'Explicit terminal access requires confirmation for each command, shares the interactive shell state and cannot transfer files. ';
     }
@@ -62,7 +65,8 @@ export class LinuxTools implements AgentTools {
       properties.inputPath = { type: 'string', description: 'Optional private input file.' };
       properties.inputPaths = { type: 'array', minItems: 1, maxItems: LINUX_FILE_COUNT,
         items: { type: 'string', description: 'Relative workspace path.' }, description: 'Private input files, instead of inputPath.' };
-      description += 'Read inputPath at /work/input OR inputPaths at /work/inputs/<path> (128 MiB total). ';
+      description += 'Read inputPath at /work/input OR inputPaths at /work/inputs/<path> (128 MiB total). ' +
+        'JS and TSX imports resolve relative to the script or from /work/inputs for inline code. Select all local dependencies. ';
     }
     if (settings.allowOutput) {
       properties.outputPath = { type: 'string', description: 'Optional new output file.' };
@@ -72,7 +76,8 @@ export class LinuxTools implements AgentTools {
         'Output directories are created for you. All requested files must be new and present on success. ';
     }
     if (this.scope && settings.allowInput) {
-      description += 'User-mounted local directories are available read-only under $TINYBOT_MOUNTS_DIR when present. ';
+      description += 'Workspace jobs load installed npm and pip dependencies. TSX excludes mounts and project data. ' +
+        'Other workspace scripts can read user-mounted local directories under $TINYBOT_MOUNTS_DIR when present. ';
       if (this.scope.project && settings.allowOutput) {
         description += 'If enabled for the current project, $TINYBOT_PROJECT_DIR is a writable directory saved after a successful job. ';
       }
@@ -89,19 +94,28 @@ export class LinuxTools implements AgentTools {
     return this.run(call, cancellation, context?.execution, context?.reportProgress);
   }
 
-  runScript(execution: ToolExecution, cancellation: Cancellation, web?: LinuxWebOptions): Promise<string> {
-    return this.run(execution.call, cancellation, execution, undefined, web);
+  runScript(execution: ToolExecution, cancellation: Cancellation, web?: LinuxWebOptions, path?: string): Promise<string> {
+    return this.run(execution.call, cancellation, execution, undefined, web,
+      (html: string) => { execution.previewContent = html; }, path);
   }
 
   private async run(call: ToolCall, cancellation: Cancellation, execution?: ToolExecution,
-    reportProgress?: () => void, web?: LinuxWebOptions): Promise<string> {
+    reportProgress?: () => void, web?: LinuxWebOptions, preview?: (html: string) => void, path?: string): Promise<string> {
     cancellation.check();
     if (call.function.name !== 'run_linux') {
       throw new ToolFailure('TOOL_UNAVAILABLE', 'Linux runtime cannot execute this tool.', 'check_available_tools');
     }
     // Reserve inline jobs in submission order before yielding to other callers.
     return withLinuxJob(call.function.arguments, this.files, cancellation,
-      (job: LinuxJob) => this.runPrepared(job, call.id, cancellation, execution, reportProgress, web), this.approval, this.skills,
+      (job: LinuxJob) => {
+        if (path && (job.language === 'javascript' || job.language === 'tsx')) {
+          if (linuxFileLanguage(path) !== job.language) { throw new Error(t('文件扩展名应与脚本语言一致。')); }
+          job.entry = workspaceRelativePath(path, false);
+        }
+        if (job.entry && job.inputPaths?.includes(job.entry)) { throw new Error(t('入口脚本无需再添加为输入文件。')); }
+        if (preview && !web && job.language === 'tsx' && !job.outputPath) { job.preview = preview; }
+        return this.runPrepared(job, call.id, cancellation, execution, reportProgress, web);
+      }, this.approval, this.skills,
       this.action, call.id);
   }
 

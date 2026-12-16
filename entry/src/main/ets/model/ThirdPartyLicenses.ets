@@ -9,6 +9,10 @@ export interface ThirdPartyLicense {
 // Keep notices verbatim from the distributed components; development-only tools are not shipped.
 export const THIRD_PARTY_LICENSES: ThirdPartyLicense[] = [
   {
+    id: 'uv', name: 'uv', license: 'MIT',
+    copyright: 'Copyright (c) 2025 Astral Software Inc.', resource: 'licenses/uv.txt'
+  },
+  {
     id: 'xterm', name: 'xterm.js · 5.5.0', license: 'MIT',
     copyright: 'The xterm.js authors, SourceLair Private Company, and Christopher Jeffrey',
     resource: 'linux-console/LICENSE.txt'

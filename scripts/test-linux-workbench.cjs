@@ -6,18 +6,49 @@ const { createEtsLoader } = require('./arkts-test.cjs');
 // filesystem, native runtime and platform bindings replaced.
 let nextId = 0, execute, write, captured;
 const writes = [];
+const projectFiles = new Map();
 const { TextDecoder } = require('node:util');
 const kits = {
   '@kit.ArkTS': { util: { generateRandomUUID: () => 'manual-' + ++nextId,
-    TextDecoder: { create() {
-    const decoder = new TextDecoder();
+    TextEncoder: class { encodeInto(text) { return new Uint8Array(Buffer.from(text)); } },
+    TextDecoder: { create(encoding, options) {
+    const decoder = new TextDecoder(encoding, options);
     return { decodeToString: (bytes, options) => decoder.decode(bytes, options) };
   } } } },
+  '@kit.CoreFileKit': { fileIo: { async write(fd, bytes, {offset}) {
+    assert.equal(offset,0);
+    projectFiles.set(fd,Buffer.from(bytes).toString());
+    return bytes.byteLength;
+  } } },
   testPlatform: {
     WorkspaceStore: class { pathFor(name) { return 'root/' + name; } },
     NativeWorkspaceFiles: class {
       constructor(name) { this.root = name; }
+      async jobOutputConflicts(folder,signal) {
+        signal.check();
+        assert.equal(folder,'web-poll');
+        return ['web-poll','web-poll-2','other'];
+      }
+      async createJobOutput(path, bytes, signal) {
+        signal.check();
+        if (projectFiles.has(path)) throw new Error('already exists');
+        projectFiles.set(path, Buffer.from(bytes).toString());
+      }
+      async createJobOutputs(paths, signal, write, commit) {
+        signal.check();
+        for (const [index,path] of paths.entries()) await write(index,path);
+        await commit();
+      }
+      async read(path,signal) {
+        signal.check();
+        return {path,content:projectFiles.get(path),version:'web-version'};
+      }
       isShared(name) { return name === 'shared' || name.startsWith('shared/'); }
+      async readJobInput(path, maximum, signal) {
+        signal.check();
+        assert.equal(maximum,128*1024);
+        return path === 'pkg/package.json' ? Buffer.from('{"dependencies":{"vue":"^3.5.0"}}') : Buffer.from([0xff]);
+      }
       async list(path, signal, offset) {
         signal.check();
         return {path, entries: [{kind:'file',name:'plot.csv'}, {kind:'directory',name:'shared'},
@@ -29,7 +60,7 @@ const kits = {
       }
     },
     Diagnostics: { log() {} },
-    linuxRuntime: { runTool(context, job, files, signal, scope, progress, web) {
+    linuxRuntime: { snapshot: () => ({ settings: { allowOutput: true } }), runTool(context, job, files, signal, scope, progress, web) {
       captured = { job, root: files.root, scope, web };
       return execute(progress);
     } }
@@ -43,16 +74,304 @@ const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, cl
 } });
 const { LinuxScript, linuxQuote, insertScriptKey, scriptLines, scriptLineLabel } = load('viewmodel/LinuxScript');
 const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
-const { LinuxWorkbenchState, commandFrom, linuxReceiptQuote, linuxMappings, linuxRunDetails, linuxDuration, linuxInvocation } = load('viewmodel/LinuxWorkbenchState');
+const { LinuxWorkbenchState, commandFrom, linuxImportIssue, linuxReceiptQuote, linuxMappings, linuxRunDetails, linuxDuration, linuxInvocation } = load('viewmodel/LinuxWorkbenchState');
 const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
 const { ToolFailure, ToolResultError } = load('model/ToolFailure');
 const { Cancellation, RunCancelledError } = load('services/Cancellation');
+const { LinuxPackageDraft } = load('viewmodel/LinuxPackageDraft');
+const { packageSpecs, packageName, checkPackages, packageNeedsNetwork, packagePlan } = load('model/LinuxPackages');
+const { linuxFileLanguage, linuxLanguageLabel } = load('model/LinuxLanguage');
+
+function webEditor() {
+  for (const extension of ['js','mjs','cjs','jsx','ts','tsx']) {
+    const path = 'src/main.' + extension;
+    const language = ['js','mjs','cjs'].includes(extension) ? 'javascript' : 'tsx';
+    assert.equal(linuxFileLanguage(path),language);
+    const script = LinuxScript.fromFile(path,'console.log(42)','etag');
+    assert.equal(script.inputDirectory(),'src');
+    assert.equal(script.writeVersion(path),'etag');
+    assert.equal(script.job().language,language);
+    assert.equal(linuxLanguageLabel(language),language==='javascript'?'Node.js':'TSX');
+    assert.equal(commandFrom(JSON.stringify({script:path})).language,language);
+    assert.throws(() => script.addInput(path));
+    script.addInputs(['src/color.ts','main.css','main.css']);
+    assert.equal(script.inputs,'src/color.ts\nmain.css');
+    assert.throws(() => script.addInputs(['other.svg','../bad']));
+    assert.equal(script.inputs,'src/color.ts\nmain.css','batch selection is atomic');
+    const reopened = LinuxScript.fromFile(path,'console.log(42)','etag');
+    assert.ok(script.sameSavedEntry(reopened));
+    assert.equal(script.sameSavedEntry(LinuxScript.fromFile(path,script.source,'changed')),false);
+    assert.equal(script.sameSavedEntry(LinuxScript.fromFile('other.js',script.source,'etag')),false);
+    assert.equal(script.sameSavedEntry(LinuxScript.fromCommand({source:script.source,language})),false);
+    script.source+=';';
+    assert.equal(script.sameSavedEntry(reopened),false);
+    script.source=reopened.source;
+    script.chooseLanguage('python');
+    assert.equal(script.path,'src/main.py');
+    assert.equal(script.writeVersion(script.destination()),null);
+    script.chooseLanguage(language);
+    assert.equal(script.destination(),path);
+    assert.equal(script.writeVersion(script.destination()),'etag');
+    script.path='src/other.py';
+    script.chooseLanguage('shell');
+    script.chooseLanguage(language);
+    assert.equal(script.path, language === 'javascript' ? 'src/other.js' : 'src/other.tsx');
+  }
+  assert.throws(() => LinuxScript.fromFile('src/site.css','*{}','x'));
+  const renamed = new LinuxScript();
+  renamed.rename('scratch/web.mjs');
+  assert.equal(renamed.language,'javascript');
+  assert.equal(renamed.inputDirectory(),'','Uncreated directories may not exist yet');
+  renamed.rename('scratch/web.tsx');
+  assert.equal(renamed.language,'tsx');
+  renamed.rename('scratch/web.');
+  assert.equal(renamed.language,'tsx','Keep the language while editing an extension');
+  const script = new LinuxScript();
+  script.insertWebExample('palette.tsx');
+  assert.ok(script.previewPage());
+  assert.equal(script.webExample,false);
+  assert.match(script.source,/getElementById/);
+  assert.equal(script.job().outputPath,undefined);
+  assert.equal(script.htmlExport().job().outputPath,'palette.html');
+  assert.equal(script.outputs,'','export does not turn a preview draft into a file job');
+  script.outputs='file.js';
+  assert.equal(script.invalidConfig(),true);
+  script.outputs='file.html\nsecond.html';
+  assert.equal(script.invalidConfig(),true);
+  script.outputs='out/site.html';
+  assert.equal(script.previewPage(),false);
+  assert.equal(script.job().outputPath,'out/site.html');
+  assert.equal(script.job().outputPaths,undefined);
+  const packing = new LinuxScript();
+  packing.insertWebExample('packing.tsx');
+  assert.match(packing.source,/vue\/dist\/vue.esm-browser.prod.js/);
+  assert.ok(packing.previewPage());
+  const react = new LinuxScript();
+  react.insertWebExample('split.tsx');
+  assert.match(react.source,/react-dom\/client/);
+  assert.ok(react.previewPage());
+  const node = new LinuxScript();
+  node.insertWebExample('server.js');
+  assert.equal(node.job().language,'javascript');
+  assert.equal(node.webExample,true);
+  assert.match(node.source,/process.env.PORT/);
+  assert.match(node.source,/0\.0\.0\.0/);
+}
+
+function packages() {
+  const desk = new LinuxWorkbenchState();
+  desk.bind('one','shared');
+  const draft = desk.packages;
+  desk.openPackages();
+  assert.equal(desk.tab,'script');
+  assert.equal(desk.back(),true);
+  assert.equal(desk.tab,'terminal');
+  assert.equal(desk.script.section,'');
+  assert.equal(draft.changed(),false);
+  assert.equal(packageSpecs(' a, b，@scope/name@1.2.3-rc.2\nx ').join(','),'a,b,@scope/name@1.2.3-rc.2,x');
+  assert.equal(packageName('Some_name.Foo==1.2.3',false),'some-name-foo');
+  for (const name of ['../x','/absolute','a b','--prefix','a;exit','@org/../x','@scope','x@latest','x@1','a\n',
+    'x@git+https://host/path','javascript:foo','https://host/file','a'.repeat(161)]) {
+    assert.throws(() => checkPackages({npm:[name],pip:[]}),name);
+  }
+  for (const name of ['-r','--index-url','foo[extras]','module @ ./x','pkg>=1','x==1?','foo/bar']) {
+    assert.throws(() => checkPackages({npm:[],pip:[name]}),name);
+  }
+  assert.throws(() => checkPackages({npm:[],pip:['Django_DB','django-db']}));
+  assert.throws(() => checkPackages({npm:['x','x@1.2.3'],pip:[]}));
+  assert.throws(() => checkPackages({npm:Array.from({length:33},(_,i)=>'n'+i),pip:[]}));
+  assert.throws(() => checkPackages({npm:[],pip:[]}));
+  const snapshot = {key:'first',bytes:12345,npm:['react@19.1.0'],pip:[]};
+  draft.loaded(snapshot);
+  draft.add('react react-dom');
+  assert.equal(draft.npm.join(' '),'react@19.1.0 react-dom');
+  draft.add('react@19.2.0');
+  assert.equal(draft.npm[0],'react@19.2.0');
+  assert.equal(snapshot.npm[0],'react@19.1.0');
+  assert.equal(draft.changed(),true);
+  draft.input='--registry';
+  assert.equal(draft.select('pip'),false);
+  assert.equal(draft.manager,'npm');
+  draft.input='@scope/plugin@0.1.0';
+  assert.equal(draft.select('pip'),true);
+  assert.ok(draft.npm.includes('@scope/plugin@0.1.0'));
+  draft.add('humanize==4.12.3');
+  draft.remove('humanize==4.12.3');
+  assert.equal(draft.pip.length,0);
+  desk.bind('two','shared');
+  assert.equal(desk.packages,draft);
+  desk.bind('two','private');
+  assert.ok(desk.packages instanceof LinuxPackageDraft);
+  assert.equal(desk.packages.count(),0);
+  draft.loaded(snapshot);
+  assert.equal(draft.npm.length,3,'returning preserves staged changes');
+  draft.reset();
+  assert.equal(draft.changed(),false);
+  assert.equal(draft.count(),1);
+  assert.throws(() => checkPackages({npm:['react@19.2.0'],pip:[]},snapshot));
+  checkPackages(snapshot,{npm:['react'],pip:[]});
+  const combined = { ...snapshot, key:'both', pip:['humanize==4.12.3'] };
+  draft.loaded(combined);
+  assert.equal(draft.needsNetwork(),false);
+  draft.remove(combined.pip[0]);
+  assert.equal(packagePlan(draft.plan(),combined).keep,'npm');
+  assert.equal(draft.needsNetwork(),false,'Removing the entire pip tree is possible offline');
+  draft.add('Jinja2');
+  assert.equal(draft.needsNetwork(),true);
+  const plan = packagePlan({npm:['vue'], pip:combined.pip}, combined);
+  assert.equal(plan.keep,'pip');
+  assert.equal(plan.npmMode,undefined,'No common pins, start with a fresh npm tree');
+  const added = packagePlan({npm:combined.npm.concat('vue'),pip:combined.pip},combined);
+  assert.equal(added.npmMode,'update');
+  assert.equal(added.keep,'pip');
+  assert.ok(packageNeedsNetwork(added));
+  const many = { ...combined, npm:combined.npm.concat('vue@3.5.13') };
+  const removed = packagePlan(combined,many);
+  assert.equal(removed.npmMode,'prune');
+  assert.equal(removed.keep,'pip');
+  assert.equal(packageNeedsNetwork(removed),false);
+  const multi = { ...many, pip:many.pip.concat('jinja2==3.1.6') };
+  const trim = packagePlan(many,multi);
+  assert.equal(trim.keep,'npm');
+  assert.equal(trim.pipMode,'prune');
+  assert.equal(packageNeedsNetwork(trim),false);
+  const more = packagePlan(multi,many);
+  assert.equal(more.pipMode,'update');
+  assert.equal(packageNeedsNetwork(more,'npm'),false);
+  assert.equal(packageNeedsNetwork(more,'pip'),true);
+  const smaller = packagePlan(combined,multi);
+  assert.equal(smaller.npmMode,'prune');
+  assert.equal(smaller.pipMode,'prune');
+  assert.equal(packageNeedsNetwork(smaller),false);
+  assert.equal(packagePlan({npm:[],pip:['jinja2==3.1.5']},multi).pipMode,undefined);
+  assert.equal(packageNeedsNetwork(packagePlan({npm:combined.npm,pip:['jinja2']},many)),true);
+  assert.equal(packagePlan({npm:many.npm,pip:[]},many).npmMode,undefined);
+  assert.equal(packageNeedsNetwork(plan),true);
+  assert.equal(packageNeedsNetwork(packagePlan({npm:[],pip:combined.pip},combined)),false);
+  assert.equal(packagePlan({npm:['vue'],pip:['jinja2']},combined).keep,undefined);
+  const editor = new LinuxPackageDraft();
+  editor.loaded(many);
+  editor.forScript('python');
+  assert.equal(editor.manager,'pip');
+  assert.equal(editor.showStarter('humanize'),false);
+  editor.forScript('tsx');
+  assert.equal(editor.manager,'npm');
+  assert.ok(editor.showStarter('react'),'Offer to complete the pair');
+  editor.remove(many.npm[0]);
+  assert.equal(editor.showStarter('react'),false,'Do not re-offer packages marked for removal');
+  assert.deepEqual(Array.from(editor.rows(), row => row.change), ['remove','']);
+  editor.forScript('python');
+  assert.equal(editor.manager,'npm', 'Preserve a pending change when switching scripts');
+  editor.restore(many.npm[0]);
+  assert.deepEqual(Array.from(editor.npm), many.npm);
+  assert.equal(editor.changed(),false, 'Undo restores the exact installed order and pins');
+  editor.add('react@19.2.0 @scope/thing@^2.3.4');
+  assert.deepEqual(Array.from(editor.rows(), row => row.change), ['update','','add']);
+  editor.add('@scope/thing');
+  assert.match(editor.notice,/已有/);
+  assert.equal(editor.npm[2],'@scope/thing@^2.3.4');
+  editor.restore(editor.rows()[0].installed);
+  assert.equal(editor.npm[0],'react@19.1.0');
+  assert.equal(editor.npm[2],'@scope/thing@^2.3.4');
+  editor.reset();
+  editor.forScript('python');
+  editor.input='Jinja2==3.1.5';
+  editor.forScript('javascript');
+  assert.equal(editor.manager,'pip');
+  editor.add();
+  assert.equal(editor.showStarter('jinja2'),false);
+  assert.equal(editor.needsNetwork('pip'),true);
+  assert.deepEqual(Array.from(editor.rows(), row => row.change), ['','add']);
+  editor.select('npm');
+  assert.equal(editor.needsNetwork('npm'),false);
+  assert.equal(editor.needsNetwork('pip'),true);
+  assert.deepEqual(many.npm, ['react@19.1.0','vue@3.5.13']);
+  const bundled = new LinuxPackageDraft();
+  bundled.addStarter('react');
+  assert.deepEqual([...bundled.npm], ['react@19.3.1','react-dom@19.3.1']);
+  assert.equal(packagePlan(bundled.plan()).npmMode, 'bundled');
+  assert.equal(bundled.needsNetwork(), false);
+  assert.equal(packageNeedsNetwork(packagePlan({npm:bundled.npm.slice().reverse(),pip:['test']})), true);
+  bundled.addStarter('vue');
+  assert.equal(bundled.needsNetwork(), true);
+  assert.equal(packagePlan(bundled.plan()).npmMode, undefined);
+  const pair = new LinuxPackageDraft();
+  pair.input = 'react@18.3.1';
+  pair.addStarter('react');
+  assert.deepEqual(Array.from(pair.npm), ['react@18.3.1', 'react-dom@18.3.1']);
+  pair.remove('react@18.3.1');
+  pair.addStarter('react');
+  assert.deepEqual(Array.from(pair.npm), ['react-dom@18.3.1', 'react@18.3.1']);
+  pair.input = 'bad/path';
+  pair.addStarter('vue');
+  assert.equal(pair.npm.length, 2);
+  assert.equal(pair.input, 'bad/path');
+  const miss = (stderr, exitCode=1) => linuxImportIssue(JSON.stringify({exitCode, stderr}));
+  assert.match(miss('✘ [ERROR] Could not resolve "react-dom/client"').message,/react-dom/);
+  assert.equal(miss('✘ [ERROR] Could not resolve "../style.css"').target,'inputs');
+  assert.equal(miss("Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/work/inputs/test/lib.mjs'").target,'inputs');
+  assert.equal(miss("Cannot find module '@org/pkg/client'").target,'npm');
+  assert.equal(miss("Cannot find package 'express' imported from /work/inputs/main.mjs").target,'npm');
+  assert.equal(miss("ModuleNotFoundError: No module named 'PIL'").target,'pip');
+  assert.equal(miss("Cannot find package 'bad;echo BAD'"),undefined);
+  assert.equal(miss("Cannot find package 'https://invalid.local/foo'"),undefined);
+  assert.equal(miss("Cannot find module 'test'",0),undefined);
+  assert.equal(miss("SyntaxError: missing ) after argument list"),undefined);
+  const helpDesk = new LinuxWorkbenchState();
+  helpDesk.bind('help','private');
+  helpDesk.script.source = 'unchanged';
+  helpDesk.openPackages('pip');
+  assert.equal(helpDesk.script.section, 'packages');
+  assert.equal(helpDesk.packages.manager,'pip');
+  helpDesk.packages.input = 'my-draft';
+  helpDesk.openPackages('npm');
+  assert.equal(helpDesk.packages.manager,'pip');
+  assert.equal(helpDesk.packages.input,'my-draft');
+  assert.equal(helpDesk.packages.count(),0);
+  assert.equal(helpDesk.script.source,'unchanged');
+  const fromFile = new LinuxPackageDraft();
+  fromFile.installFailed('npm error code E404');
+  assert.match(fromFile.error,/npm/);
+  assert.doesNotMatch(fromFile.error,/已保留|retained/);
+  draft.installFailed('npm error code ETIMEDOUT');
+  assert.match(draft.error,/超时|timed out/);
+  assert.match(draft.error,/已保留|retained/);
+  assert.equal(draft.log,'npm error code ETIMEDOUT');
+  draft.installFailed('No matching distribution found for pkg');
+  assert.match(draft.error,/wheel/);
+  fromFile.add('existing@2.0.0');
+  fromFile.importManifest(JSON.stringify({dependencies:{react:'^19.1.0', '@org/helpers':'~0.1.2'},
+    scripts:{install:'forbidden'}, devDependencies:{typescript:'5.8.0'}, registry:'ignored'}));
+  assert.equal(fromFile.npm.join(' '),'existing@2.0.0 react@^19.1.0 @org/helpers@~0.1.2');
+  for (const json of ['{', 'null', '{}', '{"dependencies":[]}', '{"dependencies":{"foo":3}}',
+    '{"dependencies":{"foo":"file:../foo"}}','{"dependencies":{"foo":"^1.0.0-beta"}}']) {
+    assert.throws(()=>fromFile.importManifest(json));
+    assert.equal(fromFile.npm.length,3);
+  }
+  fromFile.select('pip');
+  fromFile.importManifest('# inputs\r\nhumanize == 4.12.3 # note\nJinja2\n');
+  assert.equal(fromFile.pip.join(' '),'humanize==4.12.3 Jinja2');
+  for (const file of ['# only a comment','requests\n--index-url https://example.org','-r a.txt','test\nfoo>=1']) {
+    assert.throws(()=>fromFile.importManifest(file));
+    assert.equal(fromFile.pip.length,2);
+  }
+  const matches = (range,pin) => checkPackages({npm:['x@'+pin],pip:[]},{npm:['x@'+range],pip:[]});
+  for (const [range,pin] of [['^1.2.3','1.4.0'],['~1.2.3','1.2.9'],['^0.2.1','0.2.3'],['^0.0.4','0.0.4']]) {
+    matches(range,pin);
+  }
+  for (const [range,pin] of [['^1.2.3','2.0.0'],['~1.2.3','1.3.0'],['^0.2.1','0.3.0'],['^0.0.4','0.0.5'],
+    ['^1.2.3','1.2.2'],['^1.2.3','1.3.0-beta'],['~1.0.0','~1.0.0']]) {
+    assert.throws(()=>matches(range,pin));
+  }
+}
 
 async function main() {
+  webEditor();
+  packages();
   assert.equal(linuxDuration(875), '875 ms');
   assert.match(linuxDuration(11945), /^11\.9 /);
   for (const [name, expected] of [['python3', 'python'], ['PY', 'python'], ['sh', 'shell'], ['shell', 'shell'],
-    ['bash title', 'shell'], ['js', ''], ['console', ''], ['', '']]) {
+    ['bash title', 'shell'], ['js', 'javascript'], ['node', 'javascript'], ['tsx', 'tsx'], ['jsx', 'tsx'], ['typescript', 'tsx'], ['console', ''], ['', '']]) {
     const block = markdownBlocks('~~~' + name + '\nprint(42)\n~~~')[0];
     assert.equal(linuxCodeLanguage(block), expected);
   }
@@ -64,6 +383,10 @@ async function main() {
   assert.match(linuxQuote('Review', 'a'.repeat(9000) + 'end'), /end\n~~~$/);
   assert.equal(insertScriptKey('print', 5, 5, '()').cursor, 6);
   assert.equal(insertScriptKey('a猫b', 1, 2, '[]').text, 'a[猫]b');
+  assert.equal(insertScriptKey('div', 0, 3, '<>').text, '<div>');
+  assert.equal(insertScriptKey('', 0, 0, '<>').cursor, 1);
+  assert.equal(insertScriptKey('const s = ', 10, 10, '``').cursor, 11);
+  assert.equal(insertScriptKey('x ', 2, 2, '=>').cursor, 4);
   assert.equal(insertScriptKey('abc', 0, 0, 'Tab').text, '    abc');
   assert.equal(scriptLineLabel('single'), '1 行');
   assert.equal(scriptLineLabel('a\nb'), '2 行');
@@ -253,6 +576,56 @@ async function main() {
   assert.equal(desk.back(), false);
   desk.edit(script);
   const actions = new LinuxScriptActions(context, app, desk);
+  assert.match(await actions.readManifest('pkg/package.json'), /vue/);
+  await assert.rejects(actions.readManifest('invalid.txt'),/UTF-8/);
+  const demo = await actions.createWebProject();
+  assert.equal(demo.destination(),'web-poll-3/server.mjs');
+  assert.equal(demo.dirty(),false);
+  assert.equal(demo.writeVersion(demo.path),'web-version');
+  assert.equal(demo.webExample,true);
+  assert.equal(demo.filesOpen,false);
+  assert.equal(demo.job().language,'javascript');
+  assert.equal(demo.inputs,'web-poll-3/app.tsx\nweb-poll-3/style.css');
+  assert.match(demo.source,/tinybot-web/);
+  assert.match(projectFiles.get('web-poll-3/app.tsx'),/react-dom/);
+  assert.match(projectFiles.get('web-poll-3/style.css'),/\.choice/);
+  assert.equal(projectFiles.size,3);
+  const previews = new LinuxWorkbenchState();
+  previews.bind(desk.threadId,desk.workspaceId);
+  const preview = {status:'complete',previewContent:'<!doctype html><p>精简 🌟</p>'};
+  previews.start(preview,false,'index.tsx');
+  previews.finish(preview);
+  const savePage = (name, signal=new Cancellation()) => actions.exportPreview(previews,preview,name,signal);
+  await savePage('index.html');
+  assert.equal(projectFiles.get('index.html'),preview.previewContent);
+  await assert.rejects(savePage('index.html'),/already exists/);
+  await assert.rejects(savePage('index.tsx'),/html/);
+  const cancelledSave = new Cancellation();
+  cancelledSave.cancel();
+  await assert.rejects(savePage('cancelled.html',cancelledSave),RunCancelledError);
+  const runtime = kits.testPlatform.linuxRuntime;
+  const savedSettings = runtime.snapshot;
+  runtime.snapshot = () => ({settings:{allowOutput:false}});
+  await assert.rejects(savePage('denied.html'),/未获准/);
+  runtime.snapshot = savedSettings;
+  previews.selectedRun.web = true;
+  await assert.rejects(savePage('server.html'),/失效/);
+  previews.selectedRun.web = false;
+  previews.selectedRun.workspaceId = 'other';
+  await assert.rejects(savePage('foreign.html'),/失效/);
+  previews.selectedRun.workspaceId = desk.workspaceId;
+  const newer = {status:'complete',previewContent:'<p>newer</p>'};
+  previews.start(newer,false);
+  previews.finish(newer);
+  assert.equal(preview.previewContent,undefined);
+  await assert.rejects(savePage('expired.html'),/失效/);
+  assert.equal(projectFiles.size,4, 'No extra files from expired, denied, or conflicting exports');
+  demo.removeInput('web-poll-3/app.tsx');
+  assert.equal(demo.inputs,'web-poll-3/style.css');
+  assert.equal(demo.fileCount(),1);
+  assert.ok(projectFiles.has('web-poll-3/app.tsx'),'Removing a mapping does not delete the input');
+  demo.addInput('web-poll-3/app.tsx');
+  assert.equal(demo.fileCount(),2);
   const listing = await actions.listInputs('', new Cancellation(), 0);
   assert.deepEqual(Array.from(listing.entries, e => e.name), ['plot.csv']);
   assert.equal(listing.nextOffset, 3);

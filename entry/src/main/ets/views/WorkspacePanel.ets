@@ -5,6 +5,7 @@ import { AnimatedPage, PageEnterFrame } from '../common/AnimatedPage';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { KeyCode } from '@kit.InputKit';
 import { resultStep } from '../common/KeyboardShortcuts';
+import { linuxFileLanguage } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { SwipeRow } from '../common/SwipeRow';
 import { common } from '@kit.AbilityKit';
@@ -999,7 +1000,7 @@ export struct WorkspacePanel {
   }
 
   private canOpenScript(): boolean {
-    return this.linuxActions() && /\.(py|sh)$/i.test(this.selected) && !this.previewError && !!this.version &&
+    return this.linuxActions() && !!linuxFileLanguage(this.selected) && !this.previewError && !!this.version &&
       !this.selected.startsWith('attachments/');
   }
 

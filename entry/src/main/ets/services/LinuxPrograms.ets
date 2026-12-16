@@ -1,5 +1,6 @@
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
+import { LINUX_LANGUAGES, linuxFileLanguage } from '../model/LinuxLanguage';
 import { SkillData, skillPath } from '../model/Skills';
 import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
 import { Cancellation } from './Cancellation';
@@ -24,7 +25,7 @@ interface ProgramRequest extends LinuxFileOptions {
 }
 
 function invalid(): ToolFailure {
-  return new ToolFailure('INVALID_ARGUMENTS', 'Use language + source or a .py/.sh script (up to 32768 characters). ' +
+  return new ToolFailure('INVALID_ARGUMENTS', 'Use language + source or a .py/.sh/.js/.tsx script (up to 32768 characters). ' +
     'Only inline source without files or args can run in the live terminal.', 'fix_arguments');
 }
 
@@ -68,8 +69,9 @@ export function withLinuxJob(text: string, files: FileJobWorkspace, cancellation
   let language = request.language;
   let verify: (() => void) | undefined;
   if (script !== undefined) {
-    if (typeof script !== 'string' || !/\.(py|sh)$/i.test(script) || source !== undefined || language !== undefined) { throw invalid(); }
-    language = /\.py$/i.test(script) ? 'python' : 'shell';
+    if (typeof script !== 'string' || source !== undefined || language !== undefined) { throw invalid(); }
+    language = linuxFileLanguage(script);
+    if (!language) { throw invalid(); }
     if (skill !== undefined) {
       if (typeof skill !== 'string' || !skill || !script.startsWith('scripts/')) { throw invalid(); }
       try { skillPath(script); } catch (_) { throw invalid(); }
@@ -109,9 +111,12 @@ export function withLinuxJob(text: string, files: FileJobWorkspace, cancellation
 }
 
 function buildJob(request: ProgramRequest, language?: string, source?: string, verify?: () => void): LinuxJob {
-  if ((language !== 'python' && language !== 'shell') || typeof source !== 'string' || source.includes('\0') ||
+  if (!language || !LINUX_LANGUAGES.includes(language) || typeof source !== 'string' || source.includes('\0') ||
+    (language === 'tsx' && (request.outputPaths !== undefined || request.session === 'terminal' ||
+      (request.outputPath !== undefined && !/\.html?$/i.test(request.outputPath)))) ||
     !source.trim() || source.length > 32768) { throw invalid(); }
   const job: LinuxJob = { language: language, source: source, session: request.session, args: request.args, verify: verify,
     inputPath: request.inputPath, outputPath: request.outputPath, inputPaths: request.inputPaths, outputPaths: request.outputPaths };
+  if (request.script && (language === 'javascript' || language === 'tsx')) { job.entry = request.script; }
   return job;
 }

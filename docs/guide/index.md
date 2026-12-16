@@ -35,7 +35,7 @@
 | 找刚生成的文件，看看改了什么，保存到自己的文件夹 | [文件与工作区](/guide/files) |
 | 怎么新建 PPT、改图表和版式，或和助手一起审稿？ | [编辑 PowerPoint](/guide/files#编辑-powerpoint)、[和助手一起审演示稿](/guide/annotations#和助手一起审演示稿)、[让助手检查幻灯片截图](/guide/files#让助手检查幻灯片截图) |
 | 指着 Word 的一句话、表格的一个数或网页的一个按钮提问 | [给文件和网页加批注](/guide/annotations) |
-| 运行 Python 脚本、把脚本存成工具或用另一台设备访问网页 | [Linux 沙盒](/guide/linux) |
+| 预览 React 网页、启动 Node.js 服务、安装依赖或运行 Python 脚本 | [Linux 沙盒](/guide/linux) |
 | 让几条聊天共用一套资料，挂上本机或 NAS 文件夹 | [项目与共享工作区](/guide/projects)、[连接 WebDAV 文件夹](/guide/projects#把-webdav-文件夹放进项目) |
 | 查网页、找最新资料，或者用自己的 Skill 教助手做事 | [网页、搜索与 Skills](/guide/web-and-skills) |
 | 看未读邮件，或者使用其他服务提供的 MCP 工具 | [连接邮箱和 MCP 服务](/guide/connections) |

@@ -7,11 +7,14 @@ import native from 'libtinybot_sandbox.so';
 import { LogFields } from '../model/DiagnosticLog';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
+import { DEFAULT_LINUX_MIRROR, LINUX_MIRRORS, LinuxMirror } from '../model/LinuxMirrors';
+import { checkPackages, LinuxPackages, LinuxPackageSnapshot, packageNeedsNetwork, packagePlan } from '../model/LinuxPackages';
 import { ToolFailure, ToolResultError } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from './Cancellation';
+import { inflateBytes } from './Inflate';
 import { LinuxControl } from './LinuxControl';
 import { linuxImageSize, prepareLinuxImages } from './LinuxAssets';
-import { createLinuxDisks, LINUX_TREE_OFFSET, resetLinuxDisk } from './LinuxExchange';
+import { createLinuxDisks, LINUX_TREE_OFFSET, readLinuxBytes, resetLinuxDisk, writeLinuxBytes } from './LinuxExchange';
 import { LinuxWebOptions, validateWebOptions, verifyWebAddress, WEB_LOOPBACK, webUrl } from './LinuxWeb';
 import { LinuxSerial, LinuxSerialEvents, WebLaunch } from './LinuxSerial';
 import { LinuxWorkspace, LinuxWorkspaceScope } from './LinuxWorkspace';
@@ -23,6 +26,9 @@ const SETTINGS_KEY: string = 'settings';
 const PREWARM_KEY: string = 'prewarmInProgress';
 const EMBEDDED_CACHE: string = '/tinybot-linux-embedded-v3';
 export const LINUX_TIMEOUTS: number[] = [30, 60, 120, 300];
+// npm and pip can run sequentially on one emulated CPU. Only a user-started
+// install gets this budget. Ordinary jobs still use the configured limit.
+const PACKAGE_TIMEOUT_SECONDS: number = 1200;
 export const LINUX_MEMORY: number[] = [192, 256, 384];
 export const MIN_LINUX_MEMORY: number = 192;
 
@@ -37,6 +43,7 @@ export interface LinuxRuntimeSettings {
   readonly allowInput: boolean;
   readonly allowOutput: boolean;
   readonly allowNetwork: boolean;
+  readonly packageMirror: LinuxMirror;
   readonly timeoutSeconds: number;
   readonly startup: LinuxStartup;
   readonly memoryMiB: number;
@@ -47,6 +54,7 @@ export interface LinuxRuntimeSettingsUpdate {
   allowInput?: boolean;
   allowOutput?: boolean;
   allowNetwork?: boolean;
+  packageMirror?: LinuxMirror;
   timeoutSeconds?: number;
   startup?: LinuxStartup;
   memoryMiB?: number;
@@ -58,13 +66,23 @@ export interface LinuxJob extends LinuxFileOptions {
   language: string;
   source: string;
   args?: Object;
+  entry?: string;
   verify?: () => void | Promise<void>;
+  // Set only by the manual editor. HTML is never included in a tool receipt.
+  preview?: (html: string) => void;
 }
 
 interface ProjectSnapshot { stamp: string; key: string; }
+interface PackageInstall {
+  plan: LinuxPackages;
+  previous: string;
+  reuse?: LinuxPackageSnapshot;
+  starter?: ArrayBuffer;
+}
 interface GuestRequest {
-  language: string; source: string; args?: Object; webPort?: number; inputs?: LinuxFile[]; outputs?: string[];
+  language: string; source: string; args?: Object; entry?: string; webPort?: number; inputs?: LinuxFile[]; outputs?: string[];
   projectBytes?: number; projectKey?: string; mountBytes?: number;
+  packageBytes?: number; packageKey?: string;
 }
 interface GuestResponse {
   exitCode: number; stdout: string; stderr: string; truncated: boolean; error?: string; sizes?: number[];
@@ -109,7 +127,8 @@ export interface LinuxRuntimeSnapshot {
 
 class LinuxRuntime {
   private settings: LinuxRuntimeSettings = {
-    enabled: true, allowInput: true, allowOutput: true, allowNetwork: false, timeoutSeconds: 120, startup: 'on-demand', memoryMiB: 192
+    enabled: true, allowInput: true, allowOutput: true, allowNetwork: false, packageMirror: DEFAULT_LINUX_MIRROR,
+    timeoutSeconds: 120, startup: 'on-demand', memoryMiB: 192
   };
   private store?: preferences.Preferences;
   private prewarmPaused: boolean = false;
@@ -120,11 +139,11 @@ class LinuxRuntime {
   private history: LinuxJobStatus[] = [];
   private assetsReady: boolean = false;
   private memoryInUse?: number;
-  private networkAdapter: boolean = false;
   private networkInUse?: boolean;
   private memoryLimit: number = 0;
   private diskBytes: number = 0;
   private projectCache?: ProjectSnapshot;
+  private packageCache: string = '';
   private boot?: Promise<void>;
   private starting: boolean = false;
   private webAddress: string = '';
@@ -161,6 +180,7 @@ class LinuxRuntime {
       const settings: LinuxRuntimeSettings = {
         enabled: saved.enabled, allowInput: saved.allowInput, allowOutput: saved.allowOutput,
         allowNetwork: saved.allowNetwork === undefined ? false : saved.allowNetwork,
+        packageMirror: saved.packageMirror === undefined ? DEFAULT_LINUX_MIRROR : saved.packageMirror,
         timeoutSeconds: saved.timeoutSeconds, startup: saved.startup ?? 'on-demand', memoryMiB: saved.memoryMiB ?? 192
       };
       this.validate(settings);
@@ -195,7 +215,7 @@ class LinuxRuntime {
   private validate(settings: LinuxRuntimeSettings): void {
     if (!settings || typeof settings.enabled !== 'boolean' || typeof settings.allowInput !== 'boolean' ||
       typeof settings.allowOutput !== 'boolean' || typeof settings.allowNetwork !== 'boolean' ||
-      !LINUX_TIMEOUTS.includes(settings.timeoutSeconds) ||
+      !LINUX_MIRRORS.includes(settings.packageMirror) || !LINUX_TIMEOUTS.includes(settings.timeoutSeconds) ||
       !Number.isSafeInteger(settings.memoryMiB) || settings.memoryMiB < MIN_LINUX_MEMORY ||
       (settings.startup !== 'on-demand' && settings.startup !== 'prewarm')) {
       throw new Error(t('Linux 沙盒配置无效。'));
@@ -215,6 +235,7 @@ class LinuxRuntime {
       allowInput: update.allowInput ?? this.settings.allowInput,
       allowOutput: update.allowOutput ?? this.settings.allowOutput,
       allowNetwork: update.allowNetwork ?? this.settings.allowNetwork,
+      packageMirror: update.packageMirror ?? this.settings.packageMirror,
       timeoutSeconds: update.timeoutSeconds ?? this.settings.timeoutSeconds,
       startup: update.startup ?? this.settings.startup,
       memoryMiB: update.memoryMiB ?? this.settings.memoryMiB
@@ -223,12 +244,22 @@ class LinuxRuntime {
     this.validate(settings);
     await this.editWorkspace(async () => {
       const changePower = settings.enabled !== this.settings.enabled && this.memoryInUse !== undefined && !this.fault;
-      const changeNetwork = this.networkAdapter && settings.allowNetwork !== this.networkInUse && !this.fault;
+      const changeNetwork = this.networkInUse !== undefined && settings.allowNetwork !== this.networkInUse && !this.fault;
+      // A paused guest cannot reply. Synchronize on resume, including
+      // selections made while Linux was disabled.
+      const changeMirror = settings.enabled && this.memoryInUse !== undefined && !this.fault &&
+        (changePower || settings.packageMirror !== this.settings.packageMirror);
+      let mirrorAttempted = false;
       let linkChanged = false;
       let powerChanged = false;
       try {
         if (changeNetwork) { await this.control.setNetwork(settings.allowNetwork); linkChanged = true; }
         if (changePower) { await this.control.setRunning(settings.enabled); powerChanged = true; }
+        if (changeMirror) {
+          // If a reply is lost, the guest may already have switched.
+          mirrorAttempted = true;
+          await this.serial.setPackageMirror(settings.packageMirror);
+        }
         store.putSync(SETTINGS_KEY, JSON.stringify(settings));
         if (settings.startup === 'on-demand' && this.prewarmPaused) { store.putSync(PREWARM_KEY, false); }
         await store.flush();
@@ -239,8 +270,15 @@ class LinuxRuntime {
           store.putSync(PREWARM_KEY, this.prewarmPaused);
         }
         finally {
-          try { if (powerChanged) { await this.control.setRunning(this.settings.enabled); } }
-          finally { if (linkChanged) { await this.control.setNetwork(this.networkInUse === true); } }
+          try {
+            if (mirrorAttempted) { await this.serial.setPackageMirror(this.settings.packageMirror); }
+          } catch (failure) {
+            this.fail(failure as Error);
+            throw failure as Error;
+          } finally {
+            try { if (powerChanged) { await this.control.setRunning(this.settings.enabled); } }
+            finally { if (linkChanged) { await this.control.setNetwork(this.networkInUse === true); } }
+          }
         }
         throw error as Error;
       }
@@ -341,6 +379,7 @@ class LinuxRuntime {
       await fs.mkdir(dir);
       this.diskBytes = native.linuxStorageBytes(context.cacheDir);
       this.projectCache = undefined;
+      this.packageCache = '';
       await createLinuxDisks(dir, this.diskBytes, this.settings.startup === 'prewarm');
       const guard = !this.separateProcess && this.settings.startup === 'prewarm';
       if (guard) { await this.markPrewarm(true); }
@@ -353,6 +392,9 @@ class LinuxRuntime {
         }, (error: Error) => this.fail(error));
       } else { native.startEmbeddedLinux(dir, memory, network); }
       await this.control.connect(dir);
+      // -S keeps every vCPU paused. A failed disconnect must never fall
+      // through to cont, even on the first offline launch or prewarm.
+      if (!network) { await this.control.setNetwork(false); }
       Diagnostics.log('info', 'linux-runtime', 'control_ready', { elapsedMs: Date.now() - started });
       await this.serial.connect(dir + '/tty', startup, () => !!this.fault);
       Diagnostics.log('info', 'linux-runtime', 'serial_connected', { elapsedMs: Date.now() - started });
@@ -362,12 +404,14 @@ class LinuxRuntime {
       });
       await Promise.all([ready, this.control.setRunning(true)]);
       if (this.fault) { throw new Error(this.fault); }
+      if (this.settings.packageMirror !== DEFAULT_LINUX_MIRROR) {
+        await this.serial.setPackageMirror(this.settings.packageMirror);
+      }
       if (guard || this.prewarmPaused) {
         await this.markPrewarm(false);
         this.prewarmPaused = false;
       }
       this.memoryInUse = memory;
-      this.networkAdapter = network;
       this.networkInUse = network;
       Diagnostics.log('info', 'linux-runtime', 'guest_ready', { elapsedMs: Date.now() - started, networkEnabled: network });
     } catch (error) {
@@ -442,8 +486,9 @@ class LinuxRuntime {
     if (web) {
       validateWebOptions(web);
       if (job.session === 'terminal' || transfer.outputs.length) { throw new Error(t('Web 应用仅支持独立脚本和输入文件。')); }
-      if (!this.settings.allowNetwork) { throw new Error(t('请先在沙盒管理中允许联网。')); }
-      if (this.networkInUse === false) { throw new Error(t('联网设置将在应用重启后生效。')); }
+      if (web.address !== WEB_LOOPBACK && !this.settings.allowNetwork) {
+        throw new Error(t('局域网分享需要开启沙盒联网。'));
+      }
     }
     return this.withRuntime<LinuxReceipt>(parent, job, scope, async (signal) => {
       if (job.session === 'terminal' && (transfer.inputs.length || transfer.outputs.length)) {
@@ -455,13 +500,14 @@ class LinuxRuntime {
       if (transfer.outputs.length && (!this.settings.allowOutput || !files)) {
         throw new ToolFailure('PERMISSION_DENIED', t('Linux 沙盒未获准向工作区导出文件。'), 'check_permissions');
       }
-      if (web) { return this.serve(context, job, signal, transfer, files, output, web); }
+      if (web) { return this.serve(context, job, signal, transfer, files, output, web, scope); }
       return this.execute(context, job, signal, transfer, files, scope, output);
     }, web ? 'web' : job.session === 'terminal' ? 'terminal' : 'script');
   }
 
   private async serve(context: common.Context, job: LinuxJob, signal: Cancellation, transfer: LinuxTransfer,
-    files: StreamingJobWorkspace, output: ((frame: Uint8Array) => void) | undefined, options: LinuxWebOptions): Promise<LinuxReceipt> {
+    files: StreamingJobWorkspace, output: ((frame: Uint8Array) => void) | undefined, options: LinuxWebOptions,
+    scope?: LinuxWorkspaceScope): Promise<LinuxReceipt> {
     let attempted = false;
     let closed = false;
     let timer = -1;
@@ -485,7 +531,7 @@ class LinuxRuntime {
     } };
     try {
       // No implicit project directory, mounted folders or output publication for servers.
-      const receipt = await this.execute(context, job, signal, transfer, files, undefined, output, launch);
+      const receipt = await this.execute(context, job, signal, transfer, files, scope, output, launch);
       if (!this.webAddress) { throw new Error(t('脚本已退出，未检测到 Web 服务。')); }
       return receipt;
     } finally {
@@ -504,6 +550,43 @@ class LinuxRuntime {
         }
       }
     }
+  }
+
+  private async reactStarter(context: common.Context): Promise<ArrayBuffer> {
+    const bytes = await context.resourceManager.getRawFileContent('linux/react-starter.tar.gz');
+    if (bytes.length < 18) { throw new Error(t('依赖包不完整，请重新安装。')); }
+    const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(bytes.length - 4, true);
+    if (!size || size > 16 * 1024 * 1024) { throw new Error(t('依赖包超出可用空间。')); }
+    return inflateBytes(bytes.slice().buffer as ArrayBuffer, size, 'gzip');
+  }
+
+  // This entry point belongs to the native package editor. Neither model
+  // arguments nor an arbitrary guest file name can select the package store.
+  async installPackages(context: common.Context, scope: LinuxWorkspaceScope, packages: LinuxPackages, previous: string,
+    parent: Cancellation, output: (frame: Uint8Array) => void): Promise<void> {
+    checkPackages(packages);
+    const plan: LinuxPackages = { npm: packages.npm.slice(), pip: packages.pip.slice() };
+    const job: LinuxJob = { language: 'shell', source: 'exec /usr/bin/tinybot-pack', args: plan, outputPath: 'packages.tar' };
+    await this.withRuntime<void>(parent, job, scope, async (signal) => {
+      if (!this.settings.allowInput || !this.settings.allowOutput) { throw new Error(t('安装依赖需要工作区导入和导出权限。')); }
+      const workspace = new LinuxWorkspace(context, scope);
+      const installed = await workspace.packages();
+      if ((installed?.key ?? '') !== previous) { throw new Error(t('依赖已更改，请重试。')); }
+      const update = packagePlan(plan, installed);
+      if (packageNeedsNetwork(update) && !this.settings.allowNetwork) { throw new Error(t('请先在沙盒管理中允许联网。')); }
+      const starter = update.npmMode === 'bundled' ? await this.reactStarter(context) : undefined;
+      signal.check();
+      if (starter && !plan.pip.length) {
+        // This signed resource is already the exact archive the guest mounts.
+        // Publish it through the same atomic snapshot check without booting a VM.
+        await workspace.saveStarter(starter, plan, previous, signal);
+        return;
+      }
+      job.args = update;
+      const reuse = update.keep || update.pipMode || update.npmMode === 'update' || update.npmMode === 'prune';
+      await this.execute(context, job, signal, new LinuxTransfer(job), undefined, scope, output, undefined,
+        { plan: plan, previous: previous, reuse: reuse ? installed : undefined, starter: starter });
+    }, 'packages');
   }
 
   // A saved action has no implicit file authority, even inside a project.
@@ -561,7 +644,7 @@ class LinuxRuntime {
       if (outcome === 'failed') {
         message = failure.message.slice(0, 500);
         metrics.elapsedMs = Date.now() - started;
-        metrics.timeoutSeconds = this.settings.timeoutSeconds;
+        metrics.timeoutSeconds = task.kind === 'packages' ? PACKAGE_TIMEOUT_SECONDS : this.settings.timeoutSeconds;
         Diagnostics.log('warn', 'linux-runtime', 'job_failed', metrics, failure);
       }
       throw failure;
@@ -573,12 +656,15 @@ class LinuxRuntime {
   }
 
   private async execute(context: common.Context, job: LinuxJob, signal: Cancellation, transfer: LinuxTransfer, files?: StreamingJobWorkspace,
-    scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void, web?: WebLaunch): Promise<LinuxReceipt> {
+    scope?: LinuxWorkspaceScope, output?: (frame: Uint8Array) => void, web?: WebLaunch,
+    install?: PackageInstall): Promise<LinuxReceipt> {
     // Only the running ticket owns the guest channel. Never include these fields in a model receipt.
     const metrics = this.queue.running!.metrics!;
     const started = Date.now();
-    const request: GuestRequest = { language: job.language, source: job.source, args: job.args, webPort: web?.port };
-    if (transfer.outputs.length) { request.outputs = transfer.guestOutputs; }
+    const request: GuestRequest = { language: job.language, source: job.source, args: job.args, entry: job.entry, webPort: web?.port };
+    const preview = job.language === 'tsx' && !web && !transfer.outputs.length ? job.preview : undefined;
+    if (preview) { request.outputs = ['output']; }
+    else if (transfer.outputs.length) { request.outputs = transfer.guestOutputs; }
     const shared = job.session === 'terminal';
     const workspace = !shared && scope ? new LinuxWorkspace(context, scope) : undefined;
     await this.warmUp(context, signal);
@@ -586,7 +672,14 @@ class LinuxRuntime {
     metrics.bootMs = preparing - started;
     signal.check();
     const dir = context.cacheDir + EMBEDDED_CACHE;
-    const config = workspace && this.settings.allowInput ? await workspace.config() : undefined;
+    // Web services inherit the dependency library only. They never implicitly
+    // receive the user's project or folder mounts. Installers start empty.
+    const imports = workspace && this.settings.allowInput && !install ? workspace : undefined;
+    const config = imports && !web && job.language !== 'tsx' ? await imports.config() : undefined;
+    const packages = await imports?.packages();
+    if (packages) { request.packageKey = packages.key; }
+    const loadPackages = packages !== undefined && this.packageCache !== packages.key;
+    if (packages) { metrics.packageCacheHit = !loadPackages; }
     const persistent = scope?.project && config?.persistent && this.settings.allowOutput;
     // Only the active VM may reuse a base. Invalidate it before dispatch so
     // cancellation, a failed import or failed output publication forces a fresh copy.
@@ -607,7 +700,7 @@ class LinuxRuntime {
       metrics.projectCacheHit = reuse;
       this.projectCache = undefined;
     }
-    const exchange = !!(persistent || config?.mounts.length || transfer.inputs.length || transfer.outputs.length);
+    const exchange = !!(persistent || config?.mounts.length || loadPackages || transfer.inputs.length || request.outputs);
     metrics.diskExchange = exchange;
     const disk = exchange ? await fs.open(dir + '/exchange', fs.OpenMode.READ_WRITE) : undefined;
     try {
@@ -619,28 +712,54 @@ class LinuxRuntime {
           request.mountBytes = await workspace.packMounts(config.mounts, disk.fd, LINUX_TREE_OFFSET + (request.projectBytes ?? 0), signal);
         }
       }
+      const offset = LINUX_TREE_OFFSET + (request.projectBytes ?? 0) + (request.mountBytes ?? 0);
+      if (disk && imports && packages && loadPackages) {
+        await imports.packPackages(packages, disk.fd, offset, signal);
+        request.packageBytes = packages.bytes;
+      }
+      if (disk && workspace && install?.reuse) {
+        await workspace.packPackages(install.reuse, disk.fd, offset, signal);
+        request.inputs = [{ path: 'input', bytes: install.reuse.bytes }];
+      }
+      if (disk && install?.starter) {
+        const start = offset + (install.reuse?.bytes ?? 0);
+        if (start + install.starter.byteLength > this.diskBytes) { throw new Error(t('依赖包超出可用空间。')); }
+        await writeLinuxBytes(disk.fd, install.starter, start);
+        request.inputs = (request.inputs ?? []).concat([{ path: 'inputs/react.tar', bytes: install.starter.byteLength }]);
+      }
       if (disk && files && transfer.inputs.length) {
-        const offset = LINUX_TREE_OFFSET + (request.projectBytes ?? 0) + (request.mountBytes ?? 0);
-        request.inputs = await transfer.pack(files, disk.fd, offset, this.diskBytes, signal);
+        request.inputs = await transfer.pack(files, disk.fd, offset + (request.packageBytes ?? 0), this.diskBytes, signal);
       }
       signal.check();
-      if (disk && (request.projectBytes || request.mountBytes || request.inputs)) { await fs.fsync(disk.fd); }
+      if (disk && (request.projectBytes || request.mountBytes || request.packageBytes || request.inputs)) { await fs.fsync(disk.fd); }
       if (job.verify) { await job.verify(); }
       signal.check();
       const dispatch = Date.now();
       metrics.projectReadBytes = reuse ? 0 : request.projectBytes;
+      if (packages) { metrics.packageReadBytes = request.packageBytes ?? 0; }
       metrics.prepareMs = dispatch - preparing;
       this.terminalInUse = shared;
       let json: string;
       try {
         this.publish();
-        json = await this.serial.runJob(signal, this.settings.timeoutSeconds, shared, JSON.stringify(request), output, web);
+        if (loadPackages) { this.packageCache = ''; }
+        let launch = web;
+        if (web && packages && loadPackages) {
+          // A stopped server usually has no exit receipt. Its trusted listener
+          // notification already proves that the read-only base was mounted.
+          launch = { port: web.port, listen: (stop: (error: Error) => void) => {
+            this.packageCache = packages.key;
+            return web.listen(stop);
+          } };
+        }
+        json = await this.serial.runJob(signal, install ? PACKAGE_TIMEOUT_SECONDS : this.settings.timeoutSeconds,
+          shared, JSON.stringify(request), output, launch);
       }
       finally { metrics.executeMs = Date.now() - dispatch; this.terminalInUse = false; this.publish(); }
       signal.check();
       const publishing = Date.now();
       try {
-        return await this.finishJob(json, request, transfer, signal, disk?.fd, files, workspace, snapshot);
+        return await this.finishJob(json, request, transfer, signal, disk?.fd, files, workspace, snapshot, install, preview);
       } finally { metrics.publishMs = Date.now() - publishing; }
     } finally {
       const cleaning = Date.now();
@@ -653,7 +772,8 @@ class LinuxRuntime {
   }
 
   private async finishJob(json: string, request: GuestRequest, transfer: LinuxTransfer, signal: Cancellation, fd?: number,
-    files?: StreamingJobWorkspace, workspace?: LinuxWorkspace, snapshot?: ProjectSnapshot): Promise<LinuxReceipt> {
+    files?: StreamingJobWorkspace, workspace?: LinuxWorkspace, snapshot?: ProjectSnapshot, install?: PackageInstall,
+    preview?: (html: string) => void): Promise<LinuxReceipt> {
     const result = JSON.parse(json) as GuestResponse;
     const metrics = this.queue.running!.metrics!;
     metrics.guestSetupMs = result.guestSetupMs;
@@ -666,8 +786,34 @@ class LinuxRuntime {
       typeof result.truncated !== 'boolean') {
       throw new ToolFailure('INVALID_RESPONSE', 'Invalid Linux result.', 'inspect_result_before_retry');
     }
+    // Setup errors produce an error envelope above. An exit code means setup
+    // completed, even if compilation failed. Task writes stay in the overlay.
+    if (request.packageKey) { this.packageCache = request.packageKey; }
     const receipt: LinuxReceipt = { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated };
     if (receipt.exitCode !== 0) { throw new ToolResultError(JSON.stringify(receipt), 'EXECUTION_FAILED', 'fix_code'); }
+    if (preview) {
+      const size = result.sizes?.[0] ?? 0;
+      if (fd === undefined || !Array.isArray(result.sizes) || result.sizes.length !== 1 || !Number.isSafeInteger(size) ||
+        size <= 0 || result.projectBytes !== undefined || result.projectUnchanged !== undefined) {
+        throw new ToolFailure('INVALID_RESPONSE', t('未收到完整的 HTML 页面。'), 'inspect_result_before_retry');
+      }
+      if (size > 2 * 1024 * 1024) { throw new Error(t('页面超过 2 MiB，请导出 HTML 或启动 Web 应用。')); }
+      const html = new ArrayBuffer(size);
+      await readLinuxBytes(fd, html, LINUX_TREE_OFFSET);
+      signal.check();
+      preview(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(new Uint8Array(html)));
+      return receipt;
+    }
+    if (install) {
+      if (!workspace || fd === undefined || !Array.isArray(result.sizes) || result.sizes.length !== 1 ||
+        result.projectBytes !== undefined || result.projectUnchanged !== undefined) {
+        throw new ToolFailure('INVALID_RESPONSE', t('依赖包不完整，请重新安装。'), 'inspect_result_before_retry');
+      }
+      const resolved = JSON.parse(receipt.stdout) as LinuxPackages;
+      checkPackages(resolved, install.plan);
+      await workspace.savePackages(fd, result.sizes[0], resolved, install.previous, signal);
+      return receipt;
+    }
     const persistent = request.projectBytes !== undefined || request.projectKey !== undefined;
     const unchanged = result.projectUnchanged === true;
     if ((result.projectUnchanged !== undefined && (!unchanged || !snapshot)) ||

@@ -3,6 +3,7 @@ import { scriptLineLabel, scriptLines } from '../viewmodel/LinuxScript';
 import { IS_PC } from '../common/DeviceForm';
 import { Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
+import { linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 
 // The code surface stays dark in both appearance modes, like the terminal.
@@ -24,6 +25,31 @@ export class LinuxInk {
       case 'syntax-punctuation': return '#CED5D8';
       default: return LinuxInk.text;
     }
+  }
+}
+
+// Keep the one-second clock local. A tick should not refresh a transcript,
+// the embedded browser or the package list.
+@Component
+export struct LinuxProgressText {
+  @Prop startedAt: number = 0;
+  @Prop label: string = '';
+  @Prop dark: boolean = false;
+  @Prop compId: string = '';
+  @State private now: number = Date.now();
+  private timer: number = -1;
+
+  aboutToAppear(): void { this.timer = setInterval(() => { this.now = Date.now(); }, 1000); }
+  aboutToDisappear(): void { clearInterval(this.timer); }
+
+  private elapsed(): string {
+    const seconds = Math.max(0, Math.floor((this.now - this.startedAt) / 1000));
+    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }
+
+  build() {
+    Text(this.label + ' · ' + this.elapsed()).id(this.compId).fontSize(13)
+      .fontColor(this.dark ? LinuxInk.muted : $r('app.color.text_primary'))
   }
 }
 
@@ -71,7 +97,7 @@ export struct LinuxCodeReview {
   @Builder
   private bar(full: boolean) {
     Row({ space: Space.sm }) {
-      Text(this.language === 'python' ? 'Python' : 'Shell').fontFamily('monospace').fontSize(13)
+      Text(linuxLanguageLabel(this.language)).fontFamily('monospace').fontSize(13)
         .fontColor(LinuxInk.mint).layoutWeight(1)
       Text(scriptLineLabel(this.source)).fontSize(12).fontColor(LinuxInk.muted)
       IconButton({ icon: full ? $r('sys.symbol.xmark') : $r('sys.symbol.arrow_up_left_and_arrow_down_right'),

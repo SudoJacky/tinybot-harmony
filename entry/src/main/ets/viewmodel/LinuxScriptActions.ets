@@ -2,11 +2,14 @@ import { LinuxWebOptions } from '../services/LinuxWeb';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
+import lazy { BUILTIN_SKILL_DOCUMENTS } from '../model/BuiltinSkillCatalog';
 import { Diagnostics } from '../model/Diagnostics';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { ToolFailure, ToolResultError } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from '../services/Cancellation';
 import { LinuxTools } from '../services/LinuxTools';
+import { linuxRuntime } from '../services/LinuxRuntime';
+import { writeLinuxBytes } from '../services/LinuxExchange';
 import { NativeWorkspaceFiles } from '../services/NativeWorkspaceFiles';
 import { WorkspaceListing } from '../services/WorkspaceFiles';
 import { ChatViewModel } from './ChatViewModel';
@@ -51,6 +54,49 @@ export class LinuxScriptActions {
     return result;
   }
 
+  async readManifest(path: string): Promise<string> {
+    const bytes = await this.files.readJobInput(path, 128 * 1024, new Cancellation());
+    try { return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes); }
+    catch (_) { throw new Error(t('请使用 UTF-8 编码的依赖清单。')); }
+  }
+
+  async exportPreview(desk: LinuxWorkbenchState, execution: ToolExecutionViewModel, path: string,
+    signal: Cancellation): Promise<void> {
+    const run = desk.selectedRun;
+    if (!run || run.web || run.execution !== execution || desk.selected !== execution ||
+      run.threadId !== this.threadId || run.workspaceId !== this.workspaceId || execution.status !== 'complete' ||
+      !execution.previewContent) { throw new Error(t('预览已失效，请重新运行。')); }
+    if (!linuxRuntime.snapshot().settings.allowOutput) { throw new Error(t('Linux 沙盒未获准向工作区导出文件。')); }
+    if (!/\.html?$/i.test(path)) { throw new Error(t('请填写 .html 输出路径，留空可直接预览。')); }
+    // Save the bundle that was reviewed, even if the source or dependencies have since changed.
+    const html = new util.TextEncoder().encodeInto(execution.previewContent);
+    await this.files.createJobOutput(path, html, signal);
+  }
+
+  async createWebProject(): Promise<LinuxScript> {
+    const signal = new Cancellation();
+    const names = ['server.mjs', 'app.tsx', 'style.css'];
+    const example = BUILTIN_SKILL_DOCUMENTS.find((item) => item.name === 'linux');
+    const contents = names.map((name: string) => {
+      const source = example?.files.find((file) => file.path === 'references/poll/' + name)?.content;
+      if (!source) { throw new Error(t('找不到内置 Web 示例。')); }
+      return new util.TextEncoder().encodeInto(source);
+    });
+    const existing = new Set<string>(await this.files.jobOutputConflicts('web-poll', signal));
+    let folder = 'web-poll';
+    for (let n = 2; existing.has(folder); n++) { folder = 'web-poll-' + n; }
+    const paths = names.map((name: string) => folder + '/' + name);
+    // Use the same staged, create-only publication as multi-file job outputs.
+    await this.files.createJobOutputs(paths, signal, (i: number, fd: number) =>
+      writeLinuxBytes(fd, contents[i].buffer as ArrayBuffer, 0), async () => {});
+    const entry = await this.files.read(paths[0], signal);
+    const script = LinuxScript.fromFile(paths[0], entry.content, entry.version);
+    script.addInputs(paths.slice(1));
+    script.showCode();
+    script.webExample = true;
+    return script;
+  }
+
   async save(script: LinuxScript): Promise<void> {
     if (script.saving) { return; }
     const path = script.destination();
@@ -82,10 +128,10 @@ export class LinuxScriptActions {
     const tools = new LinuxTools(this.context, this.files, {
       id: this.workspaceId, project: this.project, threadId: this.threadId
     });
-    // Keep the draft name in the local history. The guest only receives the submitted source and file mappings.
-    desk.start(execution, web !== undefined, script.path.trim());
+    // A JS entry's relative location is also used for resolving explicitly selected imports.
+    desk.start(execution, web !== undefined, script.path.trim(), web?.hostPort, web?.guestPort);
     try {
-      execution.output = await tools.runScript(execution, new Cancellation(), web);
+      execution.output = await tools.runScript(execution, new Cancellation(), web, script.destination());
       execution.status = 'complete';
       return linuxArtifacts(execution.output).length > 0;
     } catch (error) {

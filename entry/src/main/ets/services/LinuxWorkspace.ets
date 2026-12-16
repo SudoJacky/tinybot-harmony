@@ -4,15 +4,19 @@ import { fileIo as fs, fileShare, fileUri } from '@kit.CoreFileKit';
 import native from 'libtinybot_sandbox.so';
 import { t } from '../model/I18n';
 import { LinuxAction, validateLinuxActions } from '../model/LinuxAction';
+import { checkPackages, LinuxPackages, LinuxPackageSnapshot, LINUX_PACKAGE_LIMIT } from '../model/LinuxPackages';
+import { LinuxPackageGraph } from '../model/LinuxPackageGraph';
+import { readPackageGraph } from './LinuxPackageArchive';
 import { withFileMutation } from './FileMutationQueue';
 import { SharedFolder, sharedFolderNameFromUri, uniqueSharedFolderName, validateSharedFolders } from '../model/SharedFolders';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { Cancellation } from './Cancellation';
 import { readBounded, writeBytes } from './FileBytes';
-import { copyLinuxBytes, LINUX_TREE_OFFSET, writeLinuxBytes } from './LinuxExchange';
+import { copyLinuxBytes, LINUX_TREE_OFFSET, readLinuxBytes, writeLinuxBytes } from './LinuxExchange';
 import { ProjectFolderAccess } from './ProjectFolderAccess';
 
 const LEGACY_ARCHIVE_BYTES: number = 7 * 1024 * 1024;
+const PACKAGE_HEADER: number = 16 * 1024;
 
 export interface LinuxWorkspaceScope { id: string; project: boolean; threadId?: string; }
 interface LegacyTreeEntry { path: string; data?: string; }
@@ -60,6 +64,7 @@ export class LinuxWorkspace {
   private scope: LinuxWorkspaceScope;
   private configPath: string;
   private actionsPath: string;
+  private packagesPath: string;
   private archivePath: string;
   private legacyPath: string;
 
@@ -68,6 +73,7 @@ export class LinuxWorkspace {
     this.scope = scope;
     const root = this.store.pathFor(scope.id);
     this.actionsPath = root + '/.tinybot-linux-actions.json';
+    this.packagesPath = root + '/.tinybot-linux-packages-v1';
     this.configPath = root + '/.tinybot-linux-settings.json';
     this.archivePath = root + '/.tinybot-linux-project.tree';
     this.legacyPath = root + '/.tinybot-linux-project.json';
@@ -94,6 +100,95 @@ export class LinuxWorkspace {
       validateLinuxActions(actions);
       const bytes = new util.TextEncoder().encodeInto(JSON.stringify(actions));
       await replace(this.actionsPath, (temporary) => writeBytes(temporary, bytes.buffer as ArrayBuffer));
+    });
+  }
+
+  // One atomic file contains both the resolved versions and the opaque tar.
+  // Never expand a guest path, link or executable on the host.
+  private async packageHeader(fd: number): Promise<LinuxPackageSnapshot> {
+    const info = await fs.stat(fd);
+    if (!info.isFile() || info.size <= PACKAGE_HEADER || info.size > PACKAGE_HEADER + LINUX_PACKAGE_LIMIT) {
+      throw new Error(t('依赖包不完整，请重新安装。'));
+    }
+    const bytes = new ArrayBuffer(PACKAGE_HEADER);
+    await readLinuxBytes(fd, bytes, 0);
+    const size = new DataView(bytes).getUint32(0, true);
+    if (!size || size > PACKAGE_HEADER - 4) { throw new Error(t('依赖包不完整，请重新安装。')); }
+    const json = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(new Uint8Array(bytes, 4, size));
+    const snapshot = JSON.parse(json) as LinuxPackageSnapshot;
+    checkPackages(snapshot, snapshot);
+    if (snapshot.bytes !== info.size - PACKAGE_HEADER || typeof snapshot.key !== 'string' ||
+      !/^[a-zA-Z0-9-]{1,64}$/.test(snapshot.key)) { throw new Error(t('依赖包不完整，请重新安装。')); }
+    return snapshot;
+  }
+
+  async packages(): Promise<LinuxPackageSnapshot | undefined> {
+    if (!await fs.access(this.packagesPath)) { return undefined; }
+    const file = await fs.open(this.packagesPath, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);
+    try { return await this.packageHeader(file.fd); }
+    finally { await fs.close(file); }
+  }
+
+  async packageGraph(key: string, npm: boolean, signal: Cancellation): Promise<LinuxPackageGraph> {
+    const file = await fs.open(this.packagesPath, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);
+    try {
+      const snapshot = await this.packageHeader(file.fd);
+      if (snapshot.key !== key) { throw new Error(t('依赖已更改，请重试。')); }
+      return await readPackageGraph(file.fd, PACKAGE_HEADER, snapshot, npm, signal);
+    } finally { await fs.close(file); }
+  }
+
+  async packPackages(snapshot: LinuxPackageSnapshot, fd: number, offset: number, signal: Cancellation): Promise<void> {
+    const file = await fs.open(this.packagesPath, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);
+    try {
+      const current = await this.packageHeader(file.fd);
+      if (current.key !== snapshot.key || current.bytes !== snapshot.bytes) { throw new Error(t('依赖已更改，请重试。')); }
+      if (current.bytes > (await fs.stat(fd)).size - offset) { throw new Error(t('依赖包超出可用空间。')); }
+      await copyLinuxBytes(file.fd, fd, PACKAGE_HEADER, offset, current.bytes, signal);
+    } finally { await fs.close(file); }
+  }
+
+  async savePackages(source: number, size: number, packages: LinuxPackages, previous: string, signal: Cancellation): Promise<void> {
+    if (size > (await fs.stat(source)).size - LINUX_TREE_OFFSET) { throw new Error(t('依赖包超出可用空间。')); }
+    await this.publishPackages(size, packages, previous, signal, (target: number) =>
+      copyLinuxBytes(source, target, LINUX_TREE_OFFSET, PACKAGE_HEADER, size, signal));
+  }
+
+  async saveStarter(bytes: ArrayBuffer, packages: LinuxPackages, previous: string, signal: Cancellation): Promise<void> {
+    await this.publishPackages(bytes.byteLength, packages, previous, signal, (target: number) =>
+      writeLinuxBytes(target, bytes, PACKAGE_HEADER));
+  }
+
+  private async publishPackages(size: number, packages: LinuxPackages, previous: string, signal: Cancellation,
+    write: (target: number) => Promise<void>): Promise<void> {
+    if (!Number.isSafeInteger(size) || size <= 0 || size > LINUX_PACKAGE_LIMIT) { throw new Error(t('依赖包超出可用空间。')); }
+    checkPackages(packages, packages);
+    const snapshot: LinuxPackageSnapshot = { key: util.generateRandomUUID(), bytes: size, npm: packages.npm, pip: packages.pip };
+    const data = new util.TextEncoder().encodeInto(JSON.stringify(snapshot));
+    if (data.length > PACKAGE_HEADER - 4) { throw new Error(t('依赖包超出可用空间。')); }
+    const header = new ArrayBuffer(PACKAGE_HEADER);
+    new DataView(header).setUint32(0, data.length, true);
+    new Uint8Array(header).set(data, 4);
+    await this.preparePath();
+    await withFileMutation(this.packagesPath, async () => {
+      if (((await this.packages())?.key ?? '') !== previous) { throw new Error(t('依赖已更改，请重试。')); }
+      await replace(this.packagesPath, async (temporary) => {
+        const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+        try {
+          await writeLinuxBytes(file.fd, header, 0);
+          signal.check();
+          await write(file.fd);
+          await fs.fsync(file.fd);
+        } finally { await fs.close(file); }
+        signal.check();
+      });
+    });
+  }
+
+  async clearPackages(previous?: string): Promise<void> {
+    await withFileMutation(this.packagesPath, async () => {
+      if (previous !== undefined && (await this.packages())?.key !== previous) { throw new Error(t('依赖已更改，请重试。')); }
+      if (await fs.access(this.packagesPath)) { await fs.unlink(this.packagesPath); }
     });
   }
 

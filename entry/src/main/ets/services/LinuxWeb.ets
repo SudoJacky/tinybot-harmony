@@ -35,14 +35,20 @@ export function validateWebOptions(options: LinuxWebOptions): void {
   }
 }
 
-export async function webOptions(host: string, guest: string, lan: boolean): Promise<LinuxWebOptions> {
+export function localWebOptions(host: string, guest: string): LinuxWebOptions {
   if (!validWebPort(host) || !validWebPort(guest)) {
     throw new Error(t('端口必须是 1024 到 65535 之间的整数。'));
   }
-  const network = lan ? await defaultLanNetwork() : undefined;
+  return { address: WEB_LOOPBACK, hostPort: Number(host), guestPort: Number(guest) };
+}
+
+export async function webOptions(host: string, guest: string, lan: boolean): Promise<LinuxWebOptions> {
+  const local = localWebOptions(host, guest);
+  if (!lan) { return local; }
+  const network = await defaultLanNetwork();
   const options: LinuxWebOptions = {
-    address: lan ? network?.address ?? '' : WEB_LOOPBACK, netId: network?.netId,
-    hostPort: Number(host), guestPort: Number(guest)
+    address: network?.address ?? '', netId: network?.netId,
+    hostPort: local.hostPort, guestPort: local.guestPort
   };
   validateWebOptions(options);
   return options;

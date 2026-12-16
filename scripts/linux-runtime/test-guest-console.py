@@ -21,6 +21,12 @@ last_input_key = runpy.run_path(str(Path(__file__).with_name("guest-console.py")
 
 
 class ConsoleInputTest(unittest.TestCase):
+    def test_reject_mirror_paths_before_touching_disk(self):
+        select_mirror = runpy.run_path(str(Path(__file__).with_name("guest-console.py")))["select_mirror"]
+        for value in ("", None, 4, "../official", "https://example.com", ["aliyun"], {"key": "official"}):
+            with self.assertRaisesRegex(ValueError, "unknown Linux package mirror"):
+                select_mirror(value)
+
     def test_cursor_replies_mixed_with_edits(self):
         report = re.compile(rb"\x1b\[\d+;\d+R")
         pieces = (b"abc", b"\0", b"\r", b"\x03", b"R", b"\x1b[24;80R",

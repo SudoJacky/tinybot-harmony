@@ -3,7 +3,7 @@ import { t } from '../model/I18n';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from './Cancellation';
 
-export type LinuxTaskKind = 'script' | 'terminal' | 'web' | 'action' | 'self-test';
+export type LinuxTaskKind = 'script' | 'terminal' | 'web' | 'action' | 'self-test' | 'packages';
 
 export interface LinuxTask {
   id: number;

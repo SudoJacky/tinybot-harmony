@@ -16,6 +16,8 @@ export function linuxCodeLanguage(block: MarkdownBlock): string {
   const name = block.rows[0][0].split(/\s+/, 1)[0].toLowerCase();
   if (['py', 'python', 'python3'].includes(name)) { return 'python'; }
   if (['sh', 'shell', 'ash', 'bash'].includes(name)) { return 'shell'; }
+  if (['js', 'javascript', 'node', 'nodejs', 'mjs', 'cjs'].includes(name)) { return 'javascript'; }
+  if (['tsx', 'jsx', 'ts', 'typescript'].includes(name)) { return 'tsx'; }
   return '';
 }
 

@@ -44,9 +44,9 @@ inline bool LinuxMemorySupported(int memoryMiB)
     return memoryMiB >= 192 && memoryMiB <= LinuxMemoryLimitMiB();
 }
 
-inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int memoryMiB, bool network)
+inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int memoryMiB)
 {
-    const auto assets = dir.substr(0, dir.rfind('/')) + "/tinybot-linux-assets-v9-fast";
+    const auto assets = dir.substr(0, dir.rfind('/')) + "/tinybot-linux-assets-v10-web";
     std::vector<std::string> options = {
         "tinybot-linux", "-no-user-config", "-nodefaults",
         "-machine", "virt,gic-version=2", "-accel", "tcg,thread=single,tb-size=" + std::to_string(LINUX_TB_MIB),
@@ -55,23 +55,25 @@ inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int me
         "-device", "virtio-serial-pci,id=ttybus,addr=7",
         "-device", "virtserialport,bus=ttybus.0,nr=1,chardev=terminal,name=tinybot.terminal", "-monitor", "none",
         "-kernel", assets + "/kernel", "-append",
-        std::string("root=/dev/vda ro rootwait console=tty0 init=/linux-init panic=1") + (network ? " tinybot.network=1" : ""),
-        "-drive", "if=none,id=root,format=qcow2,readonly=on,file=" + assets + "/root-v9-fast.qcow2",
+        "root=/dev/vda ro rootwait console=tty0 init=/linux-init panic=1",
+        "-drive", "if=none,id=root,format=qcow2,readonly=on,file=" + assets + "/root-v10-web.qcow2",
         "-device", "virtio-blk-pci,drive=root,addr=4",
         "-drive", "if=none,id=job,format=raw,file=" + dir + "/exchange",
         "-device", "virtio-blk-pci,drive=job,addr=5",
         "-drive", "if=none,id=workspace,format=raw,discard=unmap,file=" + dir + "/workspace",
         "-device", "virtio-blk-pci,drive=workspace,addr=6",
+        "-drive", "if=none,id=shell,format=raw,discard=unmap,file=" + dir + "/terminal",
+        "-device", "virtio-blk-pci,drive=shell,addr=9",
+        // Direct kernel boot has no PCI option ROMs. Start paused so an offline
+        // guest cannot send any traffic before the host disconnects the link.
+        "-netdev", "user,id=tinybot-net,ipv6=off",
+        "-device", "virtio-net-pci,netdev=tinybot-net,addr=8,romfile=",
+        // Only an explicit loopback host forward can reach this interface.
+        // Slirp's restricted backend refuses guest-initiated connections.
+        "-netdev", "user,id=tinybot-local,net=192.0.2.0/24,ipv6=off,restrict=on",
+        "-device", "virtio-net-pci,netdev=tinybot-local,addr=a,romfile=",
         "-S", "-no-reboot", "-no-shutdown", "-qmp", "unix:" + dir + "/qmp,server=on,wait=off"
     };
-    if (network) {
-        // Direct kernel boot has no PCI option ROMs. A missing default NIC ROM can make
-        // QEMU call exit() inside the phone app before the monitor is available.
-        options.insert(options.end(), {"-netdev", "user,id=tinybot-net,ipv6=off",
-            "-device", "virtio-net-pci,netdev=tinybot-net,addr=8,romfile="});
-    } else {
-        options.insert(options.end(), {"-nic", "none"});
-    }
     std::vector<char *> argv;
     for (auto &option : options) argv.push_back(option.data());
     argv.push_back(nullptr);

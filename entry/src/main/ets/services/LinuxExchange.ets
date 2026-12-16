@@ -21,6 +21,7 @@ async function createDisk(path: string, bytes: number, warmShellTools: boolean =
 export async function createLinuxDisks(dir: string, bytes: number, warmShellTools: boolean): Promise<void> {
   await createDisk(dir + '/exchange', bytes, warmShellTools);
   await createDisk(dir + '/workspace', bytes);
+  await createDisk(dir + '/terminal', Math.min(bytes, 1024 * 1024 * 1024));
 }
 
 export async function resetLinuxDisk(fd: number, bytes: number): Promise<void> {
@@ -37,7 +38,7 @@ export async function writeLinuxBytes(fd: number, bytes: ArrayBuffer, offset: nu
   }
 }
 
-async function readAt(fd: number, buffer: ArrayBuffer, offset: number): Promise<void> {
+export async function readLinuxBytes(fd: number, buffer: ArrayBuffer, offset: number): Promise<void> {
   const size = buffer.byteLength;
   let read = await fs.read(fd, buffer, { offset: offset });
   if (read <= 0) { throw new Error('Incomplete Linux receipt'); }
@@ -62,7 +63,7 @@ export async function copyLinuxBytes(source: number, destination: number, source
     // Every write is awaited. Only the shorter last chunk needs another buffer.
     const remaining = length - copied;
     if (remaining < bytes.byteLength) { bytes = new ArrayBuffer(remaining); }
-    await readAt(source, bytes, sourceOffset + copied);
+    await readLinuxBytes(source, bytes, sourceOffset + copied);
     signal.check();
     await writeLinuxBytes(destination, bytes, destinationOffset + copied);
     copied += bytes.byteLength;

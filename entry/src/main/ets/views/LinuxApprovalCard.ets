@@ -3,6 +3,7 @@ import { Chevron } from '../common/Chevron';
 import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
+import { linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { ReviewedScript, ToolApproval } from '../services/ToolApproval';
 import { LinuxInk, LinuxSource } from './LinuxSource';
@@ -62,7 +63,7 @@ struct ScriptRequest {
       }.width('100%').constraintSize({ maxHeight: '30%' }).scrollBar(BarState.Auto)
       Column() {
         Row() {
-          Text(this.script.language === 'python' ? 'Python' : 'Shell').fontFamily('monospace').fontSize(13).fontColor(LinuxInk.mint)
+          Text(linuxLanguageLabel(this.script.language)).fontFamily('monospace').fontSize(13).fontColor(LinuxInk.mint)
           Blank()
           Text(scriptLineLabel(this.script.source)).fontSize(12).fontColor(LinuxInk.muted)
         }.width('100%').padding(Space.md).backgroundColor(LinuxInk.bar)
@@ -80,7 +81,7 @@ struct ScriptRequest {
           .fontColor($r('app.color.text_secondary')).width('100%')
         Button() {
           Row({ space: Space.sm }) {
-            Text(this.script.language === 'python' ? 'Py' : 'sh').fontFamily('monospace').fontSize(13).fontColor(LinuxInk.mint)
+            Text(this.script.language === 'python' ? 'Py' : this.script.language === 'shell' ? 'sh' : linuxLanguageLabel(this.script.language)).fontFamily('monospace').fontSize(13).fontColor(LinuxInk.mint)
             Text(this.script.source.trimStart()).fontFamily('monospace').fontSize(13).lineHeight(18).fontColor(LinuxInk.text)
               .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(t('详情')).fontSize(Font.caption).fontColor(LinuxInk.mint)

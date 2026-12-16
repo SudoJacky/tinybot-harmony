@@ -395,10 +395,9 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
   const runtime = {available:true,settings:{enabled:true,allowNetwork:false},queued:[]};
   const page = Object.assign(new WebPanel(), { script:editor,appearance:{},writable:true,visible:true,runtime,
     onFocusChange() {}, onStart: options => starts.push(options),getUIContext:()=>({showAlertDialog:d=>dialogs.push(d)}) });
-  assert.match(page.blocked(),/沙盒管理/);
-  runtime.settings.allowNetwork = true; runtime.networkInUse = false;
-  assert.match(page.blocked(),/重新打开/);
-  runtime.networkInUse = true; runtime.running = {};
+  assert.equal(page.blocked(),'', 'Loopback works with sandbox networking disabled');
+  runtime.settings.enabled = false; assert.match(page.blocked(),/已停用/);
+  runtime.settings.enabled = true; runtime.running = {};
   assert.match(page.blocked(),/停止当前任务/);
   runtime.running = undefined; assert.equal(page.blocked(),'');
   editor.insertWebExample();
@@ -406,6 +405,11 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
   assert.equal(editor.webExample,true); assert.equal(editor.webGuest,'8000');
   assert.equal(editor.path,'server.py');
   await page.start(false); assert.equal(starts[0].address,'127.0.0.1'); assert.equal(dialogs.length,0);
+  assert.equal(runtime.settings.allowNetwork,false);
+  await page.start(true);
+  assert.match(editor.error,/局域网分享需要开启沙盒联网/);
+  assert.equal(starts.length,1); assert.equal(dialogs.length,0);
+  runtime.settings.allowNetwork = true;
   editor.outputs='result.json'; await page.start(false); assert.match(editor.error,/输入文件/); editor.outputs='';
   for (const choice of ['dismiss','cancel','changed','ports','accept','closed']) {
     const pending = page.start(true);
@@ -424,7 +428,48 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
     assert.equal(starts.length,['accept','closed'].includes(choice)?2:1);
   }
   assert.equal(starts[1].address,'192.168.1.20');
-  console.log('PASS web app example, local launch, LAN consent, changed scripts, cancellation and closed views');
+  console.log('PASS web app example, offline local launch, LAN consent, changed scripts, cancellation and closed views');
+  const Files = native('LinuxScriptFiles','LinuxScriptFiles',['expanded','update'],{});
+  const fields = Object.assign(new Files(),{script:editor});
+  assert.equal(fields.expanded('args'),false);
+  assert.equal(fields.expanded('outputs'),false);
+  fields.update('outputs','report.csv');
+  assert.equal(fields.expanded('outputs'),true,'A newly populated field opens on a wide editor');
+  fields.outputsOpen = false;
+  assert.equal(fields.expanded('outputs'),false);
+  assert.equal(editor.outputs,'report.csv');
+  fields.update('outputs','');
+  fields.argsOpen = false;
+  fields.update('args','not-json');
+  assert.equal(fields.expanded('args'),true,'An invalid field cannot be hidden');
+
+  const launches = [];
+  const ScriptEditor = native('LinuxScriptEditor','LinuxScriptEditor',['run','runLabel'],{
+    t: text => text,
+    localWebOptions: (host,guest) => {
+      if (host === '0') throw new Error('Invalid port');
+      return {host,guest};
+    }
+  });
+  const controls = Object.assign(new ScriptEditor(),{script:editor,split:false,
+    getUIContext:()=>({getFocusController:()=>({clearFocus(){}})}),onRun:options=>launches.push(options)});
+  controls.run();
+  assert.equal(editor.filesOpen,true);
+  assert.equal(launches.length,0);
+  fields.update('args','{}');
+  assert.equal(controls.runLabel(),'本机启动');
+  controls.run();
+  assert.deepEqual(launches,[{host:'8080',guest:'8000'}]);
+  assert.equal(editor.filesOpen,false);
+  editor.webHost = '0';
+  controls.run();
+  assert.equal(editor.section,'web');
+  assert.equal(editor.error,'Invalid port');
+  assert.equal(launches.length,1);
+  editor.showCode();
+  controls.run(false);
+  assert.equal(launches[1],undefined,'Standalone run does not start a server');
+  console.log('PASS file disclosures, invalid field recovery and one-tap local server controls');
   const { ToolApproval, requestScript } = from('services/ToolApproval');
   const { Cancellation } = from('services/Cancellation');
   const FilePreview = native('HtmlFilePreview','HtmlFilePreview',['review','aboutToDisappear'], {

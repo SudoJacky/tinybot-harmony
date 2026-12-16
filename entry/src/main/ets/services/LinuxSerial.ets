@@ -1,14 +1,20 @@
 import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { socket } from '@kit.NetworkKit';
+import { LinuxMirror } from '../model/LinuxMirrors';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation } from './Cancellation';
 
-const READY: number[] = [84, 66, 67, 51]; // TBC3
+const READY: number[] = [84, 66, 67, 53]; // TBC5
 const ENVELOPE: number = 8;
 const MAX_ENVELOPE: number = 2 * 1024 * 1024;
 const CHUNK: number = 16384;
 const INPUT_LIMIT: number = 128 * 1024;
+
+interface MirrorCommand {
+  packageMirror: LinuxMirror;
+  error?: string;
+}
 
 export interface WebLaunch {
   port: number;
@@ -173,6 +179,17 @@ export class LinuxSerial {
     this.stopping = true;
     this.jobDone?.(error);
     this.events.failed(error);
+  }
+
+  // Reuse the acknowledged request channel. The supervisor handles this
+  // command directly, without sending a byte of shell input.
+  async setPackageMirror(mirror: LinuxMirror): Promise<void> {
+    const command: MirrorCommand = { packageMirror: mirror };
+    const response = await this.runJob(new Cancellation(), 15, false, JSON.stringify(command));
+    const result = JSON.parse(response) as MirrorCommand;
+    if (result?.packageMirror !== mirror) {
+      throw new Error(result?.error ?? 'Unexpected Linux mirror response');
+    }
   }
 
   async runJob(signal: Cancellation, seconds: number, shared: boolean, request: string,

@@ -16,8 +16,8 @@ import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionVie
 import { LinuxScript } from '../viewmodel/LinuxScript';
 import { LinuxWebLink } from './LinuxWebPanel';
 import { LinuxScriptEditor } from './LinuxScriptEditor';
-import { InputListing } from './LinuxScriptFiles';
-import { LinuxRecord, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview, linuxArtifacts, linuxDuration, linuxLanguage, linuxReceiptQuote, linuxRecords } from '../viewmodel/LinuxWorkbenchState';
+import { InputListing, ManifestReader } from './LinuxScriptFiles';
+import { LinuxImportIssue, LinuxRecord, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview, linuxArtifacts, linuxDuration, linuxImportIssue, linuxLanguage, linuxReceiptQuote, linuxRecords } from '../viewmodel/LinuxWorkbenchState';
 import { LinuxConsolePanel } from './LinuxConsolePanel';
 import { LinuxToolSheet } from './LinuxToolRow';
 
@@ -28,11 +28,14 @@ struct TaskDetail {
   @Prop canAsk: boolean = false;
   @Prop writable: boolean = false;
   @Prop manual: boolean = false;
+  @Prop served: boolean = false;
   @Prop scriptPath: string = '';
   @Prop showBack: boolean = false;
+  onPackages: (manager: string) => void = () => {};
   onFocusChange: (focused: boolean) => void = () => {};
   onEdit: (script: LinuxScript) => void = () => {};
   onRun: (script: LinuxScript) => void = () => {};
+  onExport: (script: LinuxScript) => void = () => {};
   onAsk: (text: string) => void = () => {};
   @State private runtime: LinuxRuntimeSnapshot = linuxRuntime.snapshot();
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
@@ -51,6 +54,11 @@ struct TaskDetail {
       task.callId === this.execution.call.id;
   }
 
+  private address(): string {
+    return this.matches(this.runtime.running) && this.runtime.running?.kind === 'web' && !this.runtime.stopping &&
+      !this.runtime.fault ? this.runtime.webAddress : '';
+  }
+
   private queuePosition(): number { return this.runtime.queued.findIndex((item) => this.matches(item)); }
 
   private task(): LinuxTask | undefined {
@@ -58,6 +66,7 @@ struct TaskDetail {
   }
 
   private status(): string {
+    if (this.served && this.execution.status === 'interrupted') { return t('已停止'); }
     if (this.matches(this.runtime.running) && this.runtime.running?.kind === 'web' && !this.runtime.stopping) {
       return this.runtime.webAddress ? t('Web 应用运行中') : t('正在启动 Web 应用');
     }
@@ -69,20 +78,46 @@ struct TaskDetail {
 
   private waitingMessage(): string {
     if (this.queuePosition() >= 0) { return t('排队中 · 第 {0} 项', [this.queuePosition() + 1]); }
-    if (this.matches(this.runtime.running) && this.runtime.starting && !this.runtime.stopping) {
+    const task = this.runtime.running;
+    if (!task || !this.matches(task) || this.runtime.stopping || this.runtime.webAddress) { return ''; }
+    if (this.runtime.starting) {
       return this.runtime.assetsReady ? t('正在启动 Linux') : t('正在准备 Linux 镜像');
     }
+    if (task.language === 'tsx') { return t('正在打包网页'); }
+    if (task.language === 'javascript') { return t('正在运行 Node.js'); }
+    if (task.kind === 'web') { return t('等待服务监听端口'); }
     return '';
   }
 
-  private useScript(repeat: boolean): void {
+  private useScript(action: 'edit' | 'inputs' | 'repeat' | 'export'): void {
     try {
       const script = LinuxScript.fromCommand(commandFrom(this.execution.call.function.arguments));
       script.path = this.scriptPath;
-      if (repeat && this.manual) { this.onRun(script); }
-      else { this.onEdit(script); }
+      script.filesOpen = action === 'inputs';
+      if (action === 'export') { this.onExport(script.htmlExport()); }
+      else if (action === 'repeat' && this.manual) { this.onRun(script); }
+      else {
+        if (action === 'repeat' && this.served) { script.section = 'web'; }
+        this.onEdit(script);
+      }
     } catch (error) {
       this.getUIContext().getPromptAction().showToast({ message: (error as Error).message, systemMaterial: this.appearance.surface });
+    }
+  }
+
+  @Builder
+  private importHelp(issue?: LinuxImportIssue) {
+    if (issue) {
+      Row({ space: Space.md }) {
+        Text(issue.message).fontSize(Font.small).lineHeight(20).fontColor($r('app.color.text_primary'))
+          .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        Button(issue.target === 'inputs' ? t('文件和参数') : t('工作区依赖')).id('linux-task-imports')
+          .attributeModifier(Btn.tonalSmall).height(IS_PC ? 34 : 44)
+          .onClick(() => {
+            if (issue.target === 'inputs') { this.useScript('inputs'); }
+            else { this.onPackages(issue.target); }
+          })
+      }.width('100%')
     }
   }
 
@@ -120,9 +155,13 @@ struct TaskDetail {
         if (this.showBack) {
           IconButton({ chevron: 'left', label: t('执行记录'), compId: 'linux-tasks-back', diameter: IS_PC ? 32 : 44, onTap: this.onBack })
         }
-        LinuxComputerIcon({ status: this.execution.status, iconSize: 36 })
-        Text(this.status()).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.address()) {
+          LinuxWebLink({ url: this.address() }).layoutWeight(1)
+        } else {
+          LinuxComputerIcon({ status: this.execution.status, iconSize: 36 })
+          Text(this.status()).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
         if (this.canAsk) {
           IconButton({ icon: $r('sys.symbol.text_bubble_left_2'), iconSize: 17, label: t('请助手分析结果'),
             compId: 'linux-task-ask', diameter: IS_PC ? 32 : 44, onTap: () => this.onAsk(linuxReceiptQuote(this.execution)) })
@@ -139,21 +178,24 @@ struct TaskDetail {
             })
         } else if (this.writable && this.execution.status !== 'running' && commandFrom(this.execution.call.function.arguments).source) {
           IconButton({ icon: $r('sys.symbol.square_and_pencil'), iconSize: 17, label: t('编辑脚本'),
-            compId: 'linux-task-edit', diameter: IS_PC ? 32 : 44, onTap: () => this.useScript(false) })
-          if (this.manual) {
-            IconButton({ icon: $r('sys.symbol.arrow_clockwise'), label: t('重新运行'), iconSize: 17,
+            compId: 'linux-task-edit', diameter: IS_PC ? 32 : 44, onTap: () => this.useScript('edit') })
+          if (this.manual || this.served) {
+            IconButton({ icon: this.execution.previewContent ? $r('sys.symbol.play_fill') : $r('sys.symbol.arrow_clockwise'),
+              label: this.served ? t('重新启动 Web 应用') : t('重新运行'), iconSize: this.execution.previewContent ? 14 : 17,
               fill: this.appearance.accentContainer, tint: this.appearance.onAccentContainer,
-              compId: 'linux-task-repeat', diameter: IS_PC ? 32 : 44, onTap: () => this.useScript(true) })
+              compId: 'linux-task-repeat', diameter: IS_PC ? 32 : 44, onTap: () => this.useScript('repeat') })
           }
         }
       }.width('100%')
-      if (this.matches(this.runtime.running) && this.runtime.webAddress) {
-        LinuxWebLink({ url: this.runtime.webAddress })
-      }
       LinuxToolSheet({ argumentsText: this.execution.call.function.arguments, output: this.execution.output,
-        scriptPath: this.scriptPath, waitingMessage: this.waitingMessage(), onFocusChange: this.onFocusChange,
+        served: this.served, webAddress: this.address(), webHtml: this.manual && this.execution.status === 'complete' ? this.execution.previewContent || '' : '',
+        scriptPath: this.scriptPath, waitingMessage: this.waitingMessage(), startedAt: this.task()?.startedAt ?? 0,
+        onFocusChange: this.onFocusChange, onExport: this.writable && this.manual ? () => this.useScript('export') : undefined,
         status: this.execution.status, transcript: this.execution.linuxTranscript || '', embedded: true }).layoutWeight(1)
       if (this.execution.status === 'complete') { this.artifacts(linuxArtifacts(this.execution.output)) }
+      if (this.writable && (this.manual || this.served) && this.execution.status === 'failed') {
+        this.importHelp(linuxImportIssue(this.execution.output))
+      }
     }.width('100%').height('100%').padding({ left: Space.md, right: Space.md, bottom: Space.md })
   }
 }
@@ -168,6 +210,7 @@ export struct LinuxWorkbenchPanel {
   @State private naming: boolean = false;
   @State private copy: LinuxScript = new LinuxScript();
   private checking?: Cancellation;
+  private exportTask?: ToolExecutionViewModel;
   @ObjectLink @Watch('threadChanged') thread: ThreadViewModel;
   @Prop project: boolean = false;
   @Prop @Watch('threadChanged') workspaceId: string = '';
@@ -179,6 +222,9 @@ export struct LinuxWorkbenchPanel {
   onEdit: (script: LinuxScript) => void = () => {};
   onSave: () => void = () => {};
   onListInputs?: InputListing;
+  onReadManifest?: ManifestReader;
+  onCreateWebProject: () => void = () => {};
+  onExportPreview?: (execution: ToolExecutionViewModel, path: string, signal: Cancellation) => Promise<void>;
   onOutputConflicts: (path: string, signal: Cancellation) => Promise<string[]> = async () => [];
   onRun: (script: LinuxScript, web?: LinuxWebOptions) => void = () => {};
   onAsk: (text: string) => void = () => {};
@@ -228,25 +274,30 @@ export struct LinuxWorkbenchPanel {
     this.desk.bind(this.thread.id, this.workspaceId);
   }
 
-  private async run(script: LinuxScript, web?: LinuxWebOptions): Promise<void> {
+  private async run(script: LinuxScript, web?: LinuxWebOptions, preview?: ToolExecutionViewModel): Promise<void> {
     if (this.checking) { return; }
-    if (web || !script.singleOutput || !script.outputs.trim()) { this.onRun(script, web); return; }
+    if (web || !script.oneOutput() || !script.outputs.trim()) { this.onRun(script, web); return; }
     const signal = new Cancellation();
     this.checking = signal;
     const submitted = script.withOutput(script.outputs.trim());
     const confirming = this.naming;
     try {
+      if (preview && !this.enabledRuntime) { throw new Error(t('Linux 沙盒不可用或已停用。')); }
       const existing = await this.onOutputConflicts(submitted.outputs, signal);
       if (signal.cancelled || !this.active || !this.writable || !this.enabledRuntime ||
         this.naming !== confirming || !script.sameJob(submitted)) { return; }
       const suggested = this.desk.suggestOutput(submitted, existing);
       if (!suggested) {
+        if (preview) {
+          if (!this.onExportPreview || this.desk.selected !== preview) { throw new Error(t('预览已失效，请重新运行。')); }
+          await this.onExportPreview(preview, submitted.outputs, signal);
+        } else { this.onRun(submitted); }
         this.naming = false;
-        this.onRun(submitted);
       } else if (confirming) {
         this.copy.error = t('输出文件「{0}」已存在，请更换路径。', [submitted.outputs]);
       } else {
         submitted.outputs = suggested;
+        this.exportTask = preview;
         this.copy = submitted;
         this.getUIContext().getFocusController().clearFocus();
         this.naming = true;
@@ -261,7 +312,7 @@ export struct LinuxWorkbenchPanel {
   private runCopy(): void {
     if (!this.naming || !this.active || !this.writable || !this.enabledRuntime ||
       !this.copy.outputs.trim() || this.copy.configError('outputs') || this.copy.error) { return; }
-    this.run(this.copy);
+    this.run(this.copy, undefined, this.exportTask);
   }
 
   @Builder
@@ -272,7 +323,8 @@ export struct LinuxWorkbenchPanel {
           .fontColor($r('app.color.text_primary')).layoutWeight(1)
         Button(t('取消')).id('linux-output-cancel').attributeModifier(Btn.textSmall).height(IS_PC ? 34 : 44)
           .onClick(() => { this.naming = false; })
-        Button(t('运行')).id('linux-output-confirm').attributeModifier(Btn.primarySmall).height(IS_PC ? 34 : 44)
+        Button(this.copy.language === 'tsx' ? t('导出 HTML') : t('运行')).id('linux-output-confirm')
+          .attributeModifier(Btn.primarySmall).height(IS_PC ? 34 : 44)
           .enabled(this.writable && this.enabledRuntime && !!this.copy.outputs.trim() && !this.copy.configError('outputs') && !this.copy.error)
           .onClick(() => this.runCopy())
       }.width('100%')
@@ -289,6 +341,7 @@ export struct LinuxWorkbenchPanel {
   private selectTab(index: number): void {
     const tab = ['terminal', 'script', 'tasks'][index];
     if (tab === 'tasks' && this.desk.tab === tab) { this.desk.inspect(this.thread.id); }
+    else if (tab === 'script' && this.desk.tab === tab) { this.desk.script.showCode(); }
     else { this.desk.tab = tab; }
   }
 
@@ -402,13 +455,29 @@ export struct LinuxWorkbenchPanel {
         ForEach([this.desk.selected], (execution: ToolExecutionViewModel) => {
           TaskDetail({ execution: execution, threadId: this.thread.id, onFile: this.onFile, showBack: !this.split && (this.tabbed || this.sheet),
             canAsk: this.canAsk, writable: this.writable, onFocusChange: this.onFocusChange,
+            onPackages: (manager: string) => this.desk.openPackages(manager),
             onEdit: (script: LinuxScript) => {
+              const run = this.desk.selectedRun;
+              const restart = run?.web && script.section === 'web';
+              const filesOpen = script.filesOpen;
               const draft = this.desk.script.sameJob(script) ? this.desk.script : script;
               draft.showCode();
+              draft.filesOpen = filesOpen;
+              if (run?.web) {
+                draft.webExample = draft.language !== 'tsx';
+                if (restart) {
+                  // Only retain port numbers. LAN access always needs fresh consent.
+                  draft.webHost = String(run.hostPort ?? 8080);
+                  draft.webGuest = String(run.guestPort ?? 8000);
+                  draft.section = 'web';
+                }
+              }
               this.onEdit(draft);
             },
+            onExport: (script: LinuxScript) => this.run(script, undefined, execution),
             onRun: (script: LinuxScript) => this.run(script), onAsk: this.onAsk,
-            manual: this.desk.selectedRun?.web === false, scriptPath: this.desk.selectedRun?.path || '',
+            manual: this.desk.selectedRun?.web === false, served: this.desk.selectedRun?.web === true,
+            scriptPath: this.desk.selectedRun?.path || '',
             onBack: () => this.desk.inspect(this.thread.id) }).layoutWeight(1)
         }, () => this.thread.id + '-' + this.desk.revision)
       }.width('100%').height('100%')
@@ -432,11 +501,15 @@ export struct LinuxWorkbenchPanel {
       Stack() {
         if (this.desk.tab === 'terminal') {
           LinuxConsolePanel({ active: this.active, onManage: this.onManage, onFocusChange: this.onFocusChange,
+            onOpenPackages: () => this.desk.openPackages(),
             canAsk: this.canAsk, onAsk: this.onAsk, allowControl: this.writable, threadId: this.thread.id })
         } else if (this.desk.tab === 'script') {
           ForEach([this.desk.script], (script: LinuxScript) => {
-            LinuxScriptEditor({ script: script, split: this.split, threadId: this.thread.id, workspaceId: this.workspaceId, project: this.project, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
-              showBack: this.tabbed || this.sheet, onListInputs: this.onListInputs, onNew: () => this.onEdit(new LinuxScript()),
+            LinuxScriptEditor({ script: script, packages: this.desk.packages, split: this.split, threadId: this.thread.id, workspaceId: this.workspaceId, project: this.project, writable: this.writable, enabledRuntime: this.enabledRuntime, canAsk: this.canAsk,
+              showBack: this.tabbed || this.sheet, onListInputs: this.onListInputs, onReadManifest: this.onReadManifest,
+              onNew: () => this.onEdit(new LinuxScript()), onCreateWebProject: this.onCreateWebProject,
+              onClosePackages: () => this.desk.back(),
+              onExport: (copy: LinuxScript) => this.run(copy),
               onRun: (web?: LinuxWebOptions) => this.run(script, web), onSave: this.onSave,
               onManage: this.onManage, onAsk: this.onAsk, onFocusChange: this.onFocusChange })
           }, () => this.thread.id + '-' + this.desk.revision)

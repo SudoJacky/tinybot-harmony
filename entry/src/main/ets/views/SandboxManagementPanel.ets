@@ -8,10 +8,12 @@ import { IS_PC } from '../common/DeviceForm';
 import { LinuxTask } from '../services/LinuxQueue';
 import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
 import { Banner, GroupCard, IconButton, RowDivider, SectionHeader, Segmented, SwitchRow } from '../common/Widgets';
+import { linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { SharedFolder } from '../model/SharedFolders';
 import { storageSize } from '../model/StoragePlan';
 import { RunCancelledError } from '../services/Cancellation';
+import { LinuxMirrorPicker } from './LinuxMirrorPicker';
 import { LinuxWebLink } from './LinuxWebPanel';
 import { LINUX_MEMORY, LINUX_TIMEOUTS, MIN_LINUX_MEMORY, linuxMemoryError, LinuxJobStatus, LinuxRuntimeSettingsUpdate, LinuxRuntimeSnapshot, linuxRuntime } from '../services/LinuxRuntime';
 import { LinuxWorkspace, LinuxWorkspaceInfo } from '../services/LinuxWorkspace';
@@ -171,7 +173,8 @@ export struct SandboxManagementPanel {
   }
 
   private taskLabel(task: LinuxTask): string {
-    const language = task.language === 'python' ? 'Python' : 'Shell';
+    const language = linuxLanguageLabel(task.language);
+    if (task.kind === 'packages') { return t('安装依赖'); }
     if (task.kind === 'self-test') { return t('沙盒自检'); }
     if (task.kind === 'web') { return t('Web 应用') + ' · ' + language; }
     if (task.kind === 'action') { return t('Linux 工具') + ' · ' + language; }
@@ -360,10 +363,11 @@ export struct SandboxManagementPanel {
       Column() {
         SwitchRow({ title: t('允许沙盒联网'), isOn: this.runtime.ready && this.runtime.settings.allowNetwork,
           icon: $r('sys.symbol.worldclock'),
-          subtitle: this.runtime.networkInUse !== undefined && this.runtime.networkInUse !== this.runtime.settings.allowNetwork ?
-            t('联网设置将在应用重启后生效。') : '',
           disabled: this.locked() || !this.runtime.settings.enabled, compId: 'linux-runtime-network',
           onChange: (value: boolean) => this.save({ allowNetwork: value }) })
+        RowDivider({ inset: 56 })
+        LinuxMirrorPicker({ selected: this.runtime.settings.packageMirror, locked: this.locked(), expanded: true,
+          compId: 'linux-runtime-mirror', onError: (message: string) => { this.error = message; } })
         RowDivider({ inset: 56 })
         SwitchRow({ title: t('允许从工作区导入文件'), isOn: this.runtime.ready && this.runtime.settings.allowInput,
           icon: $r('sys.symbol.arrow_down'), disabled: this.locked() || !this.runtime.settings.enabled,

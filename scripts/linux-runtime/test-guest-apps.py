@@ -2,7 +2,7 @@
 from contextlib import ExitStack, chdir, redirect_stdout
 from http.client import HTTPConnection
 from http.server import HTTPServer
-from io import BytesIO, StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 import json
@@ -110,6 +110,9 @@ class VolumeTest(unittest.TestCase):
         self.assertTrue(decision({"projectBytes": 0}))
         self.assertTrue(decision({"projectKey": "base"}))
         self.assertTrue(decision({"mountBytes": 0}))
+        self.assertTrue(decision({"packageKey": "cached"}))
+        self.assertFalse(job["uses_exchange"]({"packageKey": "cached"}))
+        self.assertTrue(job["uses_exchange"]({"packageKey": "new", "packageBytes": 1024}))
         self.assertTrue(decision({"outputs": ["output"]}))
         mount = Mock()
         with patch.dict(job["prepare_workspace"].__globals__, {"os": Mock(), "mount": mount}):
@@ -302,6 +305,113 @@ class ExampleTest(unittest.TestCase):
             finally:
                 server.shutdown()
                 worker.join(5)
+
+
+class WebDevelopmentTest(unittest.TestCase):
+    def test_browser_entry_and_embedded_html(self):
+        entry = guest("job")["script_path"]
+        with TemporaryDirectory() as directory, chdir(directory):
+            env = {}
+            name = os.path.join("inputs", "src", "page.tsx")
+            self.assertEqual(entry({"language": "tsx", "entry": "src/page.tsx"}, env), name)
+            self.assertEqual(env["TINYBOT_ENTRY"], name)
+            self.assertTrue(Path(name).parent.is_dir())
+            self.assertEqual(entry({"language": "javascript"}, {}), os.path.join("inputs", "task.js"))
+            self.assertEqual(entry({"language": "python"}, {}), "task")
+            for value in ("../file.js", "/etc/hosts", r"local\file", "src//app", "src/./app", ""):
+                with self.assertRaises(ValueError):
+                    entry({"language": "javascript", "entry": value}, {})
+            with self.assertRaisesRegex(ValueError, "input file"):
+                entry({"language": "tsx", "entry": "src/page.tsx", "inputs": [{"path": name}]}, {})
+        inline = guest("web")["inline"]
+        self.assertEqual(inline('"</ScRiPt>"', "script"), r'"<\/ScRiPt>"')
+        self.assertNotIn("</style", inline("/* </STYLE> */", "style").lower())
+
+    def test_package_validation_precedes_install(self):
+        packages = guest("packages")
+        check = packages["validate"]
+        self.assertEqual(check({"npm": ["@org/app@~0.2.3", "vue@^3.0.0"], "pip": ["A_1.b==1.0"]}),
+                         {"npm": ["@org/app", "vue"], "pip": ["a-1-b"]})
+        for npm, pip in ((["--registry"], []), (["@scope/../file"], []), (["x@github:name"], []),
+                         (["react@^19.1.0-rc"], []), ([], ["-r package"]), ([], ["a-b", "A_B"]),
+                         ([], ["https://example.invalid/f.whl"]), ([], [])):
+            with self.assertRaises(ValueError):
+                check({"npm": npm, "pip": pip})
+        for invalid in ("pip", "../", [], 1):
+            with self.assertRaisesRegex(ValueError, "selection"):
+                packages["build"]({"npm": ["x"], "pip": [], "keep": invalid})
+
+        for plan in ({"npm": ["x"], "pip": [], "keep": "npm", "npmMode": "update"},
+                     {"npm": [], "pip": ["x"], "npmMode": "prune"},
+                     {"npm": ["x"], "pip": [], "npmMode": "override"}):
+            with self.assertRaisesRegex(ValueError, "npm update mode"):
+                packages["build"](plan)
+
+        for plan in ({"npm": [], "pip": ["x"], "keep": "pip", "pipMode": "update"},
+                     {"npm": ["x"], "pip": [], "pipMode": "prune"},
+                     {"npm": [], "pip": ["x"], "pipMode": "override"}):
+            with self.assertRaisesRegex(ValueError, "pip update mode"):
+                packages["build"](plan)
+
+    def test_wheel_index_resolves_environment_and_transitive_extras(self):
+        packages = guest("packages")
+        with TemporaryDirectory() as folder:
+            tree = Path(folder)
+
+            def distribution(name, requires=()):
+                info = tree / f"{name}-1.0.dist-info"
+                info.mkdir()
+                header = f"Metadata-Version: 2.2\nName: {name}\nVersion: 1.0\n"
+                header += "".join(f"Requires-Dist: {spec}\n" for spec in requires)
+                (info / "METADATA").write_text(header, encoding="utf-8")
+
+            distribution("Main", ["Base[http]>=1", "Other; python_version < '3.0'", "Opt; extra == 'test'"])
+            distribution("Base", ["Child; extra == 'http'", "Other; python_version > '9.0'"])
+            distribution("Child", ["Base[http]"])
+            distribution("Other")
+            distribution("Opt")
+            # Never import code from the target directory to interpret markers.
+            (tree / "Main.py").write_text("raise AssertionError()", encoding="utf-8")
+            pins = packages["wheel_index"](tree, ["main", "other", "opt"])
+            self.assertEqual(pins, ["main==1.0", "other==1.0", "opt==1.0"])
+            path = tree / ".tinybot-wheels.json"
+            index = json.loads(path.read_text())
+            self.assertEqual(index["main"]["dependencies"], ["base"])
+            self.assertEqual(index["base"]["dependencies"], ["child"])
+            self.assertEqual(index["child"]["dependencies"], ["base"])
+            packages["wheel_index"](tree, ["base"])
+            self.assertEqual(json.loads(path.read_text())["base"]["dependencies"], [])
+
+    def test_package_progress_keeps_late_downloads_and_errors(self):
+        progress = guest("packages")["progress"]
+        line = b"npm http fetch GET 200 https://registry.npmjs.org/@org%2flib 125ms (cache miss)\n"
+        cache = b"npm http cache lib@https://registry.npmjs.org/lib 0ms (cache hit)\n"
+        error = b"npm http fetch GET 404 https://registry.npmjs.org/other 50ms\n"
+        retried = line.replace(b"125ms", b"110000ms attempt #2")
+        lines = (cache + line) * 200 + retried + error
+        report = b"".join(progress("npm", BytesIO(lines)))
+        self.assertIn(b"GET #200  @org/lib  125ms\n", report)
+        self.assertIn(b"GET #201  @org/lib  110000ms attempt #2", report)
+        self.assertTrue(report.endswith(error))
+        self.assertLess(len(report), 4096)
+        self.assertEqual(b"".join(progress("pip", BytesIO(lines))), lines)
+        cloud = line.replace(b"registry.npmjs.org", b"mirrors.cloud.tencent.com/npm")
+        cdn = line.replace(b"registry.npmjs.org/@org%2flib", b"cdn.npmmirror.com/binary/lib/download/lib-1.0.0.tgz")
+        self.assertEqual(b"".join(progress("npm", BytesIO(cloud + cdn))),
+                         b"GET #1  @org/lib  125ms\nGET #2  lib-1.0.0.tgz  125ms\n")
+
+    def test_long_package_logs_keep_the_final_failure(self):
+        install = guest("packages")["install"]
+        output = BytesIO()
+        errors = TextIOWrapper(output, encoding="utf-8")
+        command = [sys.executable, "-c", "print('progress'*5000); print('registry failure'); raise SystemExit(7)", "--", "demo"]
+        with patch.object(sys, "stderr", errors), patch.object(shutil, "which", return_value=sys.executable):
+            with self.assertRaisesRegex(SystemExit, "npm exited with status 7"):
+                install("npm", ["demo"], command)
+        errors.flush()
+        self.assertIn(b"+ npm install demo", output.getvalue())
+        self.assertIn(b"registry failure", output.getvalue())
+        self.assertLess(len(output.getvalue()), 9000)
 
 
 class GuestAppsTest(unittest.TestCase):

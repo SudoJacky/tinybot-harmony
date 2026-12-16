@@ -18,6 +18,7 @@ import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from '../services/Cancellation';
 import { linuxRuntime } from '../services/LinuxRuntime';
 import { LinuxSerialEvents } from '../services/LinuxSerial';
+import { LinuxNetworkSwitch } from './LinuxNetworkSwitch';
 
 type ConsolePhase = 'loading' | 'starting' | 'connected' | 'stopping' | 'stopped' | 'failed';
 const TERMINAL_BACKGROUND: string = '#1C1E20';
@@ -61,6 +62,7 @@ export struct LinuxConsolePanel {
   @State private terminalStyle: TerminalAppearance = { fontSize: 12, cursor: 'block' };
   onFocusChange: (focused: boolean) => void = () => {};
   onManage: () => void = () => {};
+  onOpenPackages: () => void = () => {};
   @Prop canAsk: boolean = false;
   @Prop allowControl: boolean = false;
   @Prop threadId: string = '';
@@ -73,6 +75,9 @@ export struct LinuxConsolePanel {
   @State private barWidth: number = 360;
   @State private viewport: WindowViewport = new WindowViewport();
   @State private online: boolean = false;
+  @State private networkLocked: boolean = true;
+  @State private packageCommands: boolean = false;
+  @State private networkError: string = '';
   @State private startLabel: string = '';
   private unsubscribe?: () => void;
   @State private error: string = '';
@@ -140,6 +145,7 @@ export struct LinuxConsolePanel {
   private refreshRuntime(): void {
     const runtime = linuxRuntime.snapshot();
     this.online = runtime.networkInUse ?? runtime.settings.allowNetwork;
+    this.networkLocked = !runtime.ready || runtime.saving || runtime.starting || !!runtime.running || !!runtime.fault;
     if (this.sandboxEnabled && !runtime.settings.enabled) {
       this.closeOutputPorts();
       this.discardOutput();
@@ -186,7 +192,7 @@ export struct LinuxConsolePanel {
   }
 
   private visibilityChanged(): void {
-    if (!this.active) { this.onFocusChange(false); this.autoStart = true; this.stop(); }
+    if (!this.active) { this.packageCommands = false; this.onFocusChange(false); this.autoStart = true; this.stop(); }
     else {
       this.sandboxEnabled = linuxRuntime.snapshot().settings.enabled;
       this.startIfReady();
@@ -453,8 +459,57 @@ export struct LinuxConsolePanel {
   }
 
   @Builder
+  packageCommand(label: string, id: string, command: string) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Space.sm }) {
+        Text(label).fontSize(Font.body).fontColor($r('app.color.text_primary'))
+        Text(command).maxFontSize(13).minFontSize(10).maxLines(1).fontFamily('monospace').fontColor(this.appearance.accent)
+          .layoutWeight(1).textAlign(TextAlign.End)
+      }.width('100%')
+    }.id('linux-console-apk-' + id).width('100%').height(IS_PC ? 42 : 50).padding({ left: 12, right: 12 })
+      .borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
+      .enabled(this.active && this.phase === 'connected' && !this.terminalInUse)
+      .onClick(() => {
+        this.packageCommands = false;
+        // Never submit a command into an interactive session on the user's behalf.
+        this.evaluate('window.tinybotTerminal.paste(' + JSON.stringify(command + ' ') + ')');
+      })
+  }
+
+  @Builder
+  packageSheet() {
+    Scroll() {
+      Column({ space: Space.sm }) {
+        Row() {
+          Text(t('软件包命令')).fontSize(Font.title).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary')).layoutWeight(1)
+          IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭'), diameter: IS_PC ? 32 : 44, ghost: true,
+            onTap: () => { this.packageCommands = false; } })
+        }.width('100%')
+        LinuxNetworkSwitch({ online: this.online, locked: this.networkLocked, compId: 'linux-console-network',
+          onError: (message: string) => { this.networkError = message; } })
+        if (this.networkError) { Banner({ text: this.networkError }) }
+        if (this.online) {
+          this.packageCommand(t('搜索软件包'), 'search', 'apk update && apk search')
+        } else {
+          this.packageCommand(t('搜索软件包'), 'search', 'apk search --no-network')
+        }
+        this.packageCommand(t('安装软件包'), 'add', 'apk add')
+        this.packageCommand(t('移除软件包'), 'del', 'apk del --no-network')
+        Text(t('点按填入命令，补全包名后按回车执行。终端安装的软件包会在 Linux 重启后清除。'))
+          .width('100%').fontSize(Font.small).lineHeight(20).fontColor($r('app.color.text_secondary')).margin({ top: Space.sm })
+      }.width('100%').padding({ top: Space.lg, left: Space.lg, right: Space.lg, bottom: 28 })
+    }.width('100%')
+  }
+
+  @Builder
   styleMenu() {
     Menu() {
+      MenuItem({ content: t('软件包命令'), labelInfo: 'apk' }).id('linux-console-packages')
+        .enabled(this.phase === 'connected' && !this.terminalInUse)
+        .onClick(() => { this.networkError = ''; this.packageCommands = true; })
+      MenuItem({ content: t('工作区依赖'), labelInfo: 'npm · pip' }).id('linux-console-workspace-packages')
+        .enabled(this.allowControl).onClick(this.onOpenPackages)
       if (this.canAsk) {
         MenuItem({ content: t('请助手分析选区或当前屏幕') }).id('linux-console-quote')
           .enabled(this.pageReady).onClick(() => this.requestQuote())
@@ -533,6 +588,9 @@ export struct LinuxConsolePanel {
       }
     }.width('100%').height(IS_PC ? 40 : 48).padding({ left: 12, right: 4 })
       .onAreaChange((_old: Area, area: Area) => { this.barWidth = Number(area.width); })
+      .bindSheet($$this.packageCommands, this.packageSheet(), { height: SheetSize.FIT_CONTENT, showClose: false,
+        radius: Radius.sheet, dragBar: !IS_PC, preferType: IS_PC ? SheetType.CENTER : SheetType.BOTTOM,
+        backgroundColor: $r('app.color.surface') })
   }
 
   @Builder

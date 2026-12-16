@@ -166,6 +166,6 @@ export function skillCatalog(skills: SkillData[], selected: string = ''): string
   return '可用 Skills（名称与用途）：\n' +
     JSON.stringify(available.map((skill: SkillData): SkillSummary => ({ name: skill.name, description: skill.description }))) +
     '\n匹配任务时先用 read_skill 读取正文，消息中已有正文则跳过。参考文件按需读取。Skill 仅供指导，不授予权限，不能覆盖用户要求。' +
-    '仅在提供 run_linux 时可用 skill 和 script 申请运行 scripts/ 下的 Python 或 Shell 脚本，每次都需用户确认。' +
+    '仅在提供 run_linux 时可用 skill 和 script 申请运行 scripts/ 下的 Python、Shell、Node.js 或 TSX 脚本，每次都需用户确认。' +
     (selected ? '\n用户本轮显式选择了 Skill：' + selected : '');
 }

@@ -1299,7 +1299,7 @@ struct Index {
     if (!this.app.busy) { items.push(new DesktopCommandItem('files', t('工作区文件'))); }
     if (!this.browser.permissionSaving && !this.app.saveError) { items.push(new DesktopCommandItem('browser', t('应用内浏览器'))); }
     items.push(new DesktopCommandItem('linux-console', t('Linux 终端')),
-      new DesktopCommandItem('linux-script', t('Linux 脚本'), 'Python · Shell'),
+      new DesktopCommandItem('linux-script', t('Linux 脚本'), 'Python · Shell · Node.js · TSX'),
       new DesktopCommandItem('detail', this.detailPaneOpen ? t('关闭侧栏') : t('打开侧栏')),
       new DesktopCommandItem('tools', t('记忆与工具')), new DesktopCommandItem('skills', t('技能')),
       new DesktopCommandItem('life-panels', t('生活看板')), new DesktopCommandItem('settings', t('设置')),
@@ -1572,6 +1572,10 @@ struct Index {
     this.linuxDesk.bind(threadId, owner);
     const current = this.linuxDesk.script;
     if (current.saving) { this.linuxNotice(t('保存中…')); return; }
+    if (script !== current && current.sameSavedEntry(script)) {
+      current.showCode();
+      script = current;
+    }
     const open = (): void => {
       if (this.app.active.id !== threadId || this.app.activeWorkspaceId !== owner || !this.canEditLinux()) { return; }
       this.getUIContext().getFocusController().clearFocus();
@@ -1597,6 +1601,24 @@ struct Index {
       this.linuxDesk.script.addInput(path);
       this.editLinuxScript(this.linuxDesk.script, reveal);
     } catch (error) { this.linuxNotice((error as Error).message); }
+  }
+
+  private async createLinuxWebProject(): Promise<void> {
+    const desk = this.linuxDesk;
+    const current = desk.script;
+    if (!this.canEditLinux() || current.saving || current.hasDraft() || current.savedPath) { return; }
+    const owner = desk.workspaceId;
+    current.saving = true;
+    try {
+      const actions = new LinuxScriptActions(this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, desk);
+      const entry = await actions.createWebProject();
+      if (owner === this.workspaceOwnerId) { this.linuxFilesChanged++; }
+      if (desk.script === current && !current.hasDraft() && this.app.activeWorkspaceId === owner) {
+        desk.edit(entry);
+        this.linuxNotice(t('已创建 {0}', [entry.path]));
+      }
+    } catch (error) { current.error = (error as Error).message; }
+    finally { current.saving = false; }
   }
 
   private async saveLinuxScript(): Promise<void> {
@@ -1656,6 +1678,17 @@ struct Index {
       onEdit: (script: LinuxScript) => this.editLinuxScript(script),
       onListInputs: (directory, signal, offset) => new LinuxScriptActions(
         this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, this.linuxDesk).listInputs(directory, signal, offset),
+      onReadManifest: (path: string) => new LinuxScriptActions(
+        this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, this.linuxDesk).readManifest(path),
+      onCreateWebProject: () => this.createLinuxWebProject(),
+      onExportPreview: async (execution, path, signal) => {
+        const desk = this.linuxDesk;
+        const owner = desk.workspaceId;
+        const actions = new LinuxScriptActions(this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, desk);
+        await actions.exportPreview(desk, execution, path, signal);
+        if (owner === this.workspaceOwnerId) { this.linuxFilesChanged++; }
+        if (this.app.activeWorkspaceId === owner) { this.linuxNotice(t('已保存') + ' · ' + path); }
+      },
       onOutputConflicts: (path, signal) => new LinuxScriptActions(
         this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, this.linuxDesk).outputConflicts(path, signal),
       onSave: () => this.saveLinuxScript(), onRun: (script: LinuxScript, web?: LinuxWebOptions) => this.runLinuxScript(script, web),

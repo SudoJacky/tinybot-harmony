@@ -1,8 +1,8 @@
 #!/bin/busybox sh
 set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 if [ ! -c /dev/null ]; then /bin/busybox mount -t devtmpfs devtmpfs /dev; fi
 /bin/busybox mount -t proc proc /proc
-/bin/busybox mount -t tmpfs -o size=24m,nosuid,nodev,uid=65533,gid=65533,mode=700 tmpfs /work
 /bin/busybox mount -t tmpfs -o size=24m,nosuid,nodev,mode=755 tmpfs /run
 /bin/busybox mkdir -p /run/tinybot /dev/pts
 /bin/busybox mount -t devpts -o mode=620,ptmxmode=666 devpts /dev/pts
@@ -12,15 +12,28 @@ if [ "$#" -ne 1 ] || [ ! -c "$1" ]; then
   echo "Expected one virtio terminal port, found: $*" >&2
   exit 1
 fi
-/bin/busybox chmod 600 "$1" /dev/vdb /dev/vdc
-: > /run/tinybot/resolv.conf
-if /bin/busybox grep -qw 'tinybot.network=1' /proc/cmdline; then
-  if ! /bin/busybox ip link set lo up || ! /bin/busybox ip link set eth0 up ||
-     ! /bin/busybox ip addr add 10.0.2.15/24 dev eth0 ||
-     ! /bin/busybox ip route add default via 10.0.2.2 dev eth0; then
-    printf 'N' > "$1" # Report startup failure on the VirtIO terminal before the handshake.
-    exit 1
-  fi
-  printf 'nameserver 10.0.2.3\n' > /run/tinybot/resolv.conf
+/bin/busybox chmod 600 "$1" /dev/vdb /dev/vdc /dev/vdd
+# QEMU starts paused. The host sets the outbound link down before the first
+# guest instruction when offline. The local-only link has no default route.
+if ! /bin/busybox ip link set lo up || ! /bin/busybox ip link set eth0 up ||
+   ! /bin/busybox ip addr add 10.0.2.15/24 dev eth0 ||
+   ! /bin/busybox ip link set eth1 up ||
+   ! /bin/busybox ip addr add 192.0.2.15/24 dev eth1 ||
+   ! /bin/busybox ip route add default via 10.0.2.2 dev eth0; then
+  printf 'N' > "$1"
+  exit 1
 fi
+printf 'nameserver 10.0.2.3\n' > /run/tinybot/resolv.conf
+
+# One sparse, disposable disk per VM. Never attach the terminal's writable
+# layer to the supervisor or to an isolated job's command search path.
+volume=/run/tinybot/terminal
+mkdir -m 700 "$volume"
+mke2fs -q -t ext4 -F -m 0 -O ^has_journal -E lazy_itable_init=1,nodiscard /dev/vdd
+mount -t ext4 -o nosuid,nodev,noatime,discard /dev/vdd "$volume"
+chmod 700 "$volume"
+mkdir "$volume/upper" "$volume/work" "$volume/merged" "$volume/home"
+chown 65533:65533 "$volume/home"
+chmod 700 "$volume/home"
+mount -t overlay -o "nosuid,nodev,noatime,lowerdir=/,upperdir=$volume/upper,workdir=$volume/work,redirect_dir=on" overlay "$volume/merged"
 exec /usr/bin/python3 -I -S -B /linux-console.pyc "$1"

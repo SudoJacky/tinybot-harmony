@@ -223,22 +223,76 @@ def project_unchanged(request):
         return next(changes, None) is None
 
 
+def mount_packages(request, stream, env):
+    key = request.get("packageKey")
+    if not isinstance(key, str) or not 1 <= len(key) <= 64 or not key.isascii():
+        raise ValueError("invalid Linux package token")
+    base, marker = SCRATCH + "/packages", SCRATCH + "/packages-version"
+    if "packageBytes" in request:
+        import tempfile
+        size = request["packageBytes"]
+        if type(size) is not int or not 0 < size <= FILE_LIMIT:
+            raise ValueError("invalid Linux package archive size")
+        if os.path.exists(marker):
+            os.unlink(marker)
+        if os.path.exists(base):
+            remove_private_tree(base)
+        os.mkdir(base, 0o700)
+        os.chown(base, GUEST_USER, GUEST_USER)
+        # SCRATCH itself stays root-only. Unpack with exactly the privileges of
+        # the eventual user program, never in init or in a host filesystem.
+        with tempfile.TemporaryFile(dir=TASK) as archive:
+            copy_exact(stream, archive, size)
+            archive.seek(0)
+            subprocess.run(["/bin/busybox", "tar", "-xf", "-"], stdin=archive,
+                           cwd=base, check=True, preexec_fn=drop_privileges)
+        for name in ("node_modules", "python"):
+            if not stat.S_ISDIR(os.lstat(base + "/" + name).st_mode):
+                raise ValueError("invalid Linux package directory")
+        with open(marker, "x", encoding="ascii") as version:
+            version.write(key)
+    else:
+        with open(marker, encoding="ascii") as version:
+            if version.read() != key:
+                raise ValueError("Linux package snapshot no longer matches")
+    # Build tools may write caches under node_modules. These writes are
+    # disposable and must not change the installed copy for the next task.
+    for name in ("node_modules", "python"):
+        upper, work = TASK + "/" + name, TASK + "/" + name + "-work"
+        os.mkdir(upper, 0o700)
+        os.chown(upper, GUEST_USER, GUEST_USER)
+        os.mkdir(work, 0o700)
+        os.mkdir(name)
+        mount("overlay", name, "overlay", MS_NOSUID | MS_NODEV | MS_NOATIME,
+              f"lowerdir={base}/{name},upperdir={upper},workdir={work},redirect_dir=on")
+    env["TINYBOT_PACKAGES"] = "/work"
+    env["PYTHONPATH"] = "/work/python"
+    env["PATH"] = "/work/node_modules/.bin:/work/python/bin:" + env["PATH"]
+
+
 def drop_privileges():
     os.setgroups([])
     os.setgid(GUEST_USER)
     os.setuid(GUEST_USER)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (512, 512))
 
 
-def run_python(env):
+def run_python(env, web=False):
     import types
 
     os.environ.clear()
     os.environ.update(env)
-    path = os.path.abspath("task")
-    sys.path[0] = os.getcwd()
-    sys.argv = ["task"]
-    sys.orig_argv = [sys.executable, "-B", "-u", "task"]
+    if web:
+        # Reuse the warm interpreter without putting user modules on the
+        # compiler's import path. Only esbuild resolves workspace packages.
+        sys.argv = ["/usr/bin/tinybot-web", env["TINYBOT_ENTRY"]]
+    else:
+        sys.path[0] = os.getcwd()
+        if "PYTHONPATH" in env:
+            sys.path.insert(1, env["PYTHONPATH"])
+        sys.argv = ["task"]
+    path = os.path.abspath(sys.argv[0])
+    sys.orig_argv = [sys.executable, "-B", "-u", *sys.argv]
     main = types.ModuleType("__main__")
     main.__file__ = path
     main.__builtins__ = sys.modules["builtins"]
@@ -275,11 +329,15 @@ def run_child(language, env, stdout, stderr):
         os.dup2(stderr, 2)
         os.closerange(3, os.sysconf("SC_OPEN_MAX"))
         drop_privileges()
-        if language == "python":
-            run_python(env)
-        elif language == "shell":
+        if language in ("python", "tsx"):
+            run_python(env, web=language == "tsx")
+        elif language in ("shell", "javascript"):
             signal.signal(signal.SIGPIPE, signal.SIG_DFL)
             signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+            if language == "javascript":
+                if not os.path.isfile("/usr/bin/node"):
+                    raise RuntimeError("Node.js is not in this Linux image")
+                os.execve("/usr/bin/node", ["node", env["TINYBOT_ENTRY"]], env)
             os.execve("/bin/sh", ["/bin/sh", "task"], env)
         else:
             raise ValueError("unsupported Linux job language")
@@ -350,6 +408,21 @@ def restore_inputs(request, stream):
         with open(path, "xb", buffering=0) as target:
             copy_exact(stream, target, size)
         os.chmod(path, 0o444)
+
+
+def script_path(request, env):
+    language = request["language"]
+    if language not in ("javascript", "tsx"):
+        return "task"
+    # Preserve the entry's position relative to selected modules and assets.
+    # Only the supplied source is written here. Never read a workspace by name.
+    entry = request.get("entry", "app.tsx" if language == "tsx" else "task.js")
+    path = os.path.join("inputs", *safe_parts(entry))
+    if any(item["path"] == path for item in request.get("inputs", [])):
+        raise ValueError("the entry script cannot also be an input file")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    env["TINYBOT_ENTRY"] = path
+    return path
 
 
 def prepare_outputs(paths):
@@ -423,12 +496,13 @@ def run_job(request, disk, output=None):
     lengths = [item["bytes"] for item in inputs]
     if any(type(size) is not int or size < 0 for size in lengths) or sum(lengths) > FILE_LIMIT:
         raise ValueError("invalid input file sizes")
-    for length in (project, mounts):
+    packages = request.get("packageBytes")
+    for length in (project, mounts, packages):
         if length is not None and (type(length) is not int or length < 0):
             raise ValueError("invalid Linux directory stream length")
     if disk is not None:
         capacity = disk.seek(0, os.SEEK_END)
-        if TREE_OFFSET + (project or 0) + (mounts or 0) + sum(lengths) > capacity:
+        if TREE_OFFSET + (project or 0) + (mounts or 0) + (packages or 0) + sum(lengths) > capacity:
             raise ValueError("Linux directory stream exceeds the exchange disk")
         disk.seek(TREE_OFFSET)
     on_disk = needs_scratch(request)
@@ -442,7 +516,10 @@ def run_job(request, disk, output=None):
     if mounts is not None:
         restore_tree(disk, mounts, "mounts", writable=False)
         env["TINYBOT_MOUNTS_DIR"] = "/work/mounts"
-    with open("task", "x", encoding="utf-8") as script:
+    if packages is not None or "packageKey" in request:
+        mount_packages(request, disk, env)
+    filename = script_path(request, env)
+    with open(filename, "x", encoding="utf-8") as script:
         script.write(request["source"])
     restore_inputs(request, disk)
     prepare_outputs(outputs)

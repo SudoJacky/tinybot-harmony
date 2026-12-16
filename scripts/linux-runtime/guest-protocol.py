@@ -61,12 +61,13 @@ def write_all(stream, data):
 
 def needs_scratch(request):
     return ("projectBytes" in request or "projectKey" in request or "mountBytes" in request or
+            "packageKey" in request or "packageBytes" in request or
             bool(request.get("outputs")) or
             sum(item["bytes"] for item in request.get("inputs", ())) > 8 * 1024 * 1024)
 
 
 def uses_exchange(request):
-    return any(key in request for key in ("projectBytes", "projectKey", "mountBytes", "inputs", "outputs"))
+    return any(key in request for key in ("projectBytes", "projectKey", "mountBytes", "packageBytes", "inputs", "outputs"))
 
 
 def encode_result(result):

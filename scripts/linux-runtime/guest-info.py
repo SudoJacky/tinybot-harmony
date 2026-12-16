@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Report the read-only guest environment without dumping private file names or secrets."""
+"""Report the guest environment without dumping private file names or secrets."""
 import importlib.metadata
 import json
 import os
@@ -22,9 +22,13 @@ def installed():
 def capabilities():
     return {
         "architecture": platform.machine(), "python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
-        "packages": installed(), "commands": [name for name in ("sh", "sqlite3", "curl", "git", "node") if shutil.which(name)],
+        "packages": installed(), "commands": [name for name in
+            ("sh", "sqlite3", "curl", "git", "node", "npm", "npx", "esbuild", "pip", "uv", "apk") if shutil.which(name)],
         "project": "TINYBOT_PROJECT_DIR" in os.environ, "mounts": "TINYBOT_MOUNTS_DIR" in os.environ,
-        "rootWritable": False,
+        "rootWritable": False, "terminalOverlay": os.environ.get("TINYBOT_TERMINAL") == "1",
+        "workspacePackages": "TINYBOT_PACKAGES" in os.environ,
+        "browserReact": os.path.isfile("/usr/lib/tinybot-web/react/runtime.js"),
+        "browserVue": os.path.isfile("/usr/lib/tinybot-web/vue/runtime.js"),
     }
 
 

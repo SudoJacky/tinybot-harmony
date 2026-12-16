@@ -1,3 +1,4 @@
+import { LINUX_LANGUAGES, linuxExtension, linuxFileLanguage } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import lazy { BUILTIN_SKILL_DOCUMENTS } from '../model/BuiltinSkillCatalog';
 import { LinuxJob } from '../services/LinuxRuntime';
@@ -78,7 +79,7 @@ export class LinuxScript {
   static fromCommand(command: ScriptSource): LinuxScript {
     const script = new LinuxScript();
     if (typeof command.source !== 'string' || !command.source.trim() ||
-      (command.language !== 'python' && command.language !== 'shell')) {
+      (!command.language || !LINUX_LANGUAGES.includes(command.language))) {
       throw new Error(t('记录中没有可编辑的脚本。'));
     }
     script.language = command.language;
@@ -96,7 +97,8 @@ export class LinuxScript {
 
   static fromFile(path: string, source: string, version: string): LinuxScript {
     const script = new LinuxScript();
-    script.language = /\.py$/i.test(path) ? 'python' : 'shell';
+    script.language = linuxFileLanguage(path);
+    if (!script.language) { throw new Error(t('文件扩展名应与脚本语言一致。')); }
     script.source = source;
     script.path = path;
     script.saved(path, source, version);
@@ -120,6 +122,13 @@ export class LinuxScript {
     this.error = '';
   }
 
+  // Opening the same saved entry from the workspace should keep the inputs,
+  // ports and parameters already chosen for this draft.
+  sameSavedEntry(other: LinuxScript): boolean {
+    return this.version !== null && this.version === other.version && this.savedPath === other.savedPath &&
+      this.source === other.source && !this.dirty() && !other.hasDraft();
+  }
+
   sameJob(other: LinuxScript): boolean {
     if ((other.path && this.path !== other.path) || this.source !== other.source || this.language !== other.language) { return false; }
     // The receipt stores parsed arguments and trimmed paths. Preserve the user's
@@ -128,20 +137,38 @@ export class LinuxScript {
     catch (_) { return false; } // An invalid draft still needs the replacement prompt.
   }
 
-  destination(): string { return this.path.trim() || (this.language === 'python' ? 'main.py' : 'main.sh'); }
+  destination(): string { return this.path.trim() || ('main' + linuxExtension(this.language)); }
+
+  rename(path: string): void {
+    this.path = path;
+    const language = linuxFileLanguage(path.trim());
+    if (language && language !== this.language) {
+      this.language = language;
+      this.webExample = false;
+    }
+    this.error = '';
+  }
+
+  inputDirectory(): string {
+    return this.savedPath.split('/').slice(0, -1).join('/');
+  }
 
   writeVersion(path: string): string | null {
-    if (this.language === 'python' ? !/\.py$/i.test(path) : !/\.sh$/i.test(path)) {
+    if (linuxFileLanguage(path) !== this.language) {
       throw new Error(t('文件扩展名应与脚本语言一致。'));
     }
     return path === this.savedPath ? this.version : null;
   }
 
   chooseLanguage(language: string): void {
-    if (language !== this.language) {
+    if (language !== this.language && LINUX_LANGUAGES.includes(language)) {
       this.webExample = false;
       this.language = language;
-      this.path = this.path.replace(/\.(py|sh)$/i, language === 'python' ? '.py' : '.sh');
+      if (linuxFileLanguage(this.path)) {
+        const stem = this.path.slice(0, this.path.lastIndexOf('.'));
+        const restore = linuxFileLanguage(this.savedPath) === language && this.savedPath.slice(0, this.savedPath.lastIndexOf('.')) === stem;
+        this.path = restore ? this.savedPath : stem + linuxExtension(language);
+      }
     }
   }
 
@@ -158,6 +185,12 @@ export class LinuxScript {
       if (!this.path && !this.savedPath) { this.path = 'query.py'; }
       this.source = "import sqlite3 as sql\n\ndb = sql.connect(':memory:')\nquery = 'SELECT 6 * 7'\n" +
         'rows = db.execute(query)\nprint(rows.fetchone()[0])\ndb.close()\n';
+    } else if (this.language === 'javascript') {
+      if (!this.path && !this.savedPath) { this.path = 'runtime.js'; }
+      this.source = "const os = process.getBuiltinModule('os');\n\nconsole.log(process.version, os.arch());\n" +
+        "console.log('Free memory:', Math.round(os.freemem() / 1048576), 'MiB');\n";
+    } else if (this.language === 'tsx') {
+      this.insertWebExample('palette.tsx');
     } else {
       if (!this.path && !this.savedPath) { this.path = 'system.sh'; }
       this.source = 'printf "Hello from Linux\\n"\npwd\nuname -m\n';
@@ -165,15 +198,16 @@ export class LinuxScript {
     this.error = '';
   }
 
-  insertWebExample(): void {
-    if (this.source || this.outputs.trim()) { return; }
+  insertWebExample(name: string = 'server.py'): void {
+    const language = linuxFileLanguage(name);
+    if (!language || this.source || (language !== 'tsx' && this.outputs.trim())) { return; }
     const example = BUILTIN_SKILL_DOCUMENTS.find((item) => item.name === 'linux')?.files.find((file) =>
-      file.path === 'references/server.py');
+      file.path === 'references/' + name);
     if (!example) { this.error = t('找不到内置 Web 示例。'); return; }
-    this.chooseLanguage('python');
-    if (!this.path && !this.savedPath) { this.path = 'server.py'; }
+    this.chooseLanguage(language);
+    if (!this.path && !this.savedPath) { this.path = name; }
     this.source = example.content;
-    this.webExample = true;
+    this.webExample = language !== 'tsx';
     this.showCode();
   }
 
@@ -192,7 +226,27 @@ export class LinuxScript {
     this.showCode();
   }
 
-  hasInput(path: string): boolean { return fileLines(this.inputs).includes(path); }
+  inputFiles(): string[] { return fileLines(this.inputs); }
+
+  hasInput(path: string): boolean { return this.inputFiles().includes(path); }
+
+  removeInput(path: string): void {
+    this.inputs = this.inputFiles().filter((item) => item !== path).join('\n');
+    this.error = '';
+  }
+
+  isEntry(path: string): boolean {
+    if (this.singleInput || (this.language !== 'javascript' && this.language !== 'tsx')) { return false; }
+    return path === this.destination();
+  }
+
+  oneOutput(): boolean { return this.singleOutput || this.language === 'tsx'; }
+
+  previewPage(): boolean { return this.language === 'tsx' && !this.outputs.trim(); }
+
+  htmlExport(): LinuxScript {
+    return this.withOutput(this.outputs.trim() || this.destination().replace(/\.[^./]+$/, '') + '.html');
+  }
 
   withOutput(path: string): LinuxScript {
     const copy = new LinuxScript();
@@ -208,12 +262,19 @@ export class LinuxScript {
   }
 
   addInput(path: string): void {
+    this.addInputs([path]);
+  }
+
+  addInputs(paths: string[]): void {
     const entries = fileLines(this.inputs);
-    if (!entries.includes(path)) {
+    for (const path of paths) {
+      if (entries.includes(path)) { continue; }
       if (this.singleInput && entries.length) { throw new Error(t('此脚本使用单个输入文件，请先更改输入路径。')); }
       if (path !== path.trim() || /[\r\n]/.test(path)) { throw new Error(t('请检查脚本的输入和输出路径。')); }
-      this.inputs = linuxTransferPaths(undefined, entries.concat([path])).join('\n');
+      if (this.isEntry(path)) { throw new Error(t('入口脚本无需再添加为输入文件。')); }
+      entries.push(path);
     }
+    this.inputs = linuxTransferPaths(undefined, entries).join('\n');
     this.section = '';
     this.filesOpen = true;
   }
@@ -233,8 +294,14 @@ export class LinuxScript {
   private paths(input: boolean): string[] {
     const paths = fileLines(input ? this.inputs : this.outputs);
     if (!paths.length) { return []; }
-    if ((input ? this.singleInput : this.singleOutput) && paths.length > 1) {
+    if ((input ? this.singleInput : this.oneOutput()) && paths.length > 1) {
       throw new Error(t('此处只能填写一个文件路径。'));
+    }
+    if (input && paths.some((path: string) => this.isEntry(path))) {
+      throw new Error(t('入口脚本无需再添加为输入文件。'));
+    }
+    if (!input && this.language === 'tsx' && !/\.html?$/i.test(paths[0])) {
+      throw new Error(t('请填写 .html 输出路径，留空可直接预览。'));
     }
     return linuxTransferPaths(undefined, paths, input ? undefined : fileLines(this.inputs));
   }
@@ -264,7 +331,7 @@ export class LinuxScript {
       if (this.singleInput) { job.inputPath = inputs[0]; } else { job.inputPaths = inputs; }
     }
     if (outputs.length) {
-      if (this.singleOutput) { job.outputPath = outputs[0]; } else { job.outputPaths = outputs; }
+      if (this.oneOutput()) { job.outputPath = outputs[0]; } else { job.outputPaths = outputs; }
     }
     return job;
   }
@@ -302,7 +369,7 @@ export function insertScriptKey(text: string, start: number, end: number, key: s
   if (key === 'Indent' || key === 'Outdent' || (key === 'Tab' && right > left)) {
     return indentScript(text, left, right, key === 'Outdent');
   }
-  const pair = ['()', '[]', '{}', "''", '""'].includes(key);
+  const pair = ['()', '[]', '{}', '<>', "''", '""', '``'].includes(key);
   const value = pair ? key[0] + text.substring(left, right) + key[1] : key === 'Tab' ? '    ' : key;
   return { text: text.slice(0, left) + value + text.slice(right),
     cursor: left + value.length - (pair && left === right ? 1 : 0) };

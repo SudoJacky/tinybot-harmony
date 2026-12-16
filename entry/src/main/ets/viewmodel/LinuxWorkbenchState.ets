@@ -1,7 +1,9 @@
 import { ToolExecution } from '../model/Agent';
 import { MessageData } from '../model/Conversation';
 import { LinuxScript, ScriptSource, linuxQuote } from './LinuxScript';
+import { LinuxPackageDraft } from './LinuxPackageDraft';
 import { t } from '../model/I18n';
+import { linuxFileLanguage, linuxLanguageLabel } from '../model/LinuxLanguage';
 import { LinuxFile } from '../services/LinuxTransfer';
 import { ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
@@ -42,7 +44,7 @@ export function linuxRunDetails(text: string): string {
 
 export function linuxLanguage(command: LinuxCommand): string {
   if (command.action) { return t('Linux 工具'); }
-  return command.language === 'python' ? 'Python' : 'Shell';
+  return linuxLanguageLabel(command.language);
 }
 
 export function linuxInvocation(command: LinuxCommand): string {
@@ -80,7 +82,7 @@ export function commandFrom(text: string): LinuxCommand {
   try {
     const command = JSON.parse(text) as LinuxCommand;
     if (!command || typeof command !== 'object') { return {}; }
-    if (typeof command.script === 'string' && !command.language) { command.language = /\.py$/i.test(command.script) ? 'python' : 'shell'; }
+    if (typeof command.script === 'string' && !command.language) { command.language = linuxFileLanguage(command.script); }
     return command;
   } catch (_) { return {}; }
 }
@@ -96,6 +98,30 @@ export function commandPreview(text: string): string {
 export function resultFrom(text: string): LinuxResult {
   if (!text) { return {}; }
   try { return (JSON.parse(text) as LinuxResult) || {}; } catch (_) { return { error: text }; }
+}
+
+export interface LinuxImportIssue {
+  target: 'inputs' | 'npm' | 'pip';
+  message: string;
+}
+
+// stderr is user-controlled. It can suggest where to look, never a package
+// to add to the manifest or a path to read from the workspace.
+export function linuxImportIssue(output: string): LinuxImportIssue | undefined {
+  const result = resultFrom(output);
+  if (!result.exitCode || typeof result.stderr !== 'string') { return undefined; }
+  const python = /ModuleNotFoundError: No module named '([A-Za-z0-9_.]{1,100})'/.exec(result.stderr);
+  if (python) { return { target: 'pip', message: t('找不到 Python 模块 {0}，请核对包名。', [python[1]]) }; }
+  const missing = /(?:Could not resolve|Cannot find (?:package|module)) ["']([^'"\r\n]{1,240})["']/.exec(result.stderr);
+  if (!missing) { return undefined; }
+  const name = missing[1];
+  if (/^(\.\.?\/|\/work\/inputs\/)/.test(name)) {
+    return { target: 'inputs', message: t('请检查 {0} 的路径和输入文件。', [name]) };
+  }
+  if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-zA-Z0-9._/-]+)?$/.test(name)) { return undefined; }
+  const pair = name === 'react-dom/client' || name === 'react-dom' || name === 'react/jsx-runtime';
+  return { target: 'npm', message: pair ? t('请同时安装版本匹配的 react 和 react-dom。') :
+    t('无法加载 {0}，请检查 npm 依赖。', [name]) };
 }
 
 export function linuxArtifacts(text: string): LinuxFile[] {
@@ -139,6 +165,8 @@ export function linuxRecords(records: MessageData[]): LinuxRecord[] {
 
 export interface ManualRun {
   web: boolean;
+  hostPort?: number;
+  guestPort?: number;
   path: string;
   threadId: string;
   workspaceId: string;
@@ -158,6 +186,8 @@ export class LinuxWorkbenchState {
   workspaceId: string = '';
   script: LinuxScript = new LinuxScript();
   runs: ManualRun[] = [];
+  packages: LinuxPackageDraft = new LinuxPackageDraft();
+  private libraries: Map<string, LinuxPackageDraft> = new Map<string, LinuxPackageDraft>();
   private drafts: Map<string, LinuxScript> = new Map<string, LinuxScript>();
 
   bind(threadId: string, workspaceId: string = threadId): void {
@@ -169,6 +199,8 @@ export class LinuxWorkbenchState {
     const key = JSON.stringify([threadId, workspaceId]);
     this.script = this.drafts.get(key) ?? new LinuxScript();
     this.drafts.set(key, this.script);
+    this.packages = this.libraries.get(workspaceId) ?? new LinuxPackageDraft();
+    this.libraries.set(workspaceId, this.packages);
     this.revision++;
   }
 
@@ -176,6 +208,15 @@ export class LinuxWorkbenchState {
     this.drafts.set(JSON.stringify([this.threadId, this.workspaceId]), script);
     this.script = script;
     this.revision++;
+    this.tab = 'script';
+  }
+
+  openPackages(manager: string = ''): void {
+    if (manager && !this.packages.pending && !this.packages.input.trim()) {
+      this.packages.manager = manager;
+    }
+    this.script.error = '';
+    this.script.section = this.tab === 'terminal' && !manager ? 'terminal-packages' : 'packages';
     this.tab = 'script';
   }
 
@@ -216,6 +257,7 @@ export class LinuxWorkbenchState {
         this.script.toolId = '';
         return true;
       }
+      if (this.script.section === 'terminal-packages') { this.tab = 'terminal'; }
       this.script.showCode();
       return true;
     }
@@ -229,8 +271,8 @@ export class LinuxWorkbenchState {
     if (run) { this.showTask(run.execution, run); }
   }
 
-  start(execution: ToolExecutionViewModel, web: boolean = false, path: string = ''): void {
-    const run: ManualRun = { web: web, path: path, threadId: this.threadId, workspaceId: this.workspaceId,
+  start(execution: ToolExecutionViewModel, web: boolean = false, path: string = '', hostPort?: number, guestPort?: number): void {
+    const run: ManualRun = { web: web, hostPort: hostPort, guestPort: guestPort, path: path, threadId: this.threadId, workspaceId: this.workspaceId,
       execution: execution, startedAt: Date.now() };
     this.runs = [run].concat(this.runs);
     this.showTask(execution, run);
@@ -239,6 +281,12 @@ export class LinuxWorkbenchState {
   finish(execution: ToolExecutionViewModel): void {
     const run = this.runs.find((item) => item.execution === execution);
     if (run) { run.elapsedMs = Math.max(0, Date.now() - run.startedAt); }
+    // Keep only the most recent offline page, independently of the bounded text history.
+    if (execution.previewContent) {
+      for (const previous of this.runs) {
+        if (previous.execution !== execution) { previous.execution.previewContent = undefined; }
+      }
+    }
     let completed = 0;
     this.runs = this.runs.filter((run) => run.execution.status === 'running' || ++completed <= 16);
   }

@@ -1,7 +1,7 @@
 import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { socket } from '@kit.NetworkKit';
-import { LinuxWebOptions, validateWebOptions } from './LinuxWeb';
+import { LinuxWebOptions, validateWebOptions, WEB_LOOPBACK } from './LinuxWeb';
 
 interface QmpError { desc: string; }
 interface QmpMessage { return?: Object; QMP?: Object; event?: string; id?: number; error?: QmpError; }
@@ -113,8 +113,11 @@ export class LinuxControl {
   async setForward(options: LinuxWebOptions, open: boolean): Promise<void> {
     validateWebOptions(options);
     const endpoint = 'tcp:' + options.address + ':' + options.hostPort;
-    const command = open ? 'hostfwd_add tinybot-net ' + endpoint + '-10.0.2.15:' + options.guestPort :
-      'hostfwd_remove tinybot-net ' + endpoint;
+    const local = options.address === WEB_LOOPBACK;
+    const device = local ? 'tinybot-local' : 'tinybot-net';
+    const target = local ? '192.0.2.15' : '10.0.2.15';
+    const command = open ? 'hostfwd_add ' + device + ' ' + endpoint + '-' + target + ':' + options.guestPort :
+      'hostfwd_remove ' + device + ' ' + endpoint;
     const args: MonitorArguments = { 'command-line': command };
     const result = (await this.command('human-monitor-command', args)).return;
     if (typeof result !== 'string') { throw new Error('Missing Linux port forwarding response'); }

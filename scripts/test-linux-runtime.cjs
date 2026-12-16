@@ -21,6 +21,8 @@ let serialEvents;
 const terminalInput = [];
 let beforeGuestReady;
 const power = [];
+const mirrors = [];
+let mirrorFailure;
 const links = [];
 const forwards = [];
 let webReady = true;
@@ -72,12 +74,15 @@ function executeGuest(disk, json) {
   const mounts = request.mountBytes === undefined ? undefined :
     inspectTree(disk, TREE_OFFSET + (request.projectBytes ?? 0), request.mountBytes);
   let position = TREE_OFFSET + (request.projectBytes ?? 0) + (request.mountBytes ?? 0);
+  const packages = request.packageBytes ? Buffer.from(disk.subarray(position, position + request.packageBytes)) : undefined;
+  position += request.packageBytes ?? 0;
   const data = (request.inputs || []).map(item => {
     const bytes = Buffer.from(disk.subarray(position, position + item.bytes));
     position += item.bytes;
     return bytes;
   });
-  requests.push({ ...request, project, mounts, data });
+  requests.push({ ...request, project, mounts, data, packages });
+  if (request.source === 'import-error') { return JSON.stringify({ error: 'invalid Linux package directory' }); }
   const failed = request.source === 'fail';
   const result = { exitCode: failed ? 1 : 0, stdout: request.source.includes('select 6 * 7') ? '42\n' : 'ok\n', stderr: '', truncated: false };
   Object.assign(result, {guestSetupMs: 4, guestRunMs: 9, guestCollectMs: 1, scratchDisk: !!request.outputs});
@@ -99,6 +104,17 @@ function executeGuest(disk, json) {
     result.sizes = request.source === 'bad-size' ? [Number.MAX_SAFE_INTEGER] : payload.map(item => item.length);
     Buffer.concat(payload).copy(disk, TREE_OFFSET + (result.projectBytes ?? 0));
   }
+  if (request.source === 'exec /usr/bin/tinybot-pack') {
+    const name = request.args.npm[0];
+    result.stdout = JSON.stringify({
+      npm: request.args.npm.map(value => request.args.npmMode === 'bundled' || value.includes('@1.2.3') ? value :
+        (value === 'mismatch' ? 'other' : value) + '@1.2.3'),
+      pip: request.args.pip
+    });
+    if (name === 'corrupt') result.sizes = [129 * MIB];
+    if (name === 'failure') Object.assign(result, {exitCode:1,stderr:'registry unavailable'});
+  }
+  if (request.language === 'tsx' && request.source === 'large') result.sizes = [2 * MIB + 1];
   return JSON.stringify(result);
 }
 
@@ -208,6 +224,10 @@ const platform = {
   './LinuxSerial': { LinuxSerial: class {
     constructor(events) { this.events = events; }
     async connect(path) { this.dir = path.slice(0, -4); serialEvents = this.events; }
+    async setPackageMirror(name) {
+      mirrors.push(name);
+      if (mirrorFailure === name) throw new Error('mirror rejected');
+    }
     async close() {}
     fail(error) { this.events.failed(error); }
     async input(value) { terminalInput.push(value); }
@@ -223,6 +243,14 @@ const platform = {
       return executeGuest(files.get(this.dir + '/exchange'), json);
     }
   } },
+  './Inflate': {
+    async inflateBytes(source, size, format) {
+      const bytes = require('node:zlib').gunzipSync(Buffer.from(source));
+      assert.equal(size, bytes.length);
+      assert.equal(format, 'gzip');
+      return Uint8Array.from(bytes).buffer;
+    }
+  },
   './FileBytes': {
     async readBounded(file, limit) { assert.ok(files.get(file).length <= limit); return Uint8Array.from(files.get(file)).buffer; },
     async writeBytes(file, bytes) { files.set(file, Buffer.from(bytes)); }
@@ -262,9 +290,13 @@ async function main() {
   const loading = [];
   let brokenImage = true;
   const context = { cacheDir: '/cache', filesDir: '/entry/files', getApplicationContext: () => ({ filesDir: '/files' }), resourceManager: {
+    async getRawFileContent(name) {
+      assert.equal(name, 'linux/react-starter.tar.gz');
+      return Uint8Array.from(require('node:zlib').gzipSync('starter-archive'));
+    },
     getRawFdSync(name) {
       loading.push(name);
-      if (brokenImage && name === 'linux/root-v9-fast.qcow2') throw new Error('Image unavailable');
+      if (brokenImage && name === 'linux/root-v10-web.qcow2') throw new Error('Image unavailable');
       const data = Buffer.from(name);
       files.set('hap/' + name, Buffer.concat([Buffer.from('zip'), data, Buffer.from('end')]));
       return { fd: 'hap/' + name, offset: 3, length: data.length };
@@ -306,6 +338,8 @@ async function main() {
   linuxRuntime.initialize(context);
   assert.equal(linuxRuntime.snapshot().settings.memoryMiB, 192);
   assert.equal(linuxRuntime.snapshot().settings.allowNetwork, false, 'Legacy settings remain offline');
+  assert.equal(linuxRuntime.snapshot().settings.packageMirror, 'aliyun');
+  await assert.rejects(linuxRuntime.save({packageMirror:'https://invalid.test'}), /配置无效/);
   await linuxRuntime.prewarmOnStartup(context);
   assert.equal(jobs.length, 0);
   assert.deepEqual(properties(), ['language', 'source', 'args', 'session', 'script', 'inputPath', 'inputPaths', 'outputPath', 'outputPaths']);
@@ -313,10 +347,13 @@ async function main() {
   await assert.rejects(readOnly.execute(call({}), new Cancellation()), { code: 'PERMISSION_DENIED' });
   assert.equal(findSettings('Linux Runtime', [], false)[0].route, 'sandbox-management');
   assert.equal(findSettings('沙盒管理', [], false)[0].route, 'sandbox-management');
+  assert.equal(findSettings('镜像源', [], false)[0].route, 'sandbox-management');
 
-  const settings = { enabled: true, allowInput: false, allowOutput: false, allowNetwork: false, timeoutSeconds: 30, startup: 'on-demand', memoryMiB: 256 };
+  const settings = { enabled: true, allowInput: false, allowOutput: false, allowNetwork: false, packageMirror: 'tencent', timeoutSeconds: 30, startup: 'on-demand', memoryMiB: 256 };
   await linuxRuntime.save(settings);
   assert.deepEqual(JSON.parse(saved), settings);
+  assert.equal(boots.length, 0);
+  assert.deepEqual(mirrors, [], 'Selecting a mirror while cold must not start Linux');
   assert.deepEqual(properties(), ['language', 'source', 'args', 'session']);
   await assert.rejects(catalog.execute(call({ inputPath: 'input' }), new Cancellation()), { code: 'PERMISSION_DENIED' });
   await assert.rejects(catalog.execute(call({ outputPath: 'output' }), new Cancellation()), { code: 'PERMISSION_DENIED' });
@@ -344,6 +381,7 @@ async function main() {
   });
   const boot = linuxRuntime.warmUp(context);
   await bootEntered;
+  assert.deepEqual(links, [false], 'Offline policy takes effect before the first cont');
   assert.equal(observerBoot, boot, 'A synchronous listener joins the published boot');
   const toolSignal = new Cancellation(), viewSignal = new Cancellation();
   const toolWait = catalog.execute(call({}), toolSignal);
@@ -358,6 +396,7 @@ async function main() {
   await Promise.all([boot, next]);
   assert.equal(boots.length, 1);
   assert.equal(requests.length, 1);
+  assert.deepEqual(mirrors, ['tencent'], 'Activate the saved source before the first script');
   assert.equal(jobs.at(-1).shared, false, 'Default AI tasks cannot see or change the live shell');
   await assert.rejects(catalog.execute(call({ session: 'terminal' }), new Cancellation()), { code: 'PERMISSION_DENIED' });
   let allow = false, confirmed = 0;
@@ -453,9 +492,9 @@ async function main() {
   await linuxRuntime.warmUp(context);
   assert.equal(linuxRuntime.snapshot().memoryInUse, 256);
   assert.equal(boots.length, 1);
-  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v9-fast.qcow2', 'linux/root-v9-fast.qcow2']);
-  const image = '/cache/tinybot-linux-assets-v9-fast/root-v9-fast.qcow2';
-  assert.equal(files.get(image).toString(), 'linux/root-v9-fast.qcow2');
+  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v10-web.qcow2', 'linux/root-v10-web.qcow2']);
+  const image = '/cache/tinybot-linux-assets-v10-web/root-v10-web.qcow2';
+  assert.equal(files.get(image).toString(), 'linux/root-v10-web.qcow2');
 
   const shellStarted = new Promise(resolve => { nativeStarted = resolve; });
   const handoffJob = interactive();
@@ -501,6 +540,8 @@ async function main() {
   directories.add('/files/workspace/project-1');
   const scope = { id: 'project-1', project: true };
   const scoped = new LinuxWorkspace(context, scope);
+  const install = (name, previous = '', signal = new Cancellation()) =>
+    linuxRuntime.installPackages(context, scope, {npm:[name],pip:['humanize==4.12.3']}, previous, signal, () => {});
   const projectTools = new LinuxTools(context, workspace, scope);
   const projectRun = source => projectTools.execute(call({ source, session: 'workspace' }), new Cancellation());
   await linuxRuntime.editWorkspace(() => scoped.setPersistent(true));
@@ -697,16 +738,113 @@ async function main() {
   assert.equal(requests.at(-1).mounts, undefined);
   assert.deepEqual(requests.at(-1).project, []);
 
-  assert.equal(boots[0].network, false, 'The embedded guest started without a network adapter');
+  assert.equal(boots[0].network, false);
+  assert.deepEqual(links, [false], 'Offline boot disconnects the link before the guest can run');
+  await assert.rejects(install('react'), /网络|联网|network/);
+  const starter = {npm:['react@19.3.1','react-dom@19.3.1'],pip:[]};
+  const apply = (packages, previous = '') =>
+    linuxRuntime.installPackages(context,scope,packages,previous,new Cancellation(),()=>{});
+  const beforeStarter = requests.length;
+  await assert.rejects(apply(starter,'stale'), /更改|changed/);
+  await apply(starter);
+  const installedStarter = await scoped.packages();
+  assert.deepEqual([...installedStarter.npm],starter.npm);
+  assert.equal(installedStarter.bytes,Buffer.byteLength('starter-archive'));
+  assert.equal(requests.length,beforeStarter,'Offline starter can publish directly without booting a guest');
+  await linuxRuntime.editWorkspace(() => scoped.clearPackages(installedStarter.key));
   await linuxRuntime.save({ startup: 'prewarm', allowNetwork: true });
-  assert.equal(linuxRuntime.snapshot().networkInUse, false, 'An offline boot cannot attach an adapter until restart');
-  assert.match(catalog.definitions()[0].function.description, /sandbox is offline/);
-  assert.deepEqual(links, []);
+  assert.equal(linuxRuntime.snapshot().networkInUse, true, 'Enabling networking after offline boot does not require a restart');
+  assert.match(catalog.definitions()[0].function.description, /network access is enabled/);
+  assert.deepEqual(links.splice(0), [false, true]);
   const scriptCall = args => call({ language: undefined, source: undefined, ...args });
+  await linuxRuntime.save({allowOutput:false});
+  await assert.rejects(install('react'), /权限|export/);
+  await linuxRuntime.save({allowOutput:true});
+  const python = {npm:[],pip:['humanize==4.12.3']};
+  await apply(python);
+  const firstPython = await scoped.packages();
+  await apply({npm:[],pip:python.pip.concat('jinja2==3.1.6')},firstPython.key);
+  assert.equal(requests.at(-1).args.pipMode,'update');
+  assert.equal(requests.at(-1).data[0].toString(),'exported');
+  const extendedPython = await scoped.packages();
+  await linuxRuntime.save({allowNetwork:false});
+  await apply(python,extendedPython.key);
+  assert.equal(requests.at(-1).args.pipMode,'prune');
+  assert.equal(requests.at(-1).data[0].toString(),'exported');
+  const installedPython = await scoped.packages();
+  await apply({npm:starter.npm,pip:python.pip},installedPython.key);
+  await linuxRuntime.save({allowNetwork:true});
+  assert.deepEqual(links.splice(0),[false,true],'Removing pip packages and adding bundled React needed no networking');
+  assert.equal(requests.at(-1).args.keep,'pip');
+  assert.equal(requests.at(-1).args.npmMode,'bundled');
+  assert.deepEqual(requests.at(-1).inputs.map(file => file.path),['input','inputs/react.tar']);
+  assert.deepEqual(requests.at(-1).data.map(data => data.toString()),['exported','starter-archive']);
+  const combined = await scoped.packages();
+  assert.deepEqual([...combined.pip],python.pip);
+  assert.deepEqual([...combined.npm],starter.npm);
+  await linuxRuntime.editWorkspace(() => scoped.clearPackages(combined.key));
+  await install('react');
+  assert.equal(jobs.at(-1).seconds,1200);
+  assert.deepEqual(requests.at(-1).outputs, ['output']);
+  for (const key of ['projectKey','projectBytes','packages','packageKey','inputs','mountBytes']) {
+    assert.equal(requests.at(-1)[key], undefined, 'Installer must not receive ' + key);
+  }
+  const library = await scoped.packages();
+  assert.equal(library.npm[0],'react@1.2.3');
+  assert.equal(library.bytes,8);
+  assert.equal((await new LinuxWorkspace(context, second).packages()), undefined);
+  await assert.rejects(install('mismatch',library.key), /一致|match/);
+  assert.equal(requests.at(-1).args.keep, 'pip');
+  assert.equal(requests.at(-1).data[0].toString(),'exported');
+  assert.equal(requests.at(-1).packageKey,undefined,'Retained packages never execute as part of installation');
+  await assert.rejects(install('corrupt',library.key), /空间|space/);
+  await assert.rejects(install('failure',library.key), {code:'EXECUTION_FAILED'});
+  await assert.rejects(install('react','stale'), /更改|changed/);
+  await assert.rejects(scoped.clearPackages('stale'), /更改|changed/);
+  const stopping = new Cancellation();
+  const installing = new Promise(resolve => { nativeStarted = resolve; });
+  const cancelled = install('vue',library.key,stopping);
+  await installing;
+  assert.equal(linuxRuntime.snapshot().running.kind,'packages');
+  stopping.cancel();
+  await assert.rejects(cancelled, RunCancelledError);
+  assert.equal((await scoped.packages()).key, library.key);
+  const packageTools = new LinuxTools(context,exchangeWorkspace,scope);
+  await assert.rejects(packageTools.execute(call({language:'javascript',source:'import-error'}),new Cancellation()),/invalid Linux package/);
+  await assert.rejects(packageTools.execute(call({language:'javascript',source:'fail',inputPath:'hello.txt'}),new Cancellation()),
+    {code:'EXECUTION_FAILED'});
+  assert.equal(requests.at(-1).packageKey,library.key);
+  assert.equal(requests.at(-1).packages.toString(),'exported', 'Setup errors must not mark the package tree warm');
+  assert.equal(requests.at(-1).data[0].toString(),'imported');
+  await projectRun('true');
+  assert.equal(requests.at(-1).packageBytes,undefined,'A script error does not invalidate the package base');
+  assert.equal(linuxRuntime.snapshot().history[0].task.metrics.packageCacheHit, true);
+  assert.equal(linuxRuntime.snapshot().history[0].task.metrics.packageReadBytes, 0);
+  assert.equal(requests.at(-1).packageKey,library.key);
+  await linuxRuntime.runAction(context,{language:'python',source:'ok'},new Cancellation(),scope);
+  assert.equal(requests.at(-1).packageKey,undefined);
+  await linuxRuntime.runTool(context,{language:'shell',session:'terminal',source:'ok'},workspace,new Cancellation(),scope);
+  assert.equal(requests.at(-1).packageKey,undefined);
+  await linuxRuntime.save({allowInput:false});
+  await projectRun('true');
+  assert.equal(requests.at(-1).packageKey,undefined);
+  await linuxRuntime.save({allowInput:true});
+  const manual = {call:call({language:'tsx',source:'offline'})};
+  const record = await packageTools.runScript(manual,new Cancellation());
+  assert.equal(manual.previewContent,'exported');
+  assert.ok(!record.includes('exported'),'HTML must not be part of the receipt');
+  assert.equal(requests.at(-1).projectKey,undefined);
+  assert.deepEqual(requests.at(-1).outputs,['output']);
+  await assert.rejects(packageTools.runScript({call:call({language:'tsx',source:'large'})},new Cancellation()),/2 MiB/);
+  await packageTools.execute(call({language:'tsx',source:'check'}),new Cancellation());
+  assert.equal(requests.at(-1).outputs,undefined,'Model runs never publish an interactive preview');
+  await packageTools.execute(call({language:'tsx',source:'export',outputPath:'app.html'}),new Cancellation());
+  assert.equal(outputs.get('app.html').toString(),'exported');
   const sourceFiles = { ...workspace, async readJobInput(path, maximum) {
     assert.equal(maximum, 4 * 32768);
     if (path === 'bad.py') return Buffer.from([0xff]);
     if (path === 'huge.py') return Buffer.alloc(32769, 0x61);
+    if (path === 'script.js' || path === 'script.tsx') return Buffer.from('console.log(42)');
     assert.equal(path, 'scripts/sample.py');
     return Buffer.from('print(42)');
   } };
@@ -716,9 +854,22 @@ async function main() {
   assert.equal(requests.at(-1).language, 'python');
   assert.equal(requests.at(-1).source, 'print(42)');
   assert.deepEqual(requests.at(-1).args, scriptJob.args);
+  for (const [script,language] of [['script.js','javascript'],['script.tsx','tsx']]) {
+    await scripts.execute(scriptCall({script}),new Cancellation());
+    assert.equal(requests.at(-1).language,language);
+    assert.equal(requests.at(-1).entry,script);
+  }
+  await packageTools.runScript({call:call({language:'tsx',source:'example',inputPaths:['src/site.css']})},
+    new Cancellation(),undefined,'src/main.tsx');
+  assert.equal(requests.at(-1).entry,'src/main.tsx');
+  assert.deepEqual(requests.at(-1).inputs,[{path:'inputs/src/site.css',bytes:8}]);
+  await assert.rejects(packageTools.runScript({call:call({language:'tsx',source:'example',inputPaths:['src/main.tsx']})},
+    new Cancellation(),undefined,'src/main.tsx'),/入口|entry/);
   const beforeInvalid = jobs.length;
-  for (const args of [{ script: 'bad.py' }, { script: 'huge.py' }, { script: 'script.js' }, { ...scriptJob, language: 'shell' },
+  for (const args of [{ script: 'bad.py' }, { script: 'huge.py' }, { script: 'script.rb' }, { ...scriptJob, language: 'shell' },
     { ...scriptJob, source: 'true' }, { ...scriptJob, args: null }, { ...scriptJob, args: [] }, { ...scriptJob, session: 'terminal' },
+    { source:'x',language:'tsx',session:'terminal' }, { source:'x',language:'tsx',outputPaths:['a.html'] },
+    { source:'x',language:'tsx',outputPath:'main.js' }, { source:'x',language:'tsx',preview:true }, {source:'x',language:'shell',packageKey:'forged'},
     { ...scriptJob, args: { a: '猫'.repeat(6000) } }, { source: 'true', language: 'shell', session: 'terminal', args: {} }]) {
     await assert.rejects(scripts.execute(scriptCall(args), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
   }
@@ -755,8 +906,7 @@ async function main() {
   assert.equal(requests.at(-1).language, 'shell');
   const web = { address: '127.0.0.1', hostPort: 8080, guestPort: 8000 };
   const appJob = { language: 'python', source: 'server', session: 'workspace' };
-  await assert.rejects(linuxRuntime.runTool(context, appJob, workspace, new Cancellation(), undefined, undefined, web), /重启|restart|relaunch/);
-  for (const hidden of [{ web }, { webPort: 8000 }, { port: 8000 }, { forward: true }]) {
+  for (const hidden of [{ packageMirror: 'official' }, { web }, { webPort: 8000 }, { port: 8000 }, { forward: true }]) {
     await assert.rejects(catalog.execute(call(hidden), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
   }
   deviceInfo.deviceType = 'tablet';
@@ -782,6 +932,25 @@ async function main() {
   await restored.save({ allowNetwork: false });
   assert.equal(restored.snapshot().networkInUse, false);
   assert.deepEqual(links, [false]);
+  assert.equal(mirrors.at(-1), 'tencent', 'Selections survive a restart');
+  await restored.save({ packageMirror:'official' });
+  assert.equal(mirrors.at(-1),'official');
+  assert.equal(restored.snapshot().settings.allowNetwork,false);
+  assert.deepEqual(links,[false]);
+  failFlush=true;
+  await assert.rejects(restored.save({ packageMirror:'aliyun' }),/flush failed/);
+  failFlush=false;
+  assert.deepEqual(mirrors.slice(-2),['aliyun','official']);
+  assert.equal(JSON.parse(saved).packageMirror,'official');
+  assert.equal(restored.snapshot().settings.packageMirror,'official');
+  mirrorFailure='tencent';
+  await assert.rejects(restored.save({ packageMirror:'tencent' }),/mirror rejected/);
+  mirrorFailure=undefined;
+  assert.deepEqual(mirrors.slice(-2),['tencent','official'],'Restore the last known source after a lost acknowledgement');
+  assert.equal(JSON.parse(saved).packageMirror,'official');
+  await restored.save({ packageMirror:'tencent' });
+  assert.equal(boots.length,2,'Switches must not restart the Linux session');
+
   failFlush = true;
   await assert.rejects(restored.save({ allowNetwork: true }), /flush failed/);
   failFlush = false;
@@ -828,7 +997,9 @@ async function main() {
 
   const runServer = (job = appJob) => restored.runTool(context, job, workspace, new Cancellation(), scope, undefined, web);
   await restored.save({ allowNetwork: false });
-  await assert.rejects(runServer(), /network|联网/);
+  const share = { ...web, address: '192.168.1.20', netId: 5 };
+  await assert.rejects(restored.runTool(context, appJob, workspace, new Cancellation(), scope, undefined, share), /network|联网/);
+  assert.equal(forwards.length, 0);
   await restored.save({ allowNetwork: true });
   await assert.rejects(runServer({ ...appJob, outputPath: 'public' }), /input|独立/);
   await assert.rejects(runServer({ ...appJob, session: 'terminal' }), /input|独立/);
@@ -838,6 +1009,45 @@ async function main() {
   assert.equal(requests.at(-1).webPort, web.guestPort);
   assert.equal(requests.at(-1).project, undefined, 'Servers must not inherit a project directory');
   assert.equal(requests.at(-1).mounts, undefined);
+  assert.equal(requests.at(-1).packageKey, library.key);
+  assert.equal(requests.at(-1).packages.toString(), 'exported', 'A restarted guest must receive the installed package archive again');
+  await restored.save({allowNetwork:false});
+  await restored.installPackages(context,scope,{npm:library.npm,pip:[]},library.key,new Cancellation(),()=>{});
+  assert.equal(requests.at(-1).args.keep,'npm');
+  assert.equal(requests.at(-1).data[0].toString(),'exported');
+  const npmOnly = await scoped.packages();
+  assert.notEqual(npmOnly.key,library.key);
+  assert.equal(npmOnly.pip.length,0);
+  assert.equal(npmOnly.npm[0],library.npm[0]);
+  const extended = {npm:npmOnly.npm.concat('vue'),pip:[]};
+  await assert.rejects(restored.installPackages(context,scope,extended,npmOnly.key,new Cancellation(),()=>{}),/网络|联网|network/);
+  await restored.save({allowNetwork:true});
+  await restored.installPackages(context,scope,extended,npmOnly.key,new Cancellation(),()=>{});
+  assert.equal(requests.at(-1).args.npmMode,'update');
+  assert.equal(requests.at(-1).args.keep,undefined);
+  assert.equal(requests.at(-1).packageKey,undefined);
+  assert.equal(requests.at(-1).data[0].toString(),'exported');
+  const withVue=await scoped.packages();
+  await restored.save({allowNetwork:false});
+  await restored.installPackages(context,scope,npmOnly,withVue.key,new Cancellation(),()=>{});
+  assert.equal(requests.at(-1).args.npmMode,'prune');
+  assert.equal(requests.at(-1).data[0].toString(),'exported');
+  const pruned=await scoped.packages();
+  assert.deepEqual(pruned.npm,npmOnly.npm);
+  webReady = true;
+  const loaded = new Promise(resolve => { nativeStarted = resolve; });
+  const firstLaunch = runServer();
+  await loaded;
+  assert.equal(restored.snapshot().running.metrics.packageReadBytes, pruned.bytes);
+  restored.stop();
+  await assert.rejects(firstLaunch, RunCancelledError);
+  await runServer();
+  assert.equal(requests.at(-1).packageBytes,undefined,'A stopped listener leaves the read-only dependency tree in place');
+  assert.equal(requests.at(-1).packageKey,pruned.key);
+  assert.deepEqual(forwards.splice(0).map(item => item.open), [true,false,true,false]);
+  await restored.editWorkspace(() => scoped.clearPackages(pruned.key));
+  assert.equal(await scoped.packages(),undefined);
+  const beforeLocalStart = links.length;
   webReady = true;
   forwardFailure = true;
   await assert.rejects(runServer(), /forwarding failed/);
@@ -849,14 +1059,19 @@ async function main() {
   await serving;
   assert.equal(restored.snapshot().webAddress, 'http://127.0.0.1:8080/');
   assert.equal(restored.snapshot().running.kind, 'web');
+  assert.equal(restored.snapshot().networkInUse, false);
+  assert.equal(links.length, beforeLocalStart, 'A loopback launch must not bring the outbound link up');
   await assert.rejects(runServer(), { code: 'BUSY' });
   await assert.rejects(restored.runTool(context, appJob, workspace, new Cancellation()), { code: 'BUSY' });
   assert.equal(restored.snapshot().queued.length, 0);
   restored.stop();
   await assert.rejects(server, RunCancelledError);
+  assert.equal(links.length, beforeLocalStart);
+  await restored.save({ allowNetwork: true });
   assert.equal(restored.snapshot().webAddress, '');
   await restored.runTool(context, { language: 'shell', source: 'after-stop' }, workspace, new Cancellation());
   assert.equal(requests.at(-1).source, 'after-stop');
+  assert.equal(requests.at(-1).packageKey,undefined);
   assert.equal(requests.at(-1).webPort, undefined);
   await runServer();
   assert.deepEqual(forwards.map(item => item.open), [true, false, true, false, true, false]);
@@ -868,10 +1083,10 @@ async function main() {
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v9-fast.qcow2'));
-  assert.equal(files.get(image).toString(), 'linux/root-v9-fast.qcow2');
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v10-web.qcow2'));
+  assert.equal(files.get(image).toString(), 'linux/root-v10-web.qcow2');
   installTime++;
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v9-fast.qcow2'));
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v10-web.qcow2'));
   deviceInfo.deviceType = 'phone';
   pendingBoot = true;
   modules.delete(runtimeModule);
@@ -899,7 +1114,15 @@ async function main() {
   await assert.rejects(tools.execute(call({}), new Cancellation()), { code: 'TOOL_UNAVAILABLE' });
   await assert.rejects(linuxRuntime.warmUp(context), { code: 'TOOL_UNAVAILABLE' });
   assert.equal(power.at(-1), false);
-  console.log('PASS Linux streaming exchange, directory trees, project migration, memory, network opt-in and live link rollback');
+  const switches = mirrors.length;
+  await linuxRuntime.save({ packageMirror:'official' });
+  assert.equal(mirrors.length, switches, 'Never wait for a paused guest to respond');
+  await linuxRuntime.save({ enabled:true });
+  assert.equal(power.at(-1), true);
+  assert.equal(mirrors.at(-1), 'official');
+  assert.equal(mirrors.length, switches+1);
+  assert.equal(boots.length,3);
+  console.log('PASS Linux streaming exchange, directory trees, project migration, memory, live package mirrors and network rollback');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
