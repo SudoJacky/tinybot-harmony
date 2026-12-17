@@ -278,11 +278,17 @@ async function main() {
     custom.skills[0].files[0].content += ' Personal changes';
     assert.equal(seedBuiltinSkills(custom),false);
     assert.equal(custom.skills[0].document,old.document);
-    assert.equal(seedBuiltinSkills(saved),true,name);
-    assert.equal(saved.skills[0].enabled,false);
-    assert.equal(saved.skills[0].document,entry.document);
-    assert.equal(JSON.stringify(saved.skills[0].files),JSON.stringify(entry.files));
-    assert.equal(seedBuiltinSkills(saved),false);
+    // A replacement bundle may change its discovery metadata as well as its body.
+    const original = entry.document;
+    try {
+      entry.document = original.replace(/^description:.+$/m, 'description: Updated tool guide');
+      assert.equal(seedBuiltinSkills(saved),true,name);
+      assert.equal(saved.skills[0].enabled,false);
+      assert.equal(saved.skills[0].description,'Updated tool guide');
+      assert.equal(saved.skills[0].document,entry.document);
+      assert.equal(JSON.stringify(saved.skills[0].files),JSON.stringify(entry.files));
+      assert.equal(seedBuiltinSkills(saved),false);
+    } finally { entry.document = original; }
   }
   const widgetNames = ['widget', 'widget-design', 'canvas'];
   const oldEntries = BUILTIN_SKILL_DOCUMENTS.filter(entry => !widgetNames.includes(entry.name) && entry.name !== 'modern-web-guidance');

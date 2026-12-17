@@ -50,8 +50,11 @@ struct TaskDetail {
   aboutToDisappear(): void { this.unsubscribe?.(); }
 
   private matches(task?: LinuxTask): boolean {
-    return this.execution.status === 'running' && task !== undefined && task.threadId === this.threadId &&
-      task.callId === this.execution.call.id;
+    if (!task || task.threadId !== this.threadId || task.callId !== this.execution.call.id) { return false; }
+    if (this.execution.status === 'running') { return true; }
+    // A successful agent launch returns while the server still owns the channel.
+    const web = commandFrom(this.execution.call.function.arguments).web;
+    return task.kind === 'web' && this.execution.status === 'complete' && (web === 'local' || web === 'lan');
   }
 
   private address(): string {
@@ -188,7 +191,7 @@ struct TaskDetail {
         }
       }.width('100%')
       LinuxToolSheet({ argumentsText: this.execution.call.function.arguments, output: this.execution.output,
-        served: this.served, webAddress: this.address(), webHtml: this.manual && this.execution.status === 'complete' ? this.execution.previewContent || '' : '',
+        served: this.served, webAddress: this.served ? this.address() : '', webHtml: this.manual && this.execution.status === 'complete' ? this.execution.previewContent || '' : '',
         scriptPath: this.scriptPath, waitingMessage: this.waitingMessage(), startedAt: this.task()?.startedAt ?? 0,
         onFocusChange: this.onFocusChange, onExport: this.writable && this.manual ? () => this.useScript('export') : undefined,
         status: this.execution.status, transcript: this.execution.linuxTranscript || '', embedded: true }).layoutWeight(1)

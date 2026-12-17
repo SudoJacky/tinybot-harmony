@@ -7,7 +7,7 @@ import { linuxFileLanguage, linuxLanguageLabel } from '../model/LinuxLanguage';
 import { LinuxFile } from '../services/LinuxTransfer';
 import { ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
-export interface LinuxCommand extends ScriptSource { session?: string; }
+export interface LinuxCommand extends ScriptSource { session?: string; web?: string; }
 
 export function linuxDuration(ms: number): string {
   return ms < 1000 ? ms + ' ms' : t('{0} 秒', [(ms / 1000).toFixed(1)]);
@@ -28,6 +28,7 @@ export function linuxMappings(command: LinuxCommand): string[] {
 
 export function linuxRunDetails(text: string): string {
   const command = commandFrom(text);
+  if (command.web) { return text; }
   const parts: string[] = [];
   if (typeof command.action === 'string') {
     parts.push(t('工具 ID') + '\n' + command.action);
@@ -48,6 +49,10 @@ export function linuxLanguage(command: LinuxCommand): string {
 }
 
 export function linuxInvocation(command: LinuxCommand): string {
+  if (command.web === 'status') { return t('Web 应用状态'); }
+  if (command.web === 'stop') { return t('停止 Web 应用'); }
+  if (command.web === 'lan') { return t('局域网启动'); }
+  if (command.web === 'local') { return t('本机启动'); }
   if (command.action) { return t('Linux 工具'); }
   if (command.session === 'terminal') { return t('Linux 终端'); }
   if (!command.language) { return t('运行 Linux 脚本'); }
@@ -68,6 +73,8 @@ export function linuxReceiptQuote(execution: ToolExecutionViewModel): string {
 }
 
 export interface LinuxResult {
+  url?: string;
+  status?: string;
   exitCode?: number;
   stdout?: string;
   stderr?: string;

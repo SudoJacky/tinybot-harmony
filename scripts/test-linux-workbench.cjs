@@ -9,6 +9,7 @@ const writes = [];
 const projectFiles = new Map();
 const { TextDecoder } = require('node:util');
 const kits = {
+  '@kit.NetworkKit': { connection: {} },
   '@kit.ArkTS': { util: { generateRandomUUID: () => 'manual-' + ++nextId,
     TextEncoder: class { encodeInto(text) { return new Uint8Array(Buffer.from(text)); } },
     TextDecoder: { create(encoding, options) {
@@ -67,7 +68,7 @@ const kits = {
   }
 };
 const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, clearTimeout }, transform(file, source) {
-  if (['NativeWorkspaceFiles', 'Diagnostics', 'WorkspaceStore', 'LinuxRuntime'].includes(path.basename(file, '.ets'))) {
+  if (['NativeWorkspaceFiles', 'Diagnostics', 'WorkspaceStore', 'LinuxWorkspace', 'LinuxRuntime'].includes(path.basename(file, '.ets'))) {
     return 'Object.assign(exports, require("testPlatform"));';
   }
   return source;
@@ -514,6 +515,9 @@ async function main() {
   assert.equal(linuxInvocation(commandFrom('{"script":"reports/month.py"}')), '工作区 · Python');
   assert.equal(linuxInvocation(commandFrom('{"skill":"table","script":"scripts/a.sh"}')), 'Skill · Shell');
   assert.equal(linuxInvocation(commandFrom('{"language":"shell","session":"terminal"}')), 'Linux 终端');
+  assert.equal(linuxInvocation(commandFrom('{"web":"local","script":"index.tsx"}')), '本机启动');
+  assert.equal(linuxInvocation(commandFrom('{"web":"status"}')), 'Web 应用状态');
+  assert.equal(linuxInvocation(commandFrom('{"web":"stop"}')), '停止 Web 应用');
   assert.equal(linuxInvocation(commandFrom('{"action":"total"}')), 'Linux 工具');
   assert.equal(linuxRunDetails('{"source":"print(42)"}'), '');
   assert.match(linuxRunDetails('{"source":"pass","args":{"count":2}}'), /TINYBOT_ARGS[\s\S]*"count": 2/);

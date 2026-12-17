@@ -233,7 +233,11 @@ const platform = {
     async input(value) { terminalInput.push(value); }
     async runJob(signal, seconds, shared, json, output, web) {
       jobs.push({ seconds, shared });
-      if (web && webReady) { assert.equal(web.port, 8000); await web.listen(assert.fail); }
+      if (web && webReady) {
+        assert.equal(web.port, JSON.parse(json).webPort);
+        output?.(Buffer.from('serving'));
+        await web.listen(assert.fail);
+      }
       if (nativeStarted) {
         const notify = nativeStarted;
         nativeStarted = undefined;
@@ -334,10 +338,14 @@ async function main() {
   const properties = () => Object.keys(catalog.definitions()[0].function.parameters.properties);
 
   assert.equal(catalog.definitions().length, 0);
+  const fresh = new linuxRuntime.constructor();
+  fresh.initialize(context);
+  assert.equal(fresh.snapshot().settings.allowNetwork, true, 'New installs allow outbound connections');
   saved = JSON.stringify({ enabled: true, allowInput: true, allowOutput: true, timeoutSeconds: 120 });
   linuxRuntime.initialize(context);
   assert.equal(linuxRuntime.snapshot().settings.memoryMiB, 192);
-  assert.equal(linuxRuntime.snapshot().settings.allowNetwork, false, 'Legacy settings remain offline');
+  assert.equal(linuxRuntime.snapshot().settings.allowNetwork, true, 'Missing network preferences use the current default');
+  assert.match(catalog.definitions()[0].function.description, /network access is enabled/);
   assert.equal(linuxRuntime.snapshot().settings.packageMirror, 'aliyun');
   await assert.rejects(linuxRuntime.save({packageMirror:'https://invalid.test'}), /配置无效/);
   await linuxRuntime.prewarmOnStartup(context);
@@ -352,6 +360,10 @@ async function main() {
   const settings = { enabled: true, allowInput: false, allowOutput: false, allowNetwork: false, packageMirror: 'tencent', timeoutSeconds: 30, startup: 'on-demand', memoryMiB: 256 };
   await linuxRuntime.save(settings);
   assert.deepEqual(JSON.parse(saved), settings);
+  const optedOut = new linuxRuntime.constructor();
+  optedOut.initialize(context);
+  assert.equal(optedOut.snapshot().settings.allowNetwork, false, 'An explicit offline setting survives restart');
+  assert.match(catalog.definitions()[0].function.description, /sandbox is offline/);
   assert.equal(boots.length, 0);
   assert.deepEqual(mirrors, [], 'Selecting a mirror while cold must not start Linux');
   assert.deepEqual(properties(), ['language', 'source', 'args', 'session']);
@@ -909,6 +921,146 @@ async function main() {
   for (const hidden of [{ packageMirror: 'official' }, { web }, { webPort: 8000 }, { port: 8000 }, { forward: true }]) {
     await assert.rejects(catalog.execute(call(hidden), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
   }
+  const { ApprovalTools } = load(path.join(root, 'services/ApprovalTools'));
+  const prompts = [];
+  let approveChanges = false;
+  const review = { async request(title, details) {
+    prompts.push({title,details});
+    if (!approveChanges) throw Object.assign(new Error('denied'), { code: 'USER_DENIED' });
+  } };
+  const agent = (threadId, target = second) => new LinuxTools(context, { ...sourceFiles,
+    streamJobInput: exchangeWorkspace.streamJobInput }, { ...target, threadId }, review);
+  const owner = agent('owner');
+  const reviewedTools = new ApprovalTools(owner,review,'thread');
+  const webCall = (args, tools = owner, signal = new Cancellation()) =>
+    tools.execute(scriptCall(args),signal).then(JSON.parse);
+  const deps = (args, tools = owner) => tools.execute({id:'deps',type:'function',function:{
+    name:'linux_packages',arguments:JSON.stringify(args)}}, new Cancellation()).then(JSON.parse);
+  assert.deepEqual([...owner.definitions()[0].function.parameters.properties.web.enum], ['local','lan','status','stop']);
+  assert.equal(owner.definitions()[1].function.name, 'linux_packages');
+  assert.equal(new RuleTools(owner,true).definitions().length,0);
+  await assert.rejects(deps({action:'list'},new RuleTools(owner,true)),{code:'PERMISSION_DENIED'});
+  for (const bad of [{web:'status',script:'script.js'},{web:'stop',args:{}},{web:'public'}, {web},
+    ...[{session:'terminal'}, {skill:'demo'}, {action:'x'}, {address:'0.0.0.0'}, {hostPort:'8080'},
+      {guestPort:null}, {outputPath:'x'}].map(fields => ({...appJob,web:'local',...fields}))]) {
+    await assert.rejects(webCall(bad),{code:'INVALID_ARGUMENTS'});
+  }
+  for (const bad of [{action:'list',npm:['x']},{action:'add',pip:['--index-url']},{action:'remove',npm:['vue']},
+    {action:'add',npm:['http://example.com/x.tgz']}, {action:'add',npm:['vue'],mirror:'official'}]) {
+    await assert.rejects(deps(bad),{code:'INVALID_ARGUMENTS'});
+  }
+  const list = {action:'list'};
+  const add = {action:'add',npm:['vue'],pip:['humanize==4.12.3']};
+  assert.deepEqual((await deps(list,reviewedTools)).npm,[]);
+  assert.equal(prompts.length,0);
+  await assert.rejects(deps(add),{code:'USER_DENIED'});
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0].details,/humanize==4.12.3/);
+  assert.deepEqual((await deps(list)).npm,[]);
+  approveChanges = true;
+  assert.deepEqual((await deps(add,reviewedTools)).npm,['vue@1.2.3']);
+  assert.equal(prompts.length,2,'Only one review per mutation even in approval mode');
+  await linuxRuntime.save({allowOutput:false});
+  assert.deepEqual([...owner.definitions()[1].function.parameters.properties.action.enum],['list']);
+  await assert.rejects(deps({action:'remove',npm:['vue']}),{code:'PERMISSION_DENIED'});
+  await linuxRuntime.save({allowInput:false});
+  assert.equal(owner.definitions().length,1);
+  await assert.rejects(deps(list),{code:'PERMISSION_DENIED'});
+  await linuxRuntime.save({allowInput:true, allowOutput:true,allowNetwork:false});
+  await assert.rejects(deps({action:'add',npm:['lodash']}),{code:'PERMISSION_DENIED'});
+  assert.deepEqual((await deps({action:'remove',npm:['vue']})).pip,add.pip);
+  assert.deepEqual((await deps({action:'remove',pip:['humanize']})).pip,[]);
+  assert.equal(await new LinuxWorkspace(context,second).packages(),undefined);
+  assert.equal((await scoped.packages()).key,library.key);
+
+  const local = {web:'local',script:'script.tsx',hostPort:9010,guestPort:9000,inputPaths:['style.css']};
+  const lan = {...local,web:'lan'};
+  const query = {web:'status'};
+  const end = {web:'stop'};
+  prompts.length=0;
+  await assert.rejects(webCall(lan),{code:'PERMISSION_DENIED'});
+  await assert.rejects(webCall({...local,hostPort:80}),/1024/);
+  webReady=false;
+  const cancelledLaunch = new Cancellation();
+  const preparing = new Promise(resolve => { nativeStarted = resolve; });
+  const interruptedLaunch = webCall(local,owner,cancelledLaunch);
+  await preparing;
+  assert.equal((await webCall(query)).status,'starting');
+  cancelledLaunch.cancel();
+  await assert.rejects(interruptedLaunch,RunCancelledError);
+  assert.equal((await webCall(query)).status,'stopped');
+  await assert.rejects(webCall(local),/未检测|exited/);
+  assert.equal((await webCall(query)).status,'failed');
+  assert.equal(requests.at(-1).entry,'script.tsx');
+  assert.equal(requests.at(-1).inputs[0].path,'inputs/style.css');
+  webReady=true;
+  forwardFailure=true;
+  await assert.rejects(webCall(local),/forwarding failed/);
+  forwardFailure=undefined;
+  assert.deepEqual(forwards.splice(0).map(x=>x.open),[true,false]);
+  const launchSignal = new Cancellation();
+  nativeStarted = () => {};
+  const live = await webCall(local,owner,launchSignal);
+  assert.equal(live.url,'http://127.0.0.1:9010/');
+  assert.equal(live.status,'running');
+  assert.equal(forwards[0].guestPort,9000);
+  launchSignal.cancel();
+  assert.equal((await webCall(query,agent('owner'))).stdout,'serving');
+  await assert.rejects(webCall(local),{code:'BUSY'});
+  await assert.rejects(deps({action:'add',npm:starter.npm}),{code:'BUSY'});
+  for (const other of [agent('other'),agent('owner',scope)]) {
+    assert.deepEqual(await webCall(query,other),{status:'busy'});
+    await assert.rejects(webCall(end,other),{code:'PERMISSION_DENIED'});
+  }
+  assert.equal((await webCall(end)).status,'stopped');
+  assert.equal(linuxRuntime.snapshot().running,undefined);
+  assert.deepEqual(forwards.splice(0).map(x=>x.open),[true,false]);
+  assert.equal(prompts.length,0);
+  const manualReady = new Promise(resolve => { nativeStarted = resolve; });
+  const manualWeb = linuxRuntime.runTool(context,appJob,workspace,new Cancellation(),
+    {...second,threadId:'owner'},undefined,web);
+  await manualReady;
+  assert.deepEqual(await webCall(query),{status:'busy'});
+  await assert.rejects(webCall(end),{code:'PERMISSION_DENIED'});
+  linuxRuntime.stop();
+  await assert.rejects(manualWeb,RunCancelledError);
+  nativeStarted = () => {};
+  await webCall(local);
+  linuxRuntime.stop();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await webCall(query)).status,'stopped');
+  await webCall({...appJob,web:'local',source:'fail'});
+  await new Promise(resolve=>setImmediate(resolve));
+  const exited = await webCall(query);
+  assert.equal(exited.status,'failed');
+  assert.equal(exited.url,undefined);
+  assert.match(exited.error,/exitCode/);
+  assert.deepEqual(forwards.splice(0).map(x=>x.open),[true,false,true,false,true,false]);
+  await linuxRuntime.save({allowNetwork:true});
+  assert.deepEqual(links.splice(0),[false,true]);
+  Object.assign(platform['@kit.NetworkKit'].connection,{
+    NetBearType:{BEARER_WIFI:1},getDefaultNet:async()=>({netId:5}),
+    getNetCapabilities:async()=>({bearerTypes:[1]}),
+    getConnectionProperties:async()=>({linkAddresses:[{address:{address:'192.168.1.20'}}]})
+  });
+  approveChanges=false;
+  await assert.rejects(webCall(lan),{code:'USER_DENIED'});
+  assert.equal(forwards.length,0);
+  assert.match(prompts[0].details,/192\.168\.1\.20:9010/);
+  assert.match(prompts[0].details,/style\.css/);
+  approveChanges=true;
+  const moved = new LinuxTools(context,sourceFiles,{...second,threadId:'owner'},{
+    async request() { platform['@kit.NetworkKit'].connection.getDefaultNet = async()=>({netId:6}); }
+  });
+  await assert.rejects(webCall({...lan,inputPaths:undefined},moved),/局域网已变化|network changed/);
+  assert.equal(forwards.length,0,'Recheck the LAN identity after approval, even with the same address');
+  nativeStarted = () => {};
+  assert.equal((await webCall(lan,reviewedTools)).url,'http://192.168.1.20:9010/');
+  assert.equal((await webCall(query,reviewedTools)).status,'running');
+  assert.equal(prompts.length,2);
+  await webCall(end);
+  assert.deepEqual(forwards.splice(0).map(x=>x.open),[true,false]);
+  console.log('PASS Agent web readiness, scoped control, LAN approval and workspace package changes');
   deviceInfo.deviceType = 'tablet';
   modules.delete(runtimeModule);
   const restored = load(runtimeModule).linuxRuntime;

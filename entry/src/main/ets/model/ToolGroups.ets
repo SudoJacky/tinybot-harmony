@@ -13,7 +13,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
   { id: 'ima-write', readOnly: false, tools: ['download_ima_knowledge', 'upload_ima_file', 'import_ima_links', 'add_ima_reference'] },
   { id: 'browser', readOnly: true, tools: ['browser_open', 'browser_snapshot', 'browser_action', 'browser_capture', 'browser_wait', 'browser_handoff', 'browser_close'] },
   { id: 'calculation', readOnly: true, tools: ['execute_code'] },
-  { id: 'linux', readOnly: false, tools: ['run_linux'] },
+  { id: 'linux', readOnly: false, tools: ['run_linux', 'linux_packages'] },
   { id: 'orchestration', readOnly: true, tools: ['orchestrate'] },
   { id: 'interaction', readOnly: true, tools: ['request_user_input', 'update_plan'] },
   { id: 'delivery', readOnly: true, tools: ['publish_preview', 'present_files'] },

@@ -3,8 +3,10 @@ import { common } from '@kit.AbilityKit';
 import { t } from '../model/I18n';
 import { ToolCall, ToolDefinition, ToolExecution, ToolProperty } from '../model/Agent';
 import { LinuxActionRunner, LinuxSkillAccess, withLinuxJob } from './LinuxPrograms';
+import { agentWeb, LinuxRequest } from './LinuxAgentWeb';
+import { managePackages, packageDefinition } from './LinuxPackageTools';
 import { ToolApproval } from './ToolApproval';
-import { ToolFailure } from '../model/ToolFailure';
+import { parseToolArguments, ToolFailure } from '../model/ToolFailure';
 import { AgentTools, ToolInvocationContext } from './AgentLoop';
 import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
@@ -82,14 +84,33 @@ export class LinuxTools implements AgentTools {
         description += 'If enabled for the current project, $TINYBOT_PROJECT_DIR is a writable directory saved after a successful job. ';
       }
     }
-    description += 'Returns exitCode, stdout and stderr. Limit ' + settings.timeoutSeconds + ' seconds, 16 KiB per output stream.';
-    return [{ type: 'function', executionMode: 'sequential', function: { name: 'run_linux', description: description,
-      parameters: { type: 'object', properties: properties, required: properties.script || this.action ? [] : ['language', 'source'], additionalProperties: false } } }];
+    const managed = !!this.scope?.threadId && !!this.approval;
+    if (managed) {
+      properties.web = { type: 'string', enum: ['local', 'lan', 'status', 'stop'],
+        description: 'Start a web app until stopped or the app exits. Use local (works offline) or lan (only when explicitly requested, needs network and confirmation). ' +
+          'Use a workspace script or inline program and optional inputs. TSX is served automatically. Servers must listen on 0.0.0.0:$PORT. ' +
+          'No outputs, mounts, project data, terminal, skills or saved actions. Returns status and URL once listening. ' +
+          'Use status or stop alone for this conversation’s server. Stop before other Linux jobs or redeploying.' };
+      properties.hostPort = { type: 'integer', minimum: 1024, maximum: 65535, description: 'Web access port, default 8080.' };
+      properties.guestPort = { type: 'integer', minimum: 1024, maximum: 65535, description: 'Linux PORT, default 8000.' };
+    }
+    description += 'One-shot jobs return exitCode, stdout and stderr. Limit ' + settings.timeoutSeconds + ' seconds, 16 KiB per output stream.';
+    const tools: ToolDefinition[] = [{ type: 'function', executionMode: 'sequential', function: { name: 'run_linux', description: description,
+      parameters: { type: 'object', properties: properties, required: managed || properties.script || this.action ? [] : ['language', 'source'], additionalProperties: false } } }];
+    if (managed && settings.allowInput) { tools.push(packageDefinition(settings.allowOutput)); }
+    return tools;
   }
 
   async execute(call: ToolCall, cancellation: Cancellation, context?: ToolInvocationContext): Promise<string> {
     if (context?.workspaceWrite !== undefined) {
       throw new ToolFailure('PERMISSION_DENIED', 'This context restricts workspace writes.', 'check_permissions');
+    }
+    cancellation.check();
+    if (call.function.name === 'linux_packages') {
+      if (!this.scope?.threadId || !this.approval) {
+        throw new ToolFailure('TOOL_UNAVAILABLE', 'Workspace package management unavailable.', 'check_available_tools');
+      }
+      return managePackages(this.context, this.scope, this.approval, call.function.arguments, cancellation);
     }
     return this.run(call, cancellation, context?.execution, context?.reportProgress);
   }
@@ -105,8 +126,15 @@ export class LinuxTools implements AgentTools {
     if (call.function.name !== 'run_linux') {
       throw new ToolFailure('TOOL_UNAVAILABLE', 'Linux runtime cannot execute this tool.', 'check_available_tools');
     }
+    const request = parseToolArguments(call.function.arguments) as LinuxRequest;
+    if (request?.web !== undefined && !preview && this.scope?.threadId && this.approval) {
+      if (!linuxRuntime.toolEnabled) {
+        throw new ToolFailure('TOOL_UNAVAILABLE', t('Linux 沙盒不可用或已停用。'), 'check_available_tools');
+      }
+      return agentWeb(this.context, this.files, this.scope, this.approval, request, call.id, cancellation);
+    }
     // Reserve inline jobs in submission order before yielding to other callers.
-    return withLinuxJob(call.function.arguments, this.files, cancellation,
+    return withLinuxJob(request, this.files, cancellation,
       (job: LinuxJob) => {
         if (path && (job.language === 'javascript' || job.language === 'tsx')) {
           if (linuxFileLanguage(path) !== job.language) { throw new Error(t('文件扩展名应与脚本语言一致。')); }

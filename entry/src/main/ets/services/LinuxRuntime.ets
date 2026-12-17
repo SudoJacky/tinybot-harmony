@@ -26,7 +26,7 @@ const SETTINGS_KEY: string = 'settings';
 const PREWARM_KEY: string = 'prewarmInProgress';
 const EMBEDDED_CACHE: string = '/tinybot-linux-embedded-v3';
 export const LINUX_TIMEOUTS: number[] = [30, 60, 120, 300];
-// npm and pip can run sequentially on one emulated CPU. Only a user-started
+// npm and pip can run sequentially on one emulated CPU. Only a user-approved
 // install gets this budget. Ordinary jobs still use the configured limit.
 const PACKAGE_TIMEOUT_SECONDS: number = 1200;
 export const LINUX_MEMORY: number[] = [192, 256, 384];
@@ -68,6 +68,7 @@ export interface LinuxJob extends LinuxFileOptions {
   args?: Object;
   entry?: string;
   verify?: () => void | Promise<void>;
+  webReady?: (url: string) => void;
   // Set only by the manual editor. HTML is never included in a tool receipt.
   preview?: (html: string) => void;
 }
@@ -127,7 +128,7 @@ export interface LinuxRuntimeSnapshot {
 
 class LinuxRuntime {
   private settings: LinuxRuntimeSettings = {
-    enabled: true, allowInput: true, allowOutput: true, allowNetwork: false, packageMirror: DEFAULT_LINUX_MIRROR,
+    enabled: true, allowInput: true, allowOutput: true, allowNetwork: true, packageMirror: DEFAULT_LINUX_MIRROR,
     timeoutSeconds: 120, startup: 'on-demand', memoryMiB: 192
   };
   private store?: preferences.Preferences;
@@ -179,7 +180,7 @@ class LinuxRuntime {
       if (!saved) { throw new Error(t('Linux 沙盒配置无效。')); }
       const settings: LinuxRuntimeSettings = {
         enabled: saved.enabled, allowInput: saved.allowInput, allowOutput: saved.allowOutput,
-        allowNetwork: saved.allowNetwork === undefined ? false : saved.allowNetwork,
+        allowNetwork: saved.allowNetwork === undefined ? this.settings.allowNetwork : saved.allowNetwork,
         packageMirror: saved.packageMirror === undefined ? DEFAULT_LINUX_MIRROR : saved.packageMirror,
         timeoutSeconds: saved.timeoutSeconds, startup: saved.startup ?? 'on-demand', memoryMiB: saved.memoryMiB ?? 192
       };
@@ -518,6 +519,7 @@ class LinuxRuntime {
       await this.control.setForward(options, true);
       signal.check();
       this.webAddress = webUrl(options);
+      job.webReady?.(this.webAddress);
       this.publish();
       Diagnostics.log('info', 'linux-runtime', 'web_started', {});
       if (options.address !== WEB_LOOPBACK) {
@@ -560,10 +562,10 @@ class LinuxRuntime {
     return inflateBytes(bytes.slice().buffer as ArrayBuffer, size, 'gzip');
   }
 
-  // This entry point belongs to the native package editor. Neither model
-  // arguments nor an arbitrary guest file name can select the package store.
+  // The native editor and approved agent requests share this installer.
+  // Only the caller's trusted workspace scope selects the package store.
   async installPackages(context: common.Context, scope: LinuxWorkspaceScope, packages: LinuxPackages, previous: string,
-    parent: Cancellation, output: (frame: Uint8Array) => void): Promise<void> {
+    parent: Cancellation, output?: (frame: Uint8Array) => void): Promise<void> {
     checkPackages(packages);
     const plan: LinuxPackages = { npm: packages.npm.slice(), pip: packages.pip.slice() };
     const job: LinuxJob = { language: 'shell', source: 'exec /usr/bin/tinybot-pack', args: plan, outputPath: 'packages.tar' };

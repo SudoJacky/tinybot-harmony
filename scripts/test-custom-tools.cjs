@@ -39,8 +39,9 @@ async function main() {
   assert.equal(new Set(all).size, all.length, 'Each tool belongs to one permission group');
   assert.deepEqual(all.slice().sort(), [...BASIC_FILE_TOOLS, ...MANAGED_TOOL_NAMES, ...optional].sort());
   assert.equal(BASIC_FILE_TOOLS.length, 6);
-  assert.equal(optional.length, 48);
+  assert.equal(optional.length, 49);
   assert.equal(toolEnabled('run_linux', { agentMode: 'custom', disabledTools: ['execute_code'] }), false);
+  assert.equal(toolEnabled('linux_packages', { agentMode: 'custom', disabledTools: ['run_linux'] }), false);
   for (const name of ['list_mail_accounts', 'search_mail', 'read_mail']) assert.ok(all.includes(name));
   assert.ok(!all.includes('list_mini_apps')); assert.ok(!all.includes('publish_mini_app'));
   const retiredApps = seed(); retiredApps.productivity.options.miniAppsEnabled = true;
@@ -143,7 +144,7 @@ async function main() {
   for (const name of BASIC_FILE_TOOLS) await selected.execute(call(name), new Cancellation());
   assert.deepEqual(effects, Array.from(BASIC_FILE_TOOLS));
   const readOnly = new RuleTools(selected, true);
-  for (const name of ['memory','skill_manage','run_linux']) assert.ok(!readOnly.definitions().some(tool => tool.function.name===name));
+  for (const name of ['memory','skill_manage','run_linux','linux_packages']) assert.ok(!readOnly.definitions().some(tool => tool.function.name===name));
   await assert.rejects(readOnly.execute(call('run_linux'), new Cancellation()), error => error.code === 'PERMISSION_DENIED');
   await assert.rejects(readOnly.execute(call('write_file'), new Cancellation()), error => error.code === 'PERMISSION_DENIED');
   for (const [retired, current, sibling] of [

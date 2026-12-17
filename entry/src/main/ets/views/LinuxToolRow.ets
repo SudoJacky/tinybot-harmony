@@ -77,6 +77,9 @@ export struct LinuxToolSheet {
 
   private terminalOutput(): string {
     if (this.transcript) { return this.transcript; }
+    if (typeof this.result.status === 'string') {
+      return [this.result.status, this.result.url, this.result.stdout].filter((item) => !!item).join('\n');
+    }
     const out = typeof this.result.stdout === 'string' ? this.result.stdout : '';
     const err = typeof this.result.stderr === 'string' ? this.result.stderr : '';
     return out + (out && err && !out.endsWith('\n') ? '\n' : '') + err;

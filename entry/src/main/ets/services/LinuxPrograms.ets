@@ -2,7 +2,7 @@ import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
 import { LINUX_LANGUAGES, linuxFileLanguage } from '../model/LinuxLanguage';
 import { SkillData, skillPath } from '../model/Skills';
-import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
+import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
 import { validateLinuxArgs } from './LinuxJobConfig';
@@ -14,7 +14,7 @@ import { workspaceRelativePath } from './WorkspaceTools';
 export type LinuxActionRunner = (id: string, inputs: Object, signal: Cancellation, callId: string) => Promise<string>;
 export interface LinuxSkillAccess { list: () => SkillData[]; selected: string; }
 
-interface ProgramRequest extends LinuxFileOptions {
+export interface ProgramRequest extends LinuxFileOptions {
   language?: string;
   source?: string;
   session?: string;
@@ -43,10 +43,9 @@ function checkImport(): void {
   }
 }
 
-export function withLinuxJob(text: string, files: FileJobWorkspace, cancellation: Cancellation,
+export function withLinuxJob(request: ProgramRequest, files: FileJobWorkspace, cancellation: Cancellation,
   run: (job: LinuxJob) => Promise<string>, approval?: ToolApproval, skills?: LinuxSkillAccess,
   action?: LinuxActionRunner, callId: string = ''): Promise<string> {
-  const request = parseToolArguments(text) as ProgramRequest;
   if (request && request.action !== undefined) {
     if (!action || typeof request.action !== 'string' || !request.action ||
       Object.keys(request).some((key) => key !== 'action' && key !== 'args')) { throw invalid(); }
