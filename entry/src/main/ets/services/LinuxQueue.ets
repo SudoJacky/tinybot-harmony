@@ -8,6 +8,7 @@ export type LinuxTaskKind = 'script' | 'terminal' | 'web' | 'action' | 'self-tes
 export interface LinuxTask {
   id: number;
   threadId: string;
+  workspaceId: string;
   callId: string;
   language: string;
   kind: LinuxTaskKind;

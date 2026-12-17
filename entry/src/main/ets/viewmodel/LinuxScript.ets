@@ -1,8 +1,8 @@
-import { LINUX_LANGUAGES, linuxExtension, linuxFileLanguage } from '../model/LinuxLanguage';
+import { LINUX_LANGUAGES, linuxExtension, linuxFileLanguage, linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import lazy { BUILTIN_SKILL_DOCUMENTS } from '../model/BuiltinSkillCatalog';
 import { LinuxJob } from '../services/LinuxRuntime';
-import { linuxTransferPaths, validateLinuxArgs } from '../services/LinuxJobConfig';
+import { linuxProjectDirectory, linuxTransferPaths, validateLinuxArgs } from '../services/LinuxJobConfig';
 import { highlightCode } from '../model/CodeHighlight';
 import { MarkdownSpan } from '../model/Markdown';
 
@@ -40,6 +40,7 @@ function fileList(paths?: string[]): string {
 }
 
 export interface ScriptSource {
+  projectFiles?: boolean;
   language?: string;
   source?: string;
   script?: string;
@@ -63,6 +64,8 @@ export class LinuxScript {
   // Single-file calls use /work/input and /work/output. Changing these to
   // one-element lists would silently change the paths visible to the script.
   singleInput: boolean = false;
+  projectFiles: boolean = true;
+  private projectEntry: string = '';
   singleOutput: boolean = false;
   savedPath: string = '';
   savedSource: string = '';
@@ -70,22 +73,28 @@ export class LinuxScript {
   saving: boolean = false;
   error: string = '';
   filesOpen: boolean = false;
+  inputHint: string = '';
   section: string = '';
   toolId: string = '';
   webExample: boolean = false;
   webHost: string = '8080';
   webGuest: string = '8000';
 
-  static fromCommand(command: ScriptSource): LinuxScript {
-    const script = new LinuxScript();
-    if (typeof command.source !== 'string' || !command.source.trim() ||
-      (!command.language || !LINUX_LANGUAGES.includes(command.language))) {
-      throw new Error(t('记录中没有可编辑的脚本。'));
+  static fromCommand(command: ScriptSource, entry?: LinuxScript, manualPath: string = ''): LinuxScript {
+    const script = entry ?? new LinuxScript();
+    if (!entry) {
+      if (typeof command.source !== 'string' || !command.source.trim() ||
+        (!command.language || !LINUX_LANGUAGES.includes(command.language))) {
+        throw new Error(t('记录中没有可编辑的脚本。'));
+      }
+      script.language = command.language;
+      script.source = command.source;
+      script.path = manualPath;
+      if (command.projectFiles !== undefined) { script.projectEntry = manualPath; }
     }
-    script.language = command.language;
-    script.source = command.source;
     script.parameters = command.args === undefined ? '' : JSON.stringify(command.args);
     script.singleInput = command.inputPath !== undefined;
+    script.projectFiles = command.projectFiles ?? (!script.singleInput && command.inputPaths === undefined);
     script.singleOutput = command.outputPath !== undefined;
     if ((script.singleInput && command.inputPaths !== undefined) || (script.singleOutput && command.outputPaths !== undefined)) {
       throw new Error(t('请检查脚本的输入和输出路径。'));
@@ -106,6 +115,7 @@ export class LinuxScript {
   }
 
   saved(path: string, source: string, version: string): void {
+    this.projectEntry = path;
     this.version = version;
     this.savedPath = path;
     this.savedSource = source;
@@ -115,8 +125,22 @@ export class LinuxScript {
 
   hasDraft(): boolean { return this.dirty() || this.fileCount() > 0 || !!this.parameters.trim(); }
 
+  assistantPrompt(): string {
+    if (!this.source.trim()) {
+      return t('帮我编写一段在 Linux 沙盒中运行的 {0} 脚本，需求是', [linuxLanguageLabel(this.language)]) + ' ';
+    }
+    if (this.version !== null && this.savedPath && !this.dirty()) {
+      const prompt = t('请帮我检查工作区里的脚本 {0}。', [JSON.stringify(this.savedPath)]);
+      const inputs = this.configError('inputs') ? '' : this.inputFiles().map((path: string) => JSON.stringify(path)).join(', ');
+      return prompt + (inputs ? '\n' + t('输入文件') + ' ' + inputs : '') + '\n';
+    }
+    return linuxQuote(t('帮我检查这段脚本，给出修改后的完整代码。'),
+      this.source, this.language === 'shell' ? 'sh' : this.language);
+  }
+
   showCode(): void {
     this.filesOpen = false;
+    this.inputHint = '';
     this.toolId = '';
     this.section = '';
     this.error = '';
@@ -150,8 +174,14 @@ export class LinuxScript {
   }
 
   inputDirectory(): string {
-    return this.savedPath.split('/').slice(0, -1).join('/');
+    return this.projectDirectory() || this.savedPath.split('/').slice(0, -1).join('/');
   }
+
+  projectDirectory(): string {
+    return !this.singleInput && this.path.trim() === this.projectEntry ? linuxProjectDirectory(this.projectEntry) : '';
+  }
+
+  autoDirectory(): string { return this.projectFiles ? this.projectDirectory() : ''; }
 
   writeVersion(path: string): string | null {
     if (linuxFileLanguage(path) !== this.language) {
@@ -236,6 +266,7 @@ export class LinuxScript {
   }
 
   isEntry(path: string): boolean {
+    if (this.autoDirectory() && path === this.destination()) { return true; }
     if (this.singleInput || (this.language !== 'javascript' && this.language !== 'tsx')) { return false; }
     return path === this.destination();
   }
@@ -254,6 +285,8 @@ export class LinuxScript {
     copy.path = this.path;
     copy.source = this.source;
     copy.inputs = this.inputs;
+    copy.projectEntry = this.projectEntry;
+    copy.projectFiles = this.projectFiles;
     copy.singleInput = this.singleInput;
     copy.parameters = this.parameters;
     copy.singleOutput = true;
@@ -266,16 +299,16 @@ export class LinuxScript {
   }
 
   addInputs(paths: string[]): void {
-    const entries = fileLines(this.inputs);
+    const entries = new Set<string>(fileLines(this.inputs));
     for (const path of paths) {
-      if (entries.includes(path)) { continue; }
-      if (this.singleInput && entries.length) { throw new Error(t('此脚本使用单个输入文件，请先更改输入路径。')); }
+      if (entries.has(path)) { continue; }
+      if (this.singleInput && entries.size) { throw new Error(t('此脚本使用单个输入文件，请先更改输入路径。')); }
       if (path !== path.trim() || /[\r\n]/.test(path)) { throw new Error(t('请检查脚本的输入和输出路径。')); }
       if (this.isEntry(path)) { throw new Error(t('入口脚本无需再添加为输入文件。')); }
-      entries.push(path);
+      entries.add(path);
     }
-    this.inputs = linuxTransferPaths(undefined, entries).join('\n');
-    this.section = '';
+    this.inputs = linuxTransferPaths(undefined, Array.from(entries)).join('\n');
+    if (this.section !== 'web-files') { this.section = ''; }
     this.filesOpen = true;
   }
 
@@ -323,6 +356,7 @@ export class LinuxScript {
     // Even when the original command ran in the live terminal, editor runs
     // always go through the isolated workspace queue.
     const job: LinuxJob = { language: this.language, source: this.source, session: 'workspace' };
+    if (this.projectDirectory()) { job.projectFiles = this.projectFiles; }
     const args = this.args();
     if (args) { job.args = args; }
     const inputs = this.paths(true);

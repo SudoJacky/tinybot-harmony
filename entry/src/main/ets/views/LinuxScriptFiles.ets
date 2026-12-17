@@ -1,7 +1,7 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, IconButton } from '../common/Widgets';
+import { Banner, IconButton, SwitchRow } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { Cancellation } from '../services/Cancellation';
 import { sortWorkspaceEntries, WorkspaceEntry, WorkspaceListing } from '../services/WorkspaceFiles';
@@ -16,6 +16,7 @@ export struct LinuxInputPicker {
   @Prop writable: boolean = false;
   @Prop single: boolean = false;
   @Prop title: string = '';
+  @Prop hint: string = '';
   @Prop initialDirectory: string = '';
   accept: (name: string) => boolean = () => true;
   isEntry: (path: string) => boolean = () => false;
@@ -28,6 +29,7 @@ export struct LinuxInputPicker {
   @State private directory: string = '';
   @State private next: number = -1;
   @State private error: string = '';
+  @State private loadFailed: boolean = false;
   @State private pending: boolean = false;
   private request?: Cancellation;
   private scroller: Scroller = new Scroller();
@@ -40,6 +42,7 @@ export struct LinuxInputPicker {
     const request = new Cancellation();
     this.request = request;
     this.pending = true;
+    this.loadFailed = false;
     this.error = '';
     this.directory = directory;
     if (offset === 0) {
@@ -54,7 +57,7 @@ export struct LinuxInputPicker {
       this.entries = sortWorkspaceEntries(this.entries.concat(entries), { field: 'name', descending: false });
       this.next = page.nextOffset ?? -1;
     } catch (error) {
-      if (!request.cancelled) { this.error = (error as Error).message; }
+      if (!request.cancelled) { this.loadFailed = true; this.error = (error as Error).message; }
     } finally {
       if (!request.cancelled) { this.pending = false; }
     }
@@ -68,13 +71,36 @@ export struct LinuxInputPicker {
     return entry.kind === 'file' && (this.hasInput(this.path(entry)) || this.isEntry(this.path(entry)));
   }
 
+  private availableFiles(): string[] {
+    return this.entries.filter((item: WorkspaceEntry) => item.kind === 'file' && !this.included(item))
+      .map((item: WorkspaceEntry) => this.path(item));
+  }
+
+  private selectedAll(): boolean {
+    const picked = new Set<string>(this.picked);
+    return this.availableFiles().every((path: string) => picked.has(path));
+  }
+
+  private toggleAll(): void {
+    const files = this.availableFiles();
+    const picked = new Set<string>(this.picked);
+    if (files.every((path: string) => picked.has(path))) {
+      for (const path of files) { picked.delete(path); }
+    } else {
+      for (const path of files) { picked.add(path); }
+    }
+    this.picked = Array.from(picked);
+    this.error = '';
+  }
+
   private select(entry: WorkspaceEntry): void {
     if (!this.writable) { return; }
     const path = this.path(entry);
     if (entry.kind === 'directory') { this.list(path); return; }
     this.error = '';
     if (this.single) { this.add([path]); return; }
-    this.picked = this.picked.includes(path) ? this.picked.filter((item: string) => item !== path) : this.picked.concat([path]);
+    if (this.picked.includes(path)) { this.picked = this.picked.filter((item: string) => item !== path); }
+    else { this.picked = this.picked.concat([path]); }
   }
 
   private add(paths: string[]): void {
@@ -95,9 +121,18 @@ export struct LinuxInputPicker {
         Text(this.directory || this.title || t('选择输入文件')).fontFamily(this.appearance.fontFamily).fontSize(Font.title)
           .fontWeight(FontWeight.Medium).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor($r('app.color.text_primary'))
+        if (!this.single && !this.pending && !this.loadFailed && this.next < 0 && this.availableFiles().length > 1) {
+          Button(this.selectedAll() ? t('取消全选') : t('全选')).id('linux-input-all')
+            .attributeModifier(Btn.textSmall).height(IS_PC ? 32 : 44).enabled(this.writable)
+            .onClick(() => this.toggleAll())
+        }
         IconButton({ icon: $r('sys.symbol.xmark'), iconSize: 16, compId: 'linux-input-close',
           label: t('关闭'), onTap: this.onClose })
       }.width('100%')
+      if (this.hint) {
+        Text(this.hint).id('linux-input-hint').fontSize(Font.small).fontColor($r('app.color.text_secondary'))
+          .width('100%').maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis }).copyOption(CopyOptions.LocalDevice)
+      }
       if (this.error) { Banner({ text: this.error }) }
       List({ scroller: this.scroller }) {
         ForEach(this.entries, (entry: WorkspaceEntry) => {
@@ -126,9 +161,9 @@ export struct LinuxInputPicker {
         }, (entry: WorkspaceEntry) => this.directory + '/' + entry.name)
         if (this.pending) {
           ListItem() { LoadingProgress().width(28).height(28).color(this.appearance.accent) }
-        } else if (this.next >= 0 || this.error) {
+        } else if (this.next >= 0 || this.loadFailed) {
           ListItem() {
-            Button(this.error ? t('重试') : t('加载更多')).attributeModifier(Btn.textSmall)
+            Button(this.loadFailed ? t('重试') : t('加载更多')).attributeModifier(Btn.textSmall)
               .onClick(() => this.list(this.directory, Math.max(0, this.next)))
           }
         } else if (!this.entries.length) {
@@ -152,9 +187,12 @@ export struct LinuxScriptFiles {
   @ObjectLink script: LinuxScript;
   @Prop writable: boolean = false;
   onListInputs?: InputListing;
+  onFile: (path: string) => void = () => {};
   onFocusChange: (focused: boolean) => void = () => {};
   onShortcut: (event: KeyEvent) => boolean = () => false;
   @State private choosing: boolean = false;
+  @State private inputsOpen: boolean = false;
+  @State private inputHint: string = '';
   @State private editing: string = '';
   @State private typingPaths: boolean = false;
   @State private outputsOpen: boolean | undefined = undefined;
@@ -162,6 +200,13 @@ export struct LinuxScriptFiles {
 
   aboutToAppear(): void {
     this.typingPaths = !this.onListInputs || !!this.script.configError('inputs');
+    // Treat stderr as a hint only. The picker still starts at the saved entry.
+    this.inputHint = this.script.inputHint;
+    this.inputsOpen = !!this.inputHint || !!this.script.inputs.trim() || this.typingPaths;
+    this.script.inputHint = '';
+    if (this.inputHint && this.writable && !this.typingPaths && (!this.script.singleInput || !this.script.inputs.trim())) {
+      this.choosing = true;
+    }
   }
 
   aboutToDisappear(): void { this.onFocusChange(false); }
@@ -169,15 +214,20 @@ export struct LinuxScriptFiles {
   @Builder
   private picker() {
     LinuxInputPicker({ single: this.script.singleInput, writable: this.writable, onListInputs: this.onListInputs,
-      initialDirectory: this.script.inputDirectory(),
+      initialDirectory: this.script.inputDirectory(), hint: this.inputHint,
       hasInput: (path: string) => this.script.hasInput(path), isEntry: (path: string) => this.script.isEntry(path),
-      onAdd: (paths: string[]) => { this.script.addInputs(paths); this.script.error = ''; this.typingPaths = false; },
+      onAdd: (paths: string[]) => {
+        this.script.addInputs(paths);
+        this.script.error = '';
+        this.inputHint = '';
+        this.typingPaths = false;
+      },
       onClose: () => { this.choosing = false; } })
   }
 
   private update(field: string, text: string): void {
     if (field === 'args') { this.script.parameters = text; }
-    else if (field === 'inputs') { this.script.inputs = text; }
+    else if (field === 'inputs') { this.script.inputs = text; this.inputHint = ''; }
     else { this.script.outputs = text; }
     this.script.error = '';
   }
@@ -224,9 +274,24 @@ export struct LinuxScriptFiles {
   }
 
   @Builder
+  private inputOptions() {
+    if (!this.script.autoDirectory() || this.inputsOpen || this.script.inputs.trim() || this.script.configError('inputs')) {
+      this.inputs()
+    } else {
+      Button() {
+        Row() {
+          Text(t('额外输入文件')).fontSize(Font.body).fontColor($r('app.color.text_primary')).layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([$r('app.color.text_secondary')])
+        }.width('100%')
+      }.id('linux-extra-inputs').type(ButtonType.Normal).backgroundColor(Color.Transparent)
+        .width('100%').height(IS_PC ? 44 : 54).padding(0).onClick(() => { this.inputsOpen = true; })
+    }
+  }
+
+  @Builder
   private inputs() {
     Row({ space: Space.xs }) {
-      Text(t('输入文件')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+      Text(this.script.autoDirectory() ? t('额外输入文件') : t('输入文件')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary')).layoutWeight(1)
       if (this.onListInputs && this.writable) {
         Button(this.typingPaths ? t('完成') : t('填写路径')).id('linux-input-paths')
@@ -241,14 +306,23 @@ export struct LinuxScriptFiles {
         }
       }
     }.width('100%').constraintSize({ minHeight: IS_PC ? 46 : 60 })
+    if (this.inputHint && !this.choosing) {
+      Text(this.inputHint).width('100%').fontSize(Font.small).fontColor($r('app.color.text_secondary'))
+        .padding({ bottom: Space.md }).copyOption(CopyOptions.LocalDevice)
+    }
     if (this.typingPaths || this.script.configError('inputs')) {
       this.editor('inputs', t('输入文件'))
     } else {
       ForEach(this.script.inputFiles(), (path: string) => {
         Row({ space: Space.sm }) {
-          SymbolGlyph($r('sys.symbol.doc')).fontSize(16).fontColor([$r('app.color.text_secondary')])
-          Text(path).fontFamily('monospace').fontSize(13).fontColor($r('app.color.text_primary')).layoutWeight(1)
-            .wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
+          Row({ space: Space.sm }) {
+            SymbolGlyph($r('sys.symbol.doc')).fontSize(16).fontColor([this.appearance.accent])
+            Text(path).fontFamily('monospace').fontSize(13).fontColor($r('app.color.text_primary')).layoutWeight(1)
+              .wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([$r('app.color.text_secondary')])
+          }.id('linux-input-open-' + path).padding({ top: 6, bottom: 6, right: 4 }).layoutWeight(1)
+            .constraintSize({ minHeight: IS_PC ? 36 : 44 }).accessibilityGroup(true).accessibilityText(t('打开') + ' ' + path)
+            .parallelGesture(TapGesture().onAction(() => this.onFile(path)))
           if (this.writable) {
             IconButton({ icon: $r('sys.symbol.xmark'), iconSize: 13, diameter: IS_PC ? 32 : 44, ghost: true,
               label: t('移除 {0}', [path]), compId: 'linux-input-remove-' + path, onTap: () => this.script.removeInput(path) })
@@ -294,10 +368,20 @@ export struct LinuxScriptFiles {
   build() {
     Scroll() {
       Column() {
-        this.inputs()
-        this.optional('outputs', t('输出文件'))
-        this.optional('args', t('参数'))
-      }.width('100%').constraintSize({ maxWidth: 680 }).padding({ left: Space.lg, right: Space.md })
+        if (this.script.projectDirectory()) {
+          SwitchRow({ title: t('自动导入项目文件'), subtitle: this.script.projectDirectory() + '/',
+            compId: 'linux-project-files', disabled: !this.writable, isOn: this.script.projectFiles,
+            onChange: (value: boolean) => { this.script.projectFiles = value; this.script.error = ''; } })
+        }
+        Column() {
+          if (this.script.projectDirectory()) { Divider().strokeWidth(0.5).color($r('app.color.divider')) }
+          this.inputOptions()
+          if (this.script.section !== 'web-files' || this.script.outputs.trim() || this.editing === 'outputs') {
+            this.optional('outputs', t('输出文件'))
+          }
+          this.optional('args', t('参数'))
+        }.width('100%').padding({ left: Space.lg, right: Space.md })
+      }.width('100%').constraintSize({ maxWidth: 680 })
         .backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
     }.width('100%').height('100%').scrollBar(BarState.Auto).align(Alignment.Top)
       .bindSheet($$this.choosing, this.picker(), { radius: Radius.sheet, height: '72%', dragBar: true,

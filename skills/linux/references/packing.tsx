@@ -1,11 +1,11 @@
-// Use Vue's browser build to compile the template without a server.
-import { createApp } from 'vue/dist/vue.esm-browser.prod.js'
+// 工作区预览禁止动态生成代码，用 h 直接渲染，导出的 HTML 也能离线打开。
+import { createApp, h, ref } from 'vue'
 
 const style = document.createElement('style')
 style.textContent = `
   body { background: #f1f5fb; color: #162e4c; font: 16px system-ui; accent-color: #2862ba }
   main { max-width: 420px; margin: auto; padding: 22px }
-  header, label, form { display: flex; align-items: center; gap: 12px }
+  header, label, footer { display: flex; align-items: center; gap: 12px }
   h1 { font-size: 23px; margin: 0 auto 0 0 }
   progress { width: 100%; margin: 12px 0 20px }
   section { border-radius: 18px; padding: 0 16px; background: white }
@@ -13,41 +13,50 @@ style.textContent = `
   label + label { border-top: 1px solid #e6ecf3 }
   input[type=checkbox] { margin: 0; width: 22px; height: 22px; flex-shrink: 0 }
   input:checked + span { color: #607185; text-decoration: line-through }
-  form { margin-top: 16px }
-  form input, button { border: 0; border-radius: 14px; font: inherit; padding: 13px }
-  form input { min-width: 0; flex: 1 }
+  footer { margin-top: 16px }
+  footer input, button { border: 0; border-radius: 14px; font: inherit; padding: 13px }
+  footer input { min-width: 0; flex: 1 }
   button { background: #245dae; color: white }
   button:disabled { opacity: .55 }
 `
 document.head.append(style)
 
+const items = ref(['身份证', '充电器', '耳机', '雨伞'].map((name, i) => ({ name, packed: i === 0 })))
+const next = ref('')
+
+function canAdd() {
+  const name = next.value.trim()
+  return !!name && !items.value.some(item => item.name === name)
+}
+
+function add() {
+  if (!canAdd()) return
+  items.value.push({ name: next.value.trim(), packed: false })
+  next.value = ''
+}
+
 createApp({
-  data: () => ({
-    items: ['身份证', '充电器', '耳机', '雨伞'],
-    packed: ['身份证'],
-    next: ''
-  }),
-  methods: {
-    add() {
-      const item = this.next.trim()
-      if (item && !this.items.includes(item)) this.items.push(item)
-      this.next = ''
-    }
-  },
-  template: `
-    <main>
-      <header><h1>行李清单</h1><b aria-live="polite">{{ packed.length }} / {{ items.length }}</b></header>
-      <progress aria-label="已装好" :value="packed.length" :max="items.length"></progress>
-      <section>
-        <label v-for="item in items" :key="item">
-          <input type="checkbox" v-model="packed" :value="item">
-          <span>{{ item }}</span>
-        </label>
-      </section>
-      <form @submit.prevent="add">
-        <input v-model.trim="next" placeholder="还要带什么？" aria-label="新物品" maxlength="32">
-        <button :disabled="!next || items.includes(next)">添加</button>
-      </form>
-    </main>
-  `
+  render() {
+    const count = items.value.filter(item => item.packed).length
+    const total = items.value.length
+    return h('main', [
+      h('header', [h('h1', '行李清单'), h('b', { 'aria-live': 'polite' }, count + ' / ' + total)]),
+      h('progress', { 'aria-label': '已装好', value: count, max: total }),
+      h('section', items.value.map(item => h('label', { key: item.name }, [
+        h('input', {
+          type: 'checkbox', checked: item.packed,
+          onChange: event => { item.packed = event.target.checked }
+        }),
+        h('span', item.name)
+      ]))),
+      h('footer', [
+        h('input', {
+          placeholder: '还要带什么？', 'aria-label': '新物品', maxlength: 32, value: next.value,
+          onInput: event => { next.value = event.target.value },
+          onKeydown: event => { if (event.key === 'Enter' && !event.isComposing) add() }
+        }),
+        h('button', { type: 'button', disabled: !canAdd(), onClick: add }, '添加')
+      ])
+    ])
+  }
 }).mount('#root')

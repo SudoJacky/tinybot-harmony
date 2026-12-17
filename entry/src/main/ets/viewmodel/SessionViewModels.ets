@@ -21,10 +21,13 @@ import { DisclosureStore } from './DisclosureState';
 import { PlanProgressViewModel } from './PlanProgressViewModel';
 import { buildTimeline, TimelineEntry } from '../model/ProcessPresentation';
 import { TranscriptMessage, TranscriptUpdate } from '../services/SessionContracts';
+import { LinuxFile } from '../services/LinuxTransfer';
 
 @Observed
 export class ToolExecutionViewModel implements ToolExecution {
   linuxTranscript: string | undefined = undefined;
+  // Manual HTML exports are local UI actions, not part of the tool receipt.
+  previewExport?: LinuxFile;
   previewScreenshot?: PreviewScreenshot;
   previewContent?: string;
   turnFileChange?: TurnFileChange;

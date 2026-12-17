@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { createEtsLoader } = require('./arkts-test.cjs');
+const { createEtsLoader, compileModule } = require('./arkts-test.cjs');
 
 // Exercise the production editor, receipt and tool adapters with only the
 // filesystem, native runtime and platform bindings replaced.
@@ -75,13 +75,46 @@ const load = createEtsLoader({ decorators: true, kits, globals: { setTimeout, cl
 } });
 const { LinuxScript, linuxQuote, insertScriptKey, scriptLines, scriptLineLabel } = load('viewmodel/LinuxScript');
 const { LinuxScriptActions } = load('viewmodel/LinuxScriptActions');
-const { LinuxWorkbenchState, commandFrom, linuxImportIssue, linuxReceiptQuote, linuxMappings, linuxRunDetails, linuxDuration, linuxInvocation } = load('viewmodel/LinuxWorkbenchState');
+const { LinuxWorkbenchState, commandFrom, linuxImportIssue, linuxReceiptQuote, linuxMappings, linuxRunDetails,
+  linuxDuration, linuxInvocation, linuxTaskStatus, workspaceWebTask } = load('viewmodel/LinuxWorkbenchState');
 const { markdownBlocks, linuxCodeLanguage } = load('model/Markdown');
 const { ToolFailure, ToolResultError } = load('model/ToolFailure');
 const { Cancellation, RunCancelledError } = load('services/Cancellation');
 const { LinuxPackageDraft } = load('viewmodel/LinuxPackageDraft');
 const { packageSpecs, packageName, checkPackages, packageNeedsNetwork, packagePlan } = load('model/LinuxPackages');
 const { linuxFileLanguage, linuxLanguageLabel } = load('model/LinuxLanguage');
+
+// Exercise the example's input handlers with the workspace restrictions.
+function checkPacking(source) {
+  let render;
+  const vue = {
+    createApp: component => ({mount: () => {render = component.render;}}),
+    ref: value => ({value}),
+    h(tag, props, children) {
+      assert.notEqual(tag,'form','Form submission is blocked in a workspace preview');
+      return {tag,props,children:children ?? props};
+    }
+  };
+  require('node:vm').runInNewContext(compileModule(source),{
+    document:{createElement:()=>({}),head:{append(){}}},exports:{},
+    require:name=>{assert.equal(name,'vue');return vue;}
+  },{contextCodeGeneration:{strings:false,wasm:false}});
+  const controls = () => render().children.at(-1).children;
+  const progress = () => render().children.find(node=>node.tag==='progress').props;
+  controls()[0].props.onInput({target:{value:' 水杯 '}});
+  controls()[0].props.onKeydown({key:'Enter',isComposing:true});
+  assert.equal(progress().max,4);
+  controls()[1].props.onClick();
+  assert.equal(progress().max,5);
+  assert.equal(controls()[0].props.value,'');
+  controls()[0].props.onInput({target:{value:'水杯'}});
+  assert.equal(controls()[1].props.disabled,true);
+  controls()[0].props.onInput({target:{value:'护照'}});
+  controls()[0].props.onKeydown({key:'Enter'});
+  assert.equal(progress().max,6);
+  render().children.find(node=>node.tag==='section').children.at(-1).children[0].props.onChange({target:{checked:true}});
+  assert.equal(progress().value,2);
+}
 
 function webEditor() {
   for (const extension of ['js','mjs','cjs','jsx','ts','tsx']) {
@@ -145,7 +178,9 @@ function webEditor() {
   assert.equal(script.job().outputPaths,undefined);
   const packing = new LinuxScript();
   packing.insertWebExample('packing.tsx');
-  assert.match(packing.source,/vue\/dist\/vue.esm-browser.prod.js/);
+  assert.match(packing.source,/import .*\bh\b.* from 'vue'/);
+  assert.doesNotMatch(packing.source,/\btemplate\s*:|new Function\(/,'Exported pages cannot compile templates in the workspace preview');
+  checkPacking(packing.source);
   assert.ok(packing.previewPage());
   const react = new LinuxScript();
   react.insertWebExample('split.tsx');
@@ -311,6 +346,9 @@ function packages() {
   assert.match(miss('✘ [ERROR] Could not resolve "react-dom/client"').message,/react-dom/);
   assert.equal(miss('✘ [ERROR] Could not resolve "../style.css"').target,'inputs');
   assert.equal(miss("Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/work/inputs/test/lib.mjs'").target,'inputs');
+  assert.equal(miss("ENOENT: no such file or directory, open '/work/inputs/counter/public/index.html'").target,'inputs');
+  assert.equal(miss("FileNotFoundError: [Errno 2] No such file or directory: 'inputs/data.csv'").target,'inputs');
+  assert.equal(miss("ENOENT: no such file or directory, open '/etc/config'"),undefined);
   assert.equal(miss("Cannot find module '@org/pkg/client'").target,'npm');
   assert.equal(miss("Cannot find package 'express' imported from /work/inputs/main.mjs").target,'npm');
   assert.equal(miss("ModuleNotFoundError: No module named 'PIL'").target,'pip');
@@ -428,7 +466,10 @@ async function main() {
   }
   parameterized.parameters = '{}';
   assert.equal(parameterized.configError('args'), '');
-  for (const paths of ['../secret', 'a\na', 'a\na/b', Array.from({ length: 25 }, (_, i) => 'file' + i).join('\n')]) {
+  const batch = Array.from({length:300}, (_, i) => 'src/file' + i);
+  parameterized.addInputs(batch);
+  assert.deepEqual(Array.from(parameterized.job().inputPaths), batch);
+  for (const paths of ['../secret', 'a\na', 'a\na/b', 'a/b/c\na-b\na']) {
     parameterized.inputs = paths;
     assert.ok(parameterized.configError('inputs'));
     assert.equal(parameterized.configError('outputs'), '');
@@ -589,11 +630,90 @@ async function main() {
   assert.equal(demo.webExample,true);
   assert.equal(demo.filesOpen,false);
   assert.equal(demo.job().language,'javascript');
-  assert.equal(demo.inputs,'web-poll-3/app.tsx\nweb-poll-3/style.css');
+  assert.equal(demo.inputs,'','The sample runs with no hand-picked files');
+  assert.equal(demo.autoDirectory(),'web-poll-3');
+  assert.equal(demo.job().projectFiles,true);
+  assert.equal(demo.job().inputPaths,undefined);
+  const restored = LinuxScript.fromCommand(demo.job(),undefined,demo.path);
+  assert.equal(restored.autoDirectory(),'web-poll-3');
+  assert.equal(restored.withOutput('out.html').job().projectFiles,true);
+  restored.projectFiles=false;
+  assert.equal(restored.job().projectFiles,false);
+  assert.equal(restored.autoDirectory(),'');
+  restored.projectFiles=true;
+  restored.rename('another/server.mjs');
+  assert.equal(restored.job().projectFiles,undefined,'Typing a different path cannot import its contents');
+  assert.match(linuxRunDetails(JSON.stringify({script:demo.path})),/自动导入项目文件\nweb-poll-3\//);
+  assert.doesNotMatch(linuxRunDetails(JSON.stringify({script:demo.path,projectFiles:false})),/自动导入/);
   assert.match(demo.source,/tinybot-web/);
   assert.match(projectFiles.get('web-poll-3/app.tsx'),/react-dom/);
   assert.match(projectFiles.get('web-poll-3/style.css'),/\.choice/);
   assert.equal(projectFiles.size,3);
+  const launch = { web:'lan', script:demo.path, inputPaths:['web-poll-3/app.tsx','web-poll-3/style.css'], args:{n:2}, hostPort:9090 };
+  const reopened = await actions.openScript(launch,new Cancellation());
+  assert.equal(reopened.savedSource, demo.source);
+  assert.equal(reopened.writeVersion(demo.path), 'web-version');
+  assert.equal(reopened.inputs, launch.inputPaths.join('\n'));
+  assert.equal(reopened.autoDirectory(),'','Existing explicit requests retain their original scope');
+  assert.equal(reopened.job().args.n, 2);
+  assert.equal(reopened.job().web,undefined,'Reading the current entry never repeats a LAN grant');
+  assert.match(new LinuxScript().assistantPrompt(),/Python.*需求是/);
+  const help = reopened.assistantPrompt();
+  assert.match(help,/web-poll-3\/server\.mjs[\s\S]*web-poll-3\/app\.tsx[\s\S]*web-poll-3\/style\.css/);
+  assert.doesNotMatch(help,/tinybot-web|"n":2|~~~|9090|\["/);
+  assert.equal(reopened.dirty(),false);
+  const modified = LinuxScript.fromFile('test.sh','echo saved','v1');
+  modified.source = 'echo draft';
+  assert.match(modified.assistantPrompt(),/~~~sh\necho draft\n~~~/);
+  assert.equal(modified.dirty(),true);
+  for (const bad of [{skill:'demo'}, {script:'shared/server.js'}, {script:'attachments/run.py'}, {source:'x'}, {script:'data.json'}]) {
+    await assert.rejects(actions.openScript({...launch,...bad},new Cancellation()),/脚本/);
+  }
+  const openedWeb = new LinuxWorkbenchState();
+  openedWeb.bind('one','alpha');
+  const launchReceipt = {status:'complete',call:{id:'launch',function:{name:'run_linux',arguments:JSON.stringify(launch)}}};
+  const message = {id:'m1',steps:[{tools:[launchReceipt]}]};
+  const thread = {id:'one',records:[message],messageAt:()=>({stepViews:message.steps})};
+  const live = {kind:'web',threadId:'one',workspaceId:'alpha',callId:'launch'};
+  assert.equal(workspaceWebTask(live,'one','alpha'),live);
+  for (const different of [{threadId:'other'}, {workspaceId:'beta'}, {kind:'script'}]) {
+    assert.equal(openedWeb.inspectWeb(thread,{...live,...different}),false);
+  }
+  assert.equal(openedWeb.inspectWeb(thread,live),true);
+  assert.equal(openedWeb.selected,launchReceipt);
+  assert.equal(openedWeb.selectedRun,undefined);
+  assert.equal(linuxTaskStatus(launchReceipt,'launch'),'running');
+  assert.equal(linuxTaskStatus(launchReceipt,''),'interrupted');
+  assert.equal(linuxTaskStatus({...launchReceipt,status:'failed'},'launch'),'failed');
+  assert.equal(launchReceipt.status,'complete','Live status must not rewrite chat history');
+  const details=linuxRunDetails(launchReceipt.call.function.arguments);
+  assert.match(details,/局域网启动\n访问端口 9090 → Linux 端口 8000/);
+  assert.match(details,/脚本路径\nweb-poll-3\/server.mjs/);
+  assert.match(details,/style.css → \/work\/inputs\/web-poll-3\/style.css/);
+  assert.match(linuxReceiptQuote({...launchReceipt,output:'{}'},undefined,'GET / 200'),/9090[\s\S]*GET \/ 200/);
+  const manual = {status:'complete',call:{id:'local-manual',function:{name:'run_linux',arguments:'{"language":"shell","source":"date"}'}}};
+  openedWeb.start(manual,true,'serve.sh',9020,8001);
+  const ownRun = openedWeb.selectedRun;
+  ownRun.startedAt=20;
+  assert.match(linuxRunDetails(manual.call.function.arguments,ownRun),/9020 → Linux 端口 8001[\s\S]*serve.sh/);
+  message.steps[0].usage={startedAt:5,tools:[{id:'launch',startedAt:30}]};
+  const order = liveId => Array.from(openedWeb.history(thread.records,liveId),item=>item.execution.call.id);
+  assert.deepEqual(order(''),['launch','local-manual'],'A newer agent launch should lead older manual tasks');
+  message.steps[0].usage.tools=[];
+  assert.deepEqual(order(''),['local-manual','launch'],'Use the step time if tool timings are unavailable');
+  assert.deepEqual(order('launch'),['launch','local-manual'],'Always put the live web app first');
+  assert.ok(openedWeb.inspectWeb(thread,{...live,callId:'local-manual'}));
+  assert.equal(openedWeb.selectedRun,ownRun);
+  openedWeb.edit(reopened);
+  reopened.section='web-files';
+  reopened.addInput('extra.png');
+  assert.equal(reopened.section,'web-files');
+  assert.ok(openedWeb.back());
+  assert.equal(reopened.section,'web');
+  assert.equal(reopened.filesOpen,false);
+  assert.ok(reopened.hasInput('extra.png'));
+  assert.ok(openedWeb.back());
+  assert.equal(reopened.section,'');
   const previews = new LinuxWorkbenchState();
   previews.bind(desk.threadId,desk.workspaceId);
   const preview = {status:'complete',previewContent:'<!doctype html><p>精简 🌟</p>'};
@@ -602,6 +722,8 @@ async function main() {
   const savePage = (name, signal=new Cancellation()) => actions.exportPreview(previews,preview,name,signal);
   await savePage('index.html');
   assert.equal(projectFiles.get('index.html'),preview.previewContent);
+  assert.equal(preview.previewExport.path,'index.html');
+  assert.equal(preview.previewExport.bytes,Buffer.byteLength(preview.previewContent));
   await assert.rejects(savePage('index.html'),/already exists/);
   await assert.rejects(savePage('index.tsx'),/html/);
   const cancelledSave = new Cancellation();
@@ -611,6 +733,7 @@ async function main() {
   const savedSettings = runtime.snapshot;
   runtime.snapshot = () => ({settings:{allowOutput:false}});
   await assert.rejects(savePage('denied.html'),/未获准/);
+  assert.equal(preview.previewExport.path,'index.html','Only a completed export can replace the file shortcut');
   runtime.snapshot = savedSettings;
   previews.selectedRun.web = true;
   await assert.rejects(savePage('server.html'),/失效/);
@@ -624,6 +747,8 @@ async function main() {
   assert.equal(preview.previewContent,undefined);
   await assert.rejects(savePage('expired.html'),/失效/);
   assert.equal(projectFiles.size,4, 'No extra files from expired, denied, or conflicting exports');
+  demo.projectFiles = false;
+  demo.addInputs(launch.inputPaths);
   demo.removeInput('web-poll-3/app.tsx');
   assert.equal(demo.inputs,'web-poll-3/style.css');
   assert.equal(demo.fileCount(),1);
@@ -722,6 +847,8 @@ async function main() {
   for (let i = 0; i < 18; i++) { await actions.run(desk, script); }
   assert.equal(desk.recentRuns().length, 17);
   assert.equal(desk.recentRuns().at(-1).execution, running, 'running jobs remain controllable');
+  assert.ok(desk.inspectWeb(thread,{...live,callId:running.call.id}));
+  assert.equal(desk.selectedRun.execution,running);
   finish({exitCode:0});
   await stillRunning;
   assert.equal(desk.recentRuns().length, 16);

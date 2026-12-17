@@ -178,7 +178,7 @@ def boot(ram):
     with tempfile.TemporaryDirectory() as folder:
         directory = Path(folder) / "vm"
         directory.mkdir()
-        (directory.parent / "tinybot-linux-assets-v10-web").symlink_to(ASSETS)
+        (directory.parent / "tinybot-linux-assets-v12-inputs").symlink_to(ASSETS)
         for name in ("exchange", "workspace", "terminal"):
             with (directory / name).open("wb") as disk:
                 disk.truncate(1024 ** 3)
@@ -372,6 +372,34 @@ def packages(guest):
     return archive
 
 
+def project_files(guest):
+    with guest.disk.open("r+b") as file:
+        file.seek(OFFSET)
+        for i in range(300):
+            path = f"inputs/demo/items/{i}.txt".encode()
+            body = str(i).encode()
+            file.write(struct.pack("<IBQ", len(path), 1, len(body)) + path + body)
+        size = file.tell() - OFFSET
+    result = guest.run("from pathlib import Path\nfiles = list(Path('items').glob('*.txt'))\n"
+                       "print(len(files), sum(int(p.read_text()) for p in files))",
+                       language="python", entry="demo/main.py", projectFiles=True, inputBytes=size, inputCount=300)
+    assert result.strip() == "300 44850", result
+    for language, name, source in [
+        ("python", "run.py", "import helper; print(helper.label, open('assets/data.txt').read())"),
+        ("shell", "run.sh", "printf 'hello '; cat assets/data.txt"),
+        ("javascript", "run.mjs", "import fs from 'node:fs'; console.log('hello', fs.readFileSync('assets/data.txt','utf8'))"),
+    ]:
+        helper = b"label = 'hello'"
+        with guest.disk.open("r+b") as file:
+            file.seek(OFFSET)
+            file.write(helper + b"world")
+        result = guest.run(source, language=language, entry="demo/" + name, projectFiles=True,
+                           inputs=[{"path": "inputs/demo/helper.py", "bytes": len(helper)},
+                                   {"path": "inputs/demo/assets/data.txt", "bytes": 5}])
+        assert result.strip() == "hello world", result
+    assert guest.run("pwd; test ! -e inputs/demo").strip() == "/work"
+
+
 def poll(guest):
     project = SAMPLES / "poll"
     inputs = []
@@ -382,7 +410,7 @@ def poll(guest):
             file.write(content)
             inputs.append({"path": "inputs/web-poll/" + name, "bytes": len(content)})
     with guest.site("javascript", (project / "server.mjs").read_text(),
-                    entry="web-poll/server.mjs", inputs=inputs) as get:
+                    entry="web-poll/server.mjs", projectFiles=True, inputs=inputs) as get:
         html = get("/")
         assert "中午吃什么" in html and ".choice" in html and "/api/poll" in html
         assert json.loads(get("/api/poll"))["votes"] == [0, 0, 0]
@@ -466,7 +494,8 @@ def main():
                   terminal=True)
         guest.run("test ! -e /usr/bin/terminal-only && ! touch /usr/bin/script-only")
         guest.run("console.log(process.arch)", language="javascript")
-        palette = guest.compile((SAMPLES / "palette.tsx").read_text(), entry="src/main.ts")
+        project_files(guest)
+        palette = guest.compile((SAMPLES / "palette.tsx").read_text(), entry="src/main.ts", projectFiles=True)
         assert "配色实验室" in palette and "__tinybotReact" not in palette and "__tinybotVue" not in palette
         packing = guest.compile((SAMPLES / "packing.tsx").read_text(), entry="src/list.tsx")
         assert "行李清单" in packing and "Evan) You" in packing and "__tinybotReact" not in packing

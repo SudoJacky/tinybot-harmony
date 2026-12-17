@@ -13,9 +13,8 @@ import { LinuxJob, linuxRuntime } from './LinuxRuntime';
 import { LinuxWebOptions } from './LinuxWeb';
 import { LinuxWorkspaceScope } from './LinuxWorkspace';
 import { StreamingJobWorkspace } from './WorkspaceFiles';
-import { LINUX_FILE_COUNT } from './LinuxJobConfig';
-import { workspaceRelativePath } from './WorkspaceTools';
-import { LINUX_LANGUAGES, linuxFileLanguage } from '../model/LinuxLanguage';
+import { LINUX_OUTPUT_COUNT } from './LinuxJobConfig';
+import { LINUX_LANGUAGES } from '../model/LinuxLanguage';
 
 export class LinuxTools implements AgentTools {
   private context: common.Context;
@@ -40,7 +39,7 @@ export class LinuxTools implements AgentTools {
     const runtime = linuxRuntime.snapshot();
     const settings = runtime.settings;
     const properties: Record<string, ToolProperty> = {
-      'language': { type: 'string', description: 'javascript runs Node.js. tsx builds a browser page with esbuild. Use outputPath to save its HTML.', enum: LINUX_LANGUAGES.slice() },
+      'language': { type: 'string', description: 'For inline source only. javascript runs Node.js. tsx builds a browser page with esbuild. Use outputPath to save its HTML.', enum: LINUX_LANGUAGES.slice() },
       'source': { type: 'string', description: 'Inline program. Supply with language.' },
       'args': { type: 'object', additionalProperties: true, description: 'Optional JSON object in $TINYBOT_ARGS, up to 16 KiB.' },
       'session': { type: 'string', enum: this.approval ? ['workspace', 'terminal'] : ['workspace'],
@@ -65,14 +64,16 @@ export class LinuxTools implements AgentTools {
     }
     if (settings.allowInput) {
       properties.inputPath = { type: 'string', description: 'Optional private input file.' };
-      properties.inputPaths = { type: 'array', minItems: 1, maxItems: LINUX_FILE_COUNT,
+      properties.inputPaths = { type: 'array', minItems: 1,
         items: { type: 'string', description: 'Relative workspace path.' }, description: 'Private input files, instead of inputPath.' };
-      description += 'Read inputPath at /work/input OR inputPaths at /work/inputs/<path> (128 MiB total). ' +
-        'JS and TSX imports resolve relative to the script or from /work/inputs for inline code. Select all local dependencies. ';
+      properties.projectFiles = { type: 'boolean', description: 'Private subfolder scripts only. Set false for entry only, or true with inputPaths to add extra files to the folder.' };
+      description += 'Prefer script in a dedicated private subfolder. Omit input paths to copy its folder recursively and run from there ' +
+        '(128 MiB total, no hidden files, keys or node_modules). Root scripts, inline code and Skills do not auto-import. ' +
+        'Explicit inputPath (/work/input) or inputPaths (/work/inputs/<path>) selects only those files by default and keeps /work as cwd. ';
     }
     if (settings.allowOutput) {
       properties.outputPath = { type: 'string', description: 'Optional new output file.' };
-      properties.outputPaths = { type: 'array', minItems: 1, maxItems: LINUX_FILE_COUNT,
+      properties.outputPaths = { type: 'array', minItems: 1, maxItems: LINUX_OUTPUT_COUNT,
         items: { type: 'string', description: 'New workspace path.' }, description: 'New private output files, instead of outputPath.' };
       description += 'Write outputPath to /work/output OR outputPaths to /work/outputs/<path> (128 MiB total). ' +
         'Output directories are created for you. All requested files must be new and present on success. ';
@@ -88,7 +89,8 @@ export class LinuxTools implements AgentTools {
     if (managed) {
       properties.web = { type: 'string', enum: ['local', 'lan', 'status', 'stop'],
         description: 'Start a web app until stopped or the app exits. Use local (works offline) or lan (only when explicitly requested, needs network and confirmation). ' +
-          'Use a workspace script or inline program and optional inputs. TSX is served automatically. Servers must listen on 0.0.0.0:$PORT. ' +
+          (settings.allowInput ? 'Prefer {"web":"local","script":"app/server.mjs"} for existing projects. ' : '') +
+          'Inline programs use language + source. TSX is served automatically. Servers must listen on 0.0.0.0:$PORT. ' +
           'No outputs, mounts, project data, terminal, skills or saved actions. Returns status and URL once listening. ' +
           'Use status or stop alone for this conversation’s server. Stop before other Linux jobs or redeploying.' };
       properties.hostPort = { type: 'integer', minimum: 1024, maximum: 65535, description: 'Web access port, default 8080.' };
@@ -131,20 +133,18 @@ export class LinuxTools implements AgentTools {
       if (!linuxRuntime.toolEnabled) {
         throw new ToolFailure('TOOL_UNAVAILABLE', t('Linux 沙盒不可用或已停用。'), 'check_available_tools');
       }
-      return agentWeb(this.context, this.files, this.scope, this.approval, request, call.id, cancellation);
+      return agentWeb(this.context, this.files, this.scope, this.approval, request, call.id, cancellation, () => {
+        if (execution) { execution.linuxTranscript = ''; reportProgress?.(); }
+      });
     }
     // Reserve inline jobs in submission order before yielding to other callers.
     return withLinuxJob(request, this.files, cancellation,
       (job: LinuxJob) => {
-        if (path && (job.language === 'javascript' || job.language === 'tsx')) {
-          if (linuxFileLanguage(path) !== job.language) { throw new Error(t('文件扩展名应与脚本语言一致。')); }
-          job.entry = workspaceRelativePath(path, false);
-        }
         if (job.entry && job.inputPaths?.includes(job.entry)) { throw new Error(t('入口脚本无需再添加为输入文件。')); }
         if (preview && !web && job.language === 'tsx' && !job.outputPath) { job.preview = preview; }
         return this.runPrepared(job, call.id, cancellation, execution, reportProgress, web);
       }, this.approval, this.skills,
-      this.action, call.id);
+      this.action, call.id, path);
   }
 
   private async runPrepared(job: LinuxJob, callId: string, cancellation: Cancellation, execution?: ToolExecution,

@@ -3,7 +3,10 @@ import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
 import { webview } from '@kit.ArkWeb';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Chevron } from '../common/Chevron';
-import { LinuxResult, commandFrom, commandPreview, linuxInvocation, linuxLanguage, linuxRunDetails, resultFrom } from '../viewmodel/LinuxWorkbenchState';
+import { LinuxResult, ManualRun, commandFrom, commandPreview, linuxInvocation, linuxLanguage, linuxRunDetails,
+  resultFrom, webLaunch, workspaceWebTask } from '../viewmodel/LinuxWorkbenchState';
+import { linuxRuntime } from '../services/LinuxRuntime';
+import { LinuxTask } from '../services/LinuxQueue';
 import { LinuxWebPreview } from './LinuxWebPreview';
 import { LinuxInk, LinuxProgressText, LinuxSource } from './LinuxSource';
 import { IS_PC } from '../common/DeviceForm';
@@ -21,7 +24,7 @@ export struct LinuxToolSheet {
   @Prop served: boolean = false;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop argumentsText: string = '';
-  @Prop scriptPath: string = '';
+  manualRun?: ManualRun;
   @Prop waitingMessage: string = '';
   @Prop startedAt: number = 0;
   @Prop @Watch('pageChanged') webAddress: string = '';
@@ -50,9 +53,9 @@ export struct LinuxToolSheet {
     if (this.webAddress || this.webHtml) { this.page = 'web'; }
     this.language = command.language ?? 'shell';
     this.source = typeof command.source === 'string' ? command.source : '';
-    this.details = linuxRunDetails(this.argumentsText);
+    this.details = linuxRunDetails(this.argumentsText, this.manualRun);
     const reference = this.source ? '' : commandPreview(this.argumentsText);
-    this.caption = this.source ? linuxLanguage(command) + ' · ' + (command.session === 'terminal' ? t('终端') : t('独立任务')) :
+    this.caption = this.source ? linuxLanguage(command) + ' · ' + (this.served ? t('Web 应用') : command.session === 'terminal' ? t('终端') : t('独立任务')) :
       linuxInvocation(command) + (reference ? ' · ' + reference : '');
   }
   aboutToDisappear(): void { this.ready = false; this.onFocusChange(false); }
@@ -77,6 +80,7 @@ export struct LinuxToolSheet {
 
   private terminalOutput(): string {
     if (this.transcript) { return this.transcript; }
+    if (this.served && this.result.status === 'running') { return this.result.stdout || ''; }
     if (typeof this.result.status === 'string') {
       return [this.result.status, this.result.url, this.result.stdout].filter((item) => !!item).join('\n');
     }
@@ -274,9 +278,9 @@ export struct LinuxToolSheet {
         if (this.page !== 'web') {
           Divider().color(LinuxInk.edge).strokeWidth(0.5)
           Row({ space: Space.sm }) {
-            Text(this.scriptPath || this.caption).fontFamily(this.scriptPath ? 'monospace' : this.appearance.fontFamily)
+            Text(this.manualRun?.path || this.caption).fontFamily(this.manualRun?.path ? 'monospace' : this.appearance.fontFamily)
               .fontSize(12).fontColor(LinuxInk.muted).maxLines(1).ellipsisMode(EllipsisMode.CENTER)
-              .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).bindTips(this.scriptPath || this.caption, { appearingTime: 450 })
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).bindTips(this.manualRun?.path || this.caption, { appearingTime: 450 })
             if (typeof this.result.exitCode === 'number') {
               Text(t('退出码 {0}', [this.result.exitCode as number])).id('linux-receipt-exit')
                 .fontSize(12).fontFamily('monospace').fontColor(this.result.exitCode === 0 ? LinuxInk.mint : '#FFB4AB')
@@ -312,6 +316,11 @@ export struct LinuxToolRow {
     return this.status === 'running' && this.transcript === undefined ? 'pending' : this.status;
   }
 
+  private statusLabel(): string {
+    return this.status === 'complete' && webLaunch(commandFrom(this.argumentsText)) ? t('启动成功') :
+      toolStatusLabel(this.computerStatus());
+  }
+
   @Builder
   private sheet() {
     LinuxToolSheet({ argumentsText: this.argumentsText, output: this.output, status: this.computerStatus(),
@@ -331,14 +340,14 @@ export struct LinuxToolRow {
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (this.status === 'running') { LoadingProgress().width(14).height(14).color(this.appearance.accent) }
-        Text(toolStatusLabel(this.computerStatus())).fontFamily(this.appearance.fontFamily).fontSize(12)
+        Text(this.statusLabel()).fontFamily(this.appearance.fontFamily).fontSize(12)
           .fontColor(this.status === 'failed' ? $r('app.color.danger') : $r('app.color.text_secondary'))
         Chevron({ pointing: 'right', subtle: true })
       }.width('100%')
     }.id(this.rowId).width('100%').constraintSize({ minHeight: 48 }).type(ButtonType.Normal)
       .padding({ top: 5, bottom: 5 }).backgroundColor(Color.Transparent).borderRadius(Radius.sm)
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-      .accessibilityText([this.title, this.preview, toolStatusLabel(this.computerStatus())].join(' · '))
+      .accessibilityText([this.title, this.preview, this.statusLabel()].join(' · '))
       .onClick(() => {
         this.onInspect();
         if (this.onOpen) { this.onOpen(); } else { this.open = true; }
@@ -363,10 +372,42 @@ struct ComposerLinuxSheet {
 @Component
 export struct ComposerLinuxCard {
   onOpen?: (execution: ToolExecutionViewModel) => void;
+  onOpenWeb?: (taskId: number) => void;
+  @Prop workspaceId: string = '';
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink thread: ThreadViewModel;
   @State private open: boolean = false;
   @State private selected: ToolExecutionViewModel | undefined = undefined;
+  @State private server: LinuxTask | undefined = undefined;
+  @State private ready: boolean = false;
+  private unsubscribe?: () => void;
+
+  aboutToAppear(): void {
+    if (!this.onOpenWeb) { return; }
+    this.updateServer();
+    this.unsubscribe = linuxRuntime.subscribe(() => this.updateServer());
+  }
+
+  aboutToDisappear(): void { this.unsubscribe?.(); }
+
+  private updateServer(): void {
+    const runtime = linuxRuntime.snapshot();
+    this.server = runtime.running?.kind === 'web' && !runtime.stopping && !runtime.fault ? runtime.running : undefined;
+    this.ready = !!runtime.webAddress;
+  }
+
+  private live(): boolean {
+    return !!workspaceWebTask(this.server, this.thread.id, this.workspaceId);
+  }
+
+  private status(): string {
+    return this.live() || this.thread.activeLinux?.linuxTranscript !== undefined ? 'running' : 'pending';
+  }
+
+  private title(): string {
+    if (this.live()) { return this.ready ? t('Web 应用运行中') : t('正在启动 Web 应用'); }
+    return linuxInvocation(commandFrom(this.thread.activeLinux?.call.function.arguments || ''));
+  }
 
   @Builder
   private sheet() {
@@ -376,25 +417,26 @@ export struct ComposerLinuxCard {
   }
 
   build() {
-    if (this.thread.activeLinux || (this.open && this.selected)) {
+    if (this.live() || this.thread.activeLinux || (this.open && this.selected)) {
       Stack() {
-        if (this.thread.activeLinux) {
+        if (this.live() || this.thread.activeLinux) {
           Button() {
             Row({ space: 8 }) {
-              LinuxComputerIcon({ status: this.thread.activeLinux.linuxTranscript === undefined ? 'pending' : 'running',
-                iconSize: 32 })
-              Text(linuxInvocation(commandFrom(this.thread.activeLinux.call.function.arguments))).fontFamily(this.appearance.fontFamily).fontSize(14)
+              LinuxComputerIcon({ status: this.status(), iconSize: 32 })
+              Text(this.title())
+                .fontFamily(this.appearance.fontFamily).fontSize(14)
                 .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).layoutWeight(1)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(toolStatusLabel(this.thread.activeLinux.linuxTranscript === undefined ? 'pending' : 'running'))
-                .fontSize(12).fontColor($r('app.color.text_secondary'))
+              Text(this.live() ? (this.ready ? t('查看网页') : t('查看进度')) : toolStatusLabel(this.status()))
+                .fontSize(this.live() ? 14 : 12).fontColor(this.live() ? this.appearance.accent : $r('app.color.text_secondary'))
               Chevron({ pointing: 'right', tint: $r('app.color.text_secondary') })
             }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12, top: 3, bottom: 3 })
           }.id('composer-linux-computer').width('100%').type(ButtonType.Normal).padding(0)
             .backgroundColor(this.appearance.accentTint).borderRadius(12)
             .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
             .onClick(() => {
-              if (this.thread.activeLinux) {
+              if (this.live() && this.server) { this.onOpenWeb?.(this.server.id); }
+              else if (this.thread.activeLinux) {
                 if (this.onOpen) { this.onOpen(this.thread.activeLinux); }
                 else { this.selected = this.thread.activeLinux; this.open = true; }
               }

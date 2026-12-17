@@ -60,14 +60,17 @@ def write_all(stream, data):
 
 
 def needs_scratch(request):
+    # Reserve one page of overhead per file so small files cannot fill tmpfs.
+    storage = request.get("inputBytes", 0) + request.get("inputCount", 0) * 4096
     return ("projectBytes" in request or "projectKey" in request or "mountBytes" in request or
             "packageKey" in request or "packageBytes" in request or
             bool(request.get("outputs")) or
-            sum(item["bytes"] for item in request.get("inputs", ())) > 8 * 1024 * 1024)
+            storage + sum(item["bytes"] for item in request.get("inputs", ())) > 8 * 1024 * 1024)
 
 
 def uses_exchange(request):
-    return any(key in request for key in ("projectBytes", "projectKey", "mountBytes", "packageBytes", "inputs", "outputs"))
+    return any(key in request for key in ("projectBytes", "projectKey", "mountBytes", "packageBytes",
+                                          "inputs", "inputBytes", "outputs"))
 
 
 def encode_result(result):

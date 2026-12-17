@@ -26,6 +26,7 @@ let mirrorFailure;
 const links = [];
 const forwards = [];
 let webReady = true;
+let serverOutput;
 let forwardFailure;
 const MIB = 1024 * 1024;
 const TREE_OFFSET = 4 * MIB;
@@ -76,7 +77,17 @@ function executeGuest(disk, json) {
   let position = TREE_OFFSET + (request.projectBytes ?? 0) + (request.mountBytes ?? 0);
   const packages = request.packageBytes ? Buffer.from(disk.subarray(position, position + request.packageBytes)) : undefined;
   position += request.packageBytes ?? 0;
+  if (request.inputBytes !== undefined) {
+    assert.equal(request.inputs, undefined, 'Input names travel on disk, outside the JSON control frame');
+    request.inputs = inspectTree(disk, position, request.inputBytes).map(({ name, dataSize }) =>
+      ({ path: name, bytes: dataSize }));
+    assert.equal(request.inputs.length, request.inputCount);
+  }
   const data = (request.inputs || []).map(item => {
+    if (request.inputBytes !== undefined) {
+      assert.equal(disk[position + 4], 1);
+      position += 13 + Buffer.byteLength(item.path);
+    }
     const bytes = Buffer.from(disk.subarray(position, position + item.bytes));
     position += item.bytes;
     return bytes;
@@ -235,6 +246,7 @@ const platform = {
       jobs.push({ seconds, shared });
       if (web && webReady) {
         assert.equal(web.port, JSON.parse(json).webPort);
+        serverOutput = output;
         output?.(Buffer.from('serving'));
         await web.listen(assert.fail);
       }
@@ -286,6 +298,7 @@ async function main() {
   assert.equal(linuxMemoryError(2048, 2048), '');
   for (const amount of [0, 191, 192.5, 2049, NaN]) assert.ok(linuxMemoryError(amount, 2048));
   const { LinuxTools } = load(path.join(root, 'services/LinuxTools'));
+  const { watchAgentWebLog } = load(path.join(root, 'services/LinuxAgentWeb'));
   const { LinuxWorkspace } = load(path.join(root, 'services/LinuxWorkspace'));
   const { ToolSet } = load(path.join(root, 'services/ToolSet'));
   const { RuleTools } = load(path.join(root, 'services/RuleTools'));
@@ -300,7 +313,7 @@ async function main() {
     },
     getRawFdSync(name) {
       loading.push(name);
-      if (brokenImage && name === 'linux/root-v10-web.qcow2') throw new Error('Image unavailable');
+      if (brokenImage && name === 'linux/root-v12-inputs.qcow2') throw new Error('Image unavailable');
       const data = Buffer.from(name);
       files.set('hap/' + name, Buffer.concat([Buffer.from('zip'), data, Buffer.from('end')]));
       return { fd: 'hap/' + name, offset: 3, length: data.length };
@@ -350,7 +363,7 @@ async function main() {
   await assert.rejects(linuxRuntime.save({packageMirror:'https://invalid.test'}), /配置无效/);
   await linuxRuntime.prewarmOnStartup(context);
   assert.equal(jobs.length, 0);
-  assert.deepEqual(properties(), ['language', 'source', 'args', 'session', 'script', 'inputPath', 'inputPaths', 'outputPath', 'outputPaths']);
+  assert.deepEqual(properties(), ['language', 'source', 'args', 'session', 'script', 'inputPath', 'inputPaths', 'projectFiles', 'outputPath', 'outputPaths']);
   assert.equal(readOnly.definitions().length, 0);
   await assert.rejects(readOnly.execute(call({}), new Cancellation()), { code: 'PERMISSION_DENIED' });
   assert.equal(findSettings('Linux Runtime', [], false)[0].route, 'sandbox-management');
@@ -504,9 +517,9 @@ async function main() {
   await linuxRuntime.warmUp(context);
   assert.equal(linuxRuntime.snapshot().memoryInUse, 256);
   assert.equal(boots.length, 1);
-  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v10-web.qcow2', 'linux/root-v10-web.qcow2']);
-  const image = '/cache/tinybot-linux-assets-v10-web/root-v10-web.qcow2';
-  assert.equal(files.get(image).toString(), 'linux/root-v10-web.qcow2');
+  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v12-inputs.qcow2', 'linux/root-v12-inputs.qcow2']);
+  const image = '/cache/tinybot-linux-assets-v12-inputs/root-v12-inputs.qcow2';
+  assert.equal(files.get(image).toString(), 'linux/root-v12-inputs.qcow2');
 
   const shellStarted = new Promise(resolve => { nativeStarted = resolve; });
   const handoffJob = interactive();
@@ -658,7 +671,7 @@ async function main() {
   for (const args of [{ inputPath: 'x', inputPaths: ['y'] }, { outputPaths: ['a', 'a'] },
     { inputPath: 'x', outputPath: 'x' }, { inputPath: 'x', outputPaths: ['x/y'] }, { inputPaths: ['x/y'], outputPath: 'x' },
     { outputPaths: ['a', 'a/b'] }, { inputPaths: [] }, { outputPaths: ['valid', 1] }, { inputPaths: 'bad' },
-    { inputPaths: Array.from({ length: 25 }, (_, i) => String(i)) }]) {
+    { outputPaths: Array.from({ length: 25 }, (_, i) => String(i)) }]) {
     await assert.rejects(exchangeTools.execute(call(args), new Cancellation()), { code: 'INVALID_ARGUMENTS' });
   }
   await assert.rejects(exchangeTools.execute(call({ source: 'bad-size', outputPaths: ['bad'] }), new Cancellation()),
@@ -852,7 +865,7 @@ async function main() {
   assert.equal(requests.at(-1).outputs,undefined,'Model runs never publish an interactive preview');
   await packageTools.execute(call({language:'tsx',source:'export',outputPath:'app.html'}),new Cancellation());
   assert.equal(outputs.get('app.html').toString(),'exported');
-  const sourceFiles = { ...workspace, async readJobInput(path, maximum) {
+  const sourceFiles = { ...workspace, async list(path) { return {path,entries:[],truncated:false}; }, async readJobInput(path, maximum) {
     assert.equal(maximum, 4 * 32768);
     if (path === 'bad.py') return Buffer.from([0xff]);
     if (path === 'huge.py') return Buffer.alloc(32769, 0x61);
@@ -866,6 +879,57 @@ async function main() {
   assert.equal(requests.at(-1).language, 'python');
   assert.equal(requests.at(-1).source, 'print(42)');
   assert.deepEqual(requests.at(-1).args, scriptJob.args);
+  assert.equal(requests.at(-1).entry,scriptJob.script);
+  assert.equal(requests.at(-1).projectFiles,true);
+  const projectPages = [];
+  let assets = ['logo.svg'];
+  const folder = { ...exchangeWorkspace,
+    async readJobInput() { return Buffer.from('console.log(42)'); },
+    async list(dir,signal,offset) {
+      signal.check();
+      projectPages.push([dir,offset]);
+      const file = name => ({kind:'file',name});
+      const directory = name => ({kind:'directory',name});
+      if (dir === 'site/public') return { entries:assets.map(file) };
+      assert.equal(dir,'site');
+      if (offset) return { entries:[directory('public'),file('app.tsx')] };
+      return {entries:[file('server.mjs'),file('.env'),file('server.key'),directory('.git'),
+        directory('node_modules'),directory('venv'),{name:'escape',kind:'symlink'}],nextOffset:6};
+    }
+  };
+  const folderTools = new LinuxTools(context,folder);
+  const app = {script:'site/server.mjs'};
+  const runFolder = args => folderTools.execute(scriptCall(args),new Cancellation());
+  const inputNames = () => (requests.at(-1).inputs || []).map(item => item.path);
+  await runFolder(app);
+  assert.deepEqual(inputNames(),['inputs/site/app.tsx','inputs/site/public/logo.svg']);
+  assert.deepEqual(projectPages.splice(0),[['site',0],['site',6],['site/public',0]]);
+  assets = ['new.txt'];
+  await folderTools.runScript({call:call({language:'javascript',source:'unsaved',projectFiles:true})},
+    new Cancellation(),undefined,app.script);
+  assert.deepEqual(inputNames(),['inputs/site/app.tsx','inputs/site/public/new.txt']);
+  assert.equal(requests.at(-1).source,'unsaved');
+  await runFolder({...app,projectFiles:true,inputPaths:['site/app.tsx','outside.csv']});
+  assert.deepEqual(inputNames(),['inputs/site/app.tsx','inputs/outside.csv','inputs/site/public/new.txt']);
+  projectPages.length=0;
+  for (const args of [{...app,projectFiles:false},{script:'main.py'},{script:'attachments/main.py'},
+    {script:'.hidden/main.py'},{...app,inputPaths:['outside.csv']},{...app,inputPath:'single.csv'}]) {
+    await runFolder(args);
+    assert.equal(requests.at(-1).projectFiles,undefined);
+  }
+  assert.equal(projectPages.length,0);
+  assert.deepEqual(inputNames(),['input']);
+  for (const args of [{script:'main.py',projectFiles:true},{...app,projectFiles:'true'},
+    {source:'date',language:'shell',projectFiles:true},{...app,projectFiles:true,inputPath:'single.csv'}]) {
+    await assert.rejects(runFolder(args),{code:'INVALID_ARGUMENTS'});
+  }
+  assets = Array.from({length:300},(_,i)=>'示例'+i+'.txt');
+  await runFolder(app);
+  assert.deepEqual(inputNames(),['inputs/site/app.tsx',...assets.map(name=>'inputs/site/public/'+name)]);
+  assert.ok(requests.at(-1).data.every(bytes=>bytes.toString()==='imported'));
+  await runFolder({...app,inputPaths:assets});
+  assert.deepEqual(inputNames(),assets.map(name=>'inputs/'+name));
+  assets=['index.html'];
   for (const [script,language] of [['script.js','javascript'],['script.tsx','tsx']]) {
     await scripts.execute(scriptCall({script}),new Cancellation());
     assert.equal(requests.at(-1).language,language);
@@ -974,9 +1038,18 @@ async function main() {
   assert.equal((await scoped.packages()).key,library.key);
 
   const local = {web:'local',script:'script.tsx',hostPort:9010,guestPort:9000,inputPaths:['style.css']};
+  assert.match(owner.definitions()[0].function.parameters.properties.web.description, /"script":"app\/server.mjs"}/);
+  await assert.rejects(webCall({...local,language:'javascript'}),{code:'INVALID_ARGUMENTS'});
+  await assert.rejects(webCall({...local,source:'ignored'}),{code:'INVALID_ARGUMENTS'});
   const lan = {...local,web:'lan'};
   const query = {web:'status'};
   const end = {web:'stop'};
+  const folderAgent = new LinuxTools(context,folder,{...second,threadId:'owner'},review);
+  const folderLaunch = {web:'local',script:app.script};
+  assert.equal((await webCall(folderLaunch,folderAgent)).status,'running');
+  assert.deepEqual(inputNames(),['inputs/site/app.tsx','inputs/site/public/index.html']);
+  assert.equal((await webCall(end,folderAgent)).status,'stopped');
+  forwards.length=0;
   prompts.length=0;
   await assert.rejects(webCall(lan),{code:'PERMISSION_DENIED'});
   await assert.rejects(webCall({...local,hostPort:80}),/1024/);
@@ -1000,12 +1073,30 @@ async function main() {
   assert.deepEqual(forwards.splice(0).map(x=>x.open),[true,false]);
   const launchSignal = new Cancellation();
   nativeStarted = () => {};
-  const live = await webCall(local,owner,launchSignal);
+  const startup = {call:scriptCall({...local,language:'tsx'}),status:'running'};
+  let progress = 0;
+  const live = JSON.parse(await owner.execute(startup.call,launchSignal,{execution:startup,reportProgress:()=>progress++}));
+  assert.equal(progress,1);
+  assert.equal(startup.linuxTranscript,'','Expose the launch to the composer as soon as it starts');
+  assert.equal(linuxRuntime.snapshot().running.workspaceId,second.id);
   assert.equal(live.url,'http://127.0.0.1:9010/');
   assert.equal(live.status,'running');
   assert.equal(forwards[0].guestPort,9000);
   launchSignal.cancel();
   assert.equal((await webCall(query,agent('owner'))).stdout,'serving');
+  const logs = [];
+  for (const ids of [['other',second.id,startup.call.id],['owner',scope.id,startup.call.id],['owner',second.id,'other']]) {
+    assert.equal(watchAgentWebLog(...ids,assert.fail),undefined);
+  }
+  const stopLogs = watchAgentWebLog('owner',second.id,startup.call.id,text => logs.push(text));
+  assert.deepEqual(logs,['serving']);
+  serverOutput(Buffer.from('\nGET /'));
+  serverOutput(Buffer.from(' 200'));
+  await new Promise(resolve=>setTimeout(resolve,150));
+  assert.deepEqual(logs,['serving','serving\nGET / 200']);
+  assert.equal(live.stdout,'serving','The saved launch result must remain unchanged');
+  stopLogs();
+  serverOutput(Buffer.from('\nclosed'));
   await assert.rejects(webCall(local),{code:'BUSY'});
   await assert.rejects(deps({action:'add',npm:starter.npm}),{code:'BUSY'});
   for (const other of [agent('other'),agent('owner',scope)]) {
@@ -1013,6 +1104,7 @@ async function main() {
     await assert.rejects(webCall(end,other),{code:'PERMISSION_DENIED'});
   }
   assert.equal((await webCall(end)).status,'stopped');
+  assert.equal(logs.length,2,'A closed view must not receive the final log flush');
   assert.equal(linuxRuntime.snapshot().running,undefined);
   assert.deepEqual(forwards.splice(0).map(x=>x.open),[true,false]);
   assert.equal(prompts.length,0);
@@ -1235,10 +1327,10 @@ async function main() {
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v10-web.qcow2'));
-  assert.equal(files.get(image).toString(), 'linux/root-v10-web.qcow2');
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v12-inputs.qcow2'));
+  assert.equal(files.get(image).toString(), 'linux/root-v12-inputs.qcow2');
   installTime++;
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v10-web.qcow2'));
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v12-inputs.qcow2'));
   deviceInfo.deviceType = 'phone';
   pendingBoot = true;
   modules.delete(runtimeModule);

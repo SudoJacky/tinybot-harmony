@@ -44,8 +44,9 @@ export struct LinuxWebLink {
     Row({ space: 4 }) {
       Button() {
         Row({ space: Space.xs }) {
-          Text(this.url).id('linux-web-url').fontFamily(this.appearance.fontFamily).minFontSize(11).maxFontSize(14)
-            .fontColor(this.appearance.onAccentContainer).layoutWeight(1).maxLines(2).wordBreak(WordBreak.BREAK_ALL)
+          Text(this.url.replace(/^http:\/\//, '').replace(/\/$/, '')).id('linux-web-url')
+            .fontFamily(this.appearance.fontFamily).minFontSize(11).maxFontSize(14)
+            .fontColor(this.appearance.onAccentContainer).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize(14).fontColor([this.appearance.onAccentContainer])
         }.width('100%')
       }.id('linux-web-open').type(ButtonType.Normal).backgroundColor(Color.Transparent).layoutWeight(1)
@@ -94,6 +95,7 @@ export struct LinuxWebPanel {
     this.script.error = '';
     try {
       const job = this.script.job();
+      const directory = this.script.autoDirectory();
       if (lan && !this.runtime.settings.allowNetwork) { throw new Error(t('局域网分享需要开启沙盒联网。')); }
       if (job.outputPath || job.outputPaths) { throw new Error(t('Web 应用仅支持独立脚本和输入文件。')); }
       const options = await webOptions(this.script.webHost, this.script.webGuest, lan);
@@ -101,14 +103,15 @@ export struct LinuxWebPanel {
       if (lan) {
         const approved = await new Promise<boolean>((resolve) => {
           this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('允许局域网访问？'),
-            message: webUrl(options) + '\n\n' + t('同一网络的其他设备可访问此服务。连接未加密，Tinybot 不提供登录保护。仅在可信网络上分享。'),
+            message: webUrl(options) + (directory ? '\n' + t('自动导入项目文件') + ' ' + directory + '/' : '') +
+              '\n\n' + t('同一网络的其他设备可访问此服务。连接未加密，Tinybot 不提供登录保护。仅在可信网络上分享。'),
             primaryButton: { value: t('取消'), action: () => resolve(false) }, cancel: () => resolve(false),
             secondaryButton: { value: t('仅本次允许'), action: () => resolve(true) } });
         });
         if (!approved || !this.visible || !this.writable) { return; }
       }
       if (String(options.hostPort) !== this.script.webHost || String(options.guestPort) !== this.script.webGuest ||
-        JSON.stringify(this.script.job()) !== JSON.stringify(job)) {
+        directory !== this.script.autoDirectory() || JSON.stringify(this.script.job()) !== JSON.stringify(job)) {
         throw new Error(t('脚本已更改，请重新确认。'));
       }
       this.onStart(options);
@@ -203,6 +206,20 @@ export struct LinuxWebPanel {
       Divider().strokeWidth(0.5).color($r('app.color.divider'))
       Button() {
         Row({ space: Space.sm }) {
+          Text(t('文件和参数')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
+            .fontColor($r('app.color.text_primary')).layoutWeight(1)
+          Text(this.script.autoDirectory() ? t('自动导入 {0}', [this.script.autoDirectory() + '/']) :
+            this.script.inputs.trim() ? t('{0} 个输入文件', [this.script.inputFiles().length]) : t('添加文件'))
+            .fontSize(13).fontColor(this.appearance.accent).constraintSize({ maxWidth: '60%' })
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(EllipsisMode.CENTER)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([$r('app.color.text_secondary')])
+        }.width('100%')
+      }.id('linux-web-files').type(ButtonType.Normal).width('100%').backgroundColor(Color.Transparent)
+        .borderRadius(Radius.sm).height(IS_PC ? 38 : 44).padding({ left: 4, right: 4 })
+        .enabled(!this.checking).onClick(() => { this.script.error = ''; this.script.section = 'web-files'; })
+      Divider().strokeWidth(0.5).color($r('app.color.divider'))
+      Button() {
+        Row({ space: Space.sm }) {
           Text(this.lan ? t('端口设置') : t('端口与联网')).fontFamily(this.appearance.fontFamily)
             .fontSize(Font.small).fontColor($r('app.color.text_primary')).layoutWeight(1)
           Text((this.script.webHost || '…') + ' → ' + (this.script.webGuest || '…')).fontFamily('monospace')
@@ -223,11 +240,10 @@ export struct LinuxWebPanel {
         Text(t('端口必须是 1024 到 65535 之间的整数。')).id('linux-web-port-error')
           .fontSize(Font.caption).fontColor($r('app.color.danger'))
       }
-      if (this.script.outputs.trim()) {
-        Text(t('Web 应用仅支持独立脚本和输入文件。')).fontSize(Font.small).fontColor($r('app.color.danger'))
-        Button(t('文件和参数')).id('linux-web-files').attributeModifier(Btn.tonal).width('100%')
-          .onClick(() => { this.script.section = ''; this.script.filesOpen = true; })
-      } else if (this.blocked()) {
+      if (this.script.outputs.trim() || this.script.invalidConfig()) {
+        Text(this.script.outputs.trim() ? t('请在「文件和参数」中清空输出文件后再启动。') :
+          this.script.configError('inputs') || this.script.configError('args')).fontSize(Font.small).fontColor($r('app.color.danger'))
+      } else if (this.blocked() && this.runtime.running?.kind !== 'web') {
         Text(this.blocked()).id('linux-web-blocked').width('100%').fontFamily(this.appearance.fontFamily)
           .fontSize(Font.small).lineHeight(21).fontColor($r('app.color.text_secondary'))
         Button(t('沙盒管理')).id('linux-web-manage').attributeModifier(Btn.tonal).width('100%').onClick(this.onManage)
@@ -256,9 +272,9 @@ export struct LinuxWebPanel {
           Button(t('插入示例')).id('linux-web-example').attributeModifier(Btn.tonal).onClick(() => this.script.insertWebExample(this.script.language === 'javascript' ?
             'server.js' : this.script.language === 'tsx' ? 'palette.tsx' : 'server.py'))
         } else if (this.script.source.trim()) {
-          Text(this.script.destination().split('/').pop()).accessibilityText(this.script.destination())
+          Text(this.script.destination()).accessibilityText(this.script.destination())
             .fontSize(13).fontFamily('monospace').fontColor($r('app.color.text_secondary'))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '45%' })
+            .maxLines(1).ellipsisMode(EllipsisMode.CENTER).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '58%' })
         }
       }.width('100%').constraintSize({ minHeight: IS_PC ? 32 : 44 }).padding({ left: this.showBack ? 0 : Space.sm, right: Space.sm })
       this.scope()

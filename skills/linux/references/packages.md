@@ -1,6 +1,6 @@
 # Linux 依赖
 
-优先用 `tinybot-info` 查看当前镜像。`browserReact` 为真时，TSX 页面可以直接引入 `react` 和 `react-dom/client`。`browserVue` 为真时，TSX 页面也可用 `vue`，内联模板可参考 `references/packing.tsx`。内置运行库只用于浏览器打包，工作区安装的版本优先。Node.js 脚本直接导入这些库时需要安装 npm 包。
+优先用 `tinybot-info` 查看当前镜像。`browserReact` 为真时，TSX 页面可以直接引入 `react` 和 `react-dom/client`。`browserVue` 为真时，TSX 页面也可用 `vue`。工作区 HTML 预览禁止动态编译模板，用 Vue 的 `h` 渲染，参考 `references/packing.tsx`。内置运行库只用于浏览器打包，工作区安装的版本优先。Node.js 脚本直接导入这些库时需要安装 npm 包。
 
 ## 工作区依赖
 

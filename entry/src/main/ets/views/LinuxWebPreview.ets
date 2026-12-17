@@ -6,7 +6,7 @@ import { LinuxInk } from './LinuxSource';
 const PREVIEW_ORIGIN: string = 'https://tinybot-linux.invalid/';
 
 // A user page has its own controller and no bridge to the terminal or the app.
-// Only a live, manually started service gets network access.
+// Only a live service matched to this conversation and workspace gets network access.
 @Component
 export struct LinuxWebPreview {
   @Prop address: string = '';
@@ -15,6 +15,7 @@ export struct LinuxWebPreview {
   @State private logs: string = '';
   @State private failed: boolean = false;
   @State private expanded: boolean = false;
+  @State private loading: boolean = true;
   private buffered: string = '';
   private timer: number = -1;
   private dataPending: boolean = false;
@@ -60,32 +61,39 @@ export struct LinuxWebPreview {
         Text(this.error).id('linux-page-error').fontSize(14).fontColor('#FFB4AB').padding(16)
           .copyOption(CopyOptions.LocalDevice).layoutWeight(1)
       } else {
-        Web({ src: this.address, controller: this.controller, incognitoMode: true })
-          .id('linux-page-preview').width('100%').layoutWeight(1).backgroundColor(Color.White)
-          .javaScriptAccess(true).domStorageAccess(false).databaseAccess(false).fileAccess(false)
-          .geolocationAccess(false).multiWindowAccess(false).cacheMode(CacheMode.None)
-          .onlineImageAccess(!!this.address).blockNetwork(!this.address)
-          .onFocus(() => this.onFocusChange(true)).onBlur(() => this.onFocusChange(false))
-          .onControllerAttached(() => this.attached())
-          .onLoadIntercept((event) => this.intercept(event.data))
-          .onShowFileSelector((event) => { event.result.handleFileList([]); return true; })
-          .onPermissionRequest((event) => event.request.deny())
-          .onErrorReceive((event) => {
-            if (event.request.isMainFrame()) { this.error = event.error.getErrorInfo(); }
-            else {
-              const url = event.request.getRequestUrl();
-              const origin = this.address || PREVIEW_ORIGIN;
-              const resource = url.startsWith(origin) ? '/' + url.slice(origin.length).split(/[?#]/, 1)[0].slice(0, 160) :
-                url.split(':', 1)[0].slice(0, 16);
-              this.log(resource + ' · ' + event.error.getErrorInfo(), true);
-            }
-          })
-          .onRenderExited(() => { this.error = t('交互内容渲染进程已退出，请重试。'); })
-          .onConsole((event) => {
-            const message = event.message;
-            this.log(message.getLineNumber() + ' · ' + message.getMessage(), message.getMessageLevel() === MessageLevel.Error);
-            return true;
-          })
+        Stack() {
+          Web({ src: this.address, controller: this.controller, incognitoMode: true })
+            .id('linux-page-preview').width('100%').height('100%').backgroundColor(Color.White)
+            .onPageEnd(() => { this.loading = false; })
+            .javaScriptAccess(true).domStorageAccess(false).databaseAccess(false).fileAccess(false)
+            .geolocationAccess(false).multiWindowAccess(false).cacheMode(CacheMode.None)
+            .onlineImageAccess(!!this.address).blockNetwork(!this.address)
+            .onFocus(() => this.onFocusChange(true)).onBlur(() => this.onFocusChange(false))
+            .onControllerAttached(() => this.attached())
+            .onLoadIntercept((event) => this.intercept(event.data))
+            .onShowFileSelector((event) => { event.result.handleFileList([]); return true; })
+            .onPermissionRequest((event) => event.request.deny())
+            .onErrorReceive((event) => {
+              if (event.request.isMainFrame()) { this.error = event.error.getErrorInfo(); }
+              else {
+                const url = event.request.getRequestUrl();
+                const origin = this.address || PREVIEW_ORIGIN;
+                const resource = url.startsWith(origin) ? '/' + url.slice(origin.length).split(/[?#]/, 1)[0].slice(0, 160) :
+                  url.split(':', 1)[0].slice(0, 16);
+                this.log(resource + ' · ' + event.error.getErrorInfo(), true);
+              }
+            })
+            .onRenderExited(() => { this.error = t('交互内容渲染进程已退出，请重试。'); })
+            .onConsole((event) => {
+              const message = event.message;
+              this.log(message.getLineNumber() + ' · ' + message.getMessage(), message.getMessageLevel() === MessageLevel.Error);
+              return true;
+            })
+          if (this.loading) {
+            LoadingProgress().width(32).height(32).hitTestBehavior(HitTestMode.None)
+              .accessibilityText(t('正在加载网页'))
+          }
+        }.width('100%').layoutWeight(1)
       }
       if (this.logs) {
         Button((this.expanded ? '▾ ' : '▸ ') + t('网页控制台')).id('linux-page-console')

@@ -5,16 +5,17 @@ import { SkillData, skillPath } from '../model/Skills';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
-import { validateLinuxArgs } from './LinuxJobConfig';
+import { linuxProjectDirectory, linuxProjectItem, linuxTransferPaths, validateLinuxArgs } from './LinuxJobConfig';
 import { LinuxFileOptions } from './LinuxTransfer';
 import { ToolApproval, requestScript } from './ToolApproval';
-import { FileJobWorkspace } from './WorkspaceFiles';
+import { StreamingJobWorkspace, WorkspaceListing } from './WorkspaceFiles';
 import { workspaceRelativePath } from './WorkspaceTools';
 
 export type LinuxActionRunner = (id: string, inputs: Object, signal: Cancellation, callId: string) => Promise<string>;
 export interface LinuxSkillAccess { list: () => SkillData[]; selected: string; }
 
 export interface ProgramRequest extends LinuxFileOptions {
+  projectFiles?: boolean;
   language?: string;
   source?: string;
   session?: string;
@@ -43,9 +44,39 @@ function checkImport(): void {
   }
 }
 
-export function withLinuxJob(request: ProgramRequest, files: FileJobWorkspace, cancellation: Cancellation,
+// Expand once per launch, before LAN approval. Keep the user's command and
+// editor draft unexpanded so restarting also picks up new or removed files.
+async function includeProject(job: LinuxJob, entry: string, directory: string, files: StreamingJobWorkspace,
+  signal: Cancellation): Promise<void> {
+  const inputs = new Set<string>(linuxTransferPaths(job.inputPath, job.inputPaths));
+  if (inputs.has(entry)) { throw new Error(t('入口脚本无需再添加为输入文件。')); }
+  const directories = [directory];
+  while (directories.length) {
+    const folder = directories.pop()!;
+    let offset: number | undefined = 0;
+    while (offset !== undefined) {
+      signal.check();
+      checkImport();
+      const page: WorkspaceListing = await files.list(folder, signal, offset);
+      for (const item of page.entries) {
+        if (!linuxProjectItem(item.name) || item.kind === 'symlink') { continue; }
+        const path = workspaceRelativePath(folder + '/' + item.name, false);
+        if (item.kind === 'directory') { directories.push(path); }
+        else if (item.kind === 'file' && path !== entry) { inputs.add(path); }
+      }
+      offset = page.nextOffset;
+    }
+  }
+  signal.check();
+  checkImport();
+  job.entry = entry;
+  job.projectFiles = true;
+  job.inputPaths = inputs.size ? Array.from(inputs) : undefined;
+}
+
+export function withLinuxJob(request: ProgramRequest, files: StreamingJobWorkspace, cancellation: Cancellation,
   run: (job: LinuxJob) => Promise<string>, approval?: ToolApproval, skills?: LinuxSkillAccess,
-  action?: LinuxActionRunner, callId: string = ''): Promise<string> {
+  action?: LinuxActionRunner, callId: string = '', editorPath?: string): Promise<string> {
   if (request && request.action !== undefined) {
     if (!action || typeof request.action !== 'string' || !request.action ||
       Object.keys(request).some((key) => key !== 'action' && key !== 'args')) { throw invalid(); }
@@ -55,7 +86,9 @@ export function withLinuxJob(request: ProgramRequest, files: FileJobWorkspace, c
   }
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
     Object.keys(request).some((key: string) => !['language', 'source', 'session', 'script', 'skill', 'args',
-      'inputPath', 'outputPath', 'inputPaths', 'outputPaths'].includes(key)) ||
+      'inputPath', 'outputPath', 'inputPaths', 'outputPaths', 'projectFiles'].includes(key)) ||
+    (request.projectFiles !== undefined && (typeof request.projectFiles !== 'boolean' || request.skill !== undefined ||
+      (!request.script && !editorPath) || (request.projectFiles && request.inputPath !== undefined))) ||
     (request.session !== undefined && !['terminal', 'workspace'].includes(request.session)) ||
     (request.session === 'terminal' && (request.inputPath !== undefined || request.outputPath !== undefined ||
       request.inputPaths !== undefined || request.outputPaths !== undefined || request.args !== undefined || request.script !== undefined)) ||
@@ -67,10 +100,29 @@ export function withLinuxJob(request: ProgramRequest, files: FileJobWorkspace, c
   let source = request.source;
   let language = request.language;
   let verify: (() => void) | undefined;
+  const prepare = (job: LinuxJob): Promise<string> => {
+    const entry = editorPath || script;
+    if (!entry) { return run(job); }
+    if (editorPath && (job.language === 'javascript' || job.language === 'tsx' || request.projectFiles)) {
+      if (linuxFileLanguage(editorPath) !== job.language) { throw new Error(t('文件扩展名应与脚本语言一致。')); }
+      job.entry = workspaceRelativePath(editorPath, false);
+    }
+    const auto = request.projectFiles ?? (!!script && request.inputPath === undefined && request.inputPaths === undefined);
+    const directory = auto ? linuxProjectDirectory(entry) : '';
+    if (!directory) {
+      if (request.projectFiles) { throw invalid(); }
+      return run(job);
+    }
+    return includeProject(job, entry, directory, files, cancellation).then(() => run(job));
+  };
   if (script !== undefined) {
-    if (typeof script !== 'string' || source !== undefined || language !== undefined) { throw invalid(); }
-    language = linuxFileLanguage(script);
-    if (!language) { throw invalid(); }
+    if (typeof script !== 'string' || source !== undefined) { throw invalid(); }
+    const inferred = linuxFileLanguage(script);
+    if (!inferred) { throw invalid(); }
+    if (language !== undefined && language !== inferred) {
+      throw new ToolFailure('INVALID_ARGUMENTS', t('脚本语言与文件扩展名不符，使用 script 时可省略 language。'), 'fix_arguments');
+    }
+    language = inferred;
     if (skill !== undefined) {
       if (typeof skill !== 'string' || !skill || !script.startsWith('scripts/')) { throw invalid(); }
       try { skillPath(script); } catch (_) { throw invalid(); }
@@ -89,12 +141,12 @@ export function withLinuxJob(request: ProgramRequest, files: FileJobWorkspace, c
         try { text = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes); }
         catch (_) { throw new ToolFailure('INVALID_ARGUMENTS', 'Script must be UTF-8 text.', 'fix_arguments'); }
         checkImport();
-        return run(buildJob(request, language, text, checkImport));
+        return prepare(buildJob(request, language, text, checkImport));
       });
     }
   } else if (skill !== undefined) { throw invalid(); }
   const job = buildJob(request, language, source, verify);
-  if (skill === undefined && job.session !== 'terminal') { return run(job); }
+  if (skill === undefined && job.session !== 'terminal') { return prepare(job); }
   if (!approval) { throw new ToolFailure('PERMISSION_DENIED', 'Execution approval unavailable.', 'use_workspace'); }
   const permission = requestScript(approval, skill !== undefined ? t('允许执行此 Skill 脚本？') : t('允许助手操作当前终端？'), {
     language: job.language, source: job.source,

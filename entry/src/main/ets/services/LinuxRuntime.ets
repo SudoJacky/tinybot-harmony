@@ -61,6 +61,7 @@ export interface LinuxRuntimeSettingsUpdate {
 }
 
 export interface LinuxJob extends LinuxFileOptions {
+  projectFiles?: boolean;
   callId?: string;
   session?: string;
   language: string;
@@ -81,7 +82,9 @@ interface PackageInstall {
   starter?: ArrayBuffer;
 }
 interface GuestRequest {
+  projectFiles?: boolean;
   language: string; source: string; args?: Object; entry?: string; webPort?: number; inputs?: LinuxFile[]; outputs?: string[];
+  inputBytes?: number; inputCount?: number;
   projectBytes?: number; projectKey?: string; mountBytes?: number;
   packageBytes?: number; packageKey?: string;
 }
@@ -623,7 +626,7 @@ class LinuxRuntime {
     if (this.saving) { throw new ToolFailure('BUSY', t('请等待当前沙盒操作结束。'), 'wait_then_check'); }
     this.validateMemory(this.memoryInUse ?? this.settings.memoryMiB);
     const task: LinuxTask = { id: ++this.nextTaskId, threadId: scope?.threadId ?? scope?.id ?? '', callId: job.callId ?? '',
-      language: job.language, kind: kind, queuedAt: Date.now() };
+      workspaceId: scope?.id ?? '', language: job.language, kind: kind, queuedAt: Date.now() };
     return this.queue.run<T>(task, parent, (signal) => this.runActive<T>(task, signal, operation));
   }
 
@@ -664,6 +667,7 @@ class LinuxRuntime {
     const metrics = this.queue.running!.metrics!;
     const started = Date.now();
     const request: GuestRequest = { language: job.language, source: job.source, args: job.args, entry: job.entry, webPort: web?.port };
+    if (job.projectFiles) { request.projectFiles = true; }
     const preview = job.language === 'tsx' && !web && !transfer.outputs.length ? job.preview : undefined;
     if (preview) { request.outputs = ['output']; }
     else if (transfer.outputs.length) { request.outputs = transfer.guestOutputs; }
@@ -730,10 +734,13 @@ class LinuxRuntime {
         request.inputs = (request.inputs ?? []).concat([{ path: 'inputs/react.tar', bytes: install.starter.byteLength }]);
       }
       if (disk && files && transfer.inputs.length) {
-        request.inputs = await transfer.pack(files, disk.fd, offset + (request.packageBytes ?? 0), this.diskBytes, signal);
+        request.inputBytes = await transfer.pack(files, disk.fd, offset + (request.packageBytes ?? 0), this.diskBytes, signal);
+        request.inputCount = transfer.inputs.length;
       }
       signal.check();
-      if (disk && (request.projectBytes || request.mountBytes || request.packageBytes || request.inputs)) { await fs.fsync(disk.fd); }
+      if (disk && (request.projectBytes || request.mountBytes || request.packageBytes || request.inputs || request.inputBytes)) {
+        await fs.fsync(disk.fd);
+      }
       if (job.verify) { await job.verify(); }
       signal.check();
       const dispatch = Date.now();

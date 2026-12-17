@@ -1,3 +1,4 @@
+import { util } from '@kit.ArkTS';
 import { ToolFailure } from '../model/ToolFailure';
 import { linuxTransferPaths } from './LinuxJobConfig';
 import { Cancellation } from './Cancellation';
@@ -33,21 +34,33 @@ export class LinuxTransfer {
     this.guestOutputs = this.outputs.map((path) => options.outputPath === undefined ? 'outputs/' + path : 'output');
   }
 
-  async pack(files: StreamingJobWorkspace, disk: number, offset: number, capacity: number, signal: Cancellation): Promise<LinuxFile[]> {
-    const manifest: LinuxFile[] = [];
-    let remaining = Math.min(LIMIT, capacity - offset);
+  async pack(files: StreamingJobWorkspace, disk: number, offset: number, capacity: number, signal: Cancellation): Promise<number> {
+    const start = offset;
+    const encoder = new util.TextEncoder();
+    let remaining = LIMIT;
     for (const path of this.inputs) {
       signal.check();
-      const size = await files.streamJobInput(path, remaining, signal, async (source, length) => {
-        if (length > remaining) { throw new ToolFailure('LIMIT_EXCEEDED', 'Linux input budget exceeded.', 'reduce_input'); }
+      // Use the directory stream's <IBQ> file record. Only the content counts towards the 128 MiB budget.
+      const name = encoder.encodeInto(this.singleInput ? 'input' : 'inputs/' + path);
+      const header = new ArrayBuffer(13 + name.byteLength);
+      const fields = new DataView(header);
+      fields.setUint32(0, name.byteLength, true);
+      fields.setUint8(4, 1);
+      new Uint8Array(header, 13).set(name);
+      const maximum = Math.min(remaining, capacity - offset - header.byteLength);
+      if (maximum < 0) { throw new ToolFailure('LIMIT_EXCEEDED', 'Linux exchange disk is full.', 'reduce_input'); }
+      const size = await files.streamJobInput(path, maximum, signal, async (source, length) => {
+        if (length > maximum) { throw new ToolFailure('LIMIT_EXCEEDED', 'Linux input budget exceeded.', 'reduce_input'); }
+        fields.setUint32(5, length, true);
+        await writeLinuxBytes(disk, header, offset);
+        offset += header.byteLength;
         if (typeof source === 'number') { await copyLinuxBytes(source, disk, 0, offset, length, signal); }
         else if (length) { await writeLinuxBytes(disk, source.buffer.slice(source.byteOffset, source.byteOffset + length) as ArrayBuffer, offset); }
       });
-      manifest.push({ path: this.singleInput ? 'input' : 'inputs/' + path, bytes: size });
       remaining -= size;
       offset += size;
     }
-    return manifest;
+    return offset - start;
   }
 
   async publish(files: StreamingJobWorkspace, disk: number, offset: number, capacity: number, sizes: number[] | undefined,

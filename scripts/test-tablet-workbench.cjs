@@ -477,11 +477,13 @@ const drawerAttributes = {};
 const ui = new Proxy({}, { get: (_, name) => value => { drawerAttributes[name] = value; } });
 const gesture = new Proxy({}, { get: () => () => {} });
 const Drawer = probe('pages/Index', 'Index', ['drawer'], { Stack: ui, Column: gesture,
+  Visibility: { Visible: 'visible', Hidden: 'hidden' },
   If: gesture, Gesture: gesture, PanGesture: gesture, GesturePriority: {}, PanDirection: {}, HitTestMode: {}, Alignment: {} });
 let first = true;
 Object.assign(new Drawer(), { workbench: () => new WorkbenchLayout(1440, true),
   observeComponentCreation2(callback) { if (first) { first = false; callback(1, true); } } }).drawer();
 assert.equal(drawerAttributes.width, 280); assert.equal(drawerAttributes.position.x, 0); assert.equal(drawerAttributes.position.y, 0);
+assert.equal(drawerAttributes.visibility,'visible','A persistent sidebar stays visible');
 console.log('PASS emitted sidebar is anchored at the window origin rather than centered over chat');
 // With a rail host the drawer becomes an overlay again: full-width scrim host,
 // an 84% panel and no persistent right edge.
@@ -489,6 +491,13 @@ let railFirst = true;
 Object.assign(new Drawer(), { workbench: () => new WorkbenchLayout(900, true),
   observeComponentCreation2(callback) { if (railFirst) { railFirst = false; callback(1, true); } } }).drawer();
 assert.equal(drawerAttributes.width, '100%');
+assert.equal(drawerAttributes.visibility,'hidden','Transparent overlays must not cover the terminal paste button');
+for (const active of [true,false]) {
+  let root = true;
+  Object.assign(new Drawer(), { workbench: () => new WorkbenchLayout(390,false), drawerContentActive:active,
+    observeComponentCreation2(callback) { if (root) { root=false; callback(1,true); } } }).drawer();
+  assert.equal(drawerAttributes.visibility,active?'visible':'hidden','Retain the phone drawer through its closing animation');
+}
 console.log('PASS emitted drawer falls back to the overlay host beside the rail');
 
 // The tablet rail keeps its touch layout. A PC exposes workspace and memory directly.
@@ -680,6 +689,9 @@ console.log('PASS phone header keeps the actions menu available before the first
   assert.equal(script.filesOpen, true, 'the same error opens the files page in a narrow editor');
   script.parameters = original;
   assert.equal(editor.canRun(), true);
+  editor.serverBusy = true;
+  assert.equal(editor.canRun(), false, 'A live server owns the job channel even if the editor has valid code');
+  editor.serverBusy = false;
   editor.toggleFiles();
   assert.equal(script.filesOpen, false);
   assert.equal(script.job().args.price, 20, 'resizing keeps the draft and arguments intact');
@@ -695,8 +707,9 @@ console.log('PASS phone header keeps the actions menu available before the first
 async function testExportName() {
   const { LinuxScript } = load('viewmodel/LinuxScript');
   const { LinuxWorkbenchState } = load('viewmodel/LinuxWorkbenchState');
-  const Panel = probe('views/LinuxWorkbenchPanel', 'LinuxWorkbenchPanel', ['run', 'threadChanged'],
-    { Cancellation: load('services/Cancellation').Cancellation, t: key => key });
+  const runtime = {};
+  const Panel = probe('views/LinuxWorkbenchPanel', 'LinuxWorkbenchPanel', ['run', 'threadChanged', 'viewServer'],
+    { Cancellation: load('services/Cancellation').Cancellation, t: key => key, linuxRuntime: {snapshot: () => runtime} });
   const csv = new LinuxScript();
   csv.example(true);
   const runs = [];
@@ -725,12 +738,24 @@ async function testExportName() {
   await pending;
   assert.equal(runs.length, 1, 'an old workspace check cannot run code in a new conversation');
   assert.equal(panel.naming, false);
+  const notices = [];
+  panel.notice = text => notices.push(text);
+  panel.server = {id: 7};
+  runtime.running = {id: 8};
+  panel.viewServer();
+  assert.match(notices.pop(),/已停止/);
+  runtime.running = panel.server;
+  panel.viewServer();
+  assert.match(notices.pop(),/找不到启动记录/);
   console.log('PASS Linux output conflicts ask before running, keep the draft and cancel on thread changes');
 }
 
 async function testUtilityMenu() {
+  const runtime = {};
+  const linuxRuntime = { snapshot: () => runtime };
   const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'manageLinux', 'openLinuxConsole',
-    'openLinuxFiles', 'closeLinuxFiles', 'desktopCommands', 'runDesktopCommand'], {
+    'openLinuxFiles', 'closeLinuxFiles', 'desktopCommands', 'runDesktopCommand', 'showLinuxTask', 'inspectLinuxWeb'], {
+    linuxRuntime,
     t: value => value, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 'singleton' },
     DesktopCommandItem, chatShortcuts: () => []
   });
@@ -744,7 +769,7 @@ async function testUtilityMenu() {
       modelDisplayName: load('viewmodel/ChatViewModel').ChatViewModel.prototype.modelDisplayName },
     foreground: true, browser: {}, canCreateSideChat: () => false,
     desktop: false, largeScreen: false, remoteChat: {}, detailCoversChat: () => false,
-    linuxDesk: { bind() {} }, openDetailTab: tab => docked.push(tab),
+    linuxDesk: new (load('viewmodel/LinuxWorkbenchState').LinuxWorkbenchState)(), openDetailTab: tab => docked.push(tab),
     detailOpen: () => !opened.includes(false), setDetailPane: open => opened.push(open), openBrowser: () => opened.push('browser'),
     paths: { size: () => routes.length, pop: () => routes.pop(), pushPath: ({ name }, options) => {
       assert.equal(options.launchMode, 'singleton');
@@ -752,7 +777,7 @@ async function testUtilityMenu() {
       else routes.push(name);
     } },
     getUIContext: () => ({ getPromptAction: () => ({ showActionMenu: async ({ buttons }) => {
-      assert.equal(buttons.map(button => button.text).join(', '), '应用内浏览器, Linux 终端, Linux 脚本');
+      assert.equal(buttons.map(button => button.text).join(', '), '应用内浏览器, Linux 终端, Linux 脚本, Linux 运行记录');
       return { index: choice };
     } }) })
   });
@@ -762,6 +787,9 @@ async function testUtilityMenu() {
   choice = 1;
   await page.openUtilityMenu();
   assert.equal(page.linuxDesk.tab, 'terminal');
+  choice = 3;
+  await page.openUtilityMenu();
+  assert.equal(page.linuxDesk.tab, 'tasks');
   choice = 2;
   await page.openUtilityMenu();
   assert.equal(page.linuxDesk.tab, 'script', 'Open the editor directly without instantiating a terminal');
@@ -782,6 +810,37 @@ async function testUtilityMenu() {
   page.closeLinuxFiles({ fromSheet: true });
   assert.equal(page.linuxSheetOpen, true, 'A chat receipt returns to its sheet');
   page.linuxSheetOpen = false;
+  const Card = probe('views/LinuxToolRow','ComposerLinuxCard',['updateServer','live','title','status'],{
+    t:value=>value,linuxRuntime,...load('viewmodel/LinuxWorkbenchState')
+  });
+  page.app.active.id = 'conversation';
+  page.app.activeWorkspaceId = 'workspace';
+  const card = Object.assign(new Card(), {thread:page.app.active, workspaceId:'workspace'});
+  const notices=[];
+  page.linuxNotice = text => notices.push(text);
+  page.linuxDesk.bind('conversation','workspace');
+  const execution={call:{id:'web-1'},status:'running'};
+  page.linuxDesk.start(execution,true,'server.js',8092,8000);
+  runtime.running={id:7,threadId:'conversation',workspaceId:'workspace',kind:'web',callId:'web-1'};
+  card.updateServer();
+  assert.equal(card.title(),'正在启动 Web 应用');
+  page.inspectLinuxWeb(7);
+  assert.equal(page.linuxDesk.selected,execution);
+  assert.equal(page.linuxSheetOpen,true);
+  assert.equal(page.linuxWebSheet,true,'Show progress before the port opens in a full-height phone sheet');
+  runtime.webAddress='http://127.0.0.1:8092/';
+  card.updateServer();
+  assert.equal(card.title(),'Web 应用运行中');
+  card.workspaceId='other';
+  assert.equal(card.live(),false);
+  card.workspaceId='workspace';
+  runtime.stopping=true;
+  card.updateServer();
+  assert.equal(card.live(),false);
+  page.linuxSheetOpen=false;
+  page.inspectLinuxWeb(7);
+  assert.equal(page.linuxSheetOpen,false);
+  assert.deepEqual(notices,['Web 应用已停止。']);
   page.desktop = true;
   page.largeScreen = true;
   page.openLinuxFiles('detail', 'result.csv');

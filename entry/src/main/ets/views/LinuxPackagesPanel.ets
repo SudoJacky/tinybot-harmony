@@ -356,7 +356,7 @@ export struct LinuxPackagesPanel {
       Button(t('清空依赖')).id('linux-packages-clear').attributeModifier(Btn.tonal).width('100%')
         .fontColor($r('app.color.danger')).enabled(!this.locked()).onClick(() => this.askClear())
     } else if (!this.runtime.settings.enabled || this.runtime.fault || !this.runtime.settings.allowInput ||
-      !this.runtime.settings.allowOutput || this.runtime.running?.kind === 'web') {
+      !this.runtime.settings.allowOutput) {
       Button(t('沙盒管理')).id('linux-packages-manage').attributeModifier(Btn.tonal).width('100%').onClick(this.onManage)
     } else if (!this.draft.changed()) {
       if (this.draft.notice && this.draft.snapshot) {
@@ -372,7 +372,7 @@ export struct LinuxPackagesPanel {
     if (!this.runtime.settings.allowInput || !this.runtime.settings.allowOutput) {
       return t('安装依赖需要工作区导入和导出权限。');
     }
-    if (this.runtime.running?.kind === 'web') { return t('Web 应用需要独占任务通道，请先停止当前任务。'); }
+    if (this.runtime.running?.kind === 'web') { return t('停止 Web 应用后即可安装依赖。'); }
     if (this.runtime.running && !this.draft.pending) { return t('请等待当前沙盒操作结束。'); }
     if (this.draft.pending) { return ''; }
     const hints: string[] = [];

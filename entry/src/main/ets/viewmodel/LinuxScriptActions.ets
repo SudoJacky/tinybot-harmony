@@ -2,6 +2,7 @@ import { LinuxWebOptions } from '../services/LinuxWeb';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
+import { linuxFileLanguage } from '../model/LinuxLanguage';
 import lazy { BUILTIN_SKILL_DOCUMENTS } from '../model/BuiltinSkillCatalog';
 import { Diagnostics } from '../model/Diagnostics';
 import { WorkspaceStore } from '../model/WorkspaceStore';
@@ -14,8 +15,8 @@ import { NativeWorkspaceFiles } from '../services/NativeWorkspaceFiles';
 import { WorkspaceListing } from '../services/WorkspaceFiles';
 import { ChatViewModel } from './ChatViewModel';
 import { ToolExecutionViewModel } from './SessionViewModels';
-import { LinuxScript } from './LinuxScript';
-import { LinuxWorkbenchState, linuxArtifacts } from './LinuxWorkbenchState';
+import { LinuxScript, SCRIPT_LIMIT } from './LinuxScript';
+import { LinuxCommand, LinuxWorkbenchState, linuxArtifacts } from './LinuxWorkbenchState';
 
 // Capture the target before the first await. Navigating to another conversation
 // while a job is queued must never change its workspace or its execution record.
@@ -60,6 +61,19 @@ export class LinuxScriptActions {
     catch (_) { throw new Error(t('请使用 UTF-8 编码的依赖清单。')); }
   }
 
+  async openScript(command: LinuxCommand, signal: Cancellation): Promise<LinuxScript> {
+    const path = command.script;
+    if (typeof path !== 'string' || !linuxFileLanguage(path) || command.source !== undefined ||
+      command.skill !== undefined || command.action !== undefined || path.startsWith('attachments/') || this.files.isShared(path)) {
+      throw new Error(t('记录中没有可编辑的脚本。'));
+    }
+    // A receipt references a path, never an authority to overwrite an older version.
+    const file = await this.files.read(path, signal, 4 * SCRIPT_LIMIT);
+    signal.check();
+    if (file.content.length > SCRIPT_LIMIT) { throw new Error(t('脚本需要包含 1 至 32768 个字符。')); }
+    return LinuxScript.fromCommand(command, LinuxScript.fromFile(path, file.content, file.version));
+  }
+
   async exportPreview(desk: LinuxWorkbenchState, execution: ToolExecutionViewModel, path: string,
     signal: Cancellation): Promise<void> {
     const run = desk.selectedRun;
@@ -71,6 +85,7 @@ export class LinuxScriptActions {
     // Save the bundle that was reviewed, even if the source or dependencies have since changed.
     const html = new util.TextEncoder().encodeInto(execution.previewContent);
     await this.files.createJobOutput(path, html, signal);
+    execution.previewExport = { path: path, bytes: html.byteLength };
   }
 
   async createWebProject(): Promise<LinuxScript> {
@@ -91,7 +106,6 @@ export class LinuxScriptActions {
       writeLinuxBytes(fd, contents[i].buffer as ArrayBuffer, 0), async () => {});
     const entry = await this.files.read(paths[0], signal);
     const script = LinuxScript.fromFile(paths[0], entry.content, entry.version);
-    script.addInputs(paths.slice(1));
     script.showCode();
     script.webExample = true;
     return script;
@@ -128,7 +142,7 @@ export class LinuxScriptActions {
     const tools = new LinuxTools(this.context, this.files, {
       id: this.workspaceId, project: this.project, threadId: this.threadId
     });
-    // A JS entry's relative location is also used for resolving explicitly selected imports.
+    // Store the launch options, not the resolved list of files.
     desk.start(execution, web !== undefined, script.path.trim(), web?.hostPort, web?.guestPort);
     try {
       execution.output = await tools.runScript(execution, new Cancellation(), web, script.destination());

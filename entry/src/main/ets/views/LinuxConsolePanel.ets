@@ -627,7 +627,10 @@ export struct LinuxConsolePanel {
       .backgroundColor(TERMINAL_BACKGROUND).borderRadius(8)
       .enabled(this.phase === 'connected' && !this.terminalInUse).onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
         if (result === PasteButtonOnClickResult.SUCCESS) { this.paste(); }
-        else { this.toast(t('无法访问剪贴板。')); }
+        else {
+          Diagnostics.log('warn', 'linux-console', 'paste_button_denied', { code: result });
+          this.toast(t('无法访问剪贴板。'));
+        }
       })
   }
 

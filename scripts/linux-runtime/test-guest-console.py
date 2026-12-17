@@ -47,6 +47,27 @@ class FileExchangeTest(unittest.TestCase):
         with patch.dict(sys.modules, {"linux_protocol": protocol}):
             cls.job = runpy.run_path(str(root / "guest-job.py"))
 
+    def test_file_records(self):
+        def record(name, body=b"", kind=1):
+            path = name.encode()
+            return self.job["ENTRY"].pack(len(path), kind, len(body)) + path + body
+
+        with tempfile.TemporaryDirectory() as folder, chdir(folder):
+            data = b"".join(record(f"inputs/示例/{i}", b"x" * (i % 2)) for i in range(400))
+            self.job["restore_inputs"]({"inputBytes": len(data)}, io.BytesIO(data))
+            self.assertEqual(len(list(Path("inputs/示例").iterdir())), 400)
+            self.assertEqual(Path("inputs/示例/0").read_bytes(), b"")
+            self.assertEqual(Path("inputs/示例/399").read_bytes(), b"x")
+            for invalid in [data[:8], record("inputs/x", b"x")[:-1], record("inputs/../x"),
+                            record("inputs/x", kind=0), record("project/y")]:
+                with self.assertRaises(ValueError):
+                    self.job["restore_inputs"]({"inputBytes": len(invalid)}, io.BytesIO(invalid))
+            with patch.dict(self.job["restore_inputs"].__globals__, FILE_LIMIT=1):
+                oversized = record("inputs/a", b"a") + record("inputs/b", b"b")
+                with self.assertRaisesRegex(ValueError, "invalid input file record"):
+                    self.job["restore_inputs"]({"inputBytes": len(oversized)}, io.BytesIO(oversized))
+                self.assertFalse(Path("inputs/b").exists())
+
     def test_streams_nested_large_and_empty_files(self):
         with tempfile.TemporaryDirectory() as folder, chdir(folder):
             body = b"x" * (2 * 1024 * 1024 + 13)

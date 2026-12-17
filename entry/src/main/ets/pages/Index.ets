@@ -29,7 +29,7 @@ import lazy { LinuxWorkbenchPanel } from '../views/LinuxWorkbenchPanel';
 import { MAX_INPUT_TEXT } from '../model/PendingInput';
 import { LinuxScript } from '../viewmodel/LinuxScript';
 import lazy { LinuxScriptActions } from '../viewmodel/LinuxScriptActions';
-import { LinuxWorkbenchState } from '../viewmodel/LinuxWorkbenchState';
+import { LinuxWorkbenchState, commandFrom, webLaunch } from '../viewmodel/LinuxWorkbenchState';
 import { BrowserSession } from '../services/BrowserSession';
 import { AnnotationPage } from '../model/BrowserAnnotation';
 import { FileAnnotation, SlideFocusRequest } from '../model/FileAnnotation';
@@ -267,6 +267,7 @@ struct Index {
   @State private settingsActive: boolean = false;
   @State private linuxConsoleShown: boolean = false;
   @State private linuxSheetOpen: boolean = false;
+  @State private linuxWebSheet: boolean = false;
   @State private linuxFocus: boolean = false;
   @State private linuxFilesChanged: number = 0;
   @State private linuxFilesBack: number = 0;
@@ -1508,12 +1509,14 @@ struct Index {
       const result = await this.getUIContext().getPromptAction().showActionMenu({ buttons: [
         { text: t('应用内浏览器'), color: $r('app.color.text_primary') },
         { text: t('Linux 终端'), color: $r('app.color.text_primary') },
-        { text: t('Linux 脚本'), color: $r('app.color.text_primary') }
+        { text: t('Linux 脚本'), color: $r('app.color.text_primary') },
+        { text: t('Linux 运行记录'), color: $r('app.color.text_primary') }
       ] });
       if (!this.foreground) { return; }
       if (result.index === 0) { this.openBrowser(); }
       if (result.index === 1) { this.openLinuxConsole(); }
       if (result.index === 2) { this.openLinuxConsole('script'); }
+      if (result.index === 3) { this.openLinuxConsole('tasks'); }
     } catch (error) {
       const failure = error as BusinessError;
       if (!failure.message.toLowerCase().includes('cancel')) {
@@ -1534,10 +1537,11 @@ struct Index {
     this.paths.pushPath({ name: 'sandbox-management', param: place }, { launchMode: LaunchMode.POP_TO_SINGLETON });
   }
 
-  private openLinuxConsole(tab: 'terminal' | 'script' = 'terminal', fromDetailSettings: boolean = false): void {
+  private openLinuxConsole(tab: 'terminal' | 'script' | 'tasks' = 'terminal', fromDetailSettings: boolean = false): void {
     this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
     // Mounting the terminal starts the VM and fixes the available network adapter for this session.
-    this.linuxDesk.tab = tab;
+    if (tab === 'tasks') { this.linuxDesk.inspect(this.app.active.id); }
+    else { this.linuxDesk.tab = tab; }
     if (fromDetailSettings && this.detailTabVisible('linux')) {
       this.paths.pop();
       return;
@@ -1553,8 +1557,23 @@ struct Index {
   private inspectLinuxTask(execution: ToolExecutionViewModel): void {
     this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
     this.linuxDesk.inspect(this.app.active.id, execution);
+    this.showLinuxTask(webLaunch(commandFrom(execution.call.function.arguments)));
+  }
+
+  private showLinuxTask(web: boolean): void {
     if (this.largeScreen) { this.openDetailTab('linux'); }
-    else { this.linuxSheetOpen = true; }
+    else { this.linuxWebSheet = web; this.linuxSheetOpen = true; }
+  }
+
+  private inspectLinuxWeb(taskId: number): void {
+    const runtime = linuxRuntime.snapshot();
+    this.linuxDesk.bind(this.app.active.id, this.app.activeWorkspaceId);
+    if (runtime.running?.id !== taskId || runtime.stopping || runtime.fault) {
+      this.linuxNotice(t('Web 应用已停止。'));
+      return;
+    }
+    if (this.linuxDesk.inspectWeb(this.app.active, runtime.running)) { this.showLinuxTask(true); }
+    else { this.linuxNotice(t('找不到启动记录，请在沙盒管理中查看当前任务。')); }
   }
 
   private linuxNotice(message: string): void {
@@ -1572,7 +1591,7 @@ struct Index {
     this.linuxDesk.bind(threadId, owner);
     const current = this.linuxDesk.script;
     if (current.saving) { this.linuxNotice(t('保存中…')); return; }
-    if (script !== current && current.sameSavedEntry(script)) {
+    if (reveal && script !== current && current.sameSavedEntry(script)) {
       current.showCode();
       script = current;
     }
@@ -1676,6 +1695,8 @@ struct Index {
       workspaceId: this.app.ready ? this.app.activeWorkspaceId : '', writable: this.canEditLinux(),
       canAsk: !this.remoteChat.device && this.app.canQueueInput,
       onEdit: (script: LinuxScript) => this.editLinuxScript(script),
+      onOpenScript: (command, signal) => new LinuxScriptActions(
+        this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, this.linuxDesk).openScript(command, signal),
       onListInputs: (directory, signal, offset) => new LinuxScriptActions(
         this.getUIContext().getHostContext() as common.UIAbilityContext, this.app, this.linuxDesk).listInputs(directory, signal, offset),
       onReadManifest: (path: string) => new LinuxScriptActions(
@@ -2769,6 +2790,9 @@ struct Index {
     .border({ width: { right: this.workbench().expanded ? 0.5 : 0 }, color: $r('app.color.divider') })
     .hitTestBehavior(this.workbench().expanded || this.drawerOpen || this.drawerDragging ? HitTestMode.Default : HitTestMode.None)
     .enabled(this.workbench().expanded || this.drawerOpen || this.drawerDragging)
+    // A transparent scrim still covers system permission buttons. Keep it
+    // visible through the exit animation only, without unmounting history.
+    .visibility(this.workbench().expanded || this.drawerContentActive ? Visibility.Visible : Visibility.Hidden)
     .accessibilityLevel(this.workbench().expanded || this.drawerOpen || this.drawerDragging ? 'auto' : 'no-hide-descendants')
     .gesture(PanGesture({ fingers: 1, isFingerCountLimited: true, direction: PanDirection.Horizontal, distance: 8 })
       .onActionStart((event: GestureEvent) => this.startDrawerDrag(event))
@@ -2781,7 +2805,8 @@ struct Index {
     Stack() {
       Column().width(0).height(0).accessibilityLevel('no')
         .bindSheet($$this.linuxSheetOpen, this.linuxPanel('sheet'), { radius: Radius.sheet, preferType: SheetType.BOTTOM,
-          height: SheetSize.MEDIUM, detents: [SheetSize.MEDIUM, SheetSize.LARGE], showClose: false, dragBar: true,
+          height: this.linuxWebSheet ? SheetSize.LARGE : SheetSize.MEDIUM,
+          detents: this.linuxWebSheet ? undefined : [SheetSize.MEDIUM, SheetSize.LARGE], showClose: false, dragBar: true,
           maskColor: '#33000000', backgroundColor: $r('app.color.console_canvas') })
       Column().width('100%').height('100%').backgroundColor($r('app.color.page_background'))
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]).hitTestBehavior(HitTestMode.None)
@@ -2853,6 +2878,7 @@ struct Index {
                 onAccount: () => { this.paths.pushPath({ name: 'account' }); },
                 onBrowser: () => this.revealBrowserTab(),
                 onLinuxTask: remote ? undefined : (execution: ToolExecutionViewModel) => this.inspectLinuxTask(execution),
+                onLinuxWeb: remote ? undefined : (taskId: number) => this.inspectLinuxWeb(taskId),
                 onLinuxCode: remote || !linuxRuntime.available || !this.canEditLinux() ? undefined :
                   (language: string, source: string) => this.editLinuxScript(LinuxScript.fromCommand({ language: language, source: source }),
                     () => this.openDetailTab('linux')),

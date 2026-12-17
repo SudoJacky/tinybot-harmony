@@ -213,5 +213,5 @@ elif [[ -f "$out/react-starter.tar.gz" ]]; then
   unlink "$out/react-starter.tar.gz"
 fi
 install -m 0644 wheel-target.json "$out/wheel-target.json"
-install -m 0644 root.qcow2 "$out/root-v10-web.qcow2"
-sha256sum "$out/root-v10-web.qcow2" "$out/kernel"
+install -m 0644 root.qcow2 "$out/root-v12-inputs.qcow2"
+sha256sum "$out/root-v12-inputs.qcow2" "$out/kernel"

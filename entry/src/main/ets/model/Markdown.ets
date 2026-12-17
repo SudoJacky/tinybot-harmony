@@ -138,7 +138,7 @@ export class MarkdownDocument {
 function tableCells(line: string): string[] { return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim()); }
 // Bare URLs stop before CJK/fullwidth punctuation and trailing sentence punctuation.
 const SPAN_PATTERN: RegExp = new RegExp('!?\\[([^\\]]*)\\]\\((https?://[^\\s)]+|tinybot://go/[a-z][a-z0-9-]*)\\)|\\*\\*([^*]+)\\*\\*|__([^_]+)__|`([^`]+)`|\\*([^*]+)\\*|~~([^~]+)~~|' +
-  '(https?://[^\\s<>()\\[\\]\\u3000-\\u303f\\uff01-\\uff1f]*[^\\s<>()\\[\\].,;:!?\'"\\u3000-\\u303f\\uff01-\\uff1f])', 'g');
+  '(https?://[^\\s<>()\\[\\]\\u3000-\\u303f\\uff01-\\uff1f]*[^\\s<>()\\[\\].,;:!?\'"\\u3000-\\u303f\\uff01-\\uff1f])');
 export function markdownSpans(text: string): MarkdownSpan[] {
   if (!text.includes('$') && !text.includes('\\(')) { return plainSpans(text); }
   const spans: MarkdownSpan[] = [];
@@ -199,8 +199,16 @@ function plainSpans(text: string): MarkdownSpan[] {
     const url = link ? groups[2] || '' : bare ? groups[8] || '' : '';
     // An inline image without alt text keeps its URL as the visible link label.
     const label = link ? (groups[1] || url) : groups[3] || groups[4] || groups[5] || groups[6] || groups[7] || groups[8] || '';
-    spans.push({ text: label, kind: link || bare ? 'link' : groups[3] !== undefined || groups[4] !== undefined ? 'bold' :
-      groups[5] !== undefined ? 'code' : groups[7] !== undefined ? 'strike' : 'italic', url: url });
+    const bold = groups[3] !== undefined || groups[4] !== undefined;
+    // A whole link wrapped in emphasis is common in model replies. Reuse the
+    // normal link grammar without recursively parsing arbitrary nested markup.
+    const inner = bold && (label.startsWith('[') || label.startsWith('http')) ? label.match(SPAN_PATTERN) : null;
+    if (inner && inner[0] === label && (inner[2] || inner[8])) {
+      spans.push({ text: inner[1] || inner[2] || label, kind: 'link', url: inner[2] || inner[8] });
+    } else {
+      spans.push({ text: label, kind: link || bare ? 'link' : bold ? 'bold' :
+        groups[5] !== undefined ? 'code' : groups[7] !== undefined ? 'strike' : 'italic', url: url });
+    }
     start = match.index + match[0].length; match = pattern.exec(text);
   }
   if (start < text.length) { spans.push({ text: text.slice(start), kind: 'text', url: '' }); }

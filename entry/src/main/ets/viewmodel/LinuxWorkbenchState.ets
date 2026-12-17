@@ -5,9 +5,33 @@ import { LinuxPackageDraft } from './LinuxPackageDraft';
 import { t } from '../model/I18n';
 import { linuxFileLanguage, linuxLanguageLabel } from '../model/LinuxLanguage';
 import { LinuxFile } from '../services/LinuxTransfer';
+import { LinuxTask } from '../services/LinuxQueue';
+import { linuxProjectDirectory } from '../services/LinuxJobConfig';
 import { ThreadViewModel, ToolExecutionViewModel } from './SessionViewModels';
 
-export interface LinuxCommand extends ScriptSource { session?: string; web?: string; }
+export interface LinuxCommand extends ScriptSource {
+  session?: string;
+  web?: string;
+  hostPort?: number;
+  guestPort?: number;
+}
+
+export function webLaunch(command: LinuxCommand): boolean {
+  return command.web === 'local' || command.web === 'lan';
+}
+
+export function workspaceWebTask(task: LinuxTask | undefined, threadId: string, workspaceId: string): LinuxTask | undefined {
+  return task?.kind === 'web' && task.threadId === threadId && task.workspaceId === workspaceId ? task : undefined;
+}
+
+// A launch receipt is complete as soon as the port opens. Only the runtime
+// can tell us whether the server is still running.
+export function linuxTaskStatus(execution: ToolExecution, liveCallId: string): string {
+  if (execution.status === 'complete' && webLaunch(commandFrom(execution.call.function.arguments))) {
+    return liveCallId && execution.call.id === liveCallId ? 'running' : 'interrupted';
+  }
+  return execution.status;
+}
 
 export function linuxDuration(ms: number): string {
   return ms < 1000 ? ms + ' ms' : t('{0} 秒', [(ms / 1000).toFixed(1)]);
@@ -26,16 +50,26 @@ export function linuxMappings(command: LinuxCommand): string[] {
   return labels;
 }
 
-export function linuxRunDetails(text: string): string {
+export function linuxRunDetails(text: string, run?: ManualRun): string {
   const command = commandFrom(text);
-  if (command.web) { return text; }
+  if (command.web && !webLaunch(command)) { return linuxInvocation(command); }
   const parts: string[] = [];
+  if (webLaunch(command) || run?.web) {
+    parts.push((run?.web ? t('Web 应用') : linuxInvocation(command)) + '\n' +
+      t('访问端口') + ' ' + (run?.hostPort ?? command.hostPort ?? 8080) + ' → ' +
+      t('Linux 端口') + ' ' + (run?.guestPort ?? command.guestPort ?? 8000));
+  }
+  if (run?.path) { parts.push(t('脚本路径') + '\n' + run.path); }
   if (typeof command.action === 'string') {
     parts.push(t('工具 ID') + '\n' + command.action);
   } else if (typeof command.script === 'string') {
     if (command.skill) { parts.push('Skill\n' + command.skill); }
     parts.push(t('脚本路径') + '\n' + command.script);
   } else if (typeof command.source !== 'string') { return text; }
+  const directory = linuxProjectDirectory(run?.path || command.script || '');
+  if (directory && !command.skill && (command.projectFiles ?? (!!command.script && !command.inputPath && !command.inputPaths))) {
+    parts.push(t('自动导入项目文件') + '\n' + directory + '/ → /work/inputs/' + directory + '/');
+  }
   parts.push(...linuxMappings(command));
   if (command.args !== undefined) {
     parts.push((command.action ? t('工具调用参数') : 'TINYBOT_ARGS') + '\n' + JSON.stringify(command.args, null, 2));
@@ -60,16 +94,17 @@ export function linuxInvocation(command: LinuxCommand): string {
   return origin + ' · ' + linuxLanguage(command);
 }
 
-export function linuxReceiptQuote(execution: ToolExecutionViewModel): string {
+export function linuxReceiptQuote(execution: ToolExecutionViewModel, run?: ManualRun, transcript?: string): string {
   const command = commandFrom(execution.call.function.arguments);
   const result = resultFrom(execution.output);
   const code = typeof command.source === 'string' ? command.source : commandPreview(execution.call.function.arguments);
   const status = typeof result.exitCode === 'number' ? t('退出码 {0}', [result.exitCode]) : execution.status;
-  const output = execution.linuxTranscript || [result.stdout, result.stderr].filter((text: string | undefined) => !!text).join('\n');
+  const output = transcript || execution.linuxTranscript || [result.stdout, result.stderr].filter((text: string | undefined) => !!text).join('\n');
   const message = typeof result.error === 'string' && result.error !== 'Tool execution failed' ? result.error : '';
   return linuxQuote(t('帮我分析这次 Linux 执行，说明结果并给出改进建议。'),
-    [linuxLanguage(command), command.session === 'terminal' ? t('终端') : t('独立任务'),
-      linuxMappings(command).join('\n'), command.args ? JSON.stringify(command.args) : '', code, status, output, message].filter((s: string) => !!s).join('\n'));
+    [linuxLanguage(command), command.session === 'terminal' ? t('终端') : '',
+      linuxRunDetails(execution.call.function.arguments, run), command.script || command.action ? '' : code,
+      status, output, message].filter((s: string) => !!s).join('\n'));
 }
 
 export interface LinuxResult {
@@ -119,6 +154,8 @@ export function linuxImportIssue(output: string): LinuxImportIssue | undefined {
   if (!result.exitCode || typeof result.stderr !== 'string') { return undefined; }
   const python = /ModuleNotFoundError: No module named '([A-Za-z0-9_.]{1,100})'/.exec(result.stderr);
   if (python) { return { target: 'pip', message: t('找不到 Python 模块 {0}，请核对包名。', [python[1]]) }; }
+  const asset = /(?:ENOENT: no such file or directory, (?:open|stat)|FileNotFoundError: \[Errno 2\] No such file or directory:) ["'](?:\/work\/)?inputs\/([^'"\r\n]{1,240})["']/.exec(result.stderr);
+  if (asset) { return { target: 'inputs', message: t('请检查 {0} 的路径和输入文件。', [asset[1]]) }; }
   const missing = /(?:Could not resolve|Cannot find (?:package|module)) ["']([^'"\r\n]{1,240})["']/.exec(result.stderr);
   if (!missing) { return undefined; }
   const name = missing[1];
@@ -142,6 +179,7 @@ export function linuxArtifacts(text: string): LinuxFile[] {
 
 export interface LinuxRecord {
   id: string;
+  startedAt: number;
   index: number;
   step: number;
   tool: number;
@@ -150,7 +188,7 @@ export interface LinuxRecord {
 
 // Read raw records. Materializing every chat bubble to find the last few
 // receipts would defeat the transcript's lazy rendering on long threads.
-export function linuxRecords(records: MessageData[]): LinuxRecord[] {
+export function linuxRecords(records: MessageData[], callId: string = ''): LinuxRecord[] {
   const result: LinuxRecord[] = [];
   for (let index = records.length - 1; index >= 0; index--) {
     const message = records[index];
@@ -160,9 +198,12 @@ export function linuxRecords(records: MessageData[]): LinuxRecord[] {
       const tools = steps[step].tools;
       for (let tool = tools.length - 1; tool >= 0; tool--) {
         const execution = tools[tool];
-        if (execution.call.function.name === 'run_linux') {
-          result.push({ id: message.id + ':' + step + ':' + tool, index: index, step: step, tool: tool, execution: execution });
-          if (result.length === 32) { return result; }
+        if (execution.call.function.name === 'run_linux' && (!callId || execution.call.id === callId)) {
+          const usage = steps[step].usage;
+          const activity = usage?.tools?.find((item) => item.id === execution.call.id);
+          result.push({ id: message.id + ':' + step + ':' + tool, index: index, step: step, tool: tool,
+            startedAt: activity?.startedAt ?? usage?.startedAt ?? 0, execution: execution });
+          if (callId || result.length === 32) { return result; }
         }
       }
     }
@@ -180,6 +221,15 @@ export interface ManualRun {
   execution: ToolExecutionViewModel;
   startedAt: number;
   elapsedMs?: number;
+}
+
+export interface LinuxHistoryItem {
+  id: string;
+  startedAt: number;
+  status: string;
+  execution: ToolExecution;
+  record?: LinuxRecord;
+  run?: ManualRun;
 }
 
 @Observed
@@ -231,6 +281,22 @@ export class LinuxWorkbenchState {
     return this.runs.filter((run) => run.threadId === this.threadId && run.workspaceId === this.workspaceId);
   }
 
+  history(records: MessageData[], liveCallId: string): LinuxHistoryItem[] {
+    const rows: LinuxHistoryItem[] = [];
+    for (const record of linuxRecords(records)) {
+      rows.push({ id: record.id, startedAt: record.startedAt, execution: record.execution, record: record,
+        status: linuxTaskStatus(record.execution, liveCallId) });
+    }
+    for (const run of this.recentRuns()) {
+      rows.push({ id: run.execution.call.id, startedAt: run.startedAt, execution: run.execution, run: run, status: run.execution.status });
+    }
+    return rows.sort((a: LinuxHistoryItem, b: LinuxHistoryItem) => {
+      const first = a.status === 'running';
+      const second = b.status === 'running';
+      return first === second ? b.startedAt - a.startedAt : first ? -1 : 1;
+    });
+  }
+
   // Only the single-file protocol has a guest path independent of the user's
   // filename. This is a suggestion, never permission to replace a disk file.
   suggestOutput(script: LinuxScript, existing: string[]): string {
@@ -260,6 +326,11 @@ export class LinuxWorkbenchState {
       return true;
     }
     if (this.tab === 'script' && (this.script.section || this.script.filesOpen)) {
+      if (this.script.section === 'web-files') {
+        this.script.filesOpen = false;
+        this.script.section = 'web';
+        return true;
+      }
       if (this.script.section === 'actions' && this.script.toolId) {
         this.script.toolId = '';
         return true;
@@ -276,6 +347,17 @@ export class LinuxWorkbenchState {
   inspectRun(id: string): void {
     const run = this.recentRuns().find((item) => item.execution.call.id === id);
     if (run) { this.showTask(run.execution, run); }
+  }
+
+  inspectWeb(thread: ThreadViewModel, task: LinuxTask): boolean {
+    if (thread.id !== this.threadId || !workspaceWebTask(task, this.threadId, this.workspaceId)) { return false; }
+    const run = this.recentRuns().find((item) => item.web && item.execution.call.id === task.callId);
+    if (run) { this.showTask(run.execution, run); return true; }
+    if (thread.activeLinux?.call.id === task.callId) { this.showTask(thread.activeLinux); return true; }
+    const record = linuxRecords(thread.records, task.callId)[0];
+    if (!record || !webLaunch(commandFrom(record.execution.call.function.arguments))) { return false; }
+    this.select(thread, record);
+    return this.selected?.call.id === task.callId;
   }
 
   start(execution: ToolExecutionViewModel, web: boolean = false, path: string = '', hostPort?: number, guestPort?: number): void {

@@ -46,7 +46,7 @@ inline bool LinuxMemorySupported(int memoryMiB)
 
 inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int memoryMiB)
 {
-    const auto assets = dir.substr(0, dir.rfind('/')) + "/tinybot-linux-assets-v10-web";
+    const auto assets = dir.substr(0, dir.rfind('/')) + "/tinybot-linux-assets-v12-inputs";
     std::vector<std::string> options = {
         "tinybot-linux", "-no-user-config", "-nodefaults",
         "-machine", "virt,gic-version=2", "-accel", "tcg,thread=single,tb-size=" + std::to_string(LINUX_TB_MIB),
@@ -56,7 +56,7 @@ inline int RunLinuxEngine(LinuxEngineEntry entry, const std::string &dir, int me
         "-device", "virtserialport,bus=ttybus.0,nr=1,chardev=terminal,name=tinybot.terminal", "-monitor", "none",
         "-kernel", assets + "/kernel", "-append",
         "root=/dev/vda ro rootwait console=tty0 init=/linux-init panic=1",
-        "-drive", "if=none,id=root,format=qcow2,readonly=on,file=" + assets + "/root-v10-web.qcow2",
+        "-drive", "if=none,id=root,format=qcow2,readonly=on,file=" + assets + "/root-v12-inputs.qcow2",
         "-device", "virtio-blk-pci,drive=root,addr=4",
         "-drive", "if=none,id=job,format=raw,file=" + dir + "/exchange",
         "-device", "virtio-blk-pci,drive=job,addr=5",

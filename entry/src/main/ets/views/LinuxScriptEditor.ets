@@ -13,7 +13,7 @@ import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
 import { Banner, IconButton } from '../common/Widgets';
 import { linuxExtension, linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
-import { insertScriptKey, LinuxScript, linuxQuote, SCRIPT_LIMIT } from '../viewmodel/LinuxScript';
+import { insertScriptKey, LinuxScript, SCRIPT_LIMIT } from '../viewmodel/LinuxScript';
 import { linuxKeyStyle } from '../common/LinuxKeyStyle';
 
 const SCRIPT_KEYS: string[] = ['Tab', 'Outdent', '←', '→', '()', '[]', ':', '{}', '""', "''", '/', '$', '|'];
@@ -27,6 +27,7 @@ export struct LinuxScriptEditor {
   @ObjectLink packages: LinuxPackageDraft;
   @Prop writable: boolean = false;
   @Prop enabledRuntime: boolean = false;
+  @Prop serverBusy: boolean = false;
   @Prop canAsk: boolean = false;
   @Prop showBack: boolean = false;
   @Prop split: boolean = false;
@@ -43,6 +44,7 @@ export struct LinuxScriptEditor {
   private keySelection?: TextRange;
   private controller: TextAreaController = new TextAreaController();
   onListInputs?: InputListing;
+  onFile: (path: string) => void = () => {};
   onReadManifest?: ManifestReader;
   onCreateWebProject: () => void = () => {};
   onClosePackages: () => void = () => {};
@@ -63,7 +65,7 @@ export struct LinuxScriptEditor {
   }
 
   private canRun(): boolean {
-    return this.writable && this.enabledRuntime && !this.composing && !this.script.saving &&
+    return this.writable && this.enabledRuntime && !this.serverBusy && !this.composing && !this.script.saving &&
       this.script.source.length <= SCRIPT_LIMIT && !!this.script.source.trim() &&
       (!this.showingFiles() || !this.script.invalidConfig());
   }
@@ -114,9 +116,7 @@ export struct LinuxScriptEditor {
   }
 
   private ask(): void {
-    this.onAsk(this.script.source.trim() ? linuxQuote(t('帮我检查这段脚本，给出修改后的完整代码。'),
-      this.script.source, this.script.language === 'shell' ? 'sh' : this.script.language) :
-      t('帮我编写一段在 Linux 沙盒中运行的 {0} 脚本，需求是', [linuxLanguageLabel(this.script.language)]) + ' ');
+    this.onAsk(this.script.assistantPrompt());
   }
 
   @Builder
@@ -193,19 +193,20 @@ export struct LinuxScriptEditor {
         SymbolGlyph(symbol).fontSize(18).fontColor([color])
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween }) {
           Text(title).fontSize(14).fontFamily(this.appearance.fontFamily).fontColor(LinuxInk.text).padding({ right: 6 })
-          Text(hint).fontFamily('monospace').fontSize(12).fontColor(LinuxInk.muted)
+          if (hint) { Text(hint).fontFamily('monospace').fontSize(12).fontColor(LinuxInk.muted) }
         }.layoutWeight(1)
-        if (id === 'web-examples') {
+        if (id === 'web-examples' || id === 'ask') {
           SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([LinuxInk.mint])
         }
       }.width('100%').accessibilityLevel('no-hide-descendants')
     }.id('linux-script-' + id).width('100%').type(ButtonType.Normal).constraintSize({ minHeight: IS_PC ? 38 : 46 })
       .borderRadius(0).padding({ left: 14, right: 14, top: 8, bottom: 8 }).backgroundColor(LinuxInk.bar)
-      .accessibilityText((id === 'web-examples' ? '' : t('插入示例') + ' · ') + title + ' · ' + hint)
+      .accessibilityText((id === 'web-examples' || id === 'ask' ? '' : t('插入示例') + ' · ') + title + (hint ? ' · ' + hint : ''))
       .enabled(!this.composing && !this.script.saving)
       .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .onClick(() => {
-        if (id === 'web-examples') { this.script.chooseLanguage('tsx'); }
+        if (id === 'ask') { this.ask(); }
+        else if (id === 'web-examples') { this.script.chooseLanguage('tsx'); }
         else if (id === 'server') { this.script.insertWebExample(); }
         else if (id === 'node') { this.script.insertWebExample('server.js'); }
         else if (id === 'palette') { this.script.insertWebExample('palette.tsx'); }
@@ -259,6 +260,10 @@ export struct LinuxScriptEditor {
       if ((this.script.language === 'javascript' || this.script.language === 'tsx') && !this.script.hasDraft() &&
         !this.script.savedPath && this.writable && this.workspaceId && this.codeHeight >= 286) {
         this.sample('poll', $r('sys.symbol.folder'), t('午餐投票'), 'React + Node.js', '#FFCA83')
+      }
+      if (this.askSample()) {
+        Divider().color(LinuxInk.edge).strokeWidth(0.5)
+        this.sample('ask', $r('sys.symbol.text_bubble_left_2'), t('请助手写代码'), '', LinuxInk.mint)
       }
     }.constraintSize({ maxWidth: 420 }).width('90%').borderRadius(Radius.md)
       .clip(true).backgroundColor(LinuxInk.bar).alignItems(HorizontalAlign.Start)
@@ -390,14 +395,23 @@ export struct LinuxScriptEditor {
     else { this.onExport(this.script.htmlExport()); }
   }
 
+  private askSample(): boolean {
+    return this.canAsk && !this.showingFiles() && this.codeHeight >= 390 && !this.script.hasDraft() && !this.script.savedPath;
+  }
+
   private inlineAsk(): boolean {
-    return this.split || this.toolbarWidth >= 380;
+    return !this.askSample() && (this.split || this.toolbarWidth >= (this.inlineWeb() ? 410 : 356));
+  }
+
+  private inlineWeb(): boolean {
+    return !this.script.webExample && (this.split || (this.toolbarWidth >= 334 && !!this.script.source.trim() &&
+      !this.script.outputs.trim() && !this.showingFiles()));
   }
 
   @Builder
   private more() {
     Menu() {
-      if (this.canAsk && !this.inlineAsk()) {
+      if (this.canAsk && !this.inlineAsk() && !this.askSample()) {
         MenuItem({ content: t('请助手帮忙') }).id('linux-script-ask').onClick(() => this.ask())
       }
       if (!this.reading() && this.script.source && this.script.source.length <= SCRIPT_LIMIT) {
@@ -411,7 +425,7 @@ export struct LinuxScriptEditor {
         MenuItem({ content: t('端口与局域网') }).id('linux-script-web').enabled(this.enabledRuntime && this.writable)
           .onClick(() => { this.script.error = ''; this.script.section = 'web'; })
         MenuItem({ content: t('独立运行') }).id('linux-script-isolated').enabled(this.canRun()).onClick(() => this.run(false))
-      } else if (!this.split) {
+      } else if (!this.inlineWeb()) {
         MenuItem({ content: t('启动 Web 应用') }).id('linux-script-web').enabled(this.enabledRuntime && this.writable)
           .onClick(() => { this.script.error = ''; this.script.section = 'web'; })
       }
@@ -477,8 +491,9 @@ export struct LinuxScriptEditor {
       Button(t('导出 HTML')).id('linux-script-export').attributeModifier(Btn.tonalSmall).height(IS_PC ? 34 : 44)
         .enabled(this.canRun()).onClick(() => this.exportPage())
     }
-    if (this.split && !this.script.webExample) {
+    if (this.inlineWeb()) {
       Button(t('Web 应用')).id('linux-open-web').attributeModifier(Btn.tonalSmall).height(IS_PC ? 34 : 44)
+        .padding({ left: 8, right: 8 }).accessibilityText(t('启动 Web 应用'))
         .enabled(this.enabledRuntime && this.writable && !this.composing && !this.script.saving)
         .onClick(() => { this.script.error = ''; this.script.section = 'web'; })
     }
@@ -538,6 +553,11 @@ export struct LinuxScriptEditor {
           onListInputs: this.onListInputs, onReadManifest: this.onReadManifest,
           writable: this.writable, onBack: this.onClosePackages, onManage: this.onManage,
           onFocusChange: this.onFocusChange }).layoutWeight(1)
+      } else if (this.script.section === 'web-files') {
+        LinuxScriptFiles({ script: this.script, writable: this.writable, onListInputs: this.onListInputs, onFile: this.onFile,
+          onFocusChange: this.onFocusChange }).layoutWeight(1)
+        Button(t('返回启动页')).id('linux-web-files-done').attributeModifier(Btn.tonal).width('100%')
+          .onClick(() => { this.script.filesOpen = false; this.script.section = 'web'; })
       } else if (this.script.section === 'web') {
         Scroll() {
           LinuxWebPanel({ script: this.script, writable: this.writable, showBack: this.showBack,
@@ -555,7 +575,7 @@ export struct LinuxScriptEditor {
           }
           if (this.showingFiles()) {
             Column() {
-              LinuxScriptFiles({ script: this.script, writable: this.writable, onListInputs: this.onListInputs,
+              LinuxScriptFiles({ script: this.script, writable: this.writable, onListInputs: this.onListInputs, onFile: this.onFile,
                 onFocusChange: this.onFocusChange, onShortcut: (event: KeyEvent) => this.shortcut(event) })
             }.width(this.split ? '35%' : '100%').height('100%')
               .constraintSize(this.split ? { minWidth: 336, maxWidth: 464 } : { maxWidth: '100%' })

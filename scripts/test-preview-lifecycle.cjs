@@ -429,7 +429,7 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
   }
   assert.equal(starts[1].address,'192.168.1.20');
   console.log('PASS web app example, offline local launch, LAN consent, changed scripts, cancellation and closed views');
-  const Files = native('LinuxScriptFiles','LinuxScriptFiles',['expanded','update'],{});
+  const Files = native('LinuxScriptFiles','LinuxScriptFiles',['aboutToAppear','expanded','update'],{});
   const fields = Object.assign(new Files(),{script:editor});
   assert.equal(fields.expanded('args'),false);
   assert.equal(fields.expanded('outputs'),false);
@@ -442,6 +442,30 @@ console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new
   fields.argsOpen = false;
   fields.update('args','not-json');
   assert.equal(fields.expanded('args'),true,'An invalid field cannot be hidden');
+
+  const recovery = Object.assign(new Files(), {script:editor,writable:true,onListInputs:assert.fail,choosing:false});
+  editor.inputHint='Missing public/index.html';
+  recovery.aboutToAppear();
+  assert.equal(recovery.choosing,true);
+  assert.equal(recovery.inputHint,'Missing public/index.html');
+  assert.equal(editor.inputHint,'','Returning from a preview must not reopen the picker');
+  const Picker = native('LinuxScriptFiles','LinuxInputPicker',['path','included','availableFiles','selectedAll','toggleAll'],
+    {t:text=>text});
+  const picker = Object.assign(new Picker(),{directory:'src',picked:['assets/a.png','src/index.css'],
+    entries:['main.tsx','index.css','already.ts','counter.ts'].map(name=>({kind:'file',name})).concat({kind:'directory',name:'icons'}),
+    hasInput:path=>path==='src/already.ts', isEntry:path=>path==='src/main.tsx'});
+  assert.equal(picker.selectedAll(),false);
+  picker.toggleAll();
+  assert.equal(picker.selectedAll(),true);
+  assert.deepEqual(Array.from(picker.picked),['assets/a.png','src/index.css','src/counter.ts']);
+  picker.toggleAll();
+  assert.deepEqual(Array.from(picker.picked),['assets/a.png'],'Deselecting a directory preserves earlier picks elsewhere');
+  picker.entries=Array.from({length:300},(_,i)=>({kind:'file',name:i+'.txt'}));
+  picker.toggleAll();
+  assert.equal(picker.selectedAll(),true);
+  assert.equal(picker.picked.length,301);
+  picker.toggleAll();
+  assert.deepEqual(Array.from(picker.picked),['assets/a.png']);
 
   const launches = [];
   const ScriptEditor = native('LinuxScriptEditor','LinuxScriptEditor',['run','runLabel'],{

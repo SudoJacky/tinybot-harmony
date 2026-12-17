@@ -295,6 +295,7 @@ export struct ChatPanel {
   private focusNavigatorSearch: boolean = false;
   @Prop linuxFocus: boolean = false;
   onLinuxTask?: (execution: ToolExecutionViewModel) => void;
+  onLinuxWeb?: (taskId: number) => void;
   onLinuxCode?: (language: string, source: string) => void;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
@@ -3195,7 +3196,8 @@ export struct ChatPanel {
         }
         if (!this.remoteSession && this.workbench && this.thread.records.length === 0) { this.workbenchContext() }
         ForEach([this.thread], (thread: ThreadViewModel) => {
-          ComposerLinuxCard({ thread: thread, onOpen: this.onLinuxTask })
+          ComposerLinuxCard({ thread: thread, workspaceId: this.app.activeWorkspaceId, onOpen: this.onLinuxTask,
+            onOpenWeb: this.onLinuxWeb })
         }, (thread: ThreadViewModel) => thread.id)
         this.composer()
         Row() {

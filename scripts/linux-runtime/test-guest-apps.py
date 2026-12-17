@@ -104,6 +104,9 @@ class VolumeTest(unittest.TestCase):
     def test_mount_policy(self):
         job = guest("job")
         decision = job["needs_scratch"]
+        self.assertTrue(job["uses_exchange"]({"inputBytes": 32}))
+        self.assertFalse(decision({"inputBytes": 32, "inputCount": 1}))
+        self.assertTrue(decision({"inputBytes": 100000, "inputCount": 3000}))
         self.assertFalse(decision({}))
         self.assertFalse(decision({"inputs": [{"bytes": 8 << 20}]}))
         self.assertTrue(decision({"inputs": [{"bytes": 8 << 20}, {"bytes": 1}]}))
