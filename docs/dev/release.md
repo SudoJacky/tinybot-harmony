@@ -4,7 +4,7 @@
 
 ## 版本与产物
 
-当前版本线为 `1.3.10` / `versionCode=1003010`，包名 `com.sudojacky.tinybot`，设备类型 `phone`、`tablet`、`2in1`。最低支持 HarmonyOS 6.0.0（API 20），目标 API 26。发布包使用 `arm64-v8a`，模拟器使用单独构建的调试包。
+当前版本线为 `1.4.0` / `versionCode=1004000`，包名 `com.sudojacky.tinybot`，设备类型 `phone`、`tablet`、`2in1`。最低支持 HarmonyOS 6.0.0（API 20），目标 API 26。发布包使用 `arm64-v8a`，模拟器使用单独构建的调试包。
 
 产物检查必须核对真实 HAP/APP 的 `minAPIVersion=60000020`、`targetAPIVersion=260000026`、版本号与 ABI，不能只检查模板文字。API 20 与 API 26 使用同一个包，发布说明必须同时写明两套系统的能力差异（沉浸光感材质、PDF 文字提取）。沉浸光感还需设备支持，API 26 本身不能证明材质可用。
 
@@ -27,7 +27,7 @@ pwsh -ExecutionPolicy Bypass -File scripts\prepare-distribution.ps1 -StudioRoot 
 | `RELEASE-NOTES.txt`、`STORE-LISTING.txt`、`CLOUD-TEST.txt`、`RELEASE-GAPS.txt` | 版本文案与验证资料 |
 | `package-info.json`、`SHA256SUMS.txt` | 从实际包读取的元数据、大小、原生 Build ID 与 SHA-256 |
 
-脚本先做 ArkTS 检查，再构建 Release。请确认 APP 已通过 `assembleApp` 从本轮产物组装。交付和上传准备共用 `scripts/release-hap.ps1`，对照工程版本核验 APP 与内嵌的 HAP。交付目录直接保留该 HAP，并核对沙箱库的 SHA-256 和符号 Build ID。独立 HAP 检查也复用同一套规则，检查调试标志、arm64 库、离线脚本及旧资源残留。
+脚本检查 entry/src 下的 ArkTS 文件，再构建 Release。发布前按 [Linux 构建说明](../../scripts/linux-runtime/README.md) 准备 arm64 引擎、内核、v12 镜像和依赖资源，核对对应源码、构建配置及许可声明。请确认 APP 已通过 `assembleApp` 从本轮产物组装。交付和上传准备共用 `scripts/release-hap.ps1`，对照工程版本核验 APP 与内嵌的 HAP。交付目录直接保留该 HAP，并核对沙箱库的 SHA-256 和符号 Build ID。独立 HAP 检查也复用同一套规则，检查调试标志、arm64 库、离线脚本及旧资源残留。
 
 用 `-OutputDirectory` 指定新目录，已有目录和 ZIP 不会被覆盖。`-SkipBuild` 仅打包既有产物，仍校验结构与版本，但不能证明包含最新代码。
 
@@ -81,7 +81,7 @@ powershell -ExecutionPolicy Bypass -File scripts/check-release-package.ps1 -HapP
 2. 在干净的独立环境检查全新安装与首次使用引导。
 3. 检查长回答滚动、工具调用与审批、交互预览、沙箱限额恢复、云备份恢复。
 4. 至少在一台 API 26 arm64 真机、一台 API 20 ARM64 真机、一台平板、一台 2in1 设备与一台模拟器上验证启动、首屏与退出；同一构建需在两套系统各跑一遍关键流程。
-5. 在平板上检查 840 vp 断点、会话详情、旁聊的创建/发送/带回/删除与搜索结果摘要；在 2in1 上另检查最小窗口 360 × 420 vp、720 / 796 vp 断点、右键菜单、分栏拖动/自动收起/重启恢复，以及最小化后的完成通知与草稿保存。
+5. 在平板上检查 840 vp 断点、会话详情、旁聊的创建/发送/带回/删除与搜索结果摘要；在 2in1 上另检查最小窗口 360 × 360 vp、720 / 796 vp 断点、右键菜单、分栏拖动/自动收起/重启恢复，以及最小化后的完成通知与草稿保存。
 6. 用一份已配置的图片服务调用 `image_gen`，确认提示词与参考图进入审批、结果带“AI生成”标记与 AIGC 元数据、写入 `generated-images/`、在回答内显示并可对比参考图；再关闭图片模型，确认目录不再提供该工具。
 7. 记录两套系统的能力差异结果：API 20 的普通界面与“光感效果：此系统不支持”、API 26 的材质回归、API 20 保留 PDF 原件及读取时的明确提示，以及携带凭据的请求不跟随重定向。
 8. 记录实际设备、构建类型与时间；历史截图和设备结果不能代替本版验证。

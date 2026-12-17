@@ -40,8 +40,16 @@ try {
     if (-not $SkipBuild) {
         # This project uses direct connections, as requested by its owner.
         Remove-Item Env:HTTP_PROXY, Env:HTTPS_PROXY, Env:ALL_PROXY -ErrorAction SilentlyContinue
-        & devecocli check arkts
-        if ($LASTEXITCODE -ne 0) { throw 'ArkTS check failed.' }
+        # The repository may also contain standalone experiments under docs/local.
+        $sources = @(Get-ChildItem -LiteralPath 'entry/src' -Recurse -File -Filter '*.ets' |
+            ForEach-Object { [IO.Path]::GetRelativePath($projectRoot, $_.FullName) })
+        if (!$sources.Count) { throw 'No ArkTS sources found under entry/src.' }
+        # Keep each invocation below the Windows command line limit.
+        for ($start = 0; $start -lt $sources.Count; $start += 125) {
+            $batch = $sources[$start..([Math]::Min($sources.Count - 1, $start + 124))]
+            & devecocli check arkts @batch
+            if ($LASTEXITCODE -ne 0) { throw 'ArkTS check failed.' }
+        }
         & devecocli build --product default --build-mode release
         if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     }

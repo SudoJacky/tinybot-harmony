@@ -1,5 +1,5 @@
-Tinybot v1.3.10 · 协议与隐私资料来源
-更新日期：2026-12-13
+Tinybot v1.4.0 · 协议与隐私资料来源
+更新日期：2026-12-17
 
 用户协议未托管，随包正文：
 entry/src/main/resources/rawfile/user-agreement.md
@@ -11,3 +11,5 @@ https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2067
 设置中的用户协议可离线阅读全文；隐私政策入口打开系统返回的托管网址。发布准备脚本仅将本地用户协议复制到 policies/。
 
 提交时核对平台政策版本、主体和联系方式与实际处理行为的一致性，包括退后台自动备份、同一华为账号共用一份云端配置备份，以及 WebDAV 手动备份按设备保留最近三份配置。
+
+本版还需核对 Linux 沙盒的工作区访问、项目文件自动导入、联网与依赖下载，以及用户确认后在局域网分享 Web 应用的行为。
