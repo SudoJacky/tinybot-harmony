@@ -61,7 +61,7 @@ class ShellTask:
                     self.status_fd = fd
                 else:
                     self.pipes[fd] = name
-            program = "." if request["language"] == "shell" else "/usr/bin/python3 -u -B"
+            program = {"shell": ".", "python": "/usr/bin/python3 -u -B", "javascript": "/usr/bin/node"}[request["language"]]
             with open(f"{root}/run", "x", encoding="ascii") as script:
                 script.write(f"{program} {root}/source </dev/null >{root}/stdout 2>{root}/stderr\n"
                              f"command echo $? >{root}/status\n")

@@ -5,12 +5,26 @@ import { InputForm, formResult } from '../model/RichArtifacts';
 
 interface ApprovalWaiter { enter: () => void; }
 
+export interface ReviewedScript {
+  language: string;
+  source: string;
+  notice: string;
+  parameters?: string;
+}
+
+export function requestScript(approval: ToolApproval, title: string, script: ReviewedScript, signal: Cancellation): Promise<void> {
+  const details = script.notice + '\n\n' + (script.parameters ? script.parameters + '\n\n' : script.language + '\n') + script.source;
+  return approval.request(title, details, signal, script);
+}
+
 @Observed
 export class ToolApproval {
   private occupied: boolean = false;
   private waiting: ApprovalWaiter[] = [];
   title: string = '';
   details: string = '';
+  script?: ReviewedScript;
+  revision: number = 0;
   private answer?: (allowed: boolean) => void;
   form?: InputForm;
   formError: string = '';
@@ -52,19 +66,27 @@ export class ToolApproval {
     catch (error) { this.formError = (error as Error).message; }
   }
   cancelForm(): void { if (this.formAnswer) { this.formAnswer('{"status":"cancelled"}'); } }
-  async request(title: string, details: string, cancellation: Cancellation): Promise<void> {
+  async request(title: string, details: string, cancellation: Cancellation, script?: ReviewedScript): Promise<void> {
     cancellation.check();
     if (this.occupied) { await this.acquire(cancellation); } else { this.occupied = true; }
     try {
       cancellation.check();
       const allowed = await new Promise<boolean>((resolve) => {
         let remove = (): void => {};
-        this.title = title; this.details = details;
-        this.answer = (value: boolean) => { remove(); this.answer = undefined; this.title = ''; this.details = ''; resolve(value); };
+        this.revision++;
+        this.script = script;
+        this.details = details;
+        this.title = title;
+        this.answer = (value: boolean) => {
+          remove(); this.answer = undefined; this.title = ''; this.details = ''; this.script = undefined; resolve(value);
+        };
         remove = cancellation.onCancel(() => this.respond(false));
       });
       cancellation.check(); if (!allowed) { throw new ToolFailure('USER_DENIED', t('用户拒绝此次工具调用。'), 'respect_user_decision'); }
     } finally { this.release(); }
   }
-  respond(allowed: boolean): void { if (this.answer) { this.answer(allowed); } }
+  // A sheet can dismiss after cancellation already advanced the queue.
+  respond(allowed: boolean, revision: number = this.revision): void {
+    if (this.answer && revision === this.revision) { this.answer(allowed); }
+  }
 }

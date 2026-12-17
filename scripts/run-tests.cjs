@@ -41,6 +41,7 @@ const suites = {
     'test-linux-runtime.cjs',
     'test-linux-panel.cjs',
     'test-linux-workbench.cjs',
+    'test-linux-package-browser.cjs',
     'test-feedback.cjs',
     'test-file-attachments.cjs',
     'test-gemini.cjs',

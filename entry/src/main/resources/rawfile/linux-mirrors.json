@@ -1,0 +1,17 @@
+{
+  "aliyun": {
+    "npm": "https://registry.npmmirror.com/",
+    "pip": "https://mirrors.aliyun.com/pypi/simple/",
+    "alpine": "https://mirrors.aliyun.com/alpine/"
+  },
+  "tencent": {
+    "npm": "https://mirrors.cloud.tencent.com/npm/",
+    "pip": "https://mirrors.cloud.tencent.com/pypi/simple/",
+    "alpine": "https://mirrors.cloud.tencent.com/alpine/"
+  },
+  "official": {
+    "npm": "https://registry.npmjs.org/",
+    "pip": "https://pypi.org/simple/",
+    "alpine": "https://dl-cdn.alpinelinux.org/alpine/"
+  }
+}

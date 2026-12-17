@@ -1234,11 +1234,18 @@ async function main() {
   }
   {
     const approval = new ToolApproval(), first = new Cancellation(), second = new Cancellation(), third = new Cancellation();
-    const a = approval.request('A', 'first', first); await until(() => approval.title === 'A');
+    const script = { language: 'shell', source: 'pwd', notice: 'Review' };
+    const a = approval.request('A', 'first', first, script); await until(() => approval.title === 'A');
+    const previous = approval.revision;
+    assert.equal(approval.script, script);
     const b = approval.request('B', 'second', second); const rejected = assert.rejects(b, e => e.code === 'CANCELLED');
     const c = approval.request('C', 'third', third); second.cancel(); await rejected;
     assert.equal(approval.title, 'A'); approval.respond(true); await a;
-    await until(() => approval.title === 'C'); approval.respond(true); await c;
+    await until(() => approval.title === 'C');
+    assert.equal(approval.script, undefined);
+    approval.respond(true, previous);
+    assert.equal(approval.title, 'C', 'A stale Linux sheet must not answer the next prompt');
+    approval.respond(true); await c;
     console.log('PASS shared interaction queue preserves ownership and removes a cancelled waiting request');
   }
   {

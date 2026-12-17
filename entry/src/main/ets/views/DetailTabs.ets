@@ -42,6 +42,7 @@ export struct DetailTabs {
   onAddFiles: () => void = () => {};
   onAddBrowser: () => void = () => {};
   onAddConsole: () => void = () => {};
+  onAddScript: () => void = () => {};
   onAddSideChat: () => void = () => {};
   onCollapse: () => void = () => {};
   onMaximize: () => void = () => {};
@@ -83,6 +84,8 @@ export struct DetailTabs {
         .id('detail-add-browser').onClick(() => this.onAddBrowser())
       MenuItem(() => materialMenuContent.bind(this)({ label: t('Linux 终端'), icon: $r('sys.symbol.code_square') }))
         .id('detail-add-console').onClick(() => this.onAddConsole())
+      MenuItem(() => materialMenuContent.bind(this)({ label: t('Linux 脚本'), icon: $r('sys.symbol.square_and_pencil') }))
+        .id('detail-add-script').onClick(() => this.onAddScript())
       if (this.sideChatAvailable) {
         MenuItem(() => materialMenuContent.bind(this)({ label: t('新建旁聊'), icon: $r('sys.symbol.text_bubble_left_2') }))
           .id('detail-add-side-chat').onClick(() => this.onAddSideChat())

@@ -2,7 +2,7 @@ import { ProjectData } from './Project';
 import { ThreadSearchMatch } from './SessionManagement';
 import { ThreadViewModel } from '../viewmodel/SessionViewModels';
 
-export type DesktopCommand = 'new-chat' | 'standalone' | 'history' | 'files' | 'browser' | 'linux-console' | 'detail' |
+export type DesktopCommand = 'new-chat' | 'standalone' | 'history' | 'files' | 'browser' | 'linux-console' | 'linux-script' | 'detail' |
   'tools' | 'skills' | 'life-panels' | 'settings' | 'help' | 'thread' | 'side-chat' | 'find' | 'focus' | 'model';
 
 export class DesktopCommandItem {

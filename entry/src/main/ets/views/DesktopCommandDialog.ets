@@ -89,6 +89,7 @@ export struct DesktopCommandDialog {
       case 'skills': return $r('sys.symbol.wand_and_stars');
       case 'browser': return $r('sys.symbol.worldclock');
       case 'linux-console': return $r('sys.symbol.code_square');
+      case 'linux-script': return $r('sys.symbol.square_and_pencil');
       case 'detail': return $r('sys.symbol.grid');
     }
   }

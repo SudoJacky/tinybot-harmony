@@ -71,7 +71,7 @@ void Execute(napi_env, void *data)
     auto &job = *static_cast<Job *>(data);
     char name[] = "control";
     NativeChildProcess_Fd control{name, job.child, nullptr};
-    auto parameters = std::to_string(job.memoryMiB) + (job.network ? "\n1\n" : "\n0\n") + job.dir;
+    auto parameters = std::to_string(job.memoryMiB) + "\n" + job.dir;
     NativeChildProcess_Args args{parameters.data(), {&control}};
     int32_t pid = 0;
     LogLinuxStart(true, job.network, job.memoryMiB);
@@ -162,7 +162,7 @@ napi_value StartEmbedded(napi_env env, napi_callback_info info)
         auto entry = LoadLinuxEngine();
         std::thread([entry, dir, memory, network]() {
             LogLinuxStart(false, network, memory);
-            int status = RunLinuxEngine(entry, dir, memory, network);
+            int status = RunLinuxEngine(entry, dir, memory);
             OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0000, "TinybotLinux", "Embedded engine exited, status=%{public}d", status);
         }).detach();
     } catch (const std::exception &error) {

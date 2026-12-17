@@ -2,7 +2,6 @@
   'use strict';
 
   const surface = document.getElementById('terminal');
-  const latest = document.getElementById('latest');
   const terminal = new window.Terminal({
     theme: {
       background: '#1c1e20',
@@ -40,13 +39,7 @@
   let layoutFrame = 0;
   const host = () => window.tinybotConsoleHost;
   let reportedCols = 0, reportedRows = 0;
-  function updateScrollButton() {
-    const buffer = terminal.buffer.active;
-    latest.hidden = buffer.viewportY >= buffer.baseY;
-  }
-  terminal.onScroll(updateScrollButton);
-  latest.addEventListener('pointerdown', event => event.preventDefault());
-  latest.addEventListener('click', () => terminal.scrollToBottom());
+  const controls = window.terminalControls(terminal, copyShortcut);
   function scheduleFit() {
     if (layoutFrame) return;
     layoutFrame = requestAnimationFrame(() => {
@@ -58,7 +51,7 @@
           reportedRows = terminal.rows;
           host().consoleSize(reportedCols, reportedRows);
         }
-        updateScrollButton();
+        controls.updateScrollButton();
       }
     });
   }
@@ -69,13 +62,7 @@
     window.addEventListener('resize', scheduleFit);
   }
   terminal.onData((text) => host().consoleInput(text));
-  let agentRunning = false, openSearch;
-  function find() {
-    const byId = id => document.getElementById(id);
-    openSearch ??= window.terminalFind(terminal, byId('find-text'), byId('find-count'),
-      byId('find-prev'), byId('find-next'), byId('find-close'), copyShortcut);
-    openSearch();
-  }
+  let agentRunning = false;
   // Some desktop IMEs reserve Ctrl+Shift+C. Ctrl+Insert also works from
   // the find field, where the keyboard focus is outside xterm.
   function copyShortcut(event) {
@@ -90,7 +77,7 @@
     if (copyShortcut(event)) return false;
     if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
       event.preventDefault();
-      if (!event.repeat) find();
+      if (!event.repeat) controls.find();
       return false;
     }
     if (!agentRunning || event.key.toLowerCase() !== 'c' ||
@@ -115,13 +102,9 @@
   });
 
   window.tinybotTerminal = {
-    find,
-    configure(label, language, latestLabel, focusInput) {
-      document.documentElement.lang = language;
-      surface.setAttribute('aria-label', label);
-      terminal.textarea?.setAttribute('aria-label', label);
-      latest.setAttribute('aria-label', latestLabel);
-      latest.title = latestLabel;
+    find: controls.find,
+    configure(label, language, latestLabel, focusInput, searchLabel) {
+      controls.configure(label, language, latestLabel, searchLabel);
       if (focusInput) terminal.focus();
       scheduleFit();
     },

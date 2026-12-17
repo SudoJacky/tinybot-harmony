@@ -477,11 +477,13 @@ const drawerAttributes = {};
 const ui = new Proxy({}, { get: (_, name) => value => { drawerAttributes[name] = value; } });
 const gesture = new Proxy({}, { get: () => () => {} });
 const Drawer = probe('pages/Index', 'Index', ['drawer'], { Stack: ui, Column: gesture,
+  Visibility: { Visible: 'visible', Hidden: 'hidden' },
   If: gesture, Gesture: gesture, PanGesture: gesture, GesturePriority: {}, PanDirection: {}, HitTestMode: {}, Alignment: {} });
 let first = true;
 Object.assign(new Drawer(), { workbench: () => new WorkbenchLayout(1440, true),
   observeComponentCreation2(callback) { if (first) { first = false; callback(1, true); } } }).drawer();
 assert.equal(drawerAttributes.width, 280); assert.equal(drawerAttributes.position.x, 0); assert.equal(drawerAttributes.position.y, 0);
+assert.equal(drawerAttributes.visibility,'visible','A persistent sidebar stays visible');
 console.log('PASS emitted sidebar is anchored at the window origin rather than centered over chat');
 // With a rail host the drawer becomes an overlay again: full-width scrim host,
 // an 84% panel and no persistent right edge.
@@ -489,6 +491,13 @@ let railFirst = true;
 Object.assign(new Drawer(), { workbench: () => new WorkbenchLayout(900, true),
   observeComponentCreation2(callback) { if (railFirst) { railFirst = false; callback(1, true); } } }).drawer();
 assert.equal(drawerAttributes.width, '100%');
+assert.equal(drawerAttributes.visibility,'hidden','Transparent overlays must not cover the terminal paste button');
+for (const active of [true,false]) {
+  let root = true;
+  Object.assign(new Drawer(), { workbench: () => new WorkbenchLayout(390,false), drawerContentActive:active,
+    observeComponentCreation2(callback) { if (root) { root=false; callback(1,true); } } }).drawer();
+  assert.equal(drawerAttributes.visibility,active?'visible':'hidden','Retain the phone drawer through its closing animation');
+}
 console.log('PASS emitted drawer falls back to the overlay host beside the rail');
 
 // The tablet rail keeps its touch layout. A PC exposes workspace and memory directly.
@@ -655,8 +664,98 @@ header.app.active.records.push({ role: 'user' });
 header.phoneHeader(); assert.deepEqual(headerControls, ['open-history', 'chat-more', 'new-chat']);
 console.log('PASS phone header keeps the actions menu available before the first message');
 
+{
+  const Editor = probe('views/LinuxScriptEditor', 'LinuxScriptEditor', ['showingFiles', 'toggleFiles', 'run', 'canRun'],
+    { SCRIPT_LIMIT: load('viewmodel/LinuxScript').SCRIPT_LIMIT });
+  const script = new (load('viewmodel/LinuxScript').LinuxScript)();
+  script.insertToolExample();
+  const original = script.parameters;
+  let runs = 0;
+  const editor = Object.assign(new Editor(), { script, filesCollapsed: false, split: false, writable: true, enabledRuntime: true,
+    getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }) }), onRun: () => runs++ });
+  assert.equal(editor.showingFiles(), false);
+  editor.split = true;
+  assert.equal(editor.showingFiles(), true, 'a large editor shows its input fields next to the code');
+  editor.toggleFiles();
+  assert.equal(editor.showingFiles(), false);
+  script.parameters = '{';
+  assert.equal(editor.canRun(), true, 'the button can reveal a hidden error');
+  editor.run();
+  assert.equal(runs, 0);
+  assert.equal(editor.canRun(), false, 'visible validation errors disable submission');
+  assert.equal(editor.showingFiles(), true, 'invalid parameters reveal a collapsed pane');
+  editor.split = false;
+  editor.run();
+  assert.equal(script.filesOpen, true, 'the same error opens the files page in a narrow editor');
+  script.parameters = original;
+  assert.equal(editor.canRun(), true);
+  editor.serverBusy = true;
+  assert.equal(editor.canRun(), false, 'A live server owns the job channel even if the editor has valid code');
+  editor.serverBusy = false;
+  editor.toggleFiles();
+  assert.equal(script.filesOpen, false);
+  assert.equal(script.job().args.price, 20, 'resizing keeps the draft and arguments intact');
+  script.webExample = true;
+  editor.run();
+  assert.equal(script.section, 'web');
+  script.showCode();
+  editor.run(false);
+  assert.equal(runs, 1);
+  console.log('PASS split and compact Linux editors retain arguments and reveal validation errors before running');
+}
+
+async function testExportName() {
+  const { LinuxScript } = load('viewmodel/LinuxScript');
+  const { LinuxWorkbenchState } = load('viewmodel/LinuxWorkbenchState');
+  const runtime = {};
+  const Panel = probe('views/LinuxWorkbenchPanel', 'LinuxWorkbenchPanel', ['run', 'threadChanged', 'viewServer'],
+    { Cancellation: load('services/Cancellation').Cancellation, t: key => key, linuxRuntime: {snapshot: () => runtime} });
+  const csv = new LinuxScript();
+  csv.example(true);
+  const runs = [];
+  const panel = Object.assign(new Panel(), {
+    desk: new LinuxWorkbenchState(), thread: { id: 'one' }, workspaceId: 'first', naming: false,
+    active: true, enabledRuntime: true, writable: true, onRun: script => runs.push(script.job()),
+    onOutputConflicts: async () => ['report.csv', 'report-2.csv'],
+    getUIContext: () => ({ getFocusController: () => ({ clearFocus() {} }) })
+  });
+  panel.threadChanged();
+  await panel.run(csv);
+  assert.equal(runs.length, 0, 'no execution before naming an existing output');
+  assert.equal(panel.copy.outputs, 'report-3.csv');
+  panel.copy.outputs = 'report.csv';
+  await panel.run(panel.copy);
+  assert.ok(panel.copy.error); assert.equal(runs.length, 0);
+  panel.copy.outputs = 'renamed.csv'; panel.copy.error = '';
+  await panel.run(panel.copy);
+  assert.equal(runs[0].outputPath, 'renamed.csv');
+  assert.equal(csv.outputs, 'report.csv');
+  let finish;
+  panel.onOutputConflicts = () => new Promise(resolve => { finish = resolve; });
+  const pending = panel.run(csv);
+  panel.thread.id = 'two'; panel.threadChanged();
+  finish([]);
+  await pending;
+  assert.equal(runs.length, 1, 'an old workspace check cannot run code in a new conversation');
+  assert.equal(panel.naming, false);
+  const notices = [];
+  panel.notice = text => notices.push(text);
+  panel.server = {id: 7};
+  runtime.running = {id: 8};
+  panel.viewServer();
+  assert.match(notices.pop(),/已停止/);
+  runtime.running = panel.server;
+  panel.viewServer();
+  assert.match(notices.pop(),/找不到启动记录/);
+  console.log('PASS Linux output conflicts ask before running, keep the draft and cancel on thread changes');
+}
+
 async function testUtilityMenu() {
-  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'openLinuxConsole', 'desktopCommands', 'runDesktopCommand'], {
+  const runtime = {};
+  const linuxRuntime = { snapshot: () => runtime };
+  const MenuPage = probe('pages/Index', 'Index', ['openUtilityMenu', 'manageLinux', 'openLinuxConsole',
+    'openLinuxFiles', 'closeLinuxFiles', 'desktopCommands', 'runDesktopCommand', 'showLinuxTask', 'inspectLinuxWeb'], {
+    linuxRuntime,
     t: value => value, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 'singleton' },
     DesktopCommandItem, chatShortcuts: () => []
   });
@@ -670,15 +769,15 @@ async function testUtilityMenu() {
       modelDisplayName: load('viewmodel/ChatViewModel').ChatViewModel.prototype.modelDisplayName },
     foreground: true, browser: {}, canCreateSideChat: () => false,
     desktop: false, largeScreen: false, remoteChat: {}, detailCoversChat: () => false,
-    linuxDesk: { bind() {} }, openDetailTab: tab => docked.push(tab),
+    linuxDesk: new (load('viewmodel/LinuxWorkbenchState').LinuxWorkbenchState)(), openDetailTab: tab => docked.push(tab),
     detailOpen: () => !opened.includes(false), setDetailPane: open => opened.push(open), openBrowser: () => opened.push('browser'),
-    paths: { size: () => routes.length, pushPath: ({ name }, options) => {
+    paths: { size: () => routes.length, pop: () => routes.pop(), pushPath: ({ name }, options) => {
       assert.equal(options.launchMode, 'singleton');
       if (routes.includes(name)) routes.splice(routes.indexOf(name) + 1);
       else routes.push(name);
     } },
     getUIContext: () => ({ getPromptAction: () => ({ showActionMenu: async ({ buttons }) => {
-      assert.equal(buttons.map(button => button.text).join(', '), '应用内浏览器, Linux 终端');
+      assert.equal(buttons.map(button => button.text).join(', '), '应用内浏览器, Linux 终端, Linux 脚本, Linux 运行记录');
       return { index: choice };
     } }) })
   });
@@ -687,23 +786,94 @@ async function testUtilityMenu() {
   await page.openUtilityMenu();
   choice = 1;
   await page.openUtilityMenu();
+  assert.equal(page.linuxDesk.tab, 'terminal');
+  choice = 3;
   await page.openUtilityMenu();
+  assert.equal(page.linuxDesk.tab, 'tasks');
+  choice = 2;
+  await page.openUtilityMenu();
+  assert.equal(page.linuxDesk.tab, 'script', 'Open the editor directly without instantiating a terminal');
   assert.deepEqual(opened, ['browser', false]);
   assert.deepEqual(routes, ['linux-console']);
+  const files = [];
+  page.openFiles = path => files.push(path);
+  page.workspaceOwnerId = 'hidden-editor';
+  page.openLinuxFiles('page', 'result.csv');
+  assert.deepEqual(routes, ['linux-console', 'linux-files']);
+  page.closeLinuxFiles({ fromSheet: false });
+  assert.deepEqual(routes, ['linux-console'], 'An output preview returns directly to the running phone workbench');
+  assert.equal(page.linuxDesk.tab, 'script');
   routes.length = 0;
+  page.linuxSheetOpen = true;
+  page.openLinuxFiles('sheet', 'result.csv');
+  assert.equal(page.linuxSheetOpen, false);
+  page.closeLinuxFiles({ fromSheet: true });
+  assert.equal(page.linuxSheetOpen, true, 'A chat receipt returns to its sheet');
+  page.linuxSheetOpen = false;
+  const Card = probe('views/LinuxToolRow','ComposerLinuxCard',['updateServer','live','title','status'],{
+    t:value=>value,linuxRuntime,...load('viewmodel/LinuxWorkbenchState')
+  });
+  page.app.active.id = 'conversation';
+  page.app.activeWorkspaceId = 'workspace';
+  const card = Object.assign(new Card(), {thread:page.app.active, workspaceId:'workspace'});
+  const notices=[];
+  page.linuxNotice = text => notices.push(text);
+  page.linuxDesk.bind('conversation','workspace');
+  const execution={call:{id:'web-1'},status:'running'};
+  page.linuxDesk.start(execution,true,'server.js',8092,8000);
+  runtime.running={id:7,threadId:'conversation',workspaceId:'workspace',kind:'web',callId:'web-1'};
+  card.updateServer();
+  assert.equal(card.title(),'正在启动 Web 应用');
+  page.inspectLinuxWeb(7);
+  assert.equal(page.linuxDesk.selected,execution);
+  assert.equal(page.linuxSheetOpen,true);
+  assert.equal(page.linuxWebSheet,true,'Show progress before the port opens in a full-height phone sheet');
+  runtime.webAddress='http://127.0.0.1:8092/';
+  card.updateServer();
+  assert.equal(card.title(),'Web 应用运行中');
+  card.workspaceId='other';
+  assert.equal(card.live(),false);
+  card.workspaceId='workspace';
+  runtime.stopping=true;
+  card.updateServer();
+  assert.equal(card.live(),false);
+  page.linuxSheetOpen=false;
+  page.inspectLinuxWeb(7);
+  assert.equal(page.linuxSheetOpen,false);
+  assert.deepEqual(notices,['Web 应用已停止。']);
   page.desktop = true;
   page.largeScreen = true;
+  page.openLinuxFiles('detail', 'result.csv');
+  assert.deepEqual(files, ['result.csv'], 'Wide panes reuse the workspace tab without changing navigation');
   const commands = page.desktopCommands();
-  for (const action of ['focus', 'model', 'linux-console']) assert.ok(commands.some(item => item.action === action));
+  for (const action of ['focus', 'model', 'linux-console', 'linux-script']) assert.ok(commands.some(item => item.action === action));
   assert.equal(desktopCommandResults(commands, '> Work', [], [], '')[0].action, 'model');
   const [terminal] = desktopCommandResults(commands, '> Linux', [], [], '');
   assert.equal(terminal.action, 'linux-console');
   await page.runDesktopCommand(terminal);
+  assert.equal(page.linuxDesk.tab, 'terminal');
   assert.deepEqual(routes, []);
   assert.deepEqual(docked, ['linux']);
+  const [editor] = desktopCommandResults(commands, '> Python', [], [], '');
+  assert.equal(editor.action, 'linux-script');
+  await page.runDesktopCommand(editor);
+  assert.equal(page.linuxDesk.tab, 'script');
   page.desktop = false;
   page.openLinuxConsole();
-  assert.deepEqual(docked, ['linux', 'linux']);
+  assert.deepEqual(docked, ['linux', 'linux', 'linux']);
+  assert.equal(page.linuxDesk.tab, 'terminal');
+  page.detailMaximized = true;
+  page.detailTabVisible = tab => tab === 'linux';
+  page.linuxDesk.tab = 'script';
+  page.manageLinux('detail');
+  assert.equal(page.rootSection, 'settings', 'sandbox management must cover a maximized workbench');
+  assert.equal(page.settingsSection, 'tools');
+  assert.deepEqual(routes, ['sandbox-management']);
+  assert.equal(page.linuxDesk.tab, 'script');
+  page.openLinuxConsole('terminal', true);
+  assert.deepEqual(routes, [], 'the terminal shortcut must return to the same dock');
+  assert.equal(page.linuxDesk.tab, 'terminal');
+  assert.equal(page.detailMaximized, true);
   routes.push('sandbox-management');
   page.openLinuxConsole();
   assert.deepEqual(routes, ['sandbox-management', 'linux-console']);
@@ -1098,6 +1268,17 @@ assert.equal(editor.content, 'unsaved edit');
 editor.requestClose(); dialogs.at(-1).secondaryButton.action(); assert.equal(closed, 1);
 editor.reference(); assert.equal(editor.app.active.draft, 'keep'); assert.equal(toasts.length, 1);
 editor.busy = true; editor.requestClose(); assert.equal(closed, 1);
+editor.busy = false;
+editor.returnFromPreview = true;
+editor.backRequested(); dialogs.at(-1).primaryButton.action();
+assert.equal(editor.content, 'unsaved edit'); assert.equal(closed, 1);
+editor.backRequested(); dialogs.at(-1).secondaryButton.action();
+assert.equal(closed, 2, 'A direct task artifact must pass the unsaved editor guard before returning to Linux');
+editor.editing = false;
+editor.returnFromPreview = false;
+editor.backRequested();
+assert.equal(editor.previewing, false);
+assert.equal(closed, 2, 'A preview opened inside a folder still goes back to the folder');
 console.log('PASS unsaved editor requires explicit discard, cancel retains content, cross-workspace reference is rejected');
 
 const { tree, cls } = emitted('views/PreviewPanel', 'PreviewPanel');
@@ -1328,6 +1509,7 @@ console.log('PASS emitted final-answer preview wires side-panel availability, ac
 // Use the real session/runtime and a gated streaming provider, without any network or credentials.
 (async () => {
   await testUtilityMenu();
+  await testExportName();
   const { ChatViewModel } = load('viewmodel/ChatViewModel');
   const { stepPreviews } = load('model/PublishedPreview');
   const SidePreview = probe('views/PreviewPanel', 'PreviewPanel', ['message', 'previews'], { stepPreviews });

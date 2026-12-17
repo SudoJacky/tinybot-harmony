@@ -20,6 +20,14 @@ export function actionResult(receipt: LinuxReceipt): Object {
 
 export type ReviewLinuxAction = (action: LinuxAction, args: Object, signal: Cancellation) => Promise<void>;
 
+export function linuxActionDefaults(job: LinuxJob): LinuxParameters {
+  if (job.inputPath || job.outputPath || job.inputPaths || job.outputPaths || job.session === 'terminal') {
+    throw new Error(t('保存工具前，请移除文件映射。'));
+  }
+  const empty: LinuxParameters = {};
+  return linuxParameters(job.args === undefined ? empty : job.args);
+}
+
 export class LinuxActions {
   private context: common.Context;
   private scope: LinuxWorkspaceScope;
@@ -43,12 +51,8 @@ export class LinuxActions {
 
   async save(name: string, job: LinuxJob, allowPanels: boolean): Promise<LinuxAction> {
     this.verify();
-    if (job.inputPath || job.outputPath || job.inputPaths || job.outputPaths || job.session === 'terminal') {
-      throw new Error(t('保存工具前，请移除文件映射。'));
-    }
-    const empty: LinuxParameters = {};
     const action: LinuxAction = { id: 'lx-' + util.generateRandomUUID(), name: name.trim(), language: job.language,
-      source: job.source, defaults: linuxParameters(job.args === undefined ? empty : job.args), allowPanels: allowPanels };
+      source: job.source, defaults: linuxActionDefaults(job), allowPanels: allowPanels };
     await this.workspace.updateActions((items) => {
       this.verify();
       return [action].concat(items);

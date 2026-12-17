@@ -51,7 +51,7 @@ async function main() {
   await stream.input('ignored before handshake');
   assert.equal(tty.sent.length, 0);
   tty.emit([84, 66]);
-  tty.emit([67, 51, 1, 3]);
+  tty.emit([67, 53, 1, 3]);
   tty.emit([0, 0xe7, 0x8c, 0xab]);
   assert.deepEqual(events, ['ready']);
   assert.equal(Buffer.concat(output).toString(), '猫');
@@ -102,6 +102,18 @@ async function main() {
   await new Promise(resolve => setImmediate(resolve));
   tty.emit([8, 2, 0, 123, 125, 3, 1, 0, 0]);
   assert.equal(await simple, '{}', 'A single receipt may share a socket buffer with the status');
+  const mirror = stream.setPackageMirror('tencent');
+  await new Promise(resolve => setImmediate(resolve));
+  const packet = tty.sent.at(-1);
+  assert.equal(packet[0], 8);
+  assert.deepEqual(JSON.parse(packet.subarray(3, -4)), { packageMirror: 'tencent' });
+  assert.deepEqual([...packet.subarray(-4)], [3, 1, 0, 0]);
+  tty.emit(packet);
+  await mirror;
+  const wrong = stream.setPackageMirror('aliyun');
+  await new Promise(resolve => setImmediate(resolve));
+  tty.emit(packet);
+  await assert.rejects(wrong, /Unexpected Linux mirror response/);
   const missing = stream.runJob(new Cancellation(), 30, false, '{}');
   tty.emit([3, 1, 0, 0]);
   await assert.rejects(missing,/Missing Linux task response/);
@@ -163,7 +175,7 @@ async function main() {
 
   const engine = fs.readFileSync(path.join(root, '../cpp/linux_engine.h'), 'utf8');
   assert.match(engine, /virtio-net-pci,netdev=tinybot-net,addr=8,romfile="/, 'Direct boot must never load the PCI option ROM');
-  assert.match(engine, /"-nic", "none"/);
+  assert.match(engine, /"-S"/, 'Direct boot must wait for the offline link policy');
   const { LinuxControl } = load(path.join(root, 'services/LinuxControl'));
   const failures = [];
   const control = new LinuxControl(error => failures.push(error.message));
@@ -187,8 +199,18 @@ async function main() {
   assert.deepEqual(JSON.parse(qmp.sent.at(-1)), { execute: 'set_link', id: 4, arguments: { name: 'tinybot-net', up: false } });
   qmp.emit(Buffer.from('{"id":4,"return":{}}\n'));
   await disconnect;
-  const { webOptions, webUrl, verifyWebAddress } = load(path.join(root, 'services/LinuxWeb'));
+  const { validWebPort, localWebOptions, webOptions, webUrl, verifyWebAddress } = load(path.join(root, 'services/LinuxWeb'));
+  for (const port of ['1024', '8080', '65535']) assert.ok(validWebPort(port));
+  for (const port of ['', '1023', '65536', ' 8080', '01024', '8e03', '88.8', '8080\n']) {
+    assert.equal(validWebPort(port), false);
+    assert.throws(() => localWebOptions(port,'8000'));
+    assert.throws(() => localWebOptions('8080',port));
+    await assert.rejects(webOptions(port, '8000', false));
+    await assert.rejects(webOptions('8080', port, false));
+  }
   const local = await webOptions('8080', '8000', false);
+  assert.deepEqual(localWebOptions('8080','8000'), local);
+  assert.equal(webUrl(localWebOptions('9191','9000')), 'http://127.0.0.1:9191/');
   assert.equal(webUrl(local), 'http://127.0.0.1:8080/');
   for (const address of ['0.0.0.0', '10.01.2.3', '10.0.0.1234', '8.8.8.8', '::1', '127.0.0.1\nquit', '192.168.2.1 extra']) {
     await assert.rejects(control.setForward({ ...local, address, netId: 5 }, true));
@@ -224,10 +246,14 @@ async function main() {
   assert.equal(JSON.parse(qmp.sent.at(-1)).arguments['command-line'], 'hostfwd_remove tinybot-net tcp:192.168.1.20:8181');
   qmp.emit(Buffer.from('{"id":6,"return":"host forwarding rule for tcp:192.168.1.20:8181 removed\\r\\n"}\n'));
   await hide;
+  assert.ok(engine.includes('user,id=tinybot-local,net=192.0.2.0/24,ipv6=off,restrict=on'));
+  assert.ok(engine.includes('virtio-net-pci,netdev=tinybot-local,addr=a,romfile='));
   const conflict = control.setForward(local, true);
+  assert.equal(JSON.parse(qmp.sent.at(-1)).arguments['command-line'], 'hostfwd_add tinybot-local tcp:127.0.0.1:8080-192.0.2.15:8000');
   qmp.emit(Buffer.from('{"id":7,"return":"Could not set up host forwarding rule"}\n'));
   await assert.rejects(conflict, /Could not set up/);
   const invalidReply = control.setForward(local, false);
+  assert.equal(JSON.parse(qmp.sent.at(-1)).arguments['command-line'], 'hostfwd_remove tinybot-local tcp:127.0.0.1:8080');
   qmp.emit(Buffer.from('{"id":8,"return":{}}\n'));
   await assert.rejects(invalidReply, /Missing Linux/);
   const interruptedControl = control.setRunning(true);
@@ -267,8 +293,10 @@ function testScreenCopy() {
   const window = { Terminal, FitAddon: { FitAddon: class {} },
     addEventListener(name, callback) { if (name === 'message') connect = callback; },
     tinybotConsoleHost: host, getSelection: () => native };
-  const document = { getElementById: id => id === 'terminal' ? surface : { addEventListener() {} } };
+  const document = { body: { insertAdjacentHTML() {} }, getElementById: id => id === 'terminal' ? surface : { addEventListener() {} } };
   vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-text.js'), 'utf8'), { window });
+  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-find.js'), 'utf8'),
+    { window, document, clearTimeout });
   vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/console.js'), 'utf8'),
     { window, document, requestAnimationFrame: () => 1 });
   const ctrlC = { type: 'keydown', key: 'c', ctrlKey: true, preventDefault() {} };
@@ -306,12 +334,11 @@ function testScreenCopy() {
   const lines = cells.map((line, i) => ({ isWrapped: i === 1, translateToString: () => line.map(c => c[0]).join(''),
     getCell: col => ({ getChars: () => line[col][0], getWidth: () => line[col][1] }) }));
   const findTerm = { cols: 4, rows: 2, buffer: { active: { length: 2, getLine: i => lines[i] } },
-    select: (...range) => selected = range, clearSelection: () => selected = null, scrollToLine() {}, focus() {} };
+    onResize() {}, onWriteParsed() {}, select: (...range) => selected = range,
+    clearSelection: () => selected = null, scrollToLine() {}, focus() {} };
   const field = { parentElement: {}, value: '猫[.*]', addEventListener() {}, focus() {}, select() {} };
   const counter = {}, button = { setAttribute() {} };
   document.documentElement = { lang: 'en' };
-  vm.runInNewContext(fs.readFileSync(path.join(root, '../resources/rawfile/linux-console/terminal-find.js'), 'utf8'),
-    { window, document, clearTimeout });
   const showFind = window.terminalFind(findTerm, field, counter, button, button, button);
   showFind();
   assert.deepEqual(selected, [0, 0, 6]);

@@ -63,6 +63,15 @@ def web_listener(lines, port, owner):
 
 def shell(serial, mapped):
     os.close(serial)
+    # Only this fork sees the terminal's system packages. The trusted PID 1,
+    # its Python modules, device nodes and per-job scratch disk stay separate.
+    from linux_job import MS_BIND, MS_PRIVATE, MS_REC, mount
+    os.unshare(os.CLONE_NEWNS)
+    mount(None, "/", None, MS_PRIVATE | MS_REC)
+    base = "/run/tinybot/terminal"
+    for path in ("/bin", "/etc", "/home", "/lib", "/opt", "/root", "/sbin", "/tmp", "/usr", "/var"):
+        mount(base + "/merged" + path, path, None, MS_BIND)
+    mount(base + "/home", "/work", None, MS_BIND)
     os.setgroups([])
     os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)
     # The PTY is still private here. Tell init the namespaces exist before
@@ -81,6 +90,7 @@ def shell(serial, mapped):
     os.execve("/bin/sh", ["sh", "-i"], {
         "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/work", "TMPDIR": "/work",
         "USER": "root", "LOGNAME": "root", "TERM": "xterm-256color", "LANG": "C.UTF-8",
+        "TINYBOT_TERMINAL": "1",
         "PS1": rf"\[\033[32m\]{os.uname().sysname}:\w#\[\033[0m\] ",
     })
 
@@ -199,10 +209,29 @@ def last_input_key(data):
     return data[end - 1] if end else None
 
 
+def select_mirror(name):
+    # Only fixed, build-time profiles are reachable. Never write through a
+    # symlink or a path in the terminal's writable overlay.
+    if name not in ("aliyun", "tencent", "official"):
+        raise ValueError("unknown Linux package mirror")
+    path = "/run/tinybot/mirror"
+    target = "/tinybot-mirrors/" + name
+    if not os.path.isdir(target):
+        raise ValueError("missing Linux package mirror configuration")
+    os.symlink(target, path + ".new")
+    try:
+        os.replace(path + ".new", path)
+    except OSError:
+        os.unlink(path + ".new")
+        raise
+
+
 def main():
     serial = os.open(sys.argv[1], os.O_RDWR | os.O_NONBLOCK)
     discard_fd = os.open(os.devnull, os.O_WRONLY)
     window = WINDOW.pack(24, 80, 0, 0)
+    sys.path.insert(0, "/")  # Only init's read-only image contains these modules.
+    select_mirror("aliyun")
     shell_pid, master = start_shell(serial, window)
     frames, to_shell, to_host = bytearray(), bytearray(), bytearray()
     job_done = job_output = shared = runner = None
@@ -216,7 +245,6 @@ def main():
     ready = editing = False
     last_input = 0.0
     next_pty_read = 0.0
-    sys.path.insert(0, "/")  # Only init's read-only image contains these modules.
 
     # At startup the exchange disk is private to init. The host submits its first
     # command only after our ready frame. Prewarm launches no user code.
@@ -298,6 +326,13 @@ def main():
         data = bytes(packet)
         packet.clear()
         request = json.loads(data)
+        if kind == RUN_JOB and set(request) == {"packageMirror"}:
+            try:
+                select_mirror(request["packageMirror"])
+                finish(request)
+            except (ValueError, OSError) as error:
+                task_error(error)
+            return
         exchange = uses_exchange(request)
         if kind in (RUN_JOB, RUN_WEB):
             try:
@@ -336,7 +371,7 @@ def main():
 
     while True:
         if not ready and idle_prompt():
-            to_host[:0] = b"TBC3"
+            to_host[:0] = b"TBC5"
             ready = True
         reads = [serial] if len(to_shell) < QUEUE else []
         delay = max(0.0, next_pty_read - time.monotonic()) if next_pty_read else 0.0

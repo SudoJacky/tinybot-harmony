@@ -55,6 +55,7 @@ import { captureAttachment } from '../services/CameraCapture';
 import { ToolApproval } from '../services/ToolApproval';
 import { BrowserSession } from '../services/BrowserSession';
 import { ComposerLinuxCard } from './LinuxToolRow';
+import lazy { LinuxApprovalCard } from './LinuxApprovalCard';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
 import { SubagentPanel } from './SubagentPanel';
@@ -294,6 +295,7 @@ export struct ChatPanel {
   private focusNavigatorSearch: boolean = false;
   @Prop linuxFocus: boolean = false;
   onLinuxTask?: (execution: ToolExecutionViewModel) => void;
+  onLinuxWeb?: (taskId: number) => void;
   onLinuxCode?: (language: string, source: string) => void;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
@@ -3129,7 +3131,9 @@ export struct ChatPanel {
           BrowserStatusCard({ browser: this.browser, onOpen: this.onBrowser })
         }
         if (!this.remoteSession && this.approval.form) { InputFormCard({ approval: this.approval }) }
-        if (!this.remoteSession && this.approval.title) {
+        if (!this.remoteSession && this.approval.script) {
+          LinuxApprovalCard({ approval: this.approval })
+        } else if (!this.remoteSession && this.approval.title) {
           this.approvalCard()
         }
         if (this.thread.subagent?.mode === 'history') {
@@ -3192,7 +3196,8 @@ export struct ChatPanel {
         }
         if (!this.remoteSession && this.workbench && this.thread.records.length === 0) { this.workbenchContext() }
         ForEach([this.thread], (thread: ThreadViewModel) => {
-          ComposerLinuxCard({ thread: thread, onOpen: this.onLinuxTask })
+          ComposerLinuxCard({ thread: thread, workspaceId: this.app.activeWorkspaceId, onOpen: this.onLinuxTask,
+            onOpenWeb: this.onLinuxWeb })
         }, (thread: ThreadViewModel) => thread.id)
         this.composer()
         Row() {

@@ -5,6 +5,7 @@ import { AnimatedPage, PageEnterFrame } from '../common/AnimatedPage';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { KeyCode } from '@kit.InputKit';
 import { resultStep } from '../common/KeyboardShortcuts';
+import { linuxFileLanguage } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { SwipeRow } from '../common/SwipeRow';
 import { common } from '@kit.AbilityKit';
@@ -77,6 +78,7 @@ export struct WorkspacePanel {
   @Prop initialPath: string = '';
   @Prop initialFocus: SlideFocusRequest | undefined = undefined;
   @Prop directImage: boolean = false;
+  @Prop returnFromPreview: boolean = false;
   @Prop embedded: boolean = false;
   @Prop desktop: boolean = false;
   // The docked detail strip owns the title and close control; keep only the
@@ -880,7 +882,7 @@ export struct WorkspacePanel {
   }
 
   private closePreview(): void {
-    if (this.directImage) { this.requestClose(); return; }
+    if (this.directImage || (this.returnFromPreview && this.initialPath === this.selected)) { this.requestClose(); return; }
     this.leave(() => {
       if (this.editing) { this.content = this.original; }
       this.editing = false; this.officeDirty = false; this.previewing = false;
@@ -998,7 +1000,7 @@ export struct WorkspacePanel {
   }
 
   private canOpenScript(): boolean {
-    return this.linuxActions() && /\.(py|sh)$/i.test(this.selected) && !this.previewError && !!this.version &&
+    return this.linuxActions() && !!linuxFileLanguage(this.selected) && !this.previewError && !!this.version &&
       !this.selected.startsWith('attachments/');
   }
 
@@ -1142,6 +1144,11 @@ export struct WorkspacePanel {
             compId: 'workspace-reference', diameter: 32, iconSize: 17, ghost: true, disabled: this.locked(),
             tint: this.selection ? this.appearance.accent : $r('app.color.text_primary'), onTap: () => this.reference() })
         }
+        if (this.desktop && !this.editing && this.canOpenScript()) {
+          IconButton({ icon: $r('sys.symbol.code_square'), label: t('在 Linux 中编辑'), compId: 'workspace-open-script',
+            diameter: 32, iconSize: 18, ghost: true, disabled: this.locked(), tint: this.appearance.accent,
+            onTap: () => this.onLinuxScript(this.selected, this.content, this.version) })
+        }
         if (this.editing) {
           Button(this.busy ? t("保存中…") : t("保存")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.primarySmall)
             .enabled(!this.locked() && !this.editorComposing)
@@ -1162,7 +1169,7 @@ export struct WorkspacePanel {
             .enabled(!this.locked())
             .bindMenu(this.fileMenu, { systemMaterial: this.appearance.menu, mask: false })
         }
-        if (this.embedded && !this.tabbed) {
+        if (this.embedded && !this.tabbed && !(this.returnFromPreview && this.initialPath === this.selected)) {
           IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-file-preview',
             disabled: this.busy, onTap: () => this.requestClose() })
         }
@@ -1242,6 +1249,10 @@ export struct WorkspacePanel {
         Row() {
           if (this.canReference()) {
             this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference(), true)
+          }
+          if (this.canOpenScript()) {
+            this.toolbarButton($r('sys.symbol.code_square'), 'Linux', 'workspace-open-script', false,
+              () => this.onLinuxScript(this.selected, this.content, this.version))
           }
           if (!this.files?.isCloudPath(this.selected)) {
             this.toolbarButton($r('sys.symbol.share'), t("分享"), 'workspace-share', false, () => this.fileAction('share', this.selected))

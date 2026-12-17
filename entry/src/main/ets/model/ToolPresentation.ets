@@ -37,6 +37,7 @@ export function toolTitle(name: string): string {
     'view_image': t('查看图片'),
     'tool_search': t('查找可用工具'), 'mcp_call': t('调用远程工具'), 'mcp_list_tools': t('查看远程工具'), 'mcp_search_tools': t('搜索远程工具'),
     'execute_code': t('执行代码'), 'run_job': t('执行代码'), 'run_linux': t('运行 Linux 脚本'),
+    'linux_packages': t('工作区依赖'),
     'orchestrate': t('编排工具'), 'publish_data_view': t('生成图表'),
     'update_plan': t('更新计划'), 'request_user_input': t('请你补充信息'),
     'list_skills': t('查看 Skills'), 'skill_manage': t('管理 Skills'), 'mcp_manage': t('管理 MCP 服务'),

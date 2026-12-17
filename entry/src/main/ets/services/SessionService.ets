@@ -2344,7 +2344,7 @@ export class SessionService {
       const skill = this.extensions.skills.find((item) => item.name === name);
       return JSON.stringify({ success: true, action: request.action, name: name, enabled: skill?.enabled,
         available: !!skill?.enabled && !skill.manualOnly, source: skill?.source, files: skill?.files.map((file) => file.path),
-        next: 'Use read_skill for current instructions. Scripts are reference text only; no Shell/Python/Node runtime.' });
+        next: 'Use read_skill for current instructions. Installation never runs scripts. When run_linux is available, running a Skill script requires separate approval.' });
     });
   }
 
