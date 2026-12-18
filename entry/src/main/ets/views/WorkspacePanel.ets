@@ -1,3 +1,5 @@
+import { experiencePlan } from '../services/ExperiencePlan';
+import { deliveredFiles } from '../model/Deliverables';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
@@ -486,6 +488,17 @@ export struct WorkspacePanel {
     else { this.csvSortColumn = -1; this.csvAscending = true; }
   }
 
+  private deliveryOwner(path: string): string {
+    if (!experiencePlan.enabled || this.ownerWorkspaceId !== this.app.activeWorkspaceId) { return ''; }
+    const records = this.app.active.records;
+    for (let i = records.length - 1; i >= 0; i--) {
+      const item = records[i];
+      if (item.role === 'assistant' && experiencePlan.feedback(item.id) !== undefined &&
+        deliveredFiles(item.steps || []).some((file) => file.path === path)) { return item.id; }
+    }
+    return '';
+  }
+
   private async open(entry: WorkspaceEntry, focus?: SlideFocusRequest): Promise<void> {
     if (!this.files || this.busy || entry.kind === 'symlink') { return; }
     if (this.fileSearchFocused && (!this.desktop || entry.kind !== 'directory')) {
@@ -499,6 +512,7 @@ export struct WorkspacePanel {
     this.resetPreview(path);
     this.slideFocus = focus;
     this.fileThreadId = threadId;
+    const owner = this.deliveryOwner(path);
     try {
       this.baseline = await this.files.baseline(path);
       if (this.directImage || IMAGE_FILE.test(path)) { this.imagePath = await this.files.checkedPath(path); }
@@ -518,6 +532,7 @@ export struct WorkspacePanel {
       Diagnostics.log('warn', 'workspace', 'preview_failed', undefined, error as Error);
       this.previewError = t("无法预览：") + (error as Error).message;
     }
+    if (!this.previewError && owner) { experiencePlan.action(owner, 'openedFile'); }
     this.previewing = true; this.busy = false;
   }
 
@@ -858,8 +873,10 @@ export struct WorkspacePanel {
       }
       const absolute = await this.files.checkedPath(path);
       if (kind === 'export') {
-        await exportFile(context, absolute, this.fileName(path),
+        const owner = this.deliveryOwner(path);
+        const exported = await exportFile(context, absolute, this.fileName(path),
           aiAssistedFile(await this.app.exportSnapshot(), this.ownerWorkspaceId, path));
+        if (exported && owner) { experiencePlan.action(owner, 'exportedFile'); }
       }
       if (kind === 'share') { await shareFile(context, absolute, this.fileName(path)); }
     } catch (error) { if (this.previewing) { this.previewError = this.mutationError(error as Error); } else { this.error = this.mutationError(error as Error); } }

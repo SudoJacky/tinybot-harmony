@@ -87,7 +87,7 @@ class BoundModel implements ModelSession {
       }
     }
     const response = await this.provider.stream({ baseUrl: this.baseUrl, model: this.model, apiKey: key, onDispatch: this.onDispatch,
-      usageOrigin: origin,
+      onUsage: options?.onUsage, usageOrigin: origin,
       messages: messages, tools: tools, maxOutputTokens: maxOutput,
       reasoning: this.reasoning, requestUsage: this.requestUsage }, cancellation,
       (text) => guard.pushText(text), options?.onReasoning);

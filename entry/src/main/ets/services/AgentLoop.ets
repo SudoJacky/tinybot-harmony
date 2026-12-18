@@ -1,3 +1,4 @@
+import { AttemptMetric, RunTrace } from '../model/ExperienceMetrics';
 import { ToolFailure } from '../model/ToolFailure';
 import { uiParts } from '../model/InteractiveUi';
 import { t } from '../model/I18n';
@@ -55,6 +56,8 @@ export interface LoopEvent {
 }
 
 export interface LoopObserver {
+  trace?: RunTrace;
+  toolDurations?: Map<ToolExecution, number>;
   waitForExecution?: (cancellation: Cancellation) => Promise<void>;
   refreshToolResult?: (call: ToolCall, output: string, cancellation: Cancellation) => Promise<string>;
   toolActivity?: (requestId: string, activity: UsageToolActivity) => void;
@@ -94,6 +97,7 @@ export async function runAgentLoop(context: LoopContext, cancellation: Cancellat
   let recoveryAttempted = false;
   try {
     for (let round = 0; round < limit; round++) {
+      if (observer.trace) { observer.trace.phase = 'preparing'; }
       await observer.waitForExecution?.(cancellation);
       cancellation.check();
       const pending = observer.steering?.peek();
@@ -118,6 +122,9 @@ export async function runAgentLoop(context: LoopContext, cancellation: Cancellat
       const step: AgentStep = { content: '', tools: [], steering: input, runtimeContext: prepared?.runtimeContext,
         uiValidation: 'pending', context: prepared?.context };
       turn.steps = turn.steps.concat([step]);
+      const trace = observer.trace;
+      const attempts: AttemptMetric[] | undefined = trace ? [] : undefined;
+      if (trace && attempts) { trace.phase = 'model'; trace.attempts.set(step, attempts); }
       observer.event({ type: 'step_start', step: round });
       if (input) {
         repeatReminder.reset();
@@ -141,6 +148,12 @@ export async function runAgentLoop(context: LoopContext, cancellation: Cancellat
             observer.event({ type: 'text_delta', step: round, delta: text });
           }, {
             usageStep: round + 1,
+            onUsage: attempts ? (usage) => {
+              const tokens = usage.tokens;
+              attempts.push({ status: usage.status, durationMs: usage.durationMs, firstTokenMs: usage.firstTokenMs,
+                tokens: tokens ? { input: tokens.input, output: tokens.output, cached: tokens.cached,
+                  cacheWrite: tokens.cacheWrite, reasoning: tokens.reasoning } : undefined });
+            } : undefined,
             onReasoning: (text: string) => {
               if (!acceptingText || cancellation.cancelled) { return; }
               step.reasoningContent = (step.reasoningContent || '') + text;
@@ -238,6 +251,7 @@ export async function runAgentLoop(context: LoopContext, cancellation: Cancellat
         }
         throw new Error(t("已达到本轮 {0} 次模型调用上限，执行已停止。你可以继续发送指令。", [limit]));
       }
+      if (trace) { trace.phase = 'tools'; }
       await executeToolBatch(step, round, context.tools, context.tools.definitions(), cancellation, observer, context.toolExecution);
       await observer.waitForExecution?.(cancellation);
       step.toolReminder = repeatReminder.observe(step);

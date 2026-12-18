@@ -214,12 +214,14 @@ restoredPrefs.savePanelSelection();
 assert.equal(desktopPrefs.panelSelection(), undefined);
 
 
+const previewActions = [];
 const Page = probe('pages/Index', 'Index', ['hasPreview', 'detailOpen', 'compactDetailLauncher', 'openConversationDetails', 'launcherInset', 'workbench', 'windowChanged', 'openFiles', 'openImageFile', 'openPreview', 'closePreview', 'previewPresenceChanged', 'onBackPress',
   'beginResize', 'resizeHistory', 'resizeDetail', 'endResize', 'openDetailTab', 'removeDetailTab', 'closeDetailTab',
   'workspaceClosed', 'toggleDetailPane', 'currentDetailTab', 'detailTabVisible', 'detailTabsAvailable',
   'detailTabPresent', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'changeDetailLayout', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
   'saveDetailSelection', 'restoreDetailSelection', 'addFilesTab', 'handleWorkbenchEscape', 'selectDetailTab'],
-  { WorkbenchLayout, LAUNCHER_WIDTH: 320, LAUNCHER_GAP: 12, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
+  { experiencePlan: { action: (...args) => previewActions.push(args) },
+    WorkbenchLayout, LAUNCHER_WIDTH: 320, LAUNCHER_GAP: 12, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
 assert.equal(typeof Page.prototype.detailTabsAvailable, 'function', 'Tab availability is part of the emitted page');
 const draft = { text: 'unsent input', attachments: ['image'] }, active = { id: 'thread', draft, messages: [] };
 const session = {}, browser = {};
@@ -260,6 +262,7 @@ for (const width of [840, 400, 1200, 900, 600, 1600]) {
 assert.equal(page.onBackPress(), true); assert.equal(page.workspaceCloseRequest, 1);
 assert.equal(page.workspaceOpen, true, 'Back delegates to the editor so unsaved changes cannot be dropped');
 page.openPreview('message', 'preview'); assert.equal(page.hasPreview(), true);
+assert.deepEqual(previewActions, [['message', 'openedPreview']]);
 active.id = 'other'; assert.equal(page.hasPreview(), false, 'Preview cannot leak into another conversation');
 active.id = 'thread'; assert.equal(page.onBackPress(), true);
 assert.equal(page.previewVisible, false); assert.equal(page.previewId, 'preview', 'Keep outgoing preview data until its exit finishes');

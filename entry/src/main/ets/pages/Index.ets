@@ -1,3 +1,5 @@
+import { ExperienceDialog } from '../views/ExperienceDialog';
+import { experiencePlan } from '../services/ExperiencePlan';
 import { LinuxWebOptions } from '../services/LinuxWeb';
 import { DeviceGroup } from '../services/DeviceGroup';
 import { CollaborationHistoryEntry, GroupDevice } from '../model/DeviceCollaboration';
@@ -244,6 +246,7 @@ struct Index {
   private desktopCommandsDialog?: CustomDialogController;
   private chosenDesktopCommand?: DesktopCommandItem;
   @State private historyProjectSheetOpen: boolean = false;
+  private experienceDialog?: CustomDialogController;
   private announcementDialog?: CustomDialogController;
   private receiving: boolean = false;
   private ratingOpen: boolean = false;
@@ -321,6 +324,7 @@ struct Index {
   private startBusiness(): void {
     if (!this.privacy.allowed) { return; }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    experiencePlan.initialize(context);
     this.account.onForeground(context);
     const starting = !this.session;
     if (!this.session) {
@@ -416,12 +420,34 @@ struct Index {
     } finally { this.recoveryBusy = false; }
   }
 
+  private offerExperience(): void {
+    if (!experiencePlan.pending || !this.canOfferReview(this.app.active.id) || !this.app.canNavigate) { return; }
+    const width = WorkbenchLayout.dialogWidth(this.windowWidth);
+    try {
+      this.experienceDialog = new CustomDialogController({
+        builder: ExperienceDialog({}), systemMaterial: this.appearance.surface, autoCancel: false,
+        alignment: DialogAlignment.Center, width: width > 0 ? width : undefined,
+        onDidAppear: () => {
+          if (!this.privacy.allowed || !experiencePlan.pending) { this.experienceDialog?.close(); return; }
+          // An interrupted invitation counts as shown, never as consent.
+          try { experiencePlan.decide(false); }
+          catch (error) { Diagnostics.log('error', 'experience', 'mark_shown_failed', undefined, error as Error); }
+        },
+        onDidDisappear: () => { this.experienceDialog = undefined; }
+      });
+      this.experienceDialog.open();
+    } catch (error) {
+      this.experienceDialog = undefined;
+      Diagnostics.log('error', 'experience', 'present_failed', undefined, error as Error);
+    }
+  }
+
   private offerAnnouncement(): void {
     if (!this.privacy.allowed || !this.foreground || !this.app.ready || !this.onboardingChecked || this.startupBackupChecking || this.startupBackupDialog ||
       this.paths.size() > 0 || this.detailTabs.includes('browser') || this.showToolScope || this.desktopCommandsOpen || this.ratingOpen ||
-      this.reviewDialog || this.announcementDialog) { return; }
+      this.reviewDialog || this.announcementDialog || this.experienceDialog) { return; }
     const item = announcements.pending();
-    if (!item) { return; }
+    if (!item) { this.offerExperience(); return; }
     // Tablets and wide windows follow the window width; 0 keeps the platform default.
     const width = WorkbenchLayout.dialogWidth(this.windowWidth);
     try {
@@ -486,7 +512,7 @@ struct Index {
       !this.onboardingActive && !this.startupBackupDialog && !this.startupBackupRestoring && !this.receiving && !this.launching && !ShareInbox.peek() &&
       !this.drawerOpen && !this.drawerDragging && !this.detailPaneOpen && !this.detailTabs.includes('browser') && !this.showToolScope && !this.desktopCommandsOpen &&
       !this.voiceRequest && !this.approval.title && !this.approval.form && !this.ratingOpen &&
-      !this.announcementDialog && !announcements.loading && !announcements.pending();
+      !this.experienceDialog && !this.announcementDialog && !announcements.loading && !announcements.pending();
   }
 
   private offerReviewInvitation(threadId: string): void {
@@ -565,6 +591,7 @@ struct Index {
   private privacyChanged(): void {
     if (this.privacyAllowed) { this.startBusiness(); }
     else {
+      this.experienceDialog?.close(); experiencePlan.suspend();
       this.remoteChat.close();
       this.deviceGroup.disable();
       this.panelUpdates?.setActive(false);
@@ -610,7 +637,7 @@ struct Index {
   private canOfferStartupBackup(): boolean {
     return !this.reviewDisposed && this.privacy.allowed && this.foreground && this.app.ready && this.app.canNavigate &&
       !this.app.busy && !this.receiving && !this.launching && !ShareInbox.peek() && !this.providerEditorActive &&
-      !this.announcementDialog && !this.reviewDialog && (this.paths.size() === 0 || this.onboardingActive) &&
+      !this.experienceDialog && !this.announcementDialog && !this.reviewDialog && (this.paths.size() === 0 || this.onboardingActive) &&
       this.startupBackup !== undefined && this.startupBackup.untouched(this.app.startupBackupCandidate);
   }
 
@@ -1222,7 +1249,7 @@ struct Index {
   private runNavigationShortcut(action: NavigationShortcut): void {
     if (!this.foreground || !this.app.ready || this.paths.size() > 0 || this.onboardingActive ||
       this.showToolScope || this.keyboardShortcutsOpen || this.historyProjectSheetOpen || this.startupBackupDialog || this.startupBackupRestoring ||
-      this.announcementDialog || this.reviewDialog || this.ratingOpen || this.drawerDragging) { return; }
+      this.experienceDialog || this.announcementDialog || this.reviewDialog || this.ratingOpen || this.drawerDragging) { return; }
     switch (action) {
       case 'new-chat':
         this.createChat(this.desktop && !this.remoteChat.device ? this.app.activeProject?.id : undefined);
@@ -1277,7 +1304,7 @@ struct Index {
   private desktopCommandsAvailable(): boolean {
     return this.largeScreen && this.foreground && this.app.ready && this.privacyAllowed && this.paths.size() === 0 &&
       !this.onboardingActive && !this.showToolScope && !this.keyboardShortcutsOpen && !this.historyProjectSheetOpen &&
-      !this.startupBackupDialog && !this.startupBackupRestoring && !this.announcementDialog && !this.reviewDialog &&
+      !this.startupBackupDialog && !this.startupBackupRestoring && !this.experienceDialog && !this.announcementDialog && !this.reviewDialog &&
       !this.ratingOpen && !this.drawerDragging;
   }
 
@@ -1469,6 +1496,7 @@ struct Index {
     event.stopPropagation();
   }
   private openPreview(messageId: string, previewId: string): void {
+    experiencePlan.action(messageId, 'openedPreview');
     this.previewThreadId = this.app.active.id; this.previewMessageId = messageId; this.previewId = previewId; this.previewVisible = true;
     this.openDetailTab('preview');
   }
@@ -1778,6 +1806,7 @@ struct Index {
     this.privacy.onPageHide();
     this.panelUpdates?.setActive(false);
     autoCloudBackup.dispose();
+    this.experienceDialog?.close();
     this.reviewDisposed = true; this.closeReviewInvitation(); this.startupBackupDialog?.close();
     this.closeAnnouncement();
     this.keyboardShortcutsDialog?.close();

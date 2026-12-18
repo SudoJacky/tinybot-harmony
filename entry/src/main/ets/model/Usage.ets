@@ -1,5 +1,6 @@
+import { RunTrace, TurnSnapshot, TurnAction } from './ExperienceMetrics';
 import { EventFrames } from './EventFrames';
-import { ContextDiagnostics } from './Agent';
+import { AgentTurn, ToolExecution, ContextDiagnostics } from './Agent';
 export interface TokenUsage { input: number; output: number; cached?: number; reasoning?: number; cacheWrite?: number; }
 export interface UsageOrigin {
   threadId?: string; threadTitle?: string; turnId?: string; turnLabel?: string;
@@ -10,7 +11,17 @@ export interface UsageToolActivity {
   id: string; name: string; status: string; startedAt: number; durationMs: number;
   skill?: string; server?: string; remoteTool?: string;
 }
+export interface RunMetrics {
+  snapshot?: TurnSnapshot;
+  trace?: RunTrace;
+  answerId?: string;
+  model: string;
+  durations: Map<ToolExecution, number>;
+}
+export type FinishRun = (status: string, turn: AgentTurn, failure?: Error, metrics?: RunMetrics) => void;
 export interface UsageRecorder {
+  action?(id: string, action: TurnAction): void;
+  beginRun?(): FinishRun | undefined;
   recordTool(requestId: string, activity: UsageToolActivity): void;
   recordContext?(sessionId: string, diagnostics: ContextDiagnostics): void;
 }

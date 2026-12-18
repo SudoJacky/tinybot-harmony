@@ -1,3 +1,4 @@
+import { captureTurn } from '../model/ExperienceMetrics';
 import { CollaborationControls, CollaborationOptions, CollaborationThread, CollaborationOutput, CollaborationMessage, CollaborationTool } from '../model/DeviceCollaboration';
 import { commitBackupKeys } from './BackupKeyRestore';
 import { cloudConfiguration } from '../model/CloudConfiguration';
@@ -1510,7 +1511,9 @@ export class SessionService {
     status.error = '';
     try {
       if (thread.id !== threadId || !source) { throw new Error(t('消息版本已变更，请重试。')); }
+      const prior = source.role === 'assistant' ? source : thread.messages[thread.messages.indexOf(source) + 1];
       start = replaceTurnPath(thread, source, version);
+      if (prior) { this.runtime.recordAction(prior.id, 'switchedVersion'); }
     } catch (error) {
       status.error = (error as Error).message;
       this.resources.reportError('mutation_failed', error as Error, { threadId: threadId, messageId: id });
@@ -1949,7 +1952,9 @@ export class SessionService {
     const fallbackTitle = thread.title;
     let start = thread.messages.length;
     if (revision) {
+      const prior = revision.priorAnswer || thread.messages[thread.messages.indexOf(revision.prompt) + 1];
       start = revision.priorAnswer ? replaceTurnPath(thread, revision.priorAnswer, [answer]) : replaceTurnPath(thread, revision.prompt, [user, answer]);
+      if (prior) { execution.runtime.recordAction(prior.id, revision.priorAnswer ? 'regenerated' : 'edited'); }
     } else { thread.messages = thread.messages.concat([user, answer]); }
     if (queuedId) { thread.pendingInputs = (thread.pendingInputs || []).filter((item: PendingInput) => item.id !== queuedId); }
     else if (!revision) { thread.draft = ''; }
@@ -2009,7 +2014,16 @@ export class SessionService {
       const prompt = this.chatPrompt(thread, config, input);
       const tools = this.chatTools(thread, selected, this.tools(thread, selected, false));
       let dispatched = false;
-      await execution.runtime.run({ sessionId: thread.id, config: config, messages: [], tools: tools, toolSelection: selection,
+      await execution.runtime.run({ sessionId: thread.id, answerId: answer.id, config: config, messages: [], tools: tools, toolSelection: selection,
+        snapshot: () => captureTurn({
+          user: user, config: config, profile: this.providerProfiles.find((item) => item.id === config.providerId),
+          source: thread.subagent ? 'team_task' : sideChat ? 'side_chat' : queuedId ? 'queue' : 'conversation',
+          depth: Math.floor(thread.messages.length / 2), project: !!thread.projectId, skill: selected,
+          approvalMode: toolApprovalMode(thread.toolApprovalMode),
+          revision: revision?.priorAnswer ? 'regenerate' : revision ? 'edit' : 'new',
+          extensions: this.extensions, readOnly: readOnly, autoMemory: options.autoMemory, agentMode: selection.agentMode || 'full',
+          mcpServerCount: (this.data.productivity?.servers || []).filter((server) => server.enabled && !thread.disabledMcpIds?.includes(server.id)).length
+        }),
         onDispatch: sendMark ? () => {
           if (!dispatched) { dispatched = true; Diagnostics.end('send.requestDispatched', sendMark); }
         } : undefined,
@@ -2169,6 +2183,7 @@ export class SessionService {
       this.resources.reportError('interactive_failed', this.status.error, { threadId: threadId, messageId: messageId, surfaceId: key });
       throw new Error(this.status.error || t('当前无法保存，请等待任务结束后重试。'));
     }
+    this.runtime.recordAction(messageId, 'interacted');
     if (prompt) {
       // Keep the existing composer draft and attachments; this is a distinct user event.
       if (!this.canMutate || this.data.activeThreadId !== threadId) { throw new Error(t('交互状态已保存，请稍后重新提交。')); }
@@ -2241,6 +2256,7 @@ export class SessionService {
       await this.commitPreferences(candidate);
     }, 'preferences');
     if (!saved) { throw new Error(this.status.error || t("当前无法保存，请等待任务结束后重试。")); }
+    if (added) { this.runtime.recordAction(messageId, 'savedMemory'); }
     return added;
   }
 

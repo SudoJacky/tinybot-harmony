@@ -1,3 +1,5 @@
+import { TurnAction } from '../model/ExperienceMetrics';
+import { experiencePlan } from './ExperiencePlan';
 import { BrowserPreview } from '../model/BrowserPreview';
 import { ProviderEffects } from './providers/Provider';
 import { PresentTools } from './PresentTools';
@@ -44,7 +46,7 @@ import { NativeOrchestrationExecutor } from './NativeOrchestrationExecutor';
 import { WebUiPreflight } from './WebUiPreflight';
 import { InteractionTools } from './InteractionTools';
 import { UsageLedger } from './UsageLedger';
-import { UsageRecorder, UsageToolActivity, RequestUsage } from '../model/Usage';
+import { FinishRun, UsageRecorder, UsageToolActivity, RequestUsage } from '../model/Usage';
 import { ModelMessage, ContextDiagnostics } from '../model/Agent';
 import { Cancellation } from './Cancellation';
 import { RuleTools } from './RuleTools';
@@ -94,6 +96,8 @@ class NativeProviderEffects implements ProviderEffects {
 }
 
 class NativeUsageRecorder implements UsageRecorder {
+  action(id: string, action: TurnAction): void { experiencePlan.action(id, action); }
+  beginRun(): FinishRun | undefined { return experiencePlan.begin(); }
   recordTool(id: string, activity: UsageToolActivity): void { UsageLedger.recordTool(id, activity); }
   recordContext(id: string, diagnostics: ContextDiagnostics): void {
     if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'context', 'inspected', { sessionId: id, tokens: diagnostics.tokens, budget: diagnostics.inputBudget, tools: diagnostics.toolTokens, messages: diagnostics.historyTokens }); }

@@ -103,7 +103,7 @@ export class ProtocolProvider implements ModelProvider {
           const record: RequestUsage = { id: usageId, provider: this.info.id, model: input.model, origin: input.usageOrigin,
             startedAt: startedAt, durationMs: Date.now() - startedAt, firstTokenMs: firstToken === undefined ? undefined : firstToken - startedAt,
             status: error ? cancellation.cancelled ? 'cancelled' : 'failed' : 'complete', tokens: usage.result() };
-          this.effects.recordUsage(record); if (result) { result.usage = record; }
+          this.effects.recordUsage(record); input.onUsage?.(record); if (result) { result.usage = record; }
           if (error && !cancellation.cancelled) { Diagnostics.log('error', 'network', 'request_failed',
             { operationId: diagnosticId, http: responseCode, elapsedMs: record.durationMs }, error); }
           if (Diagnostics.acceptsLog('info')) { Diagnostics.log('info', 'network', 'request_end', { operationId: diagnosticId, elapsedMs: record.durationMs, firstTokenMs: record.firstTokenMs, outputTokens: record.tokens?.output, bytes: receivedBytes, http: responseCode, failed: error !== undefined, cancelled: cancellation.cancelled }); };

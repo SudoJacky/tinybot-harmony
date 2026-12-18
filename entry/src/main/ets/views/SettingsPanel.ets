@@ -1,3 +1,4 @@
+import { ExperienceSettings } from './ExperienceDialog';
 import { PageStyles } from '../common/PageStyles';
 import { FrameCallback } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -341,6 +342,8 @@ export struct SettingsPanel {
             RowDivider({ inset: 58 })
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('备份与恢复'), compId: 'open-backup', icon: $r('sys.symbol.folder_badge_plus'),
               disabled: !this.canEdit(), onTap: () => this.onBackup() })
+            RowDivider({ inset: 58 })
+            ExperienceSettings({ highlighted: this.searchTarget === 'experience-plan' })
           }
         }
         }
