@@ -342,10 +342,9 @@ export struct SettingsPanel {
             RowDivider({ inset: 58 })
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('备份与恢复'), compId: 'open-backup', icon: $r('sys.symbol.folder_badge_plus'),
               disabled: !this.canEdit(), onTap: () => this.onBackup() })
-            RowDivider({ inset: 58 })
-            ExperienceSettings({ highlighted: this.searchTarget === 'experience-plan' })
           }
         }
+        ExperienceSettings({ highlighted: this.searchTarget === 'experience-plan' }).margin({ top: Space.lg })
         }
         if (!this.section || this.section === 'help') {
         if (!this.titled) { SectionHeader({ title: t('帮助与关于') }) }

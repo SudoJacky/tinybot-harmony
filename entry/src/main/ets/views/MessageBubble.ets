@@ -642,10 +642,12 @@ export struct MessageBubble {
   @Builder
   feedbackMenu() {
     Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('回答不错'), icon: $r('sys.symbol.hand_thumbsup'),
+      MenuItem(() => materialMenuContent.bind(this)({ label: this.experience.feedback(this.message.id) === 'good' ? t('取消好评') : t('回答不错'),
+        icon: $r('sys.symbol.hand_thumbsup'),
         selected: this.experience.feedback(this.message.id) === 'good' }))
         .id('feedback-good-' + this.message.id).onClick(() => this.rateAnswer(this.message.id, 'good'))
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('回答不佳'), icon: $r('sys.symbol.hand_thumbsdown'),
+      MenuItem(() => materialMenuContent.bind(this)({ label: this.experience.feedback(this.message.id) === 'bad' ? t('取消差评') : t('回答不佳'),
+        icon: $r('sys.symbol.hand_thumbsdown'),
         selected: this.experience.feedback(this.message.id) === 'bad' }))
         .id('feedback-bad-' + this.message.id).onClick(() => this.rateAnswer(this.message.id, 'bad'))
     }
@@ -658,13 +660,12 @@ export struct MessageBubble {
         SymbolGlyph(this.experience.feedback(this.message.id) === 'good' ? $r('sys.symbol.hand_thumbsup_fill') : $r('sys.symbol.hand_thumbsdown_fill'))
           .fontSize(this.desktop ? 16 : 18).fontColor([this.appearance.accent])
       } else {
-        Row() {
-          SymbolGlyph($r('sys.symbol.hand_thumbsup')).fontSize(13).fontColor([$r('app.color.text_secondary')]).translate({ y: -3 })
-          SymbolGlyph($r('sys.symbol.hand_thumbsdown')).fontSize(13).fontColor([$r('app.color.text_secondary')]).translate({ y: 3 })
-        }
+        SymbolGlyph($r('sys.symbol.hand_thumbsup')).fontSize(this.desktop ? 16 : 18)
+          .fontColor([$r('app.color.text_secondary')])
       }
     }.id('feedback-' + this.message.id).width(this.desktop ? 32 : 36).height(this.desktop ? 32 : 44)
       .padding(0).borderRadius(8).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
       .accessibilityText(this.experience.feedback(this.message.id) === 'good' ? t('回答不错') : this.experience.feedback(this.message.id) === 'bad' ? t('回答不佳') : t('评价回答'))
       .bindTips(t('评价回答'), { appearingTime: 550 })
       .bindMenu(this.feedbackMenu, { systemMaterial: this.appearance.menu, mask: false })

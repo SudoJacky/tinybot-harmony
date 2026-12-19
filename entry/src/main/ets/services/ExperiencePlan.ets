@@ -7,22 +7,21 @@ import { Diagnostics } from '../model/Diagnostics';
 import { buildReport, measureTurn, ResponseRating, TurnMetric } from '../model/ExperienceReport';
 import { TurnAction } from '../model/ExperienceMetrics';
 import { readAppInformation } from './AppInformation';
+import { ExperienceDelivery, SendTurn, TurnEvent } from './ExperienceDelivery';
+import { t } from '../model/I18n';
 
 const JOINED: string = 'local-memory-v4';
+const SHARING: string = 'push-summary-v1';
 const LIMIT: number = 200;
-interface MemoryTurn { answerId: string; turn: TurnMetric; }
-
-// Each event is a complete replacement. A future consumer can ignore older revisions.
-// No transport is installed. Enabling transmission requires separate informed consent.
-export interface TurnEvent {
-  schema: number;
-  version: string;
-  turn: TurnMetric;
-}
+interface MemoryTurn { answerId: string; turn: TurnMetric; key?: string; }
 
 @Observed
 export class ExperiencePlan {
   enabled: boolean = false;
+  sharing: boolean = false;
+  uploadError: string = '';
+  private send?: SendTurn;
+  private delivery?: ExperienceDelivery;
   pending: boolean = false;
   error: string = '';
   private store?: preferences.Preferences;
@@ -33,8 +32,9 @@ export class ExperiencePlan {
 
   constructor(observe?: (event: TurnEvent) => void) { this.observe = observe; }
 
-  initialize(context: common.Context): void {
+  initialize(context: common.Context, send?: SendTurn): void {
     if (this.store) { return; }
+    this.send = send;
     try {
       const store = preferences.getPreferencesSync(context, { name: 'tinybot-experience' });
       const saved = store.getSync('plan', '') as string;
@@ -44,9 +44,10 @@ export class ExperiencePlan {
         store.clearSync();
         store.flushSync();
         this.pending = true;
-      } else if (saved === JOINED) {
+      } else if (saved === JOINED || saved === SHARING) {
         this.version = readAppInformation().versionName;
         this.enabled = true;
+        this.configureDelivery(saved === SHARING);
       } else if (saved === '' || saved === 'off') { this.pending = saved === ''; }
       else { throw new Error('Invalid experience consent'); }
       this.error = '';
@@ -58,6 +59,8 @@ export class ExperiencePlan {
   }
 
   suspend(): void {
+    this.configureDelivery(false);
+    this.send = undefined;
     this.generation++;
     this.recent = [];
     this.enabled = false;
@@ -66,21 +69,39 @@ export class ExperiencePlan {
     this.version = '';
   }
 
-  decide(join: boolean): void {
+  private configureDelivery(value: boolean): void {
+    this.delivery?.stop();
+    this.delivery = undefined;
+    this.sharing = false;
+    this.uploadError = '';
+    for (const item of this.recent) { item.key = undefined; }
+    if (value && this.send) {
+      this.delivery = new ExperienceDelivery(this.send, () => {
+        this.uploadError = t('部分体验统计未能上传，本地报告仍可导出。');
+      });
+      this.sharing = true;
+    }
+  }
+
+  decide(join: boolean, share: boolean = false): void {
     const store = this.store;
     if (!store) { throw new Error(this.error || 'Experience preferences unavailable'); }
+    if (share && (!join || !this.send)) { throw new Error('Experience upload unavailable'); }
     const version = join ? readAppInformation().versionName : '';
     const previous = store.getSync('plan', '');
     try {
-      store.putSync('plan', join ? JOINED : 'off');
+      store.putSync('plan', share ? SHARING : join ? JOINED : 'off');
       store.flushSync();
     } catch (error) {
       store.putSync('plan', previous);
       Diagnostics.log('error', 'experience', 'save_failed', undefined, error as Error);
       throw error as Error;
     }
-    this.generation++;
-    this.recent = [];
+    if (!this.enabled || !join) {
+      this.generation++;
+      this.recent = [];
+    }
+    this.configureDelivery(share);
     this.version = version;
     this.enabled = join;
     this.pending = false;
@@ -116,8 +137,12 @@ export class ExperiencePlan {
 
   private emit(turn: TurnMetric): void {
     turn.revision = (turn.revision || 0) + 1;
-    if (!this.observe) { return; }
     const event: TurnEvent = { schema: 4, version: this.version, turn: turn };
+    if (this.delivery) {
+      const key = this.recent.find((item) => item.turn.turnId === turn.turnId)?.key;
+      if (key) { this.delivery.enqueue(event, key); }
+    }
+    if (!this.observe) { return; }
     try { this.observe(JSON.parse(JSON.stringify(event)) as TurnEvent); }
     catch (error) {
       this.error = (error as Error).message;
@@ -134,13 +159,16 @@ export class ExperiencePlan {
   begin(): FinishRun | undefined {
     if (!this.enabled) { return undefined; }
     const generation = this.generation;
+    const delivery = this.delivery;
     const start = Date.now();
     return (status: string, turn: AgentTurn, failure?: Error, metrics?: RunMetrics): void => {
       if (!this.enabled || generation !== this.generation) { return; }
       try {
         const result = measureTurn(status, Date.now() - start, turn, failure, metrics);
         result.turnId = util.generateRandomUUID();
-        this.recent = this.recent.slice(1 - LIMIT).concat([{ answerId: metrics?.answerId || '', turn: result }]);
+        // Only turns begun and completed under the same upload consent may be sent or revised.
+        const key = delivery && delivery === this.delivery ? util.generateRandomUUID() : undefined;
+        this.recent = this.recent.slice(1 - LIMIT).concat([{ answerId: metrics?.answerId || '', turn: result, key: key }]);
         this.emit(result);
       } catch (error) {
         this.error = (error as Error).message;

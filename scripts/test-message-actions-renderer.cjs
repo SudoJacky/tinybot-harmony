@@ -237,6 +237,7 @@ copyFeedback().catch(error => { console.error(error); process.exitCode = 1; });
 
 globals.Menu = noUi;
 globals.MenuItem = Button;
+globals.materialMenuContent = item => item;
 for (const desktop of [false, true]) {
   effects.clear(); buttons.clear(); glyphs.clear();
   let rating = '';
@@ -256,6 +257,10 @@ for (const desktop of [false, true]) {
     button('feedback-' + vote + '-reply').onClick();
     rerun([...effects.keys()]);
     assert.equal(trigger.accessibilityText, label);
+    const good = button('feedback-good-reply').create();
+    const bad = button('feedback-bad-reply').create();
+    assert.equal(good.label, rating === 'good' ? '取消好评' : '回答不错');
+    assert.equal(bad.label, rating === 'bad' ? '取消差评' : '回答不佳');
   }
 }
 console.log('PASS phone and desktop reply feedback menu, rating changes and undo.');

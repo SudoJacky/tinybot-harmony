@@ -1,5 +1,6 @@
 import { ExperienceDialog } from '../views/ExperienceDialog';
 import { experiencePlan } from '../services/ExperiencePlan';
+import { pushExperienceTurn } from '../services/ExperienceHttp';
 import { LinuxWebOptions } from '../services/LinuxWeb';
 import { DeviceGroup } from '../services/DeviceGroup';
 import { CollaborationHistoryEntry, GroupDevice } from '../model/DeviceCollaboration';
@@ -324,7 +325,7 @@ struct Index {
   private startBusiness(): void {
     if (!this.privacy.allowed) { return; }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    experiencePlan.initialize(context);
+    experiencePlan.initialize(context, pushExperienceTurn);
     this.account.onForeground(context);
     const starting = !this.session;
     if (!this.session) {
