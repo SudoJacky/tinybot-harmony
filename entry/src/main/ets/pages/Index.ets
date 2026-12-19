@@ -431,9 +431,6 @@ struct Index {
         alignment: DialogAlignment.Center, width: width > 0 ? width : undefined,
         onDidAppear: () => {
           if (!this.privacy.allowed || !experiencePlan.pending) { this.experienceDialog?.close(); return; }
-          // An interrupted invitation counts as shown, never as consent.
-          try { experiencePlan.decide(false); }
-          catch (error) { Diagnostics.log('error', 'experience', 'mark_shown_failed', undefined, error as Error); }
         },
         onDidDisappear: () => { this.experienceDialog = undefined; }
       });
