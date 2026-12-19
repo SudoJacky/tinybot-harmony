@@ -13,11 +13,30 @@ const RETIRED_BUILTIN_VERSIONS: Map<string, string[]> = new Map<string, string[]
 export function isRetiredBuiltinSkill(skill: SkillData, seeded: string[]): boolean {
   const versions = RETIRED_BUILTIN_VERSIONS.get(skill.name);
   if (!versions || !seeded.includes(skill.name) || skill.source || skill.files.length > 0) { return false; }
+  return versions.includes(versionOf(skill.document));
+}
+
+function versionOf(text: string): string {
   let hash = 2166136261;
-  for (let index = 0; index < skill.document.length; index++) {
-    hash = Math.imul(hash ^ skill.document.charCodeAt(index), 16777619);
+  for (let index = 0; index < text.length; index++) {
+    hash = Math.imul(hash ^ text.charCodeAt(index), 16777619);
   }
-  return versions.includes(skill.document.length + ':' + (hash >>> 0));
+  return text.length + ':' + (hash >>> 0);
+}
+
+// Upgrade only unchanged bundles whose tool instructions have become obsolete.
+function usesLegacyTools(skill: SkillData): boolean {
+  if (skill.source || !['widget', 'canvas', 'linux'].includes(skill.name)) { return false; }
+  const fingerprint = versionOf(skill.document + skill.files.map((file) => file.path + file.content).join(''));
+  if (skill.name === 'linux') {
+    return ['5636:2618695986', '6940:1252206748', '20994:1138338823'].includes(fingerprint);
+  }
+  const version = skill.name === 'widget' ? '64267:2911656381' : '4446:2457096279';
+  return fingerprint === version;
+}
+
+function skillSize(document: string, files: SkillFile[]): number {
+  return document.length + files.reduce((sum, file) => sum + file.content.length, 0);
 }
 
 // Called on the detached startup snapshot. Persist the installation record with the documents.
@@ -28,19 +47,24 @@ export function seedBuiltinSkills(settings: ExtensionSettings): boolean {
   const remaining = settings.skills.filter((skill) => !isRetiredBuiltinSkill(skill, seeded));
   let changed = remaining.length !== settings.skills.length;
   if (changed) { settings.skills = remaining; }
-  let total = settings.skills.reduce((sum, skill) => sum + skill.document.length +
-    skill.files.reduce((size, file) => size + file.content.length, 0), 0);
+  let total = settings.skills.reduce((sum, skill) => sum + skillSize(skill.document, skill.files), 0);
   for (const entry of BUILTIN_SKILL_DOCUMENTS) {
-    if (seeded.includes(entry.name)) { continue; }
-    if (!settings.skills.some((skill) => skill.name === entry.name)) {
-      const size = entry.document.length + entry.files.reduce((sum, file) => sum + file.content.length, 0);
-      // Leave pending entries available for a later start when the user has freed capacity.
-      if (total + size > MAX_SKILL_TOTAL) { continue; }
-      const skill = parseSkill(entry.document);
-      skill.files = entry.files.map((file): SkillFile => ({ path: file.path, content: file.content }));
-      settings.skills.push(skill); total += size;
+    const existing = settings.skills.find((skill) => skill.name === entry.name);
+    const installed = seeded.includes(entry.name);
+    if (installed && (!existing || !usesLegacyTools(existing))) { continue; }
+    if (!installed && existing) {
+      seeded.push(entry.name); changed = true; continue;
     }
-    seeded.push(entry.name); changed = true;
+    const delta = skillSize(entry.document, entry.files) - (existing ? skillSize(existing.document, existing.files) : 0);
+    // Retry pending installations and upgrades when the user frees capacity.
+    if (total + delta > MAX_SKILL_TOTAL) { continue; }
+    const skill = parseSkill(entry.document);
+    skill.files = entry.files.map((file): SkillFile => ({ path: file.path, content: file.content }));
+    if (existing) {
+      skill.enabled = existing.enabled;
+      settings.skills[settings.skills.indexOf(existing)] = skill;
+    } else { settings.skills.push(skill); seeded.push(entry.name); }
+    total += delta; changed = true;
   }
   if (changed) { settings.seededBuiltinSkills = seeded; }
   validateExtensions(settings);

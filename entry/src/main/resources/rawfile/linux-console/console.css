@@ -1,0 +1,92 @@
+:root {
+  color-scheme: dark;
+  background: #1c1e20;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  box-sizing: border-box;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+#terminal {
+  flex: 1;
+  min-height: 0;
+}
+
+#terminal, .xterm {
+  width: 100%;
+  height: 100%;
+}
+
+.xterm .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: #485467 transparent;
+}
+
+#latest {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #64736d;
+  border-radius: 50%;
+  background: #303d36;
+  color: #e7f5e9;
+  font: 22px/1 system-ui, sans-serif;
+  touch-action: manipulation;
+}
+
+#find:not([hidden]) {
+  order: -1;
+  align-self: flex-end;
+  flex: none;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(380px, 100%);
+  padding: 4px;
+  border: 1px solid #474f4e;
+  border-radius: 12px;
+  background: #282d2e;
+  box-shadow: 0 2px 6px #050c0633;
+  font: 12px system-ui, sans-serif;
+  color: #b7d9ca;
+}
+
+#find input, #find button {
+  background: transparent;
+  color: #f2f0eb;
+  border: 0;
+  border-radius: 8px;
+  font: 14px system-ui, sans-serif;
+  height: 36px;
+}
+
+#find input { flex: 1; padding: 0 8px; min-width: 0; caret-color: #9adbc5; }
+#find input::placeholder { color: #b4bebb; }
+#find-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#find button { width: 36px; cursor: pointer; font-size: 18px; padding: 0; touch-action: manipulation; }
+#find button:disabled { color: #7a8683; cursor: default; }
+#find button:enabled:hover, #find button:enabled:active { background: #ffffff17; }
+#find :focus-visible, #latest:focus-visible { outline: 2px solid #9adbc5; outline-offset: -2px; }
+
+@media (pointer: coarse) {
+  #find input, #find button { height: 44px; }
+  #find button { width: 44px; }
+}
+
+@media (min-width: 700px) {
+  body { padding: 10px 16px; }
+}

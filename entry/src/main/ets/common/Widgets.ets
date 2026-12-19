@@ -417,6 +417,7 @@ export struct Segmented {
   @State private thumbRight: number = 0;
   controlHeight: number = 36;
   labelSize: number = 14;
+  minLabelSize?: number;
   trackRadius: number = Radius.sm;
   gap: number = 0;
   thumbShadow: boolean = true;
@@ -507,7 +508,9 @@ export struct Segmented {
       Row({ space: this.gap }) {
         ForEach(this.options.map((_label: string, index: number): number => index), (index: number) => {
           Text(this.options[index]).fontFamily(this.appearance.fontFamily).id(this.optionIds[index] || this.compIdPrefix + '-' + index)
-            .fontSize(this.labelSize).layoutWeight(1).height('100%').textAlign(TextAlign.Center)
+            .fontSize(this.labelSize).minFontSize(this.minLabelSize).maxFontSize(this.minLabelSize ? this.labelSize : undefined)
+            .padding({ left: this.minLabelSize ? 4 : 0, right: this.minLabelSize ? 4 : 0 })
+            .layoutWeight(1).height('100%').textAlign(TextAlign.Center)
             .fontWeight(index === this.selected ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(index === this.selected ?
               this.accentThumb ? this.appearance.onAccentContainer : $r('app.color.text_primary') : $r('app.color.text_secondary'))

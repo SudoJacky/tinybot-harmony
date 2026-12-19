@@ -10,7 +10,8 @@ import { t } from '../model/I18n';
 import { CredentialStore } from './CredentialStore';
 import { ChannelDelegate, CollaborationChannel, COLLABORATION_PORT } from './CollaborationChannel';
 import { CollaborationSessions } from './CollaborationSessions';
-import { LanCollaborationCrypto, privateLanAddress, validDeviceKey } from './LanCollaborationCrypto';
+import { defaultLanAddress, privateLanAddress } from './LanAddress';
+import { LanCollaborationCrypto, validDeviceKey } from './LanCollaborationCrypto';
 import { decodePairingInvitation, encodePairingInvitation, pairingPin, PairingInvitation } from './PairingInvitation';
 
 interface StoredIdentity { pub: string; priv: string; }
@@ -130,15 +131,7 @@ export class DeviceGroup implements ChannelDelegate {
     if (this.refreshing || generation !== this.generation) { return; }
     this.refreshing = true;
     try {
-      const net = await connection.getDefaultNet();
-      let address = '';
-      if (net.netId > 0) {
-        const caps = await connection.getNetCapabilities(net);
-        if (caps.bearerTypes.includes(connection.NetBearType.BEARER_WIFI) || caps.bearerTypes.includes(connection.NetBearType.BEARER_ETHERNET)) {
-          const properties = await connection.getConnectionProperties(net);
-          address = properties.linkAddresses.find(item => privateLanAddress(item.address.address))?.address.address || '';
-        }
-      }
+      const address = await defaultLanAddress();
       if (generation !== this.generation || (address === this.address && (!address || this.server))) { return; }
       this.clearInvitation(); await this.stopListening();
       if (generation !== this.generation) { return; }

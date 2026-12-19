@@ -41,6 +41,7 @@ export struct ProviderEditorPanel {
   @State private modelError: string = '';
   @State private selectedModels: string[] = [];
   @State private modelQuery: string = '';
+  @State private editingAlias: string = '';
   private alive: boolean = true;
   private focusRequest: number = 0;
   private scroller: Scroller = new Scroller();
@@ -219,13 +220,31 @@ export struct ProviderEditorPanel {
 
   @Builder
   modelRow(id: string) {
-    Row({ space: 8 }) {
-      SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.appearance.accent])
-      Text(id).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1).fontColor($r('app.color.text_primary')).copyOption(CopyOptions.LocalDevice)
-      IconButton({ icon: $r('sys.symbol.xmark'), label: t('移除模型 {0}', [id]), compId: 'remove-model-' + id,
-        iconSize: 12, disabled: this.locked(), onTap: () => this.editor.removeModel(id) })
-    }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 4 })
+    Column() {
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.appearance.accent])
+        Text(id).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1).fontColor($r('app.color.text_primary')).copyOption(CopyOptions.LocalDevice)
+        Button(this.editingAlias === id ? t('完成') : t('别名')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.textSmall)
+          .id('edit-model-alias-' + id).accessibilityText(t('编辑 {0} 的别名', [id])).enabled(!this.locked())
+          .onClick(() => { this.editingAlias = this.editingAlias === id ? '' : id; })
+        IconButton({ icon: $r('sys.symbol.xmark'), label: t('移除模型 {0}', [id]), compId: 'remove-model-' + id,
+          iconSize: 12, disabled: this.locked(), onTap: () => {
+            if (this.editingAlias === id) { this.editingAlias = ''; }
+            this.editor.removeModel(id);
+          } })
+      }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 4 })
+      if (this.editingAlias === id) {
+        TextInput({ text: this.editor.aliasFor(id), placeholder: t('模型别名') }).fontFamily(this.appearance.fontFamily)
+          .id('model-alias-' + id).attributeModifier(Styles.input).maxLength(80).enabled(!this.locked())
+          .margin({ bottom: 8 }).width('92%').onChange((value: string) => this.editor.setAlias(id, value))
+          .onSubmit(() => { this.editingAlias = ''; })
+      } else if (this.editor.aliasFor(id)) {
+        Text(this.editor.aliasFor(id)).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(this.appearance.accent)
+          .width('100%').padding({ left: 42, right: 16, bottom: 10 })
+      }
+    }.width('100%')
   }
   @Builder
   modelsPage() {

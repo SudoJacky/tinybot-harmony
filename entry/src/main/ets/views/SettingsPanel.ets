@@ -1,8 +1,10 @@
+import { ExperienceSettings } from './ExperienceDialog';
 import { PageStyles } from '../common/PageStyles';
 import { FrameCallback } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { HuaweiAccount } from '../services/HuaweiAccount';
 import { t } from '../model/I18n';
+import { DEFAULT_SYSTEM_PROMPT } from '../model/SystemPrompt';
 import { searchSettingsSummary } from '../model/SearchEditor';
 import { languageName } from './LanguagePanel';
 import { BrowserSession } from '../services/BrowserSession';
@@ -47,8 +49,10 @@ export struct SettingsPanel {
   onAddProvider: () => void = () => {};
   onSkills: () => void = () => {};
   onUserDocument: () => void = () => {};
+  onSystemPrompt: () => void = () => {};
   onUsage: () => void = () => {};
   onStorage: () => void = () => {};
+  onSandbox: () => void = () => {};
   onModels: () => void = () => {};
   onImageGeneration: () => void = () => {};
   onSearch: () => void = () => {};
@@ -133,7 +137,7 @@ export struct SettingsPanel {
     const config = this.app.productivity.options?.imageGeneration;
     if (!config) { return ''; }
     const service = imageService(this.app.providerProfiles, config);
-    return service ? service.name + ' · ' + config.modelId : t('所选模型不可用');
+    return service ? service.name + ' · ' + this.app.modelDisplayName(config) : t('所选模型不可用');
   }
 
   private choosePreset(id: string): void {
@@ -226,6 +230,9 @@ export struct SettingsPanel {
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('称呼与回答偏好'), subtitle: this.userDocumentPreview(), compId: 'open-user-document',
               icon: $r('sys.symbol.person_text_rectangle'), disabled: !this.canEdit(), onTap: () => this.onUserDocument() })
             RowDivider({ inset: 58 })
+            NavRow({ iconTint: this.appearance.accent, title: t('系统提示词'), compId: 'open-system-prompt',
+              icon: $r('sys.symbol.textformat'), disabled: !this.canEdit(), onTap: () => this.onSystemPrompt() })
+            RowDivider({ inset: 58 })
             SwitchRow({ iconTint: $r('app.color.warning'), title: t('自动保存任务结果'), icon: $r('sys.symbol.archivebox'), subtitle: t('把成功的回答归档到工作区的“任务结果”目录。'), compId: 'save-summary',
               isOn: this.assistantDraft.saveSummary, disabled: !this.canEdit(), highlighted: this.searchTarget === 'save-summary',
               onChange: (value: boolean) => this.saveToggle('saveSummary', value) })
@@ -270,6 +277,8 @@ export struct SettingsPanel {
             RowDivider({ inset: 58 })
             NavRow({ iconTint: this.appearance.accent, title: t('知识库'), icon: $r('sys.symbol.bookmark_notepad'), subtitle: t('为助手连接可检索的资料源'),
               compId: 'open-knowledge-base-settings', onTap: this.onKnowledgeBases })
+            RowDivider({ inset: 58 })
+            NavRow({ iconTint: this.appearance.accent, title: t('沙盒管理'), icon: $r('sys.symbol.lock'), compId: 'open-sandbox-management', onTap: this.onSandbox })
             RowDivider({ inset: 58 })
             SwitchRow({ iconTint: this.appearance.accent, title: t('应用内浏览器'), icon: $r('sys.symbol.worldclock'), compId: 'browser-enabled', isOn: this.browser.policy === 'enabled',
               highlighted: this.searchTarget === 'browser-enabled',
@@ -335,6 +344,7 @@ export struct SettingsPanel {
               disabled: !this.canEdit(), onTap: () => this.onBackup() })
           }
         }
+        ExperienceSettings({ highlighted: this.searchTarget === 'experience-plan' }).margin({ top: Space.lg })
         }
         if (!this.section || this.section === 'help') {
         if (!this.titled) { SectionHeader({ title: t('帮助与关于') }) }
@@ -387,6 +397,44 @@ export struct UserDocumentPanel {
         Button(this.app.saving ? t("正在保存…") : t("保存")).fontFamily(this.appearance.fontFamily).id('save-settings').attributeModifier(Btn.primary).width('100%')
           .enabled(!this.app.sharedBusy && this.app.saveError.length === 0)
           .onClick(async () => { if (await this.app.saveSettings()) { this.onSaved(); } })
+      }
+    }.width('100%').height('100%').attributeModifier(PageStyles.form)
+  }
+}
+
+@Component
+export struct SystemPromptPanel {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+  @ObjectLink app: ChatViewModel;
+  @State private prompt: string = '';
+  @State private error: string = '';
+  onSaved: () => void = () => {};
+
+  aboutToAppear(): void { this.prompt = this.app.config.customSystemPrompt ?? DEFAULT_SYSTEM_PROMPT; }
+
+  private async save(): Promise<void> {
+    if (await this.app.saveSystemPrompt(this.prompt)) { this.onSaved(); }
+    else { this.error = this.app.saveError || this.app.error || t('设置未保存，请稍后重试。'); }
+  }
+
+  build() {
+    Column() {
+      Column({ space: Space.md }) {
+        TextArea({ text: this.prompt, placeholder: t('留空停用身份和风格提示') })
+          .fontFamily(this.appearance.fontFamily).id('system-prompt-text').attributeModifier(Styles.area).layoutWeight(1)
+          .backgroundColor($r('app.color.surface')).enabled(!this.app.sharedBusy && !this.app.saveError)
+          .onChange((value: string) => { this.prompt = value; })
+        if (this.error) { Banner({ text: this.error }) }
+      }.layoutWeight(1).padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
+      BottomBar() {
+        Row({ space: Space.md }) {
+          Button(t('恢复默认')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.text).id('reset-system-prompt')
+            .enabled(!this.app.sharedBusy && this.prompt !== DEFAULT_SYSTEM_PROMPT)
+            .onClick(() => { this.prompt = DEFAULT_SYSTEM_PROMPT; })
+          Button(this.app.saving ? t('正在保存…') : t('保存')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.primary)
+            .layoutWeight(1).id('save-system-prompt').enabled(!this.app.sharedBusy && !this.app.saveError)
+            .onClick(() => this.save())
+        }.width('100%')
       }
     }.width('100%').height('100%').attributeModifier(PageStyles.form)
   }

@@ -7,6 +7,7 @@ export class RunCancelledError extends ToolFailure {
 
 // One signal per run, shared by preparation, credential resolution, requests and tools.
 export class Cancellation {
+  onApproval?: (outcome: string, durationMs: number) => void;
   private stopped: boolean = false;
   private listeners: Set<() => void> = new Set<() => void>();
 

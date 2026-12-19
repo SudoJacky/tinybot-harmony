@@ -1,7 +1,14 @@
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 export const LOG_LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
 export type LogValue = string | number | boolean;
-export interface LogFields {
+// Numeric phase timings stay local to task history and redacted diagnostics.
+export interface LinuxJobMetrics {
+  queueMs?: number; bootMs?: number; prepareMs?: number; executeMs?: number; publishMs?: number; cleanupMs?: number;
+  guestSetupMs?: number; guestRunMs?: number; guestCollectMs?: number;
+  packageReadBytes?: number; packageCacheHit?: boolean;
+  projectReadBytes?: number; projectWriteBytes?: number; projectCacheHit?: boolean; diskExchange?: boolean; scratchDisk?: boolean;
+}
+export interface LogFields extends LinuxJobMetrics {
   operation?: string; credentialScope?: string; rpcMethod?: string;
   sdk?: number; initialSupported?: boolean; supported?: boolean; available?: boolean; reason?: string; format?: string;
   scriptSource?: string; line?: number; pageSceneObserver?: boolean;
@@ -17,10 +24,11 @@ export interface LogFields {
   round?: number; revision?: number; threads?: number; changedThreads?: number; selected?: number;
   requests?: number; panels?: number; boards?: number;
   enabled?: boolean; failed?: boolean; cancelled?: boolean; uncertain?: boolean; speaking?: boolean; preflight?: boolean; closed?: boolean;
-  streaming?: boolean; ready?: boolean; hasModel?: boolean; retryable?: boolean;
+  streaming?: boolean; ready?: boolean; hasModel?: boolean; retryable?: boolean; networkEnabled?: boolean;
   protocol?: string; phase?: string; action?: string; policy?: string; scheme?: string; library?: string; status?: string; balanceAdapter?: string;
   threadId?: string; messageId?: string; sessionId?: string; providerId?: string; previewId?: string; surfaceId?: string;
   channel?: string;
+  isolated?: boolean; selfTest?: boolean; timeoutSeconds?: number;
 }
 export interface LogData { level: LogLevel; module: string; event: string; fields: Record<string, LogValue>; }
 interface LogFailureDetails { httpStatus?: number; nativeCode?: number; remoteCode?: number; service?: string; }
@@ -50,6 +58,7 @@ EVENTS.announcements = ['disabled', 'fetch_started', 'fetch_completed', 'fetch_f
 EVENTS.review = ['task_completed', 'presented', 'present_failed', 'accepted', 'deferred', 'disabled', 'request_completed', 'request_failed', 'save_failed'];
 EVENTS.appearance = ['material', 'material_support', 'material_unavailable', 'loaded', 'applied', 'save_failed', 'fonts_loaded', 'fonts_failed', 'insets_failed', 'keyboard_geometry'];
 EVENTS.language = ['load_failed', 'save_failed'];
+EVENTS.experience = ['load_failed', 'save_failed', 'mark_shown_failed', 'present_failed', 'snapshot_failed', 'event_failed', 'count_failed', 'push_failed'];
 EVENTS.camera = ['dismissed', 'imported', 'capture_failed'];
 EVENTS.account = ['restore_failed', 'response_invalid', 'state_changed', 'sign_in_cancelled', 'sign_in_failed', 'sign_out_failed', 'state_failed'];
 EVENTS.privacy = ['request_started', 'request_completed', 'query_completed', 'query_retry', 'check_failed',
@@ -94,6 +103,13 @@ EVENTS.mermaid = ['startup_timeout', 'render_timeout', 'script_failed', 'diagram
   'snapshot_failed', 'snapshot_release_failed'];
 EVENTS.preview = ['failed', 'captured', 'thumbnail_failed', 'surface_moved', 'compare_reference_failed', 'cleanup_failed'];
 EVENTS.sandbox = ['execution_failed', 'orchestration_failed'];
+EVENTS['linux-console'] = ['session_failed', 'clipboard_failed', 'paste_button_denied', 'menu_failed', 'appearance_failed'];
+EVENTS['linux-web'] = ['open_link_failed'];
+EVENTS['linux-workbench'] = ['notice_failed'];
+EVENTS['linux-runtime'] = ['web_started', 'web_stopped', 'engine_starting', 'control_ready', 'serial_connected', 'prewarm_skipped',
+  'settings_load_failed', 'settings_save_failed', 'job_failed', 'images_ready', 'prepare_failed', 'guest_ready', 'guest_failed', 'startup_prewarm_failed', 'network_changed',
+  'job_finished', 'self_test_passed'];
+EVENTS['linux-script'] = ['execution_failed'];
 EVENTS.tool = ['failed', 'partial'];
 EVENTS.workspace = ['mutation_failed', 'listing_failed', 'preview_failed', 'table_preview_failed', 'folder_support_failed', 'folder_picker_support_failed',
   'folder_persist_failed', 'folder_activate_failed', 'folder_revoke_failed', 'folder_startup_failed'];
@@ -118,8 +134,10 @@ EVENTS.diagnostics = ['started', 'stopped', 'marker', 'failed', 'level_changed']
 const NUMBERS: string[] = ['sdk', 'line', 'operationId', 'instanceId', 'generation', 'active', 'count', 'total', 'chars', 'bytes', 'elapsedMs', 'durationMs', 'delayMs', 'firstTokenMs', 'outputTokens', 'http', 'code',
   'commonMessages', 'sharedCharacters', 'systemHash', 'toolsHash', 'dataVersion',
   'messages', 'tools', 'nodes', 'keys', 'width', 'height', 'widthVp', 'request', 'chunk', 'eventCode', 'newChats', 'skippedChats', 'level', 'style',
-  'tokens', 'budget', 'removed', 'retained', 'duplicates', 'characters', 'added', 'updated', 'round', 'revision', 'threads', 'changedThreads', 'selected', 'requests', 'panels', 'boards'];
-const BOOLEANS: string[] = ['initialSupported', 'supported', 'available', 'pageSceneObserver', 'mounted', 'attached', 'visible', 'foreground', 'enabled', 'failed', 'cancelled', 'uncertain', 'speaking', 'preflight', 'closed', 'streaming', 'ready', 'hasModel', 'retryable'];
+  'tokens', 'budget', 'removed', 'retained', 'duplicates', 'characters', 'added', 'updated', 'round', 'revision', 'threads', 'changedThreads', 'selected', 'requests', 'panels', 'boards', 'timeoutSeconds',
+  'queueMs', 'bootMs', 'prepareMs', 'executeMs', 'publishMs', 'cleanupMs', 'guestSetupMs', 'guestRunMs', 'guestCollectMs',
+  'projectReadBytes', 'projectWriteBytes', 'packageReadBytes'];
+const BOOLEANS: string[] = ['initialSupported', 'supported', 'available', 'pageSceneObserver', 'mounted', 'attached', 'visible', 'foreground', 'enabled', 'failed', 'cancelled', 'uncertain', 'speaking', 'preflight', 'closed', 'streaming', 'ready', 'hasModel', 'retryable', 'isolated', 'selfTest', 'networkEnabled', 'diskExchange', 'scratchDisk', 'projectCacheHit', 'packageCacheHit'];
 const REFERENCES: string[] = ['threadId', 'messageId', 'sessionId', 'providerId', 'previewId', 'surfaceId', 'serverId'];
 const STRINGS: Record<string, string[]> = {};
 STRINGS.channel = ['answer', 'reasoning'];

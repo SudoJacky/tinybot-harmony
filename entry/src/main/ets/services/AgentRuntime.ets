@@ -1,9 +1,11 @@
+import { contextMetric, RunTrace, TurnAction, TurnSnapshot } from '../model/ExperienceMetrics';
+import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { toolEnabled, ToolSelection, validateToolSelection } from '../model/AgentMode';
 import { SelectedTools } from './SelectedTools';
-import { AgentTurn, MAX_AGENT_STEPS, ModelMessage, ModelTurn, ToolDefinition, ToolExecutionMode } from '../model/Agent';
+import { AgentTurn, MAX_AGENT_STEPS, ModelMessage, ModelTurn, ToolDefinition, ToolExecution, ToolExecutionMode } from '../model/Agent';
 import { ModelConfig, copyModelConfig } from '../model/Conversation';
-import { UsageOrigin, UsageRecorder } from '../model/Usage';
+import { RunMetrics, UsageOrigin, UsageRecorder } from '../model/Usage';
 import { AgentTools, ExecutionGate, LoopEvent, LoopEventType, SteeringInput, runAgentLoop } from './AgentLoop';
 import { Cancellation, RunCancelledError } from './Cancellation';
 import { CredentialReader, ModelRequestOptions, ModelSession } from './providers/Provider';
@@ -37,6 +39,8 @@ export interface AgentEvent {
 }
 
 export interface AgentRunRequest {
+  snapshot?: () => TurnSnapshot;
+  answerId?: string;
   onDispatch?: () => void;
   toolSelection?: ToolSelection;
   toolExecution?: ToolExecutionMode;
@@ -137,6 +141,8 @@ export class AgentRuntime {
     return () => { this.listeners.delete(listener); };
   }
 
+  recordAction(id: string, action: TurnAction): void { this.usage?.action?.(id, action); }
+
   abort(reason?: string): void {
     const active = this.active;
     if (!active || active.state.phase === 'finalizing' || active.cancellation.cancelled) {
@@ -162,6 +168,12 @@ export class AgentRuntime {
         error: '', turn: { content: '', steps: [] } },
       cancellation: new Cancellation(), idle: idle, resolveIdle: resolveIdle
     };
+    let runFailure: Error | undefined;
+    const finishUsage = request.contextOnly ? undefined : this.usage?.beginRun?.();
+    const trace = finishUsage ? new RunTrace() : undefined;
+    const metrics: RunMetrics | undefined = finishUsage ? {
+      trace: trace, answerId: request.answerId, model: request.config.model, durations: new Map<ToolExecution, number>()
+    } : undefined;
     this.active = active;
     try {
       try {
@@ -169,6 +181,12 @@ export class AgentRuntime {
         let model: ModelSession | undefined = undefined;
         let bindingError: Error | undefined = undefined;
         const config = copyModelConfig(request.config);
+        if (metrics && request.snapshot) {
+          try {
+            metrics.snapshot = request.snapshot();
+            metrics.snapshot.harness.parallelExecution = request.toolExecution !== 'sequential';
+          } catch (error) { Diagnostics.log('error', 'experience', 'snapshot_failed', undefined, error as Error); }
+        }
         const selection = JSON.parse(JSON.stringify(request.toolSelection || {})) as ToolSelection;
         validateToolSelection(selection, true);
         try {
@@ -211,6 +229,9 @@ export class AgentRuntime {
           await runAgentLoop({ model: model, messages: messages, tools: executionTools, toolExecution: toolExecution,
             prepareRequest: async (definitions, pending, cancellation, recoverOverflow) => {
               const prepared = await preparedContext.prepare(boundModel, definitions, cancellation, pending, false, recoverOverflow);
+              if (trace) {
+                trace.contexts.push(contextMetric(prepared.context, prepared.messages, prepared.breakdown || [], definitions.length));
+              }
               this.usage?.recordContext?.(request.sessionId, prepared.context);
               hooks.contextChanged?.(prepared);
               return prepared;
@@ -227,11 +248,13 @@ export class AgentRuntime {
             checkpoint: hooks.checkpoint, steering: hooks.steering,
             waitForExecution: this.gate ? (cancellation) => this.gate!.wait(cancellation) : undefined,
             refreshToolResult: this.gate?.refreshResult ? (call, output, cancellation) => this.gate!.refreshResult!(call, output, cancellation) : undefined,
+            trace: trace, toolDurations: metrics?.durations,
             toolActivity: (id, activity) => { this.usage?.recordTool(id, activity); }
           });
         }
         active.state.status = 'complete';
       } catch (error) {
+        runFailure = error as Error;
         active.state.status = error instanceof RunCancelledError ? 'stopped' : 'failed';
         active.state.error = error instanceof RunCancelledError && active.stopReason ? active.stopReason : (error as Error).message;
       }
@@ -240,9 +263,11 @@ export class AgentRuntime {
       try {
         await hooks.checkpoint();
       } catch (error) {
+        runFailure = error as Error;
         active.state.status = 'failed';
         active.state.error = (error as Error).message;
       }
+      finishUsage?.(active.state.status, active.state.turn, runFailure, metrics);
       this.emit({ type: 'run_end', run: active.state });
       return active.state;
     } finally {

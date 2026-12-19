@@ -1,3 +1,5 @@
+import { experiencePlan } from '../services/ExperiencePlan';
+import { deliveredFiles } from '../model/Deliverables';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
@@ -5,6 +7,7 @@ import { AnimatedPage, PageEnterFrame } from '../common/AnimatedPage';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { KeyCode } from '@kit.InputKit';
 import { resultStep } from '../common/KeyboardShortcuts';
+import { linuxFileLanguage } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { SwipeRow } from '../common/SwipeRow';
 import { common } from '@kit.AbilityKit';
@@ -77,6 +80,7 @@ export struct WorkspacePanel {
   @Prop initialPath: string = '';
   @Prop initialFocus: SlideFocusRequest | undefined = undefined;
   @Prop directImage: boolean = false;
+  @Prop returnFromPreview: boolean = false;
   @Prop embedded: boolean = false;
   @Prop desktop: boolean = false;
   // The docked detail strip owns the title and close control; keep only the
@@ -90,6 +94,10 @@ export struct WorkspacePanel {
   @Prop @Watch('tabCloseRequested') tabCloseRequest: number = 0;
   onClose: () => void = () => {};
   onWorkspaceBound: (workspaceId: string) => void = () => {};
+  @Prop linuxEditable: boolean = false;
+  @Prop @Watch('refreshLinuxFiles') linuxFilesChanged: number = 0;
+  onLinuxScript: (path: string, content: string, version: string) => void = () => {};
+  onLinuxInput: (path: string) => void = () => {};
   @State private workspaceTitle: string = '';
   @State private ownerWorkspaceId: string = '';
   private ownerProject: boolean = false;
@@ -480,6 +488,17 @@ export struct WorkspacePanel {
     else { this.csvSortColumn = -1; this.csvAscending = true; }
   }
 
+  private deliveryOwner(path: string): string {
+    if (!experiencePlan.enabled || this.ownerWorkspaceId !== this.app.activeWorkspaceId) { return ''; }
+    const records = this.app.active.records;
+    for (let i = records.length - 1; i >= 0; i--) {
+      const item = records[i];
+      if (item.role === 'assistant' && experiencePlan.feedback(item.id) !== undefined &&
+        deliveredFiles(item.steps || []).some((file) => file.path === path)) { return item.id; }
+    }
+    return '';
+  }
+
   private async open(entry: WorkspaceEntry, focus?: SlideFocusRequest): Promise<void> {
     if (!this.files || this.busy || entry.kind === 'symlink') { return; }
     if (this.fileSearchFocused && (!this.desktop || entry.kind !== 'directory')) {
@@ -493,6 +512,7 @@ export struct WorkspacePanel {
     this.resetPreview(path);
     this.slideFocus = focus;
     this.fileThreadId = threadId;
+    const owner = this.deliveryOwner(path);
     try {
       this.baseline = await this.files.baseline(path);
       if (this.directImage || IMAGE_FILE.test(path)) { this.imagePath = await this.files.checkedPath(path); }
@@ -512,6 +532,7 @@ export struct WorkspacePanel {
       Diagnostics.log('warn', 'workspace', 'preview_failed', undefined, error as Error);
       this.previewError = t("无法预览：") + (error as Error).message;
     }
+    if (!this.previewError && owner) { experiencePlan.action(owner, 'openedFile'); }
     this.previewing = true; this.busy = false;
   }
 
@@ -852,8 +873,10 @@ export struct WorkspacePanel {
       }
       const absolute = await this.files.checkedPath(path);
       if (kind === 'export') {
-        await exportFile(context, absolute, this.fileName(path),
+        const owner = this.deliveryOwner(path);
+        const exported = await exportFile(context, absolute, this.fileName(path),
           aiAssistedFile(await this.app.exportSnapshot(), this.ownerWorkspaceId, path));
+        if (exported && owner) { experiencePlan.action(owner, 'exportedFile'); }
       }
       if (kind === 'share') { await shareFile(context, absolute, this.fileName(path)); }
     } catch (error) { if (this.previewing) { this.previewError = this.mutationError(error as Error); } else { this.error = this.mutationError(error as Error); } }
@@ -876,7 +899,7 @@ export struct WorkspacePanel {
   }
 
   private closePreview(): void {
-    if (this.directImage) { this.requestClose(); return; }
+    if (this.directImage || (this.returnFromPreview && this.initialPath === this.selected)) { this.requestClose(); return; }
     this.leave(() => {
       if (this.editing) { this.content = this.original; }
       this.editing = false; this.officeDirty = false; this.previewing = false;
@@ -988,6 +1011,24 @@ export struct WorkspacePanel {
     .onClick(action)
   }
 
+  private linuxActions(): boolean {
+    return this.linuxEditable && !this.directImage && this.ownerWorkspaceId === this.app.activeWorkspaceId &&
+      !!this.selected && !this.files?.isShared(this.selected);
+  }
+
+  private canOpenScript(): boolean {
+    return this.linuxActions() && !!linuxFileLanguage(this.selected) && !this.previewError && !!this.version &&
+      !this.selected.startsWith('attachments/');
+  }
+
+  private refreshLinuxFiles(): void {
+    if (this.ownerWorkspaceId !== this.app.activeWorkspaceId || this.directImage) { return; }
+    this.refresh();
+    if (this.previewing && !this.editing && !this.busy && this.canOpenScript()) {
+      this.open({ name: this.selected.slice(this.selected.lastIndexOf('/') + 1), kind: 'file' });
+    }
+  }
+
   private menuFileActions(): boolean {
     return this.localPresentation() || (this.desktop && !this.files?.isCloudPath(this.selected));
   }
@@ -999,6 +1040,14 @@ export struct WorkspacePanel {
   @Builder
   fileMenu() {
     Menu() {
+      if (this.canOpenScript()) {
+        MenuItem({ content: t('在 Linux 中编辑') }).id('workspace-linux-edit')
+          .onClick(() => this.onLinuxScript(this.selected, this.content, this.version))
+      }
+      if (this.linuxActions()) {
+        MenuItem({ content: t('加入 Linux 输入文件') }).id('workspace-linux-input')
+          .onClick(() => this.onLinuxInput(this.selected))
+      }
       if (this.menuFileActions()) {
         MenuItem(() => materialMenuContent.bind(this)({ label: t('分享'), icon: $r('sys.symbol.share') })).id('workspace-share')
           .onClick(() => this.fileAction('share', this.selected))
@@ -1112,6 +1161,11 @@ export struct WorkspacePanel {
             compId: 'workspace-reference', diameter: 32, iconSize: 17, ghost: true, disabled: this.locked(),
             tint: this.selection ? this.appearance.accent : $r('app.color.text_primary'), onTap: () => this.reference() })
         }
+        if (this.desktop && !this.editing && this.canOpenScript()) {
+          IconButton({ icon: $r('sys.symbol.code_square'), label: t('在 Linux 中编辑'), compId: 'workspace-open-script',
+            diameter: 32, iconSize: 18, ghost: true, disabled: this.locked(), tint: this.appearance.accent,
+            onTap: () => this.onLinuxScript(this.selected, this.content, this.version) })
+        }
         if (this.editing) {
           Button(this.busy ? t("保存中…") : t("保存")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.primarySmall)
             .enabled(!this.locked() && !this.editorComposing)
@@ -1121,7 +1175,7 @@ export struct WorkspacePanel {
           Button(t("编辑")).fontFamily(this.appearance.fontFamily).id('workspace-edit-save').attributeModifier(Btn.tonalSmall).enabled(!this.locked())
             .onClick(() => { this.focusNewEditor = this.desktop; this.editing = true; })
         }
-        if (!this.editing && (this.baseline?.existed || this.menuFileActions())) {
+        if (!this.editing && (this.baseline?.existed || this.menuFileActions() || this.linuxActions())) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(this.desktop ? 18 : 22)
               .fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
@@ -1132,7 +1186,7 @@ export struct WorkspacePanel {
             .enabled(!this.locked())
             .bindMenu(this.fileMenu, { systemMaterial: this.appearance.menu, mask: false })
         }
-        if (this.embedded && !this.tabbed) {
+        if (this.embedded && !this.tabbed && !(this.returnFromPreview && this.initialPath === this.selected)) {
           IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭文件'), compId: 'close-workbench-file-preview',
             disabled: this.busy, onTap: () => this.requestClose() })
         }
@@ -1212,6 +1266,10 @@ export struct WorkspacePanel {
         Row() {
           if (this.canReference()) {
             this.toolbarButton($r('sys.symbol.quote'), t("引用"), 'workspace-reference', false, () => this.reference(), true)
+          }
+          if (this.canOpenScript()) {
+            this.toolbarButton($r('sys.symbol.code_square'), 'Linux', 'workspace-open-script', false,
+              () => this.onLinuxScript(this.selected, this.content, this.version))
           }
           if (!this.files?.isCloudPath(this.selected)) {
             this.toolbarButton($r('sys.symbol.share'), t("分享"), 'workspace-share', false, () => this.fileAction('share', this.selected))

@@ -155,9 +155,12 @@ async function main() {
   const {McpTools}=from('services/McpTools');
   let catalog=[{name:'big',description:'schema '.repeat(10000),inputSchema:{type:'object',properties:{}}}];
   const remote=new McpTools([{id:'s',name:'Service',url:'https://example.com/mcp',enabled:true}],{request:async()=>{}},()=>({list:async()=>catalog}));
-  assert.equal(JSON.parse(await remote.execute(call('mcp_list_tools',{server:'s'}),new Cancellation()))[0].description,catalog[0].description);
+  assert.equal(JSON.parse(await remote.execute(call('mcp_discover',{server:'s'}),new Cancellation()))[0].description,catalog[0].description);
+  for (const query of ['', '  ', false, null]) {
+    await assert.rejects(remote.execute(call('mcp_discover',{server:'s',query}),new Cancellation()),error=>error.code==='INVALID_ARGUMENTS');
+  }
   catalog=Array.from({length:13},(_,i)=>({name:'match'+i,description:'match',inputSchema:{type:'object'}}));
-  const schemas=toolOutcome(await remote.execute(call('mcp_search_tools',{server:'s',query:'match'}),new Cancellation()));
+  const schemas=toolOutcome(await remote.execute(call('mcp_discover',{server:'s',query:'match'}),new Cancellation()));
   assert.equal(schemas.partial,true);assert.equal(JSON.parse(schemas.output).totalMatches,13);
   assert.equal(JSON.parse(schemas.output).conclusion.recovery,'refine_query');
   console.log('PASS MCP accepts large responses and schemas, retains full RPC errors, and explicitly reports narrowed discovery');

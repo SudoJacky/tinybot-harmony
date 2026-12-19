@@ -1,7 +1,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { t } from '../model/I18n';
 
-export type NavigationShortcut = 'new-chat' | 'search' | 'history' | 'settings' | 'workspace' | 'help';
+export type NavigationShortcut = 'new-chat' | 'search' | 'history' | 'settings' | 'workspace' | 'linux-console' | 'help';
 export type ChatShortcutAction = NavigationShortcut | 'focus' | 'attach' | 'latest' | 'stop' | 'find' | 'model';
 
 type ShortcutCategory = 'chat' | 'navigation' | 'input';
@@ -41,6 +41,9 @@ export function chatShortcuts(desktop: boolean = false, commandSearch: boolean =
     { action: 'stop', key: 's', modifiers: ctrlShift, chord: 'Ctrl+Shift+S', category: 'chat', label: t('停止生成') },
     { action: 'help', key: FunctionKey.F1, modifiers: [], chord: 'F1', category: 'navigation', label: t('键盘快捷键') }
   ];
+  if (commandSearch) {
+    shortcuts.push({ action: 'linux-console', key: '`', modifiers: ctrl, chord: 'Ctrl+`', category: 'navigation', label: t('Linux 终端') });
+  }
   if (desktop) {
     shortcuts.push({ action: 'model', key: 'm', modifiers: ctrlShift, chord: 'Ctrl+Shift+M', category: 'chat', label: t('选择模型') });
   }

@@ -21,6 +21,8 @@ export struct DetailLauncher {
   @State private hovered: string = '';
   onFiles: () => void = () => {};
   onBrowser: () => void = () => {};
+  onConsole: () => void = () => {};
+  onScript: () => void = () => {};
   onSideChat: () => void = () => {};
   @BuilderParam context: () => void = this.emptyContext;
   onClose: () => void = () => {};
@@ -78,6 +80,8 @@ export struct DetailLauncher {
           }
           this.option('folder', t('工作区文件'), 'detail-launcher-files', this.onFiles)
           this.option('browser', t('应用内浏览器'), 'detail-launcher-browser', this.onBrowser)
+          this.option('code', t('Linux 终端'), 'detail-launcher-console', this.onConsole)
+          this.option('document', t('Linux 脚本'), 'detail-launcher-script', this.onScript)
           if (this.sideChatAvailable) { this.option('sideChat', t('新建旁聊'), 'detail-launcher-side-chat', this.onSideChat) }
           this.context()
         }.width('100%').padding(this.desktop ? Space.md : Space.page).alignItems(HorizontalAlign.Start)

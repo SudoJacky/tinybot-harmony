@@ -588,7 +588,7 @@ async function main() {
     f.app.setPanelContext('');
     const before = preview.messages.map(m => m.content);
     assert.ok(before.some(text => text.includes('<team>')));
-    assert.ok(before.some(text => text.includes('shared task board')));
+    assert.ok(before.some(text => text.includes('共享任务板')));
     const previewBeforeSend = preview;
     const run = f.session.send(); await until(() => f.requests.length === 1);
     assert.equal(preview, previewBeforeSend, 'Send does not rebuild the preview before the model request');
@@ -612,9 +612,9 @@ async function main() {
     await until(() => f.requests.length === 1);
     const original = copy(f.requests[0].request);
     const names = original.tools.map(entry => entry.function.name);
-    assert.ok(names.includes('subagent_fork') && names.includes('wait_agent'));
+    assert.ok(names.includes('subagent') && !names.includes('subagent_fork') && names.includes('wait_agent'));
     assert.ok(!names.includes('team_recruit') && names.includes('team_task_create'));
-    f.requests[0].finish('', [tool('spawn', 'subagent_fork', { name: 'reader', prompt: 'Verify inventory' })]);
+    f.requests[0].finish('', [tool('spawn', 'subagent', { mode: 'fork', name: 'reader', prompt: 'Verify inventory' })]);
     await until(() => thread(f, 'a', true).subagentIds?.length === 1 && f.requests.length === 3);
     const child = thread(f, 'a', true).subagentIds[0];
     const childRequest = f.requests.find(entry => entry.request.usageOrigin.threadId === child);
@@ -849,8 +849,19 @@ async function main() {
     console.log('PASS per-chat approval persistence, refusal, direct execution and new-chat inheritance from the last submitted request');
   }
   {
-    const f=await fixture(),context='Board context: {"boardId":"board-a","description":"Morning"}';
-    f.app.setDraft('Update the board');f.app.setPanelContext(context);await f.app.flushDraft();
+    const f=await fixture(data => { data.threads[0].importSource = 'deepseek'; }),context='Board context: {"boardId":"board-a","description":"Morning"}';
+    f.app.setDraft('Update the board');
+    const updates = [];
+    const unsubscribe = f.session.subscribe(event => updates.push(event));
+    f.app.setPanelContext(context);
+    unsubscribe();
+    assert.deepEqual(updates.map(event => event.kind), ['draft']);
+    assert.equal(updates[0].data, undefined);
+    assert.equal(updates[0].thread, undefined);
+    assert.equal(updates[0].panelContext, context);
+    assert.equal(f.app.active.importSource, 'deepseek');
+    assert.equal(f.app.active.panelContext, context);
+    await f.app.flushDraft();
     assert.equal(thread(f,'a',true).panelContext,context,'Board context persists with the draft');
     await f.app.selectThread('b');assert.equal(f.app.active.panelContext,undefined);await f.app.selectThread('a');
     assert.equal(f.app.draft,'Update the board','Technical context stays outside the editable text');
@@ -1223,11 +1234,18 @@ async function main() {
   }
   {
     const approval = new ToolApproval(), first = new Cancellation(), second = new Cancellation(), third = new Cancellation();
-    const a = approval.request('A', 'first', first); await until(() => approval.title === 'A');
+    const script = { language: 'shell', source: 'pwd', notice: 'Review' };
+    const a = approval.request('A', 'first', first, script); await until(() => approval.title === 'A');
+    const previous = approval.revision;
+    assert.equal(approval.script, script);
     const b = approval.request('B', 'second', second); const rejected = assert.rejects(b, e => e.code === 'CANCELLED');
     const c = approval.request('C', 'third', third); second.cancel(); await rejected;
     assert.equal(approval.title, 'A'); approval.respond(true); await a;
-    await until(() => approval.title === 'C'); approval.respond(true); await c;
+    await until(() => approval.title === 'C');
+    assert.equal(approval.script, undefined);
+    approval.respond(true, previous);
+    assert.equal(approval.title, 'C', 'A stale Linux sheet must not answer the next prompt');
+    approval.respond(true); await c;
     console.log('PASS shared interaction queue preserves ownership and removes a cancelled waiting request');
   }
   {

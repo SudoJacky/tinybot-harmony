@@ -247,7 +247,7 @@ async function main() {
     assert.ok(parseAppData(JSON.stringify(customData)).threads[0].disabledTools.includes('future_tool'));
     let connections = 0;
     const mcp = new McpTools(future.productivity.servers, new ToolApproval(), () => { connections++; throw Error('Must not connect'); }, () => future.productivity.servers);
-    await assert.rejects(mcp.execute({ id: 'mcp', type: 'function', function: { name: 'mcp_list_tools', arguments: '{"server":"future-mcp"}' } }, new Cancellation()));
+    await assert.rejects(mcp.execute({ id: 'mcp', type: 'function', function: { name: 'mcp_discover', arguments: '{"server":"future-mcp"}' } }, new Cancellation()));
     assert.equal(connections, 0);
     console.log('PASS unknown browser permission and tool mode fail closed without rewriting stored values');
 

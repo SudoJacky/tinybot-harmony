@@ -1,2 +1,9 @@
 *.ets linguist-language=ArkTS
+scripts/linux-runtime/*.sh text eol=lf
+scripts/linux-runtime/*.patch text eol=lf
+scripts/linux-runtime/guest-init text eol=lf
+scripts/linux-runtime/*.py text eol=lf
+scripts/linux-runtime/*.sha512 text eol=lf
+entry/src/main/resources/rawfile/licenses/uv.txt text eol=lf
+entry/src/main/resources/rawfile/linux-pypi-names.txt text eol=lf linguist-generated
 entry/src/main/resources/rawfile/**/*.js.gz binary linguist-vendored

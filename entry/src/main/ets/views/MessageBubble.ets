@@ -1,3 +1,5 @@
+import { ExperiencePlan, experiencePlan } from '../services/ExperiencePlan';
+import { ResponseRating } from '../model/ExperienceReport';
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -36,6 +38,7 @@ import { ThinkingDisclosure } from './ThinkingDisclosure';
 import { ThreadReferenceCard } from './ThreadReferenceCard';
 import { ThreadReference } from '../model/ThreadReferences';
 import { DisclosureState } from '../viewmodel/DisclosureState';
+import { LinuxToolRow } from './LinuxToolRow';
 import { ToolDetails } from './ToolDetails';
 import { OrchestrationReceipts } from './OrchestrationReceipts';
 import { ProcessItem, TimelineEntry, durationLabel, elapsedMs, foldsToAnswer, persistentTool, persistentTools,
@@ -84,7 +87,7 @@ function toolIcon(name: string): Resource {
   if (name === 'list_files') { return $r('sys.symbol.rectangle_stack'); }
   if (name === 'write_file' || name === 'edit_file') { return $r('sys.symbol.square_and_pencil'); }
   if (name === 'read_file' || name === 'read_file_lines' || name === 'read_attachment') { return $r('sys.symbol.doc_text'); }
-  if (name === 'find_files' || name === 'search_file_content' || name === 'search_user_guide' || name === 'mcp_search_tools') { return $r('sys.symbol.magnifyingglass'); }
+  if (name === 'find_files' || name === 'search_file_content' || name === 'search_user_guide' || name === 'mcp_discover' || name === 'mcp_search_tools') { return $r('sys.symbol.magnifyingglass'); }
   if (name === 'generate_image' || name === 'image_gen' || name === 'view_image') { return $r('sys.symbol.picture'); }
   if (name === 'update_plan') { return $r('sys.symbol.list_bullet'); }
   if (name === 'request_user_input') { return $r('sys.symbol.questionmark_circle'); }
@@ -129,6 +132,7 @@ struct ToolRow {
   @ObjectLink @Watch('statusChanged') execution: ToolExecutionViewModel;
   @ObjectLink disclosure: DisclosureState;
   onInspect: () => void = () => {};
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
   @State private glyphShift: number = 0;
   @State private glyphOpacity: number = 1;
   private lastStatus: string = '';
@@ -152,40 +156,46 @@ struct ToolRow {
 
   build() {
     Column() {
-      Row({ space: 6 }) {
-        if (this.name() === 'read_web' && this.execution.status === 'complete') {
-          WebsiteIcon({ source: toolFavicon(this.name(), this.execution.websiteIcon, this.execution.status, this.webEnabled) })
-          Text(toolTitle(this.name())).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1).flexShrink(0)
-            .fontColor($r('app.color.text_secondary'))
-        } else {
-          ThinkingLine({ label: this.execution.status === 'running' ? t('正在{0}', [toolTitle(this.name())]) : toolTitle(this.name()),
-            working: activeTool(this.execution), compact: true,
-            icon: this.execution.status === 'complete' ? $r('sys.symbol.checkmark') :
-              this.execution.status === 'failed' ? $r('sys.symbol.exclamationmark_circle') : toolIcon(this.name()),
-            danger: this.execution.status === 'failed' })
-        }
-        Text(toolDetail(this.execution)).fontFamily(this.appearance.fontFamily).fontSize(12).maxLines(1).layoutWeight(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
-        Stack() {
-          if (this.execution.status === 'running') {
-            LoadingProgress().width(12).height(12).color(this.appearance.accent).transition(Motion.loadingExit)
-          } else if (this.execution.status === 'complete') {
-            Text(this.stat()).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
+      if (this.name() === 'run_linux') {
+        LinuxToolRow({ rowId: 'tool-' + this.execution.call.id, argumentsText: this.execution.call.function.arguments,
+          output: this.execution.output, status: this.execution.status, transcript: this.execution.linuxTranscript,
+          onInspect: this.onInspect, onOpen: this.onLinuxTask ? () => this.onLinuxTask?.(this.execution) : undefined })
+      } else {
+        Row({ space: 6 }) {
+          if (this.name() === 'read_web' && this.execution.status === 'complete') {
+            WebsiteIcon({ source: toolFavicon(this.name(), this.execution.websiteIcon, this.execution.status, this.webEnabled) })
+            Text(toolTitle(this.name())).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1).flexShrink(0)
+              .fontColor($r('app.color.text_secondary'))
           } else {
-            Text(toolStatusLabel(this.execution.status)).fontFamily(this.appearance.fontFamily).fontSize(12)
-              .fontColor(this.execution.status === 'failed' ? $r('app.color.danger') : $r('app.color.text_tertiary'))
+            ThinkingLine({ label: this.execution.status === 'running' ? t('正在{0}', [toolTitle(this.name())]) : toolTitle(this.name()),
+              working: activeTool(this.execution), compact: true,
+              icon: this.execution.status === 'complete' ? $r('sys.symbol.checkmark') :
+                this.execution.status === 'failed' ? $r('sys.symbol.exclamationmark_circle') : toolIcon(this.name()),
+              danger: this.execution.status === 'failed' })
           }
-        }.translate({ y: this.glyphShift }).opacity(this.glyphOpacity)
-        Stack({ alignContent: Alignment.Center }) {
-          Chevron({ pointing: 'right', subtle: true })
-        }.width(16).height(16).rotate({ angle: this.disclosure.open ? 90 : 0 })
-      }.id('tool-' + this.execution.call.id).width('100%').height(PROCESS_ROW_HEIGHT)
-      .accessibilityText((this.disclosure.open ? t('收起') : t('展开')) + ' ' + toolTitle(this.name()) + ' ' + toolStatusLabel(this.execution.status))
-      .onClick(() => {
-        this.onInspect();
-        this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0,
-          curve: Motion.standard }, () => { this.disclosure.open = !this.disclosure.open; });
-      })
+          Text(toolDetail(this.execution)).fontFamily(this.appearance.fontFamily).fontSize(12).maxLines(1).layoutWeight(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
+          Stack() {
+            if (this.execution.status === 'running') {
+              LoadingProgress().width(12).height(12).color(this.appearance.accent).transition(Motion.loadingExit)
+            } else if (this.execution.status === 'complete') {
+              Text(this.stat()).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
+            } else {
+              Text(toolStatusLabel(this.execution.status)).fontFamily(this.appearance.fontFamily).fontSize(12)
+                .fontColor(this.execution.status === 'failed' ? $r('app.color.danger') : $r('app.color.text_tertiary'))
+            }
+          }.translate({ y: this.glyphShift }).opacity(this.glyphOpacity)
+          Stack({ alignContent: Alignment.Center }) {
+            Chevron({ pointing: 'right', subtle: true })
+          }.width(16).height(16).rotate({ angle: this.disclosure.open ? 90 : 0 })
+        }.id('tool-' + this.execution.call.id).width('100%').height(PROCESS_ROW_HEIGHT)
+        .accessibilityText((this.disclosure.open ? t('收起') : t('展开')) + ' ' + toolTitle(this.name()) + ' ' + toolStatusLabel(this.execution.status))
+        .onClick(() => {
+          this.onInspect();
+          this.getUIContext().animateTo({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0,
+            curve: Motion.standard }, () => { this.disclosure.open = !this.disclosure.open; });
+        })
+      }
       if (this.disclosure.open) {
         Column() {
           ToolDetails({ disclosure: this.disclosure, identity: this.execution.call.id, name: this.name(), argumentsText: this.execution.call.function.arguments,
@@ -209,6 +219,7 @@ struct ProcessGroup {
   @Prop richOnly: boolean = false;
   onResume: (id: string) => void = () => {};
   onInspect: () => void = () => {};
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
 
   // Resolved from the message on every render so a growing group never shows a stale snapshot.
   private items(): ProcessItem[] {
@@ -240,7 +251,7 @@ struct ProcessGroup {
               disclosure: this.message.disclosures.get('thinking-' + item.step), streaming: this.thinkingNow(item.step),
               identity: this.message.id + '-' + item.step, onInspect: () => { this.message.processOpen = true; this.onInspect(); } })
           } else if (this.toolAt(item)) {
-            ToolRow({ execution: this.toolAt(item) as ToolExecutionViewModel, webEnabled: this.webEnabled,
+            ToolRow({ execution: this.toolAt(item) as ToolExecutionViewModel, webEnabled: this.webEnabled, onLinuxTask: this.onLinuxTask,
               disclosure: this.message.disclosures.get('tool-' + (this.toolAt(item) as ToolExecutionViewModel).call.id),
               onInspect: () => { this.message.processOpen = true; this.onInspect(); } })
           }
@@ -258,6 +269,7 @@ export type MemoryAction = 'extract' | 'manual' | 'review';
 
 @Component
 export struct MessageBubble {
+  @Prop modelName: string = '';
   onGuideLink?: (id: string) => void;
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop latestPreviewIds: string[] = [];
@@ -272,6 +284,7 @@ export struct MessageBubble {
   @Prop findText: string = '';
   @Prop hitAnchor: string = '';
   onCodeLayout?: (selected: boolean, collapsedTop?: number) => void;
+  onLinuxCode?: (language: string, source: string) => void;
   private promptText?: TextOptions;
   onRead: (id: string) => void = () => {};
   @Prop webEnabled: boolean = false;
@@ -287,6 +300,7 @@ export struct MessageBubble {
   @Prop desktop: boolean = false;
   @State private actionsHovered: boolean = false;
   @State private focusedAction: string = '';
+  @State private experience: ExperiencePlan = experiencePlan;
   onRegenerate: (id: string) => void = () => {};
   @Prop uiAvailable: boolean = false;
   onUi: (key: string, values: UiValues, action: string) => Promise<UiValues> = async () => { throw new Error('Interactive UI handler is not connected'); };
@@ -301,6 +315,7 @@ export struct MessageBubble {
   onReference: (text: string) => void = () => {};
   onResume: (id: string) => void = () => {};
   onInspect: () => void = () => {};
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
   @State private documentOpen: boolean = false;
   private pendingSelection: string = '';
   @State private documentName: string = '';
@@ -453,6 +468,7 @@ export struct MessageBubble {
       }
       return;
     }
+    this.experience.action(id, 'copied');
     if (request !== this.copySequence || id !== this.message.id) { return; }
     if (inline) {
       clearTimeout(this.copyTimer);
@@ -615,6 +631,46 @@ export struct MessageBubble {
       .onClick(() => this.onRemember(this.message.id, 'review'))
   }
 
+  private rateAnswer(id: string, rating: ResponseRating): void {
+    try { this.experience.rate(id, rating); }
+    catch (error) {
+      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+        message: t('无法保存回答评价：{0}', [(error as Error).message]) });
+    }
+  }
+
+  @Builder
+  feedbackMenu() {
+    Menu() {
+      MenuItem(() => materialMenuContent.bind(this)({ label: this.experience.feedback(this.message.id) === 'good' ? t('取消好评') : t('回答不错'),
+        icon: $r('sys.symbol.hand_thumbsup'),
+        selected: this.experience.feedback(this.message.id) === 'good' }))
+        .id('feedback-good-' + this.message.id).onClick(() => this.rateAnswer(this.message.id, 'good'))
+      MenuItem(() => materialMenuContent.bind(this)({ label: this.experience.feedback(this.message.id) === 'bad' ? t('取消差评') : t('回答不佳'),
+        icon: $r('sys.symbol.hand_thumbsdown'),
+        selected: this.experience.feedback(this.message.id) === 'bad' }))
+        .id('feedback-bad-' + this.message.id).onClick(() => this.rateAnswer(this.message.id, 'bad'))
+    }
+  }
+
+  @Builder
+  feedbackButton() {
+    Button({ type: ButtonType.Normal }) {
+      if (this.experience.feedback(this.message.id)) {
+        SymbolGlyph(this.experience.feedback(this.message.id) === 'good' ? $r('sys.symbol.hand_thumbsup_fill') : $r('sys.symbol.hand_thumbsdown_fill'))
+          .fontSize(this.desktop ? 16 : 18).fontColor([this.appearance.accent])
+      } else {
+        SymbolGlyph($r('sys.symbol.hand_thumbsup')).fontSize(this.desktop ? 16 : 18)
+          .fontColor([$r('app.color.text_secondary')])
+      }
+    }.id('feedback-' + this.message.id).width(this.desktop ? 32 : 36).height(this.desktop ? 32 : 44)
+      .padding(0).borderRadius(8).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText(this.experience.feedback(this.message.id) === 'good' ? t('回答不错') : this.experience.feedback(this.message.id) === 'bad' ? t('回答不佳') : t('评价回答'))
+      .bindTips(t('评价回答'), { appearingTime: 550 })
+      .bindMenu(this.feedbackMenu, { systemMaterial: this.appearance.menu, mask: false })
+  }
+
   @Builder
   messageActions() {
     Row() {
@@ -625,6 +681,9 @@ export struct MessageBubble {
           if (!this.desktop) {
             this.actionButton($r('sys.symbol.rectangle_line_2_right_viewfinder'), t('选择文本'), 'select-text-' + this.message.id, () => this.selectText())
           }
+        }
+        if (this.message.role === 'assistant' && this.experience.feedback(this.message.id) !== undefined) {
+          this.feedbackButton()
         }
         if (!this.desktop && this.message.role === 'assistant' && this.message.content.trim().length > 0) {
           this.actionButton($r('sys.symbol.speaker_wave_2'), t('朗读回答'), 'read-answer-' + this.message.id,
@@ -828,7 +887,7 @@ export struct MessageBubble {
             .transition(this.appearance.effectStrength > 0 ? Motion.rise(0, 3) : TransitionEffect.IDENTITY)
         }
         if (this.message.modelRef) {
-          Text(this.message.modelRef.modelId).fontFamily(this.appearance.fontFamily).fontSize(11).maxLines(1).layoutWeight(1)
+          Text(this.modelName || this.message.modelRef.modelId).fontFamily(this.appearance.fontFamily).fontSize(11).maxLines(1).layoutWeight(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
         } else {
           Blank()
@@ -893,6 +952,7 @@ export struct MessageBubble {
                 if (this.answerParts(entry.step)[partIndex].kind === 'text') {
                 InteractiveAnswer({ onGuideLink: this.onGuideLink, content: this.answerParts(entry.step)[partIndex].content, step: entry.step, selectable: this.desktop,
                   allowSurface: false, chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout,
+                  onLinuxCode: this.onLinuxCode,
                   validation: this.message.stepViews[entry.step]?.uiValidation || '',
                   saved: this.message.uiStates, presentation: this.message.uiPresentation, available: this.uiAvailable, onInteract: this.onUi,
                   streaming: this.message.status === 'generating' && entry.step === this.message.stepViews.length - 1,
@@ -920,7 +980,7 @@ export struct MessageBubble {
                   }, (preview: PublishedPreview) => preview.id)
               } else {
                 ProcessGroup({ message: this.message, webEnabled: this.webEnabled, groupKey: entry.key, richOnly: this.folded(),
-                  onResume: this.onResume, onInspect: this.onInspect })
+                  onResume: this.onResume, onInspect: this.onInspect, onLinuxTask: this.onLinuxTask })
               }
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }.width('100%').alignItems(VerticalAlign.Top)
@@ -937,7 +997,7 @@ export struct MessageBubble {
           available: this.uiAvailable, onInteract: this.onUi, streaming: this.message.status === 'generating',
           interrupted: this.message.status === 'stopped', selectable: this.desktop, allowSurface: false,
           chatSpacing: true, findText: this.findText, hitAnchor: this.hitAnchor,
-          onCodeLayout: this.onCodeLayout })
+          onCodeLayout: this.onCodeLayout, onLinuxCode: this.onLinuxCode })
       }
       if (this.workspaceRoot) {
         Stack({ alignContent: Alignment.TopStart }) {

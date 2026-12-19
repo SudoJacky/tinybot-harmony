@@ -18,6 +18,14 @@ assert.equal(mathLicense.license, 'Apache-2.0');
 assert.ok(notice.replace(/\r\n/g, '\n').startsWith('MathJax ' + mathVersion + '\n' + mathLicense.copyright));
 const plain = value => JSON.parse(JSON.stringify(value));
 const math = text => plain(markdownSpans(text).filter(span => span.kind === 'math').map(span => span.text));
+const local = 'http://127.0.0.1:8080/';
+const webLink = '[打开手机计数器](' + local + ')';
+for (const text of ['**' + webLink + '**', '__' + webLink + '__', '**' + webLink + '** $x$']) {
+  assert.deepEqual(plain(markdownSpans(text)[0]), { text: '打开手机计数器', kind: 'link', url: local });
+}
+assert.equal(markdownSpans('**' + local + '**')[0].url, local);
+assert.equal(markdownSpans('`**' + webLink + '**`')[0].kind, 'code');
+assert.equal(markdownSpans('**[bad](file:///x)**')[0].url, '');
 assert.deepEqual(math('质能 $E=mc^2$，以及 \\(a^2+b^2=c^2\\)。'), ['E=mc^2', 'a^2+b^2=c^2']);
 assert.deepEqual(math('**结论 $x=2$ 成立**'), ['x=2']);
 assert.deepEqual(math('括号允许空格 \\( x^2 \\)'), [' x^2 ']);

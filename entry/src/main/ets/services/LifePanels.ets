@@ -17,6 +17,7 @@ import { NativeCodeExecutor } from './NativeCodeExecutor';
 import { CodeExecutor } from './CodeExecutionTools';
 import { Cancellation } from './Cancellation';
 import { withFileMutation } from './FileMutationQueue';
+import { PanelLinuxRefresh } from './PanelLinuxRefresh';
 import { PanelAgentRefresh, PanelAgentRunner } from './PanelAgentRefresh';
 import { PanelChanges } from './PanelChanges';
 import { MailService } from './MailService';
@@ -57,6 +58,10 @@ export class NativePanelSourceReader implements PanelSourceReader {
     return (await files.read(path, cancellation)).content;
   }
   async validate(spec: PanelSpec, cancellation: Cancellation): Promise<void> {
+    if (spec.source?.type === 'linux') {
+      await PanelLinuxRefresh.run(this.namespace, spec.source.action!, resolvePanelInputs(spec.inputs), cancellation, true);
+      return;
+    }
     if (spec.source?.type !== 'workspace-json') { return; }
     const content = await this.local(spec.source, cancellation);
     if (content.length > 256 * 1024) { throw new Error('Panel source exceeds 256 KiB'); }
@@ -65,6 +70,9 @@ export class NativePanelSourceReader implements PanelSourceReader {
   async read(spec: PanelSpec, cancellation: Cancellation, id: string = '', data?: Object, inputs?: PanelInputs): Promise<Object> {
     const source = spec.source;
     if (!source) { throw new Error('This panel has no refreshable source'); }
+    if (source.type === 'linux') {
+      return PanelLinuxRefresh.run(this.namespace, source.action!, resolvePanelInputs(spec.inputs, inputs), cancellation, false);
+    }
     if (source.type === 'provider-balance') { return ProviderBalanceSource.read(source.providerIds!, inputs || {}, cancellation); }
     if (source.type === 'agent') { return PanelAgentRefresh.run(this.namespace, id, spec, data || spec.data, cancellation, inputs); }
     if (source.type === 'mail') {

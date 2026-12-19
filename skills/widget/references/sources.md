@@ -9,6 +9,7 @@ HTML cannot fetch data directly. Configure a read-only native `source`; the host
 | Authenticated API | `{type:"api",url:"https://…",method:"GET"}` or query-only POST |
 | Provider balance | `{type:"provider-balance",providerIds:[allowedIds]}`; see [balance reference](provider-balance.md) |
 | Mail | `{type:"mail",mail:{accountId,folder,limit:5,unreadOnly:true}}` |
+| Linux tool | `{type:"linux",action:"lx-…"}` uses a saved tool explicitly approved for panels in this workspace. The user can copy the ID in Linux → Scripts → My tools. No source code, paths or workspace override. |
 | Agent acquisition | `{type:"agent",prompt:"…"}`; see [task reference](tasks.md) |
 
 API accepts up to 16 headers and an optional JSON body up to 64KiB. POST is only for querying: never configure purchases, creates, deletes or other write operations for periodic refresh. No automatic POST retries or redirects. The host validates headers and HTTPS endpoints.

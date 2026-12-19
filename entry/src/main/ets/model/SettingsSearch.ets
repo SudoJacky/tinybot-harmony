@@ -42,12 +42,16 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '上下文长度 context length context window', requiresEditable: true },
   { id: 'open-image-generation', section: 'models', title: '图片生成', route: 'image-generation',
     keywords: '生图 文生图 画图 图片模型 image_gen OpenAI Images Seedream Gemini DashScope', requiresEditable: true },
+  { id: 'open-system-prompt', section: 'assistant', title: '系统提示词', route: 'system-prompt',
+    keywords: '助手身份 工作方式 沟通风格 system prompt identity style', requiresEditable: true },
   { id: 'open-user-document', section: 'assistant', title: '称呼与回答偏好', route: 'user-document', keywords: '提示词 用户文档 prompt', requiresEditable: true },
   { id: 'save-summary', section: 'assistant', title: '自动保存任务结果', keywords: '归档 archive summaries' },
   { id: 'auto-memory', section: 'assistant', group: '记忆与上下文', title: '自动提取长期记忆', keywords: '自动记忆 auto memory' },
   { id: 'open-memory', section: 'assistant', group: '记忆与上下文', title: '管理长期记忆', route: 'productivity', param: 'memory', requiresEditable: true },
   { id: 'auto-compact', section: 'assistant', group: '记忆与上下文', title: '自动压缩历史', keywords: '上下文 摘要 compact summarize context' },
   { id: 'read-only', section: 'tools', title: '只读模式', keywords: '权限 read only' },
+  { id: 'open-sandbox-management', section: 'tools', title: '沙盒管理', route: 'sandbox-management',
+    keywords: 'Linux Runtime QEMU Alpine Python npm PyPI pip APK mirror 镜像源 阿里云 腾讯云 官方源 终端 停止 任务超时 预热 内存 持久目录 挂载 sandbox mounts Web 应用 端口 转发 局域网 脚本 工具' },
   { id: 'web-enabled', section: 'tools', title: '允许网页读取与搜索', keywords: '网页权限 联网 web access' },
   { id: 'open-search-settings', section: 'tools', title: '搜索服务', route: 'search-settings',
     keywords: '联网搜索 DeepSeek Tavily SearXNG Bing 必应 web search', requiresEditable: true },
@@ -93,6 +97,7 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '本地恢复 导入数据 数据导入 import local backup', requiresEditable: true },
   { id: 'device-sync-send', section: 'data', group: '备份与恢复', title: '发送到其他设备', route: 'backup',
     keywords: '设备迁移 设备同步 附近传输 device transfer sync', requiresEditable: true },
+  { id: 'experience-plan', section: 'data', title: '用户体验改进计划', keywords: '统计 自动上传 隐私 usage statistics privacy' },
   { id: 'open-help', section: 'help', title: '使用帮助', route: 'support', param: 'help', keywords: '教程 guide' },
   { id: 'open-rating', section: 'help', title: '评分和评论', route: 'support', param: 'rating', keywords: '评价 review rating' },
   { id: 'open-about', section: 'help', title: '关于 Tinybot', route: 'support', param: 'about', keywords: '版本 version about GitHub' },
@@ -168,7 +173,8 @@ export function findSettings(query: string, profiles: ProviderProfile[], develop
   const entries = ITEMS.filter((item) => item.id !== 'open-developer' || developerEnabled);
   for (const profile of profiles) {
     entries.push({ id: 'edit-provider-' + profile.id, title: profile.name, section: 'models', route: 'provider',
-      param: profile.id, keywords: [profile.presetId || '', profile.protocol].concat(profile.models || []).join(' '), requiresEditable: true });
+      param: profile.id, keywords: [profile.presetId || '', profile.protocol, '模型别名 alias'].concat(profile.models || [])
+        .concat((profile.modelAliases || []).map((item) => item.alias)).join(' '), requiresEditable: true });
   }
   const matches: SearchMatch[] = [];
   for (const item of entries) {

@@ -20,7 +20,7 @@ import { FileOperations } from './FileOperations';
 import { MemoryReviewRecord, PendingMemoryTurn } from './MemoryMaintenance';
 import { FileAnnotation, validateFileAnnotations } from './FileAnnotation';
 
-import { DEFAULT_SYSTEM_PROMPT, migrateUserDocument } from './SystemPrompt';
+import { DEFAULT_SYSTEM_PROMPT, migrateUserDocument, LegacyPromptOverrides, mergeLegacyPrompt } from './SystemPrompt';
 
 export interface ModelConfig {
   modelLimits?: ModelLimits;
@@ -32,6 +32,7 @@ export interface ModelConfig {
   baseUrl: string;
   model: string;
   systemPrompt: string;
+  customSystemPrompt?: string;
   // App-managed USER.md, shared by all conversations and included in backups.
   userDocument?: string;
   credentialAlias: string;
@@ -236,7 +237,12 @@ interface ExperimentalThreadData extends ThreadData {
   peerInputReceipts?: string[];
 }
 
+interface ExperimentalModelConfig extends ModelConfig {
+  promptOverrides?: LegacyPromptOverrides;
+}
+
 interface ExperimentalAppData extends AppData {
+  config: ExperimentalModelConfig;
   nearbyConflicts?: Object[];
 }
 
@@ -361,6 +367,13 @@ export function normalizeAppData(decoded: AppData, allowDeferredHistory: boolean
     data.config.providerId = LEGACY_PROVIDER_ID;
   } else if (typeof data.config.providerId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(data.config.providerId)) {
     throw new Error(t("本地模型服务配置损坏，原文件已保留。"));
+  }
+  if (data.config.customSystemPrompt !== undefined && typeof data.config.customSystemPrompt !== 'string') {
+    throw new Error(t('系统提示词无效。'));
+  }
+  if (data.config.promptOverrides !== undefined) {
+    data.config.customSystemPrompt = data.config.customSystemPrompt ?? mergeLegacyPrompt(data.config.promptOverrides);
+    data.config.promptOverrides = undefined;
   }
   if (data.config.userDocument !== undefined && typeof data.config.userDocument !== 'string') {
     throw new Error(t('用户文档格式无效，原文件已保留。'));

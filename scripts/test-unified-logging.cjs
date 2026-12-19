@@ -119,6 +119,10 @@ assert.ok(!JSON.stringify(transportFields).includes(secret));assert.equal(transp
 console.log('PASS transport stage, retry decision and numeric evidence survive redaction without payloads or URLs');
 const { ToolFailure, toolHttpFailure } = load(path.join(root, 'model/ToolFailure'));
 const sanitizer = new LogSanitizer();
+const cacheFields = sanitizer.sanitize({ packageCacheHit:true, packageReadBytes:0, packageKey:secret, packages:[secret] });
+assert.equal(cacheFields.packageCacheHit,true);
+assert.equal(cacheFields.packageReadBytes,0);
+assert.ok(!JSON.stringify(cacheFields).includes(secret));
 const rateLimit = sanitizer.sanitize(undefined, toolHttpFailure(429, secret, 'mcp'), true);
 assert.equal(rateLimit.errorCode, 'RATE_LIMITED'); assert.equal(rateLimit.http, 429); assert.equal(rateLimit.service, 'mcp');
 const detail = { nativeCode: 2300056, remoteCode: -32000, service: 'mcp',

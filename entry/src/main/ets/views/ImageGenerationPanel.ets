@@ -107,10 +107,11 @@ export struct ImageGenerationPanel {
                   .id('image-model-id').attributeModifier(Styles.input).maxLength(200).enabled(!this.locked())
                   .onChange((value: string) => { this.modelId = value; })
                 if (this.knownModels(this.selectedProvider()).length > 1) {
-                  Select(this.knownModels(this.selectedProvider()).map((value: string): SelectOption => ({ value: value })))
+                  Select(this.knownModels(this.selectedProvider()).map((value: string): SelectOption =>
+                    ({ value: this.app.modelDisplayName({ providerId: this.providerId, modelId: value }) })))
                     .id('image-existing-models').width('100%').enabled(!this.locked()).value(t('选择模型'))
                     .selected(this.knownModels(this.selectedProvider()).indexOf(this.modelId))
-                    .onSelect((_index: number, value: string) => { this.modelId = value; })
+                    .onSelect((index: number) => { this.modelId = this.knownModels(this.selectedProvider())[index]; })
                 }
                 this.label(t('图片服务地址'))
                 TextInput({ text: this.baseUrl, placeholder: t('留空使用此服务的基础地址') }).fontFamily(this.appearance.fontFamily)

@@ -134,7 +134,8 @@ Skill 引用 `references/guide.md` 时，在编辑页填写相同的相对路径
 - 元数据识别 `name`、`description` 与 `disable-model-invocation`；前两者支持普通文本、引号文本以及 `|`、`>` 多行文本，使用对象、引用或无效值会明确报错。其他元数据保留在原文中，不授予权限。
 - `name` 限最多 64 字符的小写字母、数字与单连字符；`description` 1–1024 字符。
 - 支持 `disable-model-invocation: true`，该 Skill 只在用户显式调用时提供给模型。
-- 不批量导入目录或 ZIP，不运行 Shell、Python、Node.js 或 Skill 内脚本；参考文件越界、重名或未启用都会明确报错。
+- 按文件导入。参考文件越界、重名或未启用都会明确报错。
+- 安装和读取不会执行代码。可以把 Python、Shell、Node.js 或 TSX 脚本放进 `scripts/`，例如 `scripts/summary.py`。启用 [Linux 沙盒](/guide/linux)后，助手可以请求执行，需逐次确认源码、参数和涉及的文件。
 
 | 限制 | 值 |
 | --- | --- |

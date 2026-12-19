@@ -54,13 +54,15 @@ import { selectAttachments } from '../services/NativeActions';
 import { captureAttachment } from '../services/CameraCapture';
 import { ToolApproval } from '../services/ToolApproval';
 import { BrowserSession } from '../services/BrowserSession';
+import { ComposerLinuxCard } from './LinuxToolRow';
+import lazy { LinuxApprovalCard } from './LinuxApprovalCard';
 import { BrowserStatusCard } from './BrowserPanel';
 import { InputFormCard } from './InputFormCard';
 import { SubagentPanel } from './SubagentPanel';
 import { ChatPlanPanel } from './ChatPlanPanel';
 import { MemoryDraftPanel, MessageMemories } from './MemoryDraftPanel';
 import { ConversationNavigator, MessageLocationBar } from './ConversationNavigator';
-import { ChatViewModel, MessageViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
+import { ChatViewModel, MessageViewModel, ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/ChatViewModel';
 import { UiValues } from '../model/InteractiveUi';
 import { BubbleAnchor, TurnEditor } from './TurnEditor';
 import { MemoryAction, MessageBubble } from './MessageBubble';
@@ -291,6 +293,10 @@ export struct ChatPanel {
   @Prop @Watch('openNavigator') navigatorRequest: number = 0;
   @State private showNavigator: boolean = false;
   private focusNavigatorSearch: boolean = false;
+  @Prop linuxFocus: boolean = false;
+  onLinuxTask?: (execution: ToolExecutionViewModel) => void;
+  onLinuxWeb?: (taskId: number) => void;
+  onLinuxCode?: (language: string, source: string) => void;
   onNavigationShortcut: (action: NavigationShortcut) => void = () => {};
   @Prop @Watch('focusDraftRequested') focusDraftRequest: number = 0;
   @Prop @Watch('openModelList') modelPickerRequest: number = 0;
@@ -1070,8 +1076,9 @@ export struct ChatPanel {
   }
 
   private shortcutAvailable(action: ChatShortcutAction): boolean {
+    if (this.linuxFocus && action !== 'linux-console') { return false; }
     const menuAction = this.desktop && (action === 'attach' || action === 'workspace');
-    return this.chatShortcutsAvailable(menuAction) && (!this.shortcutsCovered || (this.commandSearch && action === 'search'));
+    return this.chatShortcutsAvailable(menuAction) && (!this.shortcutsCovered || (this.commandSearch && (action === 'search' || action === 'linux-console')));
   }
 
   @Builder
@@ -1614,7 +1621,9 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
-            MessageBubble({ onGuideLink: this.onGuideLink, message: message, latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
+            MessageBubble({ onGuideLink: this.onGuideLink, onLinuxTask: this.onLinuxTask, onLinuxCode: this.onLinuxCode,
+              message: message, modelName: this.app.modelDisplayName(message.modelRef),
+              latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
               located: this.app.searchMessageId === message.id,
               findText: !this.app.memorySearch && this.app.searchMessageId === message.id ? this.app.searchQuery : '',
               hitAnchor: this.app.searchMessageId === message.id ? this.hitAnchor() : '',
@@ -2489,7 +2498,7 @@ export struct ChatPanel {
       } else {
         Column() {
           ReasoningEffortPicker({ value: this.thread.reasoningEffort, desktop: this.desktop,
-            modelName: this.thread.modelRef?.modelId || '',
+            modelName: this.app.modelDisplayName(this.thread.modelRef),
             providerPreset: this.selectedProvider()?.presetId || '',
             selectionKey: JSON.stringify([this.thread.id, this.thread.modelRef?.providerId, this.thread.modelRef?.modelId]),
             efforts: reasoningEfforts(this.selectedProvider()?.protocol || '', this.thread.modelRef?.modelId || ''),
@@ -2533,7 +2542,7 @@ export struct ChatPanel {
     Button({ type: ButtonType.Capsule }) {
       Row({ space: 6 }) {
         ProviderGlyph({ preset: this.selectedProvider()?.presetId || '', iconSize: 15 })
-        Text(this.thread.modelRef?.modelId || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
+        Text(this.app.modelDisplayName(this.thread.modelRef) || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
           .flexShrink(1).fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis })
         Chevron({ pointing: 'down', subtle: true, tint: $r('app.color.text_secondary') })
           .rotate({ angle: this.showModelMenu ? 180 : 0 })
@@ -2673,7 +2682,7 @@ export struct ChatPanel {
   contextUsageButton() {
     Button({ type: ButtonType.Circle }) {
       Progress({ value: this.contextRatio() * 100, total: 100, type: ProgressType.Ring })
-        .width(24).height(24).style({ strokeWidth: 3 })
+        .width(17).height(17).style({ strokeWidth: 1.5 })
         .color(this.contextRatio() >= 0.85 ? $r('app.color.danger') : this.appearance.accent)
         .backgroundColor($r('app.color.divider')).accessibilityLevel('no')
     }.id('context-usage').width(this.workbench ? 36 : 44).height(this.workbench ? 36 : 44)
@@ -3122,7 +3131,9 @@ export struct ChatPanel {
           BrowserStatusCard({ browser: this.browser, onOpen: this.onBrowser })
         }
         if (!this.remoteSession && this.approval.form) { InputFormCard({ approval: this.approval }) }
-        if (!this.remoteSession && this.approval.title) {
+        if (!this.remoteSession && this.approval.script) {
+          LinuxApprovalCard({ approval: this.approval })
+        } else if (!this.remoteSession && this.approval.title) {
           this.approvalCard()
         }
         if (this.thread.subagent?.mode === 'history') {
@@ -3184,6 +3195,10 @@ export struct ChatPanel {
             actionLabel: t('去登录'), actionId: 'chat-open-account', onAction: this.onAccount })
         }
         if (!this.remoteSession && this.workbench && this.thread.records.length === 0) { this.workbenchContext() }
+        ForEach([this.thread], (thread: ThreadViewModel) => {
+          ComposerLinuxCard({ thread: thread, workspaceId: this.app.activeWorkspaceId, onOpen: this.onLinuxTask,
+            onOpenWeb: this.onLinuxWeb })
+        }, (thread: ThreadViewModel) => thread.id)
         this.composer()
         Row() {
           if (this.remoteSession && !this.app.chatControlsAvailable) {

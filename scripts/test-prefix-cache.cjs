@@ -34,7 +34,7 @@ const { Cancellation } = from('services/Cancellation');
 const { anthropicRequest, responsesRequest } = from('services/providers/WireProtocols');
 const { chatRequest } = from('services/providers/ChatCompletionsProtocol');
 const { builtinProviderInfos } = from('model/Provider');
-const definition = name => ({ type: 'function', promptSnippet: 'Use ' + name, function: {
+const definition = name => ({ type: 'function', promptGuidelines: ['Use ' + name], function: {
   name, description: name, parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
 } });
 const call = (id, name, args = {}) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
@@ -43,7 +43,37 @@ function restore(thread) {
   const data = emptyData(); data.threads = [plain(thread)]; data.activeThreadId = thread.id;
   return parseAppData(JSON.stringify(data)).threads[0];
 }
+function checkToolHistoryPrefix() {
+  const text = 'data '.repeat(800);
+  const file = { path: 'notes.txt', content: text };
+  const web = { url: 'https://example.org', content: text };
+  const snapshot = snapshotId => ({ page: { url: web.url, text, snapshotId } });
+  const step = (id, name, output) => ({ content: '', tools: [
+    { call: call(id, name), status: 'complete', output: JSON.stringify(output) }
+  ] });
+  const turn = (id, steps) => [
+    { id: 'user-' + id, role: 'user', content: 'Task ' + id, status: 'complete', error: '' },
+    { id: 'answer-' + id, role: 'assistant', content: 'Done', status: 'complete', error: '',
+      steps: [...steps, { content: 'Done', tools: [] }] }
+  ];
+  const thread = { id: 'history', title: 'History', updatedAt: 1, messages: turn(1, [
+    step('read', 'read_file', file), step('web', 'read_web', web), step('page', 'browser_snapshot', snapshot('one'))
+  ]) };
+  const replay = () => plain(projectedHistory(threadEntries(restore(thread))));
+  const before = replay();
+  assert.deepEqual(before.filter(m => m.role === 'tool').map(m => m.content),
+    [file, web, snapshot('one')].map(result => JSON.stringify(result)));
+  thread.messages.push(...turn(2, [
+    step('edit', 'edit_file', { path: file.path, written: true }),
+    step('repeat', 'read_web', web), step('refresh', 'browser_snapshot', snapshot('two'))
+  ]));
+  const after = replay();
+  assert.equal(after.filter(m => m.role === 'tool').length, 6);
+  assert.deepEqual(after.slice(0, before.length), before, 'Later tools must preserve the entire earlier request prefix');
+  console.log('PASS edits, repeat reads and fresh snapshots preserve prior tool results across reload');
+}
 async function main() {
+  checkToolHistoryPrefix();
   const config = { ...defaultConfig(), configured: true, providerId: 'test', model: 'test', contextWindow: 200000 };
   let thread = { id: 'thread', title: 'Test', updatedAt: 1, messages: [] };
   let environment = 'workspace version 1';

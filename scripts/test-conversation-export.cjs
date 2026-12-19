@@ -102,14 +102,15 @@ function crc32(bytes) {
   const { exportFile } = load('services/NativeActions');
   const context = { cacheDir: 'cache' };
   files.set('original', Buffer.from(original));
-  await exportFile(context, 'original', 'chat.md', true);
+  assert.equal(await exportFile(context, 'original', 'chat.md', true), true);
   assert.ok(files.get('saved').toString().includes('tinybot-export-aigc')); assert.equal(files.get('original').toString(), original);
   for (const [name, ai] of [['user.md', false], ['data.csv', true], ['backup.json', false]]) {
     await exportFile(context, 'original', name, ai); assert.equal(files.get('saved').toString(), original);
   }
   files.set('html', Buffer.from(html)); await exportFile(context, 'html', 'page.html', true);
   assert.ok(files.get('saved').toString().includes('<meta name="AIGC"'));
-  destination = ''; const count = writes.length; await exportFile(context, 'original', 'chat.md', true);
+  destination = ''; const count = writes.length;
+  assert.equal(await exportFile(context, 'original', 'chat.md', true), false);
   assert.equal(writes.length, count); destination = 'saved';
 
   const { conversationSections, aiAssistedFile } = load('model/ConversationExport');

@@ -386,6 +386,163 @@ assert.equal(timers.size, 0);
 console.log('PASS emitted List callbacks wait for 200ms of rest, cancel on a new gesture and clear pending work when leaving chat');
 
 (async () => {
+  const starts = [], dialogs = [];
+  const WebPanel = native('LinuxWebPanel','LinuxWebPanel',['start','blocked','aboutToDisappear'],{
+    t: text => text, webUrl: o => 'http://' + o.address + ':8080/',
+    webOptions: async (host, guest, lan) => ({address:lan?'192.168.1.20':'127.0.0.1',hostPort:+host,guestPort:+guest})
+  });
+  const editor = new (from('viewmodel/LinuxScript').LinuxScript)();
+  const runtime = {available:true,settings:{enabled:true,allowNetwork:false},queued:[]};
+  const page = Object.assign(new WebPanel(), { script:editor,appearance:{},writable:true,visible:true,runtime,
+    onFocusChange() {}, onStart: options => starts.push(options),getUIContext:()=>({showAlertDialog:d=>dialogs.push(d)}) });
+  assert.equal(page.blocked(),'', 'Loopback works with sandbox networking disabled');
+  runtime.settings.enabled = false; assert.match(page.blocked(),/已停用/);
+  runtime.settings.enabled = true; runtime.running = {};
+  assert.match(page.blocked(),/停止当前任务/);
+  runtime.running = undefined; assert.equal(page.blocked(),'');
+  editor.insertWebExample();
+  assert.match(editor.source,/HTTPServer/); assert.equal(editor.language,'python');
+  assert.equal(editor.webExample,true); assert.equal(editor.webGuest,'8000');
+  assert.equal(editor.path,'server.py');
+  await page.start(false); assert.equal(starts[0].address,'127.0.0.1'); assert.equal(dialogs.length,0);
+  assert.equal(runtime.settings.allowNetwork,false);
+  await page.start(true);
+  assert.match(editor.error,/局域网分享需要开启沙盒联网/);
+  assert.equal(starts.length,1); assert.equal(dialogs.length,0);
+  runtime.settings.allowNetwork = true;
+  editor.outputs='result.json'; await page.start(false); assert.match(editor.error,/输入文件/); editor.outputs='';
+  for (const choice of ['dismiss','cancel','changed','ports','accept','closed']) {
+    const pending = page.start(true);
+    await new Promise(resolve=>setImmediate(resolve));
+    const dialog = dialogs.pop(); assert.match(dialog.message,/192\.168\.1\.20:8080/);
+    assert.equal(page.checking,true); await page.start(false);
+    if(choice==='changed') editor.source+='\n# changed';
+    if(choice==='ports') editor.webHost='8081';
+    if(choice==='closed') page.aboutToDisappear();
+    if(choice==='dismiss') dialog.cancel();
+    else if(choice==='cancel') dialog.primaryButton.action();
+    else dialog.secondaryButton.action();
+    await pending; assert.equal(page.checking,false);
+    if(choice==='changed'||choice==='ports') assert.match(editor.error,/已更改/);
+    editor.webHost='8080';
+    assert.equal(starts.length,['accept','closed'].includes(choice)?2:1);
+  }
+  assert.equal(starts[1].address,'192.168.1.20');
+  console.log('PASS web app example, offline local launch, LAN consent, changed scripts, cancellation and closed views');
+  const Files = native('LinuxScriptFiles','LinuxScriptFiles',['aboutToAppear','expanded','update'],{});
+  const fields = Object.assign(new Files(),{script:editor});
+  assert.equal(fields.expanded('args'),false);
+  assert.equal(fields.expanded('outputs'),false);
+  fields.update('outputs','report.csv');
+  assert.equal(fields.expanded('outputs'),true,'A newly populated field opens on a wide editor');
+  fields.outputsOpen = false;
+  assert.equal(fields.expanded('outputs'),false);
+  assert.equal(editor.outputs,'report.csv');
+  fields.update('outputs','');
+  fields.argsOpen = false;
+  fields.update('args','not-json');
+  assert.equal(fields.expanded('args'),true,'An invalid field cannot be hidden');
+
+  const recovery = Object.assign(new Files(), {script:editor,writable:true,onListInputs:assert.fail,choosing:false});
+  editor.inputHint='Missing public/index.html';
+  recovery.aboutToAppear();
+  assert.equal(recovery.choosing,true);
+  assert.equal(recovery.inputHint,'Missing public/index.html');
+  assert.equal(editor.inputHint,'','Returning from a preview must not reopen the picker');
+  const Picker = native('LinuxScriptFiles','LinuxInputPicker',['path','included','availableFiles','selectedAll','toggleAll'],
+    {t:text=>text});
+  const picker = Object.assign(new Picker(),{directory:'src',picked:['assets/a.png','src/index.css'],
+    entries:['main.tsx','index.css','already.ts','counter.ts'].map(name=>({kind:'file',name})).concat({kind:'directory',name:'icons'}),
+    hasInput:path=>path==='src/already.ts', isEntry:path=>path==='src/main.tsx'});
+  assert.equal(picker.selectedAll(),false);
+  picker.toggleAll();
+  assert.equal(picker.selectedAll(),true);
+  assert.deepEqual(Array.from(picker.picked),['assets/a.png','src/index.css','src/counter.ts']);
+  picker.toggleAll();
+  assert.deepEqual(Array.from(picker.picked),['assets/a.png'],'Deselecting a directory preserves earlier picks elsewhere');
+  picker.entries=Array.from({length:300},(_,i)=>({kind:'file',name:i+'.txt'}));
+  picker.toggleAll();
+  assert.equal(picker.selectedAll(),true);
+  assert.equal(picker.picked.length,301);
+  picker.toggleAll();
+  assert.deepEqual(Array.from(picker.picked),['assets/a.png']);
+
+  const launches = [];
+  const ScriptEditor = native('LinuxScriptEditor','LinuxScriptEditor',['run','runLabel'],{
+    t: text => text,
+    localWebOptions: (host,guest) => {
+      if (host === '0') throw new Error('Invalid port');
+      return {host,guest};
+    }
+  });
+  const controls = Object.assign(new ScriptEditor(),{script:editor,split:false,
+    getUIContext:()=>({getFocusController:()=>({clearFocus(){}})}),onRun:options=>launches.push(options)});
+  controls.run();
+  assert.equal(editor.filesOpen,true);
+  assert.equal(launches.length,0);
+  fields.update('args','{}');
+  assert.equal(controls.runLabel(),'本机启动');
+  controls.run();
+  assert.deepEqual(launches,[{host:'8080',guest:'8000'}]);
+  assert.equal(editor.filesOpen,false);
+  editor.webHost = '0';
+  controls.run();
+  assert.equal(editor.section,'web');
+  assert.equal(editor.error,'Invalid port');
+  assert.equal(launches.length,1);
+  editor.showCode();
+  controls.run(false);
+  assert.equal(launches[1],undefined,'Standalone run does not start a server');
+  console.log('PASS file disclosures, invalid field recovery and one-tap local server controls');
+  const { ToolApproval, requestScript } = from('services/ToolApproval');
+  const { Cancellation } = from('services/Cancellation');
+  const FilePreview = native('HtmlFilePreview','HtmlFilePreview',['review','aboutToDisappear'], {
+    requestScript, t: (message, args) => message.replace('{0}', args[0])
+  });
+  const filePreview = Object.assign(new FilePreview(), { path:'views/totals.html',
+    viewport:{dispose(){}}, approval:new ToolApproval() });
+  for (const reply of ['cancel','deny','disappear','allow']) {
+    const signal = new Cancellation();
+    const review = filePreview.review({name:'sum',language:'python',source:'print(2)'},{amount:2},signal);
+    const pending = filePreview.approval;
+    assert.match(pending.script.notice,/views\/totals\.html/);
+    assert.equal(pending.script.source,'print(2)');
+    assert.equal(JSON.parse(pending.script.parameters).amount,2);
+    if (reply === 'cancel') signal.cancel();
+    else if (reply === 'disappear') filePreview.aboutToDisappear();
+    else pending.respond(reply === 'allow',pending.revision);
+    if (reply === 'allow') await review;
+    else await assert.rejects(review, error => error.code === (reply === 'cancel' ? 'CANCELLED' : 'USER_DENIED'));
+    assert.equal(pending.script,undefined);
+  }
+  console.log('PASS file preview discloses the receiving page, full Linux script and arguments, then releases each request');
+  const replies = [];
+  const port = { close() {}, postMessageEvent(data) { replies.push(JSON.parse(data)); } };
+  let calls = 0;
+  const preview = { mounted:true, ready:true, visible:true, interactive:true, ports:[port],
+    onLinuxRun:async (action, inputs, signal) => { signal.check(); calls++; return {action, total:inputs.value*2}; } };
+  const request = JSON.stringify({type:'linuxRun',id:1,action:'lx-demo',inputs:{value:21}});
+  await make(preview).receive(request,0);
+  assert.equal(replies.at(-1).result.total,42);
+  for (const restriction of [{preflight:true},{snapshotMode:true},{foreground:false},{visible:false},{ready:false},
+    {interactive:false},{panelContext:{}},{browserRuntime:{}},{widgetContext:{}},{onLinuxRun:undefined}]) {
+    const view = make({...preview,...restriction});
+    await view.receive(request,0);
+    assert.match(replies.at(-1).error,/unavailable/);
+  }
+  assert.equal(calls,1);
+  for (const hide of [true,false]) {
+    let finish;
+    const view=make({...preview,ports:[port],onLinuxRun:()=>new Promise(resolve=>{finish=resolve;})});
+    const pending=view.receive(request,0),signal=view.linuxRequest;
+    await view.receive(request,0);
+    assert.match(replies.at(-1).error,/already in progress/);
+    if(hide){ view.visible=false;view.sync(); }else{view.generation++;view.closePorts();}
+    assert.equal(signal.cancelled,true);
+    finish({mustNotEscape:true});await pending;
+    assert.ok(!replies.some(message=>message.result?.mustNotEscape));
+  }
+  console.log('PASS native Linux bridge rejects background, panel, browser, preflight and duplicate requests and cancels stale results');
   const mailMessages=[],mailPort={close(){},postMessageEvent(value){mailMessages.push(JSON.parse(value));}};
   let reads=0;
   const mailView=make({mounted:true,visible:true,interactive:true,ports:[mailPort],panelContext:{canReadMail:true},

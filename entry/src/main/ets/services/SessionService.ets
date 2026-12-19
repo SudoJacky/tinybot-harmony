@@ -1,3 +1,4 @@
+import { captureTurn } from '../model/ExperienceMetrics';
 import { CollaborationControls, CollaborationOptions, CollaborationThread, CollaborationOutput, CollaborationMessage, CollaborationTool } from '../model/DeviceCollaboration';
 import { commitBackupKeys } from './BackupKeyRestore';
 import { cloudConfiguration } from '../model/CloudConfiguration';
@@ -70,6 +71,7 @@ import { AgentTools } from './AgentLoop';
 import { CredentialVault, ProfileSettings, ProviderDraft } from './ProfileSettings';
 import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, TranscriptMessage, TranscriptUpdate } from './SessionContracts';
 import { SessionWrite, SessionWrites, ThreadWrite } from './SessionWrites';
+import { DEFAULT_SYSTEM_PROMPT } from '../model/SystemPrompt';
 import { ChatTurnInput, chatTurnInput, prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
 import { PromptSection } from '../model/ContextProjection';
 interface UiComputeReceipt { status: string; result: UiValues; error: string; resultTruncated: boolean; }
@@ -493,7 +495,7 @@ export class SessionService {
     if (toolEnabled('team_task_create', selection)) { sections.push({ name: 'team', content: SHARED_TASK_GUIDE }); }
     if (thread.subagent) {
       sections.push({ name: 'subagent-role', dynamic: true,
-        content: 'You are Agent ' + this.subagentPath(thread) + '. Your lead is in this tree. Your workspace is shared; coordinate writes.' });
+        content: 'You are Agent ' + this.subagentPath(thread) + '. Your lead is in this tree.' });
     }
     return { sections: sections, shared: shared, memory: memory };
   }
@@ -1337,6 +1339,11 @@ export class SessionService {
       this.resources.configureProviders(this.providerProfiles);
     });
   }
+  async saveSystemPrompt(text: string): Promise<boolean> {
+    return this.updatePreferences(t('保存助手设置失败：'), (preferences) => {
+      preferences.config.customSystemPrompt = text === DEFAULT_SYSTEM_PROMPT ? undefined : text;
+    });
+  }
   async saveSettings(userDocument: string, autoCompact: boolean, webEnabled: boolean): Promise<boolean> {
     return this.updatePreferences(t("保存助手设置失败："), (preferences) => {
       preferences.config.userDocument = userDocument; preferences.config.autoCompact = autoCompact;
@@ -1504,7 +1511,9 @@ export class SessionService {
     status.error = '';
     try {
       if (thread.id !== threadId || !source) { throw new Error(t('消息版本已变更，请重试。')); }
+      const prior = source.role === 'assistant' ? source : thread.messages[thread.messages.indexOf(source) + 1];
       start = replaceTurnPath(thread, source, version);
+      if (prior) { this.runtime.recordAction(prior.id, 'switchedVersion'); }
     } catch (error) {
       status.error = (error as Error).message;
       this.resources.reportError('mutation_failed', error as Error, { threadId: threadId, messageId: id });
@@ -1798,11 +1807,11 @@ export class SessionService {
         throw new ToolFailure('TOOL_UNAVAILABLE', 'The shared task board is unavailable in archived or read-only sessions.', 'check_available_tools');
       }
       const tasks = root.sharedTasks || [];
-      if (tool === 'team_task_list') { return JSON.stringify(tasks.filter((task) => task.status !== 'deleted')
+      if (tool === 'team_task_query' && args.task_id === undefined) { return JSON.stringify(tasks.filter((task) => task.status !== 'deleted')
         .map((task) => this.sharedTaskView(task, tasks))); }
       const previous = tasks.find((task) => task.id === args.task_id && task.status !== 'deleted');
       if (tool !== 'team_task_create' && !previous) { throw new ToolFailure('NOT_FOUND', 'No such task.', 'check_resource'); }
-      if (tool === 'team_task_get' && previous) { return JSON.stringify(this.sharedTaskView(previous, tasks)); }
+      if (tool === 'team_task_query' && previous) { return JSON.stringify(this.sharedTaskView(previous, tasks)); }
       const task = previous ? changeSharedTask(previous, args, thread.id, root.id, tasks,
         (name) => this.findSubagent(thread, name).id) : newSharedTask(this.resources.createId(), args);
       const updated = previous ? tasks.map((item) => item === previous ? task : item) : tasks.concat(task);
@@ -1943,7 +1952,9 @@ export class SessionService {
     const fallbackTitle = thread.title;
     let start = thread.messages.length;
     if (revision) {
+      const prior = revision.priorAnswer || thread.messages[thread.messages.indexOf(revision.prompt) + 1];
       start = revision.priorAnswer ? replaceTurnPath(thread, revision.priorAnswer, [answer]) : replaceTurnPath(thread, revision.prompt, [user, answer]);
+      if (prior) { execution.runtime.recordAction(prior.id, revision.priorAnswer ? 'regenerated' : 'edited'); }
     } else { thread.messages = thread.messages.concat([user, answer]); }
     if (queuedId) { thread.pendingInputs = (thread.pendingInputs || []).filter((item: PendingInput) => item.id !== queuedId); }
     else if (!revision) { thread.draft = ''; }
@@ -1980,7 +1991,7 @@ export class SessionService {
       } else if (event.type === 'run_end' && event.run.status !== 'complete') {
         thread.memoryPending = thread.memoryPending?.filter((item) => item.answerId !== answer.id);
       }
-      if (event.type === 'tool_start' || event.type === 'tool_end') {
+      if (event.type === 'tool_start' || event.type === 'tool_progress' || event.type === 'tool_end') {
         const step = answer.steps[event.step || 0];
         const parent = event.parentToolCallId ? toolReceipts(step.tools).find((tool) => tool.call.id === event.parentToolCallId) : undefined;
         const tool = (parent ? parent.children || [] : step.tools).find((item) => item.call.id === event.toolCallId);
@@ -2003,7 +2014,16 @@ export class SessionService {
       const prompt = this.chatPrompt(thread, config, input);
       const tools = this.chatTools(thread, selected, this.tools(thread, selected, false));
       let dispatched = false;
-      await execution.runtime.run({ sessionId: thread.id, config: config, messages: [], tools: tools, toolSelection: selection,
+      await execution.runtime.run({ sessionId: thread.id, answerId: answer.id, config: config, messages: [], tools: tools, toolSelection: selection,
+        snapshot: () => captureTurn({
+          user: user, config: config, profile: this.providerProfiles.find((item) => item.id === config.providerId),
+          source: thread.subagent ? 'team_task' : sideChat ? 'side_chat' : queuedId ? 'queue' : 'conversation',
+          depth: Math.floor(thread.messages.length / 2), project: !!thread.projectId, skill: selected,
+          approvalMode: toolApprovalMode(thread.toolApprovalMode),
+          revision: revision?.priorAnswer ? 'regenerate' : revision ? 'edit' : 'new',
+          extensions: this.extensions, readOnly: readOnly, autoMemory: options.autoMemory, agentMode: selection.agentMode || 'full',
+          mcpServerCount: (this.data.productivity?.servers || []).filter((server) => server.enabled && !thread.disabledMcpIds?.includes(server.id)).length
+        }),
         onDispatch: sendMark ? () => {
           if (!dispatched) { dispatched = true; Diagnostics.end('send.requestDispatched', sendMark); }
         } : undefined,
@@ -2163,6 +2183,7 @@ export class SessionService {
       this.resources.reportError('interactive_failed', this.status.error, { threadId: threadId, messageId: messageId, surfaceId: key });
       throw new Error(this.status.error || t('当前无法保存，请等待任务结束后重试。'));
     }
+    this.runtime.recordAction(messageId, 'interacted');
     if (prompt) {
       // Keep the existing composer draft and attachments; this is a distinct user event.
       if (!this.canMutate || this.data.activeThreadId !== threadId) { throw new Error(t('交互状态已保存，请稍后重新提交。')); }
@@ -2235,6 +2256,7 @@ export class SessionService {
       await this.commitPreferences(candidate);
     }, 'preferences');
     if (!saved) { throw new Error(this.status.error || t("当前无法保存，请等待任务结束后重试。")); }
+    if (added) { this.runtime.recordAction(messageId, 'savedMemory'); }
     return added;
   }
 
@@ -2338,7 +2360,7 @@ export class SessionService {
       const skill = this.extensions.skills.find((item) => item.name === name);
       return JSON.stringify({ success: true, action: request.action, name: name, enabled: skill?.enabled,
         available: !!skill?.enabled && !skill.manualOnly, source: skill?.source, files: skill?.files.map((file) => file.path),
-        next: 'Use read_skill for current instructions. Scripts are reference text only; no Shell/Python/Node runtime.' });
+        next: 'Use read_skill for current instructions. Installation never runs scripts. When run_linux is available, running a Skill script requires separate approval.' });
     });
   }
 
@@ -2402,7 +2424,7 @@ export class SessionService {
       url: request.url, auth: request.auth, clientId: request.clientId };
     const result = await this.applyMcp(command, cancellation, thread);
     return JSON.stringify({ success: true, action: request.action, id: result.id, tools: result.tools, warning: result.warning,
-      next: 'Use mcp_search_tools or mcp_list_tools before mcp_call.' });
+      next: 'Use mcp_discover before mcp_call.' });
   }
 
   private async commitMemory(thread: ThreadData, change: MemoryChange, reviewedId?: string): Promise<void> {

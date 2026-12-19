@@ -39,7 +39,9 @@ async function main() {
   assert.equal(new Set(all).size, all.length, 'Each tool belongs to one permission group');
   assert.deepEqual(all.slice().sort(), [...BASIC_FILE_TOOLS, ...MANAGED_TOOL_NAMES, ...optional].sort());
   assert.equal(BASIC_FILE_TOOLS.length, 6);
-  assert.equal(optional.length, 51);
+  assert.equal(optional.length, 49);
+  assert.equal(toolEnabled('run_linux', { agentMode: 'custom', disabledTools: ['execute_code'] }), false);
+  assert.equal(toolEnabled('linux_packages', { agentMode: 'custom', disabledTools: ['run_linux'] }), false);
   for (const name of ['list_mail_accounts', 'search_mail', 'read_mail']) assert.ok(all.includes(name));
   assert.ok(!all.includes('list_mini_apps')); assert.ok(!all.includes('publish_mini_app'));
   const retiredApps = seed(); retiredApps.productivity.options.miniAppsEnabled = true;
@@ -114,7 +116,7 @@ async function main() {
   const retiredOnly = seed(); retiredOnly.threads[0].agentMode = 'custom';
   retiredOnly.threads[0].disabledTools = ['publish_data_view'];
   assert.deepEqual(Array.from(parseAppData(JSON.stringify(retiredOnly)).threads[0].disabledTools), ['publish_preview',
-    'get_life_panel_catalog', 'list_life_panels', 'get_life_panel', 'publish_life_panel', 'validate_life_panel', 'list_life_boards', 'get_life_board', 'manage_life_board', 'manage_life_panel_task']);
+    'get_life_panel_catalog', 'query_life_panel', 'publish_life_panel', 'validate_life_panel', 'query_life_board', 'manage_life_board', 'manage_life_panel_task']);
   assert.deepEqual(Array.from(migrated.threads[0].disabledTools).sort(),
     Array.from(normalizeDisabledTools(legacyData.threads[0].disabledTools)).sort());
   const legacy = fixture(migrated), legacyApp = new ChatViewModel(); await legacyApp.initialize(legacy.session);
@@ -142,8 +144,21 @@ async function main() {
   for (const name of BASIC_FILE_TOOLS) await selected.execute(call(name), new Cancellation());
   assert.deepEqual(effects, Array.from(BASIC_FILE_TOOLS));
   const readOnly = new RuleTools(selected, true);
-  for (const name of ['memory','skill_manage']) assert.ok(!readOnly.definitions().some(tool => tool.function.name===name));
+  for (const name of ['memory','skill_manage','run_linux','linux_packages']) assert.ok(!readOnly.definitions().some(tool => tool.function.name===name));
+  await assert.rejects(readOnly.execute(call('run_linux'), new Cancellation()), error => error.code === 'PERMISSION_DENIED');
   await assert.rejects(readOnly.execute(call('write_file'), new Cancellation()), error => error.code === 'PERMISSION_DENIED');
+  for (const [retired, current, sibling] of [
+    ['team_task_list','team_task_query','team_task_create'], ['team_task_get','team_task_query','team_task_update'],
+    ['list_life_panels','query_life_panel','publish_life_panel'], ['get_life_panel','query_life_panel','publish_preview'],
+    ['list_life_boards','query_life_board','manage_life_board'], ['get_life_board','query_life_board','manage_life_board'],
+    ['mcp_search_tools','mcp_discover','mcp_call'], ['mcp_list_tools','mcp_discover','mcp_call']
+  ]) {
+    const selection = { agentMode:'custom', disabledTools:[retired] };
+    validateToolSelection(selection, true);
+    assert.equal(toolEnabled(current, selection), false);
+    assert.equal(toolEnabled(sibling, selection), false);
+    assert.deepEqual(Array.from(normalizeDisabledTools([retired])), Array.from(normalizeDisabledTools([current])));
+  }
   const legacyTeamDenial = { agentMode: 'custom', disabledTools: normalizeDisabledTools(['team_complete_task']) };
   assert.equal(toolEnabled('team_task_create', legacyTeamDenial), false);
   assert.equal(toolEnabled('subagent', legacyTeamDenial), true);
@@ -236,7 +251,7 @@ async function main() {
     if (request.usageOrigin.threadId !== team.session.active.id) {
       workerCalls++;
       assert.ok(!names.includes('execute_code') && !names.includes('orchestrate'));
-      assert.ok(names.includes('team_task_list'));
+      assert.ok(names.includes('team_task_query'));
       return { content: 'Reviewed files', toolCalls: [] };
     }
     if (parentCalls++ === 0) return reply(call('subagent', { name: 'worker', prompt: 'Read and report' }));
@@ -249,10 +264,10 @@ async function main() {
   assert.equal(workerCalls, 1); assert.equal(team.session.active.subagentIds.length, 1);
   assert.ok(team.provider.requests.some(request => request.usageOrigin.threadId === team.session.active.id &&
     request.messages.some(message => message.content.includes('Reviewed files'))));
-  await team.session.setToolEnabled('team_task_list', false);
+  await team.session.setToolEnabled('team_task_query', false);
   team.provider.respond = async () => reply(); team.session.setDraft('task board hidden'); await team.session.send();
   const catalog = team.provider.requests.at(-1).tools.map(item => item.function.name);
-  assert.ok(!catalog.includes('team_task_list') && !catalog.includes('team_task_create'));
+  assert.ok(!catalog.includes('team_task_query') && !catalog.includes('team_task_create'));
   assert.ok(catalog.includes('subagent') && catalog.includes('wait_agent'));
   console.log('PASS real subagents inherit tool selection and the task board can be disabled independently');
 

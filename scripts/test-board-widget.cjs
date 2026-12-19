@@ -159,6 +159,9 @@ async function main() {
   board = { version: 2, id: 'board', title: 'Custom board', description: '', items: [item], archived: false, createdAt: 1, updatedAt: 1 };
   record = { version: 1, id: 'weather', definition: specs[0], configRevision: 1, sourcePath: 'card.json',
     sourceThreadId: 'author', data: specs[0].data, user: {}, archived: false, createdAt: 1, updatedAt: 1, refreshedAt: 0, attemptedAt: 0, error: '' };
+  const linuxCard = widgetContent({ ...record, definition: { ...specs[0], source: { type: 'linux', action: 'lx-example' } } }, item);
+  assert.equal(linuxCard.inlineRefresh, false);
+  assert.equal(linuxCard.editor, false);
   const context = { getApplicationContext: () => ({ filesDir: directory }) };
   const manifest = JSON.parse(fs.readFileSync(path.join(root, '../resources/base/profile/board_form.json'), 'utf8'));
   assert.deepEqual(Array.from(manifest.forms[0].supportDimensions, size => [size, boardWidgetWidth(size), boardWidgetHeight(size)]),

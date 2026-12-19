@@ -1,3 +1,5 @@
+import { TurnAction } from '../model/ExperienceMetrics';
+import { experiencePlan } from './ExperiencePlan';
 import { BrowserPreview } from '../model/BrowserPreview';
 import { ProviderEffects } from './providers/Provider';
 import { PresentTools } from './PresentTools';
@@ -9,6 +11,7 @@ import { LifePanels } from './LifePanels';
 import { ProviderBalanceSource } from './ProviderBalanceSource';
 import { LifeBoards } from './LifeBoards';
 import { LifePanelTools } from './LifePanelTools';
+import { MailAccounts } from './MailAccounts';
 import { MailTools } from './MailTools';
 import { ImaTools } from './ImaTools';
 import { imaClient } from './ImaClient';
@@ -29,6 +32,12 @@ import { prepareNativeMcp } from './NativeResourceSetup';
 import { McpClient } from './McpClient';
 import { SkillInstaller } from './SkillInstaller';
 import { CodeExecutionTools } from './CodeExecutionTools';
+import { actionInputs } from '../model/LinuxAction';
+import { LinuxActions, actionResult } from './LinuxActions';
+import { PanelLinuxRefresh } from './PanelLinuxRefresh';
+import { LinuxWorkspaceScope } from './LinuxWorkspace';
+import { LinuxTools } from './LinuxTools';
+import { linuxRuntime } from './LinuxRuntime';
 import { NativeCodeExecutor } from './NativeCodeExecutor';
 import { WorkspaceCode } from './WorkspaceCode';
 import { MAX_PRESENTATION_BYTES, OfficeLayoutReview } from './OfficeLayoutReview';
@@ -37,12 +46,12 @@ import { NativeOrchestrationExecutor } from './NativeOrchestrationExecutor';
 import { WebUiPreflight } from './WebUiPreflight';
 import { InteractionTools } from './InteractionTools';
 import { UsageLedger } from './UsageLedger';
-import { UsageRecorder, UsageToolActivity, RequestUsage } from '../model/Usage';
+import { FinishRun, UsageRecorder, UsageToolActivity, RequestUsage } from '../model/Usage';
 import { ModelMessage, ContextDiagnostics } from '../model/Agent';
 import { Cancellation } from './Cancellation';
 import { RuleTools } from './RuleTools';
 import { McpTools } from './McpTools';
-import { ToolApproval } from './ToolApproval';
+import { ToolApproval, requestScript } from './ToolApproval';
 import { BrowserSession } from './BrowserSession';
 import { BrowserTools } from './BrowserTools';
 import { Attachments } from './Attachments';
@@ -87,6 +96,8 @@ class NativeProviderEffects implements ProviderEffects {
 }
 
 class NativeUsageRecorder implements UsageRecorder {
+  action(id: string, action: TurnAction): void { experiencePlan.action(id, action); }
+  beginRun(): FinishRun | undefined { return experiencePlan.begin(); }
   recordTool(id: string, activity: UsageToolActivity): void { UsageLedger.recordTool(id, activity); }
   recordContext(id: string, diagnostics: ContextDiagnostics): void {
     if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'context', 'inspected', { sessionId: id, tokens: diagnostics.tokens, budget: diagnostics.inputBudget, tools: diagnostics.toolTokens, messages: diagnostics.historyTokens }); }
@@ -125,8 +136,9 @@ export class NativeSessionResources implements SessionResources {
   ensureWorkspace(id: string, sharedWorkspaceId?: string): Promise<void> {
     return sharedWorkspaceId === undefined ? this.workspaces.ensureThread(id) : this.workspaces.requireWorkspace(sharedWorkspaceId);
   }
-  prepareWorkspaces(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void> {
-    return this.workspaces.prepareWorkspaces(projectWorkspaceIds, threadWorkspaceIds);
+  async prepareWorkspaces(projectWorkspaceIds: string[], threadWorkspaceIds: string[]): Promise<void> {
+    await this.workspaces.prepareWorkspaces(projectWorkspaceIds, threadWorkspaceIds);
+    await new MailAccounts().loadCapabilities();
   }
   async prepareAttachments(items: Attachment[], threadId: string, sharedWorkspaceId?: string): Promise<Attachment[]> {
     await this.ensureWorkspace(threadId, sharedWorkspaceId);
@@ -168,6 +180,19 @@ export class NativeSessionResources implements SessionResources {
     }, (encoded, cancellation) => OfficeLayoutReview.check(encoded, cancellation),
     async (bytes, cancellation) => (await presentationImage(bytes, cancellation)).bytes) : undefined;
     groups.push(new CodeExecutionTools(new NativeCodeExecutor(), workspaceCode));
+    if (context && linuxRuntime.available) {
+      const scope: LinuxWorkspaceScope = { id: workspaceId || id, project: project !== undefined, threadId: id };
+      const actions = new LinuxActions(context, scope, () => productivity?.options?.readOnly !== true);
+      groups.push(new LinuxTools(context, files, scope, this.approval,
+        { list: () => live ? live.skills() : extensions.skills, selected: selected }, async (key, inputs, signal, callId) => {
+          const result = await actions.run(key, inputs, signal, false, (action, args, cancellation) =>
+            requestScript(this.approval, t('运行 Linux 工具 {0}？', [action.name]), {
+              language: action.language, source: action.source, parameters: JSON.stringify(args, null, 2),
+              notice: t('仅本次运行。结果将返回给助手。')
+            }, cancellation), callId);
+          return JSON.stringify(result);
+        }));
+    }
     groups.push(new LifePanelTools(this.lifePanels, workspaceId || id, id, files, this.lifeBoards,
       (page, storage, context, cancellation, options) => WebUiPreflight.validatePanel(page, storage, context, cancellation, options)));
     groups.push(new MailTools());
@@ -266,6 +291,12 @@ export function createNativeSessionService(context: common.UIAbilityContext, app
     }
   });
   installNativePanelAgent(workspaceFilesDir, providers, credentials, () => session.runtimeSettings());
+  PanelLinuxRefresh.install(new WorkspaceStore(workspaceFilesDir).rootDir, async (owner, id, inputs, signal, validateOnly) => {
+    const actions = new LinuxActions(context, { id: owner, project: false },
+      () => session.runtimeSettings().productivity?.options?.readOnly !== true);
+    if (validateOnly) { return actionInputs(await actions.get(id, true), inputs); }
+    return actionResult(await actions.run(id, inputs, signal, true));
+  });
   backgroundGeneration.attach(session, context); completionNotifications.attach(session, context);
   if (browser) {
     browser.configure((policy) => session.setBrowserPolicy(policy), (event, fields, error) => Diagnostics.log(error === undefined ? 'info' : 'error', 'browser', event, fields, error));

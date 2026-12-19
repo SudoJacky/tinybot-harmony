@@ -1,6 +1,8 @@
 // Run after devecocli build: exercise the emitted file-panel recovery callbacks.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const { compileModule } = require('./arkts-test.cjs');
+const { compileModule, createEtsLoader } = require('./arkts-test.cjs');
+const actions = [];
+const experiencePlan = { enabled: false, feedback: () => '', action: (...args) => actions.push(args) };
 const source = path.resolve('entry/src/main/ets/views/WorkspacePanel.ets');
 const emitted = path.resolve('entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/WorkspacePanel.ts');
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build WorkspacePanel before testing');
@@ -38,6 +40,8 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
     if (id.includes('I18n&')) return { t: s => s };
     if (id.includes('Cancellation&')) return { Cancellation: class { cancel() { this.cancelled = true; } } };
     if (id.includes('/WorkspaceFiles&')) return sortModule.exports;
+    if (id.includes('/ExperiencePlan&')) return { experiencePlan };
+    if (id.includes('/Deliverables&')) return createEtsLoader()('model/Deliverables');
     if (id.includes('/RichArtifacts&')) return model('RichArtifacts');
     if (id.includes('/CodeHighlight&')) return model('CodeHighlight');
     if (id.includes('ToolFailure&')) return { ToolFailure };
@@ -103,6 +107,23 @@ vm.runInNewContext(compileModule(fs.readFileSync(emitted, 'utf8')), globals, { f
   assert.equal(opened.length, 1);
   assert.equal(creator.busy, false);
   console.log('PASS new PowerPoint workspace access, double tap, safe naming, automatic opening and failed creation');
+  const records = ['earlier', 'latest'].map(id => ({id, role:'assistant', steps:[{tools:[{
+    call:{function:{name:'present_files'}}, status:'complete', output:JSON.stringify({files:[{path:'note.md'}]})
+  }]}]}));
+  const delivery = new globals.exports.WorkspacePanel(undefined, {app:{activeWorkspaceId:'project', active:{records}}});
+  delivery.files = {baseline:async()=>undefined, read:async()=>({content:'abc', version:'v1'})};
+  experiencePlan.enabled = true;
+  delivery.ownerWorkspaceId = 'elsewhere';
+  assert.equal(delivery.deliveryOwner('note.md'), '');
+  delivery.ownerWorkspaceId = 'project';
+  assert.equal(delivery.deliveryOwner('different.md'), '');
+  await delivery.open({ name:'note.md', kind:'file' });
+  assert.deepEqual(actions,[['latest','openedFile']]);
+  delivery.files.read = async()=>{throw Error('read failed');};
+  await delivery.open({ name:'note.md', kind:'file' });
+  assert.equal(actions.length,1);
+  experiencePlan.enabled = false;
+  console.log('PASS only successful opens count against the latest matching delivery in the current workspace');
   const panel = new globals.exports.WorkspacePanel(undefined, { app: { busy: false } });
   panel.directory = 'shared/Vault';
   const backup = { path: 'shared/Vault/note.md', existed: true, content: '原始内容', sourceUri: 'file://docs/Vault/note.md' };

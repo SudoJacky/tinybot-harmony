@@ -32,6 +32,6 @@ HTML authoring requires `dataSchema` and `checks`; `checks:[]` is valid for disp
 {"type":"object","properties":{"total":{"type":"number"}},"required":["total"]}
 ```
 
-The host checks source output against the schema on each refresh. Keep stable IDs in list data. Use `get_life_panel` to inspect definitions/data/tasks instead of editing app-owned manifests directly. For `workspace-json`, retain the source owner's explicit `source.workspaceId`, especially when modifying from another conversation.
+The host checks source output against the schema on each refresh. Keep stable IDs in list data. Use `query_life_panel` to inspect definitions/data/tasks instead of editing app-owned manifests directly. For `workspace-json`, retain the source owner's explicit `source.workspaceId`, especially when modifying from another conversation.
 
 Publication updates require `expectedRevision` equal to current `configRevision`; a conflict requires rereading the card before editing. Default updates retain live source data and shared user state. `replaceData:true` intentionally adopts the tested source/initial snapshot; it is not required for UI-only changes. There is no published-version restore tool.
