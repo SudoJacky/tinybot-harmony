@@ -27,7 +27,7 @@ pwsh -ExecutionPolicy Bypass -File scripts\prepare-distribution.ps1 -StudioRoot 
 | `RELEASE-NOTES.txt`、`STORE-LISTING.txt`、`CLOUD-TEST.txt`、`RELEASE-GAPS.txt` | 版本文案与验证资料 |
 | `package-info.json`、`SHA256SUMS.txt` | 从实际包读取的元数据、大小、原生 Build ID 与 SHA-256 |
 
-脚本检查 entry/src 下的 ArkTS 文件，再构建 Release。发布前按 [Linux 构建说明](../../scripts/linux-runtime/README.md) 准备 arm64 引擎、内核、v12 镜像和依赖资源，核对对应源码、构建配置及许可声明。请确认 APP 已通过 `assembleApp` 从本轮产物组装。交付和上传准备共用 `scripts/release-hap.ps1`，对照工程版本核验 APP 与内嵌的 HAP。交付目录直接保留该 HAP，并核对沙箱库的 SHA-256 和符号 Build ID。独立 HAP 检查也复用同一套规则，检查调试标志、arm64 库、离线脚本及旧资源残留。
+脚本检查 entry/src 下的 ArkTS 文件，再构建 Release。发布前按 [Linux 构建说明](https://github.com/SudoJacky/tinybot-harmony/blob/main/scripts/linux-runtime/README.md) 准备 arm64 引擎、内核、v12 镜像和依赖资源，核对对应源码、构建配置及许可声明。请确认 APP 已通过 `assembleApp` 从本轮产物组装。交付和上传准备共用 `scripts/release-hap.ps1`，对照工程版本核验 APP 与内嵌的 HAP。交付目录直接保留该 HAP，并核对沙箱库的 SHA-256 和符号 Build ID。独立 HAP 检查也复用同一套规则，检查调试标志、arm64 库、离线脚本及旧资源残留。
 
 用 `-OutputDirectory` 指定新目录，已有目录和 ZIP 不会被覆盖。`-SkipBuild` 仅打包既有产物，仍校验结构与版本，但不能证明包含最新代码。
 
