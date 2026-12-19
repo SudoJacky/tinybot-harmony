@@ -71,6 +71,7 @@ export class ToolApproval {
     if (this.occupied) { await this.acquire(cancellation); } else { this.occupied = true; }
     try {
       cancellation.check();
+      const shown = cancellation.onApproval ? Date.now() : 0;
       const allowed = await new Promise<boolean>((resolve) => {
         let remove = (): void => {};
         this.revision++;
@@ -82,6 +83,7 @@ export class ToolApproval {
         };
         remove = cancellation.onCancel(() => this.respond(false));
       });
+      cancellation.onApproval?.(cancellation.cancelled ? 'cancelled' : allowed ? 'approved' : 'denied', Math.max(0, Date.now() - shown));
       cancellation.check(); if (!allowed) { throw new ToolFailure('USER_DENIED', t('用户拒绝此次工具调用。'), 'respect_user_decision'); }
     } finally { this.release(); }
   }

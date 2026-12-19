@@ -13,6 +13,7 @@ export interface CredentialReader {
 }
 
 export interface ProviderRequest {
+  onUsage?: (usage: RequestUsage) => void;
   onDispatch?: () => void;
   usageOrigin?: UsageOrigin;
   reasoning?: string;
@@ -26,6 +27,7 @@ export interface ProviderRequest {
 }
 
 export interface ModelRequestOptions {
+  onUsage?: (usage: RequestUsage) => void;
   usagePurpose?: string;
   usageStep?: number;
   maxOutputTokens?: number;

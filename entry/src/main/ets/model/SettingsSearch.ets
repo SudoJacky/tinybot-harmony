@@ -97,6 +97,7 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '本地恢复 导入数据 数据导入 import local backup', requiresEditable: true },
   { id: 'device-sync-send', section: 'data', group: '备份与恢复', title: '发送到其他设备', route: 'backup',
     keywords: '设备迁移 设备同步 附近传输 device transfer sync', requiresEditable: true },
+  { id: 'experience-plan', section: 'data', title: '用户体验改进计划', keywords: '统计 报告 隐私 usage statistics privacy' },
   { id: 'open-help', section: 'help', title: '使用帮助', route: 'support', param: 'help', keywords: '教程 guide' },
   { id: 'open-rating', section: 'help', title: '评分和评论', route: 'support', param: 'rating', keywords: '评价 review rating' },
   { id: 'open-about', section: 'help', title: '关于 Tinybot', route: 'support', param: 'about', keywords: '版本 version about GitHub' },

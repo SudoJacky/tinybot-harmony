@@ -1,3 +1,4 @@
+import { ToolTiming } from '../model/ExperienceMetrics';
 import { Diagnostics } from '../model/Diagnostics';
 import { AgentStep, ToolDefinition, ToolExecution, ToolExecutionMode, toolError } from '../model/Agent';
 import { UsageToolActivity } from '../model/Usage';
@@ -6,6 +7,24 @@ import { Cancellation, RunCancelledError } from './Cancellation';
 import { ToolFailure, ToolResultError, parseToolArguments } from '../model/ToolFailure';
 import { CheckpointQueue } from './CheckpointQueue';
 import { toolOutcome } from '../model/ToolOutcome';
+
+// Approval prompts receive the call's signal. Forward cancellation to the original
+// run while keeping parallel and nested approval clocks independent.
+class TimedSignal extends Cancellation {
+  private source: Cancellation;
+  constructor(source: Cancellation, timing: ToolTiming) {
+    super();
+    this.source = source;
+    this.onApproval = (outcome: string, duration: number) => {
+      timing.approvals.push(outcome);
+      timing.approvalWaitMs += duration;
+    };
+  }
+  get cancelled(): boolean { return this.source.cancelled; }
+  cancel(): void { this.source.cancel(); }
+  onCancel(listener: () => void): () => void { return this.source.onCancel(listener); }
+  check(): void { this.source.check(); }
+}
 
 export class ToolPersistenceError extends Error {}
 // Execution order may differ from source order; the step's receipt array never moves.
@@ -24,6 +43,14 @@ export async function executeToolBatch(step: AgentStep, round: number, tools: Ag
   const prepare = async (batch: ToolExecution[]): Promise<void> => {
     await observer.waitForExecution?.(cancellation);
     cancellation.check();
+    if (observer.trace) {
+      observer.trace.batch++;
+      for (const tool of batch) {
+        const timing = new ToolTiming();
+        timing.batch = observer.trace.batch;
+        observer.trace.timings.set(tool, timing);
+      }
+    }
     for (const tool of batch) { tool.status = 'running'; }
     try {
       // Persist every intent before starting any effects in this batch.
@@ -63,14 +90,16 @@ export async function executeToolBatch(step: AgentStep, round: number, tools: Ag
       if (!args || typeof args !== 'object' || Array.isArray(args)) {
         throw new ToolFailure('INVALID_ARGUMENTS', 'Tool arguments must be a JSON object.', 'fix_arguments');
       }
-      let output = await tools.execute(tool.call, cancellation, {
+      const timing = observer.trace?.timings.get(tool);
+      const signal = timing ? new TimedSignal(cancellation, timing) : cancellation;
+      let output = await tools.execute(tool.call, signal, {
         execution: tool,
         reportProgress: () => publish('tool_progress', tool),
         executeChild: async (child, nestedTools, signal) => {
           const nestedStep: AgentStep = { content: '', tools: [child], usage: step.usage };
           try {
             await executeToolBatch(nestedStep, round, nestedTools, nestedTools.definitions(), signal, {
-              checkpoint: checkpoint, toolActivity: observer.toolActivity, waitForExecution: observer.waitForExecution,
+              checkpoint: checkpoint, trace: observer.trace, toolDurations: observer.toolDurations, toolActivity: observer.toolActivity, waitForExecution: observer.waitForExecution,
               refreshToolResult: observer.refreshToolResult,
               event: (event) => observer.event({ type: event.type, step: round, toolCallId: event.toolCallId,
                 parentToolCallId: event.parentToolCallId || tool.call.id })
@@ -113,6 +142,7 @@ export async function executeToolBatch(step: AgentStep, round: number, tools: Ag
     }
     if (Diagnostics.recording) { Diagnostics.end('tool.execute', diagnosticMark, { failed: tool.status === 'failed' ? 1 : 0, cancelled: tool.status === 'cancelled' ? 1 : 0, outputChars: tool.output.length, round: round }); }
     activity.status = tool.status; activity.durationMs = Date.now() - activity.startedAt; recordActivity();
+    observer.toolDurations?.set(tool, Math.max(0, activity.durationMs));
     publish('tool_end', tool);
     // Cancellation never discards an operation that already committed successfully.
     await checkpoint();

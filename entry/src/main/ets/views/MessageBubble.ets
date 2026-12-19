@@ -1,3 +1,5 @@
+import { ExperiencePlan, experiencePlan } from '../services/ExperiencePlan';
+import { ResponseRating } from '../model/ExperienceReport';
 import { Chevron } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -298,6 +300,7 @@ export struct MessageBubble {
   @Prop desktop: boolean = false;
   @State private actionsHovered: boolean = false;
   @State private focusedAction: string = '';
+  @State private experience: ExperiencePlan = experiencePlan;
   onRegenerate: (id: string) => void = () => {};
   @Prop uiAvailable: boolean = false;
   onUi: (key: string, values: UiValues, action: string) => Promise<UiValues> = async () => { throw new Error('Interactive UI handler is not connected'); };
@@ -465,6 +468,7 @@ export struct MessageBubble {
       }
       return;
     }
+    this.experience.action(id, 'copied');
     if (request !== this.copySequence || id !== this.message.id) { return; }
     if (inline) {
       clearTimeout(this.copyTimer);
@@ -627,6 +631,46 @@ export struct MessageBubble {
       .onClick(() => this.onRemember(this.message.id, 'review'))
   }
 
+  private rateAnswer(id: string, rating: ResponseRating): void {
+    try { this.experience.rate(id, rating); }
+    catch (error) {
+      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+        message: t('无法保存回答评价：{0}', [(error as Error).message]) });
+    }
+  }
+
+  @Builder
+  feedbackMenu() {
+    Menu() {
+      MenuItem(() => materialMenuContent.bind(this)({ label: this.experience.feedback(this.message.id) === 'good' ? t('取消好评') : t('回答不错'),
+        icon: $r('sys.symbol.hand_thumbsup'),
+        selected: this.experience.feedback(this.message.id) === 'good' }))
+        .id('feedback-good-' + this.message.id).onClick(() => this.rateAnswer(this.message.id, 'good'))
+      MenuItem(() => materialMenuContent.bind(this)({ label: this.experience.feedback(this.message.id) === 'bad' ? t('取消差评') : t('回答不佳'),
+        icon: $r('sys.symbol.hand_thumbsdown'),
+        selected: this.experience.feedback(this.message.id) === 'bad' }))
+        .id('feedback-bad-' + this.message.id).onClick(() => this.rateAnswer(this.message.id, 'bad'))
+    }
+  }
+
+  @Builder
+  feedbackButton() {
+    Button({ type: ButtonType.Normal }) {
+      if (this.experience.feedback(this.message.id)) {
+        SymbolGlyph(this.experience.feedback(this.message.id) === 'good' ? $r('sys.symbol.hand_thumbsup_fill') : $r('sys.symbol.hand_thumbsdown_fill'))
+          .fontSize(this.desktop ? 16 : 18).fontColor([this.appearance.accent])
+      } else {
+        SymbolGlyph($r('sys.symbol.hand_thumbsup')).fontSize(this.desktop ? 16 : 18)
+          .fontColor([$r('app.color.text_secondary')])
+      }
+    }.id('feedback-' + this.message.id).width(this.desktop ? 32 : 36).height(this.desktop ? 32 : 44)
+      .padding(0).borderRadius(8).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
+      .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+      .accessibilityText(this.experience.feedback(this.message.id) === 'good' ? t('回答不错') : this.experience.feedback(this.message.id) === 'bad' ? t('回答不佳') : t('评价回答'))
+      .bindTips(t('评价回答'), { appearingTime: 550 })
+      .bindMenu(this.feedbackMenu, { systemMaterial: this.appearance.menu, mask: false })
+  }
+
   @Builder
   messageActions() {
     Row() {
@@ -637,6 +681,9 @@ export struct MessageBubble {
           if (!this.desktop) {
             this.actionButton($r('sys.symbol.rectangle_line_2_right_viewfinder'), t('选择文本'), 'select-text-' + this.message.id, () => this.selectText())
           }
+        }
+        if (this.message.role === 'assistant' && this.experience.feedback(this.message.id) !== undefined) {
+          this.feedbackButton()
         }
         if (!this.desktop && this.message.role === 'assistant' && this.message.content.trim().length > 0) {
           this.actionButton($r('sys.symbol.speaker_wave_2'), t('朗读回答'), 'read-answer-' + this.message.id,

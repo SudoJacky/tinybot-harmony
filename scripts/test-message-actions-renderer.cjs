@@ -13,7 +13,7 @@ if (!fs.existsSync(emitted) || fs.statSync(source).mtimeMs > fs.statSync(emitted
 }
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'MessageBubble');
-const methods = ['actionButton', 'savedMemory', 'aiMark', 'versionArrow', 'messageActions', 'selectText', 'finishSelection', 'copy', 'aboutToDisappear'].map(name =>
+const methods = ['feedbackButton', 'feedbackMenu', 'rateAnswer', 'actionButton', 'savedMemory', 'aiMark', 'versionArrow', 'messageActions', 'selectText', 'finishSelection', 'copy', 'aboutToDisappear'].map(name =>
   component.members.find(node => node.name?.getText(tree) === name).getText(tree));
 
 let current;
@@ -55,7 +55,7 @@ const globals = { exports: {}, ViewPU, Button, Flex: noUi, Row: noUi, FlexWrap: 
   SymbolGlyph, AnimatedIcon: class {}, Chevron: class {}, Font: {}, Text, Image: noUi, If: noUi, ButtonType: {}, Color: {}, Motion: {}, ImageFit: {},
   Context: { animation() {} }, HitTestMode: { None: 'none', Default: 'default' }, HoverEffect: { Highlight: 'highlight' },
   t: text => text, gradientColor: () => '', TransitionEffect: { IDENTITY: 0 } };
-const probe = `class Probe extends ViewPU { ${methods.join('\n')} } exports.Probe = Probe;`;
+const probe = `class Probe extends ViewPU { experience = {feedback: () => undefined, action() {}}; ${methods.join('\n')} } exports.Probe = Probe;`;
 vm.runInNewContext(compileModule(probe), globals, { filename: emitted });
 function rerun(ids) {
   for (const id of ids) {
@@ -234,3 +234,33 @@ async function copyFeedback() {
   console.log('PASS inline copy acknowledges once, resets, ignores late writes and reports pasteboard errors');
 }
 copyFeedback().catch(error => { console.error(error); process.exitCode = 1; });
+
+globals.Menu = noUi;
+globals.MenuItem = Button;
+globals.materialMenuContent = item => item;
+for (const desktop of [false, true]) {
+  effects.clear(); buttons.clear(); glyphs.clear();
+  let rating = '';
+  const view = Object.assign(new globals.exports.Probe(), {
+    desktop, actions() {}, appearance: {}, message: { role: 'assistant', id: 'reply', content: 'Answer' },
+    experience: {
+      feedback: id => id === 'reply' ? rating : undefined,
+      rate(id, next) { assert.equal(id, 'reply'); rating = rating === next ? '' : next; }
+    }
+  });
+  view.messageActions();
+  const button = id => [...buttons.values()].find(b => b.id === id);
+  const trigger = button('feedback-reply');
+  assert.equal(trigger.accessibilityText, '评价回答');
+  trigger.bindMenu.builder();
+  for (const [vote, label] of [['good','回答不错'], ['bad','回答不佳'], ['bad','评价回答']]) {
+    button('feedback-' + vote + '-reply').onClick();
+    rerun([...effects.keys()]);
+    assert.equal(trigger.accessibilityText, label);
+    const good = button('feedback-good-reply').create();
+    const bad = button('feedback-bad-reply').create();
+    assert.equal(good.label, rating === 'good' ? '取消好评' : '回答不错');
+    assert.equal(bad.label, rating === 'bad' ? '取消差评' : '回答不佳');
+  }
+}
+console.log('PASS phone and desktop reply feedback menu, rating changes and undo.');

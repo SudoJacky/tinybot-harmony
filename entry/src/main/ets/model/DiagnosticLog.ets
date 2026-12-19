@@ -58,6 +58,7 @@ EVENTS.announcements = ['disabled', 'fetch_started', 'fetch_completed', 'fetch_f
 EVENTS.review = ['task_completed', 'presented', 'present_failed', 'accepted', 'deferred', 'disabled', 'request_completed', 'request_failed', 'save_failed'];
 EVENTS.appearance = ['material', 'material_support', 'material_unavailable', 'loaded', 'applied', 'save_failed', 'fonts_loaded', 'fonts_failed', 'insets_failed', 'keyboard_geometry'];
 EVENTS.language = ['load_failed', 'save_failed'];
+EVENTS.experience = ['load_failed', 'save_failed', 'mark_shown_failed', 'present_failed', 'snapshot_failed', 'event_failed', 'count_failed', 'push_failed'];
 EVENTS.camera = ['dismissed', 'imported', 'capture_failed'];
 EVENTS.account = ['restore_failed', 'response_invalid', 'state_changed', 'sign_in_cancelled', 'sign_in_failed', 'sign_out_failed', 'state_failed'];
 EVENTS.privacy = ['request_started', 'request_completed', 'query_completed', 'query_retry', 'check_failed',

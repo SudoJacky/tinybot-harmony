@@ -17,9 +17,9 @@ export async function selectAttachments(context: common.UIAbilityContext, photo:
   return result;
 }
 
-export async function exportFile(context: common.UIAbilityContext, source: string, name: string, aiAssisted: boolean = false): Promise<void> {
+export async function exportFile(context: common.UIAbilityContext, source: string, name: string, aiAssisted: boolean = false): Promise<boolean> {
   const uris = await new picker.DocumentViewPicker(context).save({ newFileNames: [name] });
-  if (!uris.length) { return; }
+  if (!uris.length) { return false; }
   const input = await fs.open(source, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
   try {
     let bytes = await readBounded(input.fd, 20 * 1024 * 1024);
@@ -30,6 +30,7 @@ export async function exportFile(context: common.UIAbilityContext, source: strin
       if (bytes.byteLength > 20 * 1024 * 1024) { throw new Error(t('文件超出读取上限。')); }
     }
     await writeBytes(uris[0], bytes);
+    return true;
   }
   finally { await fs.close(input); }
 }

@@ -1,3 +1,4 @@
+import { ExperienceSettings } from './ExperienceDialog';
 import { PageStyles } from '../common/PageStyles';
 import { FrameCallback } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -343,6 +344,7 @@ export struct SettingsPanel {
               disabled: !this.canEdit(), onTap: () => this.onBackup() })
           }
         }
+        ExperienceSettings({ highlighted: this.searchTarget === 'experience-plan' }).margin({ top: Space.lg })
         }
         if (!this.section || this.section === 'help') {
         if (!this.titled) { SectionHeader({ title: t('帮助与关于') }) }
