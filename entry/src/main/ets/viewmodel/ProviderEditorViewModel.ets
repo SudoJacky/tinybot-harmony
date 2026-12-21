@@ -1,4 +1,4 @@
-import { ModelAlias, ProviderProfile, modelIds, providerModelSpec, reportedModelSpec } from '../model/ProviderProfiles';
+import { ModelAlias, ProviderProfile, modelIds, providerModelSpec, reportedModelSpecs } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
 import { ListedModel } from '../model/ModelMetadata';
 import { ProviderDraft } from '../services/ProfileSettings';
@@ -77,9 +77,7 @@ export class ProviderEditorViewModel {
   }
   addModels(values: string): void {
     const additions = modelIds(values);
-    const next = Array.from(new Set(this.modelList.concat(additions))).join('\n');
-    if (next.length > 10000) { throw new Error(t('模型列表过长，请减少选择。')); }
-    this.models = next;
+    this.models = Array.from(new Set(this.modelList.concat(additions))).join('\n');
   }
   removeModel(id: string): void {
     this.models = this.modelList.filter((value) => value !== id).join('\n');
@@ -111,11 +109,7 @@ export class ProviderEditorViewModel {
       draft.apiKey !== this.apiKey || !sameCredentialScope(draft.protocol, draft.baseUrl, this.protocol, this.baseUrl)) { return false; }
     const previous = this.reportedModels();
     const ids = new Set(models.map((model) => model.id).concat(previous?.map((model) => model.id) ?? []));
-    const known: ListedModel[] = [];
-    for (const id of ids) {
-      const spec = reportedModelSpec(draft.protocol, id, models, previous);
-      if (spec) { known.push(spec); }
-    }
+    const known = reportedModelSpecs(draft.protocol, Array.from(ids), models, previous);
     this.discoveredSpecs = known.length ? { protocol: draft.protocol, baseUrl: draft.baseUrl, models: known } : undefined;
     return true;
   }

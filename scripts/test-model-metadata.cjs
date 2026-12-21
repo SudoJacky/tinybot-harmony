@@ -11,9 +11,9 @@ function runtime(disk = new Map()) {
   const privacy = { allowed: true };
   let reply = () => { throw Error('Unexpected network request'); };
   const replacements = {
-    'services/CompatHttp': { CompatHttp: { async request(spec) {
+    'services/CompatHttp': { CompatHttp: { async request(spec, registerAbort) {
       requests.push(spec);
-      return { status: 200, text: JSON.stringify(reply(spec)) };
+      return { status: 200, text: JSON.stringify(reply(spec, registerAbort)) };
     } } },
     'services/HostedPrivacy': { hostedPrivacy: privacy },
     'services/ProviderAccess': { providerDraftKey: async draft => draft.apiKey },
@@ -174,6 +174,61 @@ async function main() {
   const { ProfileSettings } = app.load('services/ProfileSettings');
   const settings = new ProfileSettings({ read: async () => 'saved', write: async () => {}, remove: async () => {},
     readOptional: async () => undefined }, () => 'specs');
+  // Larger than both the old 200-model cutoff and the old 10,000-character editor limit.
+  const many = Array.from({ length: 1201 }, (_, i) => ({ id: 'provider/chat-model-' + i, context_window: 65536 + i }));
+  const ids = many.map(item => item.id);
+  const list = { data: many.map(item => ({ ...item, description: 'x'.repeat(900) })) };
+  app.replyWith(() => list);
+  const bulk = new ProviderEditorViewModel();
+  bulk.reset();
+  Object.assign(bulk, { name: deepseek.name, baseUrl: deepseek.baseUrl, apiKey: deepseek.apiKey, models: '' });
+  const largeDraft = bulk.snapshot();
+  const large = await discoverModels(largeDraft, []);
+  assert.deepEqual(Array.from(large, item => item.id), ids);
+  assert.ok(app.requests.at(-1).maxBytes >= Buffer.byteLength(JSON.stringify(list)));
+  assert.equal(bulk.recordDiscoveredModels(largeDraft, large), true);
+  bulk.addModels(ids.join('\n'));
+  bulk.addModels(ids.at(-1));
+  assert.deepEqual(Array.from(bulk.modelList), ids);
+  let restored;
+  await settings.save(emptyData(), bulk.snapshot(), async data => { restored = parseAppData(JSON.stringify(data)); });
+  const choices = availableModels(restored.providerProfiles);
+  assert.deepEqual(Array.from(choices, item => item.modelId), ids);
+  assert.equal(app.load('model/ProviderProfiles').modelConfig(restored.providerProfiles, choices.at(-1), restored.config).model, ids.at(-1));
+  bulk.reset(restored.providerProfiles[0]);
+  assert.equal(bulk.modelSpec(ids.at(-1)).limits.contextWindow, many.at(-1).context_window);
+  assert.throws(() => bulk.addModels('x'.repeat(201)));
+  for (const protocol of ['anthropic-messages', 'gemini']) {
+    const gemini = protocol === 'gemini';
+    let pages = 0;
+    app.replyWith(({ url }) => {
+      const next = url.includes(gemini ? 'pageToken=next%2Fpage' : 'after_id=next%2Fpage');
+      assert.equal(next, pages++ === 1);
+      const chunk = next ? many.slice(199, 421) : many.slice(0, 200);
+      if (gemini) return { models: chunk.map(item => ({ name: 'models/' + item.id.replace('/', '-'),
+        supportedGenerationMethods: ['generateContent'] })), nextPageToken: next ? '' : 'next/page' };
+      return { data: chunk, has_more: !next, last_id: 'next/page' };
+    });
+    const paged = await discoverModels(draft(protocol, 'https://models.invalid'), []);
+    assert.equal(pages, 2);
+    assert.deepEqual(Array.from(paged, m => m.id), ids.slice(0, 421).map(id => gemini ? id.replace('/', '-') : id));
+  }
+  app.replyWith(() => ({ data: many.slice(0, 201), has_more: true, last_id: 'stuck' }));
+  await assert.rejects(discoverModels(draft('anthropic-messages', 'https://models.invalid'), []));
+  const closing = new (app.load('services/Cancellation').Cancellation)();
+  let aborts = 0;
+  const beforeExit = app.requests.length;
+  app.replyWith((_spec, registerAbort) => {
+    registerAbort(() => aborts++);
+    if (app.requests.length === beforeExit + 2) closing.cancel();
+    return { data: [{ id: 'first' }], has_more: true, last_id: String(app.requests.length) };
+  });
+  await assert.rejects(discoverModels(draft('anthropic-messages', 'https://models.invalid'), [], closing),
+    error => error.code === 'CANCELLED');
+  assert.equal(aborts, 1, 'Only the current page is aborted');
+  assert.equal(app.requests.length, beforeExit + 2, 'Closing the editor stops pagination');
+  console.log('PASS large single-page and paginated model lists, save, reload and last-model selection');
+
   const editor = new ProviderEditorViewModel();
   editor.reset();
   editor.name = deepseek.name; editor.baseUrl = deepseek.baseUrl; editor.apiKey = deepseek.apiKey; editor.models = deepseek.models;

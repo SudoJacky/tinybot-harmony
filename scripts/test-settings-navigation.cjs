@@ -359,7 +359,7 @@ function form(app, tab, entryId = '') {
 
   const Provider = controller('ProviderEditorPanel', ['aboutToAppear', 'aboutToDisappear', 'locked', 'discover', 'refreshCatalog',
     'matches', 'toggleFound', 'matchingUnaddedModels', 'allMatchingModelsSelected', 'toggleAllMatchingModels'],
-    { discoverModels: async () => [{ id: 'discovered-model' }], initializeModelCatalog: async () => {}, refreshModelCatalog: async () => false });
+    { Cancellation: model('services/Cancellation').Cancellation, discoverModels: async () => [{ id: 'discovered-model' }], initializeModelCatalog: async () => {}, refreshModelCatalog: async () => false });
   const editor = new ProviderEditorViewModel(); editor.reset();
   editor.baseUrl = 'https://example.com/v1'; editor.apiKey = 'test-only-key'; editor.balanceApiKey = 'test-balance-key';
   let discoveries = 0;
@@ -375,11 +375,18 @@ function form(app, tab, entryId = '') {
     assert.equal(editor.balanceApiKey, 'test-balance-key');
   }
   assert.ok(editor.modelList.includes('manual-model'));
-  provider.aboutToDisappear(); assert.equal(editor.apiKey, ''); assert.equal(editor.balanceApiKey, '');
+  const inFlight = provider.discover();
+  const signal = provider.discoverySignal;
+  provider.aboutToDisappear();
+  await inFlight;
+  assert.equal(signal.cancelled, true);
+  assert.equal(discoveries, 1, 'Closing discovery prevents late navigation');
+  assert.equal(editor.apiKey, ''); assert.equal(editor.balanceApiKey, '');
   console.log('PASS model subpages share the draft and clear its raw key only when leaving the service');
 
-  const discovery = Object.assign(new Provider(), { editor, modelQuery: '', selectedModels: [],
+  const discovery = Object.assign(new Provider(), { editor, page: 'discovery', modelQuery: '', selectedModels: new Set(),
     foundModels: ['manual-model', 'new-small', 'new-large', 'extra-model'] });
+  discovery.aboutToAppear();
   const allMatchingSelected = () => discovery.allMatchingModelsSelected(discovery.matchingUnaddedModels());
   const selected = () => Array.from(discovery.selectedModels);
   discovery.toggleAllMatchingModels();
@@ -401,6 +408,12 @@ function form(app, tab, entryId = '') {
   discovery.toggleAllMatchingModels();
   assert.deepEqual(selected(), []);
   assert.deepEqual(Array.from(editor.modelList), ['manual-model'], 'Selection alone does not add models to the service draft');
+  const manyIds = Array.from({ length: 1201 }, (_, i) => 'provider/model-' + i);
+  discovery.foundModels = ['manual-model', ...manyIds];
+  discovery.toggleAllMatchingModels();
+  assert.deepEqual(selected(), manyIds);
+  editor.addModels(selected().join('\n'));
+  assert.deepEqual(Array.from(editor.modelList), discovery.foundModels);
   console.log('PASS bulk model selection follows search, excludes existing models and preserves other selections');
 
   const ModelPicker = controller('ModelPickerPanel', ['isDefault', 'modelMedia', 'isCurrent', 'groups',

@@ -3,7 +3,7 @@ import { Diagnostics } from '../model/Diagnostics';
 import { contextualError } from '../model/DetailedError';
 import { AppData, copyModelConfig } from '../model/Conversation';
 import { ListedModel } from '../model/ModelMetadata';
-import { ModelAlias, ProviderProfile, modelConfig, modelIds, reportedModelSpec, validateProfile } from '../model/ProviderProfiles';
+import { ModelAlias, ProviderProfile, modelConfig, modelIds, reportedModelSpecs, validateProfile } from '../model/ProviderProfiles';
 import { CredentialReader } from './providers/Provider';
 import { isSupportedProtocol, sameCredentialScope, sameProviderOrigin } from '../model/ProviderEndpoint';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
@@ -61,11 +61,7 @@ export class ProfileSettings {
     const models = modelIds(draft.models);
     const previousSpecs = sameScope && previous?.protocol === draft.protocol &&
       previous.noApiKey === draft.noApiKey && !key ? previous.modelSpecs : undefined;
-    const known: ListedModel[] = [];
-    for (const id of models) {
-      const spec = reportedModelSpec(draft.protocol, id, draft.discoveredModels, previousSpecs);
-      if (spec) { known.push(spec); }
-    }
+    const known = reportedModelSpecs(draft.protocol, models, draft.discoveredModels, previousSpecs);
     const aliases = draft.modelAliases ?? previous?.modelAliases?.filter((item) => models.includes(item.modelId));
     const edited: ProviderProfile = { id: previous?.id || 'provider-' + this.createId(), name: draft.name.trim(),
       presetId: draft.presetId, protocol: draft.protocol, baseUrl: draft.baseUrl.trim().replace(/\/+$/, ''),

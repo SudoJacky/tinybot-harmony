@@ -46,14 +46,37 @@ export interface ProviderProfile {
   pendingSetup?: boolean;
 }
 
-function findListedModel(protocol: string, modelId: string, models?: ListedModel[]): ListedModel | undefined {
-  const exact = models?.find((model) => model.id === modelId);
-  if (exact || !models || protocol !== 'gemini') { return exact; }
+type ModelLookup = ListedModel[] | Map<string, ListedModel>;
+
+function findListedModel(protocol: string, modelId: string, models?: ModelLookup): ListedModel | undefined {
+  if (!models) { return undefined; }
+  const exact = models instanceof Map ? models.get(modelId) : models.find((model) => model.id === modelId);
+  if (exact || protocol !== 'gemini') { return exact; }
   const alternate = modelId.startsWith('models/') ? modelId.slice(7) : 'models/' + modelId;
-  return models.find((model) => model.id === alternate);
+  return models instanceof Map ? models.get(alternate) : models.find((model) => model.id === alternate);
 }
 
-export function reportedModelSpec(protocol: string, modelId: string, latest?: ListedModel[], previous?: ListedModel[]): ListedModel | undefined {
+// Index each list once when merging a provider's entire catalog.
+function indexModels(models?: ListedModel[]): Map<string, ListedModel> {
+  const result = new Map<string, ListedModel>();
+  for (const model of models ?? []) {
+    if (!result.has(model.id)) { result.set(model.id, model); }
+  }
+  return result;
+}
+
+export function reportedModelSpecs(protocol: string, ids: string[], latest?: ListedModel[], previous?: ListedModel[]): ListedModel[] {
+  const fresh = indexModels(latest);
+  const saved = indexModels(previous);
+  const known: ListedModel[] = [];
+  for (const id of ids) {
+    const spec = reportedModelSpec(protocol, id, fresh, saved);
+    if (spec) { known.push(spec); }
+  }
+  return known;
+}
+
+export function reportedModelSpec(protocol: string, modelId: string, latest?: ModelLookup, previous?: ModelLookup): ListedModel | undefined {
   const fresh = findListedModel(protocol, modelId, latest);
   const saved = findListedModel(protocol, modelId, previous);
   const limits = mergeReportedLimits(fresh?.limits, saved?.limits);
@@ -103,10 +126,11 @@ export function validateProfile(profile: ProviderProfile, stored: boolean = fals
   }
   if (isProviderProtocol(profile.protocol)) { protocolUrl(profile.protocol, profile.baseUrl, true); }
   modelIds(profile.models.join('\n'));
+  const ids = new Set(profile.models);
   if (profile.modelAliases !== undefined) {
     const seen = new Set<string>();
     if (!Array.isArray(profile.modelAliases) || profile.modelAliases.some((item: ModelAlias) => {
-      if (!item || !profile.models.includes(item.modelId) || seen.has(item.modelId) || typeof item.alias !== 'string' ||
+      if (!item || !ids.has(item.modelId) || seen.has(item.modelId) || typeof item.alias !== 'string' ||
         !item.alias || item.alias !== item.alias.trim() || item.alias.length > 80 || /[\r\n]/.test(item.alias)) { return true; }
       seen.add(item.modelId);
       return false;
@@ -128,7 +152,7 @@ export function validateProfile(profile: ProviderProfile, stored: boolean = fals
   if (profile.modelSpecs !== undefined) {
     const seen = new Set<string>();
     if (!Array.isArray(profile.modelSpecs) || profile.modelSpecs.length > profile.models.length || profile.modelSpecs.some((model: ListedModel) => {
-      if (!model || !profile.models.includes(model.id) || seen.has(model.id) || (!model.limits && !model.media)) { return true; }
+      if (!model || !ids.has(model.id) || seen.has(model.id) || (!model.limits && !model.media)) { return true; }
       seen.add(model.id);
       const limits = model.limits;
       if (limits !== undefined) {

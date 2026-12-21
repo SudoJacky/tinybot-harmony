@@ -6,6 +6,7 @@ import { common } from '@kit.AbilityKit';
 import { FrameCallback } from '@kit.ArkUI';
 import { Diagnostics } from '../model/Diagnostics';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
+import { Cancellation } from '../services/Cancellation';
 import { discoverModels } from '../services/ModelDiscovery';
 import { DiscoveredModelRow } from './DiscoveredModelRow';
 import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCatalogRefresh';
@@ -39,17 +40,28 @@ export struct ProviderEditorPanel {
   @State private replacingKey: boolean = false;
   @State private attempted: boolean = false;
   @State private modelError: string = '';
-  @State private selectedModels: string[] = [];
+  @State private selectedModels: Set<string> = new Set<string>();
+  private addedModels: Set<string> = new Set<string>();
   @State private modelQuery: string = '';
   @State private editingAlias: string = '';
   private alive: boolean = true;
+  private discoverySignal?: Cancellation;
   private focusRequest: number = 0;
   private scroller: Scroller = new Scroller();
   private protocols: string[] = ['chat-completions', 'responses', 'anthropic-messages', 'gemini'].concat(IMAGE_PROTOCOLS);
   private protocolLabels: string[] = ['Chat Completions', 'Responses', 'Messages', 'Gemini', 'OpenAI Images', 'Gemini Image', 'Seedream', 'DashScope'];
 
-  aboutToAppear(): void { this.alive = true; this.modelError = this.initialModelError; }
-  aboutToDisappear(): void { this.alive = false; this.focusRequest++; if (this.page === 'service') { this.editor.apiKey = ''; this.editor.balanceApiKey = ''; } }
+  aboutToAppear(): void {
+    this.alive = true;
+    this.modelError = this.initialModelError;
+    if (this.page === 'discovery') { this.addedModels = new Set(this.editor.modelList); }
+  }
+  aboutToDisappear(): void {
+    this.alive = false;
+    this.discoverySignal?.cancel();
+    this.focusRequest++;
+    if (this.page === 'service') { this.editor.apiKey = ''; this.editor.balanceApiKey = ''; }
+  }
   private focusAvailabilityChanged(): void { if (!this.active || !this.foreground) { this.focusRequest++; } }
   private advancedChanged(): void { if (!this.advanced) { this.focusRequest++; } }
   private focusField(field: string): void {
@@ -79,17 +91,23 @@ export struct ProviderEditorPanel {
     this.attempted = true;
     if (this.editor.fieldError('url') || this.editor.fieldError('key')) { this.scroller.scrollEdge(Edge.Top); return; }
     const draft = this.editor.snapshot();
+    const signal = new Cancellation();
+    this.discoverySignal = signal;
     this.discovering = true; this.editor.error = '';
     try {
       const localCatalog = initializeModelCatalog(this.getUIContext().getHostContext() as common.UIAbilityContext);
       this.refreshCatalog(draft.protocol, draft.baseUrl);
-      const models = await discoverModels(draft, this.app.providerProfiles);
+      const models = await discoverModels(draft, this.app.providerProfiles, signal);
       await localCatalog;
-      if (!this.alive || !this.editor.recordDiscoveredModels(draft, models)) { return; }
+      if (signal.cancelled || !this.alive || !this.editor.recordDiscoveredModels(draft, models)) { return; }
       this.getUIContext().getFocusController().clearFocus();
       this.onDiscovered(models.map((model) => model.id));
-    } catch (error) { if (this.alive) { this.editor.error = (error as Error).message; } }
-    finally { if (this.alive) { this.discovering = false; } }
+    } catch (error) {
+      if (!signal.cancelled && this.alive) { this.editor.error = (error as Error).message; }
+    } finally {
+      this.discoverySignal = undefined;
+      if (this.alive) { this.discovering = false; }
+    }
   }
   private refreshCatalog(protocol: string, baseUrl: string): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -120,25 +138,29 @@ export struct ProviderEditorPanel {
     catch (error) { this.modelError = (error as Error).message; }
   }
   private toggleFound(id: string, selected: boolean): void {
-    this.selectedModels = selected ? Array.from(new Set(this.selectedModels.concat([id]))) : this.selectedModels.filter((item) => item !== id);
+    const next = new Set(this.selectedModels);
+    if (selected) { next.add(id); } else { next.delete(id); }
+    this.selectedModels = next;
   }
-  private matches(): string[] { return this.foundModels.filter((id) => id.toLowerCase().includes(this.modelQuery.trim().toLowerCase())); }
+  private matches(): string[] {
+    const query = this.modelQuery.trim().toLowerCase();
+    return query ? this.foundModels.filter((id) => id.toLowerCase().includes(query)) : this.foundModels;
+  }
 
   private matchingUnaddedModels(): string[] {
-    const added = new Set(this.editor.modelList);
-    return this.matches().filter((id) => !added.has(id));
+    return this.matches().filter((id) => !this.addedModels.has(id));
   }
   private allMatchingModelsSelected(models: string[]): boolean {
-    return models.length > 0 && models.every((id) => this.selectedModels.includes(id));
+    return models.length > 0 && models.every((id) => this.selectedModels.has(id));
   }
   private toggleAllMatchingModels(): void {
     const models = this.matchingUnaddedModels();
-    if (this.allMatchingModelsSelected(models)) {
-      const matching = new Set(models);
-      this.selectedModels = this.selectedModels.filter((id) => !matching.has(id));
-    } else {
-      this.selectedModels = Array.from(new Set(this.selectedModels.concat(models)));
+    const remove = this.allMatchingModelsSelected(models);
+    const next = new Set(this.selectedModels);
+    for (const id of models) {
+      if (remove) { next.delete(id); } else { next.add(id); }
     }
+    this.selectedModels = next;
   }
 
   @Builder
@@ -252,7 +274,7 @@ export struct ProviderEditorPanel {
       Column({ space: 8 }) {
         Text(t('添加模型 ID')).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).width('100%')
         TextArea({ text: this.editor.modelInput, placeholder: t('粘贴模型 ID，支持换行或逗号分隔') }).fontFamily(this.appearance.fontFamily).id('provider-models')
-          .attributeModifier(Styles.area).constraintSize({ minHeight: 60, maxHeight: 104 }).maxLength(10000)
+          .attributeModifier(Styles.area).constraintSize({ minHeight: 60, maxHeight: 104 })
           .onChange((value: string) => { this.editor.modelInput = value; this.modelError = ''; })
         Button(t('添加到列表')).fontFamily(this.appearance.fontFamily).id('add-manual-models').attributeModifier(Btn.tonal).width('100%')
           .enabled(this.editor.modelInput.trim().length > 0).onClick(() => this.addManual())
@@ -292,8 +314,8 @@ export struct ProviderEditorPanel {
           ListItemGroup() {
             ForEach(this.matches(), (id: string) => {
               ListItem() {
-                DiscoveredModelRow({ modelId: id, spec: this.editor.modelSpec(id), added: this.editor.modelList.includes(id),
-                  selected: this.selectedModels.includes(id), onToggle: () => this.toggleFound(id, !this.selectedModels.includes(id)) })
+                DiscoveredModelRow({ modelId: id, spec: this.editor.modelSpec(id), added: this.addedModels.has(id),
+                  selected: this.selectedModels.has(id), onToggle: () => this.toggleFound(id, !this.selectedModels.has(id)) })
               }
             }, (id: string) => id)
           }.backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).clip(true)
@@ -303,11 +325,11 @@ export struct ProviderEditorPanel {
       BottomBar() {
         Column({ space: 8 }) {
           if (this.modelError) { Banner({ text: this.modelError }) }
-          Button(this.selectedModels.length ? t('添加 {0} 个模型', [this.selectedModels.length]) : t('添加所选模型'))
+          Button(this.selectedModels.size ? t('添加 {0} 个模型', [this.selectedModels.size]) : t('添加所选模型'))
             .fontFamily(this.appearance.fontFamily).id('add-discovered-models')
-            .attributeModifier(Btn.primary).width('100%').enabled(this.selectedModels.length > 0)
+            .attributeModifier(Btn.primary).width('100%').enabled(this.selectedModels.size > 0)
             .onClick(() => {
-              try { this.editor.addModels(this.selectedModels.join('\n')); this.onSaved(); }
+              try { this.editor.addModels(Array.from(this.selectedModels).join('\n')); this.onSaved(); }
               catch (error) { this.modelError = (error as Error).message; }
             })
         }

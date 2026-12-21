@@ -2533,7 +2533,6 @@ export const EN_MESSAGES: Record<string, string> = {
   "模型分工": "Model roles",
   "模型分工与能力": "Model routing and capabilities",
   "模型分布": "Usage by model",
-  "模型列表过长，请减少选择。": "The model list is too long. Select fewer models.",
   "模型别名": "Model alias",
   "模型别名配置无效。": "Invalid model alias settings.",
   "模型在完成回答后继续返回文本。": "The model returned text after completing its response.",
