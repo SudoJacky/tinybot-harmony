@@ -429,7 +429,7 @@ async function deliveryChecks() {
   await tick();
   assert.equal(aborted,1);
   assert.equal(requests,1);
-  assert.equal(busy.uploadError,'');
+  assert.equal(busy.error,'');
   assert.deepEqual(data,{plan:'off'});
   const backoff = new ExperiencePlan();
   const retries=[];
@@ -445,5 +445,40 @@ async function deliveryChecks() {
   backoff.suspend();
   assert.equal(backoff.enabled,false);
   console.log('PASS joined-only delivery, in-memory retry, revision coalescing, privacy and cancellation.');
+
+  const { Diagnostics } = load('model/Diagnostics');
+  const log = Diagnostics.log;
+  const failures = [];
+  Diagnostics.log = (level, scope, event, fields) => {
+    if (scope === 'experience' && event === 'push_failed') failures.push(fields.http);
+  };
+  const silent = new ExperiencePlan();
+  let attempts = 0;
+  try {
+    silent.initialize({}, async () => {
+      attempts++;
+      if (attempts === 1) return {status: 403};
+      if (attempts <= 4) return {status: 503, retryAfter: 1};
+      return {status: 200};
+    });
+    silent.begin()('complete', turn, undefined, metrics);
+    await tick();
+    assert.deepEqual(failures, [403]);
+    assert.equal(silent.error, '');
+    assert.ok(!silent.uploadError);
+    silent.rate(metrics.answerId, 'good');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(failures, [403, 503]);
+    assert.equal(silent.error, '');
+    assert.ok(!silent.uploadError);
+    assert.equal(silent.enabled, true);
+    silent.action(metrics.answerId, 'copied');
+    await tick();
+    assert.equal(attempts, 5);
+  } finally {
+    silent.suspend();
+    Diagnostics.log = log;
+  }
+  console.log('PASS rejected uploads and exhausted retries only log diagnostics and allow later uploads.');
 }
 runtimeTiming().then(deliveryChecks).catch(error => { console.error(error); process.exitCode = 1; });

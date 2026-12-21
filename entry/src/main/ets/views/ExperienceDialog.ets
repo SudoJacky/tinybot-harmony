@@ -211,7 +211,6 @@ export struct ExperienceSettings {
       RowDivider({ inset: 58 })
       ExperienceLink({ sample: true })
       if (this.error || this.plan.error) { Banner({ text: this.error || this.plan.error }) }
-      if (this.plan.uploadError) { Banner({ text: this.plan.uploadError }) }
     }
   }
 }

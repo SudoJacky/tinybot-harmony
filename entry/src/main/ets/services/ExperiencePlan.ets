@@ -8,7 +8,6 @@ import { measureTurn, ResponseRating, TurnMetric } from '../model/ExperienceRepo
 import { TurnAction } from '../model/ExperienceMetrics';
 import { readAppInformation } from './AppInformation';
 import { ExperienceDelivery, SendTurn, TurnEvent } from './ExperienceDelivery';
-import { t } from '../model/I18n';
 
 const SHARING: string = 'push-summary-v1';
 const LIMIT: number = 200;
@@ -17,7 +16,6 @@ interface MemoryTurn { answerId: string; turn: TurnMetric; key: string; }
 @Observed
 export class ExperiencePlan {
   enabled: boolean = false;
-  uploadError: string = '';
   private send?: SendTurn;
   private delivery?: ExperienceDelivery;
   pending: boolean = false;
@@ -63,15 +61,12 @@ export class ExperiencePlan {
     this.delivery?.stop();
     this.delivery = undefined;
     this.enabled = false;
-    this.uploadError = '';
     this.recent = [];
     this.version = '';
   }
 
   private startDelivery(send: SendTurn): void {
-    this.delivery = new ExperienceDelivery(send, () => {
-      this.uploadError = t('部分体验统计未能上传。');
-    });
+    this.delivery = new ExperienceDelivery(send);
     this.enabled = true;
   }
 

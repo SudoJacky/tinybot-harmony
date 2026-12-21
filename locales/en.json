@@ -3724,7 +3724,6 @@
   "「{0}」与输入文件冲突，请更换输出路径。": "“{0}” conflicts with an input file. Choose a different output path.",
   "另存运行结果": "Save output as",
   "已有文件不会被覆盖。": "Existing files won’t be overwritten.",
-  "部分体验统计未能上传。": "Some usage statistics could not be sent.",
   "帮助Tinybot做的更好": "Help improve Tinybot",
   "加入后会收集任务中的脱敏数据，请放心，不会收集您的隐私信息，应用开源且接受监督。你可以随时在「设置 → 数据与用量」中退出该计划。": "If you join, we collect de-identified task data. Rest assured, we don’t collect your private information. The app is open source and open to public review. You can leave the program anytime in Settings → Data and usage.",
   "加入用户体验改进计划": "Join the experience program",

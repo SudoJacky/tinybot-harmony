@@ -28,11 +28,9 @@ export class ExperienceDelivery {
   private abort?: () => void;
   private stopped: boolean = false;
   private send: SendTurn;
-  private failed: () => void;
 
-  constructor(send: SendTurn, failed: () => void) {
+  constructor(send: SendTurn) {
     this.send = send;
-    this.failed = failed;
   }
 
   enqueue(event: TurnEvent, key: string): void {
@@ -40,7 +38,7 @@ export class ExperienceDelivery {
     if (this.stopped || !id) { return; }
     if (!this.queue.has(id) && this.queue.size >= 200) {
       this.queue.delete(this.queue.keys().next().value as string);
-      this.failure(0);
+      this.logFailure(0);
     }
     this.queue.set(id, { event: event, key: key, tries: 0 });
     this.drain();
@@ -54,9 +52,8 @@ export class ExperienceDelivery {
     catch (error) { Diagnostics.log('warn', 'experience', 'event_failed', undefined, error as Error); }
   }
 
-  private failure(status: number): void {
+  private logFailure(status: number): void {
     Diagnostics.log('warn', 'experience', 'push_failed', { http: status });
-    this.failed();
   }
 
   private async drain(): Promise<void> {
@@ -79,7 +76,7 @@ export class ExperienceDelivery {
         const retryable = status === 0 || status === 408 || status === 429 || status >= 500;
         if (current && (status === 200 || !retryable || ++item.tries >= 3)) {
           this.queue.delete(id);
-          if (status !== 200) { this.failure(status); }
+          if (status !== 200) { this.logFailure(status); }
         }
         if (retryable && this.queue.size) {
           const delay = result.retryAfter || (item.tries > 1 ? 15000 : 2000);

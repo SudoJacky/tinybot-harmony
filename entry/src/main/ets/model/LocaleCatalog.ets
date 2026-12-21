@@ -3887,7 +3887,6 @@ export const EN_MESSAGES: Record<string, string> = {
   "邮箱设置超出安全存储限制，请检查连接信息。": "Mailbox settings exceed secure storage limits. Check the connection details.",
   "邮箱连接": "Mailboxes",
   "邮箱连接已保存": "Mailbox connection saved",
-  "部分体验统计未能上传。": "Some usage statistics could not be sent.",
   "部分目录无法读取，清理可能不完整。": "Some folders could not be read; cleanup may be incomplete.",
   "部分目录无法读取，统计结果可能不完整。": "Some folders could not be read; the totals may be incomplete.",
   "部分配置来自较新版本，相关功能暂不可用。原配置已保留。": "Some settings come from a newer version. The affected features are unavailable; the original settings are preserved.",
