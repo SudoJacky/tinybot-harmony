@@ -61,7 +61,7 @@ function seed() {
   data.threads = [{ id: 'chat', title: 'Test', titleEdited: true, updatedAt: 1, messages: [], draft: '', modelRef: { providerId: 'test', modelId: 'model' } }];
   data.activeThreadId = 'chat'; return data;
 }
-async function fixture(data = seed(), beforeSave = async () => {}) {
+async function fixture(data = seed(), beforeSave = async () => {}, toolApproval) {
   const requests = [], errors = [], logs = [], secrets = new Map(); let liveTools;
   const repo = { saved: JSON.stringify(data), beforeSave, load: async () => parseAppData(repo.saved),
     save: async d => { const text = JSON.stringify(d); await repo.beforeSave(d); repo.saved = text; } };
@@ -77,7 +77,7 @@ async function fixture(data = seed(), beforeSave = async () => {}) {
     installSkill: async source => ({ ...parseSkill(document('downloaded')), source: { url: source, installedAt: 1, modified: false } }),
     prepareMcp: async (server, request, cancel) => { cancel.check(); if (request.auth === 'bearer') { server.credentialAlias = 'secret-' + ++ids; await keys.write(server.credentialAlias, 'PRIVATE-TOKEN'); } return server; },
     testMcp: async (_server, cancel) => { cancel.check(); return 1; } };
-  const session = new SessionService(repo, new AgentRuntime(registry, keys), keys, resources); await session.initialize();
+  const session = new SessionService(repo, new AgentRuntime(registry, keys), keys, resources, toolApproval); await session.initialize();
   return { session, repo, provider, requests, resources, errors, logs, secrets, keys, tools: () => liveTools,
     send: async script => { let i = 0; provider.respond = async () => i < script.length ? reply('', [script[i++]]) : reply(); session.setDraft('Manage my resources'); await session.send(); } };
 }
@@ -358,15 +358,16 @@ async function main() {
   const crowded = { webEnabled: true, skills: Array.from({ length: 16 }, (_, i) => {
     const item = parseSkill(document('large-' + i)); item.files = [{ path: 'reference.txt', content: 'x'.repeat(32000 - item.document.length) }]; return item;
   }) };
-  validateExtensions(crowded); assert.equal(seedBuiltinSkills(crowded), false);
-  assert.throws(() => saveSkillCandidate(crowded, '', document('over-budget'), []), /512000/);
+  validateExtensions(crowded); assert.equal(seedBuiltinSkills(crowded), true);
+  const uncapped = saveSkillCandidate(crowded, '', document('over-budget'), []);
+  assert.equal(uncapped.skills.length, 17 + bundledNames.length);
   const unavailable = await fixture(seed(), async () => { throw Error('builtin disk full'); });
   assert.equal(unavailable.session.state.ready, false); assert.match(unavailable.session.state.error, /builtin disk full/);
   assert.equal((await unavailable.repo.load()).extensions, undefined);
   const retried = await fixture(await unavailable.repo.load());
   assert.equal(retried.session.snapshot().extensions.skills.length, bundledNames.length);
   assert.throws(() => validateExtensions({ webEnabled: true, skills: [], seededBuiltinSkills: ['../escape'] }));
-  console.log('PASS Skills exceed 20 through startup/save/reload/read, retain the text budget, preserve user settings and retry failed startup persistence');
+  console.log('PASS Skills exceed the legacy shared quota through startup/save/reload/read, preserve user settings and retry failed startup persistence');
 
   for (const bad of [null, [], {}, { action:'save', name:'x', url:'https://x', auth:'bearer', token:'SECRET' }, { action:'remove' }, {action:'test',id:'x',url:'https://x'}]) assert.throws(() => parseMcpRequest(JSON.stringify(bad)));
   for (const bad of [{action:'create',name:'overwrite',document:document()}, {action:'update',name:'x'}, {action:'install',document:document()}]) assert.throws(() => parseSkillRequest(JSON.stringify(bad)));
@@ -399,6 +400,68 @@ async function main() {
   const ui = await fixture(); assert.equal(await ui.session.saveSkill('',document(),[]),true); await ui.send([call('read_skill',{name:'test-skill'})]);
   assert.ok(receipts(ui).some(r => r.includes('Follow the reference')));
   console.log('PASS atomic save failure, concurrent drafts, UI/chat shared storage, read-only and manual-only restrictions');
+
+  const marketId = { slug: 'market-test', version: '1.0.0', owner: 'author' };
+  const published = { ...parseSkill(document('report')), source: { hub: marketId, title: 'Report',
+    url: 'https://skillhub.cn/skills/market-test', installedAt: 1, modified: false } };
+  const marketLookup = call('skill_manage', { action: 'search', keyword: 'report' });
+  const marketInstall = call('skill_manage', { action: 'install_hub', ...marketId });
+  const restricted = seed();
+  restricted.threads[0].agentMode = 'custom';
+  restricted.threads[0].disabledTools = ['search_web'];
+  let blockedCalls = 0;
+  const disabled = await fixture(restricted);
+  disabled.resources.skillHub = { search: async () => { blockedCalls++; }, detail: async () => { blockedCalls++; } };
+  await disabled.send([marketLookup, marketInstall]);
+  const actions = disabled.requests[0].tools.find(tool => tool.function.name === 'skill_manage').function.parameters.properties.action.enum;
+  assert.ok(actions.includes('create') && !actions.includes('search') && !actions.includes('install_hub'));
+  assert.equal(blockedCalls, 0);
+  for (const mode of ['ask', 'full']) {
+    const data = seed(); data.threads[0].toolApprovalMode = mode;
+    let prompts = 0, downloads = 0, searches = 0, deny = true;
+    const market = await fixture(data, undefined, { request: async (title, details) => {
+      prompts++;
+      assert.match(title, /SkillHub/); assert.match(details, /@author/); assert.match(details, /v1.0.0/);
+      assert.ok(details.includes('/skill:report') && details.includes(published.document));
+      if (deny) throw new (from('model/ToolFailure').ToolFailure)('USER_DENIED', 'declined', 'respect_user_decision');
+    } });
+    market.resources.skillHub = {
+      search: async () => { searches++; return { entries: [{ ...marketId, summary: 'x'.repeat(800) }], total: 1 }; },
+      detail: async () => marketId,
+      preview: async () => ({ entry: marketId, files: [{ path: 'SKILL.md' }], name: published.name, document: published.document }),
+      download: async () => { downloads++; return published; }
+    };
+    await market.send([marketLookup, marketInstall]);
+    assert.equal(searches, 1);
+    assert.ok(receipts(market).some(text => text.includes('untrusted_external_data') && !text.includes('x'.repeat(301))));
+    assert.equal(prompts, 1); assert.equal(downloads, 0);
+    assert.ok(!market.session.snapshot().extensions.skills.some(item => item.source?.hub));
+    deny = false;
+    await market.send([marketInstall, call('read_skill', { name: 'report' })]);
+    assert.equal(prompts, 2); assert.equal(downloads, 1);
+    assert.ok(receipts(market).some(text => text.includes('Follow the reference')));
+    const restored = (await market.repo.load()).extensions.skills.find(item => item.name === 'report');
+    assert.equal(restored.source.hub.version, '1.0.0');
+    await market.session.changeSkill('report');
+    const previous = market.session.snapshot().extensions.skills.find(item => item.name === 'report');
+    const upgrade = structuredClone(published); upgrade.source.hub.version = '1.1.0';
+    assert.equal(await market.session.installHubSkill(upgrade, previous), true);
+    const updated = (await market.repo.load()).extensions.skills.find(item => item.name === 'report');
+    assert.equal(updated.enabled, false); assert.equal(updated.source.hub.version, '1.1.0');
+    await market.session.setSettingsToggle('webEnabled', false);
+    await market.send([marketLookup, marketInstall]);
+    assert.equal(searches, 1); assert.equal(prompts, 2); assert.equal(downloads, 1);
+  }
+  const manualMarket = await fixture();
+  await manualMarket.session.setSettingsToggle('webEnabled', false);
+  assert.equal(await manualMarket.session.installHubSkill(published), true);
+  assert.equal(manualMarket.session.snapshot().extensions.webEnabled, false);
+  assert.ok(manualMarket.session.snapshot().extensions.skills.some(skill => skill.name === published.name));
+  const diskFailure = await fixture();
+  diskFailure.repo.beforeSave = async () => { throw Error('disk full'); };
+  assert.equal(await diskFailure.session.installHubSkill(published), false);
+  assert.ok(!diskFailure.session.snapshot().extensions.skills.some(item => item.source?.hub));
+  console.log('PASS SkillHub session consent in both modes, web permission, live read, persisted updates and disk rollback');
 
   const racing = await fixture(); let open, entered;
   const gate = new Promise(resolve => { open = resolve; }), started = new Promise(resolve => { entered = resolve; });

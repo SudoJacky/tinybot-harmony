@@ -7,6 +7,7 @@ import { ExtensionSettings, SkillData } from '../model/Skills';
 import { LiveResources, McpRequest } from '../model/ResourceManagement';
 import { ThreadSearchMatch } from '../model/SessionManagement';
 import { Cancellation } from './Cancellation';
+import { SkillHub } from './SkillHub';
 import { AgentTools } from './AgentLoop';
 import { ContextTokenItem } from '../model/ContextBreakdown';
 import { ProjectData } from '../model/Project';
@@ -45,6 +46,7 @@ export interface SessionResources {
   revokeProjectFolders?(folders: SharedFolder[]): Promise<void>;
   activateProjectFolders?(projects: ProjectData[]): Promise<void>;
   installSkill?(source: string, paths: string[], cancellation: Cancellation): Promise<SkillData>;
+  skillHub?: SkillHub;
   prepareMcp?(server: McpServer, request: McpRequest, cancellation: Cancellation, confirm?: boolean): Promise<McpServer>;
   testMcp?(server: McpServer, cancellation: Cancellation): Promise<number>;
   reportResources?(event: string, fields?: LogFields): void;

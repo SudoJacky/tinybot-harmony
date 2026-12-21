@@ -1,7 +1,8 @@
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
 import { LINUX_LANGUAGES, linuxFileLanguage } from '../model/LinuxLanguage';
-import { SkillData, skillPath } from '../model/Skills';
+import { SkillData, SkillFile, skillPath } from '../model/Skills';
+import { SkillAssetReader } from './SkillTools';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation } from './Cancellation';
 import { LinuxJob, linuxRuntime } from './LinuxRuntime';
@@ -12,7 +13,8 @@ import { StreamingJobWorkspace, WorkspaceListing } from './WorkspaceFiles';
 import { workspaceRelativePath } from './WorkspaceTools';
 
 export type LinuxActionRunner = (id: string, inputs: Object, signal: Cancellation, callId: string) => Promise<string>;
-export interface LinuxSkillAccess { list: () => SkillData[]; selected: string; }
+export interface LinuxSkillAccess { list: () => SkillData[]; selected: string; readAsset?: SkillAssetReader; }
+interface ScriptSource { file: SkillFile; archive?: string; }
 
 export interface ProgramRequest extends LinuxFileOptions {
   projectFiles?: boolean;
@@ -30,12 +32,12 @@ function invalid(): ToolFailure {
     'Only inline source without files or args can run in the live terminal.', 'fix_arguments');
 }
 
-function readSkillScript(access: LinuxSkillAccess | undefined, name: string, path: string): string {
+function readSkillScript(access: LinuxSkillAccess | undefined, name: string, path: string): ScriptSource {
   const skill = access?.list().find((item: SkillData) => item.name === name && item.enabled &&
     (!item.manualOnly || access?.selected === name));
   const file = skill?.files.find((item) => item.path === path);
-  if (!file) { throw new ToolFailure('PERMISSION_DENIED', t('当前无法使用此 Skill 脚本。'), 'check_permissions'); }
-  return file.content;
+  if (!file || file.asset?.binary) { throw new ToolFailure('PERMISSION_DENIED', t('当前无法使用此 Skill 脚本。'), 'check_permissions'); }
+  return { file: file, archive: skill?.source?.archive };
 }
 
 function checkImport(): void {
@@ -99,7 +101,6 @@ export function withLinuxJob(request: ProgramRequest, files: StreamingJobWorkspa
   const skill = request.skill;
   let source = request.source;
   let language = request.language;
-  let verify: (() => void) | undefined;
   const prepare = (job: LinuxJob): Promise<string> => {
     const entry = editorPath || script;
     if (!entry) { return run(job); }
@@ -127,12 +128,23 @@ export function withLinuxJob(request: ProgramRequest, files: StreamingJobWorkspa
       if (typeof skill !== 'string' || !skill || !script.startsWith('scripts/')) { throw invalid(); }
       try { skillPath(script); } catch (_) { throw invalid(); }
       const reviewed = readSkillScript(skills, skill, script);
-      source = reviewed;
-      verify = (): void => {
-        if (readSkillScript(skills, skill, script) !== reviewed) {
+      const digest = reviewed.file.asset?.sha256;
+      const sourceText = reviewed.file.content;
+      const verify = (): void => {
+        const current = readSkillScript(skills, skill, script);
+        if (current.archive !== reviewed.archive || current.file.asset?.sha256 !== digest ||
+          current.file.content !== sourceText) {
           throw new ToolFailure('PERMISSION_DENIED', t('Skill 脚本已更改，请重新确认。'), 'check_permissions');
         }
       };
+      if (reviewed.file.asset) {
+        if (!skills?.readAsset || !reviewed.archive) { throw new Error(t('本机缺少附件，请在“我的技能”中恢复。')); }
+        return skills.readAsset(reviewed.archive, reviewed.file, cancellation).then((text: string) => {
+          cancellation.check(); verify();
+          return approveProgram(request, buildJob(request, language, text, verify), run, cancellation, approval);
+        });
+      }
+      return approveProgram(request, buildJob(request, language, sourceText, verify), run, cancellation, approval);
     } else {
       checkImport();
       return files.readJobInput(workspaceRelativePath(script, false), 4 * 32768, cancellation).then((bytes: Uint8Array) => {
@@ -145,8 +157,14 @@ export function withLinuxJob(request: ProgramRequest, files: StreamingJobWorkspa
       });
     }
   } else if (skill !== undefined) { throw invalid(); }
-  const job = buildJob(request, language, source, verify);
-  if (skill === undefined && job.session !== 'terminal') { return prepare(job); }
+  const job = buildJob(request, language, source);
+  if (job.session !== 'terminal') { return prepare(job); }
+  return approveProgram(request, job, run, cancellation, approval);
+}
+
+function approveProgram(request: ProgramRequest, job: LinuxJob, run: (job: LinuxJob) => Promise<string>,
+  cancellation: Cancellation, approval?: ToolApproval): Promise<string> {
+  const skill = request.skill;
   if (!approval) { throw new ToolFailure('PERMISSION_DENIED', 'Execution approval unavailable.', 'use_workspace'); }
   const permission = requestScript(approval, skill !== undefined ? t('允许执行此 Skill 脚本？') : t('允许助手操作当前终端？'), {
     language: job.language, source: job.source,
@@ -154,9 +172,10 @@ export function withLinuxJob(request: ProgramRequest, files: StreamingJobWorkspa
       t('仅允许本次执行。命令可以读取和修改当前终端的环境。'),
     parameters: skill !== undefined ? JSON.stringify(request, null, 2) : undefined
   }, cancellation);
-  return permission.then(() => {
+  return permission.then(async () => {
     cancellation.check();
-    verify?.();
+    await job.verify?.();
+    cancellation.check();
     return run(job);
   });
 }

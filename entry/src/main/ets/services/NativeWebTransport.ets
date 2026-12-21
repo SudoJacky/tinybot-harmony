@@ -6,6 +6,8 @@ import { NetworkTransfers } from './NetworkTransfers';
 import { MAX_WEB_BYTES, WebDocument, WebTransport, validateWebAddress } from './WebTools';
 import { CompatHttp, CompatResponse } from './CompatHttp';
 
+interface WebBytes { url: string; contentType: string; bytes: ArrayBuffer; }
+
 function headerValue(headers: Record<string, string>, name: string): string {
   const key = Object.keys(headers).find((item: string) => item.toLowerCase() === name);
   return key ? headers[key] : '';
@@ -18,12 +20,13 @@ export class NativeWebTransport implements WebTransport {
     return validateWebAddress(parsed.toString());
   }
 
-  async get(address: string, cancellation: Cancellation, maxBytes: number = MAX_WEB_BYTES): Promise<WebDocument> {
+  async getBytes(address: string, cancellation: Cancellation, maxBytes: number, checkHop?: (address: string) => void): Promise<WebBytes> {
     let current = this.resolve(address, address);
     const visited = new Set<string>();
     const deadline = Date.now() + 30000;
     for (let redirects = 0; redirects <= 5; redirects++) {
       cancellation.check();
+      checkHop?.(current);
       if (visited.has(current)) { throw new ToolFailure('INVALID_RESPONSE', t("网页重定向形成循环。"), 'inspect_service'); }
       visited.add(current);
       const response = await this.request(current, cancellation, deadline - Date.now(), maxBytes);
@@ -40,20 +43,27 @@ export class NativeWebTransport implements WebTransport {
       if (response.bytes.byteLength > maxBytes) {
         throw new ToolFailure('LIMIT_EXCEEDED', 'Web response exceeds the requested download budget of ' + maxBytes + ' bytes. Increase read_web maxBytes for this source.', 'increase_download_budget');
       }
-      let encoding = /charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1] || '';
-      if (encoding.length === 0 && /html/i.test(contentType)) {
-        const prefix = new Uint8Array(response.bytes.slice(0, 2048));
-        let ascii = '';
-        for (const byte of prefix) { ascii += byte < 128 ? String.fromCharCode(byte) : ' '; }
-        encoding = /<meta\b[^>]*charset\s*=\s*["']?([^\s;"'/>]+)/i.exec(ascii)?.[1] || '';
-      }
-      let body: string;
-      try { body = new util.TextDecoder(encoding || 'utf-8', { fatal: true }).decodeToString(new Uint8Array(response.bytes)); }
-      catch (_) { throw new ToolFailure('UNSUPPORTED_CONTENT', t("网页文本编码无法解析：") + (encoding || 'utf-8'), 'use_supported_source'); }
       cancellation.check();
-      return { url: current, contentType: contentType, body: body };
+      return { url: current, contentType: contentType, bytes: response.bytes };
     }
     throw new ToolFailure('LIMIT_EXCEEDED', t("网页重定向超过 5 次。"), 'reduce_input');
+  }
+
+  async get(address: string, cancellation: Cancellation, maxBytes: number = MAX_WEB_BYTES): Promise<WebDocument> {
+    const response = await this.getBytes(address, cancellation, maxBytes);
+    const contentType = response.contentType;
+    let encoding = /charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1] || '';
+    if (encoding.length === 0 && /html/i.test(contentType)) {
+      const prefix = new Uint8Array(response.bytes.slice(0, 2048));
+      let ascii = '';
+      for (const byte of prefix) { ascii += byte < 128 ? String.fromCharCode(byte) : ' '; }
+      encoding = /<meta\b[^>]*charset\s*=\s*["']?([^\s;"'/>]+)/i.exec(ascii)?.[1] || '';
+    }
+    let body: string;
+    try { body = new util.TextDecoder(encoding || 'utf-8', { fatal: true }).decodeToString(new Uint8Array(response.bytes)); }
+    catch (_) { throw new ToolFailure('UNSUPPORTED_CONTENT', t("网页文本编码无法解析：") + (encoding || 'utf-8'), 'use_supported_source'); }
+    cancellation.check();
+    return { url: response.url, contentType: contentType, body: body };
   }
 
   // One hop at a time: each hop is a fresh request with no model credentials, cookies, or

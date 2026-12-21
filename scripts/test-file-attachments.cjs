@@ -302,6 +302,7 @@ async function main() {
   data.threads = [{ id: 'chat', title: 'Files', updatedAt: 1, messages: [], attachments: [item, pdf] },
     { id: 'branch', title: 'Branch', updatedAt: 1, messages: [], attachments: [branchItem] }];
   const context = { cacheDir: root + '/cache', getApplicationContext: () => ({ filesDir: root }) };
+  await skillArchiveBackupTest(context);
   const backup = await createBackupFile(context, data), envelope = legacyBackupFixture(fs.readFileSync(disk(backup)));
   assert.equal(envelope.attachments.length, 2); assert.ok(!envelope.files.some(file => file.path === item.path));
   const restoredRoot = '/sandbox/restored'; fs.mkdirSync(disk(restoredRoot + '/cache'), { recursive: true });
@@ -535,6 +536,42 @@ async function main() {
   }
   }
 }
+async function skillArchiveBackupTest(context) {
+  const { createBackupFile, readBackupFile } = load('services/Backup');
+  const { discardBackupImport } = load('model/BackupImport');
+  const { parseSkill, hubLink } = load('model/Skills');
+  const archive = crypto.randomUUID(), hub = { slug: 'kit', namespace: 'studio', owner: 'user_22', version: '1.2.0' };
+  const raw = Buffer.from([255, 0, 3, 100]), path = 'assets/file.bin';
+  const skill = parseSkill('---\nname: kit\ndescription: Example\n---\nTest');
+  skill.source = { archive, hub, url: hubLink(hub), modified: false, installedAt: 1 };
+  skill.files = [{ path, content: '', asset: {
+    binary: true, size: raw.length, sha256: crypto.createHash('sha256').update(raw).digest('hex') } }];
+  const data = emptyData();
+  data.extensions = { webEnabled: false, skills: [skill] };
+  const filesDir = '/sandbox/kit-restore', restoredContext = { cacheDir: filesDir + '/cache', getApplicationContext: () => ({ filesDir }) };
+  const original = disk(root + '/skillhub/' + archive + '.zip');
+  const folder = disk(filesDir + '/skillhub');
+  fs.mkdirSync(disk(restoredContext.cacheDir), { recursive: true });
+  fs.mkdirSync(disk(root + '/skillhub'), { recursive: true });
+  const blob = zip({ 'SKILL.md': skill.document, [path]: raw });
+  fs.writeFileSync(original, blob);
+  const backup = await createBackupFile(context, data);
+  const restored = await readBackupFile(restoredContext, backup, emptyData());
+  const restoredId = restored.extensions.skills[0].source.archive;
+  assert.notEqual(restoredId, archive);
+  assert.deepEqual(fs.readFileSync(folder + '/' + restoredId + '.zip'), blob);
+  const duplicate = await readBackupFile(restoredContext, backup, restored);
+  assert.equal(fs.readdirSync(folder).length, 1);
+  await discardBackupImport(duplicate);
+  await discardBackupImport(restored);
+  assert.deepEqual(fs.readdirSync(folder), []);
+  fs.writeFileSync(original, zip({ [path]: Buffer.from([1, 0, 3, 100]) }));
+  const invalid = await createBackupFile(context, data);
+  await assert.rejects(readBackupFile(restoredContext, invalid, emptyData()), /校验失败/);
+  assert.deepEqual(fs.readdirSync(folder), []);
+  console.log('PASS full backup restores offline SkillHub assets to fresh private IDs, rejects tampering and cleans up rollback');
+}
+
 async function largeBackupTest() {
   const { createBackupFile, readBackupFile, exportBackup } = load('services/Backup');
   const { writeBackupArchive, openBackupArchive } = load('services/BackupArchive');

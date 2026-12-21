@@ -18,10 +18,11 @@ import { matchOffset } from '../model/ConversationNavigation';
 import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelChoice, ModelReference, ProviderProfile, availableModels, modelAlias } from '../model/ProviderProfiles';
 import { ProviderInfo, builtinProviderInfos } from '../model/Provider';
-import { ExtensionSettings, SkillData, defaultExtensions, expandSkillCommand } from '../model/Skills';
-import { SkillQuery, skillDraft } from '../model/SkillCompletion';
+import { ExtensionSettings, SkillData, SkillFile, defaultExtensions, expandSkillCommand } from '../model/Skills';
+import { SkillDraft, SkillQuery, skillDraft, skillQuery } from '../model/SkillCompletion';
+import { HubContent, SkillHub } from '../services/SkillHub';
 import { chatTurnInput } from '../services/SessionContext';
-import { InputMode } from '../model/PendingInput';
+import { InputMode, MAX_INPUT_TEXT } from '../model/PendingInput';
 import { compareThreadOrder, searchMessages, ThreadSearchMatch } from '../model/SessionManagement';
 import { SessionEvent, SessionPhase, SessionState, SettingsToggle, TranscriptUpdate } from '../services/SessionContracts';
 import { SessionService } from '../services/SessionService';
@@ -131,6 +132,8 @@ export class ChatViewModel {
   saveError: string = '';
   compatibilityWarnings: string[] = [];
   draft: string = '';
+  // Consumed once by the composer, immediately for suggestions or on return from SkillHub.
+  pendingSkillFocus?: SkillDraft;
   // Like draft text, annotation updates must reach workspace views observing the app, even
   // when the active thread, its hasDraft flag and the number of annotations stay the same.
   draftAnnotations: FileAnnotation[] = [];
@@ -578,6 +581,14 @@ export class ChatViewModel {
   setToolApprovalMode(mode: ToolApprovalMode): Promise<boolean> { return this.requireSession().setToolApprovalMode(mode); }
   deleteProvider(id: string): Promise<boolean> { return this.requireSession().deleteProvider(id); }
   changeSkill(name: string, remove: boolean = false): Promise<boolean> { return this.requireSession().changeSkill(name, remove); }
+  get skillHub(): SkillHub { return this.requireSession().skillHub; }
+  localSkillFile(archive: string, file: SkillFile, signal: Cancellation): Promise<HubContent> {
+    return this.requireSession().localSkillFile(archive, file, signal);
+  }
+  missingSkillArchives(): Promise<string[]> { return this.requireSession().missingSkillArchives(); }
+  installHubSkill(skill: SkillData, previous?: SkillData): Promise<boolean> {
+    return this.requireSession().installHubSkill(skill, previous);
+  }
   enqueueInput(mode: InputMode): Promise<void> { return this.requireSession().enqueueInput(mode); }
   removePendingInput(id: string, edit: boolean = false): Promise<boolean> { return this.requireSession().removePendingInput(id, edit); }
   compactHistory(): Promise<void> { return this.requireSession().compactHistory(); }
@@ -662,22 +673,31 @@ export class ChatViewModel {
     if (saved) { this.providerEditor.apiKey = ''; this.providerEditor.balanceApiKey = ''; }
     return saved;
   }
-  beginSkill(name: string = ''): void {
-    if (!this.requireSession().canMutate) { return; }
+  beginSkill(name: string = ''): boolean {
+    if (!this.requireSession().canMutate) { return false; }
     const skill = this.extensions.skills.find((item: SkillData) => item.name === name);
     if (name.length > 0 && !skill) { throw new Error(t("Skill 不存在。")); }
     this.skillEditor.reset(skill);
+    return true;
   }
   async saveSkill(): Promise<boolean> {
-    if (this.skillEditor.referencePath.trim().length > 0 || this.skillEditor.referenceText.length > 0) {
-      this.skillEditor.error = t('下方还有未添加的参考内容，请先点击“添加参考文件”或清空草稿。'); return false;
-    }
+    if (!this.skillEditor.validate(this.extensions.skills)) { return false; }
     const saved = await this.requireSession().saveSkill(this.skillEditor.originalName, this.skillEditor.document, this.skillEditor.files);
     this.skillEditor.error = saved ? '' : this.error; return saved;
   }
-  useSkill(name: string, query?: SkillQuery): boolean {
+  useSkill(name: string, query: SkillQuery | undefined, onError: (message: string) => void): boolean {
     if (!this.requireSession().canMutate || this.active.archived || !this.extensions.skills.some((skill) => skill.name === name && skill.enabled)) { return false; }
-    this.setDraft(skillDraft(this.draft, name, query).text); return true;
+    // The draft may have changed while browsing the market. Never cut a prefix out of a longer mention.
+    const current = query ? skillQuery(this.draft, query.start + 1 + query.text.length) : undefined;
+    const matched = query && current && current.start === query.start && current.token === query.token ? current : undefined;
+    const next = skillDraft(this.draft, name, matched);
+    if (next.text.length > MAX_INPUT_TEXT) {
+      onError(t('添加技能后会超出输入上限，请将草稿缩短至少 {0} 个字符。', [String(next.text.length - MAX_INPUT_TEXT)]));
+      return false;
+    }
+    this.setDraft(next.text);
+    this.pendingSkillFocus = next;
+    return true;
   }
   private requireSession(): SessionService {
     if (!this.session) { throw new Error(t("会话服务尚未就绪。")); }

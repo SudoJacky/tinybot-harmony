@@ -1,5 +1,5 @@
 import { BUILTIN_SKILL_DOCUMENTS } from './BuiltinSkillCatalog';
-import { ExtensionSettings, MAX_SKILL_TOTAL, SkillData, SkillFile, parseSkill, validateExtensions } from './Skills';
+import { ExtensionSettings, SkillData, SkillFile, parseSkill, validateExtensions } from './Skills';
 export { builtinSkillInfo } from './SkillReferences';
 
 // Length and FNV-1a over UTF-16 code units for the shipped LF-normalized documents.
@@ -35,10 +35,6 @@ function usesLegacyTools(skill: SkillData): boolean {
   return fingerprint === version;
 }
 
-function skillSize(document: string, files: SkillFile[]): number {
-  return document.length + files.reduce((sum, file) => sum + file.content.length, 0);
-}
-
 // Called on the detached startup snapshot. Persist the installation record with the documents.
 // Editing, disabling, renaming or deleting a seeded Skill must survive subsequent starts.
 export function seedBuiltinSkills(settings: ExtensionSettings): boolean {
@@ -47,7 +43,6 @@ export function seedBuiltinSkills(settings: ExtensionSettings): boolean {
   const remaining = settings.skills.filter((skill) => !isRetiredBuiltinSkill(skill, seeded));
   let changed = remaining.length !== settings.skills.length;
   if (changed) { settings.skills = remaining; }
-  let total = settings.skills.reduce((sum, skill) => sum + skillSize(skill.document, skill.files), 0);
   for (const entry of BUILTIN_SKILL_DOCUMENTS) {
     const existing = settings.skills.find((skill) => skill.name === entry.name);
     const installed = seeded.includes(entry.name);
@@ -55,16 +50,13 @@ export function seedBuiltinSkills(settings: ExtensionSettings): boolean {
     if (!installed && existing) {
       seeded.push(entry.name); changed = true; continue;
     }
-    const delta = skillSize(entry.document, entry.files) - (existing ? skillSize(existing.document, existing.files) : 0);
-    // Retry pending installations and upgrades when the user frees capacity.
-    if (total + delta > MAX_SKILL_TOTAL) { continue; }
     const skill = parseSkill(entry.document);
     skill.files = entry.files.map((file): SkillFile => ({ path: file.path, content: file.content }));
     if (existing) {
       skill.enabled = existing.enabled;
       settings.skills[settings.skills.indexOf(existing)] = skill;
     } else { settings.skills.push(skill); seeded.push(entry.name); }
-    total += delta; changed = true;
+    changed = true;
   }
   if (changed) { settings.seededBuiltinSkills = seeded; }
   validateExtensions(settings);

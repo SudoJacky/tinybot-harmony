@@ -12,6 +12,7 @@ export struct MarkdownView {
   @Prop interrupted: boolean = false;
   @Prop fontSize: number = 16;
   @Prop selectable: boolean = true;
+  @Prop loadRemoteImages: boolean = true;
   @Prop chatSpacing: boolean = false;
   @Prop @Watch('findBlock') findText: string = '';
   @Prop hitAnchor: string = '';
@@ -85,7 +86,7 @@ export struct MarkdownView {
           streaming: this.chatSpacing && this.streaming && index === this.chunks.length - 1,
           interrupted: this.interrupted && index === this.chunks.length - 1,
           hitBlock: Math.floor(this.hitIndex / MARKDOWN_CHUNK_BLOCKS) === index ? this.hitIndex % MARKDOWN_CHUNK_BLOCKS : -1,
-          fontSize: this.fontSize, selectable: this.selectable, chatSpacing: this.chatSpacing, findText: this.findText,
+          fontSize: this.fontSize, selectable: this.selectable, loadRemoteImages: this.loadRemoteImages, chatSpacing: this.chatSpacing, findText: this.findText,
           hitAnchor: this.hitAnchor, onCodeLayout: this.onCodeLayout, onLinuxCode: this.onLinuxCode })
       }, (_chunk: MarkdownChunkModel, index: number) => `${index}`)
     }.width('100%').alignItems(HorizontalAlign.Start)

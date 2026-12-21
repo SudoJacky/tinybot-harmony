@@ -1,7 +1,7 @@
 import { AppData, ModelConfig, defaultConfig } from './Conversation';
 import { AssistantOptions, defaultAssistantOptions } from './AssistantOptions';
 import { builtinSkillInfo, isRetiredBuiltinSkill } from './BuiltinSkills';
-import { defaultExtensions } from './Skills';
+import { defaultExtensions, SkillData } from './Skills';
 
 // An existing non-default setting wins; factory defaults can be filled on a new installation.
 export function mergeBackupConfig(local: ModelConfig, incoming: ModelConfig): ModelConfig {
@@ -32,6 +32,10 @@ export function mergeBackupOptions(local: AssistantOptions | undefined, incoming
   if (!local.search || JSON.stringify(local.search) === JSON.stringify(base.search)) { merged.search = incoming.search; }
   return merged;
 }
+export function canRestoreSkill(existing?: SkillData): boolean {
+  return !existing || existing.enabled && !!builtinSkillInfo(existing);
+}
+
 export function mergeBackupSkills(local: AppData, restored: AppData): void {
   if (!local.extensions) { return; }
   const defaults = defaultExtensions(), incoming = restored.extensions;
@@ -44,7 +48,7 @@ export function mergeBackupSkills(local: AppData, restored: AppData): void {
     if (index < 0) { local.extensions.skills.push(skill); }
     else {
       const existing = local.extensions.skills[index];
-      if (existing.enabled && builtinSkillInfo(existing)) { local.extensions.skills[index] = skill; }
+      if (canRestoreSkill(existing)) { local.extensions.skills[index] = skill; }
     }
   }
   local.extensions.seededBuiltinSkills = Array.from(new Set((local.extensions.seededBuiltinSkills || []).concat(seeded)));

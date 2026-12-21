@@ -51,6 +51,7 @@ export struct MarkdownChunkView {
   @State private previewStart: number = 0;
   private horizontalScrollers: Map<number, Scroller> = new Map();
   @Prop selectable: boolean = true;
+  @Prop loadRemoteImages: boolean = true;
   blockOffset: number = 0;
   @State private visible: boolean = true;
   @State private measuredHeight: number = 0;
@@ -498,7 +499,13 @@ export struct MarkdownChunkView {
   // point the app at cleartext or local sources; a broken URL falls back to a tap-through card.
   @Builder
   image(index: number) {
-    if (this.imageFailed.includes(index)) {
+    if (!this.loadRemoteImages) {
+      Row({ space: Space.sm }) {
+        SymbolGlyph($r('sys.symbol.picture')).fontSize(17).fontColor([$r('app.color.text_secondary')])
+        Text(this.imageAlt(index) || this.imageUrl(index)).fontSize(13).fontFamily(this.appearance.fontFamily)
+          .fontColor($r('app.color.text_secondary')).copyOption(CopyOptions.LocalDevice).layoutWeight(1)
+      }.width('100%').padding(Space.md).backgroundColor($r('app.color.surface_variant')).borderRadius(Radius.md)
+    } else if (this.imageFailed.includes(index)) {
       Row({ space: Space.sm }) {
         SymbolGlyph($r('sys.symbol.picture')).fontSize(18).fontColor([$r('app.color.text_secondary')])
         Column({ space: 1 }) {

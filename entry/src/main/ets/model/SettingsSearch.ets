@@ -63,7 +63,7 @@ const ITEMS: SettingsSearchItem[] = [
   { id: 'configure-ima-knowledge-base', section: 'tools', group: '知识库', title: '腾讯 ima 知识库', route: 'ima-settings',
     keywords: '腾讯知识库 Tencent IMA OpenAPI Client ID API Key' },
   { id: 'browser-enabled', section: 'tools', title: '应用内浏览器', keywords: '浏览器权限 接管 web browser' },
-  { id: 'open-skills', section: 'tools', title: 'Skills', route: 'skills', keywords: '技能', requiresEditable: true },
+  { id: 'open-skills', section: 'tools', title: '技能', route: 'skills', keywords: 'Skills 技能市场 SkillHub Skill Market', requiresEditable: true },
   { id: 'open-mcp', section: 'tools', title: 'MCP 服务', route: 'productivity', param: 'mcp', keywords: '工具服务器 server', requiresEditable: true },
   { id: 'open-appearance', section: 'appearance', title: '界面与外观', route: 'appearance',
     keywords: '外观 个性化 appearance personalization' },
@@ -126,7 +126,7 @@ export const GUIDE_SETTINGS: SettingsSearchItem[] = ITEMS.filter((item: Settings
 export const SHORTCUT_LABELS: Record<string, string> = {
   'open-memory': '记忆', 'open-model-settings': '模型分工', 'open-user-document': '偏好',
   'open-appearance': '外观', 'open-language': '语言', 'open-usage': '用量',
-  'open-skills': 'Skills', 'open-search-settings': '搜索服务', 'open-backup': '备份'
+  'open-skills': '技能', 'open-search-settings': '搜索服务', 'open-backup': '备份'
 };
 const shortcutOrder = Object.keys(SHORTCUT_LABELS);
 export const SETTINGS_SHORTCUTS: SettingsSearchItem[] = GUIDE_SETTINGS

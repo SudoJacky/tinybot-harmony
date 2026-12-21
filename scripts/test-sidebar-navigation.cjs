@@ -11,8 +11,9 @@ const source = fs.readFileSync(file, 'utf8').replace('struct Index {', 'class In
 const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 const cls = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'Index');
 const methods = ['openGuideLink', 'openTools', 'openSettings', 'createChat', 'revealChat',
+  'openSkillFiles', 'closeSkillReader', 'showSkillDraft', 'focusSkillDraft', 'leaveRemoteChat',
   'openFiles', 'openDetailTab', 'openHistorySearch', 'toggleHistory', 'setHistoryCollapsed',
-  'confirmProviderDiscard', 'confirmRootNavigation', 'returnFromSettings', 'selectSettingsSection', 'settingsPageChanged',
+  'confirmProviderDiscard', 'confirmSkillDiscard', 'confirmRootNavigation', 'returnFromSettings', 'selectSettingsSection', 'settingsPageChanged',
   'settingsPageScrolled', 'settingsPageScrollState',
   'openSettingPage', 'openSettingsSearch', 'focusSettingsSearch', 'updateSettingsSearch', 'closeSettingsSearch', 'selectSettingsResult'];
 const body = methods.map(name => cls.members.find(node => node.name?.getText(tree) === name).getText(tree)).join('\n');
@@ -60,6 +61,43 @@ function fixture() {
   });
   return { page, routes, toasts, dialogs, focus, resets: () => resets };
 }
+test('the compact skill reader consumes Back once and never leaks into the next directory', () => {
+  const { page, routes } = fixture();
+  const files = { name: 'sample', entries: [] };
+  page.singleSkillReader = true;
+  page.openSkillFiles(files);
+  assert.equal(page.singleSkillReader, false);
+  assert.equal(routes.at(-1).param, files);
+  assert.equal(page.closeSkillReader(), false);
+  page.singleSkillReader = true;
+  assert.equal(page.closeSkillReader(), true);
+  assert.equal(page.closeSkillReader(), false);
+  assert.equal(routes.at(-1).name, 'skill-files');
+});
+
+test('using an installed skill restores the composer only after the original conversation is visible', () => {
+  const { page, routes } = fixture();
+  page.focusDraftRequest = 0;
+  page.chatVisible = false;
+  routes.push({ name: 'settings' }, { name: 'skills' }, { name: 'skill-market-detail' });
+  page.showSkillDraft();
+  assert.equal(routes.length, 0);
+  assert.equal(page.focusDraftRequest, 0);
+  page.chatVisible = true;
+  page.focusSkillDraft();
+  page.focusSkillDraft();
+  assert.equal(page.focusDraftRequest, 1);
+  page.chatVisible = false;
+  page.app.pendingSkillFocus = { text: '/skill:test ', caret: 12 };
+  page.showSkillDraft();
+  page.app.active.id = 'different';
+  page.chatVisible = true;
+  page.focusSkillDraft();
+  assert.equal(page.focusDraftRequest, 1);
+  assert.equal(page.app.pendingSkillFocus, undefined);
+  page.showSkillDraft();
+  assert.equal(page.focusDraftRequest, 2);
+});
 test('files, search and sidebar expansion never add navigation pages', () => {
   const { page, routes } = fixture();
   page.openSettings();
@@ -276,6 +314,30 @@ test('opening a new root above the provider retains its draft without a discard 
   assert.equal(dialogs.length, 0);
 });
 
+
+test('skill drafts survive cancelled back, tablet category changes and leaving a preview for chat', () => {
+  const { page, routes, dialogs } = fixture();
+  page.openSettings();
+  routes.push({ name: 'skills' }, { name: 'skill-editor' });
+  page.app.skillEditor = { hasChanges: false };
+  assert.equal(page.confirmSkillDiscard(() => {}), false);
+  page.app.skillEditor.hasChanges = true;
+  page.app.sharedBusy = true;
+  page.selectSettingsSection('appearance');
+  assert.equal(dialogs.length, 0);
+  assert.equal(routes.length, 3);
+  page.app.sharedBusy = false;
+  page.selectSettingsSection('appearance');
+  dialogs[0].primaryButton.action();
+  assert.equal(routes.length, 3);
+  routes.push({ name: 'skill-market-file' });
+  page.returnFromSettings();
+  dialogs[1].primaryButton.action();
+  assert.deepEqual(routes.map(route => route.name), ['settings', 'skills', 'skill-editor', 'skill-market-file']);
+  page.selectSettingsSection('appearance');
+  dialogs[2].secondaryButton.action();
+  assert.deepEqual(routes.map(route => route.name), ['settings']);
+});
 
 test('tablet settings categories and return-to-chat protect unsaved provider configuration', () => {
   const {page,routes,dialogs}=fixture();page.openSettings();routes.push({name:'provider'});

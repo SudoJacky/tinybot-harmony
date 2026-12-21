@@ -48,8 +48,9 @@ import { image } from '@kit.ImageKit';
 import { DrawingBoardOptions, DrawingDraft } from '../model/DrawingDraft';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { SkillData } from '../model/Skills';
-import { SkillQuery, matchingSkills, skillDisplayName, skillDraft, skillQuery } from '../model/SkillCompletion';
-import { builtinSkillInfo } from '../model/BuiltinSkills';
+import { SkillQuery, matchingSkills, skillDisplayName, skillDescription, skillQuery } from '../model/SkillCompletion';
+import { SkillIcon, skillArtwork } from './SkillIcon';
+import { SkillResultText } from './SkillResultText';
 import { selectAttachments } from '../services/NativeActions';
 import { captureAttachment } from '../services/CameraCapture';
 import { ToolApproval } from '../services/ToolApproval';
@@ -353,6 +354,7 @@ export struct ChatPanel {
   private consumedVoiceRequest: string = '';
   onVoiceShortcutConsumed: () => void = () => {};
   onSettings: () => void = () => {};
+  onSkillMarket?: (query: SkillQuery) => void;
   onHistoryDragStart: (event: GestureEvent) => void = () => {};
   onHistoryDragUpdate: (event: GestureEvent) => void = () => {};
   onHistoryDragEnd: (event: GestureEvent) => void = () => {};
@@ -755,8 +757,16 @@ export struct ChatPanel {
   }
 
   private focusDraftRequested(): void {
-    if (this.thread.archived) { return; }
-    this.showSpeechKeyboard();
+    const next = this.app.pendingSkillFocus;
+    if (!next) {
+      if (!this.thread.archived) { this.showSpeechKeyboard(); }
+      return;
+    }
+    this.app.pendingSkillFocus = undefined;
+    if (this.thread.archived || this.app.draft !== next.text) { return; }
+    this.voiceMode = false;
+    this.composerSelectionStart = next.caret; this.composerSelectionEnd = next.caret;
+    this.queueComposerFocus(next.caret, next.text);
   }
   private canRecordSpeech(): boolean {
     return this.app.ready && this.speechEnabled && !this.thread.archived && !this.app.saveError && !this.importing &&
@@ -2226,10 +2236,10 @@ export struct ChatPanel {
   private selectSkill(name: string): void {
     const query = this.currentSkillQuery();
     if (!this.skillSuggested() || !query) { return; }
-    const next = skillDraft(this.app.draft, name, query);
-    if (!this.app.useSkill(name, query)) { return; }
-    this.composerSelectionStart = next.caret; this.composerSelectionEnd = next.caret;
-    this.queueComposerFocus(next.caret, next.text);
+    const applied = this.app.useSkill(name, query, (message: string) => {
+      this.getUIContext().getPromptAction().showToast({ message: message, systemMaterial: this.appearance.surface });
+    });
+    if (applied) { this.focusDraftRequested(); }
   }
   private canReference(item: ThreadViewModel): boolean {
     if (item.sideChat || item.id === this.thread.id || this.thread.references.some((ref) => ref.threadId === item.id)) {
@@ -2317,10 +2327,22 @@ export struct ChatPanel {
   }
 
   @Builder
-  suggestionHeader(label: string) {
+  suggestionHeader(label: string, market: boolean = false) {
     Row() {
       Text(label).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_secondary')).layoutWeight(1)
+      if (market && this.onSkillMarket) {
+        Button(this.currentSkillQuery()?.text ? t('在 SkillHub 搜索') : t('技能市场')).id('open-skill-market')
+          .fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(this.appearance.accent)
+          .height(36).backgroundColor(Color.Transparent).padding({ left: 8, right: 8 }).focusOnTouch(false)
+          .onClick(() => {
+            const query = this.currentSkillQuery();
+            if (!query || !this.skillSuggested()) { return; }
+            this.closeSuggestions();
+            this.getUIContext().getFocusController().clearFocus();
+            this.onSkillMarket?.(query);
+          })
+      }
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([$r('app.color.text_secondary')])
       }.id('close-suggestions').width(36).height(36).padding(0).backgroundColor(Color.Transparent)
@@ -2331,29 +2353,33 @@ export struct ChatPanel {
   @Builder
   skillSuggestions() {
     Column() {
-      this.suggestionHeader(t('技能'))
+      this.suggestionHeader(t('技能'), true)
       if (this.skillMatches().length === 0) {
-        Text(t('没有匹配的已启用 Skill')).fontFamily(this.appearance.fontFamily).fontSize(13)
+        Text(t('没有匹配的已启用技能')).fontFamily(this.appearance.fontFamily).fontSize(13)
           .fontColor($r('app.color.text_tertiary')).padding(12)
       }
       List({ scroller: this.skillScroller }) {
         ForEach(this.skillMatches(), (skill: SkillData, index: number) => {
           ListItem() {
             Row({ space: 8 }) {
-              Stack() {
-                SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(16).fontColor([this.appearance.accent])
-              }.width(32).height(32).borderRadius(11).backgroundColor(gradientColor(this.appearance.accent, 0.09))
+              SkillIcon({ category: skillArtwork(skill), diameter: 34 })
               Column({ space: 2 }) {
-                Text(skillDisplayName(skill)).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-                Text(builtinSkillInfo(skill) ? t(skill.description) : skill.description).fontFamily(this.appearance.fontFamily)
-                  .fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
+                Row({ space: 6 }) {
+                  SkillResultText({ content: skillDisplayName(skill), query: this.currentSkillQuery()?.text || '',
+                    title: true, compact: true }).layoutWeight(1)
+                  if (skill.manualOnly || skill.source?.alias) {
+                    Text(skill.source?.alias || t('仅手动调用')).fontFamily(this.appearance.fontFamily).fontSize(11)
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(this.appearance.accent)
+                      .constraintSize({ maxWidth: '40%' })
+                  }
+                }
+                SkillResultText({ content: skillDescription(skill), query: this.currentSkillQuery()?.text || '', compact: true })
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            }.id('mention-skill-' + skill.name).height(56).width('100%').padding({ left: 12, right: 12 })
+            }.id('mention-skill-' + skill.name).constraintSize({ minHeight: 56 }).accessibilityGroup(true).width('100%').padding({ left: 12, right: 12 })
               .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
               .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
               .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-              .onClick(() => this.selectSkill(skill.name))
+              .focusOnTouch(false).onClick(() => this.selectSkill(skill.name))
           }
         }, (skill: SkillData, index: number) => index + ':' + skill.name)
       }.width('100%').constraintSize({ maxHeight: 176 }).scrollBar(BarState.Auto)
@@ -3066,7 +3092,7 @@ export struct ChatPanel {
   @Builder
   quickActions() {
     Row({ space: 8 }) {
-      if (this.app.extensions.skills.some((item: SkillData) => item.enabled)) {
+      if (this.onSkillMarket || this.app.extensions.skills.some((item: SkillData) => item.enabled)) {
         this.quickAction($r('sys.symbol.wand_and_stars'), $r('app.color.model_image_ink'), t('技能'), 'welcome-skills', () => this.startSkill())
       }
       this.quickAction($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'welcome-draw', () => this.openDrawing())

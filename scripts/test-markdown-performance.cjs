@@ -351,15 +351,19 @@ visibilityCallbacks.at(-1)(true); row.aboutToDisappear(); codeRow.aboutToDisappe
 // swaps to the tap-through card, and the failed index is dropped once the block is no longer an image.
 const imageBranches = [];
 const imageRow = makeBlock(markdownBlocks('![架构图](https://example.com/a.png)')[0]);
-Object.assign(imageRow, { appearance: {}, observeComponentCreation2: fn => fn(1, true),
+Object.assign(imageRow, { appearance: {}, loadRemoteImages: true, observeComponentCreation2: fn => fn(1, true),
   ifElseBranchUpdateFunction: (id, fn) => { imageBranches.push(id); fn(); } });
 images.length = 0; imageRow.image(0);
-assert.equal(imageBranches.at(-1), 1, 'a loading image uses the image branch');
+assert.equal(imageBranches.at(-1), 2, 'a loading image uses the image branch');
 assert.equal(images.length, 1); assert.equal(images[0].src, 'https://example.com/a.png');
 assert.equal(images[0].height, sandbox.IMAGE_HEIGHT, 'images keep the fixed streaming height');
 assert.equal(imageRow.imageAlt(0), '架构图'); assert.equal(imageRow.imageUrl(0), 'https://example.com/a.png');
+imageRow.loadRemoteImages = false; imageRow.image(0);
+assert.equal(imageBranches.at(-1), 0, 'skill previews render the image description');
+assert.equal(images.length, 1, 'skill previews must not request remote images');
+imageRow.loadRemoteImages = true;
 imageRow.imageFailed = [0]; imageRow.image(0);
-assert.equal(imageBranches.at(-1), 0, 'a failed image switches to the tap-through card');
+assert.equal(imageBranches.at(-1), 1, 'a failed image switches to the tap-through card');
 assert.equal(images.length, 1, 'the failed branch must not request the image again');
 imageRow.model.update(markdownBlocks('普通文字')); imageRow.refresh();
 assert.equal(imageRow.imageFailed.length, 0, 'failed state is dropped when the block is no longer an image');

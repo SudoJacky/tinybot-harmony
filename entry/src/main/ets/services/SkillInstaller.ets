@@ -1,4 +1,4 @@
-import { SkillData, SkillFile, parseSkill, skillPath, validateExtensions, MAX_SKILL_TEXT } from '../model/Skills';
+import { SkillData, SkillFile, parseSkill, skillPath, validateExtensions, MAX_SKILL_REFERENCE, MAX_SKILL_FILES, MAX_INLINE_SKILL_TEXT } from '../model/Skills';
 import { Cancellation } from './Cancellation';
 import { WebTransport } from './WebTools';
 
@@ -16,19 +16,26 @@ export class SkillInstaller {
     return address;
   }
   private async text(address: string, cancellation: Cancellation): Promise<string> {
-    const result = await this.transport.get(this.secure(address), cancellation); this.secure(result.url);
-    if (/html|octet-stream|image\//i.test(result.contentType) || result.body.includes('\u0000') || result.body.length > MAX_SKILL_TEXT) {
-      throw new Error('Skill files must be text, at most 32000 characters: ' + address);
+    const result = await this.transport.get(this.secure(address), cancellation, MAX_SKILL_REFERENCE * 3 + 3); this.secure(result.url);
+    if (/html|octet-stream|image\//i.test(result.contentType) || result.body.includes('\u0000') || result.body.length > MAX_SKILL_REFERENCE) {
+      throw new Error('Skill files must be text, at most ' + MAX_SKILL_REFERENCE + ' characters: ' + address);
     }
     return result.body;
   }
   async install(source: string, paths: string[], cancellation: Cancellation): Promise<SkillData> {
     this.secure(source);
-    if (!Array.isArray(paths) || paths.length > 16 || new Set(paths).size !== paths.length) { throw new Error('Provide at most 16 distinct reference paths.'); }
+    if (!Array.isArray(paths) || paths.length > MAX_SKILL_FILES || new Set(paths).size !== paths.length) { throw new Error('Provide at most ' + MAX_SKILL_FILES + ' distinct reference paths.'); }
     for (const path of paths) { skillPath(path); if (path === 'SKILL.md' || /[%?#]/.test(path)) { throw new Error('Invalid reference path: ' + path); } }
     let address = source;
     const github = /^https:\/\/github\.com\/([^/]+)\/([^/?]+)(?:\/(tree|blob)\/([^/]+)\/(.+))?\/?$/.exec(source);
-    let files: SkillFile[] = [];
+    const files: SkillFile[] = [];
+    let characters = 0;
+    const add = async (path: string, url: string): Promise<void> => {
+      const content = await this.text(url, cancellation);
+      characters += content.length;
+      if (characters > MAX_INLINE_SKILL_TEXT) { throw new Error('Skill text references exceed ' + MAX_INLINE_SKILL_TEXT + ' characters.'); }
+      files.push({ path: path, content: content });
+    };
     let document = '';
     if (github && github[3] !== 'blob') {
       const repository = github[1] + '/' + github[2];
@@ -44,7 +51,7 @@ export class SkillInstaller {
         if (entry === main) { continue; }
         const path = entry.path.slice(folder ? folder.length + 1 : 0); skillPath(path);
         if (!entry.download_url) { throw new Error('GitHub file has no download URL: ' + path); }
-        files.push({ path: path, content: await this.text(entry.download_url, cancellation) });
+        await add(path, entry.download_url);
       }
       for (const path of paths) { if (!files.some((item) => item.path === path)) { throw new Error('Reference is missing: ' + path); } }
     } else {
@@ -52,7 +59,7 @@ export class SkillInstaller {
       if (!/\/SKILL\.md(?:\?[^#]*)?$/.test(address)) { throw new Error('Use an HTTPS SKILL.md URL or a GitHub skill directory.'); }
       document = await this.text(address, cancellation);
       for (const path of paths) {
-        files.push({ path: path, content: await this.text(this.transport.resolve(path.split('/').map((part) => encodeURIComponent(part)).join('/'), address), cancellation) });
+        await add(path, this.transport.resolve(path.split('/').map((part) => encodeURIComponent(part)).join('/'), address));
       }
     }
     const skill = parseSkill(document); skill.files = files;
@@ -60,17 +67,17 @@ export class SkillInstaller {
     validateExtensions({ webEnabled: true, skills: [skill] }); cancellation.check(); return skill;
   }
   private async directory(repository: string, ref: string, folder: string, entries: GithubEntry[], cancellation: Cancellation, depth: number = 0): Promise<void> {
-    if (depth > 4) { throw new Error('Skill directories may be at most 4 levels deep.'); }
+    if (depth > 16) { throw new Error('Skill directories may be at most 16 levels deep.'); }
     const response = await this.transport.get('https://api.github.com/repos/' + repository + '/contents/' +
       folder.split('/').map((part) => encodeURIComponent(part)).join('/') + '?ref=' + encodeURIComponent(ref), cancellation);
     const items = JSON.parse(response.body) as GithubEntry[];
-    if (!Array.isArray(items) || items.length > 17) { throw new Error('Skill directory is not a bounded text bundle (max 17 files).'); }
+    if (!Array.isArray(items) || items.length > MAX_SKILL_FILES + 1) { throw new Error('Skill directory has too many entries.'); }
     for (const item of items) {
       if (!item || typeof item.path !== 'string' || !item.path.startsWith(folder ? folder + '/' : '') || item.path.slice(folder ? folder.length + 1 : 0).includes('/')) {
         throw new Error('Invalid GitHub directory entry.');
       }
       if (item.type === 'dir') { await this.directory(repository, ref, item.path, entries, cancellation, depth + 1); }
-      else if (item.type === 'file') { entries.push(item); if (entries.length > 17) { throw new Error('Skill has more than 16 reference files.'); } }
+      else if (item.type === 'file') { entries.push(item); if (entries.length > MAX_SKILL_FILES + 1) { throw new Error('Skill has too many reference files.'); } }
       else { throw new Error('Skill contains a symlink or unsupported repository entry: ' + item.path); }
     }
   }

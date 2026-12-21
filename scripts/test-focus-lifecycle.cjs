@@ -16,8 +16,7 @@ function fixture(name, names, state) {
     exports, FrameCallback: class {}, Edge: { Top: 0, Bottom: 1 }, t: text => text,
     curves: { springMotion: (...parameters) => parameters },
     Diagnostics: { acceptsLog: () => true, log: (...args) => logs.push(args) },
-    setTimeout: action => timers.push(action), clearTimeout() {},
-    skillDraft: () => ({ text: '/skill:test ', caret: 12 })
+    setTimeout: action => timers.push(action), clearTimeout() {}
   });
   const panel = Object.assign(new exports.Probe(), state, {
     getUIContext: () => ({ postFrameCallback: frame => frames.push(frame),
@@ -101,11 +100,13 @@ check('onboarding opens and renders invalid fields before requesting focus', () 
   }
   const absent = onboarding('context'); absent.panel.focusInvalidField(); absent.render(); assert.deepEqual(absent.focus, []);
 });
-function chat() { return fixture('ChatPanel', ['fork', 'openTurnEditor', 'turnBubbleAnchor', 'closeTurnEditor', 'finishTurnEditor', 'resendEdit', 'focusTurnEditor', 'showSpeechKeyboard', 'speechActive', 'selectSkill', 'queuePlusAction', 'finishPlusAction',
+function chat() { return fixture('ChatPanel', ['fork', 'openTurnEditor', 'turnBubbleAnchor', 'closeTurnEditor', 'finishTurnEditor', 'resendEdit', 'focusTurnEditor', 'showSpeechKeyboard', 'speechActive', 'selectSkill', 'focusDraftRequested', 'queuePlusAction', 'finishPlusAction',
   'queueComposerFocus', 'composerActionCurrent', 'speechAvailabilityChanged', 'focusForegroundChanged', 'afterRender'], {
   focusOwner: 0, foreground: true, speechEnabled: true, keyboardFocusRequest: 0, composerMounted: true, lifecycle: 0,
   thread: { id: 'source', messages: [{ id: 'user', role: 'user' }], archived: false, message(id) { return this.messages.find(row => row.id === id); } },
-  app: { active: { id: 'source' }, draft: '', forkThread: async () => true, useSkill() { this.draft = '/skill:test '; return true; } },
+  app: { active: { id: 'source' }, draft: '', forkThread: async () => true, useSkill() {
+    this.draft = '/skill:test '; this.pendingSkillFocus = { text: this.draft, caret: this.draft.length }; return true;
+  } },
   appearance: {}, speech: { phase: 'idle' }, voiceMode: false, composerController: { caretPosition() {} },
   currentSkillQuery: () => ({}), skillSuggested: () => true, cancelPlusAction() {},
   endSpeech() { this.keyboardFocusRequest++; }, reading: { stop() {} }, receiveVoiceShortcut() {}, syncMessages() {}, follow() {}

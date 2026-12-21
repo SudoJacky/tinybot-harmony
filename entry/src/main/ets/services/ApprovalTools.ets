@@ -40,13 +40,16 @@ export class ApprovalTools implements AgentTools {
       const args = parseToolArguments(call.function.arguments) as ApprovalArguments;
       const folderApproval = (name === 'write_file' || name === 'edit_file') && typeof args?.path === 'string' &&
         this.handlesFileApproval?.(args.path);
-      const readOnly = (name === 'mcp_manage' && (args?.action === 'list' || args?.action === 'test')) ||
+      const readOnly = (name === 'skill_manage' && args?.action === 'search') ||
+        (name === 'mcp_manage' && (args?.action === 'list' || args?.action === 'test')) ||
         (name === 'memory' && Array.isArray(args?.operations) && args.operations.length === 0) ||
         (name === 'run_linux' && args?.web === 'status');
       // LinuxTools requires a separate, single-command confirmation even in automatic mode.
       const linuxReview = name === 'run_linux' && (args?.web === 'lan' || args?.session === 'terminal' ||
         args?.skill !== undefined || args?.action !== undefined);
-      if (!folderApproval && !readOnly && !linuxReview) {
+      // SkillHub presents the resolved publisher, version and files even in full-access mode.
+      const hubReview = name === 'skill_manage' && args?.action === 'install_hub';
+      if (!folderApproval && !readOnly && !linuxReview && !hubReview) {
         this.waiting?.(call.id, true);
         try { await this.approval.request(this.threadTitle + ' · ' + name, call.function.arguments, cancellation); }
         finally { this.waiting?.(call.id, false); }

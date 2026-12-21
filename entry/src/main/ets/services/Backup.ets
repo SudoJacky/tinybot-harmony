@@ -1,3 +1,6 @@
+import { skillArchiveName, verifySkillBackup } from './NativeSkillPackages';
+import { HUB_ARCHIVE_BYTES } from '../model/SkillHub';
+import { canRestoreSkill } from '../model/BackupSettings';
 import { storedContinuations } from '../model/TurnVersions';
 import { BackupKeyPayload, attachBackupKeys } from './BackupKeyRestore';
 import { CredentialStore } from './CredentialStore';
@@ -80,7 +83,7 @@ function sameBackupThread(leftText: string, rightText: string): boolean {
 
 interface BackupFile { threadId?: string; workspaceId?: string; path: string; bytes: string; }
 interface BackupAttachment { id: string; bytes: string; }
-interface BackupEnvelope { protectedKeys?: EncryptedBackupKeys; deviceState?: BackupDeviceState; orphanWorkspaceIds?: string[]; format: string; data: AppData; attachments: BackupAttachment[]; files: BackupFile[]; miniAppWorkspaceIds?: string[]; lifePanelWorkspaceIds?: string[]; lifeBoardWorkspaceIds?: string[]; lifePanelSourceWorkspaceIds?: string[]; }
+interface BackupEnvelope { skillArchives?: BackupAttachment[]; protectedKeys?: EncryptedBackupKeys; deviceState?: BackupDeviceState; orphanWorkspaceIds?: string[]; format: string; data: AppData; attachments: BackupAttachment[]; files: BackupFile[]; miniAppWorkspaceIds?: string[]; lifePanelWorkspaceIds?: string[]; lifeBoardWorkspaceIds?: string[]; lifePanelSourceWorkspaceIds?: string[]; }
 interface PreparedFile { files: NativeWorkspaceFiles; path: string; version: string; }
 async function rollbackPreparedFiles(files: PreparedFile[]): Promise<void> {
   const failures: string[] = [];
@@ -187,6 +190,17 @@ export async function createBackupFile(context: common.UIAbilityContext, snapsho
   cancellation?.check();
   redactBackupSettings(data);
   const sources: BackupBlob[] = [];
+  for (const skill of data.extensions?.skills || []) {
+    cancellation?.check();
+    const id = skill.source?.archive;
+    if (!id) { continue; }
+    const path = context.getApplicationContext().filesDir + '/skillhub/' + skillArchiveName(id);
+    // A configuration from another device may still be awaiting an explicit download.
+    if (!await fs.access(path)) { continue; }
+    if (!envelope.skillArchives) { envelope.skillArchives = []; }
+    envelope.skillArchives.push({ id: id, bytes: String(sources.length) });
+    sources.push(path);
+  }
   const originals = new Set<string>();
   for (const thread of data.threads) {
     for (const item of threadAttachments(thread)) {
@@ -304,7 +318,7 @@ async function readBackupKeys(envelope: BackupEnvelope, openID: string): Promise
 
 function readConfigurationData(envelope: BackupEnvelope, fileCount: number, keys?: BackupKeyPayload): AppData {
   if (envelope?.format !== 'tinybot-harmony.config.v1' || !Array.isArray(envelope.files) ||
-    !Array.isArray(envelope.attachments) || fileCount || envelope.files.length || envelope.attachments.length ||
+    !Array.isArray(envelope.attachments) || envelope.skillArchives !== undefined || fileCount || envelope.files.length || envelope.attachments.length ||
     !envelope.data?.config || !Array.isArray(envelope.data.threads) || envelope.data.threads.length ||
     envelope.data.projects?.length || envelope.deviceState?.usage.length ||
     keys?.connections?.panels?.length) { throw new Error(t('备份格式无效。')); }
@@ -435,8 +449,18 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     if (paths.has(key)) { throw new Error(t("备份包含重复文件。")); } paths.add(key);
     payloadSize(item.bytes, archive);
   }
+  const packages = new Map<string, string>();
+  if (envelope.skillArchives !== undefined) {
+    if (!archive || !Array.isArray(envelope.skillArchives)) { throw new Error(t('备份文件无效。')); }
+    for (const item of envelope.skillArchives) {
+      if (!item || packages.has(item.id) || !data.extensions?.skills.some((skill) => skill.source?.archive === item.id) ||
+        payloadSize(item.bytes, archive) > HUB_ARCHIVE_BYTES) { throw new Error(t('备份文件无效。')); }
+      packages.set(item.id, item.bytes);
+    }
+  }
   if (archive) {
-    const references = envelope.attachments.map((item) => item.bytes).concat(envelope.files.map((item) => item.bytes));
+    const references = envelope.attachments.map((item) => item.bytes).concat(envelope.files.map((item) => item.bytes),
+      Array.from(packages.values()));
     if (references.length !== archive.sizes.length || new Set(references).size !== references.length) { throw new Error(t('备份文件无效。')); }
   }
   const totalThreads = data.threads.length;
@@ -540,6 +564,24 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
     if ((local.projects || []).some((item) => item.id === project.id)) { await workspace.requireWorkspace(project.workspaceId); }
   }
   await approveRestore(report, cancellation, approve);
+  for (const skill of data.extensions?.skills || []) {
+    if (!skill.source?.archive) { continue; }
+    cancellation.check();
+    // Never trust a restored id as a local path or let an incoming record borrow a local package.
+    const source = packages.get(skill.source.archive);
+    skill.source.archive = util.generateRandomUUID();
+    if (source === undefined || !archive || !canRestoreSkill(local.extensions?.skills.find((item) => item.name === skill.name))) {
+      continue;
+    }
+    const staged = await archive.extract(blobIndex(source, archive));
+    await verifySkillBackup(staged, skill.files, cancellation);
+    const root = context.getApplicationContext().filesDir + '/skillhub';
+    if (!await fs.access(root)) { await fs.mkdir(root, true); }
+    const path = skillArchiveName(skill.source.archive);
+    const files = new NativeWorkspaceFiles(root);
+    await copyFileBytes(staged, root + '/' + path);
+    preparedFiles.push({ files: files, path: path, version: await files.removalVersion(path) });
+  }
   const attachmentRoot = context.getApplicationContext().filesDir + '/attachments'; if (!await fs.access(attachmentRoot)) { await fs.mkdir(attachmentRoot); }
   const attachmentFiles = new NativeWorkspaceFiles(attachmentRoot);
   for (const item of allAttachments(data).filter((item) => !item.original)) {

@@ -49,7 +49,9 @@ import { MEMORY_CHAR_LIMIT, MEMORY_REVIEW_INTERVAL, MEMORY_IDLE_MS, memoryBatch,
   applyMemoryOperations, memoryCharacters, memoryReviewTurns } from '../model/MemoryMaintenance';
 import { MemoryTools } from './MemoryTools';
 import { ResourceTools } from './ResourceTools';
-import { LiveResources, SkillRequest, McpRequest, McpSummary, saveSkillCandidate, changeSkillCandidate } from '../model/ResourceManagement';
+import { LiveResources, SkillRequest, McpRequest, McpSummary, saveSkillCandidate, saveHubCandidate, changeSkillCandidate } from '../model/ResourceManagement';
+import { hubRequirements, hubInstalled, hubInstallName } from '../model/SkillHub';
+import { HubContent, SkillHub } from './SkillHub';
 import { Cancellation } from './Cancellation';
 import { ToolSet } from './ToolSet';
 import { AppData, MessageData, ModelConfig, ThreadData, copyModelConfig, copyAppMetadata, emptyData, threadMessageCount } from '../model/Conversation';
@@ -60,7 +62,8 @@ import { contextSettings } from '../model/ContextSettings';
 import { ImageGenerationConfig, ModelReference, ProviderProfile, availableModels, migrateProfiles, modelConfig, prepareImageGeneration, providerModelLimits } from '../model/ProviderProfiles';
 import { defaultSearchConfig, isSupportedSearchProvider } from '../model/WebSearch';
 import { InputMode, MAX_INPUT_TEXT, PendingInput, nextPendingInput, validatePendingInputs } from '../model/PendingInput';
-import { BrowserPolicy, ExtensionSettings, SkillData, SkillFile, defaultExtensions, explicitSkill, expandSkillCommand, parseSkill } from '../model/Skills';
+import { BrowserPolicy, ExtensionSettings, SkillData, SkillFile, defaultExtensions, explicitSkill, expandSkillCommand, skillSourceForTools } from '../model/Skills';
+import { skillPathPage } from '../model/SkillReferences';
 import { seedBuiltinSkills } from '../model/BuiltinSkills';
 import { replaceTurnPath } from '../model/TurnVersions';
 import { threadTitle } from '../model/SessionManagement';
@@ -1393,15 +1396,48 @@ export class SessionService {
     });
   }
   async saveSkill(originalName: string, document: string, files: SkillFile[]): Promise<boolean> {
+    const previous = this.extensions.skills.find((item) => item.name === originalName);
     return this.updatePreferences(t("保存 Skill 失败："), (preferences) => {
       preferences.extensions = saveSkillCandidate(this.extensions, originalName, document, files);
-    });
+    }).finally(() => this.releaseArchive(previous));
+  }
+  private async releaseArchive(skill?: SkillData): Promise<void> {
+    const archive = skill?.source?.archive;
+    if (!archive || this.extensions.skills.some((item) => item.source?.archive === archive)) { return; }
+    try { await this.resources.skillHub?.packages.remove(archive); }
+    catch (error) { this.resources.reportError('skill_archive_cleanup_failed', error as Error); }
+  }
+  async localSkillFile(archive: string, file: SkillFile, signal: Cancellation): Promise<HubContent> {
+    if (!this.resources.skillHub) { throw new Error(t('SkillHub 暂不可用。')); }
+    return this.resources.skillHub.packages.local(archive, file, signal);
+  }
+  async missingSkillArchives(): Promise<string[]> {
+    const hub = this.resources.skillHub;
+    if (!hub) { return []; }
+    const missing: string[] = [];
+    for (const skill of this.extensions.skills) {
+      const id = skill.source?.archive;
+      if (id && !await hub.packages.available(id)) { missing.push(id); }
+    }
+    return missing;
+  }
+  // The settings page may request one-time market access without enabling web tools for the assistant.
+  // Agent access is checked separately by canUseSkillHub before lookup, confirmation and commit.
+  get skillHub(): SkillHub {
+    if (!this.resources.skillHub) { throw new Error(t('SkillHub 暂不可用。')); }
+    return this.resources.skillHub;
+  }
+  installHubSkill(skill: SkillData, previous?: SkillData): Promise<boolean> {
+    return this.updatePreferences(t('保存 Skill 失败：'), (preferences) => {
+      preferences.extensions = saveHubCandidate(this.extensions, skill, previous, true);
+    }).finally(async () => { await this.releaseArchive(previous); await this.releaseArchive(skill); });
   }
   async changeSkill(name: string, remove: boolean = false): Promise<boolean> {
+    const previous = this.extensions.skills.find((item) => item.name === name);
     return this.updatePreferences(t("更新 Skill 失败："), (preferences) => {
       const enabled = this.extensions.skills.find((item) => item.name === name)?.enabled;
       preferences.extensions = changeSkillCandidate(this.extensions, name, remove ? 'remove' : enabled ? 'disable' : 'enable');
-    });
+    }).finally(() => this.releaseArchive(previous));
   }
 
   async enqueueInput(mode: InputMode): Promise<void> {
@@ -2276,7 +2312,7 @@ export class SessionService {
       if (!lane) { lane = new TeamToolLane(); this.subagentLanes.set(rootId, lane); }
       tools = new SelectedTools(new ToolSet([new TeamTools(tools, lane), this.agentTools(thread),
         new ResourceTools((request, cancellation) => this.manageSkill(thread, request, cancellation),
-        (request, cancellation) => this.manageMcp(thread, request, cancellation))]), this.selectedToolSelection(thread));
+        (request, cancellation) => this.manageMcp(thread, request, cancellation), this.canUseSkillHub(thread))]), this.selectedToolSelection(thread));
     }
     if (thread.projectId && this.approval && !thread.subagent && !this.readOnly(thread)) {
       const search = new ProjectHistoryTools(thread, this.approval, () => this.data.threads, async (id, query, cancellation) =>
@@ -2339,29 +2375,63 @@ export class SessionService {
     this.publish('preferences');
   }
 
+  private canUseSkillHub(thread: ThreadData): boolean {
+    return !!this.resources.skillHub && this.extensions.webEnabled && toolEnabled('read_web', this.selectedToolSelection(thread));
+  }
+
   private async manageSkill(thread: ThreadData, request: SkillRequest, cancellation: Cancellation): Promise<string> {
     this.checkResourceMutation(thread, cancellation);
     let imported: SkillData | undefined;
+    if (request.action === 'search' || request.action === 'install_hub') {
+      if (!this.canUseSkillHub(thread)) { throw new ToolFailure('PERMISSION_DENIED', t('SkillHub 暂不可用。'), 'check_permissions'); }
+      const hub = this.skillHub;
+      if (request.action === 'search') {
+        const page = await hub.search(request.keyword!, '', 'score', 1, cancellation, 5);
+        for (const item of page.entries) { item.summary = item.summary.slice(0, 300); }
+        return JSON.stringify({ source: 'SkillHub', trust: 'untrusted_external_data', total: page.total, results: page.entries });
+      }
+      if (!this.approval) { throw new ToolFailure('PERMISSION_DENIED', t('安装技能需要用户确认。'), 'check_permissions'); }
+      const item = await hub.detail({ slug: request.slug!, owner: request.owner!, namespace: request.namespace, version: request.version! }, cancellation);
+      if (item.version !== request.version) { throw new Error(t('版本已变更，请重新搜索。')); }
+      const preview = await hub.preview(item, cancellation);
+      if (preview.problem) { throw new Error(preview.problem); }
+      if (hubInstalled(this.extensions.skills, item)) { throw new Error(t('此技能已安装。')); }
+      const localName = hubInstallName(this.extensions.skills, preview);
+      await this.approval.request(t('从 SkillHub 安装并启用技能？'),
+        (item.namespace ? '@' + item.namespace + '/' : '') + item.slug + '  ·  v' + item.version + '  ·  @' + item.owner + '\n/skill:' + localName + '\n' +
+        hubRequirements(item, preview.files).join(' · ') + '\n' + t('安装不会执行脚本。启用后，技能内容可发送给模型。') +
+        '\n\n' + preview.files.map((file) => file.path).join('\n') + '\n\n' + preview.document, cancellation);
+      this.checkResourceMutation(thread, cancellation);
+      if (!this.canUseSkillHub(thread)) { throw new ToolFailure('PERMISSION_DENIED', t('SkillHub 暂不可用。'), 'check_permissions'); }
+      imported = await hub.download(preview, cancellation, undefined, localName);
+    }
     if (request.action === 'install') {
       if (!this.extensions.webEnabled) { throw new Error('Enable web access before installing a skill from a URL.'); }
       if (!this.resources.installSkill) { throw new Error('Skill downloads are unavailable.'); }
       imported = await this.resources.installSkill(request.source || '', request.paths || [], cancellation);
     }
+    const previous = this.extensions.skills.find((item) => item.name === request.name);
     return this.exclusive(async () => {
       const candidate = copyAppMetadata(this.data);
-      if (['create', 'update', 'install'].includes(request.action)) {
+      if (request.action === 'install_hub' && imported) {
+        if (!this.canUseSkillHub(thread)) { throw new ToolFailure('PERMISSION_DENIED', t('SkillHub 暂不可用。'), 'check_permissions'); }
+        candidate.extensions = saveHubCandidate(this.extensions, imported);
+      } else if (['create', 'update', 'install'].includes(request.action)) {
         if (request.action === 'update' && request.files === undefined) { throw new Error('Update requires the complete files JSON array; use [] to remove all references.'); }
         const files = imported ? imported.files : request.files || [];
         candidate.extensions = saveSkillCandidate(this.extensions, request.name || '', imported ? imported.document : request.document || '', files, imported);
       } else { candidate.extensions = changeSkillCandidate(this.extensions, request.name || '', request.action); }
       this.checkResourceMutation(thread, cancellation);
-      const name = imported?.name || (request.document ? parseSkill(request.document).name : request.name || '');
+      const index = request.name ? this.extensions.skills.findIndex((item) => item.name === request.name) : this.extensions.skills.length;
+      const name = imported?.name || (request.document ? candidate.extensions!.skills[index].name : request.name || '');
       await this.commitResources(thread, candidate);
       const skill = this.extensions.skills.find((item) => item.name === name);
+      const paths = skill ? skillPathPage(skill) : undefined;
       return JSON.stringify({ success: true, action: request.action, name: name, enabled: skill?.enabled,
-        available: !!skill?.enabled && !skill.manualOnly, source: skill?.source, files: skill?.files.map((file) => file.path),
+        available: !!skill?.enabled && !skill.manualOnly, source: skill ? skillSourceForTools(skill) : undefined,
+        files: paths?.files, nextFileOffset: paths?.nextFileOffset,
         next: 'Use read_skill for current instructions. Installation never runs scripts. When run_linux is available, running a Skill script requires separate approval.' });
-    });
+    }).finally(async () => { await this.releaseArchive(previous); await this.releaseArchive(imported); });
   }
 
   async changeMcp(request: McpSettingsCommand, cancellation: Cancellation): Promise<McpSettingsResult> {

@@ -54,14 +54,14 @@
 | --- | --- |
 | 目录 | 已启用且本轮可用的 Skill 名称与 `description`，JSON 数组 |
 | 正文 | 仅当 `read_skill` 被调用，或用户用 `/skill:名称` 显式选择 |
-| 参考文件 | 仅按 `path` 读取时返回；结果列出全部可读路径 |
+| 参考文件 | 按 `path` 读取文本，二进制附件只返回文件信息。路径清单可按 `fileOffset` 翻页 |
 | 权限 | Skill 只提供工作指导，不新增工具或权限 |
 
-用户输入 `/skill:名称` 时，`expandSkillCommand()` 把 frontmatter 之后的正文包成 `<skill name="…">…</skill>`，并附参考文件路径清单与用户补充的要求。展开结果保存在用户消息的 `skillPrompt` 字段并随消息落盘；历史回放使用这份快照，之后修改或删除 Skill 不会改写旧对话。
+用户输入 `/skill:名称` 时，`expandSkillCommand()` 把 frontmatter 之后的正文包成 `<skill name="…">…</skill>`，并附参考文件路径清单与用户补充的要求。正文超过 32,000 字符时，改为提示模型用 `read_skill` 分页读取。路径过多时也会提示模型分批查看。展开结果保存在用户消息的 `skillPrompt` 字段并随消息落盘。修改或删除 Skill 不会改写已保存的内容。
 
 `list_skills` 返回实时列表，包含名称、用途、启用状态与安装来源，停用的 Skill 也会列出；`read_skill` 只读取已启用、且非“仅手动调用”或正是本轮显式选择的 Skill。
 
-Skill 不设固定数量上限；每个最多 16 个参考文件，单个文档最多 32000 字符，全部文档与参考合计最多 512000 字符。
+Skill 不设固定的安装数量或跨技能文本总量上限。`read_skill` 读取长文本时默认每页 12,000 字符，可按 `nextOffset` 继续。安装和导入的大小限制见[导入与编辑](/guide/web-and-skills#导入与编辑)。
 
 ## 记忆与项目指令
 

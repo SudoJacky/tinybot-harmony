@@ -66,6 +66,8 @@ const suites = {
     'test-experience-plan.cjs',
     'test-review-invitation.cjs',
     'test-resources.cjs',
+    'test-skill-editor.cjs',
+    'test-skill-market.cjs',
     'test-speech-native.cjs',
     'test-storage-usage.cjs',
     'test-startup-backup.cjs',

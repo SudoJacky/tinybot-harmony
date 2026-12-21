@@ -26,11 +26,13 @@ import { isSupportedSearchProvider } from '../model/WebSearch';
 import { isSupportedProtocol } from '../model/ProviderEndpoint';
 import { ProductivityData, Attachment, McpServer } from '../model/Productivity';
 import { LiveResources, McpRequest } from '../model/ResourceManagement';
-import { SkillData } from '../model/Skills';
+import { SkillData, SkillFile } from '../model/Skills';
 import { common } from '@kit.AbilityKit';
 import { prepareNativeMcp } from './NativeResourceSetup';
 import { McpClient } from './McpClient';
 import { SkillInstaller } from './SkillInstaller';
+import { nativeSkillHub } from './NativeSkillHub';
+import { SkillHub } from './SkillHub';
 import { CodeExecutionTools } from './CodeExecutionTools';
 import { actionInputs } from '../model/LinuxAction';
 import { LinuxActions, actionResult } from './LinuxActions';
@@ -122,6 +124,7 @@ export class NativeSessionResources implements SessionResources {
   private context?: common.UIAbilityContext;
   private officeLibrary?: string;
   constructor(workspaceFilesDir: string, providers: ProviderRegistry, approval: ToolApproval, context?: common.UIAbilityContext, browser?: BrowserSession) {
+    this.skillHub = nativeSkillHub(workspaceFilesDir);
     this.browser = browser;
     this.lifePanels = new LifePanels(workspaceFilesDir);
     this.lifeBoards = new LifeBoards(workspaceFilesDir);
@@ -166,11 +169,16 @@ export class NativeSessionResources implements SessionResources {
         (path, cancellation) => this.approval.request(t('允许写入云端共享文件夹？'), path, cancellation));
     const workspaceTools = new WorkspaceTools(files, nativeWorkspaceDiffs);
     const context = this.context;
+    const readAsset = async (archive: string, file: SkillFile, signal: Cancellation): Promise<string> => {
+      const content = await this.skillHub.packages.local(archive, file, signal);
+      if (content.text === undefined) { throw new Error(t('文件不是 UTF-8 文本。') + ' ' + file.path); }
+      return content.text;
+    };
     const groups: AgentTools[] = [workspaceTools, new AttachmentTools(attachments), new UserGuideTools(),
       new SkillTools(extensions.skills, selected, live ? () => live.skills() : undefined, context ? async (name: string, path: string) => {
         const bytes = await context.resourceManager.getRawFileContent('skills/' + name + '/' + path);
         return new util.TextDecoder('utf-8', { fatal: true }).decodeToString(bytes);
-      } : undefined), new InteractionTools(this.approval)];
+      } : undefined, readAsset), new InteractionTools(this.approval)];
     const workspaceCode = context ? new WorkspaceCode(files, workspaceTools, new NativeOrchestrationExecutor(true), async () => {
       if (this.officeLibrary === undefined) {
         const bytes = await context.resourceManager.getRawFileContent('office/office.bundle.js');
@@ -184,7 +192,7 @@ export class NativeSessionResources implements SessionResources {
       const scope: LinuxWorkspaceScope = { id: workspaceId || id, project: project !== undefined, threadId: id };
       const actions = new LinuxActions(context, scope, () => productivity?.options?.readOnly !== true);
       groups.push(new LinuxTools(context, files, scope, this.approval,
-        { list: () => live ? live.skills() : extensions.skills, selected: selected }, async (key, inputs, signal, callId) => {
+        { list: () => live ? live.skills() : extensions.skills, selected: selected, readAsset: readAsset }, async (key, inputs, signal, callId) => {
           const result = await actions.run(key, inputs, signal, false, (action, args, cancellation) =>
             requestScript(this.approval, t('运行 Linux 工具 {0}？', [action.name]), {
               language: action.language, source: action.source, parameters: JSON.stringify(args, null, 2),
@@ -256,6 +264,7 @@ export class NativeSessionResources implements SessionResources {
   }
   reportMemory(event: string, fields?: LogFields): void { Diagnostics.log('info', 'memory', event, fields); }
   reportResources(event: string, fields?: LogFields): void { Diagnostics.log('info', 'resources', event, fields); }
+  skillHub: SkillHub;
   installSkill(source: string, paths: string[], cancellation: Cancellation): Promise<SkillData> {
     return new SkillInstaller(new NativeWebTransport()).install(source, paths, cancellation);
   }

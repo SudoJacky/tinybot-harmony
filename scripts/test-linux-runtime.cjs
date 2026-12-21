@@ -962,6 +962,7 @@ async function main() {
     assert.equal(JSON.parse(script.parameters).script, 'scripts/run.sh');
     if (consent === 'deny') throw Object.assign(new Error('denied'), { code: 'USER_DENIED' });
     if (consent === 'edit') installed.files[0].content = 'changed';
+    if (consent === 'replace') installed.files[0].asset.sha256 = 'changed';
   } }, access);
   const skillRun = (script = 'scripts/run.sh') => skillTools.execute(scriptCall({ script, skill: 'demo' }), new Cancellation());
   await assert.rejects(skillRun(), { code: 'PERMISSION_DENIED' });
@@ -980,6 +981,19 @@ async function main() {
   await skillRun();
   assert.equal(requests.at(-1).source, 'echo abc');
   assert.equal(requests.at(-1).language, 'shell');
+  installed.source = { archive: 'test-bundle' };
+  installed.files[0] = { path: 'scripts/run.sh', content: '', asset: { binary: false, sha256: 'initial' } };
+  access.readAsset = async (id, file) => { assert.equal(id, installed.source.archive); return 'echo abc'; };
+  consent = 'replace';
+  await assert.rejects(skillRun(), { code: 'PERMISSION_DENIED' });
+  consent = 'allow';
+  installed.files[0].asset.binary = true;
+  await assert.rejects(skillRun(), { code: 'PERMISSION_DENIED' });
+  installed.files[0].asset.binary = false;
+  await skillRun();
+  assert.equal(requests.at(-1).source, 'echo abc');
+  installed.files[0] = { path: 'scripts/run.sh', content: 'echo abc' };
+  delete installed.source;
   const web = { address: '127.0.0.1', hostPort: 8080, guestPort: 8000 };
   const appJob = { language: 'python', source: 'server', session: 'workspace' };
   for (const hidden of [{ packageMirror: 'official' }, { web }, { webPort: 8000 }, { port: 8000 }, { forward: true }]) {

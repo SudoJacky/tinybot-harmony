@@ -303,7 +303,7 @@ function normalizeMessages(messages: MessageData[], messageIds: Set<string>, thr
     }
     if (message.panelContext !== undefined && (message.role !== 'user' || typeof message.panelContext !== 'string' || message.panelContext.length > 32768)) { throw new Error('Invalid board message context'); }
     if (message.skillPrompt !== undefined && (message.role !== 'user' || typeof message.skillPrompt !== 'string' ||
-      !message.skillPrompt.trim() || message.skillPrompt.length > 64000)) {
+      !message.skillPrompt.trim() || message.skillPrompt.length > 64000 + message.content.length)) {
       throw new Error('Invalid saved Skill expansion; original transcript preserved.');
     }
     if (message.uiStates !== undefined) { validateUiStates(message.uiStates); }

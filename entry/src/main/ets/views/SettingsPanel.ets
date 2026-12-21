@@ -292,7 +292,7 @@ export struct SettingsPanel {
                   catch (error) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message }); } })
             }
             RowDivider({ inset: 58 })
-            NavRow({ iconTint: $r('app.color.model_image_ink'), title: 'Skills', compId: 'open-skills', icon: $r('sys.symbol.wand_and_stars'),
+            NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('技能'), compId: 'open-skills', icon: $r('sys.symbol.wand_and_stars'),
               value: t('{0} 个已启用', [this.app.extensions.skills.filter((skill) => skill.enabled).length]),
               disabled: !this.canEdit(), onTap: () => this.onSkills() })
             RowDivider({ inset: 58 })

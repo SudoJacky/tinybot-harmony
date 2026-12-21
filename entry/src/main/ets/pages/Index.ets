@@ -91,6 +91,11 @@ import { SupportPanel, supportTitle } from '../views/SupportPanel';
 import { ThreadList } from '../views/ThreadList';
 import lazy { ProviderEditorPanel } from '../views/ProviderEditorPanel';
 import lazy { SkillsPanel } from '../views/SkillsPanel';
+import lazy { SkillMarketDetail, SkillMarketTarget } from '../views/SkillMarketDetail';
+import lazy { SkillMarketFile, SkillFilesPanel, SkillFileList, SkillFilePage } from '../views/SkillFiles';
+import { SkillQuery } from '../model/SkillCompletion';
+import { HubIdentity } from '../model/Skills';
+import { HubEntry } from '../model/SkillHub';
 import lazy { SkillEditorPanel } from '../views/SkillEditorPanel';
 import { SessionService } from '../services/SessionService';
 import { createNativeSessionService } from '../services/NativeSessionService';
@@ -281,6 +286,8 @@ struct Index {
   private toolsOrigin: string = 'productivity';
   @State private libraryVisible: boolean = false;
   @State private focusDraftRequest: number = 0;
+  private skillDraftThread: string = '';
+  @State private singleSkillReader: boolean = false;
   @State private modelPickerRequest: number = 0;
   @State @Watch('settingsSectionChanged') private settingsSection: string = 'models';
   @State private settingsShift: number = 0;
@@ -835,6 +842,34 @@ struct Index {
   private leaveRemoteChat(): void {
     this.remoteChat.close();
     this.revealChat();
+  }
+
+  private openSkillFiles(list: SkillFileList): void {
+    this.singleSkillReader = false;
+    this.paths.pushPath({ name: 'skill-files', param: list });
+  }
+
+  private closeSkillReader(): boolean {
+    if (!this.singleSkillReader) { return false; }
+    this.singleSkillReader = false;
+    return true;
+  }
+
+  private showSkillDraft(): void {
+    this.skillDraftThread = this.app.active.id;
+    this.leaveRemoteChat();
+    this.focusSkillDraft();
+  }
+
+  private focusSkillDraft(): void {
+    if (!this.chatVisible || !this.skillDraftThread) { return; }
+    const thread = this.skillDraftThread;
+    this.skillDraftThread = '';
+    if (this.foreground && !this.remoteChat.device && this.app.active.id === thread && !this.app.active.archived) {
+      this.focusDraftRequest++;
+    } else {
+      this.app.pendingSkillFocus = undefined;
+    }
   }
 
   private visibleChat(remote: boolean): ChatViewModel { return remote ? this.remoteChat : this.app; }
@@ -1892,15 +1927,32 @@ struct Index {
     return true;
   }
 
+  private confirmSkillDiscard(onDiscard: () => void): boolean {
+    if (this.app.sharedBusy) { return true; }
+    if (!this.app.skillEditor.hasChanges) { return false; }
+    this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('放弃未保存的修改？'),
+      message: t('离开后，本次对技能和参考文件的修改都会丢失。'),
+      primaryButton: { value: t('继续编辑'), action: () => {} },
+      secondaryButton: { value: t('放弃'), fontColor: $r('app.color.danger'), action: onDiscard } });
+    return true;
+  }
+
   private confirmRootNavigation(name: string, discardConfirmed: boolean, onDiscard: () => void): boolean {
     const names = this.paths.getAllPathName();
     const root = names.indexOf(name);
-    if (root < 0 || !names.slice(root + 1).includes('provider')) { return false; }
+    if (root < 0) { return false; }
+    const nested = names.slice(root + 1);
+    if (nested.includes('skill-editor')) {
+      return discardConfirmed ? this.app.sharedBusy : this.confirmSkillDiscard(onDiscard);
+    }
+    if (!nested.includes('provider')) { return false; }
     if (discardConfirmed) { return this.app.busy; }
     return this.confirmProviderDiscard(onDiscard);
   }
 
   private returnFromSettings(confirmed: boolean = false, resume: () => void = () => this.revealChat()): void {
+    if (this.paths.getAllPathName().includes('skill-editor') && !confirmed &&
+      this.confirmSkillDiscard(() => this.returnFromSettings(true, resume))) { return; }
     if (this.paths.getAllPathName().includes('provider') && !confirmed &&
       this.confirmProviderDiscard(() => this.returnFromSettings(true, resume))) { return; }
     if (this.app.busy) { return; }
@@ -2560,15 +2612,45 @@ struct Index {
         .onHidden(() => { this.app.settings.userDocument = this.app.config.userDocument || ''; })
     } else if (name === 'skills') {
       NavDestination() {
-        SkillsPanel({ app: this.app, onEdit: (skill: string) => {
-          this.app.beginSkill(skill);
-          this.paths.pushPath({ name: 'skill-editor' });
-        }, onUse: () => { this.paths.clear(); } })
-      }.pageChrome('Skills', this.appearance)
+        SkillsPanel({ app: this.app, query: param as SkillQuery,
+          onFiles: (list: SkillFileList) => this.openSkillFiles(list),
+          onOpen: (item: HubIdentity, listing?: HubEntry) => {
+            const target: SkillMarketTarget = { item: item, listing: listing, query: param as SkillQuery };
+            this.paths.pushPath({ name: 'skill-market-detail', param: target });
+          },
+          onFile: (file: SkillFilePage) => this.paths.pushPath({ name: 'skill-market-file', param: file }),
+          onEdit: (skill: string, done: (name: string) => void) => {
+            if (!this.app.beginSkill(skill)) {
+              this.getUIContext().getPromptAction().showToast({ message: t('暂时无法编辑技能，请稍后重试。'),
+                systemMaterial: this.appearance.surface });
+              return;
+            }
+            this.paths.pushPath({ name: 'skill-editor',
+              onPop: (info: PopInfo) => { if (typeof info.result === 'string') { done(info.result); } } });
+          }, onUse: () => this.showSkillDraft() })
+      }.pageChrome(t('技能'), this.appearance)
+    } else if (name === 'skill-market-detail') {
+      NavDestination() {
+        SkillMarketDetail({ app: this.app, target: param as SkillMarketTarget,
+          onFiles: (list: SkillFileList) => this.openSkillFiles(list),
+          onFile: (file: SkillFilePage) => this.paths.pushPath({ name: 'skill-market-file', param: file }),
+          onUse: () => this.showSkillDraft() })
+      }.pageChrome(t('技能详情'), this.appearance)
+    } else if (name === 'skill-files') {
+      NavDestination() {
+        SkillFilesPanel({ app: this.app, list: param as SkillFileList, single: this.singleSkillReader })
+      }.pageChrome(this.singleSkillReader ? t('文件预览') : t('技能文件'), this.appearance)
+        .onBackPressed(() => this.closeSkillReader())
+    } else if (name === 'skill-market-file') {
+      NavDestination() {
+        SkillMarketFile({ app: this.app, page: param as SkillFilePage })
+      }.pageChrome(t('文件预览'), this.appearance)
     } else if (name === 'skill-editor') {
       NavDestination() {
-        SkillEditorPanel({ app: this.app, editor: this.app.skillEditor, onSaved: () => { this.paths.pop(); } })
-      }.pageChrome(this.app.skillEditor.originalName.length > 0 ? t("编辑 Skill") : t("添加 Skill"), this.appearance, true)
+        SkillEditorPanel({ app: this.app, editor: this.app.skillEditor, onSaved: (name: string) => { this.paths.pop(name); },
+          onFile: (file: SkillFilePage) => this.paths.pushPath({ name: 'skill-market-file', param: file }) })
+      }.pageChrome(this.app.skillEditor.originalName.length > 0 ? t('编辑技能') : t('新建技能'), this.appearance, true)
+        .onBackPressed(() => this.confirmSkillDiscard(() => { this.paths.pop(); }))
     } else if (name === 'provider') {
       NavDestination() {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, active: this.providerEditorActive && this.foreground, onSaved: () => { this.paths.pop(); },
@@ -2910,6 +2992,7 @@ struct Index {
                   (language: string, source: string) => this.editLinuxScript(LinuxScript.fromCommand({ language: language, source: source }),
                     () => this.openDetailTab('linux')),
                 onSettings: () => this.openSettings(),
+                onSkillMarket: remote ? undefined : (query: SkillQuery) => this.paths.pushPath({ name: 'skills', param: query }),
                 topInset: this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
                 voiceRequest: this.voiceRequest, onVoiceShortcutConsumed: () => { this.voiceRequest = ''; },
                 activeThreadId: this.visibleChat(remote).active.id,
@@ -2979,7 +3062,10 @@ struct Index {
       backgroundEffect: { radius: 0, color: Color.Transparent }
     })
     .hideBackButton(true).titleMode(NavigationTitleMode.Mini).hideToolBar(true).mode(NavigationMode.Stack)
-    .onNavBarStateChange((visible: boolean) => { this.chatVisible = visible; if (visible) { this.rootSection = ''; this.offerAnnouncement(); } })
+    .onNavBarStateChange((visible: boolean) => {
+      this.chatVisible = visible;
+      if (visible) { this.rootSection = ''; this.focusSkillDraft(); this.offerAnnouncement(); }
+    })
     .navDestination(this.destination).layoutWeight(1).height(!this.desktop && this.windowWidth >= 840 ? 'calc(100% - 12vp)' : '100%')
     .margin({ top: !this.desktop && this.windowWidth >= 840 ? 6 : 0, bottom: !this.desktop && this.windowWidth >= 840 ? 6 : 0,
       right: !this.desktop && this.windowWidth >= 840 && !this.workbench().docked ? 6 : 0 })
