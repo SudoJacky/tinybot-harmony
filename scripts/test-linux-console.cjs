@@ -51,7 +51,7 @@ async function main() {
   await stream.input('ignored before handshake');
   assert.equal(tty.sent.length, 0);
   tty.emit([84, 66]);
-  tty.emit([67, 53, 1, 3]);
+  tty.emit([67, 54, 1, 3]);
   tty.emit([0, 0xe7, 0x8c, 0xab]);
   assert.deepEqual(events, ['ready']);
   assert.equal(Buffer.concat(output).toString(), '猫');

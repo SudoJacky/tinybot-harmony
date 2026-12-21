@@ -64,7 +64,7 @@ class Guest:
         self.control("qmp_capabilities")
         self.network(False)
         self.control("cont")
-        assert self.read(4) == b"TBC5"
+        assert self.read(4) == b"TBC6"
 
     def control(self, command, **args):
         self.qmp.write(json.dumps({"execute": command, "arguments": args}).encode() + b"\n")
@@ -178,7 +178,7 @@ def boot(ram):
     with tempfile.TemporaryDirectory() as folder:
         directory = Path(folder) / "vm"
         directory.mkdir()
-        (directory.parent / "tinybot-linux-assets-v12-inputs").symlink_to(ASSETS)
+        (directory.parent / "tinybot-linux-assets-v13-mcp").symlink_to(ASSETS)
         for name in ("exchange", "workspace", "terminal"):
             with (directory / name).open("wb") as disk:
                 disk.truncate(1024 ** 3)
@@ -193,6 +193,103 @@ def boot(ram):
             finally:
                 process.terminate()
                 process.wait(timeout=15)
+
+
+def check_mcp(guest, idle=False):
+    # The counter is in process memory. Neither a fresh Python process nor a
+    # cached tools/list response can impersonate the second invocation.
+    source = """
+import json, os, sys, time
+count = 0
+seen = set()
+for line in sys.stdin:
+    r = json.loads(line)
+    if "id" not in r:
+        continue
+    assert r["id"] not in seen
+    seen.add(r["id"])
+    method = r["method"]
+    if method == "initialize":
+        assert count == 0 and os.getuid() == 65534
+        count = 1
+        result = {"protocolVersion": "2025-06-18"}
+    elif method == "tools/list":
+        count += 1
+        result = {"tools": [{"name": "count", "inputSchema": {}, "description": str(count)}]}
+    else:
+        if r["params"]["name"] == "wait":
+            time.sleep(60)
+        count += 1
+        result = {"count": count, "package": os.path.isfile("/work/python/example.py")}
+    print(json.dumps({"jsonrpc":"2.0","id":r["id"],"result":result}), flush=True)
+"""
+    config = dict(command="python3", args=["-u", "-c", source], env={}, envPassthrough=["LANG"], cwd="/work")
+    def start(scope="one", method="tools/call", name="count", **extra):
+        guest.start(dict(language="python", source="", mcpId="counter", mcpScope=scope, **extra,
+                         args=dict(method=method, config=config, params={"name": name, "arguments": {}})))
+
+    def result():
+        receipt = guest.result()
+        assert "result" in receipt.get("mcp", {}), receipt
+        return receipt["mcp"]["result"]
+
+    start(method="tools/list")
+    assert result()[0]["description"] == "2"
+    assert "independent" in guest.run("echo independent")
+    start()
+    assert result()["count"] == 3
+    start("two")
+    assert result()["count"] == 2
+    start()
+    assert result()["count"] == 4
+    start(name="wait")
+    time.sleep(0.3)
+    guest.frame(4, b"\0")
+    guest.result(status=1)
+    start()
+    assert result()["count"] == 2
+    start("two")
+    assert result()["count"] == 3
+    guest.start({"mcpClose": "counter"})
+    assert guest.result() == {"closed": True}
+    start("two")
+    assert result()["count"] == 2
+    guest.start({"mcpClose": ""})
+    assert guest.result() == {"closed": True}
+    for scope, expected in [("one", 2), ("two", 2), ("three", 2), ("one", 3),
+                            ("four", 2), ("one", 4), ("two", 2)]:
+        start(scope)
+        assert result()["count"] == expected, scope
+
+    import io
+    import tarfile
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        for folder in ("node_modules", "python"):
+            info = tarfile.TarInfo(folder)
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            tar.addfile(info)
+        tar.addfile(tarfile.TarInfo("python/example.py"))
+    with guest.disk.open("r+b") as file:
+        file.seek(OFFSET)
+        file.write(archive.getvalue())
+    start(packageKey="lib", packageBytes=len(archive.getvalue()))
+    assert result() == {"count": 2, "package": True}
+    guest.run("test -f python/example.py", packageKey="lib")
+    start(packageKey="lib")
+    assert result() == {"count": 3, "package": True}
+    start(packageKey="other", packageBytes=len(archive.getvalue()))
+    assert result()["count"] == 2
+    print("MCP reuse, interleaving, isolation, cancellation, shutdown, LRU and packages passed", flush=True)
+    if idle:
+        print("Checking automatic five-minute idle shutdown", flush=True)
+        time.sleep(305)
+        start(packageKey="other")
+        assert result()["count"] == 2
+        print("MCP idle expiry passed", flush=True)
+    guest.start({"mcpClose": ""})
+    assert guest.result() == {"closed": True}
 
 
 def install_from_mirror(guest, name, roots):
@@ -462,9 +559,11 @@ def main():
     mode.add_argument("--online", action="store_true", help="Include outbound network and package registry checks")
     mode.add_argument("--mirrors", action="store_true", help="Test live installs from each package mirror")
     mode.add_argument("--minimal", action="store_true", help="Check the minimal Python and SQLite profile")
+    parser.add_argument("--mcp-idle", action="store_true", help="Also check real five-minute MCP idle expiry")
     parser.add_argument("--ram", type=int, default=192)
     options = parser.parse_args()
     with boot(options.ram) as guest:
+        check_mcp(guest, options.mcp_idle)
         mirrors(guest, options.minimal, options.mirrors)
         if options.mirrors:
             print("All package mirror checks passed")

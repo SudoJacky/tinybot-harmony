@@ -153,7 +153,19 @@ class Runner:
         write_all(packet, data)
         packet.seek(0)
         command = b"D" if needs_scratch(request) else b"M"
-        if socket.send_fds(self.channel, [command], [output, packet.fileno()]) != 1:
+        # Only opaque routing keys enter the clean fork parent.
+        if "mcpClose" in request or "mcpId" in request:
+            import hashlib
+            if "mcpClose" in request:
+                target = request["mcpClose"]
+                command = b"X" + (hashlib.sha256(target.encode()).digest() if target else b"")
+            else:
+                scope = request["mcpScope"] + "/" + request.get("packageKey", "")
+                command = (b"S" + hashlib.sha256(request["mcpId"].encode()).digest() +
+                           hashlib.sha256(scope.encode()).digest() + (b"P" if "packageKey" in request else b"M"))
+        if "packageBytes" in request:
+            command = b"R" + command
+        if socket.send_fds(self.channel, [command], [output, packet.fileno()]) != len(command):
             raise OSError("failed to submit Linux worker request")
         return self.channel.fileno()
 
@@ -371,7 +383,7 @@ def main():
 
     while True:
         if not ready and idle_prompt():
-            to_host[:0] = b"TBC5"
+            to_host[:0] = b"TBC6"
             ready = True
         reads = [serial] if len(to_shell) < QUEUE else []
         delay = max(0.0, next_pty_read - time.monotonic()) if next_pty_read else 0.0

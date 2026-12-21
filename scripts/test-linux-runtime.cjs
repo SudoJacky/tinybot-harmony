@@ -93,6 +93,8 @@ function executeGuest(disk, json) {
     return bytes;
   });
   requests.push({ ...request, project, mounts, data, packages });
+  if (request.mcpId) return JSON.stringify({mcp:{result:[]}});
+  if (request.mcpClose !== undefined) return JSON.stringify({closed:true});
   if (request.source === 'import-error') { return JSON.stringify({ error: 'invalid Linux package directory' }); }
   const failed = request.source === 'fail';
   const result = { exitCode: failed ? 1 : 0, stdout: request.source.includes('select 6 * 7') ? '42\n' : 'ok\n', stderr: '', truncated: false };
@@ -313,7 +315,7 @@ async function main() {
     },
     getRawFdSync(name) {
       loading.push(name);
-      if (brokenImage && name === 'linux/root-v12-inputs.qcow2') throw new Error('Image unavailable');
+      if (brokenImage && name === 'linux/root-v13-mcp.qcow2') throw new Error('Image unavailable');
       const data = Buffer.from(name);
       files.set('hap/' + name, Buffer.concat([Buffer.from('zip'), data, Buffer.from('end')]));
       return { fd: 'hap/' + name, offset: 3, length: data.length };
@@ -517,9 +519,9 @@ async function main() {
   await linuxRuntime.warmUp(context);
   assert.equal(linuxRuntime.snapshot().memoryInUse, 256);
   assert.equal(boots.length, 1);
-  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v12-inputs.qcow2', 'linux/root-v12-inputs.qcow2']);
-  const image = '/cache/tinybot-linux-assets-v12-inputs/root-v12-inputs.qcow2';
-  assert.equal(files.get(image).toString(), 'linux/root-v12-inputs.qcow2');
+  assert.deepEqual(loading, ['linux/kernel', 'linux/root-v13-mcp.qcow2', 'linux/root-v13-mcp.qcow2']);
+  const image = '/cache/tinybot-linux-assets-v13-mcp/root-v13-mcp.qcow2';
+  assert.equal(files.get(image).toString(), 'linux/root-v13-mcp.qcow2');
 
   const shellStarted = new Promise(resolve => { nativeStarted = resolve; });
   const handoffJob = interactive();
@@ -846,7 +848,29 @@ async function main() {
   assert.equal(linuxRuntime.snapshot().history[0].task.metrics.packageCacheHit, true);
   assert.equal(linuxRuntime.snapshot().history[0].task.metrics.packageReadBytes, 0);
   assert.equal(requests.at(-1).packageKey,library.key);
+  const stdioArgs = { config: { command: 'fixture', env: { KEY: 'not-for-logs' } }, method: 'tools/list' };
+  assert.deepEqual(JSON.parse(JSON.stringify(await linuxRuntime.runMcp(context, stdioArgs, new Cancellation(), scope, 'server', 'alias'))), {result:[]});
+  const stdio = requests.at(-1);
+  assert.equal(stdio.packageKey, library.key);
+  assert.equal(stdio.project, undefined);
+  assert.equal(stdio.mounts, undefined);
+  assert.equal(stdio.inputs, undefined);
+  assert.equal(stdio.outputs, undefined);
+  assert.equal(stdio.mcpId, 'server');
+  assert.deepEqual(JSON.parse(stdio.mcpScope), [scope.id, scope.threadId ?? null, 'alias']);
+  assert.deepEqual(stdio.args, stdioArgs);
+  assert.equal(stdio.source, '');
+  assert.doesNotMatch(stdio.source, /not-for-logs/);
+  assert.doesNotMatch(JSON.stringify([logged, linuxRuntime.snapshot()]), /not-for-logs/);
+  await assert.rejects(linuxRuntime.runMcp(context, { tooLong: 'x'.repeat(16384) }, new Cancellation(), scope, 'server', 'alias'),
+    { code: 'LIMIT_EXCEEDED' });
+  const ahead = linuxRuntime.runAction(context,{language:'python',source:'ok'},new Cancellation(),scope);
+  const queued = linuxRuntime.runMcp(context, stdioArgs, new Cancellation(), scope, 'server', 'alias');
+  linuxRuntime.closeMcp('server');
+  await Promise.all([ahead, assert.rejects(queued, RunCancelledError)]);
+  assert.equal(requests.filter(request => request.mcpId === 'server').length, 1, 'Revoked requests must never start a retired configuration');
   await linuxRuntime.runAction(context,{language:'python',source:'ok'},new Cancellation(),scope);
+  assert.equal(requests.at(-2).mcpClose, 'server');
   assert.equal(requests.at(-1).packageKey,undefined);
   await linuxRuntime.runTool(context,{language:'shell',session:'terminal',source:'ok'},workspace,new Cancellation(),scope);
   assert.equal(requests.at(-1).packageKey,undefined);
@@ -1341,10 +1365,10 @@ async function main() {
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v12-inputs.qcow2'));
-  assert.equal(files.get(image).toString(), 'linux/root-v12-inputs.qcow2');
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v13-mcp.qcow2'));
+  assert.equal(files.get(image).toString(), 'linux/root-v13-mcp.qcow2');
   installTime++;
-  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v12-inputs.qcow2'));
+  assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/kernellinux/root-v13-mcp.qcow2'));
   deviceInfo.deviceType = 'phone';
   pendingBoot = true;
   modules.delete(runtimeModule);

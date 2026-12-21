@@ -44,7 +44,9 @@ module.exports = async function completeBackup({ load, fs, nativePath, selectFil
   data.productivity.options = defaultAssistantOptions();
   data.productivity.templates = [{ id: 'summarize', name: 'Summarize', content: 'Customized factory template {{input}}' }];
   data.productivity.servers = [{ id: 'mcp-old', name: 'Private MCP', url: 'https://mcp.invalid/api', enabled: true, authType: 'bearer', credentialAlias: 'source-mcp' },
-    { id: 'mcp-public', name: 'Public MCP', url: 'https://public.invalid/mcp', enabled: true, credentialAlias: '' }];
+    { id: 'mcp-public', name: 'Public MCP', url: 'https://public.invalid/mcp', enabled: true, credentialAlias: '' },
+    { id: 'mcp-cli', name: 'CLI', transport: 'stdio', url: '', enabled: true, credentialAlias: 'source-cli' },
+    { id: 'mcp-header', name: 'Headers', url: 'https://api.invalid/mcp', authType: 'headers', enabled: false, credentialAlias: 'source-header' }];
   Object.assign(data.productivity.options, { miniAppsEnabled: true, autoMemory: false, saveSummary: true, readOnly: true,
     autoRoute: true, fast: { providerId: profile.id, modelId: 'model' },
     title: { providerId: profile.id, modelId: 'model' }, teamWorker: { providerId: profile.id, modelId: 'model' },
@@ -53,8 +55,13 @@ module.exports = async function completeBackup({ load, fs, nativePath, selectFil
   data.extensions = defaultExtensions(); seedBuiltinSkills(data.extensions);
   data.extensions.webEnabled = false; data.extensions.browserPolicy = 'disabled';
   data.extensions.skills[0].document += '\nUser changes'; data.extensions.skills[0].enabled = false;
+  const localLaunch = JSON.stringify({ command: 'python3', args: ['-m', 'PRIVATE_MCP_MODULE'],
+    env: { TOKEN: 'PRIVATE_MCP_ENV' }, envPassthrough: ['LANG'], cwd: '/work' });
+  const privateHeader = JSON.stringify({ 'X-Client': 'PRIVATE_MCP_HEADER' });
   const rawSecrets = ['MODEL_PRIVATE_COMPLETE', 'MCP_PRIVATE_COMPLETE', 'SEARCH_PRIVATE_COMPLETE', 'MAIL_PRIVATE_COMPLETE', 'PANEL_PRIVATE_COMPLETE'];
   secrets.clear(); ['source-model', 'source-mcp', 'source-search'].forEach((key, index) => secrets.set(key, rawSecrets[index]));
+  secrets.set('source-cli', localLaunch);
+  secrets.set('source-header', privateHeader);
   const balanceKey = 'BALANCE_PRIVATE_COMPLETE'; secrets.set('source-balance', balanceKey);
   const feedbackIdentity = 'fi_' + 'x'.repeat(43); secrets.set('tinybot.feedback.identity.v1', feedbackIdentity);
   const mail = { id: 'mail-old', name: 'Inbox', host: 'imap.mail.invalid', port: 993, username: 'lin@mail.invalid', enabled: true, allowBody: true };
@@ -106,7 +113,7 @@ module.exports = async function completeBackup({ load, fs, nativePath, selectFil
   const bytes = fs.readFileSync(nativePath(archive));
   assert.equal(JSON.stringify(data), original, 'Export never mutates live settings');
   const envelope = legacyBackupFixture(bytes), publicText = JSON.stringify(envelope);
-  for (const key of [...rawSecrets, balanceKey, feedbackIdentity, 'OAUTH_PRIVATE_COMPLETE', 'REFRESH_PRIVATE_COMPLETE', 'NEVER_MIGRATE']) assert.ok(!publicText.includes(key), 'No credential or system authorization in public backup metadata');
+  for (const key of [...rawSecrets, 'PRIVATE_MCP_HEADER', 'PRIVATE_MCP_ENV', 'PRIVATE_MCP_MODULE', balanceKey, feedbackIdentity, 'OAUTH_PRIVATE_COMPLETE', 'REFRESH_PRIVATE_COMPLETE', 'NEVER_MIGRATE']) assert.ok(!publicText.includes(key), 'No credential or system authorization in public backup metadata');
   assert.equal(envelope.data.config.systemPrompt, data.config.systemPrompt);
   assert.deepEqual(envelope.data.productivity.templates, [], 'New archives exclude legacy prompt templates');
   assert.equal(envelope.data.productivity.options.search.enabled, false, 'Public Tavily metadata has no live alias');
@@ -152,6 +159,11 @@ module.exports = async function completeBackup({ load, fs, nativePath, selectFil
   assert.equal(result.extensions.webEnabled, false); assert.equal(result.extensions.browserPolicy, 'disabled');
   assert.equal(await vault.read(result.productivity.servers[0].credentialAlias), rawSecrets[1]); assert.equal(result.productivity.servers[0].enabled, true);
   assert.equal(result.productivity.servers[1].enabled, true, 'Anonymous MCP remains enabled');
+  assert.equal(result.productivity.servers[2].transport, 'stdio');
+  assert.equal(await vault.read(result.productivity.servers[2].credentialAlias), localLaunch);
+  assert.equal(result.productivity.servers[3].authType, 'headers');
+  assert.equal(result.productivity.servers[3].enabled, false);
+  assert.equal(await vault.read(result.productivity.servers[3].credentialAlias), privateHeader);
   assert.equal(result.productivity.options.search.enabled, true); assert.equal(await vault.read(result.productivity.options.search.credentialAlias), rawSecrets[2]);
   assert.equal((await new MailAccounts().connection(mail.id)).secret, rawSecrets[3]);
   assert.equal(await new PanelCredentials(destination.filesDir + '/workspace/owner').secret('api', apiSource), rawSecrets[4]);
@@ -210,11 +222,17 @@ module.exports = async function completeBackup({ load, fs, nativePath, selectFil
   const mergeTarget = context('/sandbox/complete-merge'); secrets.clear();
   const local = model.emptyData(); local.providerProfiles = [{ ...profile, id: 'provider-local', credentialAlias: 'local-key' }]; secrets.set('local-key', 'LOCAL_KEEP');
   local.productivity = defaultProductivity(); local.productivity.servers = [{ ...data.productivity.servers[0], id: 'mcp-local', credentialAlias: 'local-mcp' }]; secrets.set('local-mcp', 'LOCAL_MCP_KEEP');
+  local.productivity.servers.push({ ...data.productivity.servers[2], id: 'mcp-other-stdio', credentialAlias: 'other-stdio' });
+  secrets.set('other-stdio', 'KEEP_OTHER_STDIO');
   await new MailAccounts().save({ ...mail, id: 'mail-local' }, 'LOCAL_MAIL_KEEP');
   const mergeRepo = new ConversationStore(mergeTarget.filesDir); await mergeRepo.save(local);
   const mergeSession = new SessionService(mergeRepo, idleRuntime(vault), vault, resources); await mergeSession.initialize();
   await configureUsage(mergeTarget.filesDir); Attachments.configure(mergeTarget.filesDir);
   assert.equal(await mergeSession.importSnapshot(await readBackupFile(mergeTarget, archive, mergeSession.snapshot())), true, mergeSession.state.error);
+  const cliServers = mergeSession.snapshot().productivity.servers.filter(server => server.transport === 'stdio');
+  assert.equal(cliServers.length, 2, 'Unrelated STDIO servers with empty URLs must not merge');
+  assert.equal(await vault.read(cliServers[0].credentialAlias), 'KEEP_OTHER_STDIO');
+  assert.equal(await vault.read(cliServers[1].credentialAlias), localLaunch);
   const wallet = read(mergeTarget.filesDir, panelPath('wallet'));
   assert.deepEqual(wallet.definition.source.providerIds, ['provider-local']); assert.equal(wallet.data.providerId, 'provider-local'); assert.equal(wallet.data.accounts[0].id, 'provider-local');
   assert.equal(read(mergeTarget.filesDir, panelPath('mail')).definition.source.mail.accountId, 'mail-local');
@@ -260,12 +278,18 @@ module.exports = async function completeBackup({ load, fs, nativePath, selectFil
     url: 'https://local' + index + '.invalid/mcp', enabled: true, credentialAlias: '' }));
   const capacityRepo = new ConversationStore(capacityTarget.filesDir); await capacityRepo.save(capacityData);
   const capacitySession = new SessionService(capacityRepo, idleRuntime(vault), vault, resources); await capacitySession.initialize();
-  Attachments.configure(capacityTarget.filesDir);
+  await configureUsage(capacityTarget.filesDir); Attachments.configure(capacityTarget.filesDir);
   const capacityBefore = JSON.stringify(capacitySession.snapshot());
-  assert.equal(await capacitySession.importSnapshot(await readBackupFile(capacityTarget, archive, capacitySession.snapshot())), false, 'A merge above the service limit must fail explicitly');
+  const invalid = await readBackupFile(capacityTarget, archive, capacitySession.snapshot());
+  invalid.productivity.servers[0].url = 'file:///not-an-mcp-endpoint';
+  assert.equal(await capacitySession.importSnapshot(invalid), false, 'A merge with an invalid MCP endpoint must fail explicitly');
   assert.equal(JSON.stringify(capacitySession.snapshot()), capacityBefore);
   assert.equal(secrets.size, 0);
   assert.equal(fs.existsSync(nativePath(capacityTarget.filesDir + '/workspace/' + panelPath('api'))), false, 'Admission failure discards newly prepared files too');
+
+  assert.equal(await capacitySession.importSnapshot(await readBackupFile(capacityTarget, archive, capacitySession.snapshot())), true, capacitySession.state.error);
+  assert.equal(capacitySession.snapshot().productivity.servers.length, 10 + data.productivity.servers.length,
+    'A valid restore can pass the old ten-server threshold');
 
   const blockedTarget = context('/sandbox/complete-blocked');
   write(blockedTarget.filesDir, 'retired-owner/mini-apps', 'Keep existing file');

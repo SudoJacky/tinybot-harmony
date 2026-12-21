@@ -280,6 +280,7 @@ struct Index {
   @State private linuxFocus: boolean = false;
   @State private linuxFilesChanged: number = 0;
   @State private linuxFilesBack: number = 0;
+  @State private mcpEditorBack: number = 0;
   @State private linuxDesk: LinuxWorkbenchState = new LinuxWorkbenchState();
   private toolMenuOpen: boolean = false;
   @State private rootSection: string = '';
@@ -2517,8 +2518,12 @@ struct Index {
     } else if (name === 'productivity-editor') {
       NavDestination() {
         ProductivityPanel({ app: this.app, tab: (param as ProductivityEditorRoute).tab, entryId: (param as ProductivityEditorRoute).id,
-          editorOnly: true, onClose: (warning: string) => { this.paths.pop(warning); } })
-      }.pageChrome(productivityEditorTitle((param as ProductivityEditorRoute).tab, (param as ProductivityEditorRoute).id), this.appearance, true).onBackPressed(() => this.app.busy)
+          editorOnly: true, backRequest: this.mcpEditorBack, onClose: (warning: string) => { this.paths.pop(warning); } })
+      }.pageChrome(productivityEditorTitle((param as ProductivityEditorRoute).tab, (param as ProductivityEditorRoute).id), this.appearance, true)
+        .onBackPressed(() => {
+          if ((param as ProductivityEditorRoute).tab !== 'mcp') { return this.app.busy; }
+          this.mcpEditorBack++; return true;
+        })
     } else if (name === 'mail-settings') {
       NavDestination() { MailSettingsPanel() }
         .pageChrome(t('邮箱连接'), this.appearance)

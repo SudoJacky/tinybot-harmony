@@ -7,6 +7,8 @@ import { util } from '@kit.ArkTS';
 import { McpOAuth } from '../services/McpOAuth';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { appliesToMemoryScope, ProductivityData, MemoryEntry, MemoryScope, McpServer, validateProductivity } from '../model/Productivity';
+import { McpEditorViewModel } from '../viewmodel/McpEditorViewModel';
+import { McpEditorPanel } from './McpEditorPanel';
 import { MemoryScopePicker } from './MemoryScopePicker';
 import { AdaptiveUi } from '../model/AdaptiveUi';
 import { Diagnostics } from '../model/Diagnostics';
@@ -23,14 +25,6 @@ const TABS: string[] = ['memory', 'mcp'];
 const SCOPE_WIDTH: number = 296;
 const LIBRARY_WIDTH: number = SCOPE_WIDTH + Space.xl + AdaptiveUi.formWidth + Space.page * 2;
 const LIBRARY_FILTERS: number[] = [0, 1, 2, 3, 5, 4];
-
-// Keep attributeModifier on each TextInput. @Extend runs without the owning view.
-@Extend(TextInput)
-function editorField(desktop: boolean) {
-  .height(desktop ? 42 : 48)
-  .backgroundColor($r('app.color.surface'))
-  .border({ width: desktop ? 1 : 0, color: $r('app.color.divider') })
-}
 
 @Extend(Text)
 function productivityCaption(family: string) {
@@ -57,13 +51,14 @@ export struct ProductivityPanel {
   @Prop editorOnly: boolean = false;
   @Prop inSheet: boolean = false;
   @Prop entryId: string = '';
+  @Prop @Watch('requestClose') backRequest: number = 0;
   onReady?: (dismiss: () => void) => void;
   onUse: () => void = () => {};
   onEdit: (tab: string, id: string, onReturn: (warning: string) => void) => void = () => {};
   onClose: (warning: string) => void = () => {};
   @State private swipeRow: string = '';
   @State private editingId: string = '';
-  @State private name: string = '';
+  @State private mcp: McpEditorViewModel = new McpEditorViewModel();
   @State private content: string = '';
   @State private scope: MemoryScope = 'global';
   @State private writing: boolean = false;
@@ -77,11 +72,9 @@ export struct ProductivityPanel {
   private initialForm: string = '';
   private editorDialog?: CustomDialogController;
   @State private dialogOpen: boolean = false;
-  @State private url: string = '';
-  @State private token: string = '';
-  @State private noAuth: boolean = true;
   @State private error: string = '';
   @State private busy: boolean = false;
+  private probe?: Cancellation;
   @State private testingId: string = '';
   @State private testId: string = '';
   @State private testMessage: string = '';
@@ -108,16 +101,25 @@ export struct ProductivityPanel {
       const item = this.app.productivity.memories.find((item) => item.id === this.entryId);
       this.content = item?.content || ''; this.scope = item?.projectId ? 'project' : item?.threadId ? 'thread' : 'global';
     } else {
-      const item = this.app.productivity.servers.find((item) => item.id === this.entryId);
-      this.name = item?.name || ''; this.url = item?.url || ''; this.noAuth = !item?.credentialAlias;
+      if (this.entryId) { this.loadMcp(); }
+      else { this.mcp.start(this.app.productivity.servers); }
     }
     if (this.desktop) { this.initialForm = this.formState(); this.onReady?.(() => this.requestClose()); }
   }
+  private async loadMcp(): Promise<void> {
+    this.mcp.loading = true;
+    this.mcp.error = '';
+    try {
+      const draft = await this.app.mcpDraft(this.entryId);
+      if (!this.cancellation.cancelled) { this.mcp.start(this.app.productivity.servers, this.entryId, draft); }
+    } catch (error) { this.mcp.loadFailed = true; this.mcp.error = (error as Error).message; }
+    finally { this.mcp.loading = false; }
+  }
   aboutToDisappear(): void {
-    this.cancellation.cancel(); this.token = ''; this.editorDialog?.close();
+    this.cancellation.cancel(); this.probe?.cancel(); this.mcp.dispose(); this.editorDialog?.close();
   }
 
-  private locked(): boolean { return this.busy || this.app.sharedBusy; }
+  private locked(): boolean { return this.busy || !!this.testingId || this.app.sharedBusy; }
   private currentIndex(): number { return Math.max(0, TABS.indexOf(this.tab)); }
   private applyRequestedTab(): void {
     if (!this.editorOnly) { this.selectTab(Math.max(0, TABS.indexOf(this.requestedTab))); }
@@ -130,17 +132,15 @@ export struct ProductivityPanel {
     }
   }
   private reset(): void {
-    this.editingId = ''; this.name = ''; this.content = ''; this.url = ''; this.token = ''; this.scope = 'global'; this.noAuth = true; this.error = '';
+    this.editingId = ''; this.content = ''; this.scope = 'global'; this.error = '';
   }
   private formState(): string {
-    // Tokens always start blank and must not be retained in a second copy.
-    return this.tab === 'memory' ? JSON.stringify([this.content, this.scope]) :
-      JSON.stringify([this.name, this.url, this.noAuth]);
+    return JSON.stringify([this.content, this.scope]);
   }
 
   private requestClose(): void {
     if (this.busy) { return; }
-    if (!this.token && this.formState() === this.initialForm) { this.onClose(''); return; }
+    if (this.tab === 'mcp' ? !this.mcp.dirty : this.formState() === this.initialForm) { this.onClose(''); return; }
     try {
       confirmEditorDiscard(this.getUIContext(), this.appearance, () => this.onClose(''), () => {
         if (this.tab === 'memory') { this.focusField('productivity-content'); }
@@ -167,7 +167,7 @@ export struct ProductivityPanel {
         builder: ProductivityEditorDialog({ app: this.app, tab: this.tab, entryId: id,
           onReady: (dismiss: () => void) => { requestClose = dismiss; },
           onResult: (warning: string) => { this.error = warning; } }),
-        width: Math.min(560, Math.max(312, this.panelWidth - 32)), alignment: DialogAlignment.Center,
+        width: Math.min(this.tab === 'mcp' ? 620 : 560, Math.max(312, this.panelWidth - 32)), alignment: DialogAlignment.Center,
         autoCancel: true, cornerRadius: Radius.xl, backgroundColor: $r('app.color.page_background'),
         systemMaterial: this.appearance.noMaterial,
         onWillDismiss: (action: DismissDialogAction) => { if (requestClose) { requestClose(); } else { action.dismiss(); } },
@@ -191,7 +191,7 @@ export struct ProductivityPanel {
     this.openEditor(item.id);
   }
   private editServer(item: McpServer): void {
-    this.openEditor(item.id);
+    this.testMessage = ''; this.openEditor(item.id);
   }
   private toast(message: string): void { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
   private split(): boolean { return this.desktop && this.panelWidth >= SCOPE_WIDTH + Space.xl + Space.page * 2 + 420; }
@@ -254,24 +254,27 @@ export struct ProductivityPanel {
   private canSave(): boolean {
     if (this.locked()) { return false; }
     if (this.tab === 'memory') { return this.content.trim().length > 0; }
-    return this.name.trim().length > 0 && this.url.trim().length > 0;
+    return !this.mcp.loading && this.mcp.count > 0;
+  }
+  private saveLabel(): string {
+    if (this.busy) { return t('正在保存…'); }
+    if (this.tab === 'mcp' && this.mcp.review) { return t('保存 {0} 个服务', [this.mcp.count]); }
+    return t('保存');
   }
   private snapshot(): ProductivityData { return JSON.parse(JSON.stringify(this.app.productivity)) as ProductivityData; }
   private async save(): Promise<void> {
     if (this.locked()) { return; }
-    this.busy = true; this.error = ''; const data = this.snapshot(); const id = this.editingId || util.generateRandomUUID();
+    this.busy = true; this.error = '';
     try {
       if (this.tab === 'mcp') {
-        const existing = data.servers.find((item) => item.id === this.editingId);
-        const result = await this.app.changeMcp({ action: 'save', id: this.editingId || undefined,
-          name: this.name.trim(), url: this.url.trim(), enabled: existing?.enabled !== false, verify: false,
-          auth: this.noAuth ? 'none' : this.token.trim() || !existing?.credentialAlias ? 'bearer' : 'keep',
-          token: this.noAuth ? undefined : this.token.trim() || (existing?.credentialAlias ? undefined : '') }, this.cancellation);
-        this.token = '';
-        if (!result.warning) { this.toast(t("已保存")); }
+        const edits = this.mcp.edits();
+        const result = await this.app.changeMcp({ action: 'save', edits: edits, verify: false }, this.cancellation);
+        this.mcp.dirty = false;
+        if (!result.warning) { this.toast(edits.length > 1 ? t('已保存 {0} 个服务', [edits.length]) : t('已保存')); }
         this.onClose(result.warning);
         return;
       }
+      const data = this.snapshot(); const id = this.editingId || util.generateRandomUUID();
       const prior = data.memories.find((item) => item.id === this.editingId);
       const memory: MemoryEntry = { id: id, content: this.content.trim(), updatedAt: Date.now(), automatic: false,
         threadId: this.scope === 'thread' ? prior?.threadId || this.app.active.id : '',
@@ -281,8 +284,10 @@ export struct ProductivityPanel {
       validateProductivity(data);
       if (!await this.app.saveProductivity(data)) { throw new Error(this.app.error); }
       this.toast(t("已保存")); this.onClose('');
-    } catch (error) { this.error = (error as Error).message; }
-    finally { this.busy = false; }
+    } catch (error) {
+      if (this.tab === 'mcp') { this.mcp.error = (error as Error).message; }
+      else { this.error = (error as Error).message; }
+    } finally { this.busy = false; }
   }
   private remove(id: string, label: string): void {
     this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('删除{0}？', [label]), message: t("删除后将不再使用，且无法恢复。"),
@@ -301,11 +306,13 @@ export struct ProductivityPanel {
         data.memories = data.memories.filter((item) => item.id !== id);
         if (!await this.app.saveProductivity(data)) { throw new Error(this.app.error); }
       }
-      if (this.editorOnly && this.editingId === id) { this.token = ''; this.onClose(warning); }
+      if (this.editorOnly && this.editingId === id) { this.onClose(warning); }
       this.error = warning;
       if (!warning) { this.toast(t("已删除")); }
-    } catch (error) { this.error = (error as Error).message; }
-    finally { this.busy = false; }
+    } catch (error) {
+      if (this.editorOnly && this.tab === 'mcp') { this.mcp.error = (error as Error).message; }
+      else { this.error = (error as Error).message; }
+    } finally { this.busy = false; }
   }
   private async toggle(server: McpServer, value: boolean): Promise<void> {
     if (server.enabled === value || this.locked()) { return; }
@@ -313,13 +320,18 @@ export struct ProductivityPanel {
     catch (error) { this.error = (error as Error).message; }
   }
   private async test(server: McpServer): Promise<void> {
-    if (this.testingId || this.locked()) { return; }
+    if (this.testingId === server.id) { this.probe?.cancel(); return; }
+    if (this.locked()) { return; }
+    const signal = new Cancellation();
+    this.probe = signal;
     this.testingId = server.id; this.testId = server.id; this.testMessage = ''; this.error = '';
     try {
-      const result = await this.app.changeMcp({ action: 'test', id: server.id }, this.cancellation);
+      const result = await this.app.changeMcp({ action: 'test', id: server.id }, signal);
       this.testOk = true; this.testMessage = t("连接成功 · ") + result.tools + t(" 个工具");
-    } catch (error) { this.testOk = false; this.testMessage = (error as Error).message; }
-    finally { this.testingId = ''; }
+    } catch (error) {
+      this.testOk = false;
+      this.testMessage = signal.cancelled ? '' : (error as Error).message;
+    } finally { this.probe = undefined; this.testingId = ''; }
   }
 
   private toggleSearch(): void {
@@ -538,9 +550,6 @@ export struct ProductivityPanel {
   @Builder
   serverTab() {
     List({ space: Space.md }) {
-      if (!this.desktop || this.app.productivity.servers.length) {
-        ListItem() { Text(t('远程工具每次调用前都需确认。')).productivityCaption(this.appearance.fontFamily) }
-      }
       if (this.busy) {
         ListItem() {
           Column({ space: Space.sm }) {
@@ -562,7 +571,7 @@ export struct ProductivityPanel {
       if (this.app.productivity.servers.length === 0) {
         ListItem() {
           EmptyState({ icon: $r('sys.symbol.connection'), title: t('还没有 MCP 服务'),
-            caption: this.desktop ? t('远程工具每次调用前都需确认。') : t('添加远程 MCP 服务后，助手可以调用它提供的工具。') })
+            caption: t('用表单或 JSON 添加服务。') })
         }
       }
       ForEach(this.app.productivity.servers, (item: McpServer) => {
@@ -578,7 +587,7 @@ export struct ProductivityPanel {
               Column({ space: 3 }) {
                 Text(item.name).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium).maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-                Text(item.url).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(item.transport === 'stdio' ? t('Linux 沙盒') : item.url.split('?')[0]).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontColor($r('app.color.text_tertiary'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               Toggle({ type: ToggleType.Switch, isOn: item.enabled }).id('toggle-mcp-' + item.id)
@@ -588,7 +597,10 @@ export struct ProductivityPanel {
                 .onChange((value: boolean) => { this.toggle(item, value); })
             }.width('100%')
             Row({ space: 6 }) {
-              Tag({ text: item.authType === 'oauth' ? 'OAuth' : item.credentialAlias ? 'Bearer Token' : t("无需鉴权") })
+              Tag({ text: item.transport === 'stdio' ? 'STDIO' : 'Streamable HTTP' })
+              if (item.transport !== 'stdio' && item.credentialAlias) {
+                Tag({ text: item.authType === 'oauth' ? 'OAuth' : item.authType === 'headers' ? t('请求头') : 'Bearer Token' })
+              }
               if (this.app.active.disabledMcpIds.includes(item.id)) {
                 Tag({ text: t("本对话已停用"), danger: true })
               }
@@ -598,10 +610,12 @@ export struct ProductivityPanel {
               if (this.testingId === item.id) {
                 LoadingProgress().width(16).height(16).color(this.appearance.accent).margin({ left: 10 }).transition(Motion.loadingExit)
               }
-              Button(this.testingId === item.id ? t("连接中…") : t("测试连接")).fontFamily(this.appearance.fontFamily).id('test-mcp-' + item.id).attributeModifier(Btn.textSmall)
-                .padding({ left: 10, right: 10 }).enabled(!this.testingId).onClick(() => this.test(item))
-              Button(t("OAuth 登录")).fontFamily(this.appearance.fontFamily).id('login-mcp-' + item.id).attributeModifier(Btn.textSmall).padding({ left: 10, right: 10 })
-                .enabled(!this.locked()).onClick(() => this.login(item))
+              Button(this.testingId === item.id ? t('取消测试') : t("测试连接")).fontFamily(this.appearance.fontFamily).id('test-mcp-' + item.id).attributeModifier(Btn.textSmall)
+                .padding({ left: 10, right: 10 }).enabled(!this.locked() || this.testingId === item.id).onClick(() => this.test(item))
+              if (item.transport !== 'stdio' && item.authType !== 'headers') {
+                Button(t("OAuth 登录")).fontFamily(this.appearance.fontFamily).id('login-mcp-' + item.id).attributeModifier(Btn.textSmall).padding({ left: 10, right: 10 })
+                  .enabled(!this.locked()).onClick(() => this.login(item))
+              }
               Blank()
               Button(this.app.active.disabledMcpIds.includes(item.id) ? t("本对话启用") : t("本对话停用")).fontFamily(this.appearance.fontFamily).id('thread-mcp-' + item.id)
                 .attributeModifier(Btn.textSmall).padding({ left: 10, right: 10 })
@@ -624,7 +638,7 @@ export struct ProductivityPanel {
           }
         }
       }, (item: McpServer) => JSON.stringify(item))
-      if (this.app.productivity.servers.length > 0) {
+      if (this.app.productivity.servers.some((server) => server.transport !== 'stdio' && server.authType !== 'headers')) {
         ListItem() {
           Column({ space: Space.sm }) {
             Text(t("OAuth 客户端 ID（可选）")).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary')).width('100%')
@@ -677,7 +691,7 @@ export struct ProductivityPanel {
           if (this.busy) {
             LoadingProgress().width(15).height(15).color(this.appearance.onAccent)
           }
-          Text(this.busy ? t('正在保存…') : t('保存')).fontSize(14).fontWeight(FontWeight.Medium)
+          Text(this.saveLabel()).fontSize(14).fontWeight(FontWeight.Medium)
             .fontFamily(this.appearance.fontFamily).fontColor(this.appearance.onAccent)
           if (!this.busy) {
             Text('Ctrl+S').fontSize(11).fontColor(this.appearance.onAccent).opacity(0.85)
@@ -714,36 +728,7 @@ export struct ProductivityPanel {
   scrollingFields() {
     Scroll() {
       Column({ space: Space.sm }) {
-        if (this.tab === 'mcp') {
-          this.fieldLabel(t("服务名称"), 0)
-          TextInput({ text: this.name, placeholder: t("例如：公司知识库") }).fontFamily(this.appearance.fontFamily)
-            .id('productivity-name').defaultFocus(this.desktop).attributeModifier(Styles.input).editorField(this.desktop)
-            .onKeyEvent((event: KeyEvent) => this.editorKey(event))
-            .maxLength(40).onChange((value) => { this.name = value; })
-          this.fieldLabel(t("服务地址"), Space.sm)
-          TextInput({ text: this.url, placeholder: 'https://example.com/mcp' }).fontFamily(this.appearance.fontFamily).id('mcp-url').type(InputType.URL)
-            .attributeModifier(Styles.input).editorField(this.desktop)
-            .onKeyEvent((event: KeyEvent) => this.editorKey(event))
-            .onChange((value) => { this.url = value; })
-          Row({ space: Space.md }) {
-            Text(t("使用访问令牌")).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
-              .fontColor($r('app.color.text_primary')).layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: !this.noAuth }).id('mcp-no-auth').selectedColor(this.appearance.accent)
-              .attributeModifier(Styles.toggle)
-              .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.appearance.control))
-              .onChange((value) => { this.noAuth = !value; })
-          }.width('100%').padding({ left: Space.lg, right: Space.md, top: 10, bottom: 10 }).margin({ top: Space.sm })
-          .borderRadius(Radius.sm).backgroundColor($r('app.color.surface'))
-          if (!this.noAuth) {
-            TextInput({ text: this.token, placeholder: this.editingId ? t("留空则保留已有 Token") : 'Bearer Token' }).fontFamily(this.appearance.fontFamily)
-              .id('mcp-token').type(InputType.Password).attributeModifier(Styles.input).editorField(this.desktop)
-              .onKeyEvent((event: KeyEvent) => this.editorKey(event))
-              .transition(Motion.rise(0, 5))
-              .onChange((value) => { this.token = value; })
-          }
-        } else {
-          this.memoryFields()
-        }
+        this.memoryFields()
         if (this.error.length > 0) {
           Banner({ text: this.error, compId: 'productivity-error' }).margin({ top: Space.sm })
         }
@@ -755,7 +740,11 @@ export struct ProductivityPanel {
   editorPage() {
     Column() {
       if (this.desktop && !this.inSheet) { this.dialogTitle() }
-      if (this.desktop && this.tab === 'memory') {
+      if (this.tab === 'mcp') {
+        McpEditorPanel({ editor: this.mcp, desktop: this.desktop, retry: () => this.loadMcp(),
+          oauth: this.app.productivity.servers.some((item) => item.id === this.editingId && item.authType === 'oauth') })
+          .layoutWeight(1).enabled(!this.busy).onKeyEvent((event: KeyEvent) => this.editorKey(event))
+      } else if (this.desktop) {
         Column({ space: Space.md }) {
           this.memoryFields()
           if (this.error) { Banner({ text: this.error, compId: 'productivity-error' }) }
@@ -772,12 +761,12 @@ export struct ProductivityPanel {
               Button(t("删除")).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.danger).enabled(!this.locked())
                 .onClick(() => this.remove(this.editingId, this.tab === 'memory' ? t("这条记忆") : t("这个 MCP 服务")))
             }
-            Button(this.busy ? t("正在保存…") : t("保存")).fontFamily(this.appearance.fontFamily).id('save-productivity').attributeModifier(Btn.primary).layoutWeight(1)
+            Button(this.saveLabel()).fontFamily(this.appearance.fontFamily).id('save-productivity').attributeModifier(Btn.primary).layoutWeight(1)
               .enabled(this.canSave()).onClick(() => this.save())
           }.width('100%')
         }
       }
-    }.width('100%').height(this.desktop && !this.inSheet ? (this.tab === 'memory' ? 376 : 440) : '100%')
+    }.width('100%').height(this.desktop && !this.inSheet ? (this.tab === 'memory' ? 376 : 880) : '100%')
       .backgroundColor(this.desktop ? $r('app.color.page_background') : Color.Transparent)
       .constraintSize({ maxWidth: AdaptiveUi.formWidth, maxHeight: this.desktop && !this.inSheet ? '88%' : '100%' })
   }
@@ -806,7 +795,7 @@ export struct ProductivityPanel {
         }.id('add-productivity').height(36).borderRadius(Radius.md).padding({ left: 14, right: 14 })
           .backgroundColor(this.appearance.accent).hoverEffect(HoverEffect.Highlight)
           .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-          .enabled(!this.locked() && (this.tab !== 'mcp' || this.app.productivity.servers.length < 10))
+          .enabled(!this.locked())
           .accessibilityText(this.tab === 'memory' ? t('添加记忆') : t('添加 MCP 服务'))
           .bindTips(this.tab === 'memory' ? t('添加记忆') : t('添加 MCP 服务'), { appearingTime: 550 })
           .onClick(() => this.createEntry())
@@ -840,7 +829,7 @@ export struct ProductivityPanel {
         BottomBar() {
           Button(this.tab === 'memory' ? t("添加记忆") : t("添加 MCP 服务")).fontFamily(this.appearance.fontFamily)
             .id('add-productivity').attributeModifier(Btn.primary).width('100%')
-            .enabled(!this.locked() && (this.tab !== 'mcp' || this.app.productivity.servers.length < 10))
+            .enabled(!this.locked())
             .onClick(() => this.createEntry())
         }
       }

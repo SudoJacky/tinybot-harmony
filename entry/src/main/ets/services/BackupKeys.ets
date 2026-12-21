@@ -107,7 +107,7 @@ export async function decryptBackupKeys(value: EncryptedBackupKeys, credential: 
     validateBackupConnections(payload.connections);
     for (const item of payload.connections.mcp || []) {
       const visible = data.productivity?.servers.find((server) => server.id === item.server.id);
-      if (!visible || visible.url !== item.server.url) { throw new Error(t('备份密钥与模型服务配置不一致。')); }
+      if (!visible || visible.url !== item.server.url || visible.transport !== item.server.transport) { throw new Error(t('备份密钥与模型服务配置不一致。')); }
     }
     const visibleSearch = data.productivity?.options?.search;
     if (payload.connections.search && (!visibleSearch || JSON.stringify(backupSearchConfig(payload.connections.search.config)) !==

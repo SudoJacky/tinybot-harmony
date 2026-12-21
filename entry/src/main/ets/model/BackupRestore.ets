@@ -23,7 +23,8 @@ export function prepareBackupServices(local: AppData, restored: AppData, createI
   restored.providerProfiles = additions;
   const serverAdditions: McpServer[] = [];
   for (const server of restored.productivity?.servers || []) {
-    const matches = (local.productivity?.servers || []).filter((item) => item.url === server.url);
+    const matches = (local.productivity?.servers || []).filter((item) => server.transport === 'stdio' ?
+      item.transport === 'stdio' && item.id === server.id : item.url === server.url);
     const existing = matches.find((item) => item.id === server.id) || (matches.length === 1 ? matches[0] : undefined);
     if (existing) { servers.set(server.id, existing.id); }
     else {

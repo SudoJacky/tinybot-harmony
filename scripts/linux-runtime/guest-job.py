@@ -229,7 +229,7 @@ def project_unchanged(request):
         return next(changes, None) is None
 
 
-def mount_packages(request, stream, env):
+def mount_packages(request, stream, env, task=TASK):
     key = request.get("packageKey")
     if not isinstance(key, str) or not 1 <= len(key) <= 64 or not key.isascii():
         raise ValueError("invalid Linux package token")
@@ -247,7 +247,7 @@ def mount_packages(request, stream, env):
         os.chown(base, GUEST_USER, GUEST_USER)
         # SCRATCH itself stays root-only. Unpack with exactly the privileges of
         # the eventual user program, never in init or in a host filesystem.
-        with tempfile.TemporaryFile(dir=TASK) as archive:
+        with tempfile.TemporaryFile(dir=task) as archive:
             copy_exact(stream, archive, size)
             archive.seek(0)
             subprocess.run(["/bin/busybox", "tar", "-xf", "-"], stdin=archive,
@@ -264,7 +264,7 @@ def mount_packages(request, stream, env):
     # Build tools may write caches under node_modules. These writes are
     # disposable and must not change the installed copy for the next task.
     for name in ("node_modules", "python"):
-        upper, work = TASK + "/" + name, TASK + "/" + name + "-work"
+        upper, work = task + "/" + name, task + "/" + name + "-work"
         os.mkdir(upper, 0o700)
         os.chown(upper, GUEST_USER, GUEST_USER)
         os.mkdir(work, 0o700)

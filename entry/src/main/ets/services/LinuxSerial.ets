@@ -5,7 +5,7 @@ import { LinuxMirror } from '../model/LinuxMirrors';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation } from './Cancellation';
 
-const READY: number[] = [84, 66, 67, 53]; // TBC5
+const READY: number[] = [84, 66, 67, 54]; // TBC6
 const ENVELOPE: number = 8;
 const MAX_ENVELOPE: number = 2 * 1024 * 1024;
 const CHUNK: number = 16384;

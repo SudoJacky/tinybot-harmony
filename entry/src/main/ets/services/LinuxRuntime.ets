@@ -72,7 +72,13 @@ export interface LinuxJob extends LinuxFileOptions {
   webReady?: (url: string) => void;
   // Set only by the manual editor. HTML is never included in a tool receipt.
   preview?: (html: string) => void;
+  mcp?: LinuxMcpTask;
 }
+
+export interface StdioResponse { result?: Object; error?: string; code?: number; }
+interface LinuxMcpTask { id: string; scope: string; response?: StdioResponse; }
+interface McpShutdown { mcpClose: string; }
+interface McpReceipt { mcp?: StdioResponse; error?: string; closed?: boolean; }
 
 interface ProjectSnapshot { stamp: string; key: string; }
 interface PackageInstall {
@@ -82,6 +88,8 @@ interface PackageInstall {
   starter?: ArrayBuffer;
 }
 interface GuestRequest {
+  mcpId?: string;
+  mcpScope?: string;
   projectFiles?: boolean;
   language: string; source: string; args?: Object; entry?: string; webPort?: number; inputs?: LinuxFile[]; outputs?: string[];
   inputBytes?: number; inputCount?: number;
@@ -148,6 +156,9 @@ class LinuxRuntime {
   private diskBytes: number = 0;
   private projectCache?: ProjectSnapshot;
   private packageCache: string = '';
+  private pendingMcp: Set<LinuxMcpTask> = new Set();
+  private mcpSessions: Set<string> = new Set();
+  private retiringMcp: Set<string> = new Set();
   private boot?: Promise<void>;
   private starting: boolean = false;
   private webAddress: string = '';
@@ -257,6 +268,9 @@ class LinuxRuntime {
       let linkChanged = false;
       let powerChanged = false;
       try {
+        if (this.mcpSessions.size && (!settings.enabled || changeNetwork || settings.allowInput !== this.settings.allowInput)) {
+          await this.shutdownMcp('');
+        }
         if (changeNetwork) { await this.control.setNetwork(settings.allowNetwork); linkChanged = true; }
         if (changePower) { await this.control.setRunning(settings.enabled); powerChanged = true; }
         if (changeMirror) {
@@ -306,6 +320,7 @@ class LinuxRuntime {
       throw error as Error;
     } finally {
       this.saving = false;
+      this.scheduleMcpShutdown();
       this.publish();
     }
   }
@@ -600,6 +615,59 @@ class LinuxRuntime {
       this.execute(context, job, signal, new LinuxTransfer({})), 'action');
   }
 
+  // Only the active request occupies the job channel. The guest keeps the
+  // initialized process in its own PID and mount namespaces between requests.
+  async runMcp(context: common.Context, args: Object, parent: Cancellation, scope: LinuxWorkspaceScope,
+    id: string, revision: string): Promise<StdioResponse> {
+    if (new util.TextEncoder().encodeInto(JSON.stringify(args)).byteLength > 16384) {
+      throw new ToolFailure('LIMIT_EXCEEDED', t('STDIO 启动配置和工具参数合计超过 16 KiB。'), 'reduce_input');
+    }
+    const task: LinuxMcpTask = { id: id, scope: JSON.stringify([scope.id, scope.threadId, revision]) };
+    const job: LinuxJob = { language: 'python', source: '', args: args, mcp: task };
+    this.pendingMcp.add(task);
+    try {
+      return await this.withRuntime<StdioResponse>(parent, job, scope, async (signal) => {
+        if (!this.pendingMcp.has(task)) { throw new RunCancelledError(); }
+        await this.execute(context, job, signal, new LinuxTransfer({}), undefined, scope);
+        if (!task.response) { throw new ToolFailure('INVALID_RESPONSE', t('未收到完整的 STDIO 响应。'), 'inspect_service'); }
+        return task.response;
+      }, 'action');
+    } finally { this.pendingMcp.delete(task); }
+  }
+
+  private async shutdownMcp(id: string): Promise<void> {
+    const command: McpShutdown = { mcpClose: id };
+    const reply = JSON.parse(await this.serial.runJob(new Cancellation(), 15, false, JSON.stringify(command))) as McpReceipt;
+    if (!reply.closed) { throw new Error(reply.error || t('未收到完整的 STDIO 响应。')); }
+    if (id) { this.mcpSessions.delete(id); }
+    else { this.mcpSessions.clear(); this.retiringMcp.clear(); }
+  }
+
+  closeMcp(id: string): void {
+    // Revoke queued and preparing requests even if no process has started yet.
+    for (const task of this.pendingMcp) {
+      if (task.id === id) { this.pendingMcp.delete(task); }
+    }
+    if (!this.mcpSessions.has(id)) { return; }
+    this.retiringMcp.add(id);
+    this.scheduleMcpShutdown();
+  }
+
+  private scheduleMcpShutdown(): void {
+    if (this.retiringMcp.size && !this.queue.running && !this.saving) {
+      const task: LinuxTask = { id: ++this.nextTaskId, threadId: '', workspaceId: '', callId: '',
+        language: 'python', kind: 'action', queuedAt: Date.now() };
+      this.queue.run<void>(task, new Cancellation(), () => this.flushMcp()).catch((error: Error) => this.fail(error));
+    }
+  }
+
+  private async flushMcp(): Promise<void> {
+    for (const id of this.retiringMcp) {
+      await this.shutdownMcp(id);
+      this.retiringMcp.delete(id);
+    }
+  }
+
   // Exercise the same serial channel as AI tasks without opening a user's workspace or shell.
   async selfTest(context: common.Context): Promise<number> {
     const job: LinuxJob = { language: 'python', source:
@@ -654,6 +722,9 @@ class LinuxRuntime {
       }
       throw failure;
     } finally {
+      if (this.retiringMcp.size && !this.fault) {
+        try { await this.flushMcp(); } catch (error) { this.fail(error as Error); }
+      }
       const result: LinuxJobStatus = { kind: 'tool', task: task, outcome: outcome, elapsedMs: Date.now() - started,
         startedAt: started, error: message };
       this.history = [result].concat(this.history.slice(0, 11));
@@ -668,6 +739,7 @@ class LinuxRuntime {
     const started = Date.now();
     const request: GuestRequest = { language: job.language, source: job.source, args: job.args, entry: job.entry, webPort: web?.port };
     if (job.projectFiles) { request.projectFiles = true; }
+    if (job.mcp) { request.mcpId = job.mcp.id; request.mcpScope = job.mcp.scope; }
     const preview = job.language === 'tsx' && !web && !transfer.outputs.length ? job.preview : undefined;
     if (preview) { request.outputs = ['output']; }
     else if (transfer.outputs.length) { request.outputs = transfer.guestOutputs; }
@@ -681,7 +753,7 @@ class LinuxRuntime {
     // Web services inherit the dependency library only. They never implicitly
     // receive the user's project or folder mounts. Installers start empty.
     const imports = workspace && this.settings.allowInput && !install ? workspace : undefined;
-    const config = imports && !web && job.language !== 'tsx' ? await imports.config() : undefined;
+    const config = imports && !web && !job.mcp && job.language !== 'tsx' ? await imports.config() : undefined;
     const packages = await imports?.packages();
     if (packages) { request.packageKey = packages.key; }
     const loadPackages = packages !== undefined && this.packageCache !== packages.key;
@@ -761,6 +833,10 @@ class LinuxRuntime {
             return web.listen(stop);
           } };
         }
+        if (job.mcp) {
+          if (!this.pendingMcp.has(job.mcp)) { throw new RunCancelledError(); }
+          this.mcpSessions.add(job.mcp.id);
+        }
         json = await this.serial.runJob(signal, install ? PACKAGE_TIMEOUT_SECONDS : this.settings.timeoutSeconds,
           shared, JSON.stringify(request), output, launch);
       }
@@ -768,6 +844,13 @@ class LinuxRuntime {
       signal.check();
       const publishing = Date.now();
       try {
+        if (job.mcp) {
+          const reply = JSON.parse(json) as McpReceipt;
+          if (reply.error) { throw new ToolFailure('EXECUTION_FAILED', reply.error, 'inspect_result_before_retry'); }
+          if (request.packageKey && reply.mcp && !reply.mcp.error) { this.packageCache = request.packageKey; }
+          job.mcp.response = reply.mcp;
+          return { exitCode: 0, stdout: '', stderr: '', truncated: false };
+        }
         return await this.finishJob(json, request, transfer, signal, disk?.fd, files, workspace, snapshot, install, preview);
       } finally { metrics.publishMs = Date.now() - publishing; }
     } finally {

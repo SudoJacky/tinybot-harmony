@@ -1,3 +1,5 @@
+import { storedHeaders } from './McpCredentials';
+import { CredentialStore } from './CredentialStore';
 import { ToolFailure, toolHttpFailure } from '../model/ToolFailure';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
@@ -39,7 +41,7 @@ export class McpClient implements McpConnection {
   private initialized: boolean = false;
   private sequence: number = 0;
   constructor(server: McpServer) {
-    if (!supportedMcpAuth(server)) { throw new ToolFailure('NOT_CONFIGURED', t('当前版本不支持此 MCP 认证方式，请重新配置或升级应用。'), 'check_settings'); }
+    if (server.transport === 'stdio' || !supportedMcpAuth(server)) { throw new ToolFailure('NOT_CONFIGURED', t('当前版本不支持此 MCP 认证方式，请重新配置或升级应用。'), 'check_settings'); }
     this.server = server;
   }
 
@@ -73,11 +75,17 @@ export class McpClient implements McpConnection {
   }
   private async post(method: string, params: Object | undefined, cancellation: Cancellation, notification: boolean = false): Promise<Object> {
     cancellation.check();
-    const key = await McpOAuth.bearer({ url: this.server.url, authType: this.server.authType, credentialAlias: this.server.credentialAlias }); cancellation.check();
     const id = ++this.sequence;
     const body: RpcRequest = { jsonrpc: '2.0', id: notification ? undefined : id, method: method, params: params };
     const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': this.version };
-    if (key) { headers['Authorization'] = 'Bearer ' + key; }
+    if (this.server.authType === 'headers') {
+      const extra = storedHeaders(await new CredentialStore().read(this.server.credentialAlias));
+      for (const name of Object.keys(extra)) { headers[name] = extra[name]; }
+    } else {
+      const key = await McpOAuth.bearer({ url: this.server.url, authType: this.server.authType, credentialAlias: this.server.credentialAlias });
+      if (key) { headers['Authorization'] = 'Bearer ' + key; }
+    }
+    cancellation.check();
     if (this.session) { headers['Mcp-Session-Id'] = this.session; }
     // Cancellation notices must not acquire a new task after the user stopped the original call.
     const endTransfer = method === 'notifications/cancelled' ? async (): Promise<void> => {} : await NetworkTransfers.begin(cancellation);

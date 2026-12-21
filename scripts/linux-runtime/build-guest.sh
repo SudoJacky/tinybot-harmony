@@ -58,6 +58,7 @@ install -m 0755 "$here/guest-web.py" root/usr/bin/tinybot-web
 install -m 0644 "$here/guest-protocol.py" root/linux_protocol.py
 install -m 0644 "$here/guest-job.py" root/linux_job.py
 install -m 0644 "$here/guest-runner.py" root/linux_runner.py
+install -m 0644 "$here/guest-mcp.py" root/linux_mcp.py
 install -m 0644 "$here/guest-shell-task.py" root/linux_shell_task.py
 install -m 0644 "$here/guest-console.py" root/linux-console.py
 # Invoke the static emulator explicitly; the builder needs no binfmt registration.
@@ -113,13 +114,13 @@ fi
 # entire source of each standard library module at every interpreter start.
 chroot root /build-python /usr/bin/python3 -I -S -m compileall -q -f --invalidation-mode timestamp /usr/lib
 chroot root /build-python /usr/bin/python3 -I -S -m py_compile \
-  /linux-console.py /linux_runner.py /linux_job.py /linux_shell_task.py /linux_protocol.py
+  /linux-console.py /linux_runner.py /linux_mcp.py /linux_job.py /linux_shell_task.py /linux_protocol.py
 mv root/__pycache__/linux-console.*.pyc root/linux-console.pyc
 # Validate imports with the actual aarch64 interpreter before publishing the image.
 chroot root /build-python /usr/bin/python3 -I -B -c '
 import ctypes, importlib, os, socket, sys
 sys.path.insert(0, "/")
-import linux_runner
+import linux_runner, linux_mcp
 for module in sys.argv[1:]:
     importlib.import_module(module)
 for required in (ctypes.pythonapi.Py_Exit, os.memfd_create, os.pidfd_open, os.setns, os.unshare,
@@ -213,5 +214,5 @@ elif [[ -f "$out/react-starter.tar.gz" ]]; then
   unlink "$out/react-starter.tar.gz"
 fi
 install -m 0644 wheel-target.json "$out/wheel-target.json"
-install -m 0644 root.qcow2 "$out/root-v12-inputs.qcow2"
-sha256sum "$out/root-v12-inputs.qcow2" "$out/kernel"
+install -m 0644 root.qcow2 "$out/root-v13-mcp.qcow2"
+sha256sum "$out/root-v13-mcp.qcow2" "$out/kernel"

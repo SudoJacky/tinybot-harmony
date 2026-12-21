@@ -1,3 +1,4 @@
+import { McpDraft } from '../model/McpConfig';
 import { captureTurn } from '../model/ExperienceMetrics';
 import { CollaborationControls, CollaborationOptions, CollaborationThread, CollaborationOutput, CollaborationMessage, CollaborationTool } from '../model/DeviceCollaboration';
 import { commitBackupKeys } from './BackupKeyRestore';
@@ -41,7 +42,7 @@ import { SubagentArgs, SubagentOperations, SubagentTools, SHARED_TASK_GUIDE, SUB
 import { ToolFailure } from '../model/ToolFailure';
 import { TeamTools, TeamToolLane } from './TeamToolLane';
 import type { CompactionData } from '../model/Conversation';
-import { Attachment, MemoryEntry, MemoryScope, ProductivityData, defaultProductivity, validateAttachments, validateProductivity, supportedMcpAuth } from '../model/Productivity';
+import { Attachment, McpServer, MemoryEntry, MemoryScope, ProductivityData, defaultProductivity, validateAttachments, validateProductivity, supportedMcpAuth } from '../model/Productivity';
 import { defaultAssistantOptions } from '../model/AssistantOptions';
 import { validateMemorySuggestions } from '../model/MemorySuggestions';
 import { memoryContext, visibleMemories } from '../model/MemoryRecall';
@@ -2434,7 +2435,15 @@ export class SessionService {
     }).finally(async () => { await this.releaseArchive(previous); await this.releaseArchive(imported); });
   }
 
+  async mcpDraft(id: string): Promise<McpDraft> {
+    const server = this.data.productivity?.servers.find((item) => item.id === id);
+    if (!server) { throw new Error(t('服务列表已变更，请重新打开配置。')); }
+    return this.mcpSettings.draft(server);
+  }
+
   async changeMcp(request: McpSettingsCommand, cancellation: Cancellation): Promise<McpSettingsResult> {
+    // A probe does not edit settings and can be cancelled independently of the shared write queue.
+    if (request.action === 'test') { return this.applyMcp(request, cancellation); }
     let result: McpSettingsResult | undefined;
     const saved = await this.mutate(t("保存资料失败："), async () => {
       result = await this.applyMcp(request, cancellation);
@@ -2454,7 +2463,7 @@ export class SessionService {
       },
       test: (server, signal) => {
         if (!this.resources.testMcp) { throw new Error('MCP connection testing is unavailable.'); }
-        return this.resources.testMcp(server, signal);
+        return this.resources.testMcp(server, signal, this.workspaceId, this.active.id);
       },
       commit: async (extras, id, action, previous) => {
         if (!thread) {
@@ -2485,10 +2494,14 @@ export class SessionService {
     this.checkResourceMutation(thread, cancellation);
     if (request.action === 'list') {
       return JSON.stringify((this.data.productivity?.servers || []).map((item): McpSummary => ({
-        id: item.id, name: item.name, url: item.url, enabled: item.enabled,
+        id: item.id, name: item.name, transport: item.transport || 'http', url: item.url.split('?')[0], enabled: item.enabled,
         available: item.enabled && supportedMcpAuth(item) && !(thread.disabledMcpIds || []).includes(item.id),
-        auth: item.authType || (item.credentialAlias ? 'bearer' : 'none')
+        auth: item.transport === 'stdio' ? 'none' : item.authType || (item.credentialAlias ? 'bearer' : 'none')
       })));
+    }
+    const existing = this.data.productivity?.servers.find((item) => item.id === request.id);
+    if (existing && (existing.transport === 'stdio' || (existing.authType === 'headers' && request.action === 'save'))) {
+      throw new Error(t('请在 MCP 服务设置中管理此连接。'));
     }
     const command: McpSettingsCommand = { action: request.action, id: request.id, name: request.name,
       url: request.url, auth: request.auth, clientId: request.clientId };
@@ -2808,6 +2821,8 @@ export class SessionService {
   }
   private async commitPreferences(candidate: AppData, affectsContext: boolean = true): Promise<void> {
     const options = candidate.productivity?.options;
+    const previousServers = this.data.productivity?.servers || [];
+    const enteringReadOnly = options?.readOnly && !this.data.productivity?.options?.readOnly;
     const stop = options?.autoMemory === false || options?.readOnly === true;
     const reset = this.data.threads.some((item) => item.memorySnapshot !== undefined) &&
       JSON.stringify(candidate.productivity?.memories || []) !== JSON.stringify(this.data.productivity?.memories || []);
@@ -2821,6 +2836,16 @@ export class SessionService {
       this.data.config = candidate.config; this.data.extensions = candidate.extensions; this.data.productivity = candidate.productivity;
       this.refreshCompatibility();
     }, affectsContext);
+    const servers = new Map<string, McpServer>();
+    candidate.productivity?.servers.forEach((server) => { servers.set(server.id, server); });
+    for (const previous of previousServers) {
+      if (previous.transport !== 'stdio') { continue; }
+      const current = servers.get(previous.id);
+      if (!current || current.transport !== 'stdio' || current.credentialAlias !== previous.credentialAlias ||
+        (previous.enabled && !current.enabled) || enteringReadOnly) {
+        this.resources.closeMcp?.(previous.id);
+      }
+    }
     if (stop) {
       this.memoryRuntime?.abort();
       this.memoryRetryAt.clear(); this.reviewRequested.clear();

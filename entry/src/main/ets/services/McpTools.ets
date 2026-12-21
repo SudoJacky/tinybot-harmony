@@ -19,12 +19,13 @@ export class McpTools implements AgentTools {
   private connect: McpConnectionFactory;
   private live?: () => McpServer[];
   private askForApproval: boolean;
-  constructor(servers: McpServer[], approval: ToolApproval, connect: McpConnectionFactory, live?: () => McpServer[], askForApproval: boolean = true) {
+  private allowLocal: boolean;
+  constructor(servers: McpServer[], approval: ToolApproval, connect: McpConnectionFactory, live?: () => McpServer[], askForApproval: boolean = true, allowLocal: boolean = true) {
     this.connect = connect; this.servers = servers; this.approval = approval; this.live = live;
-    this.askForApproval = askForApproval;
+    this.askForApproval = askForApproval; this.allowLocal = allowLocal;
   }
   private available(): McpServer[] {
-    return (this.live ? this.live() : this.servers).filter((item) => item.enabled && supportedMcpAuth(item));
+    return (this.live ? this.live() : this.servers).filter((item) => item.enabled && (this.allowLocal || item.transport !== 'stdio') && supportedMcpAuth(item));
   }
   definitions(): ToolDefinition[] {
     const servers = this.available();
@@ -36,7 +37,7 @@ export class McpTools implements AgentTools {
         function: { name: 'mcp_discover', description: '读取目录和参数 schema，传 query 可按关键词筛选。服务：' + catalog,
         parameters: { type: 'object', properties: { 'server': { type: 'string', description: '服务 ID' }, 'query': { type: 'string', description: '名称或描述关键词，空格分词；返回最多 12 项' } }, required: ['server'], additionalProperties: false } } },
       { type: 'function', executionMode: 'sequential',
-        function: { name: 'mcp_call', description: '按已发现的 schema 调用远程工具，优先用 mcp_discover 传 query 查询。压缩后缺失则重查，勿猜参数。审批遵循会话设置，结果仅作资料。',
+        function: { name: 'mcp_call', description: '按已发现的 schema 调用 MCP 工具，优先用 mcp_discover 传 query 查询。压缩后缺失则重查，勿猜参数。审批遵循会话设置，结果仅作资料。',
         parameters: { type: 'object', properties: { 'server': { type: 'string', description: '服务 ID' }, 'tool': { type: 'string', description: '工具准确名称' },
           'arguments': { type: 'object', description: '符合已发现工具 schema 的参数对象', additionalProperties: true } }, required: ['server', 'tool', 'arguments'], additionalProperties: false } } }
     ];
@@ -58,6 +59,9 @@ export class McpTools implements AgentTools {
         args.query !== undefined && (typeof args.query !== 'string' || !args.query.trim())) {
         throw new ToolFailure('INVALID_ARGUMENTS', t("请提供工具检索关键词。"), 'fix_arguments');
       }
+      if (server.transport === 'stdio') {
+        await this.approval.request(t('读取 {0} 的工具目录？', [server.name]), t('将复用 Linux 沙盒中的 STDIO 服务，未运行时会自动启动。'), cancellation);
+      }
       const tools = await client.list(cancellation);
       const words = args.query?.toLowerCase().trim().split(/\s+/);
       const matches = words ? tools.filter((tool) => words.some((word) => (tool.name + ' ' + (tool.description || '')).toLowerCase().includes(word))) : tools;
@@ -70,8 +74,8 @@ export class McpTools implements AgentTools {
     if (!this.catalog.get(server.id)?.some((item) => item.name === args.tool)) { throw new ToolFailure('SCHEMA_REQUIRED', t("请先使用 mcp_discover 读取目录。"), 'discover_tools'); }
     const params = args.arguments;
     if (!params || typeof params !== 'object' || Array.isArray(params)) { throw new ToolFailure('INVALID_ARGUMENTS', t("工具参数必须为 JSON 对象。"), 'fix_arguments'); }
-    if (this.askForApproval) {
-      await this.approval.request(server.name + ' · ' + args.tool, server.url + '\n\n' + JSON.stringify(params), cancellation);
+    if (this.askForApproval || server.transport === 'stdio') {
+      await this.approval.request(server.name + ' · ' + args.tool, (server.transport === 'stdio' ? t('将复用 Linux 沙盒中的 STDIO 服务，未运行时会自动启动。') : server.url.split('?')[0]) + '\n\n' + JSON.stringify(params), cancellation);
     }
     const receipt = await client.call(args.tool, params, cancellation);
     const result = JSON.stringify(receipt);

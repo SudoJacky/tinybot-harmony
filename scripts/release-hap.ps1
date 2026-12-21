@@ -32,7 +32,7 @@ function Read-TinybotReleaseHap($Archive) {
     }
     foreach ($required in @('libs/arm64-v8a/libtinybot_sandbox.so', 'libs/arm64-v8a/libc++_shared.so',
         'libs/arm64-v8a/libqemu-system-aarch64-tci.so', 'resources/rawfile/linux/kernel',
-        'resources/rawfile/linux/root-v12-inputs.qcow2', 'resources/rawfile/linux/wheel-target.json',
+        'resources/rawfile/linux/root-v13-mcp.qcow2', 'resources/rawfile/linux/wheel-target.json',
         'resources/rawfile/linux/react-starter.tar.gz', 'resources/rawfile/linux-console/index.html',
         'ets/modules.abc', 'resources/rawfile/THIRD_PARTY_NOTICES.txt',
         'resources/rawfile/mermaid/mermaid.min.js.gz', 'resources/rawfile/interactive-web/three.bundle.js.gz',
@@ -43,7 +43,7 @@ function Read-TinybotReleaseHap($Archive) {
     $legacyNames = @('background.png', 'foreground.png', 'layered_image.json', 'startIcon.png',
         'team_employee_portraits.png', 'team_employee_portraits.webp')
     foreach ($entry in $Archive.Entries) {
-        if ($entry.FullName -like 'resources/rawfile/linux/*.qcow2' -and $entry.Name -ne 'root-v12-inputs.qcow2') {
+        if ($entry.FullName -like 'resources/rawfile/linux/*.qcow2' -and $entry.Name -ne 'root-v13-mcp.qcow2') {
             throw "Unexpected Linux guest image: $($entry.FullName)"
         }
         if ($entry.FullName -match '(?i)(\.(p12|p7b|pem|key|keystore)$|(^|/)(\.env|build-profile\.json5)$)') { throw "Unexpected sensitive file in HAP: $($entry.FullName)" }

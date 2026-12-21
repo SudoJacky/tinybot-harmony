@@ -6,6 +6,8 @@ const { ts, compileScript, createEtsLoader } = require('./arkts-test.cjs');
 const model = createEtsLoader({ decorators: true, globals: { $r: key => key } });
 const { t } = model('model/I18n');
 const { defaultProductivity, validateProductivity } = model('model/Productivity');
+const { McpEditorViewModel } = model('viewmodel/McpEditorViewModel');
+const { blankMcp, MCP_MASK } = model('model/McpConfig');
 const { ProviderEditorViewModel } = model('viewmodel/ProviderEditorViewModel');
 const { findSettings, SETTINGS_SHORTCUTS, SHORTCUT_LABELS, GUIDE_SETTINGS } = model('model/SettingsSearch');
 function controller(name, names, globals = {}, className = name) {
@@ -25,16 +27,16 @@ function controller(name, names, globals = {}, className = name) {
   return sandbox.exports.Page;
 }
 const ui = { getHostContext: () => ({}), getFocusController: () => ({ clearFocus() {} }), getPromptAction: () => ({ showToast() {} }) };
-const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'locked', 'openEditor', 'snapshot', 'save', 'toast', 'projectScope', 'memories',
+const Forms = controller('ProductivityPanel', ['aboutToAppear', 'aboutToDisappear', 'reset', 'loadMcp', 'locked', 'openEditor', 'snapshot', 'save', 'toast', 'projectScope', 'memories',
   'matches', 'supplied', 'filtered', 'split', 'search', 'searchKey', 'selectFilter', 'memoryRows', 'memoryCard', 'requestClose', 'formState', 'focusField'],
-  { validateProductivity, confirmEditorDiscard: model('common/EditorDiscard').confirmEditorDiscard, memoryPattern: model('model/ConversationNavigation').memoryPattern,
+  { McpEditorViewModel, validateProductivity, confirmEditorDiscard: model('common/EditorDiscard').confirmEditorDiscard, memoryPattern: model('model/ConversationNavigation').memoryPattern,
     SCOPE_WIDTH: 296, Space: { xl: 24, page: 16 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 27 },
     If: { create() {}, pop() {} }, ForEach: { create() {}, pop() {} }, memoryExcerpt: model('model/ConversationNavigation').memoryExcerpt,
     Edge: { Top: 'top' }, Motion: { swap: (ui, strength, desktop, shift) => { shift(strength); shift(0); } },
     appliesToMemoryScope: model('model/Productivity').appliesToMemoryScope, util: { generateRandomUUID: () => 'new-record' } });
 function form(app, tab, entryId = '') {
   const closed = [];
-  const value = Object.assign(new Forms(), { app, tab, entryId, editorOnly: true, busy: false,
+  const value = Object.assign(new Forms(), { app, tab, entryId, editorOnly: true, mcp: new McpEditorViewModel(), busy: false,
     appearance: {}, memoryQuery: '', cancellation: { cancel() { this.cancelled = true; } },
     getUIContext: () => ui, onClose: warning => closed.push(warning) });
   value.aboutToAppear(); return { value, closed };
@@ -209,13 +211,11 @@ function form(app, tab, entryId = '') {
   // ArkUI calls createOrGetNode on the view bound to attributeModifier.
   const widget = new Proxy({}, { get: () => () => {} });
   const fields = [];
-  const Editor = controller('ProductivityPanel', ['scrollingFields'], {
-    Scroll: widget, Column: widget, If: widget, Row: widget, Text: widget, Toggle: widget,
-    BarState: {}, Alignment: {}, Space: {}, InputType: {}, Radius: {}, Font: {}, ToggleType: {},
-    Motion: { rise() {} }, systemMaterialAttribute() {}, Styles: { input: 'input' },
+  const Editor = controller('McpFormFields', ['field'], {
+    InputType: { Normal: 0, URL: 1, Password: 2 }, CopyOptions: {}, Radius: {}, MCP_MASK, Styles: { input: 'input' },
     TextInput: {
-      create() {}, fontFamily() {}, defaultFocus() {}, type() {}, onKeyEvent() {}, maxLength() {},
-      backgroundColor() {}, border() {}, transition() {}, onChange() {},
+      create() {}, fontFamily() {}, defaultFocus() {}, type() {}, accessibilityText() {}, showPasswordIcon() {}, padding() {},
+      backgroundColor() {}, border() {}, borderRadius() {}, onChange() {}, onAppear() {}, onFocus() {}, onBlur() {}, copyOption() {},
       id(id) { fields.push({ id }); },
       attributeModifier(style) { 'use strict'; this.createOrGetNode().style = style; },
       height(height) { fields.at(-1).height = height; }
@@ -223,14 +223,35 @@ function form(app, tab, entryId = '') {
   });
   for (const desktop of [false, true]) {
     fields.length = 0;
-    Object.assign(new Editor(), { tab: 'mcp', desktop, noAuth: false, appearance: {}, error: '',
-      fieldLabel() {}, observeComponentCreation2: render => render(1, true),
-      ifElseBranchUpdateFunction: (_, render) => render(), createOrGetNode: () => fields.at(-1)
-    }).scrollingFields();
-    assert.deepEqual(fields, ['productivity-name', 'mcp-url', 'mcp-token'].map(id =>
-      ({ id, style: 'input', height: desktop ? 42 : 48 })));
+    const editor = Object.assign(new Editor(), { desktop, appearance: {},
+      observeComponentCreation2: render => render(1, true), createOrGetNode: () => fields.at(-1)
+    });
+    const ids = ['productivity-name', 'mcp-url', 'mcp-token', 'mcp-command', 'mcp-arg-1', 'mcp-env-2', 'mcp-cwd'];
+    for (const id of ids) editor.field(id, id, () => '', '', () => {}, id === 'mcp-token' ? 2 : 0);
+    assert.deepEqual(fields, ids.map(id => ({ id, style: 'input', height: desktop ? 42 : 48 })));
   }
   console.log('PASS MCP editor input modifiers retain the ArkUI view on phone and desktop');
+
+  // Replay a child update during the route's exit, after the parent has released all drafts.
+  const Panel = controller('McpEditorPanel', ['formFields'], { If: widget, ForEach: widget, McpFormFields: class {} });
+  const batchEditor = new McpEditorViewModel();
+  batchEditor.start([]); batchEditor.showJson();
+  batchEditor.input(JSON.stringify({ mcpServers: { one: { command: 'a' }, two: { command: 'b' }, three: { command: 'c' } } }));
+  batchEditor.showForm(); batchEditor.current = 2;
+  const departing = batchEditor.forms[2];
+  let finalProps, updateChild;
+  Object.assign(new Panel(), { editor: batchEditor, ifElseBranchUpdateFunction() {},
+    observeComponentCreation2(update, element) {
+      if (element === widget) update(1, false);
+      else updateChild = update;
+    },
+    forEachUpdateFunction(_id, rows, render) { rows.forEach(render); },
+    updateStateVarsOfChildByElmtId(_id, props) { finalProps = props; }
+  }).formFields();
+  batchEditor.dispose(); updateChild(2, false);
+  assert.equal(finalProps.form, departing);
+  assert.equal(finalProps.form.name, 'three');
+  console.log('PASS a departing batch editor never looks up an obsolete form index');
 
   const library = new Forms();
   const scrolls = [];
@@ -287,19 +308,20 @@ function form(app, tab, entryId = '') {
 
   const app = { busy: false, active: { id: 'chat' }, productivity: defaultProductivity(), error: 'disk unavailable' };
   app.productivity.servers.push({ id: 'server', name: 'MCP', url: 'https://example.com/mcp', credentialAlias: 'saved-alias', enabled: true });
+  app.mcpDraft = async id => ({ ...blankMcp(), name: 'MCP', url: 'https://example.com/mcp', auth: 'bearer', token: MCP_MASK });
   let fail = true;
   app.saveProductivity = async data => { if (fail) return false; app.productivity = data; return true; };
   app.productivity.memories.push({ id: 'existing-memory', content: 'previous preference', threadId: '', updatedAt: 1 });
   for (const tab of ['memory', 'mcp']) {
     let close, confirmation, refocused;
     const closed = [];
-    const form = Object.assign(new Forms(), { desktop: true, editorOnly: true, tab, app, busy: false,
+    const form = Object.assign(new Forms(), { desktop: true, editorOnly: true, tab, app, busy: false, mcp: new McpEditorViewModel(), cancellation: {},
       entryId: tab === 'mcp' ? 'server' : 'existing-memory', appearance: {}, onReady: callback => { close = callback; },
       getUIContext: () => ({ showAlertDialog: options => { confirmation = options; },
         getFocusController: () => ({ requestFocus: id => { refocused = id; } }) }), onClose: x => closed.push(x) });
-    form.aboutToAppear();
+    form.aboutToAppear(); await new Promise(setImmediate);
     if (tab === 'memory') { form.scope = 'thread'; }
-    else { form.token = 'test-input'; assert.ok(!form.formState().includes(form.token)); }
+    else { form.mcp.forms[0].token = 'test-input'; form.mcp.changed(); assert.ok(!form.formState().includes('test-input')); }
     form.busy = true; close(); assert.ok(!confirmation);
     form.busy = false; close(); assert.ok(confirmation);
     confirmation.primaryButton.action(); assert.equal(refocused, undefined);
@@ -307,11 +329,11 @@ function form(app, tab, entryId = '') {
     assert.equal(refocused, tab === 'memory' ? 'productivity-content' : undefined);
     refocused = undefined; close();
     assert.deepEqual(closed, []);
-    assert.equal(tab === 'mcp' ? form.token : form.scope, tab === 'mcp' ? 'test-input' : 'thread');
+    assert.equal(tab === 'mcp' ? form.mcp.forms[0].token : form.scope, tab === 'mcp' ? 'test-input' : 'thread');
     confirmation.secondaryButton.action(); confirmation.onDidDisappear();
     assert.equal(refocused, undefined);
     assert.deepEqual(closed, ['']);
-    form.aboutToAppear();
+    form.aboutToAppear(); await new Promise(setImmediate);
     confirmation = undefined; close();
     assert.ok(!confirmation);
     assert.deepEqual(closed, ['', '']);
@@ -345,16 +367,19 @@ function form(app, tab, entryId = '') {
   list.value.openEditor('server');
   assert.equal(route.tab, 'mcp'); assert.equal(route.id, 'server');
   const mcp = form(app, 'mcp', 'server');
-  assert.equal(mcp.value.noAuth, false); assert.equal(mcp.value.token, '');
+  await new Promise(setImmediate);
+  assert.equal(mcp.value.mcp.forms[0].auth, 'bearer'); assert.equal(mcp.value.mcp.forms[0].token, MCP_MASK);
   const requests = [];
   app.changeMcp = async request => { requests.push(request); return { warning: 'credential cleanup pending' }; };
   await mcp.value.save();
-  assert.equal(requests[0].auth, 'keep'); assert.equal(requests[0].token, undefined);
+  assert.equal(requests[0].edits[0].id, 'server'); assert.equal(requests[0].edits[0].draft.token, MCP_MASK);
   returned(mcp.closed[0]); assert.equal(list.value.error, 'credential cleanup pending');
-  mcp.value.token = 'test-only-token'; await mcp.value.save();
-  assert.equal(requests[1].auth, 'bearer'); assert.equal(mcp.value.token, '');
-  mcp.value.token = 'discarded-test-token'; mcp.value.aboutToDisappear();
-  assert.equal(mcp.value.token, ''); assert.equal(mcp.value.cancellation.cancelled, true);
+  mcp.value.mcp.forms[0].token = 'test-only-token'; mcp.value.mcp.changed(); await mcp.value.save();
+  assert.equal(requests[1].edits[0].draft.auth, 'bearer'); assert.equal(requests[1].edits[0].draft.token, 'test-only-token');
+  mcp.value.mcp.showJson(); assert.match(mcp.value.mcp.text, /test-only-token/);
+  mcp.value.aboutToDisappear();
+  assert.equal(mcp.value.mcp.forms[0].token, ''); assert.equal(mcp.value.mcp.text, '');
+  assert.equal(mcp.value.mcp.choices.length, 0); assert.equal(mcp.value.cancellation.cancelled, true);
   console.log('PASS MCP saved-credential retention, warning return and raw-token disposal');
 
   const Provider = controller('ProviderEditorPanel', ['aboutToAppear', 'aboutToDisappear', 'locked', 'discover', 'refreshCatalog',

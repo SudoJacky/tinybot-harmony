@@ -722,6 +722,29 @@ async function test(name, run) {
     } finally { fileIo.fsync = fsync; }
     assert.deepEqual(fs.readdirSync(nativePath(root)), ['job.xlsx']);
   });
+  await test('MCP custom headers stay scoped to the endpoint on initialization and discovery', async () => {
+    const custom = { ...server, authType: 'headers', credentialAlias: 'private-headers' };
+    secrets.set(custom.credentialAlias, JSON.stringify({ 'X-Client': 'native-fixture', Authorization: 'Bearer private-token' }));
+    calls.length = 0;
+    httpScript = req => {
+      const body = JSON.parse(req.options.extraData);
+      assert.equal(req.options.maxRedirects, 0);
+      assert.equal(req.options.header['X-Client'], 'native-fixture');
+      assert.equal(req.options.header.Authorization, 'Bearer private-token');
+      assert.equal(req.options.header['Content-Type'], 'application/json');
+      if (body.method === 'initialize') respond(req, { protocolVersion: '2025-06-18' });
+      else if (body.method === 'notifications/initialized') req.callback(null, 202);
+      else respond(req, { tools: [] });
+    };
+    assert.equal((await new McpClient(custom).list(new Cancellation())).length, 0);
+    assert.equal(calls.length, 3);
+    for (const header of [{ host: 'other.invalid' }, { 'X-Test': 'one\r\ntwo' }, { 'mcp-session-id': 'fake' }]) {
+      secrets.set(custom.credentialAlias, JSON.stringify(header));
+      await assert.rejects(new McpClient(custom).list(new Cancellation()));
+      assert.equal(calls.length, 3);
+    }
+    secrets.delete(custom.credentialAlias);
+  });
   await test('MCP initializes, negotiates session headers, reads JSON/SSE and paginates',async()=>{
     calls.length=0;httpScript=req=>{ const body=JSON.parse(req.options.extraData);
       assert.equal(req.options.maxRedirects,0);assert.equal(req.options.header.Authorization,'Bearer fixture-secret');

@@ -64,7 +64,7 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '腾讯知识库 Tencent IMA OpenAPI Client ID API Key' },
   { id: 'browser-enabled', section: 'tools', title: '应用内浏览器', keywords: '浏览器权限 接管 web browser' },
   { id: 'open-skills', section: 'tools', title: '技能', route: 'skills', keywords: 'Skills 技能市场 SkillHub Skill Market', requiresEditable: true },
-  { id: 'open-mcp', section: 'tools', title: 'MCP 服务', route: 'productivity', param: 'mcp', keywords: '工具服务器 server', requiresEditable: true },
+  { id: 'open-mcp', section: 'tools', title: 'MCP 服务', route: 'productivity', param: 'mcp', keywords: '工具服务器 server JSON STDIO Streamable HTTP', requiresEditable: true },
   { id: 'open-appearance', section: 'appearance', title: '界面与外观', route: 'appearance',
     keywords: '外观 个性化 appearance personalization' },
   { id: 'appearance-mode', section: 'appearance', group: '界面与外观', title: '明暗模式', route: 'appearance-choice', param: 'mode',

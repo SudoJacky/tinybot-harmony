@@ -16,7 +16,7 @@ export function toolTitle(name: string): string {
     'import_ima_links': t('导入链接到腾讯 ima'),
     'add_ima_reference': t('添加腾讯 ima 资料'),
     'query_life_panel': t('查看 Life Panel'), 'query_life_board': t('查看看板'),
-    'team_task_query': t('查看团队任务'), 'mcp_discover': t('查看远程工具'),
+    'team_task_query': t('查看团队任务'), 'mcp_discover': t('查看 MCP 工具'),
     'get_life_panel': t('查看卡片详情'),
     'get_life_panel_catalog': t('查看卡片组件规范'), 'list_life_panels': t('查看 Life Panel'), 'publish_life_panel': t('保存卡片'),
     'get_life_board': t('查看看板'), 'list_life_boards': t('查看看板'), 'manage_life_board': t('管理看板'), 'manage_life_panel_task': t('管理卡片任务'),
@@ -35,7 +35,7 @@ export function toolTitle(name: string): string {
     'find_files': t('查找文件'), 'read_file_lines': t('读取文件片段'), 'read_attachment': t('读取附件'), 'search_file_content': t('搜索文件内容'),
     'write_file': t('写入文件'), 'edit_file': t('编辑文件'), 'generate_image': t('生成图片'), 'image_gen': t('生成图片'),
     'view_image': t('查看图片'),
-    'tool_search': t('查找可用工具'), 'mcp_call': t('调用远程工具'), 'mcp_list_tools': t('查看远程工具'), 'mcp_search_tools': t('搜索远程工具'),
+    'tool_search': t('查找可用工具'), 'mcp_call': t('调用 MCP 工具'), 'mcp_list_tools': t('查看 MCP 工具'), 'mcp_search_tools': t('搜索 MCP 工具'),
     'execute_code': t('执行代码'), 'run_job': t('执行代码'), 'run_linux': t('运行 Linux 脚本'),
     'linux_packages': t('工作区依赖'),
     'orchestrate': t('编排工具'), 'publish_data_view': t('生成图表'),
@@ -58,7 +58,7 @@ export function toolGroupTitle(id: string): string {
     'memory': t('长期记忆'), 'subagents': t('子智能体'), 'shared-tasks': t('共享任务板'),
     'research': t('资料与检索'), 'execution': t('执行与协作'), 'extensions': t('MCP 服务'),
     'user-input': t('信息确认'), 'plan': t('任务计划'), 'team': t('共享任务板'), 'preview': t('预览与图表'),
-    'file-delivery': t('文件交付'), 'image-generation': t('生成图片'), 'skill-manage': t('Skills 管理'), 'mcp': t('MCP 远程工具'), 'mcp-manage': t('MCP 服务管理')
+    'file-delivery': t('文件交付'), 'image-generation': t('生成图片'), 'skill-manage': t('Skills 管理'), 'mcp': t('MCP 工具'), 'mcp-manage': t('MCP 服务管理')
   };
   return titles[id] || id;
 }
@@ -73,7 +73,7 @@ export function toolCapabilityDescription(id: string): string {
     'preview': t('发布交互预览、图表和数据表格'), 'file-delivery': t('展示可预览、分享和导出的文件'),
     'image-generation': t('用配置的图片模型生成或编辑图片'),
     'skill-read': t('查看 Skills 目录并读取使用说明'),
-    'skill-manage': t('安装、更新和管理 Skills'), 'mcp': t('发现并调用已配置的远程工具'),
+    'skill-manage': t('安装、更新和管理 Skills'), 'mcp': t('发现并调用已配置的 MCP 工具'),
     'mcp-manage': t('配置和管理 MCP 服务'), 'memory': t('维护长期记忆和自动记忆整理')
   };
   return descriptions[id] || '';

@@ -225,6 +225,9 @@ async function main() {
 
   // Exercise the actual MCP parser with split JSON-RPC data and a server that never closes its stream.
   atApi(20);
+  cache.set(path.resolve(root, 'services/CredentialStore.ets'), { CredentialStore: class {
+    async read() { throw new Error('Unexpected custom header lookup'); }
+  } });
   cache.set(path.resolve(root, 'services/McpOAuth.ets'), { McpOAuth: { bearer: async () => 'fixture-token' } });
   const { McpClient } = load('services/McpClient');
   const { Cancellation } = load('services/Cancellation');

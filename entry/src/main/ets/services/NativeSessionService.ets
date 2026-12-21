@@ -29,6 +29,8 @@ import { LiveResources, McpRequest } from '../model/ResourceManagement';
 import { SkillData, SkillFile } from '../model/Skills';
 import { common } from '@kit.AbilityKit';
 import { prepareNativeMcp } from './NativeResourceSetup';
+import { McpConnection } from './McpConnection';
+import { McpStdioClient } from './McpStdioClient';
 import { McpClient } from './McpClient';
 import { SkillInstaller } from './SkillInstaller';
 import { nativeSkillHub } from './NativeSkillHub';
@@ -241,8 +243,8 @@ export class NativeSessionResources implements SessionResources {
       }
     }
     if (productivity) {
-      groups.push(new McpTools(productivity.servers, this.approval, (server) => new McpClient(server),
-        live ? () => live.servers() : undefined, live?.askForToolApproval !== false));
+      groups.push(new McpTools(productivity.servers, this.approval, (server) => this.mcpClient(server, workspaceId || id, id),
+        live ? () => live.servers() : undefined, live?.askForToolApproval !== false, productivity.options?.readOnly !== true));
     }
     return new RuleTools(new ToolSet(groups), productivity?.options?.readOnly === true);
   }
@@ -271,7 +273,14 @@ export class NativeSessionResources implements SessionResources {
   prepareMcp(server: McpServer, request: McpRequest, cancellation: Cancellation, confirm: boolean = true): Promise<McpServer> {
     return prepareNativeMcp(server, request, this.approval, this.context, cancellation, confirm);
   }
-  async testMcp(server: McpServer, cancellation: Cancellation): Promise<number> { return (await new McpClient(server).list(cancellation)).length; }
+  private mcpClient(server: McpServer, workspaceId: string, threadId: string): McpConnection {
+    if (server.transport !== 'stdio') { return new McpClient(server); }
+    return new McpStdioClient(server, this.context, { id: workspaceId, project: workspaceId !== threadId, threadId: threadId });
+  }
+  closeMcp(id: string): void { linuxRuntime.closeMcp(id); }
+  async testMcp(server: McpServer, cancellation: Cancellation, workspaceId: string, threadId: string): Promise<number> {
+    return (await this.mcpClient(server, workspaceId, threadId).list(cancellation)).length;
+  }
 }
 
 // Native composition root. The session service can also run with an in-memory repository/model.

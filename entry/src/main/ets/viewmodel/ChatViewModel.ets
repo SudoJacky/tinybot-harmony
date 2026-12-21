@@ -1,3 +1,4 @@
+import { McpDraft } from '../model/McpConfig';
 import { Diagnostics } from '../model/Diagnostics';
 import { ProjectData } from '../model/Project';
 import { SharedFolder } from '../model/SharedFolders';
@@ -446,6 +447,7 @@ export class ChatViewModel {
     this.searchRevision++;
   }
 
+  mcpDraft(id: string): Promise<McpDraft> { return this.requireSession().mcpDraft(id); }
   changeMcp(request: McpSettingsCommand, cancellation: Cancellation): Promise<McpSettingsResult> { return this.requireSession().changeMcp(request, cancellation); }
   saveProductivity(value: ProductivityData): Promise<boolean> { return this.requireSession().saveProductivity(value); }
   saveImageGeneration(value?: ImageGenerationConfig): Promise<boolean> { return this.requireSession().saveImageGeneration(value); }

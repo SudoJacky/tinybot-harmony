@@ -5,8 +5,8 @@ import { Cancellation } from './Cancellation';
 import { writeBytes } from './FileBytes';
 import { copyLinuxBytes } from './LinuxExchange';
 
-const NAMES: string[] = ['kernel', 'root-v12-inputs.qcow2'];
-const CACHE: string = '/tinybot-linux-assets-v12-inputs';
+const NAMES: string[] = ['kernel', 'root-v13-mcp.qcow2'];
+const CACHE: string = '/tinybot-linux-assets-v13-mcp';
 
 export function linuxImageSize(context: common.Context): number {
   let size = 0;

@@ -51,6 +51,7 @@ const suites = {
     'test-huawei-account.cjs',
     'test-interactive-ui.cjs',
     'test-liquid-toggle.cjs',
+    'test-mcp-config.cjs',
     'test-memory.cjs',
     'test-mail.cjs',
     'test-panel-presentation.cjs',

@@ -36,6 +36,7 @@ export interface PromptTemplate {
 }
 
 export interface McpServer {
+  transport?: string;
   authType?: string;
   id: string;
   name: string;
@@ -52,7 +53,16 @@ export interface ProductivityData {
   servers: McpServer[];
 }
 
-export function supportedMcpAuth(server: McpServer): boolean { return server.authType === undefined || server.authType === 'oauth'; }
+export function supportedMcpAuth(server: McpServer): boolean {
+  if (server.transport === 'stdio') { return !!server.credentialAlias && server.authType === undefined; }
+  return (!server.transport || server.transport === 'http') &&
+    (server.authType === undefined || server.authType === 'oauth' ||
+      ((server.authType === 'headers' || server.authType === 'bearer') && !!server.credentialAlias));
+}
+
+export function mcpHttps(url: string): boolean {
+  return typeof url === 'string' && /^https:\/\/[^\s/?#@\\]+(?:[/?][^\s#\\]*)?$/.test(url);
+}
 
 export function defaultProductivity(): ProductivityData { return { memories: [], servers: [], templates: [] }; }
 
@@ -89,7 +99,7 @@ function validAttachmentStorage(item: Attachment): boolean {
 export function validateProductivity(data: ProductivityData): void {
   if (data?.options) { validateAssistantOptions(data.options); }
   if (!data || !Array.isArray(data.memories) || !Array.isArray(data.templates) || !Array.isArray(data.servers) ||
-    data.memories.length > 100 || data.templates.length > 100 || data.servers.length > 10) { throw new Error(t("助手资料数量或格式无效。")); }
+    data.memories.length > 100 || data.templates.length > 100) { throw new Error(t("助手资料数量或格式无效。")); }
   const ids = new Set<string>();
   for (const memory of data.memories) {
     if (!memory || typeof memory.id !== 'string' || ids.has('m' + memory.id) || typeof memory.content !== 'string' ||
@@ -113,7 +123,8 @@ export function validateProductivity(data: ProductivityData): void {
     if (server?.authType !== undefined && !isConfigurationName(server.authType)) { throw new Error(t("MCP 认证类型无效。")); }
     if (!server || !/^[a-zA-Z0-9-]{1,80}$/.test(server.id) || ids.has('s' + server.id) ||
       typeof server.name !== 'string' || !server.name.trim() || server.name.length > 40 ||
-      typeof server.url !== 'string' || !/^https:\/\/[^\s/?#@\\]+(?:\/[^\s#\\]*)?$/.test(server.url) ||
+      server.transport !== undefined && !isConfigurationName(server.transport) ||
+      (server.transport === 'stdio' ? server.url !== '' : !mcpHttps(server.url)) ||
       typeof server.enabled !== 'boolean' || typeof server.credentialAlias !== 'string') {
       throw new Error(t("MCP 服务需要名称和 HTTPS 地址（不含账号或片段）。"));
     }

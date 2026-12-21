@@ -62,7 +62,7 @@ export async function prepareBackupConnections(root: string, local: AppData, can
     for (const item of connections?.mcp || []) {
       const id = candidate.serverIds.get(item.server.id), server = candidate.data.productivity?.servers.find((entry) => entry.id === id);
       if (!server || (local.productivity?.servers || []).some((entry) => entry.id === id)) { continue; }
-      if (server.url !== item.server.url) { throw new Error('MCP backup scope mismatch'); }
+      if (server.url !== item.server.url || server.transport !== item.server.transport) { throw new Error('MCP backup scope mismatch'); }
       server.credentialAlias = 'tinybot-mcp-' + util.generateRandomUUID(); aliases.push(server.credentialAlias);
       await vault.write(server.credentialAlias, item.secret); server.authType = item.server.authType; server.enabled = item.server.enabled;
     }

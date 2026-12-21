@@ -32,7 +32,7 @@ export interface LiveResources {
   skills: () => SkillData[];
   servers: () => McpServer[];
 }
-export interface McpSummary { id: string; name: string; url: string; enabled: boolean; available: boolean; auth: string; }
+export interface McpSummary { id: string; name: string; transport: string; url: string; enabled: boolean; available: boolean; auth: string; }
 
 // Shared by settings and chat. Work on detached candidates; callers own the durable commit.
 export function saveSkillCandidate(settings: ExtensionSettings, original: string, document: string,

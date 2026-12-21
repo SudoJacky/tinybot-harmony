@@ -48,7 +48,8 @@ export interface SessionResources {
   installSkill?(source: string, paths: string[], cancellation: Cancellation): Promise<SkillData>;
   skillHub?: SkillHub;
   prepareMcp?(server: McpServer, request: McpRequest, cancellation: Cancellation, confirm?: boolean): Promise<McpServer>;
-  testMcp?(server: McpServer, cancellation: Cancellation): Promise<number>;
+  closeMcp?(id: string): void;
+  testMcp?(server: McpServer, cancellation: Cancellation, workspaceId: string, threadId: string): Promise<number>;
   reportResources?(event: string, fields?: LogFields): void;
   configureProviders(profiles: ProviderProfile[]): void;
   reportError(event: string, error: Error | string, fields?: LogFields): void;
