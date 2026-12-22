@@ -22,6 +22,19 @@
 | Ollama | chat-completions | 需填写手机可访问的服务器地址 | 需填写服务器上已安装的模型 |
 | 自定义兼容服务 | chat-completions | 需填写 HTTPS 地址 | 需手动填写 |
 
+在 **添加模型服务** 中，还可以选择中转和订阅渠道。下表中的预设都使用 Chat Completions。点 **获取 API Key** 打开对应平台，在 Tinybot 中填入该平台签发的密钥。使用中转服务时，保留模型 ID 中的厂商前缀。
+
+| 渠道 | 默认服务地址 | 默认模型 |
+| --- | --- | --- |
+| [OpenRouter](https://openrouter.ai/docs/faq) | `https://openrouter.ai/api/v1` | `deepseek/deepseek-v4.1-flash` |
+| [硅基流动（中国站）](https://docs.siliconflow.cn/docs/api/chat-completions-post) | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V4-Flash` |
+| [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-chat-completions) | `https://ai-gateway.vercel.sh/v1` | `openai/gpt-5-mini` |
+| [OpenCode Go](https://opencode.ai/docs/console/go/) | `https://opencode.ai/inference/go/openai/v1` | `glm-5.3-flash` |
+| [Command Code](https://commandcode.ai/docs/provider) | `https://api.commandcode.ai/provider/v1` | `deepseek/deepseek-v4.1-flash` |
+| [OpenDesign](https://router.open-design.ai/docs/quickstart/) | `https://amr-link.open-design.ai/v1` | `deepseek-v4.1-flash` |
+
+OpenCode Go 面向编程任务，模型权限受工作区隐私设置影响，超额后是否扣除余额取决于工作区设置。Command Code 的 Go 套餐不含 API 权限，请使用支持 API 的套餐或按量余额。OpenDesign 的 API 和应用共用工作区额度。Tinybot 在向 OpenCode Go 和 Command Code 官方接口发送模型请求时会附带稳定的会话 ID，便于服务商对同一对话复用缓存。
+
 预设只是填写入口，不代表账号已经开通对应模型。选择内置预设会带入默认地址与模型，自定义兼容服务保留当前草稿。可保存多份服务配置，每份独立管理协议、地址、密钥、模型列表、上下文窗口与启停状态。每段对话独立选择模型，也可设置新会话默认模型；删除或停用服务后会话会提示重新选择，不自动切换其他服务。
 
 平板与 2in1 上，对话输入区右下角的模型按钮会直接展开模型菜单：按服务分组列出可用模型，当前模型带勾选，模型较多时可在菜单内搜索；选择后立即生效并关闭菜单，草稿、附件和正在生成的回答都不受影响。推理强度仍在输入区的强度芯片中单独调整。手机上仍从标题栏进入“选择模型”页。
@@ -78,9 +91,17 @@
 
 想知道这个账号还剩多少钱，或者某个 Key 的额度是不是用完了，可以在「设置 → 模型与服务」打开那份模型服务，找到「余额与额度」。
 
-1. 点「余额查询设置」，按服务方的接口选择方式。DeepSeek 官方地址可用「自动（DeepSeek）」。中转服务要看它用的是 Sub2API 还是 New API。New API 还分「Key 额度」和「账户余额」，它们问的是两件事。
+1. 点「余额查询设置」，按服务方的接口选择方式。DeepSeek、OpenRouter、Vercel AI Gateway 和 OpenCode Go 官方预设可用「自动匹配服务地址」。其他中转服务可按站点类型选择 Sub2API 或 New API。
 2. 按页面提示填写这类查询需要的信息。如果服务方单独发了查询凭据，填在「余额查询专用凭据」里。有些服务支持自定义查询，需要根据对方提供的接口说明填写同域名的 GET 路径，以及响应 JSON 里对应的金额字段。服务商没有提供查询接口时，可以直接去它的控制台看余额。
 3. 点「查询 / 刷新余额」查看结果，改过服务配置要记得点「保存更改」。以后想在生活看板里放一张余额卡片，也先在这里把对应服务的查询配好。
+
+| 渠道 | 查询内容 |
+| --- | --- |
+| [OpenRouter](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) | 默认显示账户余额和有效赠送余额。组织账户需要管理密钥或管理员创建的密钥，可用专用查询凭据。选择「OpenRouter · Key 额度」可单独查看查询所用密钥的消费限额。 |
+| [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api) | 团队余额、Token Pass 剩余额度和适用的 5 小时额度分别显示。服务暂时读不到的额度会显示为「未返回额度」。 |
+| [OpenCode Go](https://opencode.ai/docs/console/go/) | 5 小时、每周、每月分别显示剩余百分比和重置时间。工作区按量余额请到控制台查看。 |
+| [Command Code](https://commandcode.ai/docs/resources/usage-limits) | 手动选择「Command Code（实验性）」。显示月度剩余、充值和赠送 credits，以及适用的 5 小时和每周限额。使用的 Alpha 接口可能变更。 |
+| [硅基流动](https://docs.siliconflow.cn/docs/release-notes/overview?release=api-service-adjustment-userinfo-endpoint-deprecation)、[OpenDesign](https://open-design.ai/zh/help/faq/) | 目前通过「前往控制台查看余额与额度」在浏览器中查看。 |
 
 「账户余额」由服务商返回，「设置 → Token 用量」统计的是本机发起的请求。比如同一个账号还在电脑上使用，账户余额会受电脑上的消费影响，而手机的用量页只记录手机上的请求。
 

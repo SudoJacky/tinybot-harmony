@@ -1,6 +1,7 @@
 import { t } from '../model/I18n';
 import { ProviderDraft } from './ProfileSettings';
 import { ProviderProfile } from '../model/ProviderProfiles';
+import { COMMAND_CODE_URL, OPENCODE_GO_URL, OPENROUTER_URL, VERCEL_GATEWAY_URL } from '../model/Provider';
 import { ListedModel, modelLimits, modelMedia, modalityIncludes } from '../model/ModelMetadata';
 import { contextualError, parseServiceJson } from '../model/DetailedError';
 import { Diagnostics } from '../model/Diagnostics';
@@ -19,7 +20,15 @@ interface ProviderModalities {
 }
 interface ListedImageCapability { supported?: boolean; }
 interface ListedCapabilities { image_input?: ListedImageCapability; }
+interface ModelModalities { input?: string[]; output?: string[]; }
+interface ModelLimit { context?: number; input?: number; output?: number; }
 interface ListedServiceModel extends ProviderModalities {
+  type?: string;
+  endpoints?: string[];
+  supported_endpoints?: string[];
+  modalities?: ModelModalities;
+  limit?: ModelLimit;
+  context_length?: number;
   architecture?: ProviderModalities;
   capabilities?: ListedCapabilities;
   id: string;
@@ -61,7 +70,7 @@ export async function discoverModels(draft: ProviderDraft, profiles: ProviderPro
     headers['Accept'] = 'application/json';
     const endpoint = root + '/models';
     const models = draft.protocol === 'gemini' ? await discoverGemini(endpoint, headers, signal) :
-      await discoverCompatible(endpoint, headers, draft.protocol === 'anthropic-messages', signal);
+      await discoverCompatible(root, headers, draft.protocol, signal);
     if (models.length === 0) { throw new Error(t('服务返回了空模型列表。')); }
     return models;
   } catch (error) {
@@ -98,8 +107,23 @@ async function discoverGemini(endpoint: string, headers: Record<string, string>,
   return Array.from(models.values());
 }
 
-async function discoverCompatible(endpoint: string, headers: Record<string, string>, anthropic: boolean,
+// These catalogs mix chat models with batch jobs, embeddings and other APIs.
+function supportsChat(item: ListedServiceModel, root: string): boolean {
+  if (root === OPENCODE_GO_URL) { return !item.type || item.type === 'chat'; }
+  if (root === VERCEL_GATEWAY_URL) { return !item.type || item.type === 'language'; }
+  if (root === COMMAND_CODE_URL && Array.isArray(item.supported_endpoints)) {
+    return item.supported_endpoints.includes('/chat/completions');
+  }
+  if (root === OPENROUTER_URL && Array.isArray(item.endpoints)) {
+    return item.endpoints.some((path: string) => typeof path === 'string' && path.endsWith('/chat/completions'));
+  }
+  return true;
+}
+
+async function discoverCompatible(root: string, headers: Record<string, string>, protocol: string,
   signal: Cancellation): Promise<ListedModel[]> {
+  const endpoint = root + '/models';
+  const anthropic = protocol === 'anthropic-messages';
   const models = new Map<string, ListedModel>();
   const pages = new Set<string>();
   let after = '';
@@ -109,21 +133,24 @@ async function discoverCompatible(endpoint: string, headers: Record<string, stri
     if (!parsed || !Array.isArray(parsed.data)) { throw new Error(t('服务未返回兼容的模型列表。')); }
     for (const item of parsed.data) {
       if (!item || typeof item.id !== 'string' || !item.id.trim() || item.id.length > 200) { continue; }
+      if (protocol === 'chat-completions' && !supportsChat(item, root)) { continue; }
       const id = item.id.trim();
       if (!models.has(id)) {
         const output = modelLimits(undefined, undefined, item.max_output_tokens)?.maxOutputTokens ??
-          (anthropic ? item.max_tokens : undefined);
+          (anthropic || root === VERCEL_GATEWAY_URL ? item.max_tokens : item.limit?.output);
         const inputText = modalityIncludes(item.input_modalities, 'text') ??
-          modalityIncludes(item.architecture?.input_modalities, 'text');
+          modalityIncludes(item.architecture?.input_modalities, 'text') ?? modalityIncludes(item.modalities?.input, 'text');
         const inputImage = modalityIncludes(item.input_modalities, 'image') ??
-          modalityIncludes(item.architecture?.input_modalities, 'image');
+          modalityIncludes(item.architecture?.input_modalities, 'image') ?? modalityIncludes(item.modalities?.input, 'image');
         const textOutput = modalityIncludes(item.output_modalities, 'text') ??
-          modalityIncludes(item.architecture?.output_modalities, 'text');
+          modalityIncludes(item.architecture?.output_modalities, 'text') ?? modalityIncludes(item.modalities?.output, 'text');
         const imageOutput = modalityIncludes(item.output_modalities, 'image') ??
-          modalityIncludes(item.architecture?.output_modalities, 'image');
+          modalityIncludes(item.architecture?.output_modalities, 'image') ?? modalityIncludes(item.modalities?.output, 'image');
         const reportedImage = anthropic ? item.capabilities?.image_input?.supported : undefined;
         const media = modelMedia(inputText, typeof reportedImage === 'boolean' ? reportedImage : inputImage, textOutput, imageOutput);
-        models.set(id, { id: id, limits: modelLimits(item.context_window, item.max_input_tokens, output), media: media });
+        const limits = modelLimits(item.context_window ?? item.context_length ?? item.limit?.context,
+          item.max_input_tokens ?? item.limit?.input, output);
+        models.set(id, { id: id, limits: limits, media: media });
       }
     }
     if (!anthropic || parsed.has_more !== true) { break; }

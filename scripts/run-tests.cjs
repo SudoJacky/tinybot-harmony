@@ -35,6 +35,7 @@ const suites = {
     'test-message-speed.cjs',
     'test-service-errors.cjs',
     'test-provider-balance.cjs',
+    'test-provider-channels.cjs',
     'test-conversation-export.cjs',
     'test-custom-tools.cjs',
     'test-linux-console.cjs',

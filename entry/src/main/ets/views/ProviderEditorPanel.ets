@@ -76,8 +76,7 @@ export struct ProviderEditorPanel {
     }));
   }
   private locked(): boolean { return this.app.sharedBusy || this.discovering; }
-  private async openApiKeyPage(): Promise<void> {
-    const url = this.editor.apiKeyUrl;
+  private async openProviderPage(url: string): Promise<void> {
     if (!url || this.locked()) { return; }
     try {
       await (this.getUIContext().getHostContext() as common.UIAbilityContext)
@@ -384,7 +383,7 @@ export struct ProviderEditorPanel {
               }
             }.padding(12)
           }
-          SectionHeader({ title: 'API Key' })
+          SectionHeader({ title: 'API Key', caption: this.editor.subscriptionHint })
           GroupCard() {
             Column() {
               SwitchRow({ title: t('使用 API Key'), subtitle: t('本地模型或内网代理可关闭'), compId: 'provider-no-key',
@@ -422,7 +421,7 @@ export struct ProviderEditorPanel {
               }
             }.fontFamily(this.appearance.fontFamily).id('get-provider-api-key').attributeModifier(Btn.text).height(44)
               .accessibilityText(t('获取 API Key，在浏览器中打开'))
-              .enabled(!this.locked()).onClick(() => this.openApiKeyPage())
+              .enabled(!this.locked()).onClick(() => this.openProviderPage(this.editor.apiKeyUrl))
           }
           SectionHeader({ title: t('模型'), caption: t('已添加 {0} 个模型', [this.editor.modelList.length]) })
           GroupCard() {
@@ -449,6 +448,7 @@ export struct ProviderEditorPanel {
           }
           this.fieldError('models')
           ProviderBalanceCard({ editor: this.editor, profiles: this.app.providerProfiles, disabled: this.locked(), active: this.active,
+            onOpenConsole: () => this.openProviderPage(this.editor.balanceConsoleUrl),
             scope: JSON.stringify([this.editor.id, this.editor.protocol, this.editor.baseUrl, this.editor.apiKey, this.editor.noApiKey, this.editor.balanceScope]) })
           Column() {
             GroupCard() {

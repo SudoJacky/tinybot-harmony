@@ -115,6 +115,10 @@ export struct OnboardingProviderForm {
           .id('onboarding-provider-key').width('100%').height(44).maxLength(512).borderRadius(Radius.md)
           .type(InputType.Password).showPasswordIcon(true).copyOption(CopyOptions.None).accessibilityText('API Key')
           .onChange((value: string) => { this.editor.apiKey = value; this.onEdit(); })
+        if (this.editor.subscriptionHint) {
+          Text(this.editor.subscriptionHint).fontFamily(this.appearance.fontFamily).fontSize(13)
+            .fontColor($r('app.color.text_secondary')).width('100%')
+        }
       }
       this.fieldLabel(this.t('默认模型'))
       if (this.editor.modelList.length > 0 && !this.manualModel) {

@@ -85,6 +85,104 @@ function optionalDate(value: Object | undefined, field: string): string | undefi
   return value;
 }
 
+function difference(limit: number, used: number): string {
+  return String(Number((limit - used).toPrecision(12)));
+}
+
+export function parseOpenRouterBalance(body: Object): ProviderBalance {
+  const data = record(record(body, 'response').data, 'data');
+  const paid = nonnegative(data.total_credits, 'total_credits');
+  const spent = nonnegative(data.total_usage, 'total_usage');
+  const rows: BalanceAmount[] = [{ currency: 'USD', label: t('账户余额'), kind: 'account',
+    total: difference(paid, spent), used: String(spent) }];
+  // Active grants can be restricted to specific models and expire independently.
+  if (data.grant_credits !== undefined || data.grant_usage !== undefined) {
+    const granted = nonnegative(data.grant_credits, 'grant_credits');
+    const used = nonnegative(data.grant_usage, 'grant_usage');
+    rows.push({ currency: 'USD', label: t('赠送余额'), kind: 'grant', total: difference(granted, used),
+      used: String(used), limit: String(granted) });
+  }
+  return result(rows);
+}
+
+export function parseOpenRouterKey(body: Object): ProviderBalance {
+  const data = record(record(body, 'response').data, 'data');
+  const unlimited = data.limit === null && data.limit_remaining === null;
+  return result([{ currency: 'USD', label: t('API Key 剩余额度'), kind: 'key', unlimited: unlimited,
+    total: unlimited ? undefined : amount(data.limit_remaining, 'limit_remaining'),
+    limit: unlimited ? undefined : String(nonnegative(data.limit, 'limit')) }]);
+}
+
+function allowanceWindow(period: string, currency: string, limit: number, used: number, resetAt?: string): BalanceAmount {
+  const label = period === 'monthly' ? t('月度剩余额度') : period === 'weekly' ? t('每周剩余额度') : t('5 小时剩余额度');
+  return { label: label, currency: currency, kind: 'window', total: used >= limit ? '0' : difference(limit, used),
+    used: String(used), limit: String(limit), resetAt: resetAt };
+}
+
+export function parseVercelBalance(body: Object): ProviderBalance {
+  const data = record(body, 'response');
+  const rows: BalanceAmount[] = [{ label: t('账户余额'), currency: 'USD', kind: 'account',
+    total: amount(data.balance, 'balance'), used: amount(data.total_used, 'total_used') }];
+  if (data.token_pass !== null && data.token_pass !== undefined) {
+    const pass = record(data.token_pass, 'token_pass');
+    rows.push({ label: t('Token Pass 剩余额度'), currency: 'USD', kind: 'subscription',
+      total: pass.remaining === null ? undefined : amount(pass.remaining, 'token_pass.remaining'),
+      resetAt: optionalDate(pass.resets_at, 'token_pass.resets_at') });
+    if (pass.window !== null && pass.window !== undefined) {
+      const window = record(pass.window, 'token_pass.window');
+      rows.push(allowanceWindow('fiveHour', 'USD', nonnegative(window.limit, 'window.limit'),
+        nonnegative(window.used, 'window.used'), optionalDate(window.resets_at, 'window.resets_at')));
+    }
+  }
+  return result(rows);
+}
+
+export function parseOpenCodeGoUsage(body: Object): ProviderBalance {
+  const usage = record(record(body, 'response').usage, 'usage');
+  const rows: BalanceAmount[] = [];
+  for (const period of ['rolling', 'weekly', 'monthly']) {
+    const meter = record(usage[period], period);
+    const used = nonnegative(meter.percent, period + '.percent');
+    if (used > 100 || !Number.isInteger(used)) { throw invalidBalance(period + '.percent'); }
+    const reset = optionalDate(meter.resetsAt, period + '.resetsAt');
+    rows.push(allowanceWindow(period, '%', 100, used, reset));
+  }
+  return result(rows);
+}
+
+export function parseCommandCodeBalance(body: Object): ProviderBalance {
+  const data = record(body, 'response');
+  const credits = record(data.credits, 'credits');
+  const monthly: BalanceAmount = { label: t('月度剩余额度'), currency: 'credits', kind: 'subscription',
+    total: amount(credits.monthlyCredits, 'monthlyCredits') };
+  const prepaid: BalanceAmount = { label: t('充值余额'), currency: 'credits', kind: 'topup',
+    total: amount(credits.purchasedCredits, 'purchasedCredits') };
+  const grant: BalanceAmount = { label: t('赠送余额'), currency: 'credits', kind: 'grant',
+    total: amount(credits.freeCredits, 'freeCredits') };
+  const rows: BalanceAmount[] = [];
+  if (data.windowLimits !== undefined && data.windowLimits !== null) {
+    const windows = record(data.windowLimits, 'windowLimits');
+    if (typeof windows.limited !== 'boolean') { throw invalidBalance('windowLimits.limited'); }
+    if (windows.limited) {
+      for (const period of ['fiveHour', 'weekly']) {
+        const meter = record(windows[period], period);
+        let reset: string | undefined;
+        if (meter.resetAt !== undefined && meter.resetAt !== null) {
+          const ms = nonnegative(meter.resetAt, period + '.resetAt');
+          if (!Number.isSafeInteger(ms) || ms < 1000000000000 || ms > 8640000000000000) { throw invalidBalance(period + '.resetAt'); }
+          reset = new Date(ms).toISOString();
+        }
+        rows.push(allowanceWindow(period, 'credits',
+          nonnegative(meter.cap, period + '.cap'), nonnegative(meter.used, period + '.used'), reset));
+      }
+    }
+  }
+  // For pay-as-you-go accounts the prepaid balance is the useful summary.
+  if (!rows.length && Number(monthly.total) === 0) { rows.unshift(prepaid, monthly, grant); }
+  else { rows.unshift(monthly, prepaid, grant); }
+  return result(rows);
+}
+
 export function parseSub2ApiBalance(body: Object): ProviderBalance {
   const data = record(body, 'response');
   requireSuccess(data.isValid);

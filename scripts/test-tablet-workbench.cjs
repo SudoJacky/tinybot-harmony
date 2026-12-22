@@ -1511,6 +1511,26 @@ console.log('PASS emitted final-answer preview wires side-panel availability, ac
 
 // Use the real session/runtime and a gated streaming provider, without any network or credentials.
 (async () => {
+  const Visits = probe('views/WindowHistory', 'WindowHistory', ['visited', 'nextVisit', 'move']);
+  const history = Object.assign(new Visits(), {
+    visits: [], cursor: -1, target: -1, app: { threads: ['a', 'b', 'c', 'd'].map(id => ({ id })) },
+    async onOpen(id) { this.app.active = { id }; this.threadId = id; this.visited(); }
+  });
+  for (const id of ['a', 'b', 'c']) { await history.onOpen(id); }
+  await history.move(-1);
+  assert.equal(history.threadId, 'b');
+  await history.move(1);
+  assert.equal(history.threadId, 'c');
+  history.app.threads.splice(1, 1);
+  await history.move(-1);
+  assert.equal(history.threadId, 'a', 'Skip deleted conversations');
+  await history.onOpen('d');
+  assert.equal(history.nextVisit(1), -1, 'Manual selection replaces forward history');
+  history.onOpen = async () => {};
+  await history.move(-1);
+  assert.equal(history.target, -1, 'A failed switch does not block further navigation');
+  assert.equal(history.threadId, 'd');
+  console.log('PASS title bar back, forward, deletion, manual selection and failed switching');
   await testUtilityMenu();
   await testExportName();
   const { ChatViewModel } = load('viewmodel/ChatViewModel');

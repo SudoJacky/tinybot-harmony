@@ -17,6 +17,7 @@ export struct ProviderBalanceCard {
   @Prop active: boolean = false;
   @Prop scope: string = '';
   @State private configuring: boolean = false;
+  onOpenConsole: () => void = () => {};
 
   private supported(): boolean { return supportsProviderBalance(this.editor.protocol, this.editor.baseUrl, this.editor.balanceSettings()); }
 
@@ -33,6 +34,13 @@ export struct ProviderBalanceCard {
               .fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
             ProviderBalanceResult({ draft: this.editor.snapshot(), profiles: this.profiles, active: this.active,
               disabled: this.disabled, scope: this.scope, canQuery: this.editor.canQueryBalance })
+          } else if (this.editor.balanceMode === 'auto' && this.editor.balanceConsoleUrl) {
+            Button(t('前往控制台查看余额与额度')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.text)
+              .id('balance-open-console').enabled(!this.disabled).onClick(() => this.onOpenConsole())
+          } else if (this.editor.balanceMode === 'auto' &&
+            supportsProviderBalance(this.editor.protocol, this.editor.baseUrl, { mode: 'command-code' })) {
+            Text(t('在余额查询设置中选择「Command Code（实验性）」即可查询。此接口可能变更。'))
+              .fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
           } else if (this.editor.balanceMode !== 'off') {
             Text(t('此地址未匹配余额接口。可选择中转站类型或配置自定义查询，也可到服务商控制台查看。'))
               .fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')

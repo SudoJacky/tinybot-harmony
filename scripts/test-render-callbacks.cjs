@@ -579,7 +579,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     if (key === 'onClick' || key === 'enabled') current[key] = args[0];
     if (key === 'canRetake') return false;
   } });
-  const Gate = compile(methods('pages/Index', ['initialRender']), { Stack: widget, Column: widget, Text: widget, Button: widget, If: widget,
+  const Gate = compile(methods('pages/Index', ['initialRender', 'workspace']), { Stack: widget, Column: widget, Text: widget, Button: widget, If: widget,
     t: s => s, Space: {}, Radius: {}, FontWeight: {}, TextAlign: {}, FlexAlign: {}, Btn: {}, SheetSize: {}, SheetType: {},
     SafeAreaType: { SYSTEM: 0 }, SafeAreaEdge: { TOP: 0, BOTTOM: 1 }, HitTestMode: { None: 0 } });
   const gate = Object.assign(new Gate(), { privacyAllowed: false, appearance: {}, app: { active: {} },

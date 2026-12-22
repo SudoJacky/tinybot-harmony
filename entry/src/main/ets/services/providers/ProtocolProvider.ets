@@ -185,7 +185,8 @@ export class ProtocolProvider implements ModelProvider {
             ended = true;
             finish();
           });
-          const headers = protocolHeaders(this.info.protocol, input.apiKey);
+          const sessionId = input.usageOrigin?.threadId || input.usageOrigin?.taskId || usageId;
+          const headers = protocolHeaders(this.info.protocol, input.apiKey, endpoint, sessionId);
           const extraData = JSON.stringify(body);
           input.onDispatch?.();
           request.requestInStream(endpoint, {

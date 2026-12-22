@@ -4,12 +4,15 @@ import { contextualError, DetailedError, parseServiceJson } from '../model/Detai
 import { Diagnostics } from '../model/Diagnostics';
 import { BalanceSettings, validateBalanceSettings } from '../model/BalanceSettings';
 import { protocolUrl } from '../model/ProviderEndpoint';
+import { COMMAND_CODE_URL, OPENCODE_GO_URL, OPENROUTER_URL, VERCEL_GATEWAY_URL } from '../model/Provider';
 import { ProviderProfile } from '../model/ProviderProfiles';
 import { ProviderDraft } from './ProfileSettings';
 import { balanceDraftKey } from './ProviderAccess';
 import { CompatHttp, CompatRequest } from './CompatHttp';
 import { httpProviderError } from './providers/ProviderErrors';
-import { ProviderBalance, parseCustomBalance, parseDeepSeekBalance, parseNewApiBalance, parseNewApiAccountBalance, parseSub2ApiBalance, parseZhipuBalance } from './BalanceParsers';
+import { ProviderBalance, parseCustomBalance, parseDeepSeekBalance, parseNewApiBalance, parseNewApiAccountBalance,
+  parseSub2ApiBalance, parseZhipuBalance, parseOpenRouterBalance, parseOpenRouterKey, parseVercelBalance,
+  parseOpenCodeGoUsage, parseCommandCodeBalance } from './BalanceParsers';
 
 export { BalanceAmount, ProviderBalance } from './BalanceParsers';
 
@@ -23,7 +26,14 @@ function serviceRoot(protocol: string, baseUrl: string): string {
 export function balanceAdapter(protocol: string, baseUrl: string, settings?: BalanceSettings): string {
   const root = serviceRoot(protocol, baseUrl);
   const mode = settings?.mode || 'auto';
-  if (mode === 'auto') { return ['https://api.deepseek.com', 'https://api.deepseek.com/v1'].includes(root) ? 'deepseek' : ''; }
+  if (mode === 'auto') {
+    if (root === OPENROUTER_URL) { return 'openrouter'; }
+    if (root === VERCEL_GATEWAY_URL) { return 'vercel'; }
+    if (root === OPENCODE_GO_URL) { return 'opencode-go'; }
+    return ['https://api.deepseek.com', 'https://api.deepseek.com/v1'].includes(root) ? 'deepseek' : '';
+  }
+  if (mode === 'openrouter-key') { return root === OPENROUTER_URL ? mode : ''; }
+  if (mode === 'command-code') { return root === COMMAND_CODE_URL ? mode : ''; }
   if (mode === 'zhipu') { return root === 'https://open.bigmodel.cn/api/paas/v4' ? mode : ''; }
   return ['sub2api', 'newapi', 'newapi-account', 'custom'].includes(mode) ? mode : '';
 }
@@ -65,6 +75,16 @@ export async function queryProviderBalance(draft: ProviderDraft, profiles: Provi
     let result: ProviderBalance;
     if (adapter === 'deepseek') {
       result = parseDeepSeekBalance(await getBalanceJson('https://api.deepseek.com/user/balance', key, auth, signal));
+    } else if (adapter === 'openrouter') {
+      result = parseOpenRouterBalance(await getBalanceJson(root + '/credits', key, auth, signal));
+    } else if (adapter === 'openrouter-key') {
+      result = parseOpenRouterKey(await getBalanceJson(root + '/key', key, auth, signal));
+    } else if (adapter === 'vercel') {
+      result = parseVercelBalance(await getBalanceJson(root + '/credits', key, auth, signal));
+    } else if (adapter === 'opencode-go') {
+      result = parseOpenCodeGoUsage(await getBalanceJson('https://opencode.ai/inference/go/v1/usage', key, auth, signal));
+    } else if (adapter === 'command-code') {
+      result = parseCommandCodeBalance(await getBalanceJson('https://api.commandcode.ai/alpha/billing/credits', key, auth, signal));
     } else if (adapter === 'sub2api') {
       result = parseSub2ApiBalance(await getBalanceJson(site + '/v1/usage', key, auth, signal));
     } else if (adapter === 'newapi' || adapter === 'newapi-account') {

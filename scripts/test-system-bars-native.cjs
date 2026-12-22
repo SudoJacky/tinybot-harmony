@@ -5,13 +5,13 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { compileModule } = require('./arkts-test.cjs');
 const file = path.resolve(__dirname, '../entry/src/main/ets/entryability/EntryAbility.ets');
-const colors = [], failures = []; let dark = false, pc = false;
+const colors = [], failures = []; let dark = false, pc = false, tablet = false;
 let privacyAllowed = false, privacyChanged;
 const storage = new Map(), notificationForeground = [], transferForeground = [];
 const windowEvents = { SHOWN: 1, HIDDEN: 4 };
 const noOp = () => {};
 const kits = {
-  '../common/DeviceForm': { get IS_PC() { return pc; } },
+  '../common/DeviceForm': { get IS_PC() { return pc; }, get IS_TABLET() { return tablet; }, WORKBENCH_HEADER_HEIGHT: 48 },
   '../common/ApiLevel': { ApiLevel: { sdk: 26 } },
   '../model/Diagnostics': require('./load-diagnostics.cjs'),
   '../services/NativeDiagnosticLog': { configureNativeDiagnosticLog: noOp },
@@ -66,7 +66,9 @@ console.log('PASS light/dark startup and both theme transitions while context.co
 
 async function checkPcWindow() {
   pc = true;
-  let listener, statusListener, limits, freeWindow = true;
+  let listener, statusListener, titleListener, limits, freeWindow = true;
+  const decorations = [];
+  let rect = { width: 120, right: 9.5, top: 4, height: 40 };
   const pcStage = {
     ...stage,
     on(event, callback) { assert.equal(event, 'windowStageLifecycleEvent'); listener = callback; },
@@ -74,8 +76,17 @@ async function checkPcWindow() {
     getMainWindowSync: () => ({
       ...nativeWindow,
       isInFreeWindowMode: () => freeWindow,
-      on(event, callback) { assert.equal(event, 'windowStatusChange'); statusListener = callback; },
-      off(event, callback) { assert.equal(event, 'windowStatusChange'); assert.equal(callback, statusListener); statusListener = undefined; },
+      on(event, callback) {
+        if (event === 'windowTitleButtonRectChange') { titleListener = callback; return; }
+        assert.equal(event, 'windowStatusChange'); statusListener = callback;
+      },
+      off(event, callback) {
+        if (event === 'windowTitleButtonRectChange') { assert.equal(callback, titleListener); titleListener = undefined; return; }
+        assert.equal(event, 'windowStatusChange'); assert.equal(callback, statusListener); statusListener = undefined;
+      },
+      getTitleButtonRect() { return rect; },
+      setWindowDecorHeight(height) { decorations.push(height); },
+      setWindowDecorVisible(visible) { decorations.push(visible); },
       async setWindowLimits(value) { limits = { ...value }; return value; }
     })
   };
@@ -89,6 +100,13 @@ async function checkPcWindow() {
   await Promise.resolve();
   assert.deepEqual(limits, { minWidth: 360, minHeight: 360, pixelUnit: 1 });
   assert.equal(storage.get('tinybot.freeWindow'), true);
+  assert.deepEqual(decorations, [48, false]);
+  assert.equal(storage.get('tinybot.windowButtonInset'), 130, 'Round up the right edge in vp');
+  titleListener({ width: 0, height: 0, right: 12 });
+  assert.equal(storage.get('tinybot.windowButtonInset'), 0, 'Fullscreen has no permanent caption buttons');
+  rect = { ...rect, width: 104 };
+  titleListener(rect);
+  assert.equal(storage.get('tinybot.windowButtonInset'), 114);
   freeWindow = false; statusListener();
   assert.equal(storage.get('tinybot.freeWindow'), false);
   listener(windowEvents.HIDDEN);
@@ -102,6 +120,17 @@ async function checkPcWindow() {
   ability.onWindowStageWillDestroy(pcStage);
   assert.equal(listener, undefined);
   assert.equal(statusListener, undefined);
+  assert.equal(titleListener, undefined);
+  assert.equal(storage.get('tinybot.windowButtonInset'), 0);
+  pc = false; tablet = true;
+  ability.onWindowStageCreate(pcStage);
+  assert.equal(storage.get('tinybot.windowButtonInset'), 0, 'A normal tablet keeps the existing navigation bar');
+  freeWindow = true; statusListener();
+  assert.equal(storage.get('tinybot.windowButtonInset'), 114);
+  freeWindow = false; statusListener();
+  assert.equal(storage.get('tinybot.windowButtonInset'), 0);
+  ability.onWindowStageWillDestroy(pcStage);
+  assert.equal(titleListener, undefined);
   console.log('PASS PC window limits, visibility, completion notification routing, and listener teardown');
 }
 checkPcWindow().catch(error => { console.error(error); process.exitCode = 1; });

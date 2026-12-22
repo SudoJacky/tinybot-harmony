@@ -49,6 +49,18 @@ export class ProviderEditorViewModel {
     return this.noApiKey ? '' : builtinProviderInfos().find((info) => info.id === this.presetId)?.apiKeyUrl || '';
   }
 
+  get subscriptionHint(): string {
+    const preset = builtinProviderInfos().find((info) => info.id === this.presetId);
+    return !this.noApiKey && preset?.channel === 'subscription' && this.baseUrl === preset.defaultBaseUrl ?
+      preset.description || '' : '';
+  }
+
+  get balanceConsoleUrl(): string {
+    const preset = builtinProviderInfos().find((info) => info.id === this.presetId);
+    return preset?.balanceConsoleUrl && sameCredentialScope(preset.protocol, preset.defaultBaseUrl, this.protocol, this.baseUrl) ?
+      preset.balanceConsoleUrl : '';
+  }
+
   get modelList(): string[] { return this.models.split(/[\n,，]/).map((id: string) => id.trim()).filter((id: string) => id.length > 0); }
   get hasChanges(): boolean { return this.modelInput.trim().length > 0 || JSON.stringify(this.snapshot()) !== this.initial; }
   get canKeepKey(): boolean {

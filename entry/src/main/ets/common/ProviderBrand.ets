@@ -13,12 +13,18 @@ export function providerLogo(presetId: string): Resource | undefined {
     case 'ollama': return $r('app.media.logo_ollama');
     case 'anthropic': return $r('app.media.logo_anthropic');
     case 'google': return $r('app.media.logo_google');
+    case 'openrouter': return $r('app.media.logo_openrouter');
+    case 'siliconflow': return $r('app.media.logo_siliconflow');
+    case 'vercel': return $r('app.media.logo_vercel');
+    case 'opencode-go': return $r('app.media.logo_opencode_go');
+    case 'command-code': return $r('app.media.logo_command_code');
+    case 'opendesign': return $r('app.media.logo_opendesign');
     default: return undefined;
   }
 }
 
 export function monochromeProviderLogo(presetId: string): boolean {
-  return ['openai', 'openai-responses', 'ollama', 'anthropic'].includes(presetId);
+  return ['openai', 'openai-responses', 'ollama', 'anthropic', 'vercel', 'opencode-go', 'opendesign'].includes(presetId);
 }
 
 @Component

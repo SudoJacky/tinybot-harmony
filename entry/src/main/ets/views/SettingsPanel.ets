@@ -143,23 +143,36 @@ export struct SettingsPanel {
   private choosePreset(id: string): void {
     this.onEditProvider('', id);
   }
+
+  @Builder
+  presetGroup(channel: string) {
+    GroupCard() {
+      Column() {
+        ForEach(this.app.providerPresets.filter((preset: ProviderInfo) =>
+          preset.id !== 'openai-compatible' && (preset.channel || '') === channel), (preset: ProviderInfo, index: number) => {
+          if (index > 0) { RowDivider() }
+          NavRow({ title: preset.name, subtitle: channel || preset.name === protocolName(preset.protocol) ? '' : protocolName(preset.protocol),
+            compId: 'preset-' + preset.id, image: providerLogo(preset.id), tintImage: monochromeProviderLogo(preset.id),
+            icon: $r('sys.symbol.cloud'), disabled: !this.canEdit(), onTap: () => this.choosePreset(preset.id) })
+        }, (preset: ProviderInfo) => preset.id)
+      }
+    }
+  }
+
   @Builder
   presetsPage() {
     Scroll() {
       Column() {
         GroupCard() {
-          Column() {
-            ForEach(this.app.providerPresets.filter((preset: ProviderInfo) => preset.id !== 'openai-compatible'), (preset: ProviderInfo, index: number) => {
-              if (index > 0) { RowDivider() }
-              NavRow({ title: preset.name, subtitle: preset.name === protocolName(preset.protocol) ? '' : protocolName(preset.protocol), compId: 'preset-' + preset.id,
-                image: providerLogo(preset.id), tintImage: monochromeProviderLogo(preset.id), icon: $r('sys.symbol.cloud'),
-                disabled: !this.canEdit(), onTap: () => this.choosePreset(preset.id) })
-            }, (preset: ProviderInfo) => preset.id)
-            RowDivider()
-            NavRow({ title: t('添加自定义服务'), compId: 'add-custom-provider', icon: $r('sys.symbol.plus'), accent: true,
-              disabled: !this.canEdit(), onTap: () => this.choosePreset('') })
-          }
+          NavRow({ title: t('添加自定义服务'), compId: 'add-custom-provider', icon: $r('sys.symbol.plus'), accent: true,
+            disabled: !this.canEdit(), onTap: () => this.choosePreset('') })
         }
+        SectionHeader({ title: t('模型服务商') })
+        this.presetGroup('')
+        SectionHeader({ title: t('中转服务') })
+        this.presetGroup('gateway')
+        SectionHeader({ title: t('订阅服务') })
+        this.presetGroup('subscription')
       }.width('100%').padding(Space.page)
     }.width('100%').height('100%').attributeModifier(PageStyles.form).align(Alignment.Top).scrollBar(BarState.Auto)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])

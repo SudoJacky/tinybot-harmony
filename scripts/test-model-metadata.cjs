@@ -95,10 +95,28 @@ async function main() {
     { id: 'claude-a', limits: { maxInputTokens: 200000, maxOutputTokens: 4096 }, media: { imageInput: true } },
     { id: 'claude-b', limits: { maxOutputTokens: 8192 }, media: { imageInput: false } },
   ]);
-  app.replyWith(() => ({ data: [{ id: 'compatible-vision', architecture: {
-    input_modalities: ['text', 'image/png'], output_modalities: ['text'] } }] }));
+  app.replyWith(() => ({ data: [{ id: 'compatible-vision', context_length: 128000, architecture: {
+    input_modalities: ['text', 'image/png'], output_modalities: ['text'] } },
+    { id: 'batch-only', endpoints: ['/api/v1/batches'] }] }));
   assert.deepEqual(plain(await discoverModels(draft('chat-completions', 'https://openrouter.ai/api/v1'), [])),
-    [{ id: 'compatible-vision', media: { textInput: true, imageInput: true, textOutput: true, imageOutput: false } }]);
+    [{ id: 'compatible-vision', limits: { contextWindow: 128000 },
+      media: { textInput: true, imageInput: true, textOutput: true, imageOutput: false } }]);
+  app.replyWith(() => ({ data: [{ id: 'model', type: 'chat', limit: { context: 1000000, output: 8192 },
+    modalities: { input: ['text', 'image/png'], output: ['text'] } }, { id: 'vector', type: 'embedding' }] }));
+  assert.deepEqual(plain(await discoverModels(draft('chat-completions', 'https://opencode.ai/inference/go/openai/v1'), [])),
+    [{ id: 'model', limits: { contextWindow: 1000000, maxOutputTokens: 8192 },
+      media: { textInput: true, imageInput: true, textOutput: true, imageOutput: false } }]);
+  app.replyWith(() => ({ data: [{ id: 'model', type: 'language', context_window: 64000, max_tokens: 8192 },
+    { id: 'speech', type: 'speech' }] }));
+  assert.deepEqual(plain(await discoverModels(draft('chat-completions', 'https://ai-gateway.vercel.sh/v1'), [])),
+    [{ id: 'model', limits: { contextWindow: 64000, maxOutputTokens: 8192 } }]);
+  app.replyWith(() => ({ data: [{ id: 'vendor/text', supported_endpoints: ['/chat/completions'], context_length: 1000000 },
+    { id: 'vendor/messages', supported_endpoints: ['/messages'] }] }));
+  const command = 'https://api.commandcode.ai/provider/v1';
+  assert.deepEqual(plain(await discoverModels(draft('chat-completions', command), [])),
+    [{ id: 'vendor/text', limits: { contextWindow: 1000000 } }]);
+  assert.equal(app.requests.at(-1).headers['CommandCode-Session-Id'], undefined);
+  assert.equal((await discoverModels(draft('chat-completions', 'https://custom.invalid/v1'), [])).length, 2);
   console.log('PASS provider limits, image inputs and outputs, pagination and old ID-only lists');
 
   const { ModelCatalog } = app.load('model/ModelCatalog');

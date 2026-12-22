@@ -15,7 +15,7 @@ import lazy { completionNotifications } from '../services/CompletionNotification
 import lazy { WebUiPreflight } from '../services/WebUiPreflight';
 import lazy { PreviewCapture } from '../services/PreviewCapture';
 import { ApiLevel } from '../common/ApiLevel';
-import { IS_PC } from '../common/DeviceForm';
+import { IS_PC, IS_TABLET, WORKBENCH_HEADER_HEIGHT } from '../common/DeviceForm';
 /*
  * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -48,6 +48,7 @@ export default class EntryAbility extends UIAbility {
   private pendingWants: Want[] = [];
   private abilityForeground: boolean = false;
   private pcWindowVisible: boolean = true;
+  private observingTitleButtons: boolean = false;
 
   private windowLifecycle = (event: window.WindowStageLifecycleEventType): void => {
     if (event === window.WindowStageLifecycleEventType.SHOWN) { this.pcWindowVisible = true; }
@@ -84,10 +85,43 @@ export default class EntryAbility extends UIAbility {
       const freeWindow = ApiLevel.sdk >= 22 ? mainWindow.isInFreeWindowMode() :
         mainWindow.getWindowStatus() === window.WindowStatusType.FLOATING;
       AppStorage.setOrCreate('tinybot.freeWindow', freeWindow);
+      if (this.observingTitleButtons) { this.updateTitleButtons(mainWindow.getTitleButtonRect()); }
     } catch (error) {
       Diagnostics.log('warn', 'navigation', 'free_window_query_failed', undefined, error as Error);
     }
   };
+
+  private updateTitleButtons = (rect: window.TitleButtonRect): void => {
+    // TitleButtonRect is already in vp. "right" is the gap to the window edge.
+    const decorated = IS_PC || AppStorage.get<boolean>('tinybot.freeWindow') === true;
+    const inset = decorated && rect.width > 0 && rect.height > 0 ? Math.ceil(rect.width + rect.right) : 0;
+    AppStorage.setOrCreate('tinybot.windowButtonInset', inset);
+  };
+
+  private integrateTitleBar(mainWindow: window.Window): void {
+    try {
+      mainWindow.on('windowTitleButtonRectChange', this.updateTitleButtons);
+      this.observingTitleButtons = true;
+      mainWindow.setWindowDecorHeight(WORKBENCH_HEADER_HEIGHT);
+      mainWindow.setWindowDecorVisible(false);
+      this.updateTitleButtons(mainWindow.getTitleButtonRect());
+    } catch (error) {
+      Diagnostics.log('warn', 'navigation', 'window_title_setup_failed', undefined, error as Error);
+      this.stopTitleButtons();
+      try { mainWindow.setWindowDecorVisible(true); }
+      catch (restoreError) {
+        Diagnostics.log('error', 'navigation', 'window_title_restore_failed', undefined, restoreError as Error);
+      }
+    }
+  }
+
+  private stopTitleButtons(): void {
+    if (!this.observingTitleButtons) { return; }
+    this.observingTitleButtons = false;
+    AppStorage.setOrCreate('tinybot.windowButtonInset', 0);
+    try { this.mainWindow?.off('windowTitleButtonRectChange', this.updateTitleButtons); }
+    catch (error) { Diagnostics.log('warn', 'navigation', 'window_title_unobserve_failed', undefined, error as Error); }
+  }
 
   // Pages paint under the status bar. Keep it transparent so the background follows system transitions.
   private applySystemBars(): void {
@@ -190,6 +224,7 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       Diagnostics.log('info', 'app', 'window_loaded');
+      if (this.mainWindow && (IS_PC || IS_TABLET)) { this.integrateTitleBar(this.mainWindow); }
       if (this.mainWindow && (IS_PC || AppStorage.get<boolean>('tinybot.freeWindow') === true)) {
         this.setPcWindowLimits(this.mainWindow);
       }
@@ -199,6 +234,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageWillDestroy(windowStage: window.WindowStage): void {
+    this.stopTitleButtons();
     try { this.mainWindow?.off('windowStatusChange', this.refreshFreeWindow); }
     catch (error) { Diagnostics.log('warn', 'navigation', 'free_window_unobserve_failed', undefined, error as Error); }
     if (IS_PC) {

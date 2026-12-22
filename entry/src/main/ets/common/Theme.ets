@@ -4,6 +4,8 @@ import { ColorMetrics, curves, LengthMetrics, UIContext, window } from '@kit.Ark
 import { SwitchSize } from './SwitchSize';
 import { AppearanceStyle, currentAppearanceStyle } from './AppearanceStyle';
 import { loadingTransition } from './LoadingTransition';
+import { WORKBENCH_HEADER_HEIGHT } from './DeviceForm';
+export { WORKBENCH_HEADER_HEIGHT };
 // Shared phone/tablet tokens. Neutral surfaces live in resources; accents follow appearance preferences.
 export function gradientColor(resource: ResourceColor, opacity: number): string {
   const color = ColorMetrics.resourceColor(resource);
@@ -74,7 +76,6 @@ export class Space {
 }
 
 export const PROCESS_ROW_HEIGHT: number = 38;
-export const WORKBENCH_HEADER_HEIGHT: number = 48;
 
 export class Radius {
   // Give bindSheet a typed radius; API 26 logs an error for an omitted value.
@@ -279,7 +280,8 @@ export async function systemInsets(ui: UIContext): Promise<number[]> {
     const host = await window.getLastWindow(ui.getHostContext() as common.UIAbilityContext);
     const area = host.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
     const indicator = host.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
-    return [ui.px2vp(area.topRect.height), ui.px2vp(indicator.bottomRect.height)];
+    const titleHeight = AppStorage.get<number>('tinybot.windowButtonInset') ? WORKBENCH_HEADER_HEIGHT : 0;
+    return [Math.max(titleHeight, ui.px2vp(area.topRect.height)), ui.px2vp(indicator.bottomRect.height)];
   } catch (_) {
     return [36, 24];
   }

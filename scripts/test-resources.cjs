@@ -269,10 +269,11 @@ async function main() {
     .replace('query_life_board\x60 (no arguments lists boards, workspaceId + boardId reads one)', 'list_life_boards\x60, \x60get_life_board\x60')
     .replace('query_life_panel\x60 if needed, then repeat with workspaceId and panelId','list_life_panels\x60 if needed, then read \x60get_life_panel\x60')
     .replaceAll('query_life_board','get_life_board').replaceAll('query_life_panel','get_life_panel');
-  for (const name of ['widget','canvas']) {
+  const oldWallet = fs.readFileSync(path.join(__dirname, 'fixtures/balance-1.4.0.html'), 'utf8').replace(/\r\n/g, '\n');
+  for (const [name, migrate] of [['widget', legacyGuide], ['widget', text => text], ['canvas', legacyGuide]]) {
     const entry = BUILTIN_SKILL_DOCUMENTS.find(item => item.name === name);
-    const old = {...parseSkill(legacyGuide(entry.document)),enabled:false,
-      files:entry.files.map(file=>({path:file.path,content:legacyGuide(file.content)}))};
+    const old = {...parseSkill(migrate(entry.document)),enabled:false,
+      files:entry.files.map(file=>({path:file.path,content:file.path==='assets/balance.html'?oldWallet:migrate(file.content)}))};
     const saved = {webEnabled:true,skills:[old],seededBuiltinSkills:bundledNames};
     const custom = JSON.parse(JSON.stringify(saved));
     custom.skills[0].files[0].content += ' Personal changes';
@@ -310,8 +311,15 @@ async function main() {
     const main = JSON.parse(await invoke(widgetTools, 'read_skill', { name }));
     assert.equal(main.content, skill.document);assert.equal(main.kind, 'skill_instructions');
     for (const file of skill.files) {
-      const read = JSON.parse(await invoke(widgetTools, 'read_skill', { name, path: file.path }));
-      assert.equal(read.content, file.content);assert.equal(read.kind, 'reference_data');
+      let content = '', offset;
+      do {
+        const page = JSON.parse(await invoke(widgetTools, 'read_skill', { name, path: file.path, offset }));
+        assert.equal(page.kind, 'reference_data');
+        content += page.content;
+        offset = page.nextOffset;
+        if (offset !== undefined) assert.ok(page.content.length && offset === content.length);
+      } while (offset !== undefined);
+      assert.equal(content, file.content);
     }
     for (const file of [{path:'SKILL.md',content:skill.document},...skill.files].filter(file=>file.path.endsWith('.md'))) {
       for (const match of file.content.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
@@ -335,7 +343,7 @@ async function main() {
   const counterHtml=JSON.parse(await invoke(widgetTools,'read_skill',{name:'widget',path:'assets/counter.html'}));
   from('model/LifePanel').parsePanelSpec(JSON.stringify({...JSON.parse(counter.content),
     view:from('model/WebUi').webUiPage('counter.html',counterHtml.content)}));
-  const wallet=JSON.parse(await invoke(widgetTools,'read_skill',{name:'widget',path:'assets/balance.html'}));
+  const wallet = installed.find(item => item.name === 'widget').files.find(file => file.path === 'assets/balance.html');
   assert.equal(wallet.content,from('model/BalancePanelTemplate').BALANCE_PANEL_HTML,'Runtime wallet and Skill reference share one source');
   console.log('PASS upgrade installs authoring Skills, preserves preferences and progressively reads all linked references, templates and catalog routes');
 

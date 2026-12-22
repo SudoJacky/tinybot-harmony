@@ -13,7 +13,8 @@ export struct BalanceQuerySettings {
   @State private moreFields: boolean = false;
 
   private labels(): string[] {
-    return [t('自动（DeepSeek）'), t('关闭余额查询'), 'Sub2API', t('New API · Key 额度'), t('New API · 账户余额'), t('智谱余额（实验性）'), t('自定义查询')];
+    return [t('自动匹配服务地址'), t('关闭余额查询'), 'Sub2API', t('New API · Key 额度'), t('New API · 账户余额'),
+      t('智谱余额（实验性）'), t('OpenRouter · Key 额度'), t('Command Code（实验性）'), t('自定义查询')];
   }
   private authLabels(): string[] { return ['Bearer API Key', 'x-api-key', 'Authorization: API Key', t('不发送密钥')]; }
 

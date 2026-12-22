@@ -32,6 +32,21 @@
 - `presetId` 若存在，必须是已有内置预设的 id。
 - 地址由 `protocolUrl(protocol, baseUrl, true)` 校验，HTTP 明文地址只对本地/自建服务放开。
 
+## 服务图标
+
+在 `common/ProviderBrand.ets` 中把预设 ID 映射到 `entry/src/main/resources/base/media/logo_*.svg`。单色图标跟随主题文字颜色，多色图标保留原色。资源名中的下划线对应预设 ID 中的连字符，例如 `logo_opencode_go.svg` 对应 `opencode-go`。
+
+运行 `node scripts/build-builtin-skills.cjs` 后，余额卡片会内嵌同一份 SVG，离线也能显示。读取较长的 Skill 参考文件时，按 `nextOffset` 继续读取到文件末尾。
+
+| 预设 | 官方图标来源 |
+| --- | --- |
+| OpenRouter | [品牌资源](https://openrouter.ai/brand/)中的 Glyph · Grape |
+| 硅基流动 | [品牌资源](https://www.siliconflow.cn/brand)中的 Single graphic LOGO SVG |
+| Vercel AI Gateway | [Vercel Symbol](https://vercel.com/geist/brands/assets/vercel-symbol-black.svg) |
+| OpenCode Go | [OpenCode 透明底标志](https://opencode.ai/brand/files/opencode-logo-transparent-light.svg) |
+| Command Code | [品牌资源](https://commandcode.ai/brand)中的 `symbols/symbol.svg` |
+| OpenDesign | [官网 SVG 图标](https://open-design.ai/favicon.svg) |
+
 ## 注册与绑定
 
 `services/providers/ProviderRegistry.ets` 负责注册、按 id 查找和按次绑定：

@@ -24,15 +24,15 @@ function versionOf(text: string): string {
   return text.length + ':' + (hash >>> 0);
 }
 
-// Upgrade only unchanged bundles whose tool instructions have become obsolete.
-function usesLegacyTools(skill: SkillData): boolean {
+// Upgrade unchanged bundles only, including the wallet template shipped through 1.4.0.
+function isLegacyBundle(skill: SkillData): boolean {
   if (skill.source || !['widget', 'canvas', 'linux'].includes(skill.name)) { return false; }
   const fingerprint = versionOf(skill.document + skill.files.map((file) => file.path + file.content).join(''));
   if (skill.name === 'linux') {
     return ['5636:2618695986', '6940:1252206748', '20994:1138338823'].includes(fingerprint);
   }
-  const version = skill.name === 'widget' ? '64267:2911656381' : '4446:2457096279';
-  return fingerprint === version;
+  if (skill.name === 'widget') { return ['64267:2911656381', '64523:640793172'].includes(fingerprint); }
+  return fingerprint === '4446:2457096279';
 }
 
 // Called on the detached startup snapshot. Persist the installation record with the documents.
@@ -46,7 +46,7 @@ export function seedBuiltinSkills(settings: ExtensionSettings): boolean {
   for (const entry of BUILTIN_SKILL_DOCUMENTS) {
     const existing = settings.skills.find((skill) => skill.name === entry.name);
     const installed = seeded.includes(entry.name);
-    if (installed && (!existing || !usesLegacyTools(existing))) { continue; }
+    if (installed && (!existing || !isLegacyBundle(existing))) { continue; }
     if (!installed && existing) {
       seeded.push(entry.name); changed = true; continue;
     }

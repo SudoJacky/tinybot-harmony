@@ -4,6 +4,17 @@ const fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(__dirname, '..'), folder = path.join(root, 'skills');
 const catalog = JSON.parse(fs.readFileSync(path.join(folder, 'catalog.json'), 'utf8'));
 const readText = file => new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(file)).replace(/\r\n/g, '\n');
+// Bundle the native SVGs unchanged so wallet cards work offline at any scale.
+function walletLogos() {
+  const media = path.join(root, 'entry/src/main/resources/base/media');
+  const logos = {};
+  for (const file of fs.readdirSync(media).filter(name => /^logo_\w+\.svg$/.test(name)).sort()) {
+    const svg = readText(path.join(media, file)).trim();
+    if (/<script|\son\w+=|\bhref=/i.test(svg)) throw Error('Unexpected active logo content: ' + file);
+    logos[file.slice(5, -4).replaceAll('_', '-')] = svg;
+  }
+  return JSON.stringify(logos);
+}
 // Keep product help tied to the installed app version, outside editable settings and backups.
 function userGuidePages() {
   return ['getting-started', 'guide'].flatMap(section => {
@@ -23,8 +34,11 @@ const skills = catalog.map(item => {
   names.add(item.name);
   const directory = path.join(folder, item.name);
   const read = file => {
-    const content = readText(path.join(directory, file));
-    if (content.length > 32000 || content.includes('\0')) throw Error('Invalid Skill text: ' + file);
+    let content = readText(path.join(directory, file));
+    if (item.name === 'widget' && file === 'assets/balance.html') {
+      content = content.replace('const logos={};', () => 'const logos=' + walletLogos() + ';');
+    }
+    if (content.includes('\0')) throw Error('Invalid Skill text: ' + file);
     return content;
   };
   const document = read('SKILL.md');

@@ -73,11 +73,19 @@ export struct ProviderBalanceResult {
       }
     } finally { if (this.alive && generation === this.generation) { this.loading = false; } }
   }
+  private formatAmount(currency: string, value: string): string {
+    if (currency === '%') { return value + '%'; }
+    if (currency === 'credits') { return value + ' credits'; }
+    return currency + ' ' + value;
+  }
+  private remaining(amount: BalanceAmount): string {
+    return amount.unlimited ? t('无限额') : amount.total === undefined ? t('未返回额度') : this.formatAmount(amount.currency, amount.total);
+  }
   private summary(): string {
     if (!this.result) { return this.loading ? t('正在查询余额…') : t('余额与额度'); }
     const amount = this.result.amounts.find((item) => item.kind === 'account') || this.result.amounts[0];
     if (!amount) { return t('服务未返回余额明细。'); }
-    return amount.label + ' · ' + (amount.unlimited ? t('无限额') : amount.total === undefined ? t('未返回额度') : amount.currency + ' ' + amount.total);
+    return amount.label + ' · ' + this.remaining(amount);
   }
 
   build() {
@@ -103,17 +111,17 @@ export struct ProviderBalanceResult {
               ForEach(this.result.amounts, (amount: BalanceAmount) => {
                 Column({ space: 4 }) {
                   Text(amount.label).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
-                  Text(amount.unlimited ? t('无限额') : amount.total === undefined ? t('未返回额度') : amount.currency + ' ' + amount.total).fontFamily(this.appearance.fontFamily).fontSize(20)
+                  Text(this.remaining(amount)).fontFamily(this.appearance.fontFamily).fontSize(20)
                     .fontColor($r('app.color.text_primary')).id('balance-' + this.draft.id + '-' + amount.kind + '-' + amount.label + '-' + amount.currency)
                   if (amount.granted !== undefined && amount.toppedUp !== undefined) {
                     Text(t('赠送余额 {0} · 充值余额 {1}', [amount.granted, amount.toppedUp]))
                       .fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
                   }
                   if (amount.used !== undefined) {
-                    Text(t('已用：{0}', [amount.currency + ' ' + amount.used])).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
+                    Text(t('已用：{0}', [this.formatAmount(amount.currency, amount.used)])).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
                   }
                   if (amount.limit !== undefined) {
-                    Text(t('总额度：{0}', [amount.currency + ' ' + amount.limit])).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
+                    Text(t('总额度：{0}', [this.formatAmount(amount.currency, amount.limit)])).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
                   }
                   if (amount.resetAt) {
                     Text(t('重置时间：{0}', [new Date(amount.resetAt).toLocaleString(getLocale())])).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))

@@ -17,7 +17,7 @@ export interface BalanceSettings {
   userId?: string;
 }
 
-export const BALANCE_MODES: string[] = ['auto', 'off', 'sub2api', 'newapi', 'newapi-account', 'zhipu', 'custom'];
+export const BALANCE_MODES: string[] = ['auto', 'off', 'sub2api', 'newapi', 'newapi-account', 'zhipu', 'openrouter-key', 'command-code', 'custom'];
 export const BALANCE_AUTH: string[] = ['bearer', 'api-key', 'raw', 'none'];
 
 export function usesBalanceCredential(value?: BalanceSettings): boolean {

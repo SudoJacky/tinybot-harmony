@@ -3,14 +3,27 @@ import { AnthropicContentBlock, validateAnthropicContent } from '../../model/Ant
 import { fileAnnotationContext } from '../../model/FileAnnotation';
 import { ModelMessage, ToolDefinition, ToolParameters } from '../../model/Agent';
 import { supportsReasoningEffort } from '../../model/ReasoningEffort';
+import { COMMAND_CODE_URL, OPENCODE_GO_URL } from '../../model/Provider';
+import { providerEndpointRoot } from '../../model/ProviderEndpoint';
 
-export function protocolHeaders(protocol: string, apiKey: string): Record<string, string> {
+export function protocolHeaders(protocol: string, apiKey: string, endpoint: string = '', sessionId: string = ''): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' };
   if (protocol === 'anthropic-messages') { headers['anthropic-version'] = '2023-06-01'; }
   if (apiKey.length > 0) {
     if (protocol === 'anthropic-messages') { headers['x-api-key'] = apiKey; }
     else if (protocol === 'gemini') { headers['x-goog-api-key'] = apiKey; }
     else { headers['Authorization'] = 'Bearer ' + apiKey; }
+  }
+  // A preset's URL is editable. Only send conversation identifiers to the actual service.
+  const root = providerEndpointRoot(endpoint);
+  if (root === OPENCODE_GO_URL || root === COMMAND_CODE_URL) {
+    if (!/^[a-zA-Z0-9_.-]{1,256}$/.test(sessionId)) { throw new Error(t('模型服务的会话标识无效。')); }
+    if (root === OPENCODE_GO_URL) {
+      headers['User-Agent'] = 'Tinybot-Harmony';
+      headers['x-opencode-session'] = sessionId;
+    } else {
+      headers['CommandCode-Session-Id'] = sessionId;
+    }
   }
   return headers;
 }

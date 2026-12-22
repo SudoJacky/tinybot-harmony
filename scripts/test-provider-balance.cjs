@@ -35,15 +35,21 @@ async function checkUi() {
   assert.ok(fs.statSync(file).mtimeMs >= fs.statSync(path.join(root, 'views/ProviderBalanceResult.ets')).mtimeMs, 'Build result component before --ui checks');
   const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'ProviderBalanceResult');
-  const names = ['reset','bind','refresh','supported','aboutToAppear','aboutToDisappear','visibilityChanged','queryOnEntry'];
+  const names = ['reset','bind','refresh','supported','aboutToAppear','aboutToDisappear','visibilityChanged','queryOnEntry',
+    'formatAmount','remaining','summary'];
   const methods = component.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n');
   const pending = [];
-  const context = { exports: {}, supportsProviderBalance, ...load('services/ProviderBalanceCache'),
+  const context = { exports: {}, supportsProviderBalance, ...load('services/ProviderBalanceCache'), t: label => label,
     queryProviderBalance: () => new Promise(resolve => pending.push(resolve)) };
   vm.runInNewContext(compileScript(`class Card { ${methods} } exports.Card=Card;`), context);
   const make = () => Object.assign(new context.exports.Card(), { draft: {...draft}, profiles: [], disabled:false, active:true,
     generation:0, loading:false, alive:true, queriedOnEntry:false, canQuery:true, error:'' });
   const card = make();
+  card.result = { amounts: [{ label: '5 小时剩余额度', currency: '%', total: '70' }] };
+  assert.equal(card.summary(), '5 小时剩余额度 · 70%');
+  assert.equal(card.remaining({ currency: 'credits', total: '4.25' }), '4.25 credits');
+  assert.equal(card.remaining({ currency: 'USD' }), '未返回额度');
+  card.result = undefined;
   const old = card.refresh(); assert.equal(card.loading,true);
   card.reset(); const fresh = card.refresh();
   pending[0]({amounts:[{total:'900'}]}); await old;
@@ -164,6 +170,89 @@ async function checkAdapters() {
     const count = requests.length; await assert.rejects(queryProviderBalance({ ...zhipu, baseUrl }, [])); assert.equal(requests.length, count);
   }
   console.log('PASS Sub2API wallet/key/subscription windows, New API configured units and visibility, custom mappings/authentication, Zhipu endpoint scope');
+}
+
+async function checkChannels() {
+  const presets = load('model/Provider').builtinProviderInfos();
+  const editor = new (load('viewmodel/ProviderEditorViewModel').ProviderEditorViewModel)();
+  const config = (id, mode = 'auto') => {
+    editor.reset(undefined, presets.find(item => item.id === id));
+    editor.apiKey = 'fixture-key';
+    editor.balanceMode = mode;
+    return editor.snapshot();
+  };
+  const query = async (profile, url) => {
+    const value = await queryProviderBalance(profile, []);
+    assert.equal(requests.at(-1).url, url);
+    assert.equal(requests.at(-1).options.header.Authorization, 'Bearer fixture-key');
+    assert.equal(requests.at(-1).options.header['x-opencode-session'], undefined);
+    return value;
+  };
+  const totals = value => Array.from(value.amounts, item => item.total);
+  const router = config('openrouter');
+  payload = { data: { total_credits: 10.1, total_usage: 9.9, grant_credits: 5, grant_usage: 2 } };
+  let value = await query(router, 'https://openrouter.ai/api/v1/credits');
+  assert.deepEqual(totals(value), ['0.2', '3']);
+  assert.equal(value.amounts[1].kind, 'grant');
+  payload = { data: { total_credits: 10, total_usage: 12 } };
+  assert.deepEqual(totals(await queryProviderBalance(router, [])), ['-2']);
+  const key = config('openrouter', 'openrouter-key');
+  payload = { data: { limit: 20, limit_remaining: 0, usage: 499 } };
+  assert.deepEqual(totals(await query(key, 'https://openrouter.ai/api/v1/key')), ['0']);
+  payload = { data: { limit: null, limit_remaining: null } };
+  assert.equal((await queryProviderBalance(key, [])).amounts[0].unlimited, true);
+  const reset = '2026-12-30T17:00:00.000Z';
+  const vercel = config('vercel');
+  payload = { balance: '0.00', total_used: '5.30', token_pass: { remaining: '12.34', resets_at: reset,
+    window: { limit: '4.00', used: '1.25', resets_at: reset } } };
+  value = await query(vercel, 'https://ai-gateway.vercel.sh/v1/credits');
+  assert.deepEqual(totals(value), ['0.00', '12.34', '2.75']);
+  assert.equal(value.amounts[2].resetAt, reset);
+  payload.token_pass = { remaining: null, window: null, resets_at: reset };
+  assert.deepEqual(totals(await queryProviderBalance(vercel, [])), ['0.00', undefined]);
+  payload.token_pass = null;
+  assert.deepEqual(totals(await queryProviderBalance(vercel, [])), ['0.00']);
+  const go = config('opencode-go');
+  const usage = { rolling: { percent: 30, resetsAt: reset }, weekly: { percent: 100, resetsAt: reset },
+    monthly: { percent: 0, resetsAt: reset } };
+  payload = { usage };
+  value = await query(go, 'https://opencode.ai/inference/go/v1/usage');
+  assert.deepEqual(totals(value), ['70', '0', '100']);
+  assert.ok(value.amounts.every(row => row.currency === '%' && row.resetAt === reset));
+  const command = config('command-code', 'command-code');
+  const credits = { monthlyCredits: 5.22, purchasedCredits: 4, freeCredits: 0 };
+  payload = { credits, windowLimits: { limited: true, fiveHour: { used: 1, cap: 14, resetAt: Date.parse(reset) },
+    weekly: { used: 36, cap: 35, resetAt: Date.parse(reset) } } };
+  value = await query(command, 'https://api.commandcode.ai/alpha/billing/credits');
+  assert.deepEqual(totals(value), ['5.22', '4', '0', '13', '0']);
+  assert.equal(value.amounts[3].resetAt, reset);
+  assert.ok(value.amounts.every(row => row.currency === 'credits'));
+  payload = { credits, windowLimits: { limited: false } };
+  assert.equal((await queryProviderBalance(command, [])).amounts.length, 3);
+  payload = { credits: { ...credits, monthlyCredits: 0 }, windowLimits: { limited: false } };
+  assert.deepEqual(totals(await queryProviderBalance(command, [])), ['4', '0', '0']);
+  for (const [profile, invalid] of [[router, { data: { total_usage: 1 } }], [key, { data: { limit: 4 } }],
+    [vercel, { balance: '5', total_used: '1', token_pass: {} }], [go, { usage: { ...usage, weekly: { percent: 101 } } }],
+    [command, { credits, windowLimits: { limited: true } }]]) {
+    payload = invalid;
+    await assert.rejects(queryProviderBalance(profile, []), /余额数据格式/);
+  }
+  const count = requests.length;
+  for (const profile of [router, key, vercel, go, command]) {
+    for (const baseUrl of [profile.baseUrl.replace('https:', 'http:'), profile.baseUrl + '/proxy',
+      profile.baseUrl.replace('.ai/', '.ai.invalid/').replace('.sh/', '.sh.invalid/')]) {
+      await assert.rejects(queryProviderBalance({ ...profile, baseUrl }, []));
+    }
+  }
+  await assert.rejects(queryProviderBalance(config('command-code'), []));
+  for (const id of ['opendesign', 'siliconflow']) {
+    await assert.rejects(queryProviderBalance(config(id), []));
+    assert.match(editor.balanceConsoleUrl, /^https:\/\//);
+    editor.baseUrl = 'https://other.invalid/v1';
+    assert.equal(editor.balanceConsoleUrl, '');
+  }
+  assert.equal(requests.length, count);
+  console.log('PASS gateway balances, key limits, subscription windows, missing balances, opt-in and origin isolation');
 }
 
 async function checkSettings() {
@@ -291,12 +380,13 @@ async function checkLifePanelSource() {
   assert.equal(catalog.accounts[0].presetId,'deepseek');
   const { BALANCE_PANEL_HTML } = load('model/BalancePanelTemplate');
   const logos = JSON.parse(/^const logos=(.+);$/m.exec(BALANCE_PANEL_HTML)[1]);
-  const brands = fs.readdirSync(path.join(root, '../resources/base/media'))
-    .filter(name => /^logo_.+\.svg$/.test(name)).map(name => name.slice(5, -4)).sort();
+  const media = path.join(root, '../resources/base/media');
+  const brands = fs.readdirSync(media).filter(name => /^logo_.+\.svg$/.test(name))
+    .map(name => name.slice(5, -4).replaceAll('_', '-')).sort();
   assert.deepEqual(Object.keys(logos).sort(), brands);
-  for(const [brand,uri] of Object.entries(logos)) {
-    assert.equal(decodeURIComponent(uri.slice('data:image/svg+xml,'.length)),
-      fs.readFileSync(path.join(root,`../resources/base/media/logo_${brand}.svg`),'utf8').trim(), 'HTML and native logos share the same asset');
+  for(const [brand,svg] of Object.entries(logos)) {
+    const original = fs.readFileSync(path.join(media, 'logo_' + brand.replaceAll('-', '_') + '.svg'), 'utf8');
+    assert.equal(svg, original.trim().replace(/\r\n/g, '\n'), brand + ' wallet and native logos must match');
   }
   assert.ok(!JSON.stringify(catalog).includes('wallet-secret-alias'));assert.ok(!JSON.stringify(catalog).includes('api.deepseek.com'));
   assert.equal(catalog.html,undefined);assert.equal(catalog.guidance,undefined);
@@ -369,6 +459,7 @@ async function checkLifePanelSource() {
   assert.ok(!JSON.stringify(logs).includes('new-key')); assert.ok(!JSON.stringify(logs).includes('PRIVATE_SECRET'));
   console.log('PASS DeepSeek balance, precise currency values, zero balance, credential scope, unsupported services, invalid data and error diagnostics');
   await checkAdapters();
+  await checkChannels();
   await checkSettings();
   await checkBalanceCredentials();
   await checkCache();

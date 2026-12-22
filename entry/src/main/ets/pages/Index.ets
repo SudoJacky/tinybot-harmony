@@ -19,6 +19,7 @@ import { chatShortcuts, NavigationShortcut } from '../common/KeyboardShortcuts';
 import { KeyboardShortcutsDialog } from '../views/KeyboardShortcutsDialog';
 import lazy { DesktopCommandDialog } from '../views/DesktopCommandDialog';
 import { DesktopCommandItem } from '../model/DesktopCommandPalette';
+import { WindowHistory } from '../views/WindowHistory';
 import { SideChatPanel } from '../views/SideChatPanel';
 import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionViewModels';
 import { deliveredFiles, PresentedFile } from '../model/Deliverables';
@@ -178,6 +179,7 @@ struct Index {
   @State private app: ChatViewModel = new ChatViewModel();
   @State private account: HuaweiAccount = huaweiAccount;
   @State private windowWidth: number = 0;
+  @StorageProp('tinybot.windowButtonInset') private windowButtonInset: number = 0;
   @State private navigatorRequest: number = 0;
   @State private largeScreen: boolean = IS_PC;
   @State private windowHeight: number = 0;
@@ -2704,10 +2706,12 @@ struct Index {
         Row({ space: 5 }) {
           SymbolGlyph(this.remoteChat.device ? deviceFormIcon(this.remoteChat.device.form) : localDeviceIcon())
             .fontSize(16).fontColor([$r('sys.color.font_primary')]).accessibilityLevel('no')
-          Text(this.executionName()).fontFamily(this.appearance.fontFamily).fontSize(13)
-            .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: this.windowWidth < 340 ? 88 : 128 })
-          Chevron({ pointing: 'down', tint: $r('sys.color.font_secondary') })
+          if (!this.windowButtonInset || this.headerWidth() >= 520) {
+            Text(this.executionName()).fontFamily(this.appearance.fontFamily).fontSize(13)
+              .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: this.windowWidth < 340 ? 88 : 128 })
+            Chevron({ pointing: 'down', tint: $r('sys.color.font_secondary') })
+          }
         }.padding({ left: 10, right: 10 })
       }.id('chat-execution-device').height(this.desktop ? 34 : 40).padding(0).borderRadius(this.desktop ? 17 : 20)
         .backgroundColor(this.appearance.controlBackground)
@@ -2722,9 +2726,54 @@ struct Index {
 
   @Builder
   header() {
-    if (this.largeScreen) {
+    if (this.windowButtonInset > 0) {
+      Blank()
+    } else if (this.largeScreen) {
       this.desktopHeader()
     } else { this.phoneHeader() }
+  }
+
+  private headerWidth(): number {
+    return this.windowButtonInset ? this.windowWidth - this.windowButtonInset : this.workbench().chatWidth;
+  }
+
+  @Builder
+  windowMenu(actions: string[]) {
+    Menu() {
+      ForEach(this.desktopCommands().filter((item: DesktopCommandItem) => actions.includes(item.action)),
+        (item: DesktopCommandItem) => {
+          MenuItem({ content: item.label, labelInfo: this.desktop ? item.shortcut : '' })
+            .id('window-command-' + item.action)
+            .onClick(() => {
+              if (this.desktopCommandsAvailable()) {
+                this.runDesktopCommand(item).catch((error: Error) => this.desktopCommandFailed(error))
+              }
+            })
+        }, (item: DesktopCommandItem) => item.action)
+    }
+  }
+
+  @Builder
+  windowMenuButton(label: string, actions: string[]) {
+    Button(label, { type: ButtonType.Normal }).height(this.desktop ? 34 : 44)
+      .padding({ left: 10, right: 10 }).fontSize(14).fontWeight(FontWeight.Regular)
+      .fontColor($r('app.color.text_secondary')).backgroundColor(Color.Transparent)
+      .borderRadius(Radius.sm).hoverEffect(HoverEffect.Highlight)
+      .bindMenu(this.windowMenu(actions), { systemMaterial: this.appearance.menu, mask: false })
+  }
+
+  @Builder
+  windowHeader() {
+    if (this.privacyAllowed && this.app.ready) {
+      // Keep the visit history mounted while a settings page covers the chat.
+      Row() { this.desktopHeader() }
+        .visibility(this.chatVisible && !this.onboardingActive && !this.detailCoversChat() ? Visibility.Visible : Visibility.None)
+    }
+    if (!this.privacyAllowed || !this.app.ready || !this.chatVisible || this.onboardingActive || this.detailCoversChat()) {
+      Row() {
+        Text('Tinybot').fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+      }.width('100%').height(WORKBENCH_HEADER_HEIGHT).padding({ left: Space.lg, right: this.windowButtonInset })
+    }
   }
 
   @Builder
@@ -2733,43 +2782,58 @@ struct Index {
       IconButton({ animatedIcon: 'panelLeft', animatedSelected: this.workbench().expanded || this.drawerOpen,
         label: this.workbench().expanded || this.drawerOpen ? t('收起会话栏') : t('展开会话列表'), compId: 'open-history',
         tint: this.workbench().expanded || this.drawerOpen ? this.appearance.accent : $r('app.color.text_primary'),
-        diameter: this.desktop ? 36 : 44, iconSize: 18, fill: $r('app.color.surface'),
+        diameter: this.desktop ? 36 : 44, iconSize: 18, fill: this.windowButtonInset ? $r('app.color.page_background') : $r('app.color.surface'),
         disabled: !this.app.ready, onTap: () => this.toggleHistory() })
+      if (this.windowButtonInset > 0) {
+        WindowHistory({ app: this.app, threadId: this.app.active.id,
+          disabled: !this.app.canNavigate || !!this.remoteChat.device,
+          onOpen: (id: string) => this.runDesktopCommand(new DesktopCommandItem('thread', '', '', id))
+            .catch((error: Error) => this.desktopCommandFailed(error)) })
+          .visibility(this.headerWidth() >= 580 ? Visibility.Visible : Visibility.None)
+        if (this.largeScreen && this.headerWidth() >= (this.deviceGroup.online.length ? 980 : 800)) {
+          this.windowMenuButton(t('文件'), ['new-chat', 'standalone', 'side-chat', 'files', 'settings'])
+          this.windowMenuButton(t('编辑'), ['history', 'find', 'focus', 'model', 'tools'])
+          this.windowMenuButton(t('视图'), ['detail', 'browser', 'linux-console', 'linux-script', 'skills', 'life-panels'])
+          this.windowMenuButton(t('帮助'), ['help'])
+        }
+      }
       this.executionButton()
-      Row({ space: 2 }) {
-        if (!this.remoteChat?.device && this.app.ready && this.workbench().chatWidth >= 560) {
-          Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
-            .fontColor($r('app.color.text_secondary')).maxLines(1).constraintSize({ maxWidth: 128 })
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text('/').fontSize(13).fontColor($r('app.color.text_tertiary')).margin({ left: 4 }).accessibilityLevel('no')
-        }
-        if (this.app.ready && !this.remoteChat?.device && this.app.active.records.length > 0) {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 6 }) {
-              Text(this.app.active.displayTitle).id('pc-chat-title').fontFamily(this.appearance.fontFamily)
-                .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
-              Chevron({ pointing: 'down', subtle: true })
-            }.constraintSize({ maxWidth: '100%' })
-          }.id('workbench-conversation-title').height(this.desktop ? 34 : 44).flexShrink(1)
-            .padding({ left: 8, right: 8 }).borderRadius(Radius.sm).backgroundColor(Color.Transparent)
-            .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-            .bindTips(this.desktop ? t('对话目录') + ' · Ctrl+F' : t('对话目录'), { appearingTime: 500 })
-            .accessibilityText(this.app.active.displayTitle + ' · ' + t('对话目录'))
-            .onClick(() => { this.navigatorRequest++; })
-        } else {
-          Text(this.app.ready ? (this.remoteChat?.device ? this.remoteChat.active.displayTitle : this.app.active.displayTitle) : 'Tinybot')
-            .id('pc-chat-title').fontFamily(this.appearance.fontFamily).margin({ left: 8 }).flexShrink(1)
-            .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-      }.layoutWeight(1)
-      if (this.workbench().historyWidth === 0) {
+      if (!this.windowButtonInset || this.headerWidth() >= 420) {
+        Row({ space: 2 }) {
+          if (!this.windowButtonInset && !this.remoteChat?.device && this.app.ready && this.workbench().chatWidth >= 560) {
+            Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
+              .fontColor($r('app.color.text_secondary')).maxLines(1).constraintSize({ maxWidth: 128 })
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text('/').fontSize(13).fontColor($r('app.color.text_tertiary')).margin({ left: 4 }).accessibilityLevel('no')
+          }
+          if (this.app.ready && !this.remoteChat?.device && this.app.active.records.length > 0) {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 6 }) {
+                Text(this.app.active.displayTitle).id('pc-chat-title').fontFamily(this.appearance.fontFamily)
+                  .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+                Chevron({ pointing: 'down', subtle: true })
+              }.constraintSize({ maxWidth: '100%' })
+            }.id('workbench-conversation-title').height(this.desktop ? 34 : 44).flexShrink(1)
+              .padding({ left: 8, right: 8 }).borderRadius(Radius.sm).backgroundColor(Color.Transparent)
+              .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+              .bindTips(this.desktop ? t('对话目录') + ' · Ctrl+F' : t('对话目录'), { appearingTime: 500 })
+              .accessibilityText(this.app.active.displayTitle + ' · ' + t('对话目录'))
+              .onClick(() => { this.navigatorRequest++; })
+          } else {
+            Text(this.app.ready ? (this.remoteChat?.device ? this.remoteChat.active.displayTitle : this.app.active.displayTitle) : 'Tinybot')
+              .id('pc-chat-title').fontFamily(this.appearance.fontFamily).margin({ left: 8 }).flexShrink(1)
+              .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }.layoutWeight(1).padding({ right: this.windowButtonInset ? 64 : 0 })
+      } else { Blank().layoutWeight(1) }
+      if (this.workbench().historyWidth === 0 && (!this.windowButtonInset || !this.deviceGroup.online.length || this.headerWidth() >= 260)) {
         IconButton({ label: t('新建对话'), compId: 'new-chat',
           animatedIcon: 'newChat', diameter: this.desktop ? 36 : 44, iconSize: 18, fill: $r('app.color.surface'),
           disabled: !this.app.canNavigate, onTap: () => { this.createChat(this.remoteChat.device ? undefined : this.app.activeProject?.id); } })
       }
-      if (this.workbench().chatWidth >= 620) {
+      if (this.largeScreen && this.headerWidth() >= (this.windowButtonInset ? 1020 : 620)) {
         Button({ type: ButtonType.Normal }) {
           Row({ space: Space.sm }) {
             SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
@@ -2777,12 +2841,12 @@ struct Index {
             if (this.desktop) { Keycap({ chord: 'Ctrl+K' }) }
           }.accessibilityLevel('no-hide-descendants')
         }.id('pc-open-commands').height(this.desktop ? 34 : 44).padding({ left: 10, right: 8 }).borderRadius(Radius.sm)
-          .backgroundColor($r('app.color.surface_variant')).enabled(this.desktopCommandsAvailable())
+          .backgroundColor($r('app.color.surface_variant')).enabled(this.app.ready)
           .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
           .accessibilityText(this.desktop ? t('搜索对话或命令') + ' · Ctrl+K' : t('搜索对话或命令')).onClick(() => this.showDesktopCommands())
-      } else {
+      } else if (this.largeScreen && (!this.windowButtonInset || this.headerWidth() >= 340)) {
         IconButton({ icon: $r('sys.symbol.magnifyingglass'), label: this.desktop ? t('搜索对话或命令') + ' · Ctrl+K' : t('搜索对话或命令'),
-          compId: 'pc-open-commands', diameter: this.desktop ? 36 : 44, iconSize: 17, fill: $r('app.color.surface'), disabled: !this.desktopCommandsAvailable(),
+          compId: 'pc-open-commands', diameter: this.desktop ? 36 : 44, iconSize: 17, fill: this.windowButtonInset ? $r('app.color.page_background') : $r('app.color.surface'), disabled: !this.app.ready,
           onTap: () => this.showDesktopCommands() })
       }
       Button({ type: ButtonType.Normal }) {
@@ -2792,15 +2856,16 @@ struct Index {
         .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
         .bindTips(t('会话操作'), { appearingTime: 550 })
         .bindMenu(this.moreMenu, { systemMaterial: this.appearance.menu, mask: false })
-      if (!this.detailCoversChat()) {
+      if (this.largeScreen && !this.detailCoversChat() && (!this.windowButtonInset || this.headerWidth() >= 290)) {
         IconButton({ animatedIcon: 'panelRight', animatedSelected: this.detailPaneOpen,
           label: this.detailPaneOpen ? t('关闭侧栏') : t('打开侧栏'), compId: 'workbench-toggle-detail',
           tint: this.detailPaneOpen ? this.appearance.accent : $r('app.color.text_primary'),
-          diameter: this.desktop ? 36 : 44, iconSize: 18, fill: this.detailPaneOpen ? $r('app.color.surface_variant') : $r('app.color.surface'),
+          diameter: this.desktop ? 36 : 44, iconSize: 18, fill: this.detailPaneOpen ? $r('app.color.surface_variant') :
+            (this.windowButtonInset ? $r('app.color.page_background') : $r('app.color.surface')),
           disabled: !this.app.ready, onTap: () => this.toggleDetailPane() })
       }
-    }.width('100%').height(WORKBENCH_HEADER_HEIGHT).padding({ left: Space.md, right: Space.sm })
-      .border({ width: { bottom: 0.5 }, color: $r('app.color.divider') })
+    }.width('100%').height(WORKBENCH_HEADER_HEIGHT).padding({ left: Space.md, right: Space.sm + this.windowButtonInset })
+      .border({ width: { bottom: this.windowButtonInset ? 0 : 0.5 }, color: $r('app.color.divider') })
   }
 
   @Builder
@@ -2916,6 +2981,16 @@ struct Index {
   }
 
   build() {
+    Column() {
+      if (this.windowButtonInset > 0) { this.windowHeader() }
+      this.workspace()
+    }.width('100%').height('100%').backgroundColor($r('app.color.page_background'))
+    .onTouch((event: TouchEvent) => { if (event.type === TouchType.Down) { this.cancelReviewOffer(); } })
+    .onKeyEvent((event: KeyEvent) => this.handleWorkbenchEscape(event))
+  }
+
+  @Builder
+  workspace() {
     Stack() {
       Column().width(0).height(0).accessibilityLevel('no')
         .bindSheet($$this.linuxSheetOpen, this.linuxPanel('sheet'), { radius: Radius.sheet, preferType: SheetType.BOTTOM,
@@ -2998,7 +3073,7 @@ struct Index {
                     () => this.openDetailTab('linux')),
                 onSettings: () => this.openSettings(),
                 onSkillMarket: remote ? undefined : (query: SkillQuery) => this.paths.pushPath({ name: 'skills', param: query }),
-                topInset: this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
+                topInset: this.windowButtonInset || this.largeScreen || this.windowWidth >= 840 ? 0 : CHAT_HEADER_HEIGHT,
                 voiceRequest: this.voiceRequest, onVoiceShortcutConsumed: () => { this.voiceRequest = ''; },
                 activeThreadId: this.visibleChat(remote).active.id,
                 speechEnabled: !remote && this.chatVisible && !this.drawerOpen && !this.drawerDragging && (!this.detailOpen() || this.workbench().docked),
@@ -3066,6 +3141,7 @@ struct Index {
       systemMaterial: this.appearance.noMaterial,
       backgroundEffect: { radius: 0, color: Color.Transparent }
     })
+    .hideTitleBar(this.windowButtonInset > 0)
     .hideBackButton(true).titleMode(NavigationTitleMode.Mini).hideToolBar(true).mode(NavigationMode.Stack)
     .onNavBarStateChange((visible: boolean) => {
       this.chatVisible = visible;
@@ -3074,7 +3150,8 @@ struct Index {
     .navDestination(this.destination).layoutWeight(1).height(!this.desktop && this.windowWidth >= 840 ? 'calc(100% - 12vp)' : '100%')
     .margin({ top: !this.desktop && this.windowWidth >= 840 ? 6 : 0, bottom: !this.desktop && this.windowWidth >= 840 ? 6 : 0,
       right: !this.desktop && this.windowWidth >= 840 && !this.workbench().docked ? 6 : 0 })
-    .borderRadius(!this.desktop && this.windowWidth >= 840 ? Radius.xl : 0).clip(this.desktop || this.windowWidth >= 840)
+    .borderRadius(this.windowButtonInset ? { topLeft: Radius.xl, topRight: Radius.xl } :
+      (!this.desktop && this.windowWidth >= 840 ? Radius.xl : 0)).clip(this.windowButtonInset > 0 || this.desktop || this.windowWidth >= 840)
     Column().width(this.workbench().docked && !this.compactDetailLauncher() ? this.detailGeometry().detailWidth * this.detailReveal : 0).height('100%')
     }.width('100%').height('100%')
     // Cover both the navigation title bar and content, keeping the measured drawer mounted.
@@ -3192,7 +3269,7 @@ struct Index {
         }
         Column() { this.detailLauncher(true) }
           .width(LAUNCHER_WIDTH).borderRadius(Radius.lg).clip(true)
-          .position({ x: this.windowWidth - LAUNCHER_WIDTH - LAUNCHER_GAP, y: WORKBENCH_HEADER_HEIGHT + 8 })
+          .position({ x: this.windowWidth - LAUNCHER_WIDTH - LAUNCHER_GAP, y: this.windowButtonInset ? 8 : WORKBENCH_HEADER_HEIGHT + 8 })
           .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
           .shadow({ radius: 22, offsetY: 6, color: '#18000000' })
           .opacity(this.detailReveal).translate({ y: (this.detailReveal - 1) * 8 * this.appearance.effectStrength })
@@ -3209,10 +3286,8 @@ struct Index {
           .position({ x: this.detailGeometry().detailX - (this.desktop ? 6 : 12), y: this.desktop ? 0 : 6 })
       }
       }
-    }.width('100%').height('100%')
+    }.width('100%').layoutWeight(1)
     .backgroundColor($r('app.color.page_background'))
-    .onTouch((event: TouchEvent) => { if (event.type === TouchType.Down) { this.cancelReviewOffer(); } })
-    .onKeyEvent((event: KeyEvent) => this.handleWorkbenchEscape(event))
     .onAreaChange((_old: Area, area: Area) => { this.windowHeight = Number(area.height); this.windowChanged(Number(area.width)); })
     .bindSheet($$this.showToolScope, this.toolScopeSheet(), { radius: Radius.sheet, title: { title: t('工具范围') },
       height: this.app.active.agentMode === 'custom' ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
