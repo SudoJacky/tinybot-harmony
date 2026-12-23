@@ -15,7 +15,7 @@ const methods = ['openGuideLink', 'openTools', 'openSettings', 'createChat', 're
   'openFiles', 'openDetailTab', 'openHistorySearch', 'toggleHistory', 'setHistoryCollapsed',
   'confirmProviderDiscard', 'confirmSkillDiscard', 'confirmRootNavigation', 'returnFromSettings', 'selectSettingsSection', 'settingsPageChanged',
   'settingsPageScrolled', 'settingsPageScrollState',
-  'openSettingPage', 'openSettingsSearch', 'focusSettingsSearch', 'updateSettingsSearch', 'closeSettingsSearch', 'selectSettingsResult'];
+  'openSettingPage', 'openSettingsSearch', 'focusSettingsSearch', 'updateSettingsSearch', 'closeSettingsSearch', 'selectSettingsResult', 'settingsBack'];
 const body = methods.map(name => cls.members.find(node => node.name?.getText(tree) === name).getText(tree)).join('\n');
 const globals = { exports: {}, t: text => text, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 2 }, Diagnostics: { log() {} }, Motion: {},
   knowledgeBaseAccess: { enabled: false }, ScrollState: { Idle: 0, Scroll: 1, Fling: 2 } };
@@ -126,6 +126,31 @@ test('repeated settings taps preserve the current settings draft', () => {
   const { page, routes, resets } = fixture();
   for (let i = 0; i < 20; i++) page.openSettings();
   assert.equal(routes.length, 1);
+  assert.equal(resets(), 1);
+});
+test('overview shortcuts open categories, controls and direct pages with predictable Back behavior', () => {
+  const { page, routes, resets } = fixture();
+  page.openSettings();
+  assert.equal(page.settingsSection, 'overview');
+  page.selectSettingsResult({ id: 'models', section: 'models' });
+  assert.equal(page.settingsSection, 'models');
+  assert.equal(page.settingsSearchTarget, '');
+  page.openSettingsSearch();
+  assert.equal(page.settingsBack(), true);
+  assert.equal(page.settingsSection, 'models');
+  assert.equal(page.settingsBack(), true);
+  page.settingsPageChanged(3);
+  assert.equal(page.settingsSection, 'overview', 'Late swiper callbacks cannot reopen a category');
+  assert.equal(page.settingsBack(), false);
+  page.desktop = true;
+  page.selectSettingsResult(globals.GUIDE_SETTINGS.find(item => item.id === 'open-usage'));
+  assert.equal(routes.at(-1).name, 'usage');
+  page.paths.pop();
+  assert.equal(page.settingsSection, 'overview');
+  page.selectSettingsResult(globals.GUIDE_SETTINGS.find(item => item.id === 'new-chat-on-startup'));
+  assert.equal(page.settingsSearchTarget, 'new-chat-on-startup');
+  assert.equal(page.settingsBack(), true);
+  assert.equal(page.settingsSearchTarget, '');
   assert.equal(resets(), 1);
 });
 test('inline settings search keeps results on return and locates a switch without changing it', async () => {

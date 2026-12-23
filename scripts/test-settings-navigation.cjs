@@ -54,6 +54,11 @@ function form(app, tab, entryId = '') {
   assert.equal(findSettings('work  KIMI', searchProfiles, false)[0].param, 'my-kimi');
   assert.equal(findSettings('fixture alpha 2', searchProfiles, false)[0].param, 'my-kimi');
   assert.equal(findSettings('浏览器', searchProfiles, false)[0].id, 'browser-enabled');
+  for (const [label, id] of [['启动设置', 'new-chat-on-startup'], ['体验计划', 'experience-plan'], ['用量统计', 'open-usage'],
+    ['意见反馈', 'about-feedback'], ['反馈与建议', 'about-feedback'], ['应用评分', 'open-rating'], ['评分和评论', 'open-rating'],
+    ['模型服务', 'models'], ['模型分工', 'open-model-settings'], ['工具权限', 'tools'], ['助手设置', 'assistant']]) {
+    assert.equal(findSettings(label, searchProfiles, false)[0].id, id, label);
+  }
   for (const query of ['冷启动', '上次会话', 'last conversation']) {
     const result = findSettings(query, searchProfiles, false)[0];
     assert.equal(result.id, 'new-chat-on-startup');
@@ -81,6 +86,23 @@ function form(app, tab, entryId = '') {
     }
   }
   console.log('PASS settings search matches bilingual titles, aliases and configured services across categories');
+
+  let scale = 1, locale = 'zh-CN';
+  const Overview = controller('SettingsOverview', ['updateColumns'], { Space: { sm: 8 }, getLocale: () => locale });
+  const overview = Object.assign(new Overview(), {
+    getUIContext: () => ({ fp2px: size => size * scale * 3, px2vp: size => size / 3 })
+  });
+  overview.updateColumns(334);
+  assert.equal(overview.tileWidth, '25%');
+  scale = 1.3;
+  overview.updateColumns(334);
+  assert.equal(overview.tileWidth, '33.33%');
+  locale = 'en';
+  overview.updateColumns(334);
+  assert.equal(overview.tileWidth, '50%');
+  overview.updateColumns(608);
+  assert.equal(overview.tileWidth, '25%');
+  console.log('PASS settings grid adapts to label sizes and available width');
 
   const prompts = model('model/SystemPrompt');
   const PromptEditor = controller('SettingsPanel', ['aboutToAppear', 'save'], prompts, 'SystemPromptPanel');

@@ -292,7 +292,8 @@ struct Index {
   private skillDraftThread: string = '';
   @State private singleSkillReader: boolean = false;
   @State private modelPickerRequest: number = 0;
-  @State @Watch('settingsSectionChanged') private settingsSection: string = 'models';
+  @State @Watch('settingsSectionChanged') private settingsSection: string = 'overview';
+  private settingsFromOverview: boolean = false;
   @State private settingsShift: number = 0;
   @State private settingsPageProgress: number = -1;
   private settingsPagesScrolling: boolean = false;
@@ -1965,9 +1966,10 @@ struct Index {
   private selectSettingsSection(section: string, confirmed: boolean = false): void {
     if (this.confirmRootNavigation('settings', confirmed, () => this.selectSettingsSection(section, true))) { return; }
     this.closeSettingsSearch();
+    this.settingsFromOverview = false;
     this.settingsSearchTarget = '';
     this.settingsSection = section;
-    this.openSettings(true);
+    this.openSettings(true, section);
   }
 
   private settingsSectionChanged(): void {
@@ -1979,7 +1981,7 @@ struct Index {
 
   private settingsPageChanged(index: number): void {
     const section = SETTINGS_CATEGORIES[index]?.key;
-    if (!section || this.settingsSection === section || !this.settingsActive) { return; }
+    if (!section || this.settingsSection === 'overview' || this.settingsSection === section || !this.settingsActive) { return; }
     this.settingsSearchTarget = '';
     this.settingsSection = section;
   }
@@ -1996,8 +1998,8 @@ struct Index {
     if (!this.settingsPagesScrolling) { this.settingsPageProgress = -1; }
   }
 
-  private openSettings(discardConfirmed: boolean = false): void {
-    if (this.confirmRootNavigation('settings', discardConfirmed, () => this.openSettings(true))) { return; }
+  private openSettings(discardConfirmed: boolean = false, initialSection: string = 'overview'): void {
+    if (this.confirmRootNavigation('settings', discardConfirmed, () => this.openSettings(true, initialSection))) { return; }
     this.rootSection = 'settings';
     const names = this.paths.getAllPathName();
     if (names[names.length - 1] === 'settings') {
@@ -2005,7 +2007,12 @@ struct Index {
       return;
     }
     // Persistent tablet navigation must reuse roots and preserve their settings drafts.
-    if (!names.includes('settings')) { this.app.openSettings(); }
+    if (!names.includes('settings')) {
+      this.settingsSection = initialSection;
+      this.settingsFromOverview = false;
+      this.settingsSearchTarget = '';
+      this.app.openSettings();
+    }
     this.paths.pushPath({ name: 'settings' }, { launchMode: LaunchMode.POP_TO_SINGLETON });
     Diagnostics.log('info', 'navigation', 'settings_opened', { count: names.length, total: this.paths.size() });
   }
@@ -2107,13 +2114,24 @@ struct Index {
 
   private selectSettingsResult(item: SettingsSearchItem): void {
     if (item.route) {
-      if (this.desktop) { this.settingsSection = item.section; }
+      if (this.desktop && this.settingsSection !== 'overview') { this.settingsSection = item.section; }
       this.openSettingPage(item.route, item.param);
       return;
     }
+    if (this.settingsSection === 'overview' && this.settingsActive) { this.settingsFromOverview = true; }
     this.closeSettingsSearch();
     this.settingsSection = item.section;
-    this.settingsSearchTarget = item.id;
+    this.settingsSearchTarget = item.id === item.section ? '' : item.id;
+  }
+
+  private settingsBack(): boolean {
+    if (this.closeSettingsSearch()) { return true; }
+    if (!this.settingsFromOverview || this.settingsSection === 'overview') { return false; }
+    this.settingsFromOverview = false;
+    this.settingsSearchTarget = '';
+    this.settingsPageScrollState(ScrollState.Idle);
+    this.settingsSection = 'overview';
+    return true;
   }
 
   private async openSupport(page: string): Promise<void> {
@@ -2321,7 +2339,7 @@ struct Index {
     Row({ space: 10 }) {
       if (!this.workbench().expanded || this.paths.size() > 1) {
         IconButton({ chevron: 'left', label: t('返回'), compId: 'settings-back', diameter: 36,
-          onTap: () => { this.paths.pop(); } })
+          onTap: () => { if (!this.settingsBack()) { this.paths.pop(); } } })
       }
       Text(this.workbench().expanded ? settingsSectionTitle(this.settingsSection) : t('设置'))
         .fontFamily(this.appearance.fontFamily).fontSize(21).fontWeight(FontWeight.Bold)
@@ -2346,7 +2364,7 @@ struct Index {
   settingsTitle() {
     Row({ space: Space.sm }) {
       IconButton({ chevron: 'left', label: t('返回'), compId: 'settings-back', diameter: 44,
-        onTap: () => { if (!this.closeSettingsSearch()) { this.paths.pop(); } } })
+        onTap: () => { if (!this.settingsBack()) { this.paths.pop(); } } })
       Stack({ alignContent: Alignment.End }) {
         if (!this.settingsSearchOpen) {
           Text(this.workbench().expanded ? settingsSectionTitle(this.settingsSection) : t('设置'))
@@ -2371,6 +2389,7 @@ struct Index {
       desktop: this.desktop, titled: this.desktop && this.workbench().expanded,
       active: this.settingsActive && this.foreground && !this.settingsSearchOpen && section === this.settingsSection,
       viewportId: 'settings-items-' + section, searchTarget: section === this.settingsSection ? this.settingsSearchTarget : '',
+      onOverviewSelect: (item: SettingsSearchItem) => this.selectSettingsResult(item),
       onAccount: () => this.openSettingPage('account'),
       browser: this.browser,
       onAddProvider: () => this.openSettingPage('provider-presets'),
@@ -2567,14 +2586,22 @@ struct Index {
             if (!this.settingsSearchOpen) { this.desktopSettingsTitle() }
           } else { this.settingsTitle() }
           Stack() {
+            // Keep the grid's scroll position when a tile opens a category or locates a switch.
             Column() {
-              if (!this.workbench().expanded) {
-                SettingsCategoryBar({ selected: this.settingsSection, pageProgress: this.settingsPageProgress,
-                  onSelect: (section: string) => { this.settingsSearchTarget = ''; this.settingsSection = section; } })
-              }
-              this.settingsPages()
-            }.width('100%').height('100%').visibility(this.settingsSearchOpen ? Visibility.Hidden : Visibility.Visible)
-              .accessibilityLevel(this.settingsSearchOpen ? 'no-hide-descendants' : 'auto').enabled(!this.settingsSearchOpen)
+              this.settingsContent('overview')
+            }.width('100%').height('100%')
+              .visibility(this.settingsSection === 'overview' && !this.settingsSearchOpen ? Visibility.Visible : Visibility.Hidden)
+              .accessibilityLevel(this.settingsSection === 'overview' && !this.settingsSearchOpen ? 'auto' : 'no-hide-descendants')
+            if (this.settingsSection !== 'overview') {
+              Column() {
+                if (!this.workbench().expanded) {
+                  SettingsCategoryBar({ selected: this.settingsSection, pageProgress: this.settingsPageProgress,
+                    onSelect: (section: string) => { this.settingsSearchTarget = ''; this.settingsSection = section; } })
+                }
+                this.settingsPages()
+              }.width('100%').height('100%').visibility(this.settingsSearchOpen ? Visibility.Hidden : Visibility.Visible)
+                .accessibilityLevel(this.settingsSearchOpen ? 'no-hide-descendants' : 'auto').enabled(!this.settingsSearchOpen)
+            }
             if (this.settingsSearchOpen) {
               SettingsSearchPanel({ app: this.app, query: this.settingsSearchQuery, desktop: this.desktop,
                 onInputVisible: () => this.focusSettingsSearch(), onClose: () => { this.closeSettingsSearch(); },
@@ -2585,7 +2612,7 @@ struct Index {
         }.width('100%').height('100%')
       }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
         .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
-        .onBackPressed(() => this.closeSettingsSearch())
+        .onBackPressed(() => this.settingsBack())
         .onShown(() => {
           this.settingsActive = true; this.rootSection = 'settings';
           if (this.desktop && this.settingsSearchOpen) {

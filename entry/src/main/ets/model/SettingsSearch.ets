@@ -3,6 +3,7 @@ import { EN_MESSAGES } from './LocaleCatalog';
 import { ProviderProfile } from './ProviderProfiles';
 
 const SECTION_TITLES: Record<string, string> = {
+  'overview': '全部设置',
   'account': '账号', 'models': '模型与服务', 'assistant': '助手偏好', 'tools': '工具与权限',
   'appearance': '界面与语言', 'data': '数据与用量', 'help': '帮助与关于'
 };
@@ -13,6 +14,7 @@ export interface SettingsSearchItem {
   id: string;
   section: string;
   title: string;
+  overviewLabel?: string;
   group?: string;
   route?: string;
   param?: string;
@@ -20,11 +22,14 @@ export interface SettingsSearchItem {
   requiresEditable?: boolean;
 }
 
-// A result without a route locates its switch on the settings page.
+// Categories use their section key as the ID. Other entries without a route locate a control.
 const ITEMS: SettingsSearchItem[] = [
+  { id: 'models', section: 'models', title: '模型服务', keywords: '余额 额度 订阅 balance quota providers' },
+  { id: 'assistant', section: 'assistant', title: '助手设置' },
+  { id: 'tools', section: 'tools', title: '工具权限' },
   { id: 'open-huawei-account', section: 'account', title: '华为账号', route: 'account', keywords: '账户 登录 logout sign in' },
-  { id: 'add-provider', section: 'models', title: '添加模型服务', route: 'provider-presets', keywords: 'provider API Key 自定义服务', requiresEditable: true },
-  { id: 'open-model-settings', section: 'models', title: '模型分工与能力', route: 'model-settings',
+  { id: 'add-provider', section: 'models', title: '添加模型服务', overviewLabel: '添加服务', route: 'provider-presets', keywords: 'provider API Key 自定义服务', requiresEditable: true },
+  { id: 'open-model-settings', section: 'models', title: '模型分工与能力', overviewLabel: '模型分工', route: 'model-settings',
     keywords: '模型设置 专用模型 模型能力 model capabilities', requiresEditable: true },
   { id: 'model-memory', section: 'models', group: '模型分工与能力', title: '记忆整理', route: 'model-settings',
     keywords: '长期记忆模型 memory model', requiresEditable: true },
@@ -44,10 +49,10 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '生图 文生图 画图 图片模型 image_gen OpenAI Images Seedream Gemini DashScope', requiresEditable: true },
   { id: 'open-system-prompt', section: 'assistant', title: '系统提示词', route: 'system-prompt',
     keywords: '助手身份 工作方式 沟通风格 system prompt identity style', requiresEditable: true },
-  { id: 'open-user-document', section: 'assistant', title: '称呼与回答偏好', route: 'user-document', keywords: '提示词 用户文档 prompt', requiresEditable: true },
+  { id: 'open-user-document', section: 'assistant', title: '称呼与回答偏好', overviewLabel: '回答偏好', route: 'user-document', keywords: '提示词 用户文档 prompt', requiresEditable: true },
   { id: 'save-summary', section: 'assistant', title: '自动保存任务结果', keywords: '归档 archive summaries' },
   { id: 'auto-memory', section: 'assistant', group: '记忆与上下文', title: '自动提取长期记忆', keywords: '自动记忆 auto memory' },
-  { id: 'open-memory', section: 'assistant', group: '记忆与上下文', title: '管理长期记忆', route: 'productivity', param: 'memory', requiresEditable: true },
+  { id: 'open-memory', section: 'assistant', group: '记忆与上下文', title: '管理长期记忆', overviewLabel: '长期记忆', route: 'productivity', param: 'memory', requiresEditable: true },
   { id: 'auto-compact', section: 'assistant', group: '记忆与上下文', title: '自动压缩历史', keywords: '上下文 摘要 compact summarize context' },
   { id: 'read-only', section: 'tools', title: '只读模式', keywords: '权限 read only' },
   { id: 'open-sandbox-management', section: 'tools', title: '沙盒管理', route: 'sandbox-management',
@@ -62,10 +67,10 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '资料源 启用知识库 knowledge sources' },
   { id: 'configure-ima-knowledge-base', section: 'tools', group: '知识库', title: '腾讯 ima 知识库', route: 'ima-settings',
     keywords: '腾讯知识库 Tencent IMA OpenAPI Client ID API Key' },
-  { id: 'browser-enabled', section: 'tools', title: '应用内浏览器', keywords: '浏览器权限 接管 web browser' },
+  { id: 'browser-enabled', section: 'tools', title: '应用内浏览器', overviewLabel: '浏览器', keywords: '浏览器权限 接管 web browser' },
   { id: 'open-skills', section: 'tools', title: '技能', route: 'skills', keywords: 'Skills 技能市场 SkillHub Skill Market', requiresEditable: true },
   { id: 'open-mcp', section: 'tools', title: 'MCP 服务', route: 'productivity', param: 'mcp', keywords: '工具服务器 server JSON STDIO Streamable HTTP', requiresEditable: true },
-  { id: 'open-appearance', section: 'appearance', title: '界面与外观', route: 'appearance',
+  { id: 'open-appearance', section: 'appearance', title: '界面与外观', overviewLabel: '界面外观', route: 'appearance',
     keywords: '外观 个性化 appearance personalization' },
   { id: 'appearance-mode', section: 'appearance', group: '界面与外观', title: '明暗模式', route: 'appearance-choice', param: 'mode',
     keywords: '深色 浅色 暗色 夜间模式 黑暗模式 跟随系统 dark mode light mode' },
@@ -82,11 +87,11 @@ const ITEMS: SettingsSearchItem[] = [
   { id: 'appearance-reset', section: 'appearance', group: '界面与外观', title: '恢复默认外观', route: 'appearance',
     keywords: '重置主题 reset appearance' },
   { id: 'open-language', section: 'appearance', title: '语言', route: 'language', keywords: '中文 英文 language locale', requiresEditable: true },
-  { id: 'new-chat-on-startup', section: 'appearance', title: '启动时打开',
+  { id: 'new-chat-on-startup', section: 'appearance', title: '启动时打开', overviewLabel: '启动设置',
     keywords: '冷启动 启动时新建空会话 上次会话 上次对话 恢复对话 startup last conversation new chat' },
-  { id: 'open-usage', section: 'data', title: 'Token 用量', route: 'usage', keywords: '统计 账单 tokens usage' },
+  { id: 'open-usage', section: 'data', title: 'Token 用量', overviewLabel: '用量统计', route: 'usage', keywords: '统计 账单 tokens usage' },
   { id: 'open-storage', section: 'data', title: '存储空间', route: 'storage', keywords: '缓存 清理 cache storage space', requiresEditable: true },
-  { id: 'open-backup', section: 'data', title: '备份与恢复', route: 'backup', keywords: '数据迁移 backup restore', requiresEditable: true },
+  { id: 'open-backup', section: 'data', title: '备份与恢复', overviewLabel: '备份恢复', route: 'backup', keywords: '数据迁移 backup restore', requiresEditable: true },
   { id: 'webdav-backup-settings', section: 'data', group: '备份与恢复', title: 'WebDAV', route: 'webdav-backup',
     keywords: '第三方备份位置 第三方云备份 网盘备份 服务器地址 WebDAV backup', requiresEditable: true },
   { id: 'cloud-backup', section: 'data', group: '备份与恢复', title: '华为云空间', route: 'backup',
@@ -97,15 +102,15 @@ const ITEMS: SettingsSearchItem[] = [
     keywords: '本地恢复 导入数据 数据导入 import local backup', requiresEditable: true },
   { id: 'device-sync-send', section: 'data', group: '备份与恢复', title: '发送到其他设备', route: 'backup',
     keywords: '设备迁移 设备同步 附近传输 device transfer sync', requiresEditable: true },
-  { id: 'experience-plan', section: 'data', title: '用户体验改进计划', keywords: '统计 自动上传 隐私 usage statistics privacy' },
+  { id: 'experience-plan', section: 'data', title: '用户体验改进计划', overviewLabel: '体验计划', keywords: '统计 自动上传 隐私 usage statistics privacy' },
   { id: 'open-help', section: 'help', title: '使用帮助', route: 'support', param: 'help', keywords: '教程 guide' },
-  { id: 'open-rating', section: 'help', title: '评分和评论', route: 'support', param: 'rating', keywords: '评价 review rating' },
+  { id: 'open-rating', section: 'help', title: '评分和评论', overviewLabel: '应用评分', route: 'support', param: 'rating', keywords: '评价 review rating' },
   { id: 'open-about', section: 'help', title: '关于 Tinybot', route: 'support', param: 'about', keywords: '版本 version about GitHub' },
   { id: 'about-diagnostic-logs', section: 'help', group: '关于 Tinybot', title: '诊断日志', route: 'support', param: 'about',
     keywords: '导出诊断日志 调试 采集 脱敏 diagnostics debug log export' },
   { id: 'open-release-notes', section: 'help', group: '关于 Tinybot', title: '更新说明', route: 'support', param: 'updates',
     keywords: '更新日志 release notes changelog' },
-  { id: 'about-feedback', section: 'help', group: '关于 Tinybot', title: '反馈与建议', route: 'support', param: 'feedback',
+  { id: 'about-feedback', section: 'help', group: '关于 Tinybot', title: '反馈与建议', overviewLabel: '意见反馈', route: 'support', param: 'feedback',
     keywords: '报告问题 bug feedback' },
   { id: 'open-startup-guide', section: 'help', group: '使用帮助', title: '首次使用指引', route: 'support', param: 'guide',
     keywords: '新手引导 onboarding tutorial' },
@@ -118,9 +123,16 @@ const ITEMS: SettingsSearchItem[] = [
   { id: 'open-developer', section: 'help', title: '开发者模式', route: 'support', param: 'developer', keywords: '诊断日志 性能 diagnostics performance' }
 ];
 
+// The overview uses the same destinations and edit guards as search.
+export function settingsEntry(id: string): SettingsSearchItem {
+  const item = ITEMS.find((entry: SettingsSearchItem) => entry.id === id);
+  if (!item) { throw new Error('Unknown settings entry: ' + id); }
+  return item;
+}
+
 // Only stable navigation entries belong in saved replies. Rating and onboarding start system flows.
 export const GUIDE_SETTINGS: SettingsSearchItem[] = ITEMS.filter((item: SettingsSearchItem) =>
-  item.id !== 'open-developer' && item.id !== 'open-rating' && item.id !== 'open-startup-guide');
+  item.id !== item.section && item.id !== 'open-developer' && item.id !== 'open-rating' && item.id !== 'open-startup-guide');
 
 // Short labels double as search terms. Keep routes, parameters and edit guards on the original items.
 export const SHORTCUT_LABELS: Record<string, string> = {
@@ -180,6 +192,9 @@ export function findSettings(query: string, profiles: ProviderProfile[], develop
   for (const item of entries) {
     const titles = [item.title, item.route === 'provider' ? item.title : EN_MESSAGES[item.title] || item.title].map(searchable);
     const shortcut = SHORTCUT_LABELS[item.id];
+    if (item.overviewLabel && item.overviewLabel !== shortcut) {
+      titles.push(searchable(item.overviewLabel), searchable(EN_MESSAGES[item.overviewLabel] || item.overviewLabel));
+    }
     if (shortcut && shortcut !== item.title) {
       titles.push(searchable(shortcut), searchable(EN_MESSAGES[shortcut] || shortcut));
     }

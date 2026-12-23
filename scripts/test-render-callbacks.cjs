@@ -113,7 +113,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
     'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
     TextArea: editor, EnterKeyType: { NEW_LINE: 8 }, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
-    PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, ATTACHMENT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
+    PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, ATTACHMENT_DROP_TYPES: [], TEXT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
     Space: { sm: 8 }, LengthMetrics: { vp: value => value },
     ChatLayoutFrame: class { constructor(action) { this.action = action; } onIdle() { this.action(); } }
   });

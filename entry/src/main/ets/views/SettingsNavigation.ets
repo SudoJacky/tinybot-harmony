@@ -25,6 +25,8 @@ export function settingsCategoryIndex(key: string): number {
   return Math.max(0, SETTINGS_CATEGORIES.findIndex((item: SettingsCategory) => item.key === key));
 }
 
+const SIDEBAR_CATEGORIES: SettingsCategory[] = [{ key: 'overview', icon: 'settings' }, ...SETTINGS_CATEGORIES];
+
 @Component
 export struct SettingsCategoryBar {
   @StorageProp('tinybot.appearance.style') @Watch('motionChanged') private appearance: AppearanceStyle = new AppearanceStyle();
@@ -209,12 +211,12 @@ export struct SettingsNavigation {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.desktop) {
         Column().height(40).width('100%').borderRadius(Radius.md).backgroundColor(gradientColor(this.appearance.accent, 0.10))
-          .translate({ y: settingsCategoryIndex(this.selected) * 44 })
+          .translate({ y: this.selected === 'overview' ? 0 : (settingsCategoryIndex(this.selected) + 1) * 44 })
           .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.enter } : null)
           .hitTestBehavior(HitTestMode.None)
       }
       Column({ space: this.desktop ? 4 : Space.md }) {
-        ForEach(SETTINGS_CATEGORIES, (item: SettingsCategory) => {
+        ForEach(SIDEBAR_CATEGORIES, (item: SettingsCategory) => {
           Button({ type: ButtonType.Normal }) {
             Row({ space: this.desktop ? 10 : 12 }) {
               AnimatedIcon({ iconName: item.icon, iconSize: this.desktop ? 18 : 20, selected: this.selected === item.key,

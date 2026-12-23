@@ -1,6 +1,6 @@
 import { ExperienceSettings } from './ExperienceDialog';
 import { PageStyles } from '../common/PageStyles';
-import { FrameCallback } from '@kit.ArkUI';
+import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { HuaweiAccount } from '../services/HuaweiAccount';
 import { t } from '../model/I18n';
@@ -16,6 +16,8 @@ import { usesBalanceCredential } from '../model/BalanceSettings';
 import { supportsProviderBalance } from '../services/ProviderBalance';
 import { balanceProfileDraft } from '../services/ProviderBalanceCache';
 import { ProviderBalanceResult } from './ProviderBalanceResult';
+import { SettingsOverview } from './SettingsOverview';
+import { SettingsSearchItem } from '../model/SettingsSearch';
 import { AssistantOptions, defaultAssistantOptions } from '../model/AssistantOptions';
 import { Btn, Font, Space, Styles, protocolName } from '../common/Theme';
 import { monochromeProviderLogo, providerLogo } from '../common/ProviderBrand';
@@ -45,6 +47,7 @@ export struct SettingsPanel {
   @ObjectLink browser: BrowserSession;
   @ObjectLink account: HuaweiAccount;
   onAccount: () => void = () => {};
+  onOverviewSelect: (item: SettingsSearchItem) => void = () => {};
   onEditProvider: (id: string, preset: string) => void = () => {};
   onAddProvider: () => void = () => {};
   onSkills: () => void = () => {};
@@ -198,6 +201,9 @@ export struct SettingsPanel {
     Scroll(this.scroller) {
       Column() {
         this.statusBanners()
+        if (this.section === 'overview') {
+          SettingsOverview({ canEdit: this.canEdit(), developer: this.developerEnabled, onSelect: this.onOverviewSelect })
+        }
         if (!this.section || this.section === 'account') {
         if (!this.titled) { SectionHeader({ title: t('账号') }) }
         GroupCard() {
@@ -379,6 +385,7 @@ export struct SettingsPanel {
         .width('100%').attributeModifier(PageStyles.form)
     }.id(this.viewportId).height('100%').width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off)
       .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring).align(Alignment.Top)
+      .fadingEdge(this.section === 'overview' && !this.desktop, { fadingEdgeLength: LengthMetrics.vp(36) })
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
   }
   build() {
