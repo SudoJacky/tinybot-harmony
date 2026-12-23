@@ -159,6 +159,7 @@ export class ChatViewModel {
   get providerPresets(): ProviderInfo[] { return builtinProviderInfos(); }
   private session?: SessionService;
   private historySearch?: HistorySearch;
+  private historyQuery: string = '';
   private historyMatches: Map<string, Map<string, ThreadSearchMatch>> = new Map();
   searchingHistories: boolean = false;
   private phase: SessionPhase = 'idle';
@@ -220,6 +221,15 @@ export class ChatViewModel {
         this.selectedConfig = this.requireSession().currentConfig;
       }
       if (event.thread) { this.projectThread(event.thread, event.transcript); }
+      // An evicted thread used to be searched in memory and may be absent from every cached result.
+      if (event.data || (event.thread?.deferredHistory && event.transcript?.start === 0 && !event.transcript.messages.length)) {
+        this.historyMatches.clear();
+        const query = this.historyQuery;
+        this.stopHistorySearch();
+        if (query && this.hasDeferredHistories) {
+          this.searchConversationHistory(query).catch((error: Error) => { this.error = error.message; });
+        }
+      }
       if (event.kind === 'draft') {
         const draft = event.content || '';
         const thread = this.threads.find((item) => item.id === event.threadId);
@@ -509,10 +519,17 @@ export class ChatViewModel {
   loadEarlierHistory(id: string): Promise<void> { return this.requireSession().loadEarlierHistory(id); }
   loadContextStatistics(id: string): Promise<void> { return this.requireSession().loadContextStatistics(id); }
   get hasDeferredHistories(): boolean { return this.session?.hasDeferredHistories === true; }
+  stopHistorySearch(): void {
+    this.historyQuery = '';
+    this.historySearch?.cancellation.cancel();
+    this.historySearch = undefined;
+    this.searchingHistories = false;
+  }
   searchConversationHistory(query: string): Promise<void> {
     const needle = query.trim().toLocaleLowerCase();
     if (needle && this.historySearch?.query === needle) { return this.historySearch.result; }
-    this.historySearch?.cancellation.cancel();
+    this.stopHistorySearch();
+    this.historyQuery = needle;
     if (!needle || !this.hasDeferredHistories || this.historyMatches.has(needle)) { return Promise.resolve(); }
     const cancellation = new Cancellation();
     this.searchingHistories = true;

@@ -28,6 +28,7 @@ export struct DesktopCommandDialog {
   private visibleResults: number = 1;
 
   aboutToAppear(): void { this.updateQuery(''); }
+  aboutToDisappear(): void { if (this.query.trim()) { this.app.stopHistorySearch(); } }
 
   private updateQuery(query: string, requestHistory: boolean = true): void {
     // A delayed message hit can insert a row above the one the user just highlighted.

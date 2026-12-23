@@ -1,4 +1,5 @@
-import { AppData, MessageData, ThreadData, normalizeAppData, normalizeThreadHistory } from '../model/Conversation';
+import { AppData, DeferredHistory, MessageData, ThreadData, normalizeAppData, normalizeThreadHistory } from '../model/Conversation';
+import { Diagnostics } from '../model/Diagnostics';
 import { ConversationCapture, CapturedRecords, CapturedThread, copyThreadForMetadataSave } from '../model/ConversationCapture';
 import { searchMessages, ThreadSearchMatch } from '../model/SessionManagement';
 import { Cancellation } from './Cancellation';
@@ -7,7 +8,8 @@ import { ArkDataRecords, StoredRecord } from './ArkDataRecords';
 
 import { ProviderProfile, migrateProfiles, validateProviderProfiles } from '../model/ProviderProfiles';
 
-export const MESSAGE_SCOPE_PREFIX = 'thread-messages:';
+import { MESSAGE_SCOPE_PREFIX } from './HistoryIndex';
+export { MESSAGE_SCOPE_PREFIX };
 export const MESSAGE_ORDER_SCOPE = 'thread-message-order';
 const TRANSCRIPT_BATCH_SIZE = 32;
 interface ThreadManifest {
@@ -141,6 +143,9 @@ export class ArkDataConversationStore implements SessionRepository {
   private index: string = '';
   private pending: Promise<void> = Promise.resolve();
   private failed: boolean = false;
+  private saving: number = 0;
+  private indexing: boolean = false;
+  private indexRequested: boolean = false;
 
   constructor(database: () => Promise<ArkDataRecords>) { this.database = database; }
 
@@ -178,11 +183,53 @@ export class ArkDataConversationStore implements SessionRepository {
     const loaded = copyThreadForMetadataSave(thread);
     loaded.messages = decodeHistory(page, rows);
     normalizeThreadHistory(loaded, false);
-    saved.order = order;
     return loaded.messages;
   }
 
-  async searchHistory(thread: ThreadData, needle: string, cancellation: Cancellation): Promise<ThreadSearchMatch | undefined> {
+  releaseHistory(thread: ThreadData): DeferredHistory | undefined {
+    const saved = this.saved.get(thread.id);
+    if (this.failed || this.saving || !saved?.hasOrder || !saved.order || saved.legacy) { return undefined; }
+    // An idle thread can still have an uncommitted edit. Verify both order and payload before dropping it.
+    if (saved.order !== JSON.stringify(thread.messages.map(message => message.id)) ||
+      thread.messages.some(message => savedRow(saved, message.id) !== JSON.stringify(message))) { return undefined; }
+    const manifest = JSON.parse(saved.manifest) as ThreadManifest;
+    if (manifest.messageCount !== thread.messages.length) { return undefined; }
+    this.capture.forget(thread.id);
+    this.saved.set(thread.id, { manifest: saved.manifest, hasOrder: true, unreadCount: thread.messages.length });
+    return { count: thread.messages.length, legacyTeams: manifest.legacyTeams };
+  }
+
+  scheduleHistoryIndex(): void {
+    this.indexRequested = true;
+    if (this.indexing) { return; }
+    this.indexing = true;
+    setTimeout(() => { void this.buildHistoryIndex(); }, 0);
+  }
+
+  private async buildHistoryIndex(): Promise<void> {
+    try {
+      const db = await this.database();
+      do {
+        this.indexRequested = false;
+        if (!await db.indexHistoryBatch() && !this.indexRequested) { break; }
+        await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+      } while (true);
+    } catch (error) {
+      Diagnostics.log('error', 'storage', 'history_index_failed', undefined, error as Error);
+    } finally { this.indexing = false; }
+  }
+
+  async historyCandidates(needle: string): Promise<Map<string, Set<string>> | undefined> {
+    await this.pending;
+    try { return await (await this.database()).historyCandidates(needle); }
+    catch (error) {
+      // The transcript remains authoritative if the derived index cannot be queried.
+      Diagnostics.log('error', 'storage', 'history_index_failed', undefined, error as Error);
+      return undefined;
+    }
+  }
+
+  async searchHistory(thread: ThreadData, needle: string, cancellation: Cancellation, candidates?: Set<string>): Promise<ThreadSearchMatch | undefined> {
     await this.pending;
     cancellation.check();
     const saved = this.saved.get(thread.id);
@@ -191,7 +238,8 @@ export class ArkDataConversationStore implements SessionRepository {
     }
     const db = await this.database();
     const order = saved.hasOrder ? saved.order ?? await db.read(MESSAGE_ORDER_SCOPE, thread.id) : undefined;
-    const ids = saved.legacyIds ?? parseMessageOrder(order, saved.unreadCount);
+    const ordered = saved.legacyIds ?? parseMessageOrder(order, saved.unreadCount);
+    const ids = candidates ? ordered.filter(id => candidates.has(id)) : ordered;
     let steering: ThreadSearchMatch | undefined = undefined;
     const batchSize = 64;
     for (let start = 0; start < ids.length; start += batchSize) {
@@ -297,6 +345,7 @@ export class ArkDataConversationStore implements SessionRepository {
   save(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): Promise<void> {
     if (this.failed) { this.capture.clear(); }
     const snapshot = this.capture.captureRecords(data, this.failed ? undefined : changedThreadIds, this.failed ? undefined : checkpoints);
+    this.saving++;
     this.failed = false;
     const result = this.pending.then(async () => {
       const db = await this.database();
@@ -323,7 +372,8 @@ export class ArkDataConversationStore implements SessionRepository {
       }
       await db.commit(changes);
       this.index = index; this.saved = next;
-    });
+      if (changes.some(record => record.scope.startsWith(MESSAGE_SCOPE_PREFIX))) { this.scheduleHistoryIndex(); }
+    }).finally(() => { this.saving--; });
     this.pending = result.catch(() => { this.failed = true; });
     return result;
   }

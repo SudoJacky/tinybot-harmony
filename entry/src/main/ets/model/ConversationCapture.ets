@@ -110,6 +110,7 @@ export class CapturedThread {
 export class ConversationCapture {
   private captured: Map<string, CapturedThread> = new Map<string, CapturedThread>();
   clear(): void { this.captured.clear(); }
+  forget(id: string): void { this.captured.delete(id); }
 
   captureRecords(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): CapturedRecords {
     const changed = changedThreadIds === undefined ? undefined : new Set(changedThreadIds);

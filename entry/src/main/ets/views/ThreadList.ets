@@ -385,6 +385,7 @@ export struct ThreadList {
   }
   aboutToDisappear(): void {
     this.mounted = false; this.focusRequest++; this.searchInputRevision++; this.closeCloudPicker();
+    if (this.query.trim()) { this.app.stopHistorySearch(); }
     this.deepSeekLink = ''; this.pendingDeepSeekImport = undefined;
   }
   private openGuideSheet(): void {

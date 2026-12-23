@@ -3257,6 +3257,7 @@ async function test(name, run) {
     const checkpointStore = () => new ArkDataConversationStore(async () => ({
       read: (scope, id) => checkpointDb.read(scope, id), readScope: (scope, ids) => checkpointDb.readScope(scope, ids),
       readScopes: scopes => checkpointDb.readScopes(scopes),
+      indexHistoryBatch: () => checkpointDb.indexHistoryBatch(),
       commit: async records => { writes = records; await checkpointDb.commit(records); }
     }));
     const store = checkpointStore(), data = await store.load(), chat = data.threads[0];
@@ -3311,6 +3312,8 @@ async function test(name, run) {
       read: (scope, id) => { reads.push(scope); return startupDb.read(scope, id); },
       readScope: (scope, ids) => { reads.push(scope); return startupDb.readScope(scope, ids); },
       readScopes: scopes => { reads.push(scopes); return startupDb.readScopes(scopes); },
+      indexHistoryBatch: () => startupDb.indexHistoryBatch(),
+      historyCandidates: needle => startupDb.historyCandidates(needle),
       commit: changes => startupDb.commit(changes)
     }));
     const startup = await startupStore.load();
@@ -3370,6 +3373,8 @@ async function test(name, run) {
     const full = await lazySession.completeSnapshot();
     assert.equal(full.threads.length, 99);
     assert.ok(full.threads.every(thread => thread.deferredHistory === undefined && thread.messages.length === 2));
+    assert.equal(lazySession.snapshot().threads.filter(thread => thread.messages.length).length, 2);
+    assert.equal(startupStore.saved.get('startup-3').messages, undefined);
     console.log('  100 chat manifests, one startup transcript; unopened history survives metadata edits and complete export');
 
     const pagingDb = await ArkDataRecords.open(context, 'startup-pagination.db');
@@ -3382,9 +3387,12 @@ async function test(name, run) {
       }))
     }];
     await new ArkDataConversationStore(async () => pagingDb).save(pagingData);
+    while (await pagingDb.indexHistoryBatch()) {}
     const pageReads = [];
     const pagingStore = new ArkDataConversationStore(async () => ({
       read: (scope, id) => pagingDb.read(scope, id),
+      indexHistoryBatch: () => pagingDb.indexHistoryBatch(),
+      historyCandidates: needle => pagingDb.historyCandidates(needle),
       readScope: (scope, ids) => {
         if (scope.startsWith('thread-messages:')) { pageReads.push(ids?.length ?? 'full'); }
         return pagingDb.readScope(scope, ids);
@@ -3412,22 +3420,106 @@ async function test(name, run) {
     const matches = await pagingSession.searchDeferredHistories('message 17', new SearchCancellation());
     assert.equal(matches.get('long-chat').messageId, 'page-17');
     assert.match(matches.get('long-chat').excerpt, /Message 17/);
-    assert.deepEqual(pageReads, [60, 64], 'Search stops after the first matching batch');
+    assert.deepEqual(pageReads, [60, 11], 'Only matching messages 17 and 170 through 179 are read');
+    assert.equal((await pagingSession.searchDeferredHistories('no hits', new SearchCancellation())).size, 0);
     assert.equal(shown.length, 60, 'Search does not publish or retain the transcript');
     assert.equal(pagingSession.snapshot().threads[0].deferredHistory.count, 180);
     const cancelled = new SearchCancellation(); cancelled.cancel();
     await assert.rejects(pagingSession.searchDeferredHistories('message', cancelled), error => error.code === 'CANCELLED');
-    assert.deepEqual(pageReads, [60, 64]);
+    assert.deepEqual(pageReads, [60, 11]);
 
     await pagingSession.loadEarlierHistory('long-chat');
-    assert.deepEqual(pageReads, [60, 64, 60]);
+    assert.deepEqual(pageReads, [60, 11, 60]);
     assert.equal(shown.length, 120);
     assert.equal(shown[0].id, 'page-60');
     await pagingSession.loadContextStatistics('long-chat');
-    assert.deepEqual(pageReads, [60, 64, 60, 'full']);
+    assert.deepEqual(pageReads, [60, 11, 60, 'full']);
     assert.equal(pagingSession.snapshot().threads[0].messages.length, 180);
     assert.ok(pagingSession.state.contextTokens > 0);
     console.log('  Long chats read one page at startup, prepend an older page and load the complete context on demand');
+
+    const historyDb = await ArkDataRecords.open(context, 'indexed-history.db');
+    const historySql = databases.get(context.filesDir + '/indexed-history.db');
+    const historyStore = new ArkDataConversationStore(async () => historyDb);
+    const historySeed = model.emptyData();
+    historySeed.activeThreadId = 'h0';
+    const historyChat = i => ({ id: 'h' + i, title: 'Chat ' + i, updatedAt: i + 1,
+      messages: [{ id: 'q', role: 'user', content: '第' + i + '条记录', status: 'complete', error: '' },
+        { id: 'a', role: 'assistant', content: '中文测试 A_B/🙂 "OK" ' + i, status: 'complete', error: '' }] });
+    historySeed.threads = Array.from({ length: 10 }, (_, i) => historyChat(i));
+    historySeed.threads[7].messages.push(...pagingData.threads[0].messages);
+    await historyStore.save(historySeed);
+    // Simulate an upgrade from a database without a search index, before the first frame.
+    historySql.exec('DELETE FROM history_docs');
+    const historySession = new LazySession(historyStore, idleRuntime(lazyVault), lazyVault, {
+      createId: () => 'history-' + ++nextId, ensureWorkspace: async () => {},
+      configureProviders: () => {}, reportError: (_event, error) => { throw error; },
+      tools: () => ({ definitions: () => [] })
+    }, undefined, undefined, () => {});
+    const { ChatViewModel } = loadSource('viewmodel/ChatViewModel');
+    const historyView = new ChatViewModel();
+    await historyView.initialize(historySession, true);
+    const lookup = text => historySession.searchDeferredHistories(text, new SearchCancellation());
+    assert.equal((await lookup('文测')).size, 9, 'Unindexed chats can be searched before backfill');
+    while (await historyDb.indexHistoryBatch()) {}
+    for (const text of ['文', '文测', '试 a_b/🙂', '🙂 "ok"', '第8条']) {
+      assert.ok((await historyDb.historyCandidates(text)).has('h8'), text);
+      assert.ok((await lookup(text)).has('h8'), text);
+    }
+    assert.equal((await historyDb.historyCandidates('" OR *')).size, 0);
+    assert.equal((await lookup('第8条')).size, 1);
+    await historyView.searchConversationHistory('第0条');
+    for (const n of [1, 2, 3, 4, 5, 0, 6]) { assert.equal(await historySession.selectThread('h' + n), true); }
+    const inMemory = id => historyView.threads.find(t => t.id === id);
+    assert.equal(inMemory('h0').records.length, 2, 'Recently revisited history stays resident');
+    assert.equal(inMemory('h1').records.length, 0, 'LRU drops the UI transcript too');
+    assert.equal(historyStore.saved.get('h1').capture, undefined);
+    assert.equal(historyStore.saved.get('h1').messages, undefined);
+    assert.equal(historyStore.capture.captured.has('h1'), false);
+    assert.equal(historySession.snapshot().threads.filter(t => !t.deferredHistory).length, 6);
+    const modified = historySession.data.threads.find(t => t.id === 'h2');
+    modified.messages[0].content = 'Unsaved';
+    assert.equal(historyStore.releaseHistory(modified), undefined, 'Never discard an unsaved message');
+    modified.messages[0].content = '第2条记录';
+    for (const n of [7, 8, 9, 1, 2]) { assert.equal(await historySession.selectThread('h' + n), true); }
+    assert.equal(inMemory('h1').records[1].content, historyChat(1).messages[1].content);
+    assert.equal(inMemory('h0').records.length, 0);
+    assert.equal(inMemory('h7').records.length, 60);
+    await historyView.searchConversationHistory('第0条');
+    assert.equal(historyView.threadSearchMatch(inMemory('h0'), '第0条').messageId, 'q');
+    const importedChats = Array.from({ length: 1000 }, (_, i) => historyChat(i + 10));
+    assert.equal(await historySession.importDeepSeek(importedChats, async () => async () => {}), 1000);
+    assert.equal(historyView.threads.filter(t => t.records.length).length, 6);
+    assert.equal(inMemory('h50').historySize, 2);
+    assert.equal(historyStore.saved.get('h50').capture, undefined);
+    assert.equal((await lookup('第50条')).get('h50').messageId, 'q');
+    assert.equal(await historyDb.indexHistoryBatch(), true);
+    assert.ok((await historyDb.historyCandidates('第999条')).has('h999'), 'Pending imports stay searchable between batches');
+    while (await historyDb.indexHistoryBatch()) {}
+    assert.equal((await historyDb.historyCandidates('第999条')).size, 1);
+    const reopened = await ArkDataRecords.open(context, 'indexed-history.db');
+    assert.equal((await reopened.historyCandidates('第999条')).size, 1, 'FTS persists across reopen');
+    assert.equal(await historySession.importDeepSeek([historyChat(50)], async () => assert.fail()), 0);
+    await historySession.selectThread('h50');
+    assert.equal(inMemory('h50').records[0].content, '第50条记录');
+    const edited = historySession.data.threads.find(t => t.id === 'h50');
+    edited.messages[0].content = '已更新';
+    await historyStore.save(historySession.data, ['h50']);
+    assert.ok((await historyDb.historyCandidates('已更新')).has('h50'));
+    while (await historyDb.indexHistoryBatch()) {}
+    assert.equal((await historyDb.historyCandidates('第50条')).size, 0);
+    assert.equal((await historyDb.historyCandidates('已更新')).size, 1);
+    await historySession.selectThread('h1');
+    await historySession.deleteThread('h50');
+    while (await historyDb.indexHistoryBatch()) {}
+    assert.equal((await historyDb.historyCandidates('已更新')).size, 0);
+    historyView.stopHistorySearch();
+    for (const n of [3, 4]) { await historySession.selectThread('h' + n); }
+    assert.equal(inMemory('h7').records.length, 0, 'Paged history can also be evicted');
+    assert.equal(historySession.historyWindows.has('h7'), false);
+    await historySession.selectThread('h7');
+    assert.equal(inMemory('h7').records[0].id, 'page-120');
+    console.log('  Chinese FTS backfill, pending edits, deletion, LRU, 1000 imported chats and transcript reload');
 
     // Old manifests have no migration hint. Discover a parked Team after the first frame
     // without opening the chat, and mark a clean inspected history without making it resident.

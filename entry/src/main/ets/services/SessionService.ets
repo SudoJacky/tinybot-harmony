@@ -107,6 +107,7 @@ class ThreadExecution {
 
 // Sole owner of application/session data and admission. No ArkUI or platform Kit imports.
 const DEFAULT_SUBAGENT_LIMIT: number = 8;
+const HISTORY_CACHE_SIZE: number = 6;
 interface SubagentStatus { name: string; sessionId: string; running: boolean; }
 interface SharedTaskView extends SharedTask { owner?: string; ready: boolean; overlaps: string[]; }
 
@@ -145,6 +146,7 @@ export class SessionService {
   private readonly requestStartupFrame: (flush: () => void) => void;
   private streamFramePending: boolean = false;
   private historyWindows: Map<string, MessageData[]> = new Map();
+  private recentHistories: Set<string> = new Set();
 
   constructor(repository: SessionRepository, runtime: AgentRuntime, credentials: CredentialVault, resources: SessionResources, approval?: ToolApproval,
     requestStreamFrame: (flush: () => void) => void = (flush: () => void) => { flush(); },
@@ -355,23 +357,30 @@ export class SessionService {
 
   async loadHistory(id: string): Promise<void> {
     const thread = this.requireThread(id);
+    this.touchHistory(id);
     if (!thread.deferredHistory) { return; }
-    await this.exclusive(() => this.hydrateHistory(this.requireThread(id)));
+    await this.exclusive(async () => {
+      await this.hydrateHistory(this.requireThread(id));
+      this.trimHistories(id);
+    });
   }
 
   async searchDeferredHistories(needle: string, cancellation: Cancellation): Promise<Map<string, ThreadSearchMatch>> {
     const results = new Map<string, ThreadSearchMatch>();
-    const pending = this.data.threads.filter((thread) => thread.deferredHistory !== undefined &&
-      thread.sideChatContext === undefined && thread.subagent === undefined).map((thread) => thread.id);
-    for (const id of pending) {
+    cancellation.check();
+    const candidates = await this.repository.historyCandidates?.(needle);
+    cancellation.check();
+    const threads = this.data.threads;
+    for (const thread of threads) {
+      if (!thread.deferredHistory || thread.sideChatContext !== undefined || thread.subagent !== undefined ||
+        (candidates && !candidates.has(thread.id))) { continue; }
       cancellation.check();
       await this.exclusive(async () => {
         cancellation.check();
-        const thread = this.data.threads.find((item) => item.id === id);
-        if (thread?.deferredHistory) {
+        if (thread.deferredHistory && (threads === this.data.threads || this.data.threads.includes(thread))) {
           if (!this.repository.searchHistory) { throw new Error('The conversation repository cannot search unloaded history'); }
-          const match = await this.repository.searchHistory(thread, needle, cancellation);
-          if (match) { results.set(id, match); }
+          const match = await this.repository.searchHistory(thread, needle, cancellation, candidates?.get(thread.id));
+          if (match) { results.set(thread.id, match); }
         }
       });
     }
@@ -380,8 +389,15 @@ export class SessionService {
 
   async completeSnapshot(): Promise<AppData> {
     return this.exclusive(async () => {
-      await this.hydrateAllHistories();
-      return this.snapshot();
+      // Keep export-only transcripts out of the session, view models and persistence cache.
+      const snapshot = this.snapshot();
+      for (const thread of snapshot.threads) {
+        if (!thread.deferredHistory) { continue; }
+        if (!this.repository.loadHistory) { throw new Error('The conversation repository cannot load history'); }
+        thread.messages = await this.repository.loadHistory(thread, false);
+        thread.deferredHistory = undefined;
+      }
+      return snapshot;
     });
   }
 
@@ -410,6 +426,46 @@ export class SessionService {
     for (const thread of this.data.threads) { await this.hydrateHistory(thread); }
   }
 
+  private touchHistory(id: string): void {
+    this.recentHistories.delete(id);
+    this.recentHistories.add(id);
+  }
+
+  private releaseHistory(thread: ThreadData): boolean {
+    if (thread.deferredHistory) {
+      if (!this.historyWindows.delete(thread.id)) { return false; }
+    } else {
+      const deferred = this.repository.releaseHistory?.(thread);
+      if (!deferred) { return false; }
+      thread.messages = [];
+      thread.deferredHistory = deferred;
+    }
+    this.recentHistories.delete(thread.id);
+    return true;
+  }
+
+  private trimHistories(keep: string = '', publish: boolean = true): void {
+    if (!this.repository.releaseHistory || this.application.saveError) { return; }
+    const protectedIds = new Set(this.runningThreadIds.concat([this.data.activeThreadId, keep]));
+    const resident = new Map<string, ThreadData>();
+    for (const thread of this.data.threads) {
+      if (thread.messages.length || this.historyWindows.has(thread.id)) { resident.set(thread.id, thread); }
+    }
+    if (resident.size <= HISTORY_CACHE_SIZE) { return; }
+    const order = Array.from(resident.keys()).filter(id => !this.recentHistories.has(id)).concat(Array.from(this.recentHistories));
+    for (const id of order) {
+      if (resident.size <= HISTORY_CACHE_SIZE) { break; }
+      const thread = resident.get(id);
+      if (!thread || protectedIds.has(id) || thread.pendingInputs?.length ||
+        (thread.sideChatContext !== undefined && protectedIds.has(thread.parentThreadId || '')) ||
+        (this.memoryReviewRunning && thread.memoryPending?.length)) { continue; }
+      if (this.releaseHistory(thread)) {
+        resident.delete(id);
+        if (publish) { this.publishTranscript(thread, 0); }
+      }
+    }
+  }
+
   private async hydrateHistory(thread: ThreadData, publish: boolean = true): Promise<void> {
     if (!thread.deferredHistory) { return; }
     if (!this.repository.loadHistory) { throw new Error('The conversation repository cannot load history'); }
@@ -420,6 +476,7 @@ export class SessionService {
   }
 
   private async hydrateConversation(thread: ThreadData, publish: boolean = true): Promise<void> {
+    this.touchHistory(thread.id);
     if (thread.deferredHistory && thread.deferredHistory.count > 60 && this.repository.loadHistoryPage) {
       if (!this.historyWindows.has(thread.id)) {
         const window = await this.repository.loadHistoryPage(thread, thread.deferredHistory.count, 60);
@@ -605,8 +662,10 @@ export class SessionService {
       try {
         await this.commitCandidate(candidate, () => { this.data.threads = candidate.threads; },
           this.withDraftWrites(added.map(thread => ThreadWrite.transcript(thread.id))));
-        count = added.length;
       } catch (error) { await rollbackBackupFailure(error as Error, rollback); }
+      // Release only after commit, before publishing the first snapshot of the imported list.
+      for (const thread of added) { this.releaseHistory(thread); }
+      count = added.length;
     }, 'snapshot', 'shared', false);
     return ok ? count : -1;
   }
@@ -673,6 +732,7 @@ export class SessionService {
       if (!active) { active = this.freshThread(); await this.resources.ensureWorkspace(active.id); data.threads.unshift(active); }
       data.activeThreadId = active.id;
       this.historyWindows.clear();
+      this.recentHistories.clear();
       await this.hydrateConversation(active, false);
       const preferencesChanged = this.syncEmptyThreadPreferences(data);
       if (created || migrate || builtinsChanged || defaultsApplied || preferencesChanged.length > 0) { await this.persist(); }
@@ -706,6 +766,7 @@ export class SessionService {
           void this.repository.promoteHistoryOrders().catch((error: Error) =>
             Diagnostics.log('error', 'storage', 'history_order_upgrade_failed', undefined, error));
         }
+        this.repository.scheduleHistoryIndex?.();
         this.scheduleTeamHistoryMigration(this.data.threads);
       });
     }
@@ -1161,6 +1222,7 @@ export class SessionService {
       await this.commitSettings(candidate, running);
       for (const id of ids) {
         this.executions.delete(id); this.pendingToolSelections.delete(id); this.subagentLanes.delete(id); this.historyWindows.delete(id);
+        this.recentHistories.delete(id);
       }
       if (activeChanged) { this.status.contextStatus = ''; }
     }, 'snapshot', 'navigation');
@@ -2744,7 +2806,13 @@ export class SessionService {
     if (scope !== 'navigation') { this.status.error = ''; }
     if (!this.selectingThread) { this.publish('state'); }
     try {
-      await this.exclusive(action);
+      await this.exclusive(async () => {
+        await action();
+        if (publication === 'selection' || publication === 'snapshot') {
+          this.touchHistory(this.data.activeThreadId);
+          this.trimHistories('', publication === 'selection');
+        }
+      });
       // A settings commit must not overwrite typing that happened while disk/key IO was pending.
       await this.persistDraftChanges(draftRevision);
       const refresh = typeof publication === 'string' ? publication !== 'state' : publication.refreshContext === true;

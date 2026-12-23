@@ -1,7 +1,7 @@
 import { BrowserPreview } from '../model/BrowserPreview';
 import { LogFields } from '../model/DiagnosticLog';
 import { ProductivityData, Attachment, McpServer } from '../model/Productivity';
-import { AppData, MessageData, ModelConfig, ThreadData } from '../model/Conversation';
+import { AppData, DeferredHistory, MessageData, ModelConfig, ThreadData } from '../model/Conversation';
 import { ModelReference, ProviderProfile } from '../model/ProviderProfiles';
 import { ExtensionSettings, SkillData } from '../model/Skills';
 import { LiveResources, McpRequest } from '../model/ResourceManagement';
@@ -22,7 +22,10 @@ export interface SessionRepository {
   promoteHistoryOrders?(): Promise<void>;
   loadHistory?(thread: ThreadData, retainRows?: boolean): Promise<MessageData[]>;
   loadHistoryPage?(thread: ThreadData, end: number, limit: number): Promise<MessageData[]>;
-  searchHistory?(thread: ThreadData, needle: string, cancellation: Cancellation): Promise<ThreadSearchMatch | undefined>;
+  releaseHistory?(thread: ThreadData): DeferredHistory | undefined;
+  scheduleHistoryIndex?(): void;
+  historyCandidates?(needle: string): Promise<Map<string, Set<string>> | undefined>;
+  searchHistory?(thread: ThreadData, needle: string, cancellation: Cancellation, candidates?: Set<string>): Promise<ThreadSearchMatch | undefined>;
   load(): Promise<AppData>;
   // Capture call-time values synchronously. Omitted IDs mean a full save; otherwise unchanged threads are reused.
   // A checkpoint changes only metadata, or one message in addition to metadata.
