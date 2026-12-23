@@ -15,6 +15,8 @@ import { Cancellation } from './Cancellation';
 const IMAGE_CACHE_BYTES = 8 * 1024 * 1024;
 const MODEL_IMAGE_BYTES = 4 * 1024 * 1024;
 
+export interface AttachmentSource { uri: string; photo: boolean; }
+
 class EncodedImages {
   private entries: Map<string, string> = new Map();
   private bytes: number = 0;
@@ -139,6 +141,21 @@ export class Attachments {
     catch (error) { if (await fs.access(path)) { await fs.unlink(path); } throw error as Error; }
     return item;
   }
+  // A batch belongs to the importer until every item is ready for the draft.
+  static async importBatch(files: AttachmentSource[], isCurrent: () => boolean): Promise<Attachment[]> {
+    const items: Attachment[] = [];
+    try {
+      for (const file of files) {
+        if (!isCurrent()) { throw new Error(t('对话已切换，请在当前对话重新添加附件。')); }
+        items.push(await Attachments.import(file.uri, file.photo));
+      }
+      if (!isCurrent()) { throw new Error(t('对话已切换，请在当前对话重新添加附件。')); }
+      return items;
+    } catch (error) {
+      for (const item of items) { await Attachments.discardImportedFile(item); }
+      throw error as Error;
+    }
+  }
   static async import(uri: string, photo: boolean): Promise<Attachment> {
     if (!Attachments.root) { throw new Error(t("附件存储尚未就绪。")); }
     if (!await fs.access(Attachments.root)) { await fs.mkdir(Attachments.root); }
@@ -148,9 +165,12 @@ export class Attachments {
     name = safeAttachmentName(name);
     if (!photo) {
       const relative = 'attachments/' + id + '/' + name;
-      await fs.mkdir(Attachments.root + '/attachments/' + id, true);
-      const size = await copyFileBytes(uri, Attachments.root + '/' + relative);
-      return { id: id, name: name, mime: documentMime(name), path: relative, size: size, original: true };
+      const directory = Attachments.root + '/attachments/' + id;
+      await fs.mkdir(directory, true);
+      try {
+        const size = await copyFileBytes(uri, Attachments.root + '/' + relative);
+        return { id: id, name: name, mime: documentMime(name), path: relative, size: size, original: true };
+      } catch (error) { await fs.rmdir(directory); throw error as Error; }
     }
     const file = await fs.open(uri, fs.OpenMode.READ_ONLY);
     try {

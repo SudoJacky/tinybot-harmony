@@ -350,7 +350,7 @@ export struct HelpTutorialScreen {
     Column().width(32).height(4).borderRadius(2).backgroundColor($r('app.color.divider')).position({ x: 164, y: 402 })
     Row({ space: 8 }) {
       this.tile(this.text('图片'), $r('sys.symbol.picture'))
-      this.tile(this.text('文本文件'), $r('sys.symbol.doc_text'))
+      this.tile(this.text('文件'), $r('sys.symbol.doc_text'))
       this.tile(this.text('工作区'), $r('sys.symbol.folder'))
       this.tile(this.text('记忆'), $r('sys.symbol.bookmark_notepad'))
       this.tile(this.text('Agent 团队'), $r('sys.symbol.person_2'))

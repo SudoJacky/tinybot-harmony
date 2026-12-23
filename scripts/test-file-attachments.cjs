@@ -56,7 +56,11 @@ const kits = {
     unifiedDataChannel: { ProgressIndicator: { NONE: 0 }, ListenerStatus: { FINISHED: 0, PROCESSING: 1, CANCELED: 2 } }
   },
   '@kit.CoreFileKit': { fileIo, fileUri: { getUriFromPath: p => 'file://' + p }, picker: { DocumentViewPicker: class {
-    async select(options) { pickerMaximum = options.maxSelectNumber; return selectedUris; }
+    async select(options) {
+      assert.equal(options.fileSuffixFilters, undefined, 'The file picker must allow arbitrary regular files');
+      pickerMaximum = options.maxSelectNumber;
+      return selectedUris;
+    }
   } } },
   '@kit.CameraKit': { camera: { CameraPosition: { CAMERA_POSITION_BACK: 1, CAMERA_POSITION_FRONT: 2 },
     getCameraManager: () => ({ getSupportedCameras: () => cameraDevices }) }, cameraPicker: {
@@ -434,6 +438,35 @@ async function main() {
   await assert.rejects(selectAttachments({}, false, 0), /10/);
   console.log('PASS ten images, ten files and mixed attachments persist and reload; ten images reach model input and an eleventh cannot replace the draft');
 
+  const names = ['代码.py', 'app.ts', 'config.yaml', 'data.sql', 'index.html', 'logo.svg', 'Makefile', 'data.zip', 'clip.mp4', 'scan.jpg'];
+  selectedUris = names.map((name, index) => {
+    const uri = root + '/' + name;
+    fs.writeFileSync(disk(uri), index < 7 ? 'original-body-' + index : Buffer.from([0xff, 0, index]));
+    return uri;
+  });
+  const originals = await selectAttachments({}, false, 10);
+  assert.equal(await reopened.setAttachments(originals), true);
+  const attached = reopened.active.attachments;
+  const request = (await Attachments.hydrate([{ role: 'user', content: 'Inspect', attachments: attached }]))[0];
+  assert.equal(attached.length, 10);
+  assert.ok(!request.content.includes('original-body-') && !request.images?.length);
+  for (const [index, item] of attached.entries()) {
+    assert.equal(item.original, true);
+    assert.equal(item.workspaceId, reopened.active.id);
+    assert.equal(item.path, 'attachments/' + item.id + '/' + names[index]);
+    assert.ok(request.content.includes(item.path));
+    assert.deepEqual(fs.readFileSync(disk(Attachments.path(item))), fs.readFileSync(disk(selectedUris[index])));
+  }
+  assert.equal(JSON.parse(await invoke(tools(reopened.active.id), 'read_file', { path: attached[0].path })).content, 'original-body-0');
+  const staging = disk(root + '/attachments/attachments');
+  const beforeCancel = fs.readdirSync(staging);
+  let current = true;
+  await assert.rejects(selectAttachments({}, false, 10, () => { const prior = current; current = false; return prior; }), /对话已切换/);
+  selectedUris = [root + '/代码.py', root + '/missing.zip'];
+  await assert.rejects(selectAttachments({}, false, 10), /ENOENT/);
+  assert.deepEqual(fs.readdirSync(staging), beforeCancel, 'Canceled and failed batches leave no partial files or directories');
+  console.log('PASS arbitrary file extensions, binary originals, workspace paths in requests, and picker rollback');
+
   for (const photo of [false, true]) {
     sharedRecords = Array.from({ length: 10 }, (_, index) => ({ utd: photo ? 'general.image' : 'general.text',
       uri: 'file://' + root + (photo ? '/selected-' + index + '.jpg' : '/session.txt') }));
@@ -450,7 +483,7 @@ async function main() {
   assert.equal(handles.size, 0);
   console.log('PASS system share accepts ten images/files, rejects eleven before importing, and all declared share types match the limit');
 
-  const { AttachmentDrop, droppedFiles, importDroppedAttachments } = load('services/AttachmentDrop');
+  const { AttachmentDrop, droppedFiles, importDroppedAttachments, ATTACHMENT_DROP_TYPES, TEXT_DROP_TYPES } = load('services/AttachmentDrop');
   const record = (uri, type = 'general.file') => ({ getTypes: () => ['general.file-uri', type],
     getType: () => type, getEntry: () => ({ oriUri: uri, fileType: type }) });
   const dragData = records => ({ getRecords: () => records });
@@ -462,6 +495,19 @@ async function main() {
   assert.throws(() => droppedFiles(dragData([record('https://example.com/image.png', 'general.png')]), 10), /本地/);
   const legacyImage = { getTypes: () => ['general.image'], getType: () => 'general.image', imageUri: photoUri };
   assert.equal(droppedFiles(dragData([legacyImage]), 10)[0].photo, true);
+  const legacy = (type, fields) => ({ getTypes: () => [type], getType: () => type, ...fields });
+  const audio = legacy('general.audio', { audioUri: 'file:///music.mp3' });
+  const video = legacy('general.video', { videoUri: 'file:///movie.mp4' });
+  const caption = legacy('general.plain-text', { textContent: 'file:///untrusted.txt' });
+  const archive = legacy('general.archive', { uri: 'file:///archive.zip' });
+  for (const file of [audio, video, archive]) { assert.ok(ATTACHMENT_DROP_TYPES.includes(file.getType())); }
+  const dragFiles = droppedFiles(dragData([caption, audio, video, archive, record(video.videoUri)]), 3);
+  assert.deepEqual(Array.from(dragFiles, file => file.uri), [audio.audioUri, video.videoUri, archive.uri]);
+  assert.ok(dragFiles.every(file => !file.photo));
+  assert.throws(() => droppedFiles(dragData([caption]), 10), /没有收到/);
+  assert.throws(() => droppedFiles(dragData([record('file:///directory', 'general.folder')]), 10), /文件夹/);
+  assert.equal(droppedFiles(dragData([record('file:///photo.PNG?source=files')]), 1)[0].photo, true);
+  assert.equal(droppedFiles(dragData([record('file:///logo.svg', 'general.image')]), 1)[0].photo, false);
   const bitmap = { getTypes: () => ['openharmony.pixel-map'], getType: () => 'openharmony.pixel-map' };
   assert.throws(() => droppedFiles(dragData([bitmap]), 10), /纯位图/);
   await importDroppedAttachments(mixed, 10, () => true, async items => {
@@ -509,29 +555,45 @@ async function main() {
     assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(panelSource).mtimeMs, 'Rebuild ChatPanel');
     const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
     const panel = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'ChatPanel');
-    const methods = ['dropEditable', 'dragAttachment', 'composerDrop', 'receiveAttachmentDrop', 'cancelAttachmentDrop'];
+    const methods = ['dropEditable', 'nativeTextDrop', 'dragAttachment', 'composerDrop', 'addImportedAttachments', 'receiveAttachmentDrop', 'cancelAttachmentDrop'];
     const selected = panel.members.filter(member => member.name && methods.includes(member.name.getText(tree)));
     assert.equal(selected.length, methods.length);
     const exports = {}, DragResult = { DRAG_FAILED: 1, DRAG_SUCCESSFUL: 0, DROP_ENABLED: 4, DROP_DISABLED: 5 };
     vm.runInNewContext(compile('class Panel {' + selected.map(member => member.getText(tree)).join('\n') + '} exports.Panel = Panel;'),
-      { exports, t, Error, Object, MAX_MESSAGE_ATTACHMENTS, DragResult, DragBehavior: { COPY: 1 }, importDroppedAttachments });
-    const ui = new exports.Panel(); let commits = 0;
+      { exports, t, Error, Object, Attachments, MAX_MESSAGE_ATTACHMENTS, TEXT_DROP_TYPES, DragResult, DragBehavior: { COPY: 1 }, importDroppedAttachments });
+    const ui = new exports.Panel(); let commits = 0, staged;
     Object.assign(ui, { attachmentDrop: new AttachmentDrop(), dropGeneration: 0, importing: false,
       speechActive: () => false, getUIContext: () => ({ getDragController: () => ({ cancelDataLoading() {} }) }),
       thread: { id: 'drop-chat', archived: false, attachments: [] },
       app: { ready: true, busy: false, saveError: '', error: '', active: { id: 'drop-chat' },
-        setAttachments: async items => { commits++; ui.thread.attachments = items; return true; } } });
+        setAttachments: async items => {
+          commits++; staged = items;
+          ui.thread.attachments = await Attachments.inWorkspace(items, 'chat');
+          return true;
+        } } });
     const nativeEvent = { ...event, setResult(value) { this.result = value; } };
     ui.dragAttachment(nativeEvent); assert.equal(ui.dropHover, true);
     let run = ui.receiveAttachmentDrop(nativeEvent);
     assert.equal(ui.importing, true); assert.equal(ui.dropHover, false);
     listener({ status: 0, progress: 100 }, mixed); await run;
     assert.equal(commits, 1); assert.equal(ui.thread.attachments.length, 2); assert.equal(ui.importing, false);
+    assert.ok(!fs.existsSync(disk(Attachments.path(staged[0]))), 'The temporary file was removed');
+    assert.ok(fs.existsSync(disk(Attachments.path(staged[1]))), 'A photo is still needed for model hydration');
+    assert.ok(fs.existsSync(disk(Attachments.path(ui.thread.attachments[0]))), 'The workspace original is intact');
     run = ui.receiveAttachmentDrop(nativeEvent); ui.app.active.id = 'other'; ui.cancelAttachmentDrop(); await run;
     assert.equal(commits, 1); assert.match(ui.app.error, /对话已切换/);
     ui.app.active.id = 'drop-chat'; ui.thread.attachments = Array(10).fill({});
     await ui.receiveAttachmentDrop(nativeEvent); assert.equal(nativeEvent.result, DragResult.DRAG_FAILED); assert.equal(commits, 1);
-    ui.composerDrop({ getSummary: () => ({ summary: { 'general.plain-text': 4 } }), setResult() { assert.fail('Native text drop was intercepted'); } });
+    await ui.composerDrop({ getSummary: () => ({ summary: { 'general.plain-text': 4 } }), setResult() { assert.fail('Native text drop was intercepted'); } });
+    ui.thread.attachments = []; ui.app.error = '';
+    const editor = { getSummary: () => ({ summary: { 'general.file-uri': 1, 'general.plain-text': 1 } }),
+      getData: () => dragData([caption, record('file://' + root + '/app.ts')]),
+      startDataLoading() { assert.fail('TextArea already prefetched the drop'); }, setResult(result) { this.result = result; } };
+    ui.dragAttachment(editor, true); assert.equal(ui.dropHover, true);
+    await ui.composerDrop(editor);
+    assert.equal(ui.app.error, ''); assert.equal(commits, 2);
+    assert.equal(editor.result, DragResult.DRAG_SUCCESSFUL); assert.equal(ui.dropHover, false);
+    assert.equal(ui.thread.attachments[0].name, 'app.ts'); assert.equal(ui.thread.attachments[0].original, true);
     console.log('PASS compiled ChatPanel callbacks: hover, attachment strip, current conversation, navigation cancellation, full draft and native text drop');
   }
   }

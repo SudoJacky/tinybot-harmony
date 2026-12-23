@@ -5,16 +5,18 @@ import lazy { photoAccessHelper } from '@kit.MediaLibraryKit';
 import lazy { systemShare } from '@kit.ShareKit';
 import { util } from '@kit.ArkTS';
 import { Attachment, MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
-import { Attachments, readBounded, writeBytes } from './Attachments';
+import { Attachments, AttachmentSource, readBounded, writeBytes } from './Attachments';
 import { exportMetadata, stampHtml, stampMarkdown } from '../model/ExportMetadata';
 
-export async function selectAttachments(context: common.UIAbilityContext, photo: boolean, maximum: number): Promise<Attachment[]> {
+export async function selectAttachments(context: common.UIAbilityContext, photo: boolean, maximum: number,
+  isCurrent: () => boolean = () => true): Promise<Attachment[]> {
   if (maximum < 1) { throw new Error(t('每条消息最多添加 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])); }
-  const uris = photo ? (await new photoAccessHelper.PhotoViewPicker().select({ MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE,
-    maxSelectNumber: maximum })).photoUris : await new picker.DocumentViewPicker(context).select({ maxSelectNumber: maximum, fileSuffixFilters: [t('资料|.txt,.md,.csv,.tsv,.json,.log,.pdf,.docx,.xlsx,.pptx')] });
-  const result: Attachment[] = [];
-  for (const uri of uris) { result.push(await Attachments.import(uri, photo)); }
-  return result;
+  // The file picker preserves originals, including files without an extension.
+  const uris = photo ? (await new photoAccessHelper.PhotoViewPicker().select({
+    MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE, maxSelectNumber: maximum
+  })).photoUris : await new picker.DocumentViewPicker(context).select({ maxSelectNumber: maximum });
+  if (uris.length > maximum) { throw new Error(t('每条消息最多添加 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])); }
+  return Attachments.importBatch(uris.map((uri: string): AttachmentSource => ({ uri: uri, photo: photo })), isCurrent);
 }
 
 export async function exportFile(context: common.UIAbilityContext, source: string, name: string, aiAssisted: boolean = false): Promise<boolean> {

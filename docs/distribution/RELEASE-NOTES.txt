@@ -5,6 +5,7 @@
 - 新增 OpenRouter、硅基流动、Vercel AI Gateway、OpenCode Go、Command Code 和 OpenDesign，支持获取更多模型并批量添加。
 - 可查询 OpenRouter 和 Vercel AI Gateway 余额、OpenCode Go 订阅剩余额度。Command Code 额度查询可在设置中手动开启。
 - 二合一设备和平板自由窗口将窗口按钮和聊天工具栏合为一行，给对话留出更多空间，支持前进、后退切换最近访问的会话。
+- 聊天可添加任意后缀和无后缀的普通文件，原件保存在工作区。改进从其他应用拖入文件的体验，悬停时显示剩余附件名额。
 - 支持从 SkillHub 中国站查找技能，改进技能编辑和文件浏览。
 - 支持用表单或 JSON 配置 MCP 服务，复用沙盒中的 STDIO 服务。
 

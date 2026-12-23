@@ -43,7 +43,7 @@ import { common } from '@kit.AbilityKit';
 import { Attachment, MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
 import { BrowserAnnotationCard } from './BrowserAnnotationCard';
 import { Attachments } from '../services/Attachments';
-import { AttachmentDrop, ATTACHMENT_DROP_TYPES, importDroppedAttachments } from '../services/AttachmentDrop';
+import { AttachmentDrop, ATTACHMENT_DROP_TYPES, TEXT_DROP_TYPES, importDroppedAttachments } from '../services/AttachmentDrop';
 import { image } from '@kit.ImageKit';
 import { DrawingBoardOptions, DrawingDraft } from '../model/DrawingDraft';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -1111,23 +1111,42 @@ export struct ChatPanel {
       !this.showDrawing && !this.previewing && this.app.saveError.length === 0;
   }
 
-  private dragAttachment(event: DragEvent): void {
+  private nativeTextDrop(event: DragEvent): boolean {
+    const types = Object.keys(event.getSummary().summary);
+    return types.length > 0 && types.every((type: string) => TEXT_DROP_TYPES.includes(type));
+  }
+
+  private dragAttachment(event: DragEvent, editor: boolean = false): void {
     if (this.remoteSession) { return; }
+    if (editor && this.nativeTextDrop(event)) { this.dropHover = false; return; }
     this.dropHover = this.dropEditable() && !this.importing && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS;
     event.setResult(this.dropHover ? DragResult.DROP_ENABLED : DragResult.DROP_DISABLED);
     event.dragBehavior = DragBehavior.COPY;
   }
 
-  private composerDrop(event: DragEvent): void {
+  private async composerDrop(event: DragEvent): Promise<void> {
     if (this.remoteSession) { return; }
-    // Keep the TextArea's native text insertion; file drops use the same handler as the surrounding chat.
-    const types = Object.keys(event.getSummary().summary);
-    if (types.length > 0 && types.every((type: string) =>
-      ['general.plain-text', 'general.text', 'general.hyperlink', 'general.html'].includes(type))) { return; }
-    this.receiveAttachmentDrop(event);
+    this.dropHover = false;
+    if (this.nativeTextDrop(event)) { return; }
+    await this.receiveAttachmentDrop(event, true);
   }
 
-  private async receiveAttachmentDrop(event: DragEvent): Promise<void> {
+  private async addImportedAttachments(items: Attachment[]): Promise<void> {
+    const thread = this.thread;
+    if (!await this.app.setAttachments(thread.attachments.concat(items))) {
+      throw new Error(this.app.saveError || this.app.error || t('添加附件失败，请重试。'));
+    }
+    // Release only staged originals confirmed in the saved workspace. Photos
+    // use their original storage path, and a failed save may still be retried.
+    for (const item of items) {
+      if (!item.original || item.workspaceId ||
+        !thread.attachments.some(saved => saved.id === item.id && saved.path === item.path && !!saved.workspaceId)) { continue; }
+      try { await Attachments.discardImportedFile(item); }
+      catch (error) { Diagnostics.log('warn', 'composer', 'attachment_cleanup_failed', undefined, error as Error); }
+    }
+  }
+
+  private async receiveAttachmentDrop(event: DragEvent, prefetched: boolean = false): Promise<void> {
     if (this.remoteSession) { return; }
     this.dropHover = false;
     event.dragBehavior = DragBehavior.COPY;
@@ -1141,17 +1160,15 @@ export struct ChatPanel {
     const maximum = MAX_MESSAGE_ATTACHMENTS - this.thread.attachments.length;
     this.importing = true;
     try {
-      const pending = this.attachmentDrop.load(event);
+      // TextArea prefetches data for native text insertion. Only the chat surface
+      // disables prefetch and needs to initiate asynchronous data loading.
+      const pending = prefetched ? Promise.resolve(event.getData()) : this.attachmentDrop.load(event);
       // This acknowledges ownership of the drop; the attachment strip stays busy until persistence completes.
       event.setResult(DragResult.DRAG_SUCCESSFUL);
       const data = await pending;
       await importDroppedAttachments(data, maximum,
         () => generation === this.dropGeneration && threadId === this.app.active.id && this.dropEditable(),
-        async (items: Attachment[]): Promise<void> => {
-          if (!await this.app.setAttachments(this.thread.attachments.concat(items))) {
-            throw new Error(this.app.saveError || this.app.error || t('当前无法添加附件，请稍后重试。'));
-          }
-        });
+        (items: Attachment[]) => this.addImportedAttachments(items));
     } catch (error) { this.app.error = t('添加拖入附件失败：') + (error as Error).message; }
     finally { this.importing = false; }
   }
@@ -1162,12 +1179,11 @@ export struct ChatPanel {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const items = source === 'camera' ? await captureAttachment(context) :
-        await selectAttachments(context, source === 'photo', MAX_MESSAGE_ATTACHMENTS - this.thread.attachments.length);
+        await selectAttachments(context, source === 'photo', MAX_MESSAGE_ATTACHMENTS - this.thread.attachments.length,
+          () => id === this.app.active.id);
       if (!items.length) { return; }
       if (id !== this.app.active.id) { throw new Error(t("对话已切换，请在当前对话重新添加附件。")); }
-      if (!await this.app.setAttachments(this.thread.attachments.concat(items))) {
-        throw new Error(this.app.saveError || this.app.error || t('添加附件失败，请重试。'));
-      }
+      await this.addImportedAttachments(items);
     } catch (error) { this.app.error = (source === 'camera' ? t('拍照失败：') : '') + (error as Error).message; }
     finally { this.importing = false; }
   }
@@ -1863,7 +1879,7 @@ export struct ChatPanel {
       this.plusMenuRow($r('sys.symbol.camera'), t('拍照'), 'plus-menu-camera',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
         () => this.queuePlusAction(() => this.attach('camera')))
-      this.plusMenuRow($r('sys.symbol.doc_text'), t('文本文件'), 'plus-menu-text',
+      this.plusMenuRow($r('sys.symbol.doc_text'), t('文件'), 'plus-menu-text',
         this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, false,
         () => this.queuePlusAction(() => this.attach('file')))
       this.plusMenuRow($r('sys.symbol.pencil_tip'), t('画板'), 'plus-menu-drawing',
@@ -1902,7 +1918,7 @@ export struct ChatPanel {
           this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('photo')))
         this.plusTile($r('sys.symbol.camera'), this.appearance.accent, t('拍照'), 'attach-camera',
           this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('camera')))
-        this.plusTile($r('sys.symbol.doc_text'), $r('app.color.model_text_ink'), t("文本文件"), 'attach-text',
+        this.plusTile($r('sys.symbol.doc_text'), $r('app.color.model_text_ink'), t("文件"), 'attach-text',
           this.canAttach() && this.thread.attachments.length < MAX_MESSAGE_ATTACHMENTS, () => this.queuePlusAction(() => this.attach('file')))
       }.width('100%').alignItems(VerticalAlign.Top)
         .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(0, 6), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
@@ -2790,7 +2806,9 @@ export struct ChatPanel {
         placeholder: this.speechActive() ? t('请说出要输入的内容') : this.thread.archived ? t("已归档的对话无法继续") : this.app.generating ? t("补充要求，或排队下一项任务…")
           : this.remoteSession || !this.composerExpanded() ? t('输入消息…') : t('输入消息，/ 命令，$ 技能，@ 引用会话') }).fontFamily(this.appearance.fontFamily)
         .id('composer').fontSize(this.desktop ? 15 : Font.body).fontColor($r('app.color.text_primary'))
-        .allowDrop(ATTACHMENT_DROP_TYPES.concat(['general.plain-text', 'general.hyperlink', 'general.html']))
+        .allowDrop(ATTACHMENT_DROP_TYPES.concat(TEXT_DROP_TYPES))
+        .onDragEnter((event: DragEvent) => this.dragAttachment(event, true))
+        .onDragLeave(() => { this.dropHover = false; })
         .onDrop((event: DragEvent) => this.composerDrop(event))
         .placeholderColor($r('app.color.text_tertiary')).backgroundColor(Color.Transparent)
         .width('100%')
@@ -3302,7 +3320,8 @@ export struct ChatPanel {
         Column() {
           Row({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.folder')).fontSize(20).fontColor([this.appearance.accent]).accessibilityLevel('no')
-            Text(t('松开以添加到当前会话')).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 15 : Font.body)
+            Text(t('松开以添加到当前会话，还可添加 {0} 个附件', [MAX_MESSAGE_ATTACHMENTS - this.thread.attachments.length]))
+              .fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 15 : Font.body)
               .fontColor($r('app.color.text_primary')).flexShrink(1)
           }.padding({ left: 18, right: 18, top: 14, bottom: 14 }).backgroundColor($r('app.color.surface'))
             .borderRadius(Radius.lg).shadow({ radius: 18, offsetY: 6, color: '#18000000' })
