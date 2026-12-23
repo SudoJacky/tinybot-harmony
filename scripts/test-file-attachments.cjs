@@ -86,7 +86,8 @@ const kits = {
       return { rgba: true, release: async () => { releasedConversions++; } };
     },
     createImageSource: () => ({ getImageInfo: async () => ({ size: { width: 16, height: 16 } }),
-      createPixelMap: async () => ({ release: async () => {} }), release: async () => {} }),
+      createPixelMap: async () => ({ getImageInfo: async () => ({ size: { width: 16, height: 16 } }),
+        release: async () => {} }), release: async () => {} }),
     createImagePacker: () => ({ packing: async () => Uint8Array.from([255, 216, 255]).buffer, release: async () => {} })
   } }, '@kit.ArkGraphics2D': { drawing: {} },
   '@kit.ArkTS': { util: {
@@ -153,6 +154,19 @@ async function attach(name, bytes, id = 'chat') {
 }
 async function main() {
   fs.mkdirSync(disk(root + '/cache'), { recursive: true }); Attachments.configure(root);
+  const imageKit = kits['@kit.ImageKit'].image;
+  const originalSource = imageKit.createImageSource, originalWrite = fileIo.write;
+  try {
+    imageKit.createImageSource = () => { throw Error('Cannot decode image'); };
+    assert.equal(await Attachments.saveImportedFile(new ArrayBuffer(3), 'bad.png', true), undefined);
+    imageKit.createImageSource = originalSource;
+    fileIo.write = async () => { throw Error('Device full'); };
+    await assert.rejects(Attachments.saveImportedFile(new ArrayBuffer(3), 'ok.png', true), /Device full/);
+  } finally {
+    imageKit.createImageSource = originalSource;
+    fileIo.write = originalWrite;
+  }
+  console.log('PASS DeepSeek skips undecodable images but reports storage failures');
   await workspace.ensureThread('existing');
   await workspace.ensureThread('linux-exports');
   const batch = files('linux-exports');

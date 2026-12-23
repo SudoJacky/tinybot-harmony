@@ -119,7 +119,7 @@ function loadToolbar(isPc) {
     'submitDeepSeekImport','deepSeekSheetClosed','importDeepSeek','historyItems','historyFade','updateHistoryTopFade',
     'showFloatingNewChat','createNewChat','newChatButton','newChatButtonContent'],
     { ...uiGlobals, IS_PC: isPc, NEW_CHAT_FOOTER_HEIGHT: 84, HISTORY_TOP_FADE_HEIGHT: 36,
-      DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => 2 });
+      DEEPSEEK_IMPORT_GROUP: '@imported', chooseDeepSeekArchive: async () => ({ imported: 2, existing: 1, skipped: 3, skippedFiles: 4 }) });
 }
 const Toolbar = loadToolbar(false);
 const focus = [], newChats = [];
@@ -355,13 +355,15 @@ const NavigationPage = probe('pages/Index', 'Index', ['createChat', 'revealChat'
 (async () => {
   await Promise.resolve();
   assert.equal(toolbar.query, '', 'A closed field must ignore late text updates');
+  let importSummary;
   const imported = Object.assign(new Toolbar(), {
     mounted: true, archived: true, projectFilter: 'project', collapsedProjects: ['project', '@imported'],
     app: {}, appearance: {},
-    getUIContext: () => ({ getHostContext: () => ({}), getPromptAction: () => ({ showToast() {} }) })
+    getUIContext: () => ({ getHostContext: () => ({}), getPromptAction: () => ({ showToast(value) { importSummary = value.message; } }) })
   });
   await imported.importDeepSeek('');
   assert.equal(imported.importError, '');
+  assert.equal(importSummary, '导入 2 段，已有 1 段，跳过 3 段。未导入附件 4 个。');
   assert.equal(imported.projectFilter, null, 'Successful import selects all projects');
   assert.equal(imported.archived, false);
   assert.deepEqual(Array.from(imported.collapsedProjects), ['project']);

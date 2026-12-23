@@ -69,7 +69,7 @@ EVENTS.backup = ['started', 'restored', 'restore_prepared', 'key_decrypt_failed'
   'restore_completed', 'restore_failed', 'local_export_failed', 'local_import_failed', 'startup_capture_failed', 'startup_marker_failed', 'startup_lookup_failed',
   'cloud_retry_finished', 'cloud_failed', 'cloud_retry', 'cloud_sync_progress', 'cloud_sync_finished', 'cloud_list_failed', 'cloud_settings_failed', 'auto_failed', 'auto_settings_failed', 'auto_task_failed', 'auto_expired', 'auto_release_failed',
   'webdav_failed', 'webdav_cleanup_failed', 'webdav_uploaded', 'webdav_settings_failed',
-  'deepseek_download_failed', 'deepseek_download_cleanup_failed', 'deepseek_session_invalid'];
+  'deepseek_download_failed', 'deepseek_download_cleanup_failed', 'deepseek_session_invalid', 'deepseek_attachment_skipped'];
 EVENTS.collaboration = ['peer_ready', 'link_failed', 'socket_close_failed', 'listener_failed', 'close_failed', 'enable_failed',
   'network_failed', 'resolve_failed', 'discovery_stop_failed', 'unregister_failed', 'listener_close_failed', 'invitation_failed', 'join_failed',
   'forget_failed', 'leave_failed', 'endpoint_failed', 'pair_failed', 'scan_failed', 'admitted', 'command_failed', 'snapshot_sent',
@@ -84,7 +84,7 @@ EVENTS.speech = ['preparing', 'listening', 'vad', 'complete', 'finishing', 'reco
 EVENTS.voice = ['focus_requested', 'released', 'draft_failed'];
 EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_action_cancelled', 'edit_bubble_origin_unavailable'];
 EVENTS.focus = ['search_requested', 'provider_requested', 'onboarding_requested', 'settings_search_focus_failed',
-  'command_input_focus_failed', 'memory_draft_focus_failed', 'memory_draft_reveal_failed',
+  'command_input_focus_failed', 'mcp_field_focus_failed', 'memory_draft_focus_failed', 'memory_draft_reveal_failed',
   'productivity_field_focus_failed', 'side_chat_focus_failed', 'workspace_field_focus_failed'];
 EVENTS.onboarding = ['haptic_failed'];
 EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'settings_repeated',
@@ -92,6 +92,7 @@ EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'setti
   'desktop_command_failed', 'desktop_layout_load_failed', 'desktop_layout_save_failed', 'transition_screen_failed',
   'editor_discard_prompt_failed', 'memory_discard_prompt_failed', 'productivity_editor_open_failed',
   'model_scroll_failed', 'send_shortcut_save_failed', 'shortcut_notice_failed',
+  'window_title_setup_failed', 'window_title_restore_failed', 'window_title_unobserve_failed',
   'free_window_query_failed', 'free_window_observe_failed', 'free_window_unobserve_failed', 'message_row_measure_failed'];
 EVENTS.web = ['storage_failed', 'engine_start', 'engine_ready', 'release', 'activate', 'failed', 'console_error', 'load_start', 'load_returned', 'host_ready', 'port_connected', 'ready', 'state_saved', 'attached', 'page_end', 'navigation_blocked', 'resource_failed'];
 EVENTS.office_preview = ['startup_timeout', 'load_failed', 'update_annotations_failed', 'update_images_failed', 'update_theme_failed',
@@ -158,7 +159,9 @@ STRINGS.reason = ['api_level', 'device_unsupported', 'construction_failed', 'cap
   'user_control', 'idle_browser', 'user_handoff', 'task_acquired',
   'message_fields', 'fragment_type', 'message_content', 'reasoning_content', 'attachment_list', 'attachment_fields',
   'attachment_path', 'reasoning_limit', 'session_fields', 'session_timestamp', 'message_links', 'current_message',
-  'branch_limit', 'branch_walk_limit', 'branch_cycle', 'missing_parent', 'role_order', 'unreachable_messages'];
+  'branch_limit', 'branch_walk_limit', 'branch_cycle', 'missing_parent', 'role_order', 'unreachable_messages',
+  'session_size', 'session_read', 'session_json', 'session_validation',
+  'attachment_size', 'attachment_missing', 'attachment_read', 'attachment_image'];
 STRINGS.format = ['image', 'markdown', 'docx', 'xlsx', 'pptx', 'image/png', 'image/jpeg', 'image/webp'];
 STRINGS.scriptSource = ['generated', 'host', 'frame', 'blank', 'data', 'other', 'unknown'];
 STRINGS.setting = ['search.provider', 'providerProfiles.protocol', 'extensions.browserPolicy', 'config.reasoning',

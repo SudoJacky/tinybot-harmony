@@ -70,6 +70,8 @@ const kits = {
 const fauxAttachments = {
   async saveImportedFile(bytes, name, photo) {
     assert.ok(bytes.byteLength > 0);
+    if (name === 'unreadable.png') return undefined;
+    if (name === 'disk-failure.png') throw Error('injected attachment write failure');
     const id = 'fixture-attachment-' + ++nextAssetId;
     const attachment = { id, name, mime: 'image/jpeg', size: 20, path: id + '.jpg' };
     assert.equal(photo, true);
@@ -106,7 +108,7 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
   const app = new Fixture(existing);
   await app.session.initialize();
   const commit = (threads, prepare) => app.session.importDeepSeek(threads, prepare);
-  assert.equal(await chooseDeepSeekArchive({}, commit), 2);
+  assert.deepEqual({ ...await chooseDeepSeekArchive({}, commit) }, { imported: 2, existing: 0, skipped: 0, skippedFiles: 1 });
   const durable = await app.repository.load();
   const group = durable.threads.filter(thread => thread.importSource === 'deepseek');
   assert.equal(group.length, 2);
@@ -125,7 +127,7 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
   assert.equal(group[1].messages[1].content, 'Earlier branch.');
   assert.deepEqual(Array.from(group, thread => thread.messages[0].attachments[0].id), Array(2).fill('fixture-attachment-1'));
   assert.equal(storedFiles.size, 1, 'Sharing branch history does not duplicate binary attachments');
-  assert.equal(await chooseDeepSeekArchive({}, commit), 0);
+  assert.deepEqual({ ...await chooseDeepSeekArchive({}, commit) }, { imported: 0, existing: 2, skipped: 0, skippedFiles: 0 });
   assert.equal(storedFiles.size, 1);
   assert.ok(!JSON.stringify(durable).includes('account fixture only'));
   assert.equal(closeCount, 2);
@@ -136,7 +138,7 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
   const brokenRepository = new Fixture(seed());
   await brokenRepository.session.initialize();
   brokenRepository.repository.beforeSave = async () => { throw Error('injected disk failure'); };
-  assert.equal(await chooseDeepSeekArchive({}, (threads, prepare) => brokenRepository.session.importDeepSeek(threads, prepare)), -1);
+  assert.equal((await chooseDeepSeekArchive({}, (threads, prepare) => brokenRepository.session.importDeepSeek(threads, prepare))).imported, -1);
   assert.equal(storedFiles.size, 1, 'A failed commit must remove only the newly staged attachment');
   assert.equal(brokenRepository.session.snapshot().threads.length, 1);
   input = archive(entries.concat([entries[2]]));
@@ -157,15 +159,88 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
       { export_path: 'https://example.com/export?token=private', file_name: 'private.pdf', is_image: true }
     ] }]), session.messages[1], session.messages[2]
   ] };
-  for (const [invalid, reason] of [[cycle, 'branch_cycle'], [missingParent, 'missing_parent'], [unsafeAttachment, 'attachment_path']]) {
+  for (const [invalid, reason] of [[cycle, 'branch_cycle'], [missingParent, 'missing_parent']]) {
     input = archive(entries.map(([name, bytes]) => [name, name.endsWith(id + '.json') ? JSON.stringify(invalid) : bytes]));
-    await assert.rejects(() => chooseDeepSeekArchive({}, commit), /格式/);
+    const plan = await readDeepSeekPlan(await ZipArchive.readDirectory(1));
+    assert.equal(plan.skipped, 1);
+    assert.equal(plan.threads.length, 1);
+    assert.equal(plan.threads[0].messages[1].content, 'Earlier branch.');
+    assert.equal(plan.threads[0].parentThreadId, undefined, 'The recovered branch has no dangling parent');
     assert.equal(diagnosticEvents.length, 1, 'Each rejected session reports one warning');
     assert.deepEqual(JSON.parse(JSON.stringify(diagnosticEvents.pop())), {
       level: 'warn', module: 'backup', event: 'deepseek_session_invalid', fields: { reason }
     });
   }
   assert.equal(storedFiles.size, 1, 'Validation failures must not stage attachments');
+  const jsonEntry = data => ['chat_sessions/' + data.id + '.json', JSON.stringify(data)];
+  input = archive([entries[0], jsonEntry(unsafeAttachment)]);
+  const unsafe = await readDeepSeekPlan(await ZipArchive.readDirectory(1));
+  assert.equal(unsafe.files.size, 0);
+  assert.equal(unsafe.threads.length, 2);
+  assert.ok(!JSON.stringify(diagnosticEvents).includes('private'));
+  assert.equal(diagnosticEvents.pop().fields.reason, 'attachment_path');
+  const badId = id.replace(/^4/, '5'), otherId = id.replace(/^4/, '6');
+  const badJson = ['chat_sessions/' + badId + '.json', '{"private":"malformed"'];
+  const unanswered = { ...session, id: otherId, messages: [message(1, null, 'USER', [fragment('REQUEST', 'No reply')])],
+    current_message_id: 1, title: null, pinned: undefined, updated_at: '', inserted_at: session.updated_at };
+  const invalidGraph = { ...session, messages: [{ ...session.messages[2], parent_id: 99 }] };
+  input = archive([entries[0], badJson, jsonEntry(invalidGraph)]);
+  await assert.rejects(() => chooseDeepSeekArchive({}, () => assert.fail('No valid chats to commit')), /没有可导入/);
+  const mixedApp = new Fixture(seed());
+  await mixedApp.session.initialize();
+  const mixedCommit = (threads, prepare) => mixedApp.session.importDeepSeek(threads, prepare);
+  input = archive([entries[0], jsonEntry(session), badJson, jsonEntry(unanswered)]);
+  assert.deepEqual({ ...await chooseDeepSeekArchive({}, mixedCommit) }, { imported: 3, existing: 0, skipped: 1, skippedFiles: 2 });
+  assert.ok(diagnosticEvents.some(item => item.event === 'deepseek_session_invalid' && item.fields.reason === 'session_json'));
+  assert.ok(diagnosticEvents.some(item => item.event === 'deepseek_attachment_skipped' && item.fields.reason === 'attachment_missing'));
+  const mixedThreads = (await mixedApp.repository.load()).threads;
+  const last = mixedThreads.find(thread => thread.id === 'deepseek-' + otherId);
+  assert.equal(last.messages[0].content, 'No reply');
+  assert.equal(last.messages[1].status, 'stopped');
+  assert.equal(last.messages[1].content, '');
+  assert.equal(last.updatedAt, Date.parse(session.updated_at));
+  for (const thread of mixedThreads.filter(thread => thread.id.startsWith('deepseek-' + id))) {
+    assert.match(thread.messages[0].content, /fixture\.png/);
+    assert.equal(thread.messages[0].attachments, undefined);
+  }
+  assert.deepEqual({ ...await chooseDeepSeekArchive({}, mixedCommit) }, { imported: 0, existing: 3, skipped: 1, skippedFiles: 0 });
+  assert.ok(!JSON.stringify(diagnosticEvents).includes('private'), 'No conversation data or unsafe paths in diagnostics');
+  const damaged = new Fixture(seed());
+  await damaged.session.initialize();
+  input = archive([entries[0], [...jsonEntry(unanswered), true], ...entries.slice(2)]);
+  input[input.indexOf('No reply')] ^= 1;
+  input[input.indexOf(png) + 12] ^= 1;
+  assert.deepEqual({ ...await chooseDeepSeekArchive({}, (threads, prepare) => damaged.session.importDeepSeek(threads, prepare)) },
+    { imported: 2, existing: 0, skipped: 1, skippedFiles: 2 });
+  assert.ok(diagnosticEvents.some(item => item.event === 'deepseek_attachment_skipped' && item.fields.reason === 'attachment_read'));
+  assert.equal((await damaged.repository.load()).threads[0].messages[1].content.includes('Current reply.'), true);
+  const malformedReasoning = { ...session.messages[2], fragments: [fragment('THINK', null), fragment('RESPONSE', 'Keep this answer')] };
+  input = archive([entries[0], jsonEntry({ ...session, messages: [session.messages[0], malformedReasoning,
+    message(4, 99, 'ASSISTANT', [fragment('RESPONSE', 'bad sibling')])] })]);
+  const retained = await readDeepSeekPlan(await ZipArchive.readDirectory(1));
+  assert.equal(retained.threads.length, 1);
+  assert.equal(retained.skipped, 1);
+  assert.match(retained.threads[0].messages[1].content, /Keep this answer/);
+  assert.equal(retained.threads[0].messages[1].steps, undefined);
+
+  const extra = asset.replace('pixel.png', 'second.png');
+  const withExtra = name => ({ ...session, messages: [
+    message(1, null, 'USER', [{ type: 'FILE', files: [
+      session.messages[0].fragments[1].files[0], { export_path: extra, file_name: name, is_image: true }
+    ] }]), ...session.messages.slice(1)
+  ] });
+  const beforeFailure = storedFiles.size;
+  input = archive([entries[0], jsonEntry(withExtra('disk-failure.png')), entries[3], [extra, png]]);
+  assert.equal((await chooseDeepSeekArchive({}, (threads, prepare) => brokenRepository.session.importDeepSeek(threads, prepare))).imported, -1);
+  assert.equal(storedFiles.size, beforeFailure, 'Storage failures roll back previously staged files');
+  const partial = new Fixture(seed());
+  await partial.session.initialize();
+  input = archive([entries[0], jsonEntry(withExtra('unreadable.png')), entries[3], [extra, png]]);
+  const result = await chooseDeepSeekArchive({}, (threads, prepare) => partial.session.importDeepSeek(threads, prepare));
+  assert.equal(result.skippedFiles, 1);
+  assert.equal(storedFiles.size, beforeFailure + 1);
+  assert.equal((await partial.repository.load()).threads[0].messages[0].attachments.length, 1);
+  console.log('PASS mixed export recovery, missing and broken attachments, skipped branches, incomplete turns and storage rollback');
   console.log('PASS scoped DeepSeek import, message graph, reasoning and sources, attachment sharing, repeat import, rollback, cancellation and invalid archives');
   console.log('PASS session validation reports distinct warning reasons with no archive data');
 
@@ -180,7 +255,7 @@ const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionServi
     assert.equal(name, '/cache/deepseek-download-fixture.zip');
     return importDeepSeekArchive(name, (threads, prepare) => fresh.session.importDeepSeek(threads, prepare));
   });
-  assert.equal(downloadedCount, 2);
+  assert.equal(downloadedCount.imported, 2);
   assert.deepEqual(networkRequests, [absolute, signedCdn]);
   assert.equal(downloaded.size, 0);
   assert.equal(closeSessions, 2);

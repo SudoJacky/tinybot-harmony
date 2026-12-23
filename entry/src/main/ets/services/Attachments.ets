@@ -74,6 +74,9 @@ export class Attachments {
     return Attachments.saveImage(pixel, name);
   }
   static async saveInspection(bytes: Uint8Array, name: string): Promise<Attachment> {
+    return Attachments.saveJpeg(await Attachments.encodeInspection(bytes), name);
+  }
+  private static async encodeInspection(bytes: Uint8Array): Promise<ArrayBuffer> {
     const source = image.createImageSource(bytes.buffer as ArrayBuffer);
     try {
       const info = await source.getImageInfo();
@@ -81,13 +84,19 @@ export class Attachments {
       const scale = Math.min(1, 1600 / Math.max(info.size.width, info.size.height));
       const pixel = await source.createPixelMap({ desiredSize: {
         width: Math.max(1, Math.round(info.size.width * scale)), height: Math.max(1, Math.round(info.size.height * scale)) } });
-      try { return await Attachments.saveImage(pixel, name); }
+      try { return await Attachments.encodeImage(pixel); }
       finally { await pixel.release(); }
     } finally { await source.release(); }
   }
-  static async saveImportedFile(bytes: ArrayBuffer, fileName: string, photo: boolean): Promise<Attachment> {
+  static async saveImportedFile(bytes: ArrayBuffer, fileName: string, photo: boolean): Promise<Attachment | undefined> {
     const name = safeAttachmentName(fileName);
-    if (photo) { return Attachments.saveInspection(new Uint8Array(bytes), name); }
+    if (photo) {
+      // Unsupported image data is recoverable. Storage errors must reach the transaction.
+      let jpeg: ArrayBuffer;
+      try { jpeg = await Attachments.encodeInspection(new Uint8Array(bytes)); }
+      catch (_) { return undefined; }
+      return Attachments.saveJpeg(jpeg, name);
+    }
     if (!Attachments.root) { throw new Error(t('附件存储尚未就绪。')); }
     const id = util.generateRandomUUID();
     const item: Attachment = { id: id, name: name, mime: documentMime(name), path: 'attachments/' + id + '/' + name,
@@ -124,8 +133,9 @@ export class Attachments {
     } finally { await opaque.release(); }
   }
   private static async saveImage(pixel: image.PixelMap, name: string): Promise<Attachment> {
-    if (!Attachments.root) { throw new Error(t('附件存储尚未就绪。')); }
-    if (!await fs.access(Attachments.root)) { await fs.mkdir(Attachments.root); }
+    return Attachments.saveJpeg(await Attachments.encodeImage(pixel), name);
+  }
+  private static async encodeImage(pixel: image.PixelMap): Promise<ArrayBuffer> {
     const info = await pixel.getImageInfo();
     const scale = Math.min(1, 1600 / Math.max(info.size.width, info.size.height));
     if (scale < 1) { await pixel.scale(scale, scale); }
@@ -134,6 +144,11 @@ export class Attachments {
     try { bytes = await packer.packing(pixel, { format: 'image/jpeg', quality: 85 }); }
     finally { await packer.release(); }
     if (bytes.byteLength > 4 * 1024 * 1024) { throw new Error(t('压缩后图片仍超过 4 MB。')); }
+    return bytes;
+  }
+  private static async saveJpeg(bytes: ArrayBuffer, name: string): Promise<Attachment> {
+    if (!Attachments.root) { throw new Error(t('附件存储尚未就绪。')); }
+    if (!await fs.access(Attachments.root)) { await fs.mkdir(Attachments.root); }
     const id = util.generateRandomUUID();
     const item: Attachment = { id: id, name: name, mime: 'image/jpeg', path: id + '.jpg', size: bytes.byteLength };
     const path = Attachments.path(item);

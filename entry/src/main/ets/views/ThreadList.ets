@@ -510,17 +510,22 @@ export struct ThreadList {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const commit = (threads: ThreadData[], prepare: PrepareImportedFiles): Promise<number> => this.app.importDeepSeek(threads, prepare);
-      const count = link ? await withDeepSeekDownload(context.cacheDir, link, path => importDeepSeekArchive(path, commit)) :
+      const result = link ? await withDeepSeekDownload(context.cacheDir, link, path => importDeepSeekArchive(path, commit)) :
         await chooseDeepSeekArchive(context, commit);
-      if (count === undefined || !this.mounted) { return; }
+      if (result === undefined || !this.mounted) { return; }
+      const count = result.imported;
       if (count < 0) { throw new Error(this.app.error || this.app.saveError || t('当前无法导入数据。')); }
       if (count > 0) {
         this.closeSearch();
         this.setScope(false, null);
         this.collapsedProjects = this.collapsedProjects.filter(id => id !== DEEPSEEK_IMPORT_GROUP);
       }
+      const summary = count > 0 ? t('已导入 {0} 段 DeepSeek 对话。', [count]) : t('此 ZIP 中的 DeepSeek 会话已导入。');
+      const partial = result.skipped > 0 || result.skippedFiles > 0;
       this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
-        message: count > 0 ? t('已导入 {0} 段 DeepSeek 对话。', [count]) : t('此 ZIP 中的 DeepSeek 会话已导入。') });
+        duration: partial ? 5000 : 2500,
+        message: partial ? t('导入 {0} 段，已有 {1} 段，跳过 {2} 段。未导入附件 {3} 个。',
+          [count, result.existing, result.skipped, result.skippedFiles]) : summary });
     } catch (error) {
       this.importError = t('导入 DeepSeek 会话失败：{0}', [(error as Error).message]);
     } finally { this.importingDeepSeek = false; this.importingDeepSeekLink = false; }
