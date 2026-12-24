@@ -1,6 +1,6 @@
 import { Space } from '../common/Theme';
 import { Diagnostics } from '../model/Diagnostics';
-import { MarkdownBlock, MarkdownDocument } from '../model/Markdown';
+import { MarkdownBlock, MarkdownDocument, sameMarkdownBlock } from '../model/Markdown';
 import { MARKDOWN_CHUNK_BLOCKS, MarkdownChunkModel } from '../viewmodel/MarkdownChunkModel';
 import { MarkdownChunkView } from './MarkdownChunkView';
 
@@ -49,8 +49,7 @@ export struct MarkdownView {
     }
     const next = update.blocks.map((block: MarkdownBlock, offset: number): MarkdownBlock => {
       const previous = this.blocks[update.start + offset];
-      return previous && previous.kind === block.kind && previous.text === block.text && previous.level === block.level &&
-        previous.fenceClosed === block.fenceClosed && JSON.stringify(previous.rows) === JSON.stringify(block.rows) ? previous : block;
+      return previous && sameMarkdownBlock(previous, block) ? previous : block;
     });
     this.blocks.splice(update.start, this.blocks.length - update.start, ...next);
     if (this.findText) { this.findBlock(); }

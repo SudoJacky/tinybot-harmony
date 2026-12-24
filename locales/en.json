@@ -3451,6 +3451,8 @@
   "在其他设备执行": "Run on another device",
   "等待执行设备确认": "Waiting for approval on the execution device",
   "正在连接设备，请稍后重试。": "Connecting to the device. Try again shortly.",
+  "会话列表较大，请更新对端的 Tinybot 后重新连接。": "The conversation list is large. Update Tinybot on the other device and reconnect.",
+  "会话列表超出设备协同传输上限。": "The conversation list exceeds the device transfer limit.",
   "此会话超出设备协同传输上限。": "This conversation exceeds the device transfer limit.",
   "请在主对话中打开此入口。": "Open this link in the main conversation.",
   "当前对话状态下无法打开此入口。": "This link is unavailable in the current conversation state.",

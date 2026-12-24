@@ -22,6 +22,7 @@ export class CollaborationChannel implements CollaborationLink {
   key: string = '';
   pin: string = '';
   active: boolean = false;
+  pagedCatalog: boolean = false;
   closed: boolean = false;
   readonly outgoing: boolean;
   readonly expected: string;
@@ -36,7 +37,8 @@ export class CollaborationChannel implements CollaborationLink {
   private transcript: string = '';
   private tx: number = 0;
   private rx: number = 0;
-  private input: string = '';
+  private readonly decoder: util.TextDecoder = new util.TextDecoder('utf-8', { fatal: true });
+  private fragments: string[] = [];
   private queued: number = 0;
   private reading: Promise<void> = Promise.resolve();
   private writing: Promise<void> = Promise.resolve();
@@ -72,17 +74,25 @@ export class CollaborationChannel implements CollaborationLink {
   private read(data: ArrayBuffer): void {
     if (this.closed) { return; }
     // Wire records are ASCII (public keys, nonces and Base64 ciphertext).
-    this.input += new util.TextDecoder('utf-8', { fatal: true }).decodeToString(new Uint8Array(data));
-    if (this.input.length + this.queued > 12 * 1024 * 1024) { throw new Error('Device receive queue full'); }
-    let end = this.input.indexOf('\n');
-    while (end !== -1) {
-      const line = this.input.slice(0, end); this.input = this.input.slice(end + 1); this.queued += line.length + 1;
+    const text = this.decoder.decodeToString(new Uint8Array(data));
+    this.queued += text.length;
+    if (this.queued > 12 * 1024 * 1024) { throw new Error('Device receive queue full'); }
+    // A large catalog can arrive in thousands of pieces. Scan each piece once and join only complete records.
+    let start = 0;
+    for (let end = text.indexOf('\n'); end >= 0; end = text.indexOf('\n', start)) {
+      let line = text.slice(start, end);
+      if (this.fragments.length) {
+        this.fragments.push(line);
+        line = this.fragments.join('');
+        this.fragments = [];
+      }
+      start = end + 1;
       this.reading = this.reading.then(async () => {
         this.queued -= line.length + 1;
         if (!this.closed) { await this.accept(line); }
       }).catch((error: Error) => this.close(error));
-      end = this.input.indexOf('\n');
     }
+    if (start < text.length) { this.fragments.push(text.slice(start)); }
   }
   private async accept(line: string): Promise<void> {
     if (!this.transcript) {
@@ -102,7 +112,7 @@ export class CollaborationChannel implements CollaborationLink {
       await this.greetingSent;
       if (this.outgoing && !this.closed) {
         if (this.ticket) { this.waitForPairingConfirmation(); }
-        await this.send({ version: 2, kind: 'auth', group: this.group, member: this.local, ticket: this.ticket });
+        await this.send({ version: 2, kind: 'auth', group: this.group, member: this.local, ticket: this.ticket, pagedCatalog: true });
       }
       return;
     }
@@ -124,8 +134,9 @@ export class CollaborationChannel implements CollaborationLink {
         await this.send({ version: 2, kind: 'auth', error: rejection });
         return;
       }
-      if (!this.outgoing) { await this.send({ version: 2, kind: 'auth', group: packet.group, member: this.local }); }
+      if (!this.outgoing) { await this.send({ version: 2, kind: 'auth', group: packet.group, member: this.local, pagedCatalog: true }); }
       if (!this.closed) {
+        this.pagedCatalog = packet.pagedCatalog === true;
         this.active = true; clearTimeout(this.timeout);
         this.heartbeat = setInterval(() => this.probe(), 10000);
         this.delegate.opened(this);
@@ -155,7 +166,7 @@ export class CollaborationChannel implements CollaborationLink {
   }
   close(error?: Error): void {
     if (this.closed) { return; }
-    this.closed = true; clearTimeout(this.timeout); clearInterval(this.heartbeat); this.greetingReady(); this.cipher.dispose(); this.input = '';
+    this.closed = true; clearTimeout(this.timeout); clearInterval(this.heartbeat); this.greetingReady(); this.cipher.dispose(); this.fragments = [];
     this.channel.close().catch((failure: Error) => Diagnostics.log('warn', 'collaboration', 'socket_close_failed', {}, failure));
     this.delegate.closed(this, error);
   }

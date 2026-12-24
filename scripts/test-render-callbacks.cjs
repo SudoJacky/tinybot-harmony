@@ -175,7 +175,8 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   assert.equal(follow, false); assert.equal(scrollFrames.length, 1);
   building = false; scrollFrames.shift().onIdle(); assert.equal(bottom, true); assert.equal(follow, true);
   atEnd = false; panel.updateScrollState(); panel.thread.id = 'different'; scrollFrames.shift().onIdle(); assert.equal(bottom, true);
-  Object.assign(panel, { composerMounted: true, lifecycle: 0, activeThreadId: 'c', speechThreadId: 'c', voiceRequest: '',
+  Object.assign(panel, { composerMounted: true, lifecycle: 0, activeThreadId: 'c', voiceRequest: '',
+    endSpeech() { assert.equal(building, false); },
     focusOwner: 0, messageSyncRevision: 0, sendingMessageId: '',
     cancelPlusAction() { assert.equal(building, false); }, cancelAttachmentDrop() { assert.equal(building, false); },
     reading: { stop() { assert.equal(building, false); } },

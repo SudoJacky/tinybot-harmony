@@ -90,6 +90,7 @@ const diagnosticLogs = [];
 load(path.join(sourceRoot, 'model/Diagnostics')).Diagnostics.configureLogSink(data => diagnosticLogs.push(data));
 const plan = load(path.join(sourceRoot, 'model/StoragePlan'));
 const { Cancellation } = load(path.join(sourceRoot, 'services/Cancellation'));
+const { StorageIndex } = load(path.join(sourceRoot, 'services/StorageIndex'));
 const data = {
   version: 2, activeThreadId: 'thread-1', projects: [],
   config: {}, threads: [{
@@ -108,6 +109,9 @@ const data = {
     }], pendingInputs: []
   }]
 };
+const index = (category = 'overview', source = data) => StorageIndex.read(source, category, async () => {
+  throw new Error('Unexpected deferred history');
+});
 (async () => {
   assert.equal(plan.storageSize(33_130_000), '33.13 MB');
   assert.equal(plan.storageSize(239_720_000), '240 MB');
@@ -124,7 +128,7 @@ const data = {
   const originalStat = fake.lstat;
   const reads = new Map();
   fake.lstat = async file => { reads.set(file, (reads.get(file) || 0) + 1); return originalStat(file); };
-  const report = await StorageUsage.scan(context, data);
+  const report = await StorageUsage.scan(context, await index());
   fake.lstat = originalStat;
   for (const file of ['/app/workspace/thread-1/notes.md', '/app/workspace/orphan/old.md', '/cache/old.bin', '/app/attachments/b.jpg']) {
     assert.equal(reads.get(file), 1, 'Totals and cleanup share the file stat for ' + file);
@@ -132,7 +136,7 @@ const data = {
   const cancellation = new Cancellation();
   let visited = 0;
   fake.lstat = async file => { visited++; cancellation.cancel(); return originalStat(file); };
-  try { await assert.rejects(StorageUsage.scan(context, data, cancellation), error => error.code === 'CANCELLED'); }
+  try { await assert.rejects(StorageUsage.scan(context, await index(), cancellation), error => error.code === 'CANCELLED'); }
   finally { fake.lstat = originalStat; }
   assert.equal(visited, 1, 'Cancellation stops the inventory before the next file');
   assert.equal(report.categorizedBytes, 100 + 340 + 90 + 82 + 15 + 57 + 560 + 5);
@@ -150,9 +154,9 @@ const data = {
   assert.equal(report.tempBytes, 10);
   assert.equal(report.orphanAttachments, 1);
   assert.equal(report.orphanWorkspaces, 1);
-  const withProject = await StorageUsage.scan(context, { ...data, projects: [
+  const withProject = await StorageUsage.scan(context, await index('overview', { ...data, projects: [
     { id: 'project-1', name: 'Existing project', workspaceId: 'orphan' }
-  ] });
+  ] }));
   assert.equal(withProject.orphanWorkspaces, 0, 'Both chat and project workspaces are retained');
   assert.equal(withProject.orphanWorkspaceBytes, 0);
   assert.equal(report.safeBytes, 750, 'a leftover folder with edit baselines is not counted as cleanable');
@@ -160,47 +164,50 @@ const data = {
   assert.equal(report.freeBytes, 8000);
   assert.equal(report.deviceBytes, 10000);
 
-  const attachments = await StorageUsage.entries(context, data, 'attachments');
+  const attachments = await StorageUsage.entries(context, await index('attachments'), 'attachments');
   assert.equal(attachments.entries.find(item => item.label === 'a.jpg').removable, false);
   assert.equal(attachments.entries.find(item => item.label === 'b.jpg').removable, true);
   assert.equal(attachments.entries.find(item => item.label === 'c.jpg').removable, false, 'a parked reply still owns its screenshot');
   assert.equal(attachments.entries.find(item => item.label === 'c.jpg').detail, '使用中');
   const staleAttachment = attachments.entries.find(item => item.label === 'b.jpg');
   data.threads[0].attachments = [{ id: 'b', name: 'b.jpg', mime: 'image/jpeg', path: 'b.jpg', size: 40 }];
-  assert.equal((await StorageUsage.remove(context, [staleAttachment], data)).failed, 1);
+  const incomplete = await index('cache');
+  await assert.rejects(StorageUsage.remove(context, [staleAttachment], incomplete), /not checked/);
+  await assert.rejects(index('attachments', { threads: [{ deferredHistory: { count: 2 } }] }), /Unexpected deferred/);
+  assert.equal((await StorageUsage.remove(context, [staleAttachment], await index('attachments'))).failed, 1);
   assert.ok(files.has('/app/attachments/b.jpg'), 'A fresh reference protects the file from a stale removal dialog');
   data.threads[0].attachments = [];
-  const sessions = await StorageUsage.entries(context, data, 'sessions');
+  const sessions = await StorageUsage.entries(context, await index('sessions'), 'sessions');
   assert.ok(sessions.entries.length === 1 && sessions.entries[0].removable === false && sessions.entries[0].label === 'Notes');
-  const diagnostics = await StorageUsage.entries(context, data, 'diagnostics');
+  const diagnostics = await StorageUsage.entries(context, await index('diagnostics'), 'diagnostics');
   assert.equal(diagnostics.entries.reduce((bytes, item) => bytes + item.bytes, 0),
     report.categories.find(item => item.id === 'diagnostics').bytes);
   assert.ok(diagnostics.entries.every(item => !item.removable));
   assert.equal(diagnostics.entries.find(item => item.label === 'tinybot-diagnostics.json').bytes, 16);
   assert.equal(diagnostics.entries.find(item => item.label === 'tinybot-diagnostics.jsonl').bytes, 9);
-  const cacheEntries = await StorageUsage.entries(context, data, 'cache');
+  const cacheEntries = await StorageUsage.entries(context, await index('cache'), 'cache');
   assert.equal(cacheEntries.entries.find(item => item.label === 'old.bin').removable, true);
   assert.equal(cacheEntries.entries.find(item => item.label === 'new.bin').removable, false);
 
   failPath = '/app/workspace/kept/.tinybot-review';
-  const protectedScan = await StorageUsage.scan(context, data);
+  const protectedScan = await StorageUsage.scan(context, await index());
   assert.equal(protectedScan.incomplete, true);
   assert.equal(protectedScan.orphanWorkspaces, 0, 'an incomplete ownership inventory cannot authorize deleting unknown dependencies');
   assert.equal(protectedScan.safeBytes, 550, 'ownership failure leaves workspace data protected while ordinary cache cleanup remains available');
   failPath = '';
   assert.equal(diagnosticLogs.findLast(data => data.event === 'scan_failed').fields.errorCode, 13900013);
-  failMetric = 'free'; await StorageUsage.scan(context, data); failMetric = '';
+  failMetric = 'free'; await StorageUsage.scan(context, await index()); failMetric = '';
   const metricFailure = diagnosticLogs.findLast(data => data.event === 'metric_failed');
   assert.equal(metricFailure.fields.operation, 'free_size'); assert.equal(metricFailure.fields.errorCode, 201);
   failMetric = 'bundle';
-  const withoutBundle = await StorageUsage.scan(context, data);
+  const withoutBundle = await StorageUsage.scan(context, await index());
   failMetric = '';
   assert.equal(withoutBundle.bundle, undefined, 'an unavailable system total must stay unavailable');
   assert.equal(withoutBundle.categorizedBytes, report.categorizedBytes);
   assert.equal(withoutBundle.safeBytes, report.safeBytes);
   assert.equal(diagnosticLogs.findLast(data => data.event === 'metric_failed').fields.operation, 'bundle_stats');
 
-  const result = await StorageUsage.cleanSafe(context, data);
+  const result = await StorageUsage.cleanSafe(context, await index());
   assert.equal(result.freedBytes, 750); assert.equal(result.removed, 4); assert.equal(result.failed, 0);
   assert.ok(files.has('/files/sessions-v2/index.json'), 'cleanup never touches conversation history');
   assert.ok(files.has('/app/workspace/thread-1/notes.md'), 'cleanup never touches workspace files');
@@ -210,7 +217,7 @@ const data = {
   assert.ok(!files.has('/app/workspace/orphan/old.md'), 'leftover workspace without baselines is removed');
   assert.ok(files.has('/app/workspace/kept/old.md') && files.has('/app/workspace/kept/.tinybot-review/old.md.json'),
     'edit baselines inside a leftover workspace are preserved');
-  const after = await StorageUsage.scan(context, data);
+  const after = await StorageUsage.scan(context, await index());
   assert.equal(after.safeBytes, 0);
   assert.equal(after.orphanWorkspaces, 0);
   assert.equal(after.categories.find(item => item.id === 'backups').bytes, 90, 'edit baselines remain in their own category');
@@ -218,10 +225,10 @@ const data = {
   // Deleting the last baseline leaves an empty review folder; it must not block the workspace.
   put('/app/workspace/emptied/old.md', 25);
   dirs.add('/app/workspace/emptied/.tinybot-review');
-  const emptiedScan = await StorageUsage.scan(context, data);
+  const emptiedScan = await StorageUsage.scan(context, await index());
   assert.equal(emptiedScan.orphanWorkspaces, 1);
   assert.equal(emptiedScan.safeBytes, 25);
-  const emptied = await StorageUsage.cleanSafe(context, data);
+  const emptied = await StorageUsage.cleanSafe(context, await index());
   assert.equal(emptied.freedBytes, 25);
   assert.equal(emptied.failed, 0);
   assert.ok(!files.has('/app/workspace/emptied/old.md'));
@@ -233,7 +240,7 @@ const data = {
   failUnlink = '/app/workspace/partial/b.md';
   const partialEntry = { path: '/app/workspace/partial', label: 'partial', detail: '', bytes: 150,
     category: 'workspace', removable: true, directory: true };
-  const partial = await StorageUsage.remove(context, [partialEntry]);
+  const partial = await StorageUsage.remove(context, [partialEntry], await index('workspace'));
   assert.equal(partial.freedBytes, 100);
   assert.equal(partial.failed, 1);
   assert.equal(partial.removed, 0);
@@ -243,7 +250,7 @@ const data = {
   assert.equal(cleanupFailure.fields.errorCode, 13900013);
   assert.ok(!JSON.stringify(diagnosticLogs).includes('PRIVATE_'));
   failUnlink = '';
-  const rest = await StorageUsage.remove(context, [partialEntry]);
+  const rest = await StorageUsage.remove(context, [partialEntry], await index('workspace'));
   assert.equal(rest.freedBytes, 50);
   assert.equal(rest.failed, 0);
   assert.equal(rest.removed, 1);
@@ -252,7 +259,7 @@ const data = {
   put('/app/workspace/fresh/x.md', 20);
   put('/cache/fresh.bin', 30, 60 * 60 * 1000);
   failPath = '/app/attachments';
-  const incompleteClean = await StorageUsage.cleanSafe(context, data);
+  const incompleteClean = await StorageUsage.cleanSafe(context, await index());
   assert.equal(incompleteClean.incomplete, true);
   assert.ok(incompleteClean.failedPaths.includes('/app/attachments'));
   assert.equal(incompleteClean.freedBytes, 50);
@@ -260,30 +267,30 @@ const data = {
   failPath = '';
 
   failPath = '/app/attachments';
-  const broken = await StorageUsage.scan(context, data);
+  const broken = await StorageUsage.scan(context, await index());
   assert.equal(broken.incomplete, true);
   assert.ok(broken.failedPaths.includes('/app/attachments'));
   assert.equal(broken.categories.find(item => item.id === 'attachments').bytes, 0);
   failPath = '';
   put('/app/workspace/deleted-chat/mini-apps/ledger/app.json', 100);
   put('/app/workspace/deleted-chat/mini-apps/ledger/data.json', 80);
-  const appsScan = await StorageUsage.scan(context, data);
+  const appsScan = await StorageUsage.scan(context, await index());
   assert.equal(appsScan.orphanWorkspaces, 0, 'mini apps retain a deleted chat workspace without review baselines');
-  const appEntries = await StorageUsage.entries(context, data, 'workspace');
+  const appEntries = await StorageUsage.entries(context, await index('workspace'), 'workspace');
   assert.ok(appEntries.entries.filter(item => item.path.includes('/deleted-chat/')).every(item => !item.removable));
-  await StorageUsage.cleanSafe(context, data);
+  await StorageUsage.cleanSafe(context, await index());
   assert.ok(files.has('/app/workspace/deleted-chat/mini-apps/ledger/data.json'));
   put('/app/workspace/panel-owner/life-panels/kept/panel.json',120,0,JSON.stringify({definition:{source:{type:'workspace-json',workspaceId:'source-owner',path:'data.json'}}}));
   put('/app/workspace/source-owner/data.json',30);
   put('/app/workspace/board-owner/life-boards/empty/board.json',80);
-  const persistentScan=await StorageUsage.scan(context,data);
+  const persistentScan=await StorageUsage.scan(context,await index());
   assert.equal(persistentScan.orphanWorkspaces,0,'Persistent cards and empty boards retain their workspaces after chat deletion');
-  const persistentEntries=await StorageUsage.entries(context,data,'workspace');
+  const persistentEntries=await StorageUsage.entries(context,await index('workspace'),'workspace');
   assert.ok(persistentEntries.entries.filter(item=>/\/(panel-owner|board-owner)\//.test(item.path)).every(item=>!item.removable));
   // A stale scan result must not authorize deletion after a card has been published.
   const stale={path:'/app/workspace/panel-owner',label:'stale',detail:'',bytes:120,category:'workspace',removable:true,directory:true};
-  const protectedRemoval=await StorageUsage.remove(context,[stale],data);
+  const protectedRemoval=await StorageUsage.remove(context,[stale],await index('workspace'));
   assert.equal(protectedRemoval.removed,0);assert.ok(files.has('/app/workspace/panel-owner/life-panels/kept/panel.json'));
-  await StorageUsage.cleanSafe(context,data);assert.ok(files.has('/app/workspace/board-owner/life-boards/empty/board.json'));
+  await StorageUsage.cleanSafe(context,await index());assert.ok(files.has('/app/workspace/board-owner/life-boards/empty/board.json'));
   console.log('PASS storage dual roots, mini-app retention, baseline-safe cleanup, partial deletion and read-error reporting');
 })().catch(error => { console.error(error); process.exitCode = 1; });

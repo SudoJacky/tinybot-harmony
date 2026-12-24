@@ -6,7 +6,7 @@ import { mergeBackupConfig, mergeBackupOptions, mergeBackupSkills } from '../mod
 import { ToolSelection } from '../model/AgentMode';
 import { Attachment, PromptTemplate, defaultProductivity, validateProductivity } from '../model/Productivity';
 import { defaultExtensions, validateExtensions } from '../model/Skills';
-import { ProjectData, projectName, validateProjects } from '../model/Project';
+import { ProjectData, projectIndex, projectName, validateProjects } from '../model/Project';
 import { SharedFolder, validateSharedFolders } from '../model/SharedFolders';
 import { ThreadReference } from '../model/ThreadReferences';
 
@@ -31,8 +31,8 @@ export function importedSessionCandidate(local: AppData, imported: AppData, crea
   restored.threads = restored.threads.filter((item) => !known.has(item.id));
   const serverIds = new Map<string, string>();
   const providerIds = prepareBackupServices(local, restored, createId, serverIds);
-  candidate.projects = (candidate.projects || []).concat((restored.projects || []).filter((project) =>
-    !(candidate.projects || []).some((item) => item.id === project.id)));
+  const projects = projectIndex(candidate);
+  candidate.projects = (candidate.projects || []).concat((restored.projects || []).filter((project) => !projects.has(project.id)));
   candidate.threads = candidate.threads.concat(restored.threads);
   validateProjects(candidate);
   // Restore preferences on a fresh install without overwriting an existing personal document.

@@ -51,7 +51,7 @@ function fixture() {
       Radius: { sheet: {} }, SheetSize: {}, Placement: {}, BlurStyle: {}, referenceQuery: text => text.includes('@') ? '' : undefined });
   const panel = Object.assign(new exports.Panel(), { speechEnabled: true, foreground: true, focusOwner: 0, keyboardFocusRequest: 0,
     composerMounted: true, lifecycle: 0, composerSelectionStart: -1, composerSelectionEnd: -1,
-    thread: { id: 'chat', archived: false }, activeThreadId: 'chat', speechThreadId: 'chat', speech: { phase: 'idle', cancel() {} },
+    thread: { id: 'chat', archived: false }, activeThreadId: 'chat', speech: { phase: 'idle', cancel() {} },
     app: { active: { id: 'chat' }, draft: '', busy: false, saveError: '', setDraft(text) { this.draft = text; } },
     showPlus: true, showPlusMenu: false, voiceMode: false, importing: false,
     composerController: { caretPosition() {} },

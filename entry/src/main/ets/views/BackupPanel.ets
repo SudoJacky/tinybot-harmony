@@ -146,7 +146,7 @@ export struct BackupPanel {
       await withBackupOperation(async () => {
         const context = this.context();
         if (request) {
-          const data = await readBackup(context, await this.app.exportSnapshot(), request, async (report: BackupRestoreReport) => {
+          const data = await readBackup(context, await this.app.exportSnapshot(request), request, async (report: BackupRestoreReport) => {
             this.canCancelRestore = false;
             if (!this.visible) { return false; }
             const accepted = await confirmBackupRestore(this.getUIContext(), report, request);

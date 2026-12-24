@@ -31,7 +31,7 @@ import { ComposerGlow } from '../common/ComposerGlow';
 import { ModelPickerPanel } from './ModelPickerPanel';
 import { ReasoningEffortPicker } from './ReasoningEffortPicker';
 import { SpeechInput } from '../services/SpeechInput';
-import { DictationDraft } from '../model/DictationDraft';
+import { ComposerDictation, DictationResult, dictationOwner } from '../model/DictationDraft';
 import { VoiceHoldButton } from '../common/VoiceHoldButton';
 import { VoiceRecordingOverlay } from '../common/VoiceRecordingOverlay';
 import { VoiceAction, VoiceTargetRect, voiceActionAtPoint } from '../model/VoiceGesture';
@@ -401,14 +401,12 @@ export struct ChatPanel {
   @State private voiceMode: boolean = false;
   @State private speechHolding: boolean = false;
   @State private speechTarget: VoiceAction = 'send';
-  private speechOutcome?: VoiceAction;
   private composerController: TextAreaController = new TextAreaController();
   private composerHasPreview: boolean = false;
   private keyboardFocusRequest: number = 0;
   @State private reading: AnswerSpeech = new AnswerSpeech();
   @State private unwrittenSpeech: string = '';
-  private dictationDraft?: DictationDraft;
-  private speechThreadId: string = '';
+  private dictation?: ComposerDictation;
   @State private showApprovalDetails: boolean = false;
   @State private previewing: boolean = false;
   @State private previewPath: string = '';
@@ -626,18 +624,12 @@ export struct ChatPanel {
       });
     };
     this.viewport.observe(this.getUIContext());
-    this.speech.onResult = (text: string): void => {
-      if (!this.dictationDraft || this.speechThreadId !== this.app.active.id || !this.speechEnabled) {
-        this.endSpeech(); return;
-      }
-      // Partial recognition stays in the floating preview; cancellation never edits the existing draft.
+    // Partial results stay in the overlay until a release or an interruption.
+    this.speech.onResult = (): void => {
+      if (!this.dictation || this.dictation.threadId !== this.speechOwner()) { this.endSpeech(); }
     };
     this.speech.onComplete = (): void => { if (!this.speechHolding) { this.completeSpeech(); } };
-    this.speech.onError = (): void => {
-      this.speechHolding = false; this.speechOutcome = undefined; this.speechTarget = 'send';
-      // An interrupted recognition is recoverable text, never an automatically sent message.
-      if (this.applySpeechDraft()) { this.voiceMode = false; this.app.flushDraft(); }
-    };
+    this.speech.onError = (): void => this.completeSpeech(true);
     this.speech.onBackground = (): void => this.endSpeech();
     this.receiveVoiceShortcut();
   }
@@ -707,7 +699,7 @@ export struct ChatPanel {
       if (this.showModelMenu) { this.showModelMenu = false; }
       if (this.sendingMessageId) { this.sendingMessageId = ''; }
       if (this.sendOrigin) { this.sendOrigin = undefined; }
-      if (this.speechThreadId !== this.activeThreadId) { this.endSpeech(); }
+      if (this.dictation?.threadId !== this.activeThreadId) { this.endSpeech(); }
       this.reading.stop(); this.receiveVoiceShortcut();
     });
   }
@@ -774,17 +766,19 @@ export struct ChatPanel {
     this.composerSelectionStart = next.caret; this.composerSelectionEnd = next.caret;
     this.queueComposerFocus(next.caret, next.text);
   }
+  private speechOwner(): string {
+    return dictationOwner(this.app.active.id, this.activeThreadId, this.thread.id, this.speechEnabled && !this.thread.archived);
+  }
   private canRecordSpeech(): boolean {
-    return this.app.ready && this.speechEnabled && !this.thread.archived && !this.app.saveError && !this.importing &&
+    return this.app.ready && !!this.speechOwner() && !this.app.saveError && !this.importing &&
       !this.speech.permissionSettingsPending && (!this.app.busy || this.app.canQueueInput);
   }
   private startSpeech(): boolean {
-    if (this.speechActive() || !this.canRecordSpeech()) { return false; }
+    if (this.dictation || this.speechActive() || !this.canRecordSpeech()) { return false; }
     this.reading.stop();
     this.getUIContext().getFocusController().clearFocus();
-    this.voiceMode = true; this.speechHolding = true; this.speechTarget = 'send'; this.speechOutcome = undefined;
-    this.speechThreadId = this.app.active.id;
-    this.dictationDraft = new DictationDraft(this.app.draft);
+    this.voiceMode = true; this.speechHolding = true; this.speechTarget = 'send';
+    this.dictation = new ComposerDictation(this.app.active.id, this.app.draft);
     this.unwrittenSpeech = '';
     this.speech.start(this.getUIContext().getHostContext() as common.UIAbilityContext);
     return true;
@@ -805,39 +799,43 @@ export struct ChatPanel {
   }
   private cancelSpeechHold(): void { if (this.speechHolding) { this.endSpeech(); } }
   private releaseSpeech(action: VoiceAction = this.speechTarget): void {
-    if (!this.dictationDraft) { return; }
+    if (!this.dictation || !this.speechHolding) { return; }
     this.speechHolding = false;
     if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'voice', 'released', { action: action, phase: this.speech.phase, chars: this.speech.text.length }); };
-    if (action === 'cancel' || this.speech.phase === 'preparing') {
+    if (!this.dictation.release(action, this.speech.phase === 'preparing')) {
       this.endSpeech();
       if (action === 'edit') { this.showSpeechKeyboard(); }
       return;
     }
-    this.speechOutcome = action;
     if (this.speech.phase === 'complete') { this.completeSpeech(); }
     else { this.speech.finish(); }
   }
-  private applySpeechDraft(): boolean {
-    const transaction = this.dictationDraft; this.dictationDraft = undefined;
-    if (!transaction || this.speechThreadId !== this.app.active.id || !this.speechEnabled || !this.speech.text.trim()) { return false; }
-    try { this.app.setDraft(transaction.update(this.app.draft, this.speech.text)); return true; }
-    catch (error) {
+  private completeSpeech(interrupted: boolean = false): void {
+    const recording = this.dictation;
+    if (!recording) { return; }
+    this.dictation = undefined; this.speechHolding = false; this.speechTarget = 'send';
+    let result: DictationResult | undefined;
+    try {
+      result = recording.finish(this.speechOwner(), this.app.draft, this.speech.text, interrupted);
+      if (result?.draft !== undefined) { this.app.setDraft(result.draft); }
+    } catch (error) {
       this.unwrittenSpeech = this.speech.text; this.speech.error = (error as Error).message; this.speech.phase = 'error';
-      Diagnostics.log('error', 'voice', 'draft_failed', undefined, this.speech.error); return false;
+      Diagnostics.log('error', 'voice', 'draft_failed', undefined, this.speech.error);
+      return;
     }
-  }
-  private completeSpeech(): void {
-    const action = this.speechOutcome; this.speechOutcome = undefined;
-    if (!action || !this.dictationDraft) { return; }
-    if (!this.speech.text.trim()) {
+    if (!result) { this.endSpeech(); return; }
+    if (result.action === 'recover') {
+      if (result.draft !== undefined) { this.voiceMode = false; this.app.flushDraft(); }
+      return;
+    }
+    if (result.draft === undefined) {
       this.endSpeech();
-      if (action === 'edit') { this.showSpeechKeyboard(); }
+      if (result.action === 'edit') { this.showSpeechKeyboard(); }
       else { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('未识别到文字，请重试。') }); }
       return;
     }
-    if (!this.applySpeechDraft()) { return; }
-    this.speech.cancel(); this.speechTarget = 'send';
-    if (action === 'edit') { this.showSpeechKeyboard(); this.app.flushDraft(); }
+    this.speech.cancel();
+    if (result.action === 'edit') { this.showSpeechKeyboard(); this.app.flushDraft(); }
     else if (this.canSend()) { this.send(); }
     else if (this.app.generating && this.app.canQueueInput) { this.app.enqueueInput('followUp'); }
     else {
@@ -847,7 +845,8 @@ export struct ChatPanel {
   }
   private endSpeech(): void {
     this.keyboardFocusRequest++;
-    this.dictationDraft = undefined; this.speechOutcome = undefined; this.speechHolding = false; this.speechTarget = 'send';
+    this.dictation = undefined; this.speechHolding = false; this.speechTarget = 'send';
+    this.unwrittenSpeech = '';
     this.speech.cancel();
   }
   private async speechErrorAction(): Promise<void> {

@@ -8,7 +8,7 @@ function load(file) {
 }
 (async () => {
 const flush = async () => { await Promise.resolve(); };
-const { isMermaidBlock, MarkdownDocument, markdownBlocks } = load('model/Markdown');
+const { isMermaidBlock, MarkdownDocument, markdownBlocks, sameMarkdownBlock } = load('model/Markdown');
 const { MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS, fitTableColumns } = load('viewmodel/MarkdownChunkModel');
 const { highlightCode } = load('model/CodeHighlight');
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -20,6 +20,9 @@ const documents = [
   '前文\n```mermaid\nflowchart LR\n  A --> B\n```\n后文',
   'A|B\n---|---\nx|y\n\n>quote\n\ntext\n\n',
   'A|B\n:---|---\nx|y\n',
+  'A|B\r\n---|---\r\nx|y\r\ntext|now a row\r\n \n\nend',
+  '|table|\n---\nabc|final\n~~~ts\nprint(1)\n~~~no\n~~~~\nnext',
+  '~~~js\r\nx\r\n~~~ extra\n~~~\nA|B\n---\nx|y\n\n|two|\n---\n|tail|',
   '前文\n\n![架构图](https://example.com/a.png)\n\n尾部 **粗体**\n'
 ];
 for (const source of documents) {
@@ -37,6 +40,49 @@ for (const source of documents) {
   }
 }
 
+// Old arrays can belong to a cached reply or a queued ArkUI refresh.
+const tableDoc = new MarkdownDocument();
+let tableText = '| A | B |\n| --- | --- |\n| one | 1 |\n';
+const tableStart = tableDoc.update(tableText).blocks[0];
+const original = plain(tableStart);
+let latest = tableStart;
+for (let i = 2; i <= 1000; i++) {
+  tableText += '| row ' + i + ' | ' + i + ' |\n';
+  const update = tableDoc.update(tableText);
+  assert.equal(update.start, 0);
+  latest = update.blocks[0];
+  assert.equal(latest.rows[1], tableStart.rows[1], 'a completed row should never be parsed twice');
+}
+assert.deepEqual(plain(tableStart), original);
+assert.deepEqual(plain(latest), plain(markdownBlocks(tableText)[0]));
+tableDoc.retainComplete([latest]);
+const frozen = new MarkdownDocument().update(tableText, true).blocks[0];
+const more = tableDoc.update(tableText + '| new | 1001 |').blocks[0];
+assert.equal(more.rows[999], frozen.rows[999]);
+assert.equal(frozen.rows.length, 1001);
+assert.deepEqual(plain(tableDoc.update(tableText.replace('one', 'other')).blocks), plain(markdownBlocks(tableText.replace('one', 'other'))));
+
+// Use actual row identities from the streaming parser. Counting cell reads guards
+// the incremental width calculation without a wall-clock threshold.
+let measured = 0;
+const wideLine = new Proxy(['一'.repeat(16), 'value'], {
+  get(target, key) { if (key === '0') measured++; return Reflect.get(target, key); }
+});
+const grid = (rows) => ({ kind: 'table', rows, level: 0, text: '' });
+const header = ['a', 'b'];
+const tableModel = new MarkdownChunkModel([grid([header, wideLine, ['last', 'long'.repeat(10)]])]);
+assert.deepEqual(Array.from(tableModel.columnWidths(0)), [220, 220]);
+const nextRows = [header, wideLine, ['last', 'short']];
+tableModel.update([grid(nextRows)]);
+assert.deepEqual(Array.from(tableModel.columnWidths(0)), [220, 88]);
+tableModel.update([grid([...nextRows, ['new', 'tail']])]);
+assert.deepEqual(Array.from(tableModel.columnWidths(0)), [220, 88]);
+assert.equal(measured, 1, 'a stable row is measured only once');
+tableModel.update([grid([['new', 'header'], ['small', 'cells']])]);
+assert.deepEqual(Array.from(tableModel.columnWidths(0)), [88, 88]);
+assert.equal(sameMarkdownBlock(grid(nextRows), grid([header, wideLine, ['last', 'other']])), false);
+assert.equal(sameMarkdownBlock(grid(nextRows), grid([header, wideLine, ['last', 'short']])), true);
+assert.equal(sameMarkdownBlock(grid(nextRows), grid([['a', 'b'], ['x', 'y'], ['last', 'short']])), false);
 const longReply = Array.from({ length: 92 }, (_, i) => `### Section ${i}\n\n${documents[i % documents.length]}`).join('\n\n');
 const streamingDocument = new MarkdownDocument();
 const savedBlocks = streamingDocument.update(longReply).blocks;
@@ -126,7 +172,7 @@ console.log('PASS live ink preserves the exact Markdown text, graphemes, styling
 let parseCalls = 0, highlightChars = 0, timers = new Map(), nextTimer = 0;
 const sandbox = { StreamInk, liveInline, gradientColor: (_color, alpha) => alpha, Diagnostics: load('model/Diagnostics').Diagnostics, exports: {}, MarkdownDocument, MarkdownChunkModel, MARKDOWN_CHUNK_BLOCKS,
   MarkdownReleaseFrame: class { constructor(action) { this.onIdle = action; } },
-  isMermaidBlock, fitTableColumns, ...load('model/ConversationNavigation'),
+  isMermaidBlock, sameMarkdownBlock, fitTableColumns, ...load('model/ConversationNavigation'),
   markdownSpans: text => { parseCalls++; return load('model/Markdown').markdownSpans(text); },
   highlightCode: (text, language) => { highlightChars += text.length; return highlightCode(text, language); },
   codeTokenColor: kind => kind,
@@ -146,7 +192,7 @@ Object.assign(sandbox, { Text: noop, ForEach: noop, Column: column, Blank: blank
   Image: imageNode, ImageViewer: noop, ModalTransition: { ALPHA: 0 }, IMAGE_HEIGHT: 220, t: text => text, TextOverflow: {}, ImageFit: {}, FlexAlign: {},
   CopyOptions: { LocalDevice: 1, None: 0 }, Space: {}, Radius: {}, Alignment: {}, BarState: {}, ScrollDirection: {}, Color: {}, FontWeight: {}, FontStyle: {}, TextDecorationType: {} });
 const source = methods('MarkdownView', 'DocumentView', ['refresh', 'syncChunks', 'aboutToAppear', 'aboutToDisappear']) + '\n' +
-  methods('MarkdownChunkView', 'BlockView', ['refresh', 'refreshMatch', 'refreshCode', 'inlineSpans', 'proseHasMath', 'proseText', 'prose', 'proseSpans', 'proseColor', 'advanceInk', 'clearInk',
+  methods('MarkdownChunkView', 'BlockView', ['refresh', 'refreshMatch', 'refreshCode', 'inlineSpans', 'proseHasMath', 'proseText', 'prose', 'parsedSpans', 'proseSpans', 'proseColor', 'advanceInk', 'clearInk',
     'textOptions', 'textLayout', 'initialRender', 'invalidateMeasure', 'codeBlock', 'codeShown', 'codeLines', 'columnWidths', 'afterRender',
     'setVisibility', 'image', 'imageAlt', 'imageUrl', 'imagePreviewBuilder', 'aboutToAppear', 'aboutToDisappear']) + '\n' +
   methods('ChatPanel', 'ChatLayout', ['messageAreaChanged']);
@@ -231,6 +277,40 @@ codeRow.findText = 'x1999'; codeRow.refreshMatch();
 assert.equal(codeRow.codeTokens[0].map(x => x.text).join(''), code.split('\n').slice(-18).join('\n'));
 codeRow.findText = ''; codeRow.hitBlock = -1; codeRow.refreshMatch();
 assert.equal(codeRow.codeTokens[0].map(x => x.text).join(''), preview);
+// Simulate ArkUI asking retained table cells for their contents after an append.
+{
+  const document = new MarkdownDocument();
+  const prefix = 'Name|Value\n---|---\n' + Array.from({ length: 100 }, (_, i) =>
+    'Row ' + i + '|**value ' + i + '**\n').join('');
+  const table = makeBlock(document.update(prefix + 'final|a').blocks[0]);
+  table.measuredWidth = 0;
+  const render = () => {
+    table.refresh();
+    return table.model.blocks[0].rows.map((line, i) => {
+      const key = '0:' + i + ':1';
+      assert.equal(table.proseHasMath(key), false);
+      return table.proseSpans(key).map(span => span.text).join('');
+    });
+  };
+  assert.equal(render().at(-1), 'a');
+  const before = parseCalls;
+  table.model.update(document.update(prefix + 'final|abcdefghijklmnop').blocks);
+  const updated = render();
+  assert.equal(updated[1], 'value 0');
+  assert.equal(updated.at(-1), 'abcdefghijklmnop');
+  assert.equal(table.tableWidths[0][1], 150);
+  assert.equal(parseCalls - before, 1, 'Only the unfinished cell needs another inline parse');
+  table.model.update(document.update(prefix.replace('value 0', 'value X') + 'final|b').blocks);
+  const replaced = render();
+  assert.equal(replaced[1], 'value X');
+  assert.equal(replaced.at(-1), 'b');
+  assert.ok(table.tableWidths[0][1] < 150);
+  table.findText = 'X';
+  assert.ok(table.proseSpans('0:1:1').some(span => span.marked));
+  table.findText = '';
+  assert.ok(table.proseSpans('0:1:1').every(span => !span.marked));
+  console.log('PASS immutable table rows reuse inline parsing, replacement text and search marks follow the live cells');
+}
 const tableRow = makeBlock(markdownBlocks('| id | item |\n|---|---|\n| 1 | reed |\n| 2 | Moss |\n| 3 | Moss |')[0]);
 tableRow.hitBlock = 0; tableRow.findText = 'moss'; tableRow.refresh();
 assert.equal(tableRow.hitRow, 2);

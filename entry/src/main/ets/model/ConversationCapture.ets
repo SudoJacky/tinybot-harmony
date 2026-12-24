@@ -5,12 +5,12 @@ import { ThreadCheckpoint } from '../services/SessionContracts';
 export interface CapturedConversation { header: string; threads: Map<string, string>; }
 export interface CapturedRecords { header: string; threads: Map<string, CapturedThread>; }
 
-// Encode metadata without walking the excluded message or thread collection.
-function metadataJson(record: Object, excluded: string, runtimeField: string = ''): string {
+// Preserve property order and nested fields without walking excluded top-level collections.
+export function recordJsonWithout(record: Object, ...excluded: string[]): string {
   const fields = record as Record<string, Object>;
   const parts: string[] = [];
   for (const key of Object.keys(fields)) {
-    if (key === excluded || key === runtimeField) { continue; }
+    if (excluded.includes(key)) { continue; }
     const text = JSON.stringify(fields[key]);
     if (text !== undefined) { parts.push(JSON.stringify(key) + ':' + text); }
   }
@@ -18,7 +18,7 @@ function metadataJson(record: Object, excluded: string, runtimeField: string = '
 }
 
 export function copyThreadForMetadataSave(thread: ThreadData): ThreadData {
-  const copy = JSON.parse(metadataJson(thread, 'messages')) as ThreadData;
+  const copy = JSON.parse(recordJsonWithout(thread, 'messages')) as ThreadData;
   copy.messages = thread.messages;
   return copy;
 }
@@ -40,7 +40,7 @@ export class CapturedThread {
   private fullText?: string;
 
   constructor(thread: ThreadData, previous?: CapturedThread, checkpoint?: ThreadCheckpoint) {
-    this.metadata = metadataJson(thread, 'messages', 'deferredHistory');
+    this.metadata = recordJsonWithout(thread, 'messages', 'deferredHistory');
     const deferred = thread.deferredHistory;
     this.deferredHistory = deferred ? { count: deferred.count, legacyTeams: deferred.legacyTeams } : undefined;
     this.sourceMessages = thread.messages;
@@ -137,7 +137,7 @@ export class ConversationCapture {
     }
     if (updatesOnly) { threads.forEach((thread, id) => { this.captured.set(id, thread); }); }
     else { this.captured = threads; }
-    const header = metadataJson(data, 'threads').slice(0, -1) + ',"threads":[]}';
+    const header = recordJsonWithout(data, 'threads').slice(0, -1) + ',"threads":[]}';
     return { header: header, threads: threads };
   }
 

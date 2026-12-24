@@ -23,6 +23,7 @@ export interface SessionRepository {
   loadHistory?(thread: ThreadData, retainRows?: boolean): Promise<MessageData[]>;
   loadHistoryPage?(thread: ThreadData, end: number, limit: number): Promise<MessageData[]>;
   releaseHistory?(thread: ThreadData): DeferredHistory | undefined;
+  discardStagedHistories?(live: ThreadData[]): void;
   scheduleHistoryIndex?(): void;
   historyCandidates?(needle: string): Promise<Map<string, Set<string>> | undefined>;
   searchHistory?(thread: ThreadData, needle: string, cancellation: Cancellation, candidates?: Set<string>): Promise<ThreadSearchMatch | undefined>;
@@ -114,6 +115,7 @@ export interface TranscriptUpdate {
   start: number;
   messages: TranscriptMessage[];
   moveToFront: boolean;
+  released?: boolean; // Drop the visible window. Persisted messages are unchanged.
 }
 
 // Membership changes preserve the existing transcript views. Only new chats carry message data.

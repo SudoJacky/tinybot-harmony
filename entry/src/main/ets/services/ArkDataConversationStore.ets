@@ -115,7 +115,7 @@ function threadChanges(records: StoredRecord[], id: string, thread: CapturedThre
       messages.forEach((text, key) => {
         if (text !== savedRow(previous, key)) { records.push({ scope: scope, id: key, text: text }); }
       });
-      (previous?.capture?.messages || previous?.messages)?.forEach((_text, key) => {
+      (previous?.messages || previous?.capture?.messages)?.forEach((_text, key) => {
         if (!messages.has(key)) { records.push({ scope: scope, id: key }); }
       });
     }
@@ -188,6 +188,19 @@ export class ArkDataConversationStore implements SessionRepository {
     loaded.messages = decodeHistory(page, rows);
     normalizeThreadHistory(loaded, false);
     return loaded.messages;
+  }
+
+  // Called after a detached import fails. Only rows still deferred in the live session
+  // were borrowed for comparison. Keep all loaded, potentially edited histories intact.
+  discardStagedHistories(live: ThreadData[]): void {
+    for (const thread of live) {
+      if (!thread.deferredHistory) { continue; }
+      const saved = this.saved.get(thread.id);
+      if (saved?.unreadCount !== undefined && saved.messages) {
+        saved.messages = undefined;
+        saved.order = undefined;
+      }
+    }
   }
 
   releaseHistory(thread: ThreadData): DeferredHistory | undefined {
@@ -385,7 +398,11 @@ export class ArkDataConversationStore implements SessionRepository {
       else { this.saved = next; }
       if (changes.some(record => record.scope.startsWith(MESSAGE_SCOPE_PREFIX))) { this.scheduleHistoryIndex(); }
     }).finally(() => { this.saving--; });
-    this.pending = result.catch(() => { this.failed = true; });
+    this.pending = result.catch(() => {
+      this.failed = true;
+      // The failed capture may contain an entire import. Queued writes own their snapshots.
+      this.capture = new ConversationCapture();
+    });
     return result;
   }
 }

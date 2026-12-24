@@ -63,6 +63,7 @@ export struct MarkdownChunkView {
   private ink?: StreamInk;
   @State private inkTime: number = 0;
   private inkTimer: number = -1;
+  private cellCache?: WeakMap<string[], MarkdownSpan[][]>;
   private inlineCache: Map<string, MarkdownSpan[]> = new Map<string, MarkdownSpan[]>();
   @State private codeTokens: MarkdownSpan[][] = [];
   @State private tableWidths: number[][] = [];
@@ -125,14 +126,15 @@ export struct MarkdownChunkView {
           this.advanceInk(now);
         } else { this.clearInk(); }
       }
-      this.measuredHeight = 0; this.previousBlocks = blocks;
+      this.measuredHeight = 0;
       const failed = this.imageFailed.filter((index: number) => index < blocks.length && blocks[index].kind === 'image');
       if (failed.length !== this.imageFailed.length) { this.imageFailed = failed; }
     }
     this.inlineCache.clear();
-    this.lineCounts = blocks.map((block) => block.kind === 'code' ? this.codeLines(block) : 0);
+    this.lineCounts = blocks.map((block, index) => block.kind === 'code' ? this.codeLines(block, index) : 0);
+    this.previousBlocks = blocks;
     this.refreshMatch();
-    this.naturalWidths = blocks.map((block: MarkdownBlock): number[] => block.kind === 'table' ? this.columnWidths(block) : []);
+    this.naturalWidths = blocks.map((block, index): number[] => block.kind === 'table' ? this.columnWidths(index) : []);
     this.tableWidths = this.naturalWidths.map((widths) => fitTableColumns(widths, this.measuredWidth));
     if (Diagnostics.recording) { Diagnostics.end('render.chunkRefresh', mark, { blocks: blocks.length, visible: this.visible ? 1 : 0, blockOffset: this.blockOffset }); }
   }
@@ -232,11 +234,23 @@ export struct MarkdownChunkView {
     }, 32);
   }
 
+  private parsedSpans(key: string): MarkdownSpan[] {
+    if (!key.includes(':')) { return this.inlineSpans(this.proseText(key)); }
+    // Completed rows are immutable. A changed or discarded row takes its cache with it.
+    const parts = key.split(':');
+    const row = this.model.blocks[Number(parts[0])].rows[Number(parts[1])];
+    const column = Number(parts[2]);
+    if (!this.cellCache) { this.cellCache = new WeakMap(); }
+    let cells = this.cellCache.get(row);
+    if (!cells) { cells = []; this.cellCache.set(row, cells); }
+    if (!cells[column]) { cells[column] = this.inlineSpans(row[column]); }
+    return cells[column];
+  }
+
   private proseSpans(key: string): InkSpan[] {
-    const source = this.proseText(key);
-    const spans = this.inlineSpans(source);
+    const spans = this.parsedSpans(key);
     if (this.findText) { return markMatches(spans, this.findText); }
-    return this.ink ? this.ink.spans(key, source, spans) : spans;
+    return this.ink ? this.ink.spans(key, this.proseText(key), spans) : spans;
   }
 
   private proseColor(span: InkSpan, color: ResourceColor): ResourceColor {
@@ -248,7 +262,7 @@ export struct MarkdownChunkView {
   }
 
   private proseHasMath(key: string): boolean {
-    return this.inlineSpans(this.proseText(key)).some((span: MarkdownSpan) => span.kind === 'math');
+    return this.parsedSpans(key).some((span: MarkdownSpan) => span.kind === 'math');
   }
   private async open(url: string): Promise<void> {
     if (url.startsWith('tinybot://')) {
@@ -270,9 +284,12 @@ export struct MarkdownChunkView {
       if (!this.disposed) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本复制。") }); }
     }
   }
-  private codeLines(block: MarkdownBlock): number {
-    let lines = 1;
-    for (let offset = block.text.indexOf('\n'); offset >= 0; offset = block.text.indexOf('\n', offset + 1)) { lines++; }
+  private codeLines(block: MarkdownBlock, index: number): number {
+    const previous = this.previousBlocks?.[index];
+    const append = previous?.kind === 'code' && block.text.startsWith(previous.text);
+    let lines = append ? this.lineCounts[index] : 1;
+    const start = append ? previous.text.length : 0;
+    for (let offset = block.text.indexOf('\n', start); offset >= 0; offset = block.text.indexOf('\n', offset + 1)) { lines++; }
     return lines;
   }
   private codeShown(block: MarkdownBlock, index: number): string {
@@ -287,18 +304,12 @@ export struct MarkdownChunkView {
     }
     return block.text.slice(start, end);
   }
-  // Cells share one width per column so rows line up; sized from the longest cell (CJK glyphs count double).
-  private columnWidths(block: MarkdownBlock): number[] {
+  private columnWidths(index: number): number[] {
     const mark = Diagnostics.begin(this.perfId);
-    const widths: number[] = [];
-    for (const row of block.rows) {
-      row.forEach((cell: string, column: number) => {
-        let units = 0;
-        for (const char of cell) { units += char.charCodeAt(0) >= 0x2E80 ? 14 : 8; }
-        widths[column] = Math.max(widths[column] || 0, Math.min(220, Math.max(88, units + 22)));
-      });
+    const widths = this.model.columnWidths(index);
+    if (Diagnostics.recording) {
+      Diagnostics.end('markdown.tableWidths', mark, { rows: this.model.blocks[index].rows.length, columns: widths.length });
     }
-    if (Diagnostics.recording) { Diagnostics.end('markdown.tableWidths', mark, { rows: block.rows.length, columns: widths.length }); }
     return widths;
   }
   private headingSize(level: number): number {
@@ -478,11 +489,11 @@ export struct MarkdownChunkView {
               Column() { this.prose(14, index === 0, $r('app.color.text_primary'), `${blockIndex}:${index}:${column}`) }
                 .id(this.hitBlock === blockIndex && this.hitRow === index && this.hitColumn === column ? this.hitAnchor : undefined)
                 .width(this.tableWidths[blockIndex][column] || 88).padding({ left: 8, right: 8, top: 9, bottom: 9 })
-            })
+            }, (_cell: string, column: number) => column.toString())
           }.alignItems(VerticalAlign.Top)
           .backgroundColor(index === 0 ? gradientColor(this.appearance.accent, 0.09) : $r('app.color.surface'))
           .border({ width: { top: index > 0 ? 0.5 : 0 }, color: $r('app.color.divider') })
-        })
+        }, (row: string[], index: number) => index + ':' + row.length)
       }.borderRadius(Radius.sm).clip(true).border({ width: 0.5, color: $r('app.color.divider') })
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
     .id(this.hitBlock === blockIndex ? this.hitAnchor + '-viewport' : undefined)

@@ -681,7 +681,38 @@ async function skillArchiveBackupTest(context) {
   console.log('PASS full backup restores offline SkillHub assets to fresh private IDs, rejects tampering and cleans up rollback');
 }
 
+async function backupCopyIdentity() {
+  const { resolveBackupConflicts } = load('services/BackupConflicts');
+  const { Cancellation } = load('services/Cancellation');
+  const original = { id: 'chat', title: 'Saved', updatedAt: 20, pendingInputs: [], queuePaused: true,
+    messages: [{ id: 'm', role: 'user', content: 'Saved “text”', status: 'complete', error: '' },
+      { id: 'a', role: 'assistant', content: 'Reply', status: 'complete', error: '' }],
+    toolApprovalMode: 'ask', draft: 'notes' };
+  const incoming = () => ({ ...emptyData(), activeThreadId: 'chat', threads: [structuredClone(original)] });
+  const local = incoming();
+  local.threads[0].title = 'Edited locally';
+  const stable = structuredClone(original);
+  delete stable.pendingInputs;
+  delete stable.queuePaused;
+  delete stable.toolApprovalMode;
+  const oldId = 'restore-' + crypto.createHash('sha256').update(JSON.stringify(stable)).digest('base64url');
+  const candidate = incoming(), report = {};
+  await resolveBackupConflicts(local, candidate, true, report, new Cancellation());
+  assert.equal(candidate.threads[0].id, oldId);
+  assert.equal(candidate.activeThreadId, oldId);
+  assert.equal(report.copied, 1);
+  local.threads.push(candidate.threads[0]);
+  const repeated = incoming();
+  repeated.threads[0].queuePaused = false;
+  await resolveBackupConflicts(local, repeated, true, report, new Cancellation());
+  assert.equal(repeated.threads.length, 0);
+  assert.equal(report.skipped, 1);
+  assert.equal(local.threads[0].title, 'Edited locally');
+  console.log('PASS copied backup IDs survive queue state changes and repeated restores');
+}
+
 async function largeBackupTest() {
+  await backupCopyIdentity();
   const { createBackupFile, readBackupFile, exportBackup } = load('services/Backup');
   const { writeBackupArchive, openBackupArchive } = load('services/BackupArchive');
   const { Cancellation } = load('services/Cancellation');
@@ -691,6 +722,39 @@ async function largeBackupTest() {
   fs.mkdirSync(disk(target + '/cache'), { recursive: true });
   const context = { cacheDir: app + '/cache', getApplicationContext: () => ({ filesDir: app }) };
   const restoreContext = { cacheDir: target + '/cache', getApplicationContext: () => ({ filesDir: target }) };
+  // Preparation must stay linear even when none of the archived IDs exist locally.
+  const incoming = emptyData(), previous = emptyData();
+  const count = 256;
+  const makeThreads = prefix => Array.from({ length: count }, (_, i) =>
+    ({ id: prefix + i, title: 'Chat', updatedAt: i, messages: [] }));
+  incoming.threads = makeThreads('archive-');
+  incoming.activeThreadId = incoming.threads[0].id;
+  previous.activeThreadId = 'local-0';
+  let visits = 0;
+  previous.threads = new Proxy(makeThreads('local-'), {
+    get(target, name) {
+      if (typeof name === 'string' && /^\d+$/.test(name)) visits++;
+      return Reflect.get(target, name);
+    }
+  });
+  const library = app + '/cache/library.json';
+  fs.writeFileSync(disk(library), JSON.stringify({
+    format: 'tinybot-harmony.backup.v2', data: incoming, files: [], attachments: []
+  }));
+  await assert.rejects(readBackupFile(restoreContext, library, previous, undefined, 'copy', new Cancellation(), async report => {
+    assert.deepEqual({ ...report }, { added: count, skipped: 0, copied: 0 });
+    return false;
+  }), { code: 'CANCELLED' });
+  assert.ok(visits <= 6 * count, 'local thread visits during conflict planning: ' + visits);
+  const shared = { id: 'duplicate', name: 'shared.txt', path: 'duplicate.txt', mime: 'text/plain', size: 3 };
+  incoming.threads[0].attachments = [{ ...shared, size: 4 }];
+  incoming.threads[1].attachments = [shared];
+  fs.writeFileSync(disk(library), JSON.stringify({
+    format: 'tinybot-harmony.backup.v2', data: incoming, files: [], attachments: [{ id: shared.id, bytes: 'YWJj' }]
+  }));
+  await assert.rejects(readBackupFile(restoreContext, library, previous, undefined, 'copy', new Cancellation(),
+    async () => assert.fail('a conflicting attachment size must be rejected before approval')), /备份缺少附件或大小不一致/);
+
   const sourceFile = app + '/workspace/large/payload.bin';
   const payload = crypto.randomBytes(24 * 1024 * 1024 + 17);
   fs.writeFileSync(disk(sourceFile), payload);

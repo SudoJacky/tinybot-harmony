@@ -1390,9 +1390,14 @@ async function checkInlineTextAndDirectInserts(browser) {
   assert.equal(await picture.evaluate((image) => image.style.left), '-25%');
   await checkLeftTrim(20);
   async function dragHandle(handle, dx, dy) {
-    const grip = await canvas.locator(`.slide-crop-handle[data-handle="${handle}"]`).boundingBox();
-    const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
-    await page.mouse.move(x, y); await page.mouse.down();
+    const grip = canvas.locator(`.slide-crop-handle[data-handle="${handle}"]`);
+    // Changing the crop or undoing it rebuilds the outline. Hover waits for the current handle to be stable and hittable.
+    await grip.hover();
+    const { x, y } = await grip.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    await page.mouse.down();
     await page.mouse.move(x + dx, y + dy, { steps: 4 }); await page.mouse.up();
   }
   await dragHandle('w', originalFrame.width * .2, 0);

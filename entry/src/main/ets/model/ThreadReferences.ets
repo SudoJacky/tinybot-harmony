@@ -1,5 +1,6 @@
 import { t } from './I18n';
 import { ThreadData } from './Conversation';
+import { storedContinuations } from './TurnVersions';
 
 export interface ThreadReference {
   fullContent?: string;
@@ -12,6 +13,30 @@ export interface ThreadReference {
 
 export const MAX_THREAD_REFERENCES: number = 4;
 export const MAX_REFERENCE_CONTENT: number = 8000;
+
+// Team membership, queued inputs and parked message versions all address the same source IDs.
+export function remapThreadReferences(thread: ThreadData, ids: Map<string, string>): void {
+  if (!ids.size) { return; }
+  if (thread.subagent) { thread.subagent.rootId = ids.get(thread.subagent.rootId) ?? thread.subagent.rootId; }
+  if (thread.subagentIds) { thread.subagentIds = thread.subagentIds.map((id) => ids.get(id) ?? id); }
+  for (const task of thread.sharedTasks || []) {
+    if (task.ownerId) { task.ownerId = ids.get(task.ownerId) ?? task.ownerId; }
+  }
+  const remap = (references?: ThreadReference[]): void => {
+    for (const reference of references || []) {
+      reference.threadId = ids.get(reference.threadId) ?? reference.threadId;
+    }
+    if (references?.length) { validateThreadReferences(references); }
+  };
+  remap(thread.references);
+  for (const input of thread.pendingInputs || []) { remap(input.references); }
+  for (const path of storedContinuations(thread)) {
+    for (const message of path.messages) {
+      remap(message.references);
+      for (const step of message.steps || []) { remap(step.steering?.references); }
+    }
+  }
+}
 
 // Take a bounded text snapshot, never recursively include references, files or private reasoning.
 export function captureThreadReference(source: ThreadData): ThreadReference {

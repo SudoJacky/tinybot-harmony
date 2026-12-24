@@ -58,6 +58,14 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
 };
 vm.runInNewContext(compileModule(fs.readFileSync(emitted, 'utf8')), globals, { filename: emitted });
 (async () => {
+  const textPanel = new globals.exports.WorkspacePanel(undefined, { app: {} });
+  textPanel.selected = 'large.txt';
+  let lineWrites = 0, lineCount;
+  Object.defineProperty(textPanel, 'sourceLines', { set(value) { lineWrites++; lineCount = value; } });
+  textPanel.content = 'x\n'.repeat(100000);
+  textPanel.prepareTextPreview();
+  assert.equal(lineCount, 100001);
+  assert.equal(lineWrites, 1, 'a text preview publishes only the final count');
   const focusPanel = new globals.exports.WorkspacePanel(undefined, { app: { activeWorkspaceId: 'project', active: { id: 'chat' } } });
   const request = { threadId: 'chat', requestId: 3, annotation: { path: 'report.pptx', slideId: '258' } };
   Object.assign(focusPanel, { previewing: true, ownerWorkspaceId: 'project', initialFocus: request, requestId: 3,

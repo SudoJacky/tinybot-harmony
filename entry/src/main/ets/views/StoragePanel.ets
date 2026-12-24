@@ -49,7 +49,7 @@ export struct StoragePanel {
     this.scanRequest = request;
     this.loading = true; this.error = '';
     try {
-      const report = await StorageUsage.scan(this.context(), await this.app.exportSnapshot(), request);
+      const report = await StorageUsage.scan(this.context(), await this.app.storageIndex('overview', request), request);
       if (this.scanRequest === request) { this.report = report; }
     } catch (error) {
       if (this.scanRequest === request) { this.error = (error as Error).message; }
@@ -70,7 +70,7 @@ export struct StoragePanel {
     if (this.locked()) { return; }
     this.busy = true; this.status = ''; this.error = '';
     try {
-      const result = await StorageUsage.cleanSafe(this.context(), await this.app.exportSnapshot());
+      const result = await StorageUsage.cleanSafe(this.context(), await this.app.storageIndex('overview'));
       let message = result.failed > 0 ? t('已释放 {0}，有 {1} 项未能删除。', [storageSize(result.freedBytes), result.failed])
         : t('已释放 {0}。', [storageSize(result.freedBytes)]);
       if (result.incomplete) { message = t('部分目录无法读取，清理可能不完整。') + ' ' + message; }
@@ -251,7 +251,9 @@ export struct StorageCategoryPanel {
     this.loadRequest = request;
     this.loading = true; this.error = '';
     try {
-      const result = await StorageUsage.entries(this.context(), await this.app.exportSnapshot(), this.category, request);
+      const category = this.category;
+      const index = await this.app.storageIndex(category, request);
+      const result = await StorageUsage.entries(this.context(), index, category, request);
       if (this.loadRequest === request) { this.result = result; }
     } catch (error) {
       if (this.loadRequest === request) { this.error = (error as Error).message; }
@@ -283,7 +285,7 @@ export struct StorageCategoryPanel {
     if (this.locked()) { return; }
     this.busy = true; this.error = ''; this.status = '';
     try {
-      const result = await StorageUsage.remove(this.context(), [entry], await this.app.exportSnapshot());
+      const result = await StorageUsage.remove(this.context(), [entry], await this.app.storageIndex(entry.category));
       if (result.removed > 0 || result.freedBytes > 0) {
         this.status = result.failed > 0
           ? t('已释放 {0}，有 {1} 项未能删除。', [storageSize(result.freedBytes), result.failed])

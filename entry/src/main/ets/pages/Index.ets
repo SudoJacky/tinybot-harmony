@@ -118,6 +118,7 @@ import { announcements } from '../services/Announcements';
 import { initializeModelCatalog, refreshModelCatalog } from '../services/ModelCatalogRefresh';
 import { AnnouncementDialog } from '../views/AnnouncementDialog';
 import { Diagnostics } from '../model/Diagnostics';
+import { DetailTabOrder } from '../model/DetailTabOrder';
 import { WorkbenchLayout } from '../model/WorkbenchLayout';
 import { Keycap } from '../common/Keycap';
 import { PageStyles } from '../common/PageStyles';
@@ -932,34 +933,24 @@ struct Index {
     this.changeDetailLayout(() => { this.detailMaximized = !this.detailMaximized; });
   }
 
-  // A tab is available while its panel owns content. A preview whose conversation
-  // changed keeps its order slot but leaves the strip until that chat returns.
   private sideChatForTab(tab: string): ThreadViewModel | undefined {
     const thread = this.app.threadIndex.get(tab.slice(5));
     return thread?.sideChat && thread.parentThreadId === this.app.active.id ? thread : undefined;
   }
 
-  private detailTabPresent(tab: string): boolean {
-    if (tab === 'linux') { return true; }
-    if (tab === 'files') { return this.workspaceOpen; }
-    if (tab === 'preview') { return this.previewVisible && this.hasPreview(); }
-    if (tab === 'browser') { return this.browser.open; }
-    if (tab.startsWith('side:')) { return !!this.sideChatForTab(tab); }
-    return false;
-  }
-
-  private detailTabsAvailable(): string[] {
-    return this.detailTabs.filter((tab: string) => this.detailTabPresent(tab));
+  private detailTabOrder(): DetailTabOrder {
+    return new DetailTabOrder(this.detailTabs, this.activeDetailTab, {
+      files: this.workspaceOpen, preview: this.previewVisible && this.hasPreview(),
+      browser: this.browser.open, sideChat: (tab: string) => !!this.sideChatForTab(tab)
+    });
   }
 
   private hasDetailTabs(): boolean {
-    return this.detailTabs.some((tab) => this.detailTabPresent(tab));
+    return this.detailTabs.length > 0 && !!this.detailTabOrder().current();
   }
 
   private currentDetailTab(): string {
-    if (this.showDetailContext) { return ''; }
-    if (this.detailTabs.includes(this.activeDetailTab) && this.detailTabPresent(this.activeDetailTab)) { return this.activeDetailTab; }
-    return this.detailTabs.find((tab) => this.detailTabPresent(tab)) || '';
+    return this.showDetailContext || !this.detailTabs.length ? '' : this.detailTabOrder().current();
   }
 
   private detailTabVisible(tab: string): boolean {
@@ -968,7 +959,7 @@ struct Index {
 
   private detailTabItems(): DetailTabItem[] {
     const items: DetailTabItem[] = [];
-    for (const tab of this.detailTabsAvailable()) {
+    for (const tab of this.detailTabOrder().available()) {
       if (tab === 'linux') {
         items.push(new DetailTabItem('linux', t('Tinybot 的电脑'), 'code'));
       } else if (tab === 'files') {
@@ -990,7 +981,8 @@ struct Index {
   private openDetailTab(tab: string): void {
     const activate = (): void => {
       if (!this.detailTabs.length) { this.detailMaximized = false; }
-      if (!this.detailTabs.includes(tab)) { this.detailTabs = this.detailTabs.concat(tab); }
+      const tabs = DetailTabOrder.open(this.detailTabs, tab);
+      if (tabs !== this.detailTabs) { this.detailTabs = tabs; }
       this.activeDetailTab = tab;
       this.showDetailContext = false;
     };
@@ -1003,22 +995,17 @@ struct Index {
   }
 
   private selectDetailTab(tab: string): void {
-    if (this.currentDetailTab() === tab || !this.detailTabs.includes(tab) || !this.detailTabPresent(tab)) { return; }
+    const order = this.detailTabOrder();
+    if (!order.canSelect(tab) || (!this.showDetailContext && order.current() === tab)) { return; }
     this.activeDetailTab = tab;
     this.saveDetailSelection();
   }
 
   private removeDetailTab(tab: string): void {
-    const position = this.detailTabs.indexOf(tab);
-    const previousIndex = this.detailTabs.slice(0, Math.max(position, 0)).filter((item) => this.detailTabPresent(item)).length;
-    const remaining = this.detailTabs.filter((item: string) => item !== tab);
-    this.detailTabs = remaining;
-    const available = remaining.filter((item: string) => this.detailTabPresent(item));
-    if (this.activeDetailTab === tab) {
-      const next = this.desktop ? Math.min(previousIndex, available.length - 1) : 0;
-      this.activeDetailTab = available[next] || '';
-    }
-    if (available.length === 0) { this.setDetailPane(false); }
+    const next = this.detailTabOrder().close(tab, this.desktop);
+    this.detailTabs = next.tabs;
+    if (next.active !== this.activeDetailTab) { this.activeDetailTab = next.active; }
+    if (next.empty) { this.setDetailPane(false); }
     else { this.saveDetailSelection(); }
   }
 
@@ -1149,7 +1136,7 @@ struct Index {
 
   // Reuse an editor only within its workspace. A cancelled discard dialog keeps the old owner.
   private addFilesTab(find: boolean = false): void {
-    if (!this.detailTabPresent('files') || (this.workspaceOwnerId && this.workspaceOwnerId !== this.app.activeWorkspaceId)) {
+    if (!this.workspaceOpen || (this.workspaceOwnerId && this.workspaceOwnerId !== this.app.activeWorkspaceId)) {
       this.openFiles();
     } else if (!this.detailTabVisible('files')) { this.openDetailTab('files'); }
     if (find && this.desktop) { this.workspaceSearchRequest++; }
@@ -1158,10 +1145,10 @@ struct Index {
   private toggleDetailPane(): void {
     this.getUIContext().getFocusController().clearFocus();
     if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || !this.hasDetailTabs()); return; }
-    const available = this.detailTabsAvailable();
-    if (!available.length) { this.detailMaximized = false; }
+    const current = this.detailTabOrder().current();
+    if (!current) { this.detailMaximized = false; }
     this.setDetailPane(true);
-    if (!available.includes(this.activeDetailTab)) { this.activeDetailTab = available.length > 0 ? available[0] : ''; }
+    if (current !== this.activeDetailTab) { this.activeDetailTab = current; }
     this.setDrawer(false);
   }
 
@@ -1275,7 +1262,7 @@ struct Index {
           this.app.active.latestPreviewIds, true).some(preview => preview.id === selection.previewId))) {
           this.openPreview(selection.messageId, selection.previewId);
         }
-      } else if (selection.tab.startsWith('side:') && this.detailTabPresent(selection.tab)) { this.openDetailTab(selection.tab); }
+      } else if (selection.tab.startsWith('side:') && this.sideChatForTab(selection.tab)) { this.openDetailTab(selection.tab); }
     } catch (error) { Diagnostics.log('error', 'navigation', 'desktop_layout_load_failed', undefined, error as Error); }
   }
 

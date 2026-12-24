@@ -609,6 +609,8 @@ export const EN_MESSAGES: Record<string, string> = {
   "会话、配置、用量和生活看板迁入本机加密数据库。华为云空间和 WebDAV 支持按设备选择历史备份恢复，冲突会话可另存副本。新增文件预览批注、离线图表和可编辑的 PowerPoint 图表。优化手机输入区、空会话右滑侧栏、平板工作区与快捷键。移除本地小程序和提示词模板入口。": "Conversations, settings, usage, and Life Boards now use a local encrypted database. Restore a selected Huawei Cloud or WebDAV backup version and keep conflict copies of conversations. Add annotations to file previews, render charts offline, and create editable PowerPoint charts. The phone composer, empty-chat sidebar gesture, tablet workspaces, and keyboard shortcuts have been refined. The local mini-app and prompt-template entries have been removed.",
   "会话关联的项目不存在。": "The project linked to this chat does not exist.",
   "会话分支": "Chat branches",
+  "会话列表超出设备协同传输上限。": "The conversation list exceeds the device transfer limit.",
+  "会话列表较大，请更新对端的 Tinybot 后重新连接。": "The conversation list is large. Update Tinybot on the other device and reconnect.",
   "会话协作": "Session collaboration",
   "会话图片尺寸无效，未导出。": "Invalid conversation image dimensions. Nothing was exported.",
   "会话图片超过 20 MB，请导出 Markdown。": "The conversation image exceeds 20 MB. Export Markdown instead.",

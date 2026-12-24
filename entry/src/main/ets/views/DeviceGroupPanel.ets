@@ -387,6 +387,7 @@ export struct DeviceGroupPanel {
       Column({ space: Space.xs }) {
         this.header()
         if (this.group.error) { Banner({ text: this.group.error }) }
+        if (this.sessions.catalogWarning) { Banner({ text: this.sessions.catalogWarning }) }
         this.hub()
       }.width('100%').height('100%').constraintSize({ maxWidth: PANEL_MAX_WIDTH }).padding({ left: Space.page, right: Space.page })
     }.width('100%').height('100%')

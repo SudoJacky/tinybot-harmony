@@ -122,6 +122,28 @@ module.exports = async function deviceTransferFixture({ load, kits, fileIo, nati
     assert.equal(repeat.data.threads.length, 2); assert.equal(repeat.files, 0);
     const reverse = await mergeDeviceData(detached(app), deviceData(split.data));
     assert.equal(reverse.data.threads.length, 2, 'sending a branch back cannot duplicate its original');
+    // The peer's topic becomes a new branch. Only peer references may follow it.
+    const local = detached(initial.data), remote = detached(app);
+    local.threads[0].messages.push(...turn('tablet', 'tablet'));
+    const reference = { threadId: 'topic', title: 'Chat', content: 'local', capturedAt: 1, truncated: false };
+    const queued = { id: 'later', mode: 'followUp', text: 'send later', references: [reference],
+      attachments: local.threads[0].messages[0].attachments };
+    local.threads.push({ id: 'notes', title: 'Notes', updatedAt: 1, messages: [], draft: 'local',
+      references: [reference], pendingInputs: [queued], attachments: queued.attachments });
+    remote.threads.push({ id: 'notes', title: 'Notes', updatedAt: 2, messages: turn('fresh', 'peer') });
+    remote.threads[1].messages[0].references = [reference];
+    remote.threads[0].draft = 'peer draft';
+    remote.threads[0].references = [reference];
+    const merged = await mergeDeviceData(local, deviceData(remote));
+    const [, notes, branch] = merged.data.threads;
+    assert.equal(merged.branches, 1);
+    assert.equal(branch.draft, 'peer draft');
+    assert.equal(branch.references[0].threadId, branch.id);
+    assert.equal(notes.messages[0].references[0].threadId, branch.id);
+    for (const input of [notes, notes.pendingInputs[0]]) {
+      assert.equal(input.references[0].threadId, 'topic');
+      assert.equal(input.attachments[0].workspaceId, 'topic');
+    }
     const note = '/workspace/topic/note.txt';
     fs.writeFileSync(nativePath(A.filesDir + note),'first');
     await sendDeviceData(A, a, 'B', app);

@@ -20,20 +20,32 @@ export function projectName(value: string): string {
   return name;
 }
 
-export function projectFor(data: AppData, thread: ThreadData): ProjectData | undefined {
+export function projectFor(data: AppData, thread: ThreadData, index?: Map<string, ProjectData>): ProjectData | undefined {
   if (thread.projectId === undefined) { return undefined; }
-  const project = (data.projects || []).find((item) => item.id === thread.projectId);
+  const project = index ? index.get(thread.projectId) : (data.projects || []).find((item) => item.id === thread.projectId);
   if (!project) { throw new Error(t('会话关联的项目不存在。')); }
   return project;
 }
 
-export function sharedWorkspaceIdFor(data: AppData, thread: ThreadData): string | undefined {
-  return projectFor(data, thread)?.workspaceId ?? thread.subagent?.rootId ??
+export function sharedWorkspaceIdFor(data: AppData, thread: ThreadData, index?: Map<string, ProjectData>): string | undefined {
+  return projectFor(data, thread, index)?.workspaceId ?? thread.subagent?.rootId ??
     (thread.sideChatContext !== undefined ? thread.parentThreadId : undefined);
 }
 
 export function workspaceIdFor(data: AppData, thread: ThreadData): string {
   return sharedWorkspaceIdFor(data, thread) ?? thread.id;
+}
+
+// Build once for a pass over the library. Single lookups need no extra index.
+export function projectIndex(data: AppData): Map<string, ProjectData> {
+  const index = new Map<string, ProjectData>();
+  for (const project of data.projects || []) { index.set(project.id, project); }
+  return index;
+}
+
+export function workspaceLookup(data: AppData): (thread: ThreadData) => string {
+  const index = projectIndex(data);
+  return (thread: ThreadData) => sharedWorkspaceIdFor(data, thread, index) ?? thread.id;
 }
 
 export function validateProjects(data: AppData): void {

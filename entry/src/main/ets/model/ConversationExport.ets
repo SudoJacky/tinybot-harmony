@@ -1,5 +1,5 @@
-import { AppData, ThreadData, MessageData } from './Conversation';
-import { ToolExecution, toolReceipts } from './Agent';
+import { ThreadData, MessageData } from './Conversation';
+import { toolReceipts } from './Agent';
 import { Attachment } from './Productivity';
 import { MarkdownBlock, markdownBlocks } from './Markdown';
 import { t } from './I18n';
@@ -145,26 +145,4 @@ export function conversationSections(thread: ThreadData, profiles: ProviderProfi
     }
   });
   return result;
-}
-
-function normalized(path: string): string { return path.replace(/\\/g, '/').replace(/^(\.\/)+/, ''); }
-function toolModified(tools: ToolExecution[], path: string): boolean {
-  for (const tool of tools) {
-    if (tool.status === 'complete' && ['write_file', 'edit_file'].includes(tool.call.function.name)) {
-      const args = JSON.parse(tool.call.function.arguments) as Record<string, string>;
-      if (typeof args.path === 'string' && normalized(args.path) === path) { return true; }
-    }
-    if (toolModified(tool.children || [], path)) { return true; }
-  }
-  return false;
-}
-// Merely importing or exporting a user document is not evidence of AI authorship.
-export function aiAssistedFile(data: AppData, workspaceId: string, path: string): boolean {
-  const target = normalized(path);
-  return data.threads.some((thread: ThreadData): boolean => {
-    const workspace = thread.projectId ? data.projects?.find((project) => project.id === thread.projectId)?.workspaceId : thread.id;
-    if (workspace !== workspaceId) { return false; }
-    return !!thread.compaction?.fileOperations?.modifiedFiles.some((file: string) => normalized(file) === target) ||
-      thread.messages.some((message) => (message.steps || []).some((step) => toolModified(step.tools, target)));
-  });
 }

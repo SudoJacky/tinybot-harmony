@@ -13,6 +13,7 @@ const suites = {
     'test-sidebar-navigation.cjs',
     'test-deepseek-import.cjs',
     'test-parallel-sessions.cjs',
+    'test-session-history.cjs',
     'test-device-group.cjs',
     'test-answer-speech-native.cjs',
     'test-api20-compat.cjs',

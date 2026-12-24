@@ -1,5 +1,6 @@
-import { applyCollaborationUpdate, collaborationUpdate, CollaborationAction, CollaborationControls, CollaborationOptions, CollaborationPacket, CollaborationOutput,
+import { applyCollaborationUpdate, collaborationUpdate, sameCollaborationThread, CollaborationAction, CollaborationControls, CollaborationOptions, CollaborationPacket, CollaborationOutput,
   CollaborationMessage, CollaborationStepUpdate, CollaborationThread, MAX_PACKET_CHARS } from '../model/DeviceCollaboration';
+import { catalogError, catalogPackets, CatalogReceiver } from '../model/CollaborationCatalog';
 import { AgentStep } from '../model/Agent';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
@@ -8,6 +9,7 @@ import { SessionEvent, SessionStreamUpdate } from './SessionContracts';
 import { SessionService } from './SessionService';
 
 export interface CollaborationLink {
+  readonly pagedCatalog?: boolean;
   send(packet: CollaborationPacket): Promise<void>;
   close(error?: Error): void;
 }
@@ -16,6 +18,7 @@ interface OutputFeed { epoch: string; seq: number; value: CollaborationOutput; h
 interface Viewer {
   link: CollaborationLink; admission: Cancellation; thread: string; watch: string; epoch: string; seq: number;
   catalog: number; sending: boolean;
+  receiver: CatalogReceiver; remaining: CollaborationPacket[]; warning?: string; remoteWarning?: string;
 }
 interface UnconfirmedCommand { id: string; text: string; }
 interface RemoteView { epoch: string; seq: number; output: CollaborationOutput; }
@@ -40,7 +43,11 @@ export class CollaborationSessions {
   private feeds: Map<string, OutputFeed> = new Map();
   private catalogs: Map<string, CollaborationThread[]> = new Map();
   private controlCatalogs: Map<string, CollaborationControls> = new Map();
+  catalogWarning: string = '';
   private catalog: CollaborationThread[] = [];
+  private readonly positions: Map<string, number> = new Map();
+  private packets?: CollaborationPacket[];
+  private saveError: string = '';
   private localControls?: CollaborationControls;
   private revision: number = 0;
   private unconfirmed: Map<string, UnconfirmedCommand> = new Map();
@@ -59,20 +66,35 @@ export class CollaborationSessions {
     if (session === this.session) { return; }
     this.unsubscribe?.(); this.stopStream?.(); this.stopStream = undefined; this.session = session;
     this.unsubscribe = session.subscribe((event) => this.changed(event));
+    if (this.viewers.size) { this.startStream(); }
+  }
+  private startStream(): void {
+    this.stopStream = this.session!.subscribeDeviceStream(update => this.queue(update), () => this.watchedThreads());
+  }
+  private watchedThreads(): Set<string> {
+    const ids = new Set<string>();
+    for (const viewer of this.viewers.values()) {
+      if (viewer.thread) { ids.add(viewer.thread); }
+    }
+    return ids;
   }
   connect(key: string, link: CollaborationLink): void {
     this.disconnect(key);
     const viewer: Viewer = { link, admission: new Cancellation(), thread: '', watch: '', epoch: '', seq: 0,
-      catalog: -1, sending: false };
+      catalog: -1, sending: false, receiver: new CatalogReceiver(), remaining: [] };
     this.viewers.set(key, viewer);
-    if (!this.stopStream) { this.stopStream = this.session!.subscribeDeviceStream(update => this.queue(update)); }
-    this.refreshCatalog();
+    if (!this.stopStream) { this.startStream(); }
+    if (this.viewers.size === 1) {
+      this.saveError = this.session!.state?.saveError || '';
+      this.refreshCatalog();
+    }
     this.publish();
     if (this.selected === key) { this.online = true; this.subscribe(); this.onViewChanged(); }
   }
   disconnect(key: string): void {
     this.viewers.get(key)?.admission.cancel(); this.viewers.delete(key);
     this.controlCatalogs.delete(key);
+    this.refreshWarning();
     if (this.selected === key) { this.online = false; this.controls = undefined; this.onViewChanged(); }
     for (const id of this.pending.keys()) {
       const item = this.pending.get(id)!;
@@ -84,6 +106,7 @@ export class CollaborationSessions {
     this.prune();
     if (!this.viewers.size) {
       this.stopStream?.(); this.stopStream = undefined; clearTimeout(this.timer); this.timer = -1; this.streamBatch.clear();
+      this.catalog = []; this.positions.clear(); this.packets = undefined; this.localControls = undefined;
     }
   }
   clear(): void {
@@ -98,6 +121,7 @@ export class CollaborationSessions {
     }
     this.selected = key; this.threadId = thread; this.threads = this.catalogs.get(key) || [];
     this.controls = this.controlCatalogs.get(key);
+    this.refreshWarning();
     this.online = this.viewers.has(key); this.remote = undefined; this.messages = []; this.current = undefined;
     this.error = ''; this.draft = this.drafts.get(key + '/' + thread) || ''; this.subscribe(); this.onViewChanged();
   }
@@ -160,17 +184,11 @@ export class CollaborationSessions {
         if (typeof packet.threadId !== 'string' || !packet.watchId) { throw new Error('Invalid watch'); }
         viewer.thread = packet.threadId; viewer.watch = packet.watchId; viewer.epoch = packet.epoch || ''; viewer.seq = packet.seq || 0;
         this.prune(); this.pump(viewer); break;
-      case 'catalog':
-        if (!Array.isArray(packet.threads)) { throw new Error('Invalid catalog'); }
-        this.catalogs.set(key, packet.threads);
-        if (packet.controls && Array.isArray(packet.controls.models) && packet.controls.defaults) { this.controlCatalogs.set(key, packet.controls); }
-        else { this.controlCatalogs.delete(key); }
-        const running = packet.threads.some(thread => thread.phase === 'running');
-        if (this.runningDevices.includes(key) !== running) {
-          this.runningDevices = running ? this.runningDevices.concat(key) : this.runningDevices.filter(device => device !== key);
-        }
-        if (this.selected === key) { this.threads = packet.threads; this.controls = this.controlCatalogs.get(key); this.onViewChanged(); }
+      case 'catalog': {
+        const complete = viewer.receiver.accept(packet);
+        if (complete) { this.receiveCatalog(key, viewer, complete); }
         break;
+      }
       case 'output':
         if (key !== this.selected || packet.watchId !== this.watchId) { return; }
         if (packet.error) { this.error = packet.error; this.onViewChanged(); return; }
@@ -185,6 +203,27 @@ export class CollaborationSessions {
         this.onViewChanged(packet.snapshot ? 0 : packet.from ?? 0);
         break;
       default: throw new Error('Unexpected collaboration packet');
+    }
+  }
+  private refreshWarning(): void {
+    this.catalogWarning = this.viewers.get(this.selected)?.remoteWarning ||
+      Array.from(this.viewers.values()).find(viewer => !!viewer.warning)?.warning || '';
+  }
+  private receiveCatalog(key: string, viewer: Viewer, packet: CollaborationPacket): void {
+    viewer.remoteWarning = packet.error;
+    this.refreshWarning();
+    if (packet.error) { return; }
+    const threads = packet.threads!;
+    this.catalogs.set(key, threads);
+    if (packet.controls && Array.isArray(packet.controls.models) && packet.controls.defaults) {
+      this.controlCatalogs.set(key, packet.controls);
+    } else { this.controlCatalogs.delete(key); }
+    const running = threads.some(thread => thread.phase === 'running');
+    if (this.runningDevices.includes(key) !== running) {
+      this.runningDevices = running ? this.runningDevices.concat(key) : this.runningDevices.filter(device => device !== key);
+    }
+    if (this.selected === key) {
+      this.threads = threads; this.controls = this.controlCatalogs.get(key); this.onViewChanged();
     }
   }
   private async execute(viewer: Viewer, packet: CollaborationPacket): Promise<void> {
@@ -212,53 +251,69 @@ export class CollaborationSessions {
   private refreshCatalog(event?: SessionEvent): void {
     let threads = this.catalog;
     const id = event?.threadId;
+    let reordered = !id;
     if (id) {
       const item = this.session!.collaborationThread(id);
-      const index = threads.findIndex((entry) => entry.id === id);
+      const index = this.positions.get(id) ?? -1;
       const first = event?.transcript?.moveToFront === true;
-      if (!item && index >= 0) { threads = threads.filter((entry) => entry.id !== id); }
+      if (!item && index >= 0) { reordered = true; threads = threads.filter((entry) => entry.id !== id); }
       else if (item && (index < 0 || (first && index > 0))) {
+        reordered = true;
         threads = [item].concat(threads.filter((entry) => entry.id !== id));
-      } else if (item && JSON.stringify(item) !== JSON.stringify(threads[index])) {
+      } else if (item && !sameCollaborationThread(item, threads[index])) {
         threads = threads.slice(); threads[index] = item;
       }
     } else {
       const next = this.session!.collaborationThreads();
-      if (JSON.stringify(next) !== JSON.stringify(threads)) { threads = next; }
+      if (next.length !== threads.length || next.some((thread, index) => !sameCollaborationThread(thread, threads[index]))) {
+        threads = next;
+      }
     }
-    const controls = this.session!.collaborationControls();
-    if (threads !== this.catalog || JSON.stringify(controls) !== JSON.stringify(this.localControls)) {
-      this.catalog = threads; this.localControls = controls; this.revision++;
+    const controls = event?.kind === 'state' ? this.localControls : this.session!.collaborationControls();
+    if (threads !== this.catalog || (controls !== this.localControls && JSON.stringify(controls) !== JSON.stringify(this.localControls))) {
+      if (reordered) {
+        this.positions.clear();
+        threads.forEach((thread, index) => { this.positions.set(thread.id, index); });
+      }
+      this.catalog = threads; this.localControls = controls; this.revision++; this.packets = undefined;
     }
   }
   private changed(event: SessionEvent): void {
     if (!this.viewers.size) { return; }
-    if (event.kind === 'stream') { return; }
+    if (event.kind === 'stream' || event.transcript?.released) { return; }
+    // Progress, draft timers and application busy state do not change the shared catalog.
+    const saveError = event.state?.saveError || '';
+    // A failed checkpoint can synchronously stop a run before publishing the global state.
+    const globalChange = saveError !== this.saveError;
+    if (event.kind === 'state' && !event.threadId && !globalChange) { return; }
+    this.saveError = saveError;
     this.flushStreams();
-    if (!['preferences', 'draft', 'selection'].includes(event.kind) && (!event.modelSelection || event.modelSelection.model)) {
-      this.refreshCatalog(event);
+    if (globalChange || (!['preferences', 'draft', 'selection'].includes(event.kind) &&
+      (!event.modelSelection || event.modelSelection.model))) {
+      this.refreshCatalog(globalChange ? undefined : event);
       for (const id of this.feeds.keys()) {
         const feed = this.feeds.get(id)!;
-        if (event.threadId && event.threadId !== id) { continue; }
-        const summary = this.catalog.find((item) => item.id === id);
+        const details = event.threadId && event.threadId !== id ? undefined : event;
+        if (!details && !globalChange) { continue; }
+        const summary = this.catalog[this.positions.get(id) ?? -1];
         if (!summary) { this.feeds.delete(id); continue; }
-        this.updateFeed(id, feed, summary, event);
+        this.updateFeed(id, feed, summary, details);
       }
     }
     this.publish();
   }
-  private updateFeed(id: string, feed: OutputFeed, summary: CollaborationThread, event: SessionEvent): void {
+  private updateFeed(id: string, feed: OutputFeed, summary: CollaborationThread, event?: SessionEvent): void {
     const messages = feed.value.messages;
     const length = messages.length;
     let from = length;
-    if (event.kind === 'snapshot') { from = 0; }
-    else if (event.transcript) { from = event.transcript.start; }
-    else if (event.kind === 'message' || event.kind === 'tool') {
+    if (event?.kind === 'snapshot') { from = 0; }
+    else if (event?.transcript) { from = event.transcript.start; }
+    else if (event?.kind === 'message' || event?.kind === 'tool') {
       const messageId = event.message?.id ?? event.messageId;
       from = messages[length - 1]?.id === messageId ? length - 1 : messages.findIndex((message) => message.id === messageId);
       if (from < 0) { throw new Error('Collaboration event has no matching message'); }
     }
-    const value: CollaborationOutput = from === length && !event.transcript && event.kind !== 'snapshot' ?
+    const value: CollaborationOutput = from === length && !event?.transcript && event?.kind !== 'snapshot' ?
       { thread: summary, messages: [] } : this.session!.collaborationOutput(id, from);
     const change = collaborationUpdate(feed.value, value, from);
     if (!change) { return; }
@@ -325,20 +380,33 @@ export class CollaborationSessions {
     while (feed.history.length > 64 || feed.size > 256 * 1024) { feed.size -= JSON.stringify(feed.history.shift()!).length; }
   }
   private prune(): void {
+    const watched = this.watchedThreads();
     for (const id of this.feeds.keys()) {
-      if (!Array.from(this.viewers.values()).some(viewer => viewer.thread === id)) { this.feeds.delete(id); }
+      if (!watched.has(id)) { this.feeds.delete(id); }
     }
   }
   private publish(): void { for (const viewer of this.viewers.values()) { this.pump(viewer); } }
   private next(viewer: Viewer): CollaborationPacket | undefined {
+    // Finish the current revision even if a newer one arrived while sending.
+    if (viewer.remaining.length) { return viewer.remaining.shift(); }
     if (viewer.catalog !== this.revision) {
+      const packets = this.packets ?? catalogPackets(this.catalog, this.localControls, this.revision);
+      this.packets = packets;
       viewer.catalog = this.revision;
-      return { version: 2, kind: 'catalog', threads: this.catalog, controls: this.localControls };
+      if (packets.length > 1 && !viewer.link.pagedCatalog) {
+        viewer.warning = t('会话列表较大，请更新对端的 Tinybot 后重新连接。');
+        this.refreshWarning();
+        return catalogError(viewer.warning);
+      }
+      viewer.warning = packets[0].error;
+      this.refreshWarning();
+      viewer.remaining = packets.slice(1);
+      return packets[0];
     }
     if (!viewer.thread) { return undefined; }
     let feed = this.feeds.get(viewer.thread);
     if (!feed) {
-      if (!this.catalog.some(item => item.id === viewer.thread)) {
+      if (!this.positions.has(viewer.thread)) {
         viewer.thread = ''; return { version: 2, kind: 'output', watchId: viewer.watch, error: t('协同会话已不存在。') };
       }
       feed = { epoch: this.createId(), seq: 0, value: this.session!.collaborationOutput(viewer.thread), history: [], size: 0 };
@@ -357,7 +425,7 @@ export class CollaborationSessions {
     viewer.sending = true;
     try {
       while (!viewer.admission.cancelled) {
-        if (viewer.thread && !this.feeds.has(viewer.thread) && this.catalog.some((item) => item.id === viewer.thread)) {
+        if (viewer.thread && !this.feeds.has(viewer.thread) && this.positions.has(viewer.thread)) {
           const id = viewer.thread;
           await this.session!.loadHistory(id);
           if (viewer.admission.cancelled || viewer.thread !== id) { continue; }

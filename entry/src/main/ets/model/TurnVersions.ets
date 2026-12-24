@@ -2,8 +2,8 @@ import { MessageData, ThreadData, TurnContinuation, TurnVersions } from './Conve
 import { t } from './I18n';
 
 // Storage and transfer traverse every path. Prompt assembly and tools read only thread.messages.
-export function storedContinuations(thread: ThreadData): TurnContinuation[] {
-  const paths: TurnContinuation[] = [{ messages: thread.messages, teams: thread.teams }];
+export function storedContinuations(thread: ThreadData, messages: MessageData[] = thread.messages): TurnContinuation[] {
+  const paths: TurnContinuation[] = [{ messages: messages, teams: thread.teams }];
   for (let i = 0; i < paths.length; i++) {
     for (const message of paths[i].messages) {
       for (const other of message.versions?.others || []) { paths.push(other); }

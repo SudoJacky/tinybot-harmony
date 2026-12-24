@@ -9,6 +9,13 @@ export interface CollaborationThread {
   approval?: ToolApprovalMode;
 }
 
+export function sameCollaborationThread(a: CollaborationThread, b: CollaborationThread): boolean {
+  return a === b || (a.id === b.id && a.title === b.title && a.updatedAt === b.updatedAt &&
+    a.phase === b.phase && a.waiting === b.waiting && a.status === b.status && a.error === b.error &&
+    a.queued === b.queued && a.model === b.model && a.approval === b.approval &&
+    a.modelRef?.providerId === b.modelRef?.providerId && a.modelRef?.modelId === b.modelRef?.modelId);
+}
+
 export interface CollaborationOptions { model?: ModelReference; approval?: ToolApprovalMode; }
 export interface CollaborationControls {
   models: ModelChoice[];
@@ -49,11 +56,13 @@ export interface CollaborationHistoryEntry {
 
 export function collaborationHistoryId(device: string, thread: string): string { return device + ':' + thread; }
 export const MAX_PACKET_CHARS = 2 * 1024 * 1024;
+export interface CatalogPage { revision: number; index: number; count: number; }
 export interface CollaborationPacket {
   version: number;
   kind: 'auth' | 'ping' | 'pong' | 'members' | 'catalog' | 'watch' | 'output' | 'command' | 'receipt';
   member?: GroupDevice; members?: GroupDevice[]; ticket?: string; group?: string;
   epoch?: string; seq?: number; snapshot?: boolean;
+  pagedCatalog?: boolean; page?: CatalogPage;
   threads?: CollaborationThread[]; controls?: CollaborationControls; threadId?: string; output?: CollaborationOutput;
   requestId?: string; action?: CollaborationAction; text?: string; options?: CollaborationOptions; error?: string;
   from?: number;
@@ -74,7 +83,7 @@ export function collaborationUpdate(previous: CollaborationOutput | undefined, c
     JSON.stringify(previous.messages[offset + unchanged]) === JSON.stringify(current.messages[unchanged])) { unchanged++; }
   const from = offset + unchanged;
   if (from === previous.messages.length && unchanged === current.messages.length &&
-    JSON.stringify(previous.thread) === JSON.stringify(current.thread)) { return undefined; }
+    sameCollaborationThread(previous.thread, current.thread)) { return undefined; }
   const messages = current.messages.slice(unchanged).map((message, index): CollaborationMessage => {
     const old = previous.messages[from + index];
     if (!old || old.id !== message.id || !message.content.startsWith(old.content)) { return message; }

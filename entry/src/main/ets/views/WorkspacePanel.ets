@@ -21,7 +21,6 @@ import { Cancellation } from '../services/Cancellation';
 import { writeBytes } from '../services/Attachments';
 import { isDocumentPath } from '../services/DocumentFiles';
 import { exportFile, shareFile } from '../services/NativeActions';
-import { aiAssistedFile } from '../model/ConversationExport';
 import { MarkdownView } from './MarkdownView';
 import { DataTable } from './DataTable';
 import { OfficeFileVersion, OfficePreview, OfficePreviewSource, OfficeSlideAssetRequest } from './OfficePreview';
@@ -461,25 +460,29 @@ export struct WorkspacePanel {
 
   private prepareTextPreview(): void {
     this.selection = ''; this.selectedStart = 0;
-    this.sourceLines = this.content ? 1 : 0;
-    for (let i = this.content.indexOf('\n'); i >= 0; i = this.content.indexOf('\n', i + 1)) { this.sourceLines++; }
-    this.csv = []; this.tableError = ''; this.csvNumeric = []; this.csvSortColumn = -1; this.csvAscending = true;
-    this.sourceTokens = [];
+    const text = this.content;
+    let lines = text ? 1 : 0;
+    for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) { lines++; }
+    this.sourceLines = lines;
+    this.csvSortColumn = -1; this.csvAscending = true;
+    let rows: string[][] = [];
+    let numeric: boolean[] = [];
+    let tokens: MarkdownSpan[] = [];
+    let tableError = '';
     if (/\.(csv|tsv)$/i.test(this.selected)) {
       try {
-        this.csv = parseDelimited(this.content, /\.tsv$/i.test(this.selected) ? '\t' : ',');
-        this.csvNumeric = numericDelimitedColumns(this.csv);
-      }
-      catch (error) {
+        rows = parseDelimited(text, /\.tsv$/i.test(this.selected) ? '\t' : ',');
+        numeric = numericDelimitedColumns(rows);
+      } catch (error) {
         // A malformed or oversized grid still has readable and editable source.
-        this.tableError = (error as Error).message;
+        tableError = (error as Error).message;
         Diagnostics.log('warn', 'workspace', 'table_preview_failed', undefined, error as Error);
       }
-    } else if (this.content.length <= 32000 && !MARKDOWN_FILE.test(this.selected) && !HTML_FILE.test(this.selected)) {
-      // Keep large source files selectable as a single native text node.
-      this.sourceTokens = highlightCode(this.content, this.selected.split('.').pop() || '');
+    } else if (text.length <= 32000 && !MARKDOWN_FILE.test(this.selected) && !HTML_FILE.test(this.selected)) {
+      tokens = highlightCode(text, this.selected.split('.').pop() || '');
     }
-    if (!this.content || this.tableError) { this.showSource = false; this.sourceMounted = false; }
+    this.csv = rows; this.csvNumeric = numeric; this.tableError = tableError; this.sourceTokens = tokens;
+    if (!text || tableError) { this.showSource = false; this.sourceMounted = false; }
   }
 
   private sortTable(column: number): void {
@@ -875,7 +878,7 @@ export struct WorkspacePanel {
       if (kind === 'export') {
         const owner = this.deliveryOwner(path);
         const exported = await exportFile(context, absolute, this.fileName(path),
-          aiAssistedFile(await this.app.exportSnapshot(), this.ownerWorkspaceId, path));
+          await this.app.aiAssistedFile(this.ownerWorkspaceId, path));
         if (exported && owner) { experiencePlan.action(owner, 'exportedFile'); }
       }
       if (kind === 'share') { await shareFile(context, absolute, this.fileName(path)); }

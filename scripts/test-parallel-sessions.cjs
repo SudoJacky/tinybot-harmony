@@ -84,7 +84,58 @@ function legacyTeam(id, ownerMessageId) {
         handoff: { summary: 'Handoff summary', unresolved: ['Verify dates'], artifacts: [{ path: 'result.txt', content: 'Original snapshot' }], sequence: 1 } }
     ] }] };
 }
+async function turnCheckpoints() {
+  const f = await fixture(data => { data.productivity.options.autoMemory = true; });
+  const { done } = await start(f, 'a', 'First turn');
+  await until(() => f.requests.length === 1);
+  assert.equal(thread(f, 'a', true).messages.at(-1).status, 'generating');
+  f.requests[0].finish('First answer');
+  await done;
+  const pending = thread(f, 'a', true).memoryPending;
+  assert.equal(pending.length, 1);
+  let staged = [];
+  f.repository.beforeSave = async data => {
+    const row = data.threads[0];
+    if (row.memoryPending?.length === 2) {
+      staged = row.memoryPending;
+      throw Error('final checkpoint rejected');
+    }
+  };
+  f.session.setDraft('Second turn');
+  const send = f.session.send();
+  await until(() => f.requests.length === 2);
+  f.requests[1].finish('Second answer');
+  await send;
+  assert.equal(staged.length, 2);
+  assert.equal(staged[1].answerId, thread(f, 'a').messages.at(-1).id);
+  assert.equal(thread(f, 'a').messages.at(-1).status, 'failed');
+  assert.equal(thread(f, 'a').queuePaused, true);
+  assert.deepEqual(copy(thread(f, 'a').memoryPending), pending);
+  f.repository.beforeSave = async () => {};
+  await f.session.retrySave();
+  assert.deepEqual(thread(f, 'a', true).memoryPending, pending);
+  assert.equal(f.requests.length, 2);
+
+  const rejected = await fixture(data => { data.productivity.options.autoMemory = true; });
+  rejected.repository.beforeSave = async () => { throw Error('first checkpoint rejected'); };
+  rejected.session.setDraft('Never dispatch');
+  await rejected.session.send();
+  assert.equal(rejected.requests.length, 0);
+  assert.ok(!thread(rejected, 'a').memoryPending?.length);
+
+  const guarded = await fixture(data => { data.productivity.options.autoMemory = true; });
+  const run = await start(guarded, 'a', 'Test refusal');
+  await until(() => guarded.requests.length === 1);
+  guarded.requests[0].finish(from('model/ContentGuard').CONTENT_GUARD_REFUSAL);
+  await run.done;
+  const refused = thread(guarded, 'a', true);
+  assert.equal(refused.queuePaused, true);
+  assert.ok(!refused.memoryPending?.length);
+  console.log('PASS initial and final checkpoint failure, retry, prior memory queue and guard refusal');
+}
+
 async function main() {
+  await turnCheckpoints();
   {
     let projections = 0;
     const update = MessageViewModel.prototype.update;
@@ -1009,12 +1060,15 @@ async function main() {
     }
     const events = [];
     f.session.subscribe(event => events.push(event));
+    const order = f.session.data.threads;
     f.app.setDraft('Send after a long history');
     const sent = f.app.send(() => {});
     await until(() => f.requests.length === 1);
     assert.equal(f.requests[0].request.usageOrigin?.purpose, 'conversation');
     const admitted = events.filter(event => event.transcript);
     assert.equal(admitted.length, 1);
+    assert.ok(f.session.data.threads === order, 'a turn already at the front keeps the list identity');
+    assert.equal(admitted[0].transcript.moveToFront, false);
     assert.equal(admitted[0].transcript.start, turns * 2);
     assert.equal(admitted[0].transcript.messages.length, 2);
     assert.equal(admitted[0].thread.messages.length, 0);

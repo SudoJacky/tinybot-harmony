@@ -1,6 +1,9 @@
 export interface MarkdownBlock { kind: string; text: string; level: number; rows: string[][]; fenceClosed?: boolean; }
 export interface MarkdownSpan { text: string; kind: string; url: string; marked?: boolean; }
-interface MarkdownParse { blocks: MarkdownBlock[]; starts: number[]; }
+interface TableTail { rows: string[][]; complete: number; }
+interface CodeFence { language: string; close: RegExp; body: number; }
+interface MarkdownTail { start: number; offset: number; table?: TableTail; fence?: CodeFence; }
+interface MarkdownParse { blocks: MarkdownBlock[]; starts: number[]; tail?: MarkdownTail; }
 // Only a whole line turns into an image block; an image written inside prose stays a link.
 // HTTPS only: a model reply must not make the app fetch cleartext or local sources.
 const IMAGE_LINE: RegExp = /^\s*!\[([^\]]*)\]\((https:\/\/[^\s)]+)(?:\s+"[^"]*")?\)\s*$/;
@@ -21,12 +24,43 @@ export function linuxCodeLanguage(block: MarkdownBlock): string {
   return '';
 }
 
-function parseMarkdown(source: string): MarkdownParse {
-  const lines = source.split('\n'); const blocks: MarkdownBlock[] = [];
-  const offsets: number[] = []; let offset = 0;
+function parseMarkdown(source: string, from: number = 0, resume?: MarkdownTail): MarkdownParse {
+  const lines = source.slice(from).split('\n');
+  const blocks: MarkdownBlock[] = [], starts: number[] = [], offsets: number[] = [];
+  let offset = from;
   for (const line of lines) { offsets.push(offset); offset += line.length + 1; }
-  const starts: number[] = [];
   let index = 0;
+  let tail: MarkdownTail | undefined;
+
+  const readTable = (rows: string[][]): void => {
+    const first = index;
+    while (index < lines.length && lines[index].includes('|')) { rows.push(tableCells(lines[index++])); }
+    blocks.push({ kind: 'table', text: '', level: 0, rows });
+    // Even a trailing line without a pipe may turn into a row on the next append.
+    if (first < lines.length && index >= lines.length - 1) {
+      const complete = rows.length - (index === lines.length ? 1 : 0);
+      tail = { start: starts[starts.length - 1], offset: offsets[lines.length - 1], table: { rows, complete } };
+    }
+  };
+
+  const readCode = (fence: CodeFence): void => {
+    const bodyStarted = index < lines.length;
+    while (index < lines.length && !fence.close.test(lines[index].trim())) { index++; }
+    const closed = index < lines.length;
+    const text = source.slice(fence.body, closed ? offsets[index] - 1 : source.length);
+    if (closed) { index++; }
+    blocks.push({ kind: 'code', text, level: 0, rows: [[fence.language]], fenceClosed: closed });
+    // A closing fence without a newline can still become ordinary code.
+    if (bodyStarted && index === lines.length) {
+      tail = { start: starts[starts.length - 1], offset: offsets[lines.length - 1], fence };
+    }
+  };
+
+  if (resume) {
+    starts.push(resume.start);
+    if (resume.table) { readTable(resume.table.rows.slice(0, resume.table.complete)); }
+    else if (resume.fence) { readCode(resume.fence); }
+  }
   while (index < lines.length) {
     const line = lines[index];
     if (!line.trim()) { index++; continue; }
@@ -36,12 +70,10 @@ function parseMarkdown(source: string): MarkdownParse {
     starts.push(offsets[index]);
     const fence = line.match(/^\s*(```+|~~~+)(.*)$/);
     if (fence) {
-      const closeFence = new RegExp('^' + fence[1] + fence[1][0] + '*$');
-      const content: string[] = []; index++;
-      while (index < lines.length && !closeFence.test(lines[index].trim())) { content.push(lines[index++]); }
-      const closed = index < lines.length;
-      if (closed) { index++; }
-      blocks.push({ kind: 'code', text: content.join('\n'), level: 0, rows: [[fence[2].trim()]], fenceClosed: closed }); continue;
+      index++;
+      readCode({ language: fence[2].trim(), close: new RegExp('^' + fence[1] + fence[1][0] + '*$'),
+        body: offsets[index] ?? source.length });
+      continue;
     }
     const math = line.match(/^\s*(\$\$|\\\[)(.*)$/);
     if (math) {
@@ -56,9 +88,9 @@ function parseMarkdown(source: string): MarkdownParse {
       blocks.push({ kind: complete ? 'math' : 'math-pending', text: complete ? body.join('\n').trim() : raw.join('\n'), level: 0, rows: [] }); continue;
     }
     if (index + 1 < lines.length && line.includes('|') && /^\s*\|?\s*:?-{3,}/.test(lines[index + 1])) {
-      const rows: string[][] = [tableCells(line)]; index += 2;
-      while (index < lines.length && lines[index].includes('|') && lines[index].trim()) { rows.push(tableCells(lines[index++])); }
-      blocks.push({ kind: 'table', text: '', level: 0, rows: rows }); continue;
+      index += 2;
+      readTable([tableCells(line)]);
+      continue;
     }
     if (/^>\s?/.test(line)) {
       // Consecutive quote lines form one block so the accent bar stays continuous.
@@ -86,7 +118,23 @@ function parseMarkdown(source: string): MarkdownParse {
       text: heading ? heading[2] : line, level: heading ? heading[1].length : 0, rows: [] });
     index++;
   }
-  return { blocks: blocks, starts: starts };
+  return { blocks, starts, tail };
+}
+
+function sameRow(a: string[], b: string[]): boolean {
+  return a === b || (a.length === b.length && a.every((cell, index) => cell === b[index]));
+}
+
+export function sameMarkdownBlock(a: MarkdownBlock, b: MarkdownBlock): boolean {
+  if (a.kind !== b.kind || a.text !== b.text || a.level !== b.level ||
+    a.fenceClosed !== b.fenceClosed || a.rows.length !== b.rows.length) { return false; }
+  if (!a.rows.length || a.rows === b.rows) { return true; }
+  // Only append updates share the header. Every row before the tail is immutable.
+  if (a.kind === 'table' && a.rows[0] === b.rows[0]) {
+    const last = a.rows.length - 1;
+    return sameRow(a.rows[last], b.rows[last]);
+  }
+  return a.rows.every((row, index) => sameRow(row, b.rows[index]));
 }
 
 export interface MarkdownUpdate { start: number; blocks: MarkdownBlock[]; cached?: boolean; }
@@ -102,21 +150,25 @@ let markdownCacheWeight: number = 0;
 export class MarkdownDocument {
   private source: string = '';
   private starts: number[] = [];
+  private tail?: MarkdownTail;
   update(content: string, settled: boolean = false): MarkdownUpdate {
     const source = content.replace(/\r\n/g, '\n');
     if (source === this.source) { return { start: this.starts.length, blocks: [] }; }
     const cached = settled ? settledMarkdown.get(source) : undefined;
     if (cached) {
       settledMarkdown.delete(source); settledMarkdown.set(source, cached);
-      this.source = source; this.starts = cached.starts.slice();
+      this.source = source; this.starts = cached.starts.slice(); this.tail = undefined;
       return { start: 0, blocks: cached.blocks, cached: true };
     }
-    const append = source.startsWith(this.source);
-    const start = append ? Math.max(0, this.starts.length - 2) : 0;
-    const offset = append && this.starts.length ? this.starts[start] : 0;
-    const parsed = parseMarkdown(source.slice(offset));
+    // A CR arriving before its LF belongs to the unfinished final line.
+    const append = source.startsWith(this.source) ||
+      (this.source.endsWith('\r') && source.startsWith(this.source.slice(0, -1) + '\n'));
+    const resume = append ? this.tail : undefined;
+    const start = resume ? this.starts.lastIndexOf(resume.start) : append ? Math.max(0, this.starts.length - 2) : 0;
+    const parsed = parseMarkdown(source, resume?.offset ?? (append ? this.starts[start] ?? 0 : 0), resume);
     this.starts.length = start;
-    for (const position of parsed.starts) { this.starts.push(offset + position); }
+    for (const position of parsed.starts) { this.starts.push(position); }
+    this.tail = parsed.tail;
     this.source = source;
     return { start: start, blocks: parsed.blocks };
   }

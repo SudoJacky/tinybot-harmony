@@ -113,7 +113,8 @@ function crc32(bytes) {
   assert.equal(await exportFile(context, 'original', 'chat.md', true), false);
   assert.equal(writes.length, count); destination = 'saved';
 
-  const { conversationSections, aiAssistedFile } = load('model/ConversationExport');
+  const { conversationSections } = load('model/ConversationExport');
+  const { aiAssistedFile } = load('model/TurnFileChanges');
   const receipt = { status: 'complete', call: { function: { name: 'write_file', arguments: '{"path":"./page.html"}' } } };
   const long = '全文🙂'.repeat(2000);
   const thread = { id: 't', title: 'Long conversation', messages: [
@@ -193,10 +194,10 @@ function crc32(bytes) {
   assert.equal(codeSections.filter(s => s.kind === 'code').map(s => s.text).join(''), code.slice(0, -1));
   assert.ok(codeSections.filter(s => s.kind === 'code').every(s => s.text.split('\n').length <= 61));
   const data = { threads: [thread] };
-  assert.equal(aiAssistedFile(data, 't', 'page.html'), true);
-  assert.equal(aiAssistedFile(data, 't', 'original.md'), false);
-  assert.equal(aiAssistedFile(data, 'another-workspace', 'page.html'), false);
-  receipt.status = 'error'; assert.equal(aiAssistedFile(data, 't', 'page.html'), false); receipt.status = 'complete';
+  assert.equal(await aiAssistedFile(data, 't', 'page.html'), true);
+  assert.equal(await aiAssistedFile(data, 't', 'original.md'), false);
+  assert.equal(await aiAssistedFile(data, 'another-workspace', 'page.html'), false);
+  receipt.status = 'error'; assert.equal(await aiAssistedFile(data, 't', 'page.html'), false); receipt.status = 'complete';
 
   const { conversationImage } = load('services/ConversationImageExport');
   const capturePixel = (height = 40) => ({

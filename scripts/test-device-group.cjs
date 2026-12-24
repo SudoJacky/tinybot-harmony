@@ -226,7 +226,118 @@ async function requestJoin(host, guest, code) {
   assert.ok(!host.group.peers.some(peer => peer.key === key));
   return key;
 }
+async function catalogTest() {
+  const { CollaborationSessions } = from('services/CollaborationSessions');
+  const { MAX_PACKET_CHARS } = from('model/DeviceCollaboration');
+  const summary = { id: 'original', title: 'Test', phase: 'idle', updatedAt: 1, queued: 0, error: '', model: '' };
+  const threads = Array.from({ length: 10000 }, (_, i) => ({ ...summary,
+    id: '98765432-1234-461a-961b-' + String(i).padStart(12, '0'),
+    title: 'Quoted "title" and newline\\n' + '标题'.repeat(48), phase: i ? 'idle' : 'running' }));
+  assert.ok(JSON.stringify(threads).length > MAX_PACKET_CHARS);
+  const controls = { models: [], defaults: { approval: 'ask' } };
+  const { catalogPackets } = from('model/CollaborationCatalog');
+  const edge = { ...summary, title: '' };
+  const baseSize = JSON.stringify({ version: 2, kind: 'catalog', threads: [edge], controls }).length;
+  edge.title = 'x'.repeat(MAX_PACKET_CHARS - baseSize);
+  const exact = catalogPackets([edge], controls, 1);
+  assert.equal(exact[0].page, undefined);
+  assert.equal(JSON.stringify(exact[0]).length, MAX_PACKET_CHARS);
+  edge.title += 'x';
+  const tooLarge = catalogPackets([edge], controls, 2);
+  assert.ok(tooLarge[0].error && !tooLarge[0].threads.length);
+  assert.ok(JSON.stringify(tooLarge[0]).length < MAX_PACKET_CHARS);
+  const local = (list, send, pagedCatalog = true) => {
+    const hub = new CollaborationSessions(() => 'epoch');
+    hub.attach({ subscribe() { return () => {}; }, subscribeDeviceStream() { return () => {}; },
+      collaborationThreads: () => list, collaborationControls: () => controls });
+    hub.connect('peer', { pagedCatalog, send, close: error => assert.fail(error || 'Unexpected close') });
+    return hub;
+  };
+  const sent = [];
+  let wholeSerializations = 0;
+  const observed = new Proxy(threads, {
+    get(rows, key) {
+      if (key === 'toJSON') wholeSerializations++;
+      return rows[key];
+    }
+  });
+  const sender = local(observed, async packet => { sent.push(structuredClone(packet)); });
+  await new Promise(setImmediate);
+  assert.equal(wholeSerializations, 0, 'No whole-catalog JSON during comparison or pagination');
+  assert.ok(sent.length > 1, 'large catalogs should be sent in bounded packets');
+  assert.ok(sent.every(p => p.kind === 'catalog' && JSON.stringify(p).length <= MAX_PACKET_CHARS));
+  const receiver = local([], async () => {});
+  receiver.select('peer');
+  receiver.receive('peer', { version: 2, kind: 'catalog', threads: [summary] });
+  const previous = receiver.threads;
+  for (const packet of sent.slice(0, -1)) {
+    receiver.receive('peer', packet);
+    assert.equal(receiver.threads, previous);
+    assert.equal(receiver.controls, undefined);
+    assert.equal(receiver.runningDevices.length, 0);
+  }
+  receiver.receive('peer', sent.at(-1));
+  assert.deepEqual(Array.from(receiver.threads, item => item.id), threads.map(item => item.id));
+  assert.deepEqual(receiver.controls, controls);
+  assert.equal(receiver.runningDevices[0], 'peer');
+
+  const missing = local([], async () => {});
+  missing.select('peer');
+  assert.throws(() => missing.receive('peer', sent.at(-1)), /catalog/i);
+  const wrong = local([], async () => {});
+  wrong.select('peer');
+  wrong.receive('peer', sent[0]);
+  const next = structuredClone(sent[1]);
+  next.page.revision++;
+  assert.throws(() => wrong.receive('peer', next), /catalog/i);
+  assert.equal(wrong.hasCatalog, false);
+
+  // A second version may be ready while the first page is still in the transport.
+  let changed;
+  const pending = Promise.withResolvers();
+  const updates = [];
+  const live = new CollaborationSessions(() => 'epoch');
+  live.attach({ subscribe(listener) { changed = listener; return () => {}; }, subscribeDeviceStream() { return () => {}; },
+    collaborationThreads: () => threads, collaborationControls: () => controls,
+    collaborationThread: id => ({ ...threads.find(item => item.id === id), title: 'new version' }) });
+  live.connect('peer', { pagedCatalog: true, async send(packet) {
+    updates.push(structuredClone(packet));
+    if (updates.length === 1) await pending.promise;
+  }, close: error => assert.fail(error) });
+  changed({ kind: 'state', threadId: threads.at(-1).id, state: {} });
+  pending.resolve();
+  await new Promise(setImmediate);
+  const atomic = local([], async () => {});
+  atomic.select('peer');
+  const count = updates[0].page.count;
+  assert.equal(updates.length, count + updates[count].page.count);
+  for (const [index, packet] of updates.entries()) {
+    atomic.receive('peer', packet);
+    if (index + 1 < count) assert.equal(atomic.hasCatalog, false);
+    else if (index + 1 < updates.length) assert.equal(atomic.threads.at(-1).title, threads.at(-1).title);
+  }
+  assert.equal(atomic.threads.at(-1).title, 'new version');
+  assert.equal(atomic.threads.length, threads.length);
+  live.disconnect('peer'); atomic.disconnect('peer');
+
+  const older = [];
+  const legacy = local(threads, async packet => { older.push(packet); }, false);
+  await new Promise(setImmediate);
+  assert.equal(older.length, 1);
+  assert.ok(older[0].error && !older[0].page && older[0].threads.length === 0);
+  assert.ok(legacy.catalogWarning);
+  const small = [];
+  const compatible = local([summary], async packet => { small.push(packet); }, false);
+  await new Promise(setImmediate);
+  assert.equal(small.length, 1);
+  assert.equal(small[0].page, undefined);
+  assert.equal(small[0].threads[0].id, summary.id);
+  for (const hub of [sender, receiver, wrong, missing, legacy, compatible]) hub.disconnect('peer');
+  console.log('PASS catalog batches commit atomically and keep older clients on bounded packets');
+}
+
 async function main() {
+  await catalogTest();
   const { CollaborationSessions } = from('services/CollaborationSessions');
   const { applyCollaborationUpdate } = from('model/DeviceCollaboration');
   const scoped = new CollaborationSessions(() => 'scoped-epoch');
@@ -317,6 +428,22 @@ async function main() {
     await until(() => controller.group.sessions.messages.length === 1);
     assert.equal(executor.messages.length, 1);
   }
+  // Exercise negotiated paging through the actual channel under 97-byte socket fragmentation.
+  const large = 10000;
+  for (let i = 0; i < large; i++) {
+    const id = 'embedded-' + i;
+    pad.threads.set(id, { thread: { ...pad.thread, id, title: '本地目录'.repeat(28) + i }, messages: [] });
+  }
+  pad.notify({ kind: 'snapshot' });
+  await until(() => phone.group.sessions.threads.length === large + 1);
+  assert.equal(phone.group.sessions.threads.at(-1).id, 'embedded-9999');
+  assert.equal(phone.group.sessions.threads.at(-1).title, '本地目录'.repeat(28) + '9999');
+  assert.equal(phone.group.sessions.catalogWarning, '');
+  for (let i = 0; i < large; i++) pad.threads.delete('embedded-' + i);
+  pad.notify({ kind: 'snapshot' });
+  await until(() => phone.group.sessions.threads.length === 1);
+  assert.equal(phone.group.sessions.messages.length, 1);
+  console.log('PASS authenticated channel transfers 10,001 rows over fragmented sockets and returns to a single page');
   const legacyCode = 'tinybot-device:2:' + JSON.stringify({ group: decoded.group, ticket: decoded.ticket, device: phone.group.local });
   const pendingPc = await requestJoin(phone, pc, legacyCode);
   await phone.group.invite();

@@ -8,6 +8,7 @@ function sourceModule(file, globals = {}) {
   vm.runInNewContext(compileModule(fs.readFileSync(path.join(root, file), 'utf8')), { exports, ...globals });
   return exports;
 }
+const { DetailTabOrder } = sourceModule('entry/src/main/ets/model/DetailTabOrder.ets');
 const { WorkbenchLayout } = sourceModule('entry/src/main/ets/model/WorkbenchLayout.ets');
 const { iconPath } = sourceModule('entry/src/main/ets/common/IconArtwork.ets');
 const HoverEffect = { None: 'none', Highlight: 'highlight' };
@@ -214,15 +215,36 @@ restoredPrefs.savePanelSelection();
 assert.equal(desktopPrefs.panelSelection(), undefined);
 
 
+// Hidden content retains its slot. Desktop prefers the next visible neighbor, touch the first.
+{
+  const content = { files: true, preview: true, browser: true, sideChat: tab => tab === 'side:a' };
+  const order = ['files', 'side:other', 'preview', 'side:a', 'browser'];
+  const tabs = new DetailTabOrder(order, 'preview', content);
+  assert.deepEqual(tabs.available(), ['files', 'preview', 'side:a', 'browser']);
+  assert.equal(tabs.current(), 'preview');
+  assert.equal(tabs.canSelect('side:other'), false);
+  assert.equal(tabs.canSelect('linux'), false, 'An unopened tab is not selectable');
+  assert.equal(DetailTabOrder.open(order, 'preview'), order);
+  assert.deepEqual(DetailTabOrder.open(order, 'linux'), order.concat('linux'));
+  assert.equal(tabs.close('preview', false).active, 'files');
+  const next = tabs.close('preview', true);
+  assert.equal(next.active, 'side:a');
+  assert.deepEqual(next.tabs, ['files', 'side:other', 'side:a', 'browser']);
+  assert.equal(new DetailTabOrder(next.tabs, next.active, content).close('files', true).active, 'side:a');
+  assert.equal(new DetailTabOrder(next.tabs, 'browser', content).close('browser', true).active, 'side:a');
+  assert.equal(new DetailTabOrder(['files', 'side:other'], 'files', content).close('files', true).empty, true);
+  assert.equal(new DetailTabOrder(order, 'preview', { ...content, preview: false }).current(), 'files');
+  assert.equal(tabs.current(), 'preview', 'Closing computes a result without mutating the existing order');
+}
+
 const previewActions = [];
 const Page = probe('pages/Index', 'Index', ['hasPreview', 'detailOpen', 'compactDetailLauncher', 'openConversationDetails', 'launcherInset', 'workbench', 'windowChanged', 'openFiles', 'openImageFile', 'openPreview', 'closePreview', 'previewPresenceChanged', 'onBackPress',
   'beginResize', 'resizeHistory', 'resizeDetail', 'endResize', 'openDetailTab', 'removeDetailTab', 'closeDetailTab',
-  'workspaceClosed', 'toggleDetailPane', 'currentDetailTab', 'detailTabVisible', 'detailTabsAvailable',
-  'sideChatForTab', 'hasDetailTabs', 'detailTabPresent', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'changeDetailLayout', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
+  'workspaceClosed', 'toggleDetailPane', 'currentDetailTab', 'detailTabVisible', 'detailTabOrder',
+  'sideChatForTab', 'hasDetailTabs', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'changeDetailLayout', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
   'saveDetailSelection', 'restoreDetailSelection', 'addFilesTab', 'handleWorkbenchEscape', 'selectDetailTab'],
   { experiencePlan: { action: (...args) => previewActions.push(args) },
-    WorkbenchLayout, LAUNCHER_WIDTH: 320, LAUNCHER_GAP: 12, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
-assert.equal(typeof Page.prototype.detailTabsAvailable, 'function', 'Tab availability is part of the emitted page');
+    DetailTabOrder, WorkbenchLayout, LAUNCHER_WIDTH: 320, LAUNCHER_GAP: 12, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
 const draft = { text: 'unsent input', attachments: ['image'] }, active = { id: 'thread', draft, messages: [] };
 const session = {}, browser = {};
 const page = Object.assign(new Page(), { app: { active }, session, browser, windowWidth: 0, appearance: { effectStrength: 1 },
@@ -372,7 +394,7 @@ const notes = { id: 'notes', sideChat: true, parentThreadId: restoredPage.app.ac
 restoredPage.app = { ...restoredPage.app, threadIndex: { get: id => id === 'notes' ? notes : undefined }, runningThreadIds: [] };
 assert.equal(restoredPage.sideChatForTab('side:notes'), notes);
 notes.parentThreadId = 'unrelated';
-assert.equal(restoredPage.detailTabPresent('side:notes'), false);
+assert.equal(restoredPage.detailTabOrder().present('side:notes'), false);
 notes.parentThreadId = restoredPage.app.active.id;
 for (const contents of [{ historySize: 80 }, { panelContext: 'pending' }, { hasDraft: true }, { pendingInputs: [{}] }]) {
   let closed = 0;
@@ -481,12 +503,6 @@ page.workspaceClosed();
 assert.deepEqual(page.detailTabs, []);
 assert.equal(page.detailPaneOpen, false);
 assert.equal(page.detailOpen(), false, 'Closing the last tab releases the docked column');
-const neighborTabs = Object.assign(new Page(), { detailTabs: ['files', 'hidden', 'preview', 'side:a', 'browser'],
-  activeDetailTab: 'preview', desktop: true, detailTabPresent: id => id !== 'hidden', saveDetailSelection() {} });
-neighborTabs.removeDetailTab('preview'); assert.equal(neighborTabs.activeDetailTab, 'side:a');
-neighborTabs.removeDetailTab('files'); assert.equal(neighborTabs.activeDetailTab, 'side:a');
-neighborTabs.activeDetailTab = 'browser'; neighborTabs.removeDetailTab('browser');
-assert.equal(neighborTabs.activeDetailTab, 'side:a', 'Closing the last visible tab selects its nearest visible neighbor');
 console.log('PASS files and preview share one tabbed column and collapse without losing their panes');
 
 // A narrow overlay defaults to the center of Stack; anchor the real emitted sidebar at the window origin.

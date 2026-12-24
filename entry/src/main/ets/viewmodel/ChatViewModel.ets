@@ -6,6 +6,7 @@ import { AgentMode } from '../model/AgentMode';
 import { ToolApprovalMode } from '../model/ToolApprovalMode';
 import { McpSettingsCommand, McpSettingsResult } from '../services/McpSettings';
 import { Cancellation } from '../services/Cancellation';
+import { StorageIndex } from '../services/StorageIndex';
 import { t } from '../model/I18n';
 import { SearchDraft } from '../model/WebSearch';
 import { UiValues } from '../model/InteractiveUi';
@@ -227,7 +228,7 @@ export class ChatViewModel {
       if (event.thread) { this.projectThread(event.thread, event.transcript); }
       // An evicted thread used to be searched in memory and may be absent from every cached result.
       if (event.data || event.threadList?.added?.some((thread) => thread.deferredHistory !== undefined) ||
-        (event.thread?.deferredHistory && event.transcript?.start === 0 && !event.transcript.messages.length)) {
+        event.transcript?.released) {
         this.historyMatches.clear();
         const query = this.historyQuery;
         this.stopHistorySearch();
@@ -479,7 +480,10 @@ export class ChatViewModel {
     // Only visible rows need an excerpt when the title already matches.
     const match: ThreadSearchMatch | null = thread.title.toLocaleLowerCase().includes(cache.query) ?
       { messageId: '', excerpt: '', titleOnly: true } : this.contentMatch(thread, cache.query) || null;
-    cache.matches.set(thread.id, match);
+    // An unread history can still match. Only definite misses apply to longer queries.
+    if (match || thread.historySize === undefined || this.historyMatches.has(cache.query)) {
+      cache.matches.set(thread.id, match);
+    }
     return match;
   }
   private contentMatch(thread: ThreadViewModel, needle: string): ThreadSearchMatch | undefined {
@@ -490,7 +494,7 @@ export class ChatViewModel {
     const cache = this.threadListCache;
     if (!cache.query) { return; }
     if (threadId === undefined) { cache.matches.clear(); }
-    else if (!cache.matches.delete(threadId)) { return; }
+    else if (!cache.matches.delete(threadId) && !cache.results) { return; }
     cache.results = undefined;
     this.searchRevision++;
   }
@@ -545,7 +549,13 @@ export class ChatViewModel {
     return this.requireSession().receiveFromDevice(apply);
   }
   configurationSnapshot(): AppData { return this.requireSession().configurationSnapshot(); }
-  exportSnapshot(): Promise<AppData> { return this.requireSession().completeSnapshot(); }
+  exportSnapshot(cancellation?: Cancellation): Promise<AppData> { return this.requireSession().completeSnapshot(cancellation); }
+  aiAssistedFile(workspaceId: string, path: string): Promise<boolean> {
+    return this.requireSession().aiAssistedFile(workspaceId, path);
+  }
+  storageIndex(category: string, cancellation?: Cancellation): Promise<StorageIndex> {
+    return this.requireSession().storageIndex(category, cancellation);
+  }
   async activeSnapshot(): Promise<AppData> {
     const id = this.active.id;
     const session = this.requireSession();
