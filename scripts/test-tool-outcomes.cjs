@@ -7,7 +7,7 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const exports = {}; cache.set(file, exports);
   vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8'), { decorators: true }), { exports, Error, console, setTimeout, clearTimeout, Observed: cls => cls,
-    require: id => id === '@kit.ArkTS' ? { util: { generateRandomUUID: require('node:crypto').randomUUID,
+    require: id => id === '@kit.AssetStoreKit' ? { asset: {} } : id === '@kit.ArkTS' ? { util: { generateRandomUUID: require('node:crypto').randomUUID,
       TextDecoder: class { decoder = new TextDecoder(); decodeToString(bytes, options) { return this.decoder.decode(bytes, options); } }
     } } : load(path.resolve(path.dirname(file), id)) }, { filename: file });
   return exports;

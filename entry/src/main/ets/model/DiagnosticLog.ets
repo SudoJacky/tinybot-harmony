@@ -82,7 +82,8 @@ EVENTS.background = ['acquired', 'released', 'cancelled', 'suspended', 'release_
 EVENTS.notification = ['authorization_checked', 'authorization_denied', 'authorization_failed', 'disabled', 'published', 'publish_failed'];
 EVENTS.speech = ['preparing', 'listening', 'vad', 'complete', 'finishing', 'recognition_failed', 'cancel_failed', 'playback_requested', 'playback_failed', 'cleanup_failed', 'late_cleanup_failed'];
 EVENTS.voice = ['focus_requested', 'released', 'draft_failed'];
-EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_action_cancelled', 'edit_bubble_origin_unavailable'];
+EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_action_cancelled', 'edit_bubble_origin_unavailable',
+  'attachment_cleanup_failed'];
 EVENTS.focus = ['search_requested', 'provider_requested', 'onboarding_requested', 'settings_search_focus_failed',
   'command_input_focus_failed', 'mcp_field_focus_failed', 'memory_draft_focus_failed', 'memory_draft_reveal_failed',
   'productivity_field_focus_failed', 'side_chat_focus_failed', 'workspace_field_focus_failed'];

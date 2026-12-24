@@ -88,7 +88,7 @@ const kits = {
     createImageSource: () => ({ getImageInfo: async () => ({ size: { width: 16, height: 16 } }),
       createPixelMap: async () => ({ getImageInfo: async () => ({ size: { width: 16, height: 16 } }),
         release: async () => {} }), release: async () => {} }),
-    createImagePacker: () => ({ packing: async () => Uint8Array.from([255, 216, 255]).buffer, release: async () => {} })
+    createImagePacker: () => ({ packToData: async () => Uint8Array.from([255, 216, 255]).buffer, release: async () => {} })
   } }, '@kit.ArkGraphics2D': { drawing: {} },
   '@kit.ArkTS': { util: {
     generateRandomUUID: () => crypto.randomUUID(),
@@ -152,6 +152,38 @@ async function attach(name, bytes, id = 'chat') {
   await workspace.ensureThread(id);
   return (await Attachments.inWorkspace([staged], id))[0];
 }
+async function backupWorkspaceOrderTest(createBackupFile) {
+  const { WorkspaceRetention } = load('services/WorkspaceRetention');
+  const inventory = WorkspaceRetention.inventory;
+  const app = '/sandbox/backup-order';
+  const context = { cacheDir: app + '/cache', getApplicationContext: () => ({ filesDir: app }) };
+  fs.mkdirSync(disk(context.cacheDir), { recursive: true });
+  const data = emptyData();
+  data.activeThreadId = 'chat';
+  data.threads = [{ id: 'chat', title: 'Chat', messages: [], updatedAt: 1 }];
+  const rows = [
+    ['orphan', []], ['source', []], ['board', ['life-boards']], ['chat', ['mini-apps']],
+    ['panel', ['life-panels', 'life-boards'], ['source', 'chat', 'board', 'source']],
+    ['legacy', ['mini-apps', 'life-panels']]
+  ];
+  for (const [id] of rows) {
+    const dir = disk(app + '/workspace/' + id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'note.txt'), id);
+  }
+  try {
+    WorkspaceRetention.inventory = async () => rows.map(([id, manifests, sources = []]) => ({ id, manifests, sources }));
+    const file = await createBackupFile(context, data);
+    const result = legacyBackupFixture(fs.readFileSync(disk(file)));
+    assert.deepEqual(result.files.map(item => item.workspaceId), ['chat', 'legacy', 'panel', 'board', 'source', 'orphan']);
+    assert.deepEqual(result.miniAppWorkspaceIds, ['legacy']);
+    assert.deepEqual(result.lifePanelWorkspaceIds, ['panel']);
+    assert.deepEqual(result.lifeBoardWorkspaceIds, ['board']);
+    assert.deepEqual(result.lifePanelSourceWorkspaceIds, ['source']);
+    assert.deepEqual(result.orphanWorkspaceIds, ['orphan']);
+  } finally { WorkspaceRetention.inventory = inventory; }
+}
+
 async function main() {
   fs.mkdirSync(disk(root + '/cache'), { recursive: true }); Attachments.configure(root);
   const imageKit = kits['@kit.ImageKit'].image;
@@ -321,6 +353,7 @@ async function main() {
     { id: 'branch', title: 'Branch', updatedAt: 1, messages: [], attachments: [branchItem] }];
   const context = { cacheDir: root + '/cache', getApplicationContext: () => ({ filesDir: root }) };
   await skillArchiveBackupTest(context);
+  await backupWorkspaceOrderTest(createBackupFile);
   const backup = await createBackupFile(context, data), envelope = legacyBackupFixture(fs.readFileSync(disk(backup)));
   assert.equal(envelope.attachments.length, 2); assert.ok(!envelope.files.some(file => file.path === item.path));
   const restoredRoot = '/sandbox/restored'; fs.mkdirSync(disk(restoredRoot + '/cache'), { recursive: true });

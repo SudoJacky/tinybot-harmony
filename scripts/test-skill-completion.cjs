@@ -98,8 +98,9 @@ scope.ListItem = { create(build) {
 for (const kind of ['Column', 'Row', 'Text', 'SymbolGlyph', 'List', 'Stack', 'Button', 'If', 'ForEach', '__Common__']) scope[kind] = new Proxy({}, {
   get: (_, name) => value => { if (['id', 'onClick'].includes(name)) active[name] = value; }
 });
+const rows = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === 'suggestionRows');
 const helper = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'ChatLayoutFrame');
-vm.runInNewContext(compile(`${helper.getText(tree)}; class Model { ${use} } exports.Model = Model;
+vm.runInNewContext(compile(`${rows.getText(tree)}; ${helper.getText(tree)}; class Model { ${use} } exports.Model = Model;
 class Panel { ${['speechActive','currentSkillQuery','skillSuggested','skillMatches','selectSkill','focusDraftRequested','queueComposerFocus',
   'composerActionCurrent','skillSuggestions','suggestionHeader','closeSuggestions','completionKey','completionCount'].map(method).join('\n')} } exports.Panel = Panel;`), scope);
 const app = new scope.exports.Model(); let mutable = true;
@@ -121,7 +122,11 @@ panel.voiceMode = true; assert.equal(panel.skillSuggested(), false); panel.voice
 panel.speech.phase = 'listening'; assert.equal(panel.skillSuggested(), false); panel.speech.phase = 'idle';
 panel.composerSelectionStart = 0; panel.composerSelectionEnd = 2; assert.equal(panel.skillSuggested(), false);
 panel.composerSelectionStart = -1; panel.composerSelectionEnd = -1;
+let skillLookups = 0;
+const lookup = panel.skillMatches.bind(panel);
+panel.skillMatches = () => { skillLookups++; return lookup(); };
 panel.skillSuggestions();
+assert.equal(skillLookups, 1, 'The picker computes one list per render, including the empty state');
 assert.ok(suggestions.some(props => props.title && props.compact && props.query === 'modern'));
 assert.ok(suggestions.some(props => !props.title && props.compact && props.query === 'modern'));
 const close = nodes.find(node => node.id === 'close-suggestions');

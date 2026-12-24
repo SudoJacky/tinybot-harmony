@@ -563,15 +563,35 @@ function form(app, tab, entryId = '') {
   effort.disabled = true; await effort.select(1); assert.equal(selections.length, 1);
   console.log('PASS effort buttons use balanced rows and the same single-commit and rollback rules as touch');
 
-  const Chat = controller('ChatPanel', ['canReference'], {});
-  const chat = Object.assign(new Chat(), { thread: { id: 'here', references: [{ threadId: 'linked' }] } });
+  const { canReference, matchingReferences } = model('model/ThreadSuggestions');
+  const current = { id: 'here', references: [{ threadId: 'linked' }] };
   const lazy = { id: 'earlier', historySize: 6, records: [] };
-  assert.equal(chat.canReference(lazy), true);
+  assert.equal(canReference(current, lazy), true);
   for (const excluded of [{ id: 'here' }, { id: 'linked' }, { sideChat: true }, { historySize: 0 }]) {
-    assert.equal(chat.canReference({ ...lazy, ...excluded }), false);
+    assert.equal(canReference(current, { ...lazy, ...excluded }), false);
   }
-  assert.equal(chat.canReference({ id: 'other', records: [{ role: 'assistant', status: 'failed' }] }), false);
-  console.log('PASS chat references include deferred history and exclude empty, side, current and already linked chats');
+  assert.equal(canReference(current, { id: 'other', records: [{ role: 'assistant', status: 'failed' }] }), false);
+  const pool = Array.from({ length: 503 }, (_, i) => ({
+    ...lazy, id: String(i), title: i % 3 ? 'Find it' : 'Other', projectId: i % 4 ? 'work' : undefined,
+    updatedAt: i * 137 % 37, sideChat: i % 17 === 0, historySize: i % 7 ? 6 : 0
+  }));
+  for (const projectId of [undefined, 'work', 'empty']) {
+    const active = { ...current, projectId };
+    for (const query of ['', '  FIND ', 'other', 'none']) {
+      for (const list of [pool, pool.slice().reverse(), pool.slice(0, 4)]) {
+        const expected = list.filter(item => item.title.toLowerCase().includes(query.trim().toLowerCase()) && canReference(active, item))
+          .sort((a, b) => Number(!!projectId && b.projectId === projectId) -
+            Number(!!projectId && a.projectId === projectId) || b.updatedAt - a.updatedAt).slice(0, 6);
+        assert.deepEqual(Array.from(matchingReferences(list, active, query)), expected);
+        assert.equal(matchingReferences(list, active, query, true).length, Number(expected.length > 0));
+      }
+    }
+  }
+  const recent = pool.slice(1, 7).map((item, i) => ({ ...item, updatedAt: 99 - i }));
+  const older = { ...lazy, id: 'old', updatedAt: 1, get records() { throw Error('Should not inspect low-ranked messages'); } };
+  assert.deepEqual(Array.from(matchingReferences(recent.concat(older), current, '')), recent);
+  assert.equal(matchingReferences([recent[0], { get updatedAt() { throw Error('Only check existence'); } }], current, '', true).length, 1);
+  console.log('PASS bounded references match full ranking including ties, projects, deferred history and exclusions');
 
   const glyphs = [];
   const picture = 'picture glyph';

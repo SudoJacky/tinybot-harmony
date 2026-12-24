@@ -76,7 +76,7 @@ struct ThreadRow {
   @Prop selected: boolean = false;
   @State private rowHeight: number = 40;
   @ObjectLink thread: ThreadViewModel;
-  app!: ChatViewModel;
+  @Require app: ChatViewModel;
   onSelected: () => void = () => {};
   onSelectionChanged: (selected: boolean) => void = () => {};
   onModifiedSelection: (range: boolean, additive: boolean) => void = () => {};
@@ -166,16 +166,16 @@ struct ThreadRow {
   actions() {
     Menu() {
       if (!this.selecting && !this.locked()) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t("重命名"), icon: $r('sys.symbol.square_and_pencil') }))
+        MenuItem(materialMenuContent({ label: t("重命名"), icon: $r('sys.symbol.square_and_pencil') }))
           .onClick(() => { this.name = this.thread.title; this.editing = true; })
-        MenuItem(() => materialMenuContent.bind(this)({ label: this.thread.pinned ? t('取消置顶') : t('置顶'),
+        MenuItem(materialMenuContent({ label: this.thread.pinned ? t('取消置顶') : t('置顶'),
           icon: this.thread.pinned ? $r('sys.symbol.pin_slash') : $r('sys.symbol.pin') }))
           .onClick(() => this.app.pinThread(this.thread.id))
-        MenuItem(() => materialMenuContent.bind(this)({ label: this.thread.archived ? t('恢复对话') : t('归档'),
+        MenuItem(materialMenuContent({ label: this.thread.archived ? t('恢复对话') : t('归档'),
           icon: this.thread.archived ? $r('sys.symbol.arrow_right_and_square') : $r('sys.symbol.archivebox') }))
           .enabled(!this.running)
           .onClick(() => this.app.archiveThread(this.thread.id))
-        MenuItem(() => materialMenuContent.bind(this)({ label: t("删除"), icon: $r('sys.symbol.trash'), danger: true }))
+        MenuItem(materialMenuContent({ label: t("删除"), icon: $r('sys.symbol.trash'), danger: true }))
           .enabled(!this.running)
           .onClick(() => {
             this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface,
@@ -357,7 +357,7 @@ export struct ThreadList {
   @State private importError: string = '';
   @State private selecting: boolean = false;
   private selectionAnchor: string = '';
-  @State private selectedIds: string[] = [];
+  @State private selectedIds: Set<string> = new Set<string>();
   @State private visibleCounts: Record<string, number> = {};
   @State private collapsedProjects: string[] = [];
   @State @Watch('projectEditorChanged') private projectEditing: boolean = false;
@@ -447,7 +447,7 @@ export struct ThreadList {
       this.app.searchConversationHistory(query).catch((error: Error) => { this.app.error = error.message; });
     }
     this.visibleCounts = {};
-    this.selectedIds = [];
+    this.selectedIds.clear();
     this.selectionAnchor = '';
   }
 
@@ -456,7 +456,7 @@ export struct ThreadList {
     this.archived = archived;
     this.projectFilter = project;
     this.visibleCounts = {};
-    this.selectedIds = [];
+    this.selectedIds.clear();
     this.selectionAnchor = '';
   }
 
@@ -481,7 +481,7 @@ export struct ThreadList {
     this.historyFilter = this.historyFilter === filter ? '' : filter;
     this.collapsedMatches = [];
     this.visibleCounts = {};
-    this.selectedIds = [];
+    this.selectedIds.clear();
     this.selectionAnchor = '';
     this.historyScroller.scrollEdge(Edge.Top);
   }
@@ -547,44 +547,51 @@ export struct ThreadList {
     }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.lg })
   }
   private locked(): boolean { return !this.app.canNavigate; }
-  private endSelection(): void { this.selecting = false; this.selectedIds = []; this.selectionAnchor = ''; }
+  private endSelection(): void { this.selecting = false; this.selectedIds.clear(); this.selectionAnchor = ''; }
   private selectThread(id: string, selected: boolean): void {
     if (this.locked()) { return; }
     this.selectionAnchor = id;
-    this.selectedIds = this.selectedIds.filter((item) => item !== id);
-    if (selected) { this.selectedIds = this.selectedIds.concat(id); }
+    if (selected) { this.selectedIds.add(id); } else { this.selectedIds.delete(id); }
   }
 
   private modifySelection(id: string, range: boolean, additive: boolean, visible: string[]): void {
     if (this.locked()) { return; }
     this.selecting = true;
-    if (!range) { this.selectThread(id, !this.selectedIds.includes(id)); return; }
+    if (!range) { this.selectThread(id, !this.selectedIds.has(id)); return; }
     const end = visible.indexOf(id);
     const start = visible.indexOf(this.selectionAnchor || this.app.active.id);
     const ids = start < 0 || end < 0 ? [id] : visible.slice(Math.min(start, end), Math.max(start, end) + 1);
     if (!this.selectionAnchor || start < 0) { this.selectionAnchor = start < 0 ? id : visible[start]; }
-    this.selectedIds = additive ? Array.from(new Set(this.selectedIds.concat(ids))) : ids;
+    const selected = additive ? new Set(this.selectedIds) : new Set<string>();
+    for (const item of ids) { selected.add(item); }
+    this.selectedIds = selected;
   }
 
   private visibleThreadIds(): string[] {
     return this.sections().filter(section => this.groupOpen(section.id)).flatMap(section =>
       section.threads.slice(0, this.visibleCount(section.id)).map(thread => thread.id));
   }
-  private allSelected(): boolean {
-    const threads = this.filtered();
-    return threads.length > 0 && threads.every((thread) => this.selectedIds.includes(thread.id));
+  private allSelected(threads: ThreadViewModel[] = this.filtered()): boolean {
+    if (!threads.length || this.selectedIds.size < threads.length) { return false; }
+    const selected = this.selectedIds;
+    return threads.every((thread) => selected.has(thread.id));
   }
   private selectAll(): void {
     if (this.locked()) { return; }
-    this.selectedIds = this.allSelected() ? [] : this.filtered().map((thread) => thread.id);
+    const threads = this.filtered();
+    if (this.allSelected(threads)) { this.selectedIds.clear(); }
+    else { this.selectedIds = new Set(threads.map((thread) => thread.id)); }
+  }
+  private canChangeSelected(): boolean {
+    return !this.locked() && this.selectedIds.size > 0 && !this.app.runningThreadIds.some((id) => this.selectedIds.has(id));
   }
   private async archiveSelected(): Promise<void> {
-    if (this.locked() || this.selectedIds.length === 0 || this.selectedIds.some((id) => this.app.runningThreadIds.includes(id))) { return; }
-    if (await this.app.archiveThreads(this.selectedIds.slice(), !this.archived)) { this.endSelection(); }
+    if (!this.canChangeSelected()) { return; }
+    if (await this.app.archiveThreads(Array.from(this.selectedIds), !this.archived)) { this.endSelection(); }
   }
   private confirmDeleteSelected(): void {
-    if (this.locked() || this.selectedIds.length === 0 || this.selectedIds.some((id) => this.app.runningThreadIds.includes(id))) { return; }
-    const ids = this.selectedIds.slice();
+    if (!this.canChangeSelected()) { return; }
+    const ids = Array.from(this.selectedIds);
     this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface,
       title: t('删除选中的 {0} 段对话？', [ids.length]),
       message: t('删除后无法恢复。会话工作区中的文件会保留。'),
@@ -1012,12 +1019,12 @@ export struct ThreadList {
   projectActions(id: string) {
     Menu() {
       if (this.desktop && !this.archived) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('在此项目中新建对话'), icon: $r('sys.symbol.wave_bubble_badge_plus') }))
+        MenuItem(materialMenuContent({ label: t('在此项目中新建对话'), icon: $r('sys.symbol.wave_bubble_badge_plus') }))
           .enabled(!this.locked()).onClick(() => this.onNewChat(id))
       }
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('项目文件'), icon: $r('sys.symbol.folder') }))
+      MenuItem(materialMenuContent({ label: t('项目文件'), icon: $r('sys.symbol.folder') }))
         .onClick(async () => { if (await this.app.openProject(id)) { this.onFiles(); } })
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('编辑项目'), icon: $r('sys.symbol.square_and_pencil') }))
+      MenuItem(materialMenuContent({ label: t('编辑项目'), icon: $r('sys.symbol.square_and_pencil') }))
         .onClick(() => this.editProject(id))
     }
   }
@@ -1025,22 +1032,22 @@ export struct ThreadList {
   @Builder
   scopeMenu() {
     Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('对话'), selected: !this.archived }))
+      MenuItem(materialMenuContent({ label: t('对话'), selected: !this.archived }))
         .id('active-threads').onClick(() => this.setScope(false, this.projectFilter))
-      MenuItem(() => materialMenuContent.bind(this)({ label: this.workbench ?
+      MenuItem(materialMenuContent({ label: this.workbench ?
         t('已归档 · {0}', [this.app.filteredThreads('', true).length]) : t('已归档'), selected: this.archived }))
         .id('archived-threads').onClick(() => this.setScope(true, this.projectFilter))
       MenuItemGroup() {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('全部项目'), selected: this.projectFilter === null }))
+        MenuItem(materialMenuContent({ label: t('全部项目'), selected: this.projectFilter === null }))
           .id('threads-all-projects').onClick(() => this.setScope(this.archived, null))
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('普通聊天'), selected: this.projectFilter === '' }))
+        MenuItem(materialMenuContent({ label: t('普通聊天'), selected: this.projectFilter === '' }))
           .id('threads-ordinary').onClick(() => this.setScope(this.archived, ''))
         if (this.app.threads.some(thread => thread.importSource === 'deepseek')) {
-          MenuItem(() => materialMenuContent.bind(this)({ label: t('导入的会话'), selected: this.projectFilter === DEEPSEEK_IMPORT_GROUP }))
+          MenuItem(materialMenuContent({ label: t('导入的会话'), selected: this.projectFilter === DEEPSEEK_IMPORT_GROUP }))
             .id('threads-imported').onClick(() => this.setScope(this.archived, DEEPSEEK_IMPORT_GROUP))
         }
         ForEach(this.app.projects, (project: ProjectData) => {
-          MenuItem(() => materialMenuContent.bind(this)({ label: project.name, selected: this.projectFilter === project.id }))
+          MenuItem(materialMenuContent({ label: project.name, selected: this.projectFilter === project.id }))
             .id('threads-project-' + project.id).onClick(() => this.setScope(this.archived, project.id))
         }, (project: ProjectData) => project.id)
       }
@@ -1115,7 +1122,7 @@ export struct ThreadList {
   historyToolbar() {
     if (this.selecting) {
       Row({ space: Space.sm }) {
-        Text(t('已选中 {0} 个会话', [this.selectedIds.length])).fontFamily(this.appearance.fontFamily).id('thread-selection-count')
+        Text(t('已选中 {0} 个会话', [this.selectedIds.size])).fontFamily(this.appearance.fontFamily).id('thread-selection-count')
           .fontSize(Font.small).fontColor($r('app.color.text_secondary')).layoutWeight(1)
         IconButton({ icon: $r('sys.symbol.xmark'), label: t('取消'), compId: 'thread-selection-cancel', diameter: this.searchHeight(),
           iconSize: 17, onTap: () => this.endSelection() })
@@ -1365,7 +1372,7 @@ export struct ThreadList {
                       historyFilter: this.historyFilter,
                       workbench: this.workbench, desktop: this.desktop, query: this.query, onSelected: () => { this.closeSearch(); this.onSelected(); },
                       searchExcerpt: this.app.threadSearchMatch(thread, this.query, this.historyFilter)?.excerpt || '',
-                      selecting: this.selecting, selected: this.selectedIds.includes(thread.id),
+                      selecting: this.selecting, selected: this.selectedIds.has(thread.id),
                       onSelectionChanged: (selected: boolean) => this.selectThread(thread.id, selected),
                       onModifiedSelection: (range: boolean, additive: boolean) => this.modifySelection(thread.id, range, additive,
                         range ? this.visibleThreadIds() : []),
@@ -1479,10 +1486,10 @@ export struct ThreadList {
           Button(this.allSelected() ? t('取消全选') : t('全选')).fontFamily(this.appearance.fontFamily).id('thread-select-all').attributeModifier(Btn.textSmall)
             .enabled(!this.locked() && this.filtered().length > 0).onClick(() => this.selectAll())
           Button(this.archived ? t('恢复对话') : t('归档')).fontFamily(this.appearance.fontFamily).id('thread-batch-archive')
-            .attributeModifier(Btn.tonal).layoutWeight(1).enabled(!this.locked() && this.selectedIds.length > 0)
+            .attributeModifier(Btn.tonal).layoutWeight(1).enabled(this.canChangeSelected())
             .onClick(() => this.archiveSelected())
           Button(t('删除')).fontFamily(this.appearance.fontFamily).id('thread-batch-delete').attributeModifier(Btn.danger).layoutWeight(1)
-            .enabled(!this.locked() && this.selectedIds.length > 0).onClick(() => this.confirmDeleteSelected())
+            .enabled(this.canChangeSelected()).onClick(() => this.confirmDeleteSelected())
         }.width('100%')
       } else if (this.desktop) {
         this.desktopFooter()

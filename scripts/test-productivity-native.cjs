@@ -523,7 +523,7 @@ async function test(name, run) {
     kits['@kit.ImageKit'].image={PixelMapFormat:{RGBA_8888:3},AlphaType:{OPAQUE:1},
       createPixelMapSync:options=>{assert.equal(options.size.width,1600);assert.equal(options.size.height,1200);
         const target={getImageInfo:async()=>({size:options.size}),release:async()=>{opaqueReleases++;}};composites.push(target);return target;},
-      createImagePacker:()=>({packing:async(value,options)=>{
+      createImagePacker:()=>({packToData:async(value,options)=>{
         if(value!==pixel){assert.equal(value.composited,true,'native ink must be composited on white before JPEG packing');}
         assert.equal(options.format,'image/jpeg');return packed;
       },release:async()=>{releases++;}})};
@@ -2756,7 +2756,8 @@ async function test(name, run) {
             return{getImageInfo:async()=>({size:options.desiredSize}),release:async()=>{pixelReleases++;}};
           },release:async()=>{sourceReleases++;}};
       },
-      createImagePacker:()=>({...generatedImageKit.createImagePacker(),packing:async()=>jpg.buffer})
+      createImagePacker:()=>({...generatedImageKit.createImagePacker(),
+        packToData:async(pixel,options)=>options.quality===85 ? jpg.buffer : pixel.bytes})
     };
     try {
       const turn={content:'',steps:[]}, saved=[];
@@ -3254,11 +3255,16 @@ async function test(name, run) {
     await checkpointDb.commit([{ scope: 'app', id: 'index', text: JSON.stringify(index) },
       { scope: 'thread', id: prior.id, text: JSON.stringify(prior) }]);
     let writes = [];
+    let rejectCheckpoint = false;
     const checkpointStore = () => new ArkDataConversationStore(async () => ({
       read: (scope, id) => checkpointDb.read(scope, id), readScope: (scope, ids) => checkpointDb.readScope(scope, ids),
       readScopes: scopes => checkpointDb.readScopes(scopes),
       indexHistoryBatch: () => checkpointDb.indexHistoryBatch(),
-      commit: async records => { writes = records; await checkpointDb.commit(records); }
+      commit: async records => {
+        if (rejectCheckpoint) { rejectCheckpoint = false; throw Error('checkpoint rejected'); }
+        writes = records;
+        await checkpointDb.commit(records);
+      }
     }));
     const store = checkpointStore(), data = await store.load(), chat = data.threads[0];
     chat.title = 'Converted'; await store.save(data, [chat.id]);
@@ -3298,6 +3304,36 @@ async function test(name, run) {
     data.threads = []; data.activeThreadId = '';
     await store.save(data);
     assert.equal((await checkpointDb.readScope('thread-messages:' + chat.id)).size, 0);
+    {
+      const a = { id: 'a', title: 'A', updatedAt: 1, messages: [] };
+      const b = { ...a, id: 'b', title: 'B' };
+      data.threads = [a, b]; data.activeThreadId = 'a';
+      await store.save(data);
+      a.draft = 'first change';
+      await store.save(data, ['a']);
+      assert.deepEqual(Array.from(writes, row => [row.scope, row.id]), [['thread', 'a']]);
+      data.threads.reverse();
+      await store.save(data, []);
+      assert.deepEqual(Array.from(writes, row => row.scope), ['app'], 'Order alone must update the index');
+      assert.deepEqual(Array.from((await checkpointStore().load()).threads, item => item.id), ['b', 'a']);
+      data.activeThreadId = 'b';
+      await store.save(data, []);
+      assert.equal((await checkpointStore().load()).activeThreadId, 'b');
+      rejectCheckpoint = true;
+      a.draft = 'recover from first failure';
+      const attempt = store.save(data, ['a']);
+      b.draft = 'queued';
+      const queued = store.save(data, ['b']);
+      b.draft = 'later';
+      await assert.rejects(attempt, /checkpoint rejected/);
+      await queued;
+      const restored = await checkpointStore().load();
+      assert.deepEqual(Array.from(restored.threads, row => row.draft), ['queued', 'recover from first failure']);
+      data.threads[1] = { ...a, id: 'replacement' };
+      await store.save(data, ['replacement']);
+      assert.deepEqual(Array.from((await checkpointStore().load()).threads, item => item.id), ['b', 'replacement']);
+      assert.equal(await checkpointDb.read('thread', 'a'), undefined);
+    }
     const startupDb = await ArkDataRecords.open(context, 'startup-batched.db');
     const startupData = model.emptyData();
     startupData.threads = Array.from({ length: 100 }, (_, i) => ({
@@ -3484,6 +3520,8 @@ async function test(name, run) {
     for (const n of [7, 8, 9, 1, 2]) { assert.equal(await historySession.selectThread('h' + n), true); }
     assert.equal(inMemory('h1').records[1].content, historyChat(1).messages[1].content);
     assert.equal(inMemory('h0').records.length, 0);
+    assert.equal(historySession.executions.has('h0'), false, 'Eviction releases idle execution and token breakdown');
+    assert.ok(historySession.executions.size <= 6, 'Per-chat runtime state follows the resident transcript budget');
     assert.equal(inMemory('h7').records.length, 60);
     await historyView.searchConversationHistory('第0条');
     assert.equal(historyView.threadSearchMatch(inMemory('h0'), '第0条').messageId, 'q');

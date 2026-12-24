@@ -433,8 +433,9 @@ export struct LifePanelsPanel {
     this.getUIContext().getFocusController().clearFocus();
     this.creating = true; this.error = ''; this.feedback = t('正在生成并验证卡片…');
     const board = this.currentBoard(), target = this.entries.find((entry: PanelEntry) => this.entryKey(entry) === this.editTarget);
-    const editorId = this.currentEditorThreadId();
-    const editor = this.app.threads.find((thread) => thread.id === editorId && !thread.archived && !thread.draft && !thread.attachments?.length && !thread.references?.length && !this.app.runningThreadIds.includes(thread.id));
+    const candidate = this.app.threadIndex.get(this.currentEditorThreadId());
+    const editor = candidate && !candidate.archived && !candidate.hasDraft && !candidate.pendingInputs.length &&
+      !this.app.runningThreadIds.includes(candidate.id) ? candidate : undefined;
     try {
       if (!(editor ? await this.app.selectThread(editor.id) : await this.app.newThread())) { throw new Error(this.app.error || this.app.saveError || t('无法创建新对话。')); }
       this.editorThreadId = this.app.active.id;

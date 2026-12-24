@@ -2043,7 +2043,8 @@ async function checkReviewTools(browser) {
     await click(strings.comments);
     await inspect();
     await issues.filter({hasText: strings.inspectOff}).getByRole('button', {name:strings.inspectComment}).click();
-    assert.equal(await dialog.count(), 0);
+    // dialog.close() queues the close event that removes the dialog from the DOM.
+    await dialog.waitFor({ state: 'detached' });
     assert.equal(await page.locator('.review-frame').count(), 0);
     const card = page.locator('.slide-editor-comment');
     assert.match(await card.textContent(), /Outside the slide/);

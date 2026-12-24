@@ -22,7 +22,7 @@ import { DesktopCommandItem } from '../model/DesktopCommandPalette';
 import { WindowHistory } from '../views/WindowHistory';
 import { SideChatPanel } from '../views/SideChatPanel';
 import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionViewModels';
-import { deliveredFiles, PresentedFile } from '../model/Deliverables';
+import { recentDeliveries, PresentedFile } from '../model/Deliverables';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
 import { WebUiPreflightHost } from '../views/WebUiPreflightHost';
 import { BoardWidgetHost } from '../views/BoardWidgetHost';
@@ -39,7 +39,7 @@ import { AnnotationPage } from '../model/BrowserAnnotation';
 import { FileAnnotation, SlideFocusRequest } from '../model/FileAnnotation';
 import { browserAnnotationContent } from '../model/BrowserAnnotationContent';
 import { BrowserStartPreview } from '../model/BrowserAddress';
-import { stepPreviews } from '../model/PublishedPreview';
+import { recentBrowserPreviews, stepPreviews } from '../model/PublishedPreview';
 import { image } from '@kit.ImageKit';
 import { Attachments } from '../services/Attachments';
 import { MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
@@ -886,16 +886,9 @@ struct Index {
   private hasPreview(): boolean { return this.previewId.length > 0 && this.previewThreadId === this.app.active.id; }
   private browserStartPreviews(): BrowserStartPreview[] {
     if (!this.detailTabVisible('browser') || this.browser.url || this.browser.loading) { return []; }
-    return this.recentPreviews();
+    return recentBrowserPreviews(this.app.active.records, this.app.active.latestPreviewIds);
   }
 
-  private recentPreviews(): BrowserStartPreview[] {
-    const thread = this.app.active;
-    return thread.records.slice(-12).flatMap((message) => (message.steps || []).flatMap((step, index) =>
-      stepPreviews(message.id, step, index, thread.latestPreviewIds, true).filter((preview) => !preview.superseded)
-        .map((preview): BrowserStartPreview => ({ id: preview.id, title: preview.title, messageId: message.id }))))
-      .slice(-3).reverse();
-  }
   // The pane stays laid out through its exit animations: the reveal keeps an
   // empty launcher visible while it slides away, and the presence flags are
   // raised until AnimatedPage reports that an outgoing body is gone.
@@ -941,12 +934,17 @@ struct Index {
 
   // A tab is available while its panel owns content. A preview whose conversation
   // changed keeps its order slot but leaves the strip until that chat returns.
+  private sideChatForTab(tab: string): ThreadViewModel | undefined {
+    const thread = this.app.threadIndex.get(tab.slice(5));
+    return thread?.sideChat && thread.parentThreadId === this.app.active.id ? thread : undefined;
+  }
+
   private detailTabPresent(tab: string): boolean {
     if (tab === 'linux') { return true; }
     if (tab === 'files') { return this.workspaceOpen; }
     if (tab === 'preview') { return this.previewVisible && this.hasPreview(); }
     if (tab === 'browser') { return this.browser.open; }
-    if (tab.startsWith('side:')) { return this.app.sideChats().some((thread) => 'side:' + thread.id === tab); }
+    if (tab.startsWith('side:')) { return !!this.sideChatForTab(tab); }
     return false;
   }
 
@@ -954,11 +952,14 @@ struct Index {
     return this.detailTabs.filter((tab: string) => this.detailTabPresent(tab));
   }
 
+  private hasDetailTabs(): boolean {
+    return this.detailTabs.some((tab) => this.detailTabPresent(tab));
+  }
+
   private currentDetailTab(): string {
     if (this.showDetailContext) { return ''; }
-    const available = this.detailTabsAvailable();
-    if (available.includes(this.activeDetailTab)) { return this.activeDetailTab; }
-    return available.length > 0 ? available[0] : '';
+    if (this.detailTabs.includes(this.activeDetailTab) && this.detailTabPresent(this.activeDetailTab)) { return this.activeDetailTab; }
+    return this.detailTabs.find((tab) => this.detailTabPresent(tab)) || '';
   }
 
   private detailTabVisible(tab: string): boolean {
@@ -979,7 +980,7 @@ struct Index {
         items.push(new DetailTabItem('browser', title.length > 0 && title !== 'about:blank' ? title : t('应用内浏览器'),
           'browser'));
       } else if (tab.startsWith('side:')) {
-        const thread = this.app.sideChats().find((item) => 'side:' + item.id === tab);
+        const thread = this.sideChatForTab(tab);
         if (thread) { items.push(new DetailTabItem(tab, thread.records.length ? thread.displayTitle : t('旁聊'), 'sideChat')); }
       }
     }
@@ -1002,7 +1003,7 @@ struct Index {
   }
 
   private selectDetailTab(tab: string): void {
-    if (this.currentDetailTab() === tab || !this.detailTabsAvailable().includes(tab)) { return; }
+    if (this.currentDetailTab() === tab || !this.detailTabs.includes(tab) || !this.detailTabPresent(tab)) { return; }
     this.activeDetailTab = tab;
     this.saveDetailSelection();
   }
@@ -1023,8 +1024,9 @@ struct Index {
 
   private closeDetailTab(tab: string): void {
     if (tab.startsWith('side:')) {
-      const thread = this.app.sideChats().find((item) => 'side:' + item.id === tab);
-      if (thread && !thread.records.length && !thread.draft.trim() && !this.app.runningThreadIds.includes(thread.id)) {
+      const thread = this.sideChatForTab(tab);
+      if (thread && !thread.historySize && !thread.records.length && !thread.hasDraft && !thread.panelContext &&
+        !thread.pendingInputs.length && !this.app.runningThreadIds.includes(thread.id)) {
         this.app.deleteThread(thread.id).then((deleted: boolean) => { if (deleted) { this.removeDetailTab(tab); } });
       } else { this.removeDetailTab(tab); }
       return;
@@ -1054,14 +1056,9 @@ struct Index {
       } } });
   }
 
-  private recentDetailFiles(): PresentedFile[] {
-    return this.app.active.records.slice(-12).reverse().flatMap((message) => deliveredFiles(message.steps || []))
-      .filter((file, index, items) => items.findIndex((item) => item.path === file.path) === index).slice(0, 4);
-  }
-
   private openConversationDetails(): void {
     this.getUIContext().getFocusController().clearFocus();
-    this.showDetailContext = this.detailTabsAvailable().length > 0;
+    this.showDetailContext = this.hasDetailTabs();
     if (!this.showDetailContext) { this.detailMaximized = false; }
     this.setDetailPane(true);
   }
@@ -1069,7 +1066,7 @@ struct Index {
   private compactDetailLauncher(): boolean {
     // With a tab open, details take its place without moving the divider or the conversation.
     const exitingTab = !this.detailPaneOpen && (this.workspacePresent || this.previewPresent || this.browserPresent);
-    return (this.desktop || this.windowWidth >= 1240) && !exitingTab && !this.detailTabsAvailable().length;
+    return (this.desktop || this.windowWidth >= 1240) && !exitingTab && !this.hasDetailTabs();
   }
 
   private detailHostVisible(): boolean { return this.detailOpen() && !this.compactDetailLauncher(); }
@@ -1120,18 +1117,21 @@ struct Index {
           'reopen-side-chat-' + thread.id, () => this.openDetailTab('side:' + thread.id))
       }, (thread: ThreadViewModel) => thread.id)
     }
-    if (this.recentDetailFiles().length) {
-      Text(t('最近产物')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
-      ForEach(this.recentDetailFiles(), (file: PresentedFile, index: number) => {
-        this.detailLink($r('sys.symbol.doc_text'), file.path, 'detail-file-' + index, () => this.openFiles(file.path))
-      }, (file: PresentedFile) => file.path)
-    }
-    if (this.desktop && this.recentPreviews().length) {
-      Text(t('预览')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
-      ForEach(this.recentPreviews(), (preview: BrowserStartPreview) => {
-        this.detailLink($r('sys.symbol.worldclock'), preview.title || t('预览'), 'detail-preview-' + preview.id,
-          () => this.openPreview(preview.messageId, preview.id))
-      }, (preview: BrowserStartPreview) => preview.id)
+    ForEach(recentDeliveries(this.app.active.records), (file: PresentedFile, index: number) => {
+      if (index === 0) {
+        Text(t('最近产物')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
+      }
+      this.detailLink($r('sys.symbol.doc_text'), file.path, 'detail-file-' + index, () => this.openFiles(file.path))
+    }, (file: PresentedFile, index: number) => index + ':' + file.path)
+    if (this.desktop) {
+      ForEach(recentBrowserPreviews(this.app.active.records, this.app.active.latestPreviewIds),
+        (preview: BrowserStartPreview, index: number) => {
+          if (index === 0) {
+            Text(t('预览')).fontSize(13).fontWeight(FontWeight.Medium).padding({ top: Space.md, bottom: Space.xs })
+          }
+          this.detailLink($r('sys.symbol.worldclock'), preview.title || t('预览'), 'detail-preview-' + preview.id,
+            () => this.openPreview(preview.messageId, preview.id))
+        }, (preview: BrowserStartPreview, index: number) => index + ':' + preview.id)
     }
   }
 
@@ -1157,7 +1157,7 @@ struct Index {
 
   private toggleDetailPane(): void {
     this.getUIContext().getFocusController().clearFocus();
-    if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || this.detailTabsAvailable().length === 0); return; }
+    if (this.detailPaneOpen) { this.setDetailPane(false, this.showDetailContext || !this.hasDetailTabs()); return; }
     const available = this.detailTabsAvailable();
     if (!available.length) { this.detailMaximized = false; }
     this.setDetailPane(true);
@@ -1204,8 +1204,9 @@ struct Index {
   // Narrow windows open the drawer when the history column cannot fit.
   private toggleHistory(): void {
     if (this.drawerOpen) { this.setDrawer(false); return; }
-    if (this.workbench().expanded) { this.setHistoryCollapsed(true); }
-    else if (this.workbench().canExpand) { this.setHistoryCollapsed(false); }
+    const layout = this.workbench();
+    if (layout.expanded) { this.setHistoryCollapsed(true); }
+    else if (layout.canExpand) { this.setHistoryCollapsed(false); }
     else { this.setDrawer(true); }
   }
 
@@ -1459,7 +1460,8 @@ struct Index {
   }
 
   private beginResize(detail: boolean): void {
-    this.resizeBase = detail ? this.workbench().detailWidth : this.workbench().historyWidth;
+    const layout = this.workbench();
+    this.resizeBase = detail ? layout.detailWidth : layout.historyWidth;
     this.resizeStartPreference = detail ? this.detailPreferredWidth : this.historyPreferredWidth;
     this.resizeCollapsePane = '';
   }
@@ -1558,7 +1560,7 @@ struct Index {
     if (this.detailPaneOpen && active === 'linux' && this.linuxDesk.back()) { return true; }
     if (this.detailPaneOpen && active === 'preview' && this.hasPreview()) { this.closePreview(); return true; }
     if (this.detailPaneOpen && active === 'files' && this.workspaceOpen) { this.workspaceCloseRequest++; return true; }
-    if (this.detailPaneOpen) { this.setDetailPane(false, this.detailTabsAvailable().length === 0); return true; }
+    if (this.detailPaneOpen) { this.setDetailPane(false, !this.hasDetailTabs()); return true; }
     return false;
   }
 
@@ -2043,8 +2045,8 @@ struct Index {
   }
 
   private updateSettingsSearch(value: string): void {
-    const revision = this.settingsSearchRevision;
-    // Defer parent updates until the native input callback returns.
+    const revision = ++this.settingsSearchRevision;
+    // Apply only the last value once the native input callbacks have returned.
     Promise.resolve().then(() => {
       if (revision === this.settingsSearchRevision && this.settingsSearchOpen && this.settingsActive) {
         this.settingsSearchQuery = value;
@@ -2710,10 +2712,10 @@ struct Index {
   @Builder
   executionMenu() {
     Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t('本机'), icon: localDeviceIcon(), selected: !this.remoteChat.device }))
+      MenuItem(materialMenuContent({ label: t('本机'), icon: localDeviceIcon(), selected: !this.remoteChat.device }))
         .id('execute-on-local').onClick(() => this.leaveRemoteChat())
       ForEach(this.deviceGroup.peers, (peer: GroupDevice) => {
-        MenuItem(() => materialMenuContent.bind(this)({
+        MenuItem(materialMenuContent({
           label: this.deviceGroup.online.includes(peer.key) ? peer.name : peer.name + ' · ' + t('离线'),
           icon: deviceFormIcon(peer.form), selected: this.remoteChat.device?.key === peer.key
         })).id('execute-on-peer-' + peer.key).enabled(this.deviceGroup.online.includes(peer.key)).onClick(() => {
@@ -3204,7 +3206,7 @@ struct Index {
       // the Web host keep their state; only the tab strip decides which is shown.
       Stack({ alignContent: Alignment.TopStart }) {
         Column() {
-          if (this.detailOpen() && !this.showDetailContext && !this.detailClosingLauncher && (this.largeScreen || this.workbench().docked) && this.detailTabsAvailable().length > 0) {
+          if (this.detailOpen() && !this.showDetailContext && !this.detailClosingLauncher && (this.largeScreen || this.workbench().docked) && this.hasDetailTabs()) {
             DetailTabs({ tabs: this.detailTabItems(), active: this.currentDetailTab(), showCollapse: this.largeScreen && this.detailCoversChat(),
               compact: !this.workbench().docked && this.windowWidth < 840, touch: !this.desktop,
               showMaximize: this.largeScreen && this.windowWidth >= 840,
@@ -3266,7 +3268,7 @@ struct Index {
               }
             }, (thread: ThreadViewModel) => thread.id)
             AnimatedPage({ visible: this.largeScreen && !this.compactDetailLauncher() && this.detailOpen() &&
-              ((this.detailPaneOpen && (this.showDetailContext || this.detailTabsAvailable().length === 0)) ||
+              ((this.detailPaneOpen && (this.showDetailContext || !this.hasDetailTabs())) ||
                 (this.detailClosing && this.detailClosingLauncher)) }) {
               this.detailLauncher(false)
             }

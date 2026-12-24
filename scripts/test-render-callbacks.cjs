@@ -109,7 +109,7 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     if (key === 'create') editorEvents.push({ text: args[0].text });
     if (key === 'onChange' || key === 'onTextSelectionChange') editorEvents.at(-1)[key] = args[0];
   } });
-  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'composerEditorSize', 'shortDesktopWindow', 'draftEnterType', 'canFollowOutput', 'updateScrollState', 'transcriptAreaChanged', 'messageAreaChanged',
+  const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'composerEditorSize', 'shortDesktopWindow', 'canCompleteDraft', 'draftEnterType', 'canFollowOutput', 'updateScrollState', 'transcriptAreaChanged', 'messageAreaChanged',
     'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
     'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
     TextArea: editor, EnterKeyType: { NEW_LINE: 8 }, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},

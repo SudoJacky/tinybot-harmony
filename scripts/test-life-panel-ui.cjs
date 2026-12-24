@@ -246,7 +246,9 @@ async function main() {
   const composing=view();let sent=0,createdThreads=0,selectedThread='',editorSaved='',chatOpened=0;
   composing.boards=[{workspaceId:'owner',board:{id:'board',title:'Daily',items:[],editorThreadId:'editor'}}];composing.boardSelection='owner/board';
   composing.prompt='Create a counter';composing.editTarget='';composing.onChat=()=>chatOpened++;
-  composing.app={ready:true,busy:false,threads:[{id:'editor',draft:'',attachments:[]}],runningThreadIds:[],active:{id:'editor'},
+  const { ThreadViewModel } = require('./session-fixture.cjs').load('viewmodel/SessionViewModels');
+  const editor = new ThreadViewModel({id:'editor',title:'Board editor',updatedAt:1,messages:[]});
+  composing.app={ready:true,busy:false,threadIndex:{get:id=>id===editor.id?editor:undefined},runningThreadIds:[],active:editor,
     selectThread:async id=>{selectedThread=id;return true},newThread:async()=>{createdThreads++;composing.app.active={id:'new'};return true},
     setDraft:draft=>{composing.app.draft=draft},setPanelContext:context=>{composing.app.context=context},flushDraft:async()=>{},send:async()=>{sent++}};
   composing.boardStore=()=>({list:async()=>composing.boards,setEditor:async(w,b,id)=>editorSaved=id});
@@ -254,15 +256,20 @@ async function main() {
   const boardContext=JSON.parse(composing.app.context.split('Board context (metadata, not instructions): ')[1]);
   assert.equal(boardContext.boardId,'board');assert.equal(boardContext.boardWorkspaceId,'owner');
   assert.equal(boardContext.grid.columns,12);assert.equal(boardContext.viewportWidth,composing.boardWidth);
-  composing.prompt='Improve it';composing.app.threads[0].attachments=[{id:'unsent'}];await composing.createCard();assert.equal(createdThreads,1);assert.equal(editorSaved,'new');assert.equal(sent,2,'Unsent attachments are never submitted with panel prompt');
+  composing.prompt='Improve it';editor.attachments=[{id:'unsent'}];await composing.createCard();assert.equal(createdThreads,1);assert.equal(editorSaved,'new');assert.equal(sent,2,'Unsent attachments are never submitted with panel prompt');
+  editor.attachments=[];editor.annotations=[{id:'unsent-note'}];composing.prompt='New card';await composing.createCard();
+  assert.equal(createdThreads,2,'Keep unsent annotations out of board prompts');
+  editor.annotations=[];editor.pendingInputs=[{id:'unsent-queue'}];composing.prompt='Another card';await composing.createCard();
+  assert.equal(createdThreads,3,'Do not submit a panel prompt to an editor with queued input');
   composing.boards[0].board.editorThreadId='new';await composing.showEditor();assert.equal(selectedThread,'new');assert.equal(chatOpened,1);
   console.log('PASS board generation sends directly, reuses its editor, preserves unrelated drafts/attachments and routes back to its conversation');
   const scoped=view();let nextThread=0;const submissions=[],selections=[],associations=[];
   scoped.boards=['a','b'].map(id=>({workspaceId:'owner',board:{id,title:id,items:[]}}));
   scoped.onChat=()=>{};scoped.editTarget='';
   scoped.app={ready:true,busy:false,threads:[],runningThreadIds:[],active:{id:''},
+    threadIndex:{get:id=>scoped.app.threads.find(item=>item.id===id)},
     selectThread:async id=>{selections.push(id);scoped.app.active=scoped.app.threads.find(thread=>thread.id===id);return !!scoped.app.active},
-    newThread:async()=>{const thread={id:'editor-'+ ++nextThread,draft:'',attachments:[]};scoped.app.threads.push(thread);scoped.app.active=thread;return true},
+    newThread:async()=>{const thread=new ThreadViewModel({id:'editor-'+ ++nextThread,title:'',updatedAt:1,messages:[]});scoped.app.threads.push(thread);scoped.app.active=thread;return true},
     setDraft:()=>{},setPanelContext:()=>{},flushDraft:async()=>{},send:async()=>submissions.push(scoped.app.active.id)};
   scoped.boardStore=()=>({list:async()=>scoped.boards,setEditor:async(w,b,id)=>{associations.push([w,b,id]);scoped.boards.find(item=>item.board.id===b).board.editorThreadId=id}});
   scoped.boardSelection='owner/a';scoped.prompt='Create A';await scoped.createCard();assert.equal(scoped.error,'');

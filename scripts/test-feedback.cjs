@@ -105,7 +105,7 @@ async function checkNativeFiles() {
     '@kit.ImageKit': { image: {
       createImageSource: () => ({ getImageInfo: async () => ({ size: { width: pixels, height: 1 } }),
         createPixelMap: async () => ({ release: async () => releases++ }), release: async () => releases++ }),
-      createImagePacker: () => ({ packing: async (_, options) => { assert.equal(options.format, 'image/jpeg'); return new ArrayBuffer(12); }, release: async () => releases++ })
+      createImagePacker: () => ({ packToData: async (_, options) => { assert.equal(options.format, 'image/jpeg'); return new ArrayBuffer(12); }, release: async () => releases++ })
     } },
     '@kit.ArkTS': { util: { generateRandomUUID: () => `00000000-0000-0000-0000-${String(++sequence).padStart(12, '0')}`,
       TextEncoder: class { encodeInto(text) { return new TextEncoder().encode(text); } },

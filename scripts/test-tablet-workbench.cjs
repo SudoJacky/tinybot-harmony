@@ -218,7 +218,7 @@ const previewActions = [];
 const Page = probe('pages/Index', 'Index', ['hasPreview', 'detailOpen', 'compactDetailLauncher', 'openConversationDetails', 'launcherInset', 'workbench', 'windowChanged', 'openFiles', 'openImageFile', 'openPreview', 'closePreview', 'previewPresenceChanged', 'onBackPress',
   'beginResize', 'resizeHistory', 'resizeDetail', 'endResize', 'openDetailTab', 'removeDetailTab', 'closeDetailTab',
   'workspaceClosed', 'toggleDetailPane', 'currentDetailTab', 'detailTabVisible', 'detailTabsAvailable',
-  'detailTabPresent', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'changeDetailLayout', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
+  'sideChatForTab', 'hasDetailTabs', 'detailTabPresent', 'hideBrowserTab', 'setDetailPane', 'detailGeometry', 'changeDetailLayout', 'toggleDetailMaximized', 'setHistoryCollapsed', 'saveDesktopPaneWidth',
   'saveDetailSelection', 'restoreDetailSelection', 'addFilesTab', 'handleWorkbenchEscape', 'selectDetailTab'],
   { experiencePlan: { action: (...args) => previewActions.push(args) },
     WorkbenchLayout, LAUNCHER_WIDTH: 320, LAUNCHER_GAP: 12, Motion: { desktop: 120, medium: 220, fast: 160 }, KeyType: { Down: 'down' }, KeyCode: { KEYCODE_ESCAPE: 2070 } });
@@ -368,7 +368,21 @@ desktopPrefs.savePanelSelection({ threadId: active.id, tab: 'files' });
 restoredPage.restoreDetailSelection();
 assert.equal(restoredPage.currentDetailTab(), 'files');
 assert.equal(restoredPage.workspaceRequest, 1);
-restoredPage.app = { ...restoredPage.app, sideChats: () => [{ id: 'notes' }] };
+const notes = { id: 'notes', sideChat: true, parentThreadId: restoredPage.app.active.id, records: [], pendingInputs: [] };
+restoredPage.app = { ...restoredPage.app, threadIndex: { get: id => id === 'notes' ? notes : undefined }, runningThreadIds: [] };
+assert.equal(restoredPage.sideChatForTab('side:notes'), notes);
+notes.parentThreadId = 'unrelated';
+assert.equal(restoredPage.detailTabPresent('side:notes'), false);
+notes.parentThreadId = restoredPage.app.active.id;
+for (const contents of [{ historySize: 80 }, { panelContext: 'pending' }, { hasDraft: true }, { pendingInputs: [{}] }]) {
+  let closed = 0;
+  const protectedNotes = { ...notes, ...contents };
+  const closing = Object.assign(new Page(), { ...restoredPage, app: { ...restoredPage.app,
+    threadIndex: { get: () => protectedNotes }, deleteThread: () => assert.fail('Cannot discard a nonempty side chat') },
+    removeDetailTab: () => { closed++; } });
+  closing.closeDetailTab('side:notes');
+  assert.equal(closed, 1);
+}
 restoredPage.detailTabs = ['files', 'side:notes'];
 restoredPage.selectDetailTab('side:notes');
 assert.equal(desktopPrefs.panelSelection().tab, 'side:notes', 'Switching mounted tabs updates the cold-start selection');
@@ -1001,7 +1015,9 @@ assert.ok(chatSource.includes("maskColor: '#33000000'"));
 assert.match(chatSource, /contextSheet\.call\(this\)/);
 console.log('PASS emitted side-panel tabs, launcher entries and modal inset-safe sheets');
 
-const { DesktopCommandItem, desktopCommandResults } = sourceModule('entry/src/main/ets/model/DesktopCommandPalette.ets');
+const { DesktopCommandItem, desktopCommandResults } = sourceModule('entry/src/main/ets/model/DesktopCommandPalette.ets', {
+  require: id => { assert.equal(id, './ThreadSuggestions'); return sourceModule('entry/src/main/ets/model/ThreadSuggestions.ets'); }
+});
 const commands = [new DesktopCommandItem('files', 'Workspace files'), new DesktopCommandItem('settings', 'Settings')];
 commands[0].shortcut = 'Ctrl+Shift+F';
 const threads = [
@@ -1020,6 +1036,21 @@ assert.equal(matches[1].messageId, '', 'Title matches open the conversation');
 assert.equal(matches[2].messageId, 'first', 'Content matches jump to the message');
 assert.equal(matches[2].query, 'workspace');
 assert.equal(matches[2].excerpt, 'Workspace notes');
+const manyChats = Array.from({ length: 1000 }, (_, i) => ({ id: 'chat-' + i, updatedAt: (i * 79) % 29,
+  displayTitle: i >= 980 ? 'Workspace title' : 'Body hit', get messages() { throw Error('Do not hydrate hidden results'); } }));
+const resolved = [];
+const visible = desktopCommandResults(commands, 'workspace', manyChats, [], 'Standalone', thread => {
+  resolved.push(thread.id);
+  return { messageId: 'message-' + thread.id, excerpt: 'Workspace notes' };
+});
+assert.equal(visible.length, 24);
+assert.equal(visible[0].id, 'files');
+assert.deepEqual(Array.from(visible.slice(1, 21), item => item.id), manyChats.slice(-20).map(row => row.id));
+assert.deepEqual(resolved, ['chat-0', 'chat-1', 'chat-2'], 'Only visible body hits need excerpts');
+const recents = desktopCommandResults([], '', manyChats, [], 'Standalone');
+assert.deepEqual(Array.from(recents, item => item.id),
+  manyChats.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6).map(row => row.id));
+assert.equal(manyChats[0].id, 'chat-0', 'Opening recent chats never reorders the sidebar');
 
 const paletteKey = { KEYCODE_ESCAPE: 1, KEYCODE_DPAD_UP: 2, KEYCODE_DPAD_DOWN: 3, KEYCODE_PAGE_UP: 4, KEYCODE_PAGE_DOWN: 5 };
 const inputKeys = { ...paletteKey, KEYCODE_ENTER: 101, KEYCODE_NUMPAD_ENTER: 102 };
@@ -1053,7 +1084,7 @@ for (const [modifiers, afterIme] of [[['Ctrl'], false], [['Shift'], true]]) {
   assert.deepEqual(inputs.splice(0), [['delete', 4, 8], ['insert', '\n', 4]]);
 }
 const enterTypes = { NEW_LINE: 8, Send: 4, Go: 2 };
-const Composer = probe('views/ChatPanel', 'ChatPanel', ['submitDraft', 'draftEnterType', 'editorActive'], { EnterKeyType: enterTypes });
+const Composer = probe('views/ChatPanel', 'ChatPanel', ['submitDraft', 'canCompleteDraft', 'draftEnterType', 'editorActive'], { EnterKeyType: enterTypes });
 const typing = Object.assign(new Composer(), { app: { draft: '你', active: { id: 'a' } }, thread: { id: 'a' },
   desktop: true, commandSearch: true, speechEnabled: true, composerMounted: true, completionCount: () => 0,
   canSend: () => true, chatShortcutsAvailable: () => true, send: () => inputs.push('send') });
@@ -1083,10 +1114,16 @@ typing.completionCount = () => 2;
 typing.completionIndex = 1;
 typing.skillSuggested = () => false;
 typing.referenceSuggested = () => true;
-typing.referenceMatches = () => [{ id: 'a' }, { id: 'b' }];
+let referenceLookups = 0;
+typing.referenceMatches = () => { referenceLookups++; return [{ id: 'a' }, { id: 'b' }]; };
 typing.app.referenceThread = id => inputs.push(id);
 assert.equal(typing.draftEnterType(), enterTypes.Go);
-submit('@'); submit('@', 'a', enterTypes.Go);
+submit('@');
+referenceLookups = 0;
+submit('@', 'a', enterTypes.Go);
+assert.equal(referenceLookups, 1, 'A reference submission resolves its candidates once');
+typing.referenceMatches = () => [];
+submit('@', 'a', enterTypes.Go);
 assert.deepEqual(inputs, ['b'], 'A committed completion must win over a stale send action');
 typing.completionDismissed = '@';
 assert.equal(typing.draftEnterType(), enterTypes.Send);
@@ -1257,7 +1294,7 @@ editor.app.activeWorkspaceId = 'project-one';
 editor.openRequested(); assert.equal(dialogs.length, 1, 'An explicit link to this draft does not ask to discard it');
 assert.equal(rebound, 0);
 editor.ownerProject = false; editor.app.active.id = 'another-chat';
-editor.app.threads = [{ id: 'project-one', displayTitle: 'Original conversation' }];
+editor.app.threadIndex = { get: id => id === 'project-one' ? { id, displayTitle: 'Original conversation' } : undefined };
 assert.equal(editor.showOwner(), true); assert.equal(editor.ownerName(), 'Original conversation');
 assert.equal(editor.previewCaption(), '编辑中 · 未保存 · Original conversation');
 editor.app.activeWorkspaceId = 'project-two';

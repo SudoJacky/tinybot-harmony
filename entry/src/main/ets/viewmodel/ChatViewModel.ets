@@ -25,8 +25,9 @@ import { HubContent, SkillHub } from '../services/SkillHub';
 import { chatTurnInput } from '../services/SessionContext';
 import { InputMode, MAX_INPUT_TEXT } from '../model/PendingInput';
 import { compareThreadOrder, searchMessages, ThreadSearchMatch } from '../model/SessionManagement';
-import { SessionEvent, SessionPhase, SessionState, SettingsToggle, TranscriptUpdate } from '../services/SessionContracts';
+import { SessionEvent, SessionPhase, SessionState, SettingsToggle, ThreadListUpdate, TranscriptUpdate } from '../services/SessionContracts';
 import { SessionService } from '../services/SessionService';
+import { ThreadIndex } from './ThreadIndex';
 import { ProviderEditorViewModel } from './ProviderEditorViewModel';
 import { SkillEditorViewModel } from './SkillEditorViewModel';
 import { ThreadViewModel } from './SessionViewModels';
@@ -59,6 +60,10 @@ interface DraftContextEstimate {
 
 interface DraftContextCache { estimate?: DraftContextEstimate; }
 
+function sameStrings(a: string[], b: string[]): boolean {
+  return a === b || (a.length === b.length && a.every((value, index) => value === b[index]));
+}
+
 @Observed
 export class SettingsViewModel {
   userDocument: string = '';
@@ -83,8 +88,11 @@ export class ChatViewModel {
     return this.requireSession().saveProject(name, instructions, id, folders);
   }
   openProject(projectId: string): Promise<boolean> {
-    const thread = this.threads.filter((item) => item.projectId === projectId && !item.archived)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    let thread: ThreadViewModel | undefined;
+    for (const item of this.threads) {
+      if (item.projectId === projectId && !item.archived && !item.sideChat && !item.subagent &&
+        (!thread || item.updatedAt > thread.updatedAt)) { thread = item; }
+    }
     return thread ? this.selectThread(thread.id) : this.newThread(projectId);
   }
   productivity: ProductivityData = defaultProductivity();
@@ -140,13 +148,16 @@ export class ChatViewModel {
   draftAnnotations: FileAnnotation[] = [];
   contextTokens: number = 0;
   contextItems: ContextTokenItem[] = [];
+  private contextReader?: () => ContextTokenItem[];
   private readonly draftContextCache: DraftContextCache = {};
   contextSource: string = 'estimate';
   contextStatus: string = '';
   visibleMessageCount: number = 60;
   historyWindowEnd: number = 0;
   config: ModelConfig = defaultConfig();
-  threads: ThreadViewModel[] = [];
+  threadIndex: ThreadIndex = new ThreadIndex([]);
+  get threads(): ThreadViewModel[] { return this.threadIndex.threads; }
+  set threads(threads: ThreadViewModel[]) { this.threadIndex = new ThreadIndex(threads); }
   private threadListCache: ThreadListCache = { query: '', archived: false, revision: 0, lists: new Map(), matches: new Map() };
   private searchRevision: number = 0;
   historyStatusRevision: number = 0;
@@ -188,15 +199,8 @@ export class ChatViewModel {
       }
       this.projectState(event.state);
       if (event.data) { this.projectData(event.data); }
-      if (event.threadUpdates && event.activeThreadId) {
-        for (const data of event.threadUpdates) {
-          if (this.threads.some((thread) => thread.id === data.id)) { this.projectThread(data); }
-          else {
-            this.threads = [new ThreadViewModel(data)].concat(this.threads);
-            this.threadListCache.lists.clear(); this.threadListCache.results = undefined;
-          }
-        }
-        this.projectSelection(event.activeThreadId);
+      if (event.threadList && event.activeThreadId) {
+        this.projectThreadList(event.threadList, event.activeThreadId);
       }
       if (event.kind === 'selection' && event.threadId) { this.projectSelection(event.threadId); }
       if (event.preferences) {
@@ -211,9 +215,9 @@ export class ChatViewModel {
       }
       if (event.modelSelection) {
         const selection = event.modelSelection;
-        const ids = new Set(selection.threadIds);
-        for (const thread of this.threads) {
-          if (!ids.has(thread.id)) { continue; }
+        for (const id of selection.threadIds) {
+          const thread = this.threadIndex.get(id);
+          if (!thread) { continue; }
           if (selection.model) { thread.modelRef = selection.model; }
           thread.reasoningEffort = selection.reasoning || 'default';
         }
@@ -222,7 +226,8 @@ export class ChatViewModel {
       }
       if (event.thread) { this.projectThread(event.thread, event.transcript); }
       // An evicted thread used to be searched in memory and may be absent from every cached result.
-      if (event.data || (event.thread?.deferredHistory && event.transcript?.start === 0 && !event.transcript.messages.length)) {
+      if (event.data || event.threadList?.added?.some((thread) => thread.deferredHistory !== undefined) ||
+        (event.thread?.deferredHistory && event.transcript?.start === 0 && !event.transcript.messages.length)) {
         this.historyMatches.clear();
         const query = this.historyQuery;
         this.stopHistorySearch();
@@ -232,7 +237,7 @@ export class ChatViewModel {
       }
       if (event.kind === 'draft') {
         const draft = event.content || '';
-        const thread = this.threads.find((item) => item.id === event.threadId);
+        const thread = this.threadIndex.get(event.threadId);
         if (thread) {
           const prior = thread.hasDraft;
           if (draft !== thread.draft) { this.invalidateSearch(thread.id); }
@@ -244,7 +249,7 @@ export class ChatViewModel {
       let activeStreamChanged = false;
       for (const update of event.stream || []) {
         const isActive = update.threadId === this.active.id;
-        const thread = isActive ? this.active : this.threads.find((item) => item.id === update.threadId);
+        const thread = isActive ? this.active : this.threadIndex.get(update.threadId);
         if (!thread) { continue; }
         if (thread.updateStream(update.messageId, update.step, update.content, update.stepContent, update.reasoningContent)) {
           this.invalidateSearch(thread.id);
@@ -252,11 +257,11 @@ export class ChatViewModel {
         if (isActive) { activeStreamChanged = true; }
       }
       if (event.kind === 'message' && event.message) {
-        const thread = this.threads.find((thread) => thread.id === event.threadId);
+        const thread = this.threadIndex.get(event.threadId);
         thread?.updateMessage(event.message);
       }
       if (event.kind === 'tool' && event.tool) {
-        const thread = this.threads.find((item) => item.id === event.threadId);
+        const thread = this.threadIndex.get(event.threadId);
         thread?.updateMessageTool(event.messageId, event.step || 0, event.tool, event.parentToolCallId);
       }
       const activeOutputChanged = (!event.threadId || event.threadId === this.active.id) &&
@@ -264,17 +269,49 @@ export class ChatViewModel {
       if (activeStreamChanged || activeOutputChanged) { this.outputs.get(this.active.id)?.(); }
     } finally { if (Diagnostics.recording) { Diagnostics.end('viewmodel.project', diagnosticMark); } }
   }
+  private projectThreadList(change: ThreadListUpdate, activeThreadId: string): void {
+    if (change.projects) { this.projects = change.projects; }
+    if (change.parent) { this.projectThread(change.parent); }
+    if (change.archive) {
+      for (const id of change.archive.ids) {
+        const thread = this.threadIndex.get(id);
+        if (thread) { thread.archived = change.archive.archived; }
+      }
+    }
+    let threads = this.threads;
+    if (change.removed) {
+      const removed = new Set(change.removed);
+      threads = threads.filter((thread) => !removed.has(thread.id));
+      for (const id of removed) {
+        this.threadListCache.matches.delete(id);
+        this.historyMatches.forEach((matches) => { matches.delete(id); });
+      }
+    }
+    if (change.added) {
+      const added = change.added.map((data) => new ThreadViewModel(data));
+      threads = change.append ? threads.concat(added) : added.concat(threads);
+    }
+    if (change.removed || change.added || change.archive) {
+      this.invalidateThreadList();
+      if (threads !== this.threads) { this.threads = threads; }
+    }
+    if (this.active.id !== activeThreadId) { this.projectSelection(activeThreadId); }
+  }
+  private invalidateThreadList(): void {
+    this.threadListCache.lists.clear();
+    this.threadListCache.results = undefined;
+    if (this.threadListCache.query) { this.searchRevision++; }
+  }
   private projectThread(data: ThreadData, transcript?: TranscriptUpdate): void {
-    const position = this.threads.findIndex((item) => item.id === data.id);
-    if (position < 0) { throw new Error('Thread update has no matching conversation: ' + data.id); }
-    const view = this.threads[position];
-    const moveToFront = transcript?.moveToFront === true && position > 0;
+    const view = this.threadIndex.get(data.id);
+    if (!view) { throw new Error('Thread update has no matching conversation: ' + data.id); }
+    const moveToFront = transcript?.moveToFront === true && view !== this.threads[0];
+    const familyChanged = view.parentThreadId !== data.parentThreadId || view.sideChat !== (data.sideChatContext !== undefined) ||
+      view.subagent?.rootId !== data.subagent?.rootId;
     if (moveToFront || view.title !== data.title || view.pinned !== (data.pinned === true) ||
       view.archived !== (data.archived === true) || view.updatedAt !== data.updatedAt ||
-      view.projectId !== data.projectId || view.sideChat !== (data.sideChatContext !== undefined)) {
-      this.threadListCache.lists.clear();
-      this.threadListCache.results = undefined;
-      if (this.threadListCache.query) { this.searchRevision++; }
+      view.projectId !== data.projectId || familyChanged) {
+      this.invalidateThreadList();
     }
     const queue = data.pendingInputs || [];
     const hadDraft = view.hasDraft;
@@ -291,6 +328,7 @@ export class ChatViewModel {
     if (hadDraft !== view.hasDraft || hadQueue !== (view.pendingInputs.length > 0)) { this.historyStatusRevision++; }
     if (transcript) { view.updateTranscript(transcript); }
     if (moveToFront) { this.threads = [view].concat(this.threads.filter((item) => item !== view)); }
+    else if (familyChanged) { this.threadIndex = new ThreadIndex(this.threads); }
     if (view === this.active) {
       this.draft = view.draft;
       if (this.draftAnnotations.length || view.annotations.length) { this.draftAnnotations = view.annotations; }
@@ -303,38 +341,38 @@ export class ChatViewModel {
     this.canNavigate = state.canNavigate === true;
     this.memoryReviewRunning = state.memoryReviewRunning === true;
     const running = state.runningThreadIds || [];
-    if (running.join(',') !== this.runningThreadIds.join(',')) { this.runningThreadIds = running; }
+    if (!sameStrings(running, this.runningThreadIds)) { this.runningThreadIds = running; }
     this.phase = state.phase;
     this.ready = state.ready; this.loading = state.phase === 'loading'; this.busy = state.phase !== 'idle';
     this.generating = state.phase === 'running' || state.phase === 'compacting';
     this.acceptingSteering = state.acceptingSteering; this.error = state.error; this.saveError = state.saveError;
     const warnings = state.compatibilityWarnings || [];
-    if (JSON.stringify(warnings) !== JSON.stringify(this.compatibilityWarnings)) { this.compatibilityWarnings = warnings; }
+    if (!sameStrings(warnings, this.compatibilityWarnings)) { this.compatibilityWarnings = warnings; }
     this.contextStatus = state.contextStatus; this.contextTokens = state.contextTokens;
-    // Retain the observed context array across updates with the same contents.
-    const items = state.contextBreakdown || [];
+    this.contextSource = state.contextSource || 'estimate';
+    if (this.contextReader === state.readContextItems) { return; }
+    const items = state.readContextItems?.() || [];
+    this.contextReader = state.readContextItems;
+    // A recalculated estimate can still have the same rows. Keep the observed array in that case.
     if (items.length !== this.contextItems.length || items.some((item, index) => {
       const previous = this.contextItems[index];
       return item.id !== previous.id || item.kind !== previous.kind || item.tokens !== previous.tokens ||
         item.messageId !== previous.messageId || item.step !== previous.step || item.name !== previous.name;
     })) { this.contextItems = items; }
-    this.contextSource = state.contextSource || 'estimate';
   }
   private projectData(data: AppData): void {
     this.projects = data.projects || [];
     this.productivity = data.productivity || defaultProductivity();
     this.config = data.config; this.extensions = data.extensions || defaultExtensions(); this.providerProfiles = data.providerProfiles || [];
-    const existing = new Map<string, ThreadViewModel>();
-    for (const thread of this.threads) { existing.set(thread.id, thread); }
     this.threads = data.threads.map((thread) => {
-      const view = existing.get(thread.id);
+      const view = this.threadIndex.get(thread.id);
       if (view) { view.update(thread); return view; }
       return new ThreadViewModel(thread);
     });
     this.projectSelection(data.activeThreadId);
   }
   private projectSelection(id: string): void {
-    const active = this.threads.find((thread) => thread.id === id);
+    const active = this.threadIndex.get(id);
     if (active) {
       if (this.active.id !== active.id) { this.visibleMessageCount = 60; this.historyWindowEnd = 0; this.clearMessageLocation(); }
       this.active = active; this.draft = active.draft;
@@ -486,7 +524,7 @@ export class ChatViewModel {
   async openMemorySource(memory: MemoryEntry): Promise<void> {
     const threadId = memory.sourceThreadId;
     const messageId = memory.sourceMessageId;
-    const thread = this.threads.find((item) => item.id === threadId);
+    const thread = this.threadIndex.get(threadId);
     if (!thread || !threadId || !messageId) { throw new Error(t('来源消息已不存在。')); }
     // Check the active version before changing chats. Older versions may have
     // retained a memory whose original turn is no longer on the visible path.
@@ -572,7 +610,7 @@ export class ChatViewModel {
     return this.requireSession().addFileAnnotations(threadId, path, version, inputs);
   }
   referenceThread(id: string): Promise<boolean> { return this.requireSession().referenceThread(id); }
-  sideChats(): ThreadViewModel[] { return this.threads.filter((thread) => thread.sideChat && thread.parentThreadId === this.active.id); }
+  sideChats(): ThreadViewModel[] { return this.threadIndex.sideChats(this.active.id); }
   createSideChat(parentId: string): Promise<string> { return this.requireSession().createSideChat(parentId); }
   sendSideChat(id: string): Promise<void> { return this.requireSession().sendSideChat(id); }
   stopSideChat(id: string): Promise<void> { return this.requireSession().stop(undefined, id); }

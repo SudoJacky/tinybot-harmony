@@ -85,7 +85,7 @@ export default function extensionTests(): void {
       expect(explicitSkill('/skill:summarize https://example.com')).assertEqual('summarize');
       expect(explicitSkill('解释 /skill:summarize')).assertEqual('');
       rejects(() => { parseSkill('普通说明'); }, '元数据');
-      rejects(() => { parseSkill(DOCUMENT.replace('name: summarize', 'name: ../escape')); }, 'name');
+      rejects(() => { parseSkill(DOCUMENT.replace('name: summarize', 'name: ../escape')); }, '技能名');
       rejects(() => { parseSkill(DOCUMENT.replace('description:', 'name: duplicate\ndescription:')); }, '重复');
       rejects(() => { parseSkill(DOCUMENT.replace('description: 总结网页和资料', 'description: {nested: value}')); }, 'YAML');
     });

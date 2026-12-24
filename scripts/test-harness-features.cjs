@@ -37,7 +37,7 @@ const { TransientProviderError, httpProviderError } = from('services/providers/P
 const { emptyData, parseAppData, requestHistory } = from('model/Conversation');
 const { validateSteps, stepMessages } = from('model/Agent');
 const { PresentTools } = from('services/PresentTools');
-const { deliveredFiles, latestImageDelivery } = from('model/Deliverables');
+const { deliveredFiles, latestImageDelivery, recentDeliveries } = from('model/Deliverables');
 const { ReferenceTools } = from('services/ReferenceTools');
 const { captureThreadReference, referenceContext } = from('model/ThreadReferences');
 const { defaultSearchConfig, deepSeekSearchProfiles, searchCredentialAlias, validateSearchConfig } = from('model/WebSearch');
@@ -132,6 +132,12 @@ async function main() {
   const step = { content: '', tools: [{ call: call('present_files', {}), status: 'complete', output: result }] };
   assert.deepEqual(plain(deliveredFiles([step])), [{ path: 'report.md', description: 'Report' }]);
   assert.equal(deliveredFiles([{ ...step, tools: [{ ...step.tools[0], status: 'failed' }] }]).length, 0);
+  const delivery = (...paths) => ({ steps: [{ ...step, tools: [{ ...step.tools[0],
+    output: JSON.stringify({ files: paths.map(path => ({ path })) }) }] }] });
+  const older = { get steps() { throw Error('Reached older messages after filling the recent file list'); } };
+  const recent = recentDeliveries([older, delivery('a', 'c', 'd', 'old'), delivery('b', 'a', 'b')]);
+  assert.deepEqual(Array.from(recent, file => file.path), ['b', 'a', 'c', 'd']);
+  assert.equal(recentDeliveries([older, ...Array(12).fill({})]).length, 0, 'Recent files respect the history window');
   await assert.rejects(present.execute(call('present_files', { files: [{ path: '../secret' }] }), new Cancellation()));
   await assert.rejects(present.execute(call('present_files', { files: [{ path: 'report.md' }, { path: 'missing' }] }), new Cancellation()), /missing/);
   const saved = emptyData(); const chat = thread(); chat.messages[1].steps = [step]; saved.threads = [chat]; saved.activeThreadId = chat.id;

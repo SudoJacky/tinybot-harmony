@@ -11,7 +11,7 @@ export function memoryLabel(app: ChatViewModel, threadId: string, projectId?: st
   if (projectId) { return t('项目 · {0}', [app.projects.find((p) => p.id === projectId)?.name || t('未知项目')]); }
   if (!threadId) { return t('所有对话'); }
   if (threadId === app.active.id) { return t('仅本对话'); }
-  return t('对话 · {0}', [app.threads.find((chat) => chat.id === threadId)?.displayTitle.slice(0, 12) || t('其他对话')]);
+  return t('对话 · {0}', [app.threadIndex.get(threadId)?.displayTitle.slice(0, 12) || t('其他对话')]);
 }
 
 @Component

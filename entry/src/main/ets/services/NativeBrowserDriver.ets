@@ -88,7 +88,7 @@ export class NativeBrowserDriver implements BrowserDriver {
     if (this.touchStart && point) {
       // Remember the whole gesture: a drag back to its origin is still a drag.
       if (event.touches.length > 1 || point.id !== this.touchStart.id ||
-        Math.hypot(point.screenX - this.touchStart.screenX, point.screenY - this.touchStart.screenY) > 8) {
+        Math.hypot(point.windowX - this.touchStart.windowX, point.windowY - this.touchStart.windowY) > 8) {
         this.touchMoved = true;
       }
     }

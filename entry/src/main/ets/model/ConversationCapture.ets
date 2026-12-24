@@ -113,6 +113,17 @@ export class ConversationCapture {
   forget(id: string): void { this.captured.delete(id); }
 
   captureRecords(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): CapturedRecords {
+    return this.captureRows(data, changedThreadIds, checkpoints, false);
+  }
+
+  // A partial snapshot is safe only against the same committed membership and order.
+  captureUpdates(data: AppData, order: string[], changedThreadIds: string[], checkpoints?: ThreadCheckpoint[]): CapturedRecords | undefined {
+    if (order.length !== data.threads.length || data.threads.some((thread, i) => thread.id !== order[i])) { return undefined; }
+    return this.captureRows(data, changedThreadIds, checkpoints, true);
+  }
+
+  private captureRows(data: AppData, changedThreadIds: string[] | undefined, checkpoints: ThreadCheckpoint[] | undefined,
+    updatesOnly: boolean): CapturedRecords {
     const changed = changedThreadIds === undefined ? undefined : new Set(changedThreadIds);
     const byThread = new Map<string, ThreadCheckpoint>();
     for (const checkpoint of checkpoints || []) { byThread.set(checkpoint.threadId, checkpoint); }
@@ -120,10 +131,12 @@ export class ConversationCapture {
     for (const thread of data.threads) {
       const previous = this.captured.get(thread.id);
       const loaded = previous?.deferredHistory !== undefined && thread.deferredHistory === undefined;
-      threads.set(thread.id, previous && changed && !changed.has(thread.id) && !loaded ? previous :
-        new CapturedThread(thread, previous, byThread.get(thread.id)));
+      if (previous && changed && !changed.has(thread.id) && !loaded) {
+        if (!updatesOnly) { threads.set(thread.id, previous); }
+      } else { threads.set(thread.id, new CapturedThread(thread, previous, byThread.get(thread.id))); }
     }
-    this.captured = threads;
+    if (updatesOnly) { threads.forEach((thread, id) => { this.captured.set(id, thread); }); }
+    else { this.captured = threads; }
     const header = metadataJson(data, 'threads').slice(0, -1) + ',"threads":[]}';
     return { header: header, threads: threads };
   }

@@ -65,4 +65,9 @@ function createEtsLoader({ decorators = false, globals = {}, kits = {}, transfor
   };
 }
 
-module.exports = { loader, get ts() { return compiler(); }, compileModule, compileScript, createEtsLoader };
+// Emitted ArkUI builders read menu parameters lazily from their owning component.
+function makeBuilderParameterProxy(_name, getters) {
+  return new Proxy({}, { get: (_, key) => getters[key]?.() });
+}
+
+module.exports = { makeBuilderParameterProxy, loader, get ts() { return compiler(); }, compileModule, compileScript, createEtsLoader };

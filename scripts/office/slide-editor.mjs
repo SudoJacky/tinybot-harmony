@@ -429,7 +429,8 @@ export function buildSlideEditor(view) {
         const previous = new Map(data.slides.map((item) => [item.id, item]));
         data.slides = ids.map((id, index) => previous.get(id) ?? readPptxPreview(nextEntries, base.main, index));
         page = forward ? anchor + 1 : (current >= 0 ? current : anchor);
-        replacedSlides = [...previous.values()].filter((item) => !ids.includes(item.id));
+        const retained = new Set(ids);
+        replacedSlides = [...previous.values()].filter((item) => !retained.has(item.id));
         rebuilt = true;
       } else {
         page = data.slides.findIndex((item) => item.id === edit.slideId);

@@ -233,7 +233,7 @@ export struct WorkspacePanel {
 
   private ownerName(): string {
     const name = this.ownerProject ? this.app.projects.find(project => project.workspaceId === this.ownerWorkspaceId)?.name :
-      this.app.threads.find(thread => thread.id === this.ownerWorkspaceId)?.displayTitle;
+      this.app.threadIndex.get(this.ownerWorkspaceId)?.displayTitle;
     return name || this.workspaceTitle;
   }
 
@@ -1049,19 +1049,19 @@ export struct WorkspacePanel {
           .onClick(() => this.onLinuxInput(this.selected))
       }
       if (this.menuFileActions()) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('分享'), icon: $r('sys.symbol.share') })).id('workspace-share')
+        MenuItem(materialMenuContent({ label: t('分享'), icon: $r('sys.symbol.share') })).id('workspace-share')
           .onClick(() => this.fileAction('share', this.selected))
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('导出'), icon: $r('sys.symbol.square_and_arrow_down') })).id('workspace-export')
+        MenuItem(materialMenuContent({ label: t('导出'), icon: $r('sys.symbol.square_and_arrow_down') })).id('workspace-export')
           .onClick(() => this.fileAction('export', this.selected))
       }
       if (this.baseline?.existed) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('导出修改前备份') })).id('workspace-export-backup')
+        MenuItem(materialMenuContent({ label: t('导出修改前备份') })).id('workspace-export-backup')
           .enabled(!this.locked()).onClick(() => this.exportBaseline())
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('恢复原版') })).id('workspace-restore')
+        MenuItem(materialMenuContent({ label: t('恢复原版') })).id('workspace-restore')
           .enabled(!this.locked() && this.previewError.length === 0).onClick(() => this.confirmRestore())
       }
       if (this.menuFileActions()) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('删除'), icon: $r('sys.symbol.trash'), danger: true })).id('workspace-delete')
+        MenuItem(materialMenuContent({ label: t('删除'), icon: $r('sys.symbol.trash'), danger: true })).id('workspace-delete')
           .onClick(() => this.confirmDelete(this.selected))
       }
     }

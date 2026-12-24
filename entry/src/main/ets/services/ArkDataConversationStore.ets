@@ -42,9 +42,13 @@ export async function savedProviderProfiles(db: ArkDataRecords): Promise<Provide
   return profiles;
 }
 
-function appIndex(snapshot: CapturedRecords): string {
-  const index: ConversationIndex = { metadata: snapshot.header, threadIds: Array.from(snapshot.threads.keys()) };
-  return JSON.stringify(index);
+function appIndex(snapshot: CapturedRecords, order?: string[]): ConversationIndex {
+  return { metadata: snapshot.header, threadIds: order || Array.from(snapshot.threads.keys()) };
+}
+
+function sameIndex(a: ConversationIndex | undefined, b: ConversationIndex): boolean {
+  return !!a && a.metadata === b.metadata && (a.threadIds === b.threadIds ||
+    (a.threadIds.length === b.threadIds.length && a.threadIds.every((id, i) => id === b.threadIds[i])));
 }
 
 function threadManifest(metadata: string, count: number, legacyTeams?: boolean): string {
@@ -131,7 +135,7 @@ function decodeHistory(ids: string[], rows: Map<string, string>): MessageData[] 
 }
 
 export function conversationRecords(snapshot: CapturedRecords): StoredRecord[] {
-  const records: StoredRecord[] = [{ scope: 'app', id: 'index', text: appIndex(snapshot) }];
+  const records: StoredRecord[] = [{ scope: 'app', id: 'index', text: JSON.stringify(appIndex(snapshot)) }];
   snapshot.threads.forEach((thread, id) => { threadChanges(records, id, thread); });
   return records;
 }
@@ -140,7 +144,7 @@ export class ArkDataConversationStore implements SessionRepository {
   private database: () => Promise<ArkDataRecords>;
   private capture: ConversationCapture = new ConversationCapture();
   private saved: Map<string, SavedThread> = new Map();
-  private index: string = '';
+  private index?: ConversationIndex;
   private pending: Promise<void> = Promise.resolve();
   private failed: boolean = false;
   private saving: number = 0;
@@ -337,41 +341,48 @@ export class ArkDataConversationStore implements SessionRepository {
       }
     }
     const loaded = normalizeAppData(data, deferHistory);
-    this.index = raw; this.saved = saved;
+    this.index = index; this.saved = saved;
     this.capture.clear(); this.failed = false;
     return loaded;
   }
 
   save(data: AppData, changedThreadIds?: string[], checkpoints?: ThreadCheckpoint[]): Promise<void> {
     if (this.failed) { this.capture.clear(); }
-    const snapshot = this.capture.captureRecords(data, this.failed ? undefined : changedThreadIds, this.failed ? undefined : checkpoints);
+    // An in-flight commit can still fail. Queued saves must be self-contained.
+    const order = !this.failed && !this.saving ? this.index?.threadIds : undefined;
+    const updates = order && changedThreadIds ? this.capture.captureUpdates(data, order, changedThreadIds, checkpoints) : undefined;
+    const snapshot = updates || this.capture.captureRecords(data, this.failed ? undefined : changedThreadIds, this.failed ? undefined : checkpoints);
+    const index = appIndex(snapshot, updates ? order : undefined);
     this.saving++;
     this.failed = false;
     const result = this.pending.then(async () => {
       const db = await this.database();
-      const index = appIndex(snapshot);
       const changes: StoredRecord[] = [];
-      if (index !== this.index) { changes.push({ scope: 'app', id: 'index', text: index }); }
+      if (!sameIndex(this.index, index)) { changes.push({ scope: 'app', id: 'index', text: JSON.stringify(index) }); }
       const next = new Map<string, SavedThread>();
       snapshot.threads.forEach((thread, id) => { next.set(id, threadChanges(changes, id, thread, this.saved.get(id))); });
-      for (const id of this.saved.keys()) {
-        if (next.has(id)) { continue; }
-        const before = this.saved.get(id)!;
-        changes.push({ scope: 'thread', id: id });
-        if (before.hasOrder) { changes.push({ scope: MESSAGE_ORDER_SCOPE, id: id }); }
-        if (!before.legacy) {
-          if (before.unreadCount !== undefined) {
-            const ids = before.legacyIds ?? parseMessageOrder(before.order ?? await db.read(MESSAGE_ORDER_SCOPE, id), before.unreadCount);
-            for (const key of ids) { changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key }); }
-          } else {
-            (before.capture?.messages || before.messages)?.forEach((_text, key) => {
-              changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key });
-            });
+      if (!updates) {
+        for (const id of this.saved.keys()) {
+          if (next.has(id)) { continue; }
+          const before = this.saved.get(id)!;
+          changes.push({ scope: 'thread', id: id });
+          if (before.hasOrder) { changes.push({ scope: MESSAGE_ORDER_SCOPE, id: id }); }
+          if (!before.legacy) {
+            if (before.unreadCount !== undefined) {
+              const ids = before.legacyIds ?? parseMessageOrder(before.order ?? await db.read(MESSAGE_ORDER_SCOPE, id), before.unreadCount);
+              for (const key of ids) { changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key }); }
+            } else {
+              (before.capture?.messages || before.messages)?.forEach((_text, key) => {
+                changes.push({ scope: MESSAGE_SCOPE_PREFIX + id, id: key });
+              });
+            }
           }
         }
       }
       await db.commit(changes);
-      this.index = index; this.saved = next;
+      this.index = index;
+      if (updates) { next.forEach((thread, id) => { this.saved.set(id, thread); }); }
+      else { this.saved = next; }
       if (changes.some(record => record.scope.startsWith(MESSAGE_SCOPE_PREFIX))) { this.scheduleHistoryIndex(); }
     }).finally(() => { this.saving--; });
     this.pending = result.catch(() => { this.failed = true; });

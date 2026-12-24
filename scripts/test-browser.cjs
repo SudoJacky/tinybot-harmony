@@ -404,7 +404,7 @@ const watchdog = setTimeout(() => { throw Error('Browser session tests did not f
     const { NativeBrowserDriver } = load(path.join(root, 'main/ets/services/NativeBrowserDriver'));
     const driver = new NativeBrowserDriver(f.browser);
     const touch = (type, x, y, count = 1, id = 1) => driver.userTouch({ type,
-      changedTouches: [{ id, screenX: x, screenY: y }], touches: Array.from({ length: count }, (_, i) => ({ id: i + 1 })) });
+      changedTouches: [{ id, windowX: x, windowY: y }], touches: Array.from({ length: count }, (_, i) => ({ id: i + 1 })) });
     touch(TouchType.Down, 100, 100);
     assert.equal(f.browser.paused, false, 'Pressing down to begin viewing must not take control');
     touch(TouchType.Move, 100, 150); touch(TouchType.Move, 100, 100); touch(TouchType.Up, 100, 100);

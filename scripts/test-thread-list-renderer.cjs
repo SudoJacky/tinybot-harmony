@@ -62,7 +62,11 @@ const globals = { exports: {}, ViewPU, ObservedObject: { GetRawObject: value => 
   ListItemGroup: { create(options) { if (initial) { groups.add(current); options.header(); } }, pop() {} },
   Text: new Proxy({}, { get: (_, key) => key === 'create' ? value => {
     texts.set(current, value);
-    if (activeMenu !== undefined) menuItems.get(activeMenu).content = value;
+    if (activeMenu !== undefined) {
+      // ArkUI tracks the label on the child Text, which can refresh without remounting MenuItem.
+      const textId = current;
+      menuItems.set(activeMenu, { get content() { return texts.get(textId); } });
+    }
   } : () => {} }) };
 for (const name of ['ForEach','If','ListItem','Row','Stack','SymbolGlyph','Image','Button','Menu','MenuItem','__Common__']) globals[name] = noop;
 globals.MenuItem = new Proxy({}, { get: (_, key) => key === 'create' ? value => {
@@ -79,10 +83,11 @@ globals.Checkbox = new Proxy({}, { get: (_, key) => key === 'select' ? value => 
 // Execute the actual emitted custom content: a no-op stub would hide a missing Builder receiver.
 const menuSource = fs.readFileSync(path.join(path.dirname(emitted), '../common/MaterialMenu.ts'), 'utf8');
 vm.runInNewContext(compileModule(menuSource), globals);
+globals.makeBuilderParameterProxy = require('./arkts-test.cjs').makeBuilderParameterProxy;
 globals.materialMenuContent = globals.exports.materialMenuContent;
 const names = ['filtered','grouped','matchesFilter','threadProject','sections','section','sectionThreads','sectionTitle','groupOpen','visibleCount','onActivePath','lastBranch','loadMore','toggleGroup','sectionHeader','projectActions',
   'updateQuery','setScope','cloudPickerDisabled','loadWebDavConnections','openCloudPicker','projectSheetDisappeared',
-  'locked','endSelection','selectThread','allSelected','selectAll','archiveSelected','confirmDeleteSelected'];
+  'locked','endSelection','selectThread','allSelected','selectAll','canChangeSelected','archiveSelected','confirmDeleteSelected'];
 const menuGeometry = tree.statements.filter(node => ts.isVariableStatement(node) &&
   node.declarationList.declarations.some(decl => ['THREAD_ROW_HEIGHT', 'ROW_MENU_SIZE', 'ROW_MENU_RIGHT_INSET'].includes(decl.name.getText(tree))));
 vm.runInNewContext(compileScript(`${menuGeometry.map(node => node.getText(tree)).join('\n')}
@@ -123,7 +128,7 @@ globals.MAX_PROJECT_SHARED_FOLDERS = load('model/SharedFolders').MAX_PROJECT_SHA
   } });
   const sidebar = Object.assign(new globals.exports.Sidebar(), { app: observedApp, appearance: { fontFamily: 'system' }, query: '', archived: false,
     projectFilter: null, visibleCounts: {}, collapsedProjects: [] });
-  sidebar.selecting = false; sidebar.selectedIds = [];
+  sidebar.selecting = false; sidebar.selectedIds = new Set();
   sidebar.mount(); const groupIds = [...groups];
   assert.ok(![...texts.values()].includes('3'), 'Project headers omit conversation counts');
   const rowListId = [...lists].find(([, ids]) => ids.includes('one'))[0];
@@ -272,22 +277,34 @@ globals.MAX_PROJECT_SHARED_FOLDERS = load('model/SharedFolders').MAX_PROJECT_SHA
   batchData.activeThreadId = 'batch-0';
   const batch = new Fixture(batchData), batchApp = new ChatViewModel(); await batchApp.initialize(batch.session);
   const selection = Object.assign(new globals.exports.Sidebar(), { app: batchApp, appearance: { fontFamily: 'system' }, query: '', archived: false, projectFilter: null,
-    selecting: true, selectedIds: [], visibleCounts: {}, collapsedProjects: [''] });
+    selecting: true, selectedIds: new Set(), visibleCounts: {}, collapsedProjects: [''] });
+  const filterBatch = selection.filtered.bind(selection);
+  let filterCalls = 0;
+  selection.filtered = () => { filterCalls++; return filterBatch(); };
   selection.selectAll();
-  assert.equal(selection.selectedIds.length, 25, 'Select all includes collapsed groups and unloaded rows');
-  selection.selectAll(); assert.equal(selection.selectedIds.length, 0);
+  assert.equal(filterCalls, 1, 'Select all uses one filtered result');
+  assert.equal(selection.selectedIds.size, 25, 'Select all includes collapsed groups and unloaded rows');
+  selection.selectedIds.delete('batch-0'); selection.selectedIds.add('outside-filter');
+  assert.equal(selection.allSelected(), false, 'Equal counts alone do not imply full membership');
+  selection.selectedIds.delete('outside-filter'); selection.selectedIds.add('batch-0');
+  selection.selectAll(); assert.equal(selection.selectedIds.size, 0);
   selection.query = 'Match'; selection.selectAll();
   assert.deepEqual(Array.from(selection.selectedIds), ['batch-0', 'batch-1'], 'Select all respects search');
   const selectionRow = Object.assign(new globals.exports.RowProbe(), { app: batchApp, appearance: { fontFamily: 'system' }, thread: batchApp.threads[0], selecting: true,
     onSelectionChanged: value => selection.selectThread('batch-0', value) });
-  Object.defineProperty(selectionRow, 'selected', { get() { if (current !== undefined) readers.add(current); return selection.selectedIds.includes('batch-0'); } });
+  Object.defineProperty(selectionRow, 'selected', { get() { if (current !== undefined) readers.add(current); return selection.selectedIds.has('batch-0'); } });
   selectionRow.mountSelection(); assert.equal(checkboxSelected, true);
   await selectionRow.selectFromRow(); selectionRow.flush();
   assert.equal(checkboxSelected, false, 'Tapping a selected row updates its retained checkbox');
   assert.equal(batchApp.active.id, 'batch-0', 'Selection never navigates away');
   checkboxChange(true); selectionRow.flush(); assert.equal(checkboxSelected, true);
+  batchApp.runningThreadIds = ['batch-0'];
+  assert.equal(selection.canChangeSelected(), false);
   await selection.archiveSelected();
-  assert.equal(selection.selecting, false); assert.equal(selection.selectedIds.length, 0);
+  assert.equal(selection.selectedIds.size, 2);
+  batchApp.runningThreadIds = [];
+  await selection.archiveSelected();
+  assert.equal(selection.selecting, false); assert.equal(selection.selectedIds.size, 0);
   assert.equal(batchApp.filteredThreads('Match', false).length, 0);
   assert.equal(batchApp.filteredThreads('Match', true).length, 2);
   assert.ok(!['batch-0', 'batch-1'].includes(batchApp.active.id));

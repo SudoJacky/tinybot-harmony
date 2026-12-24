@@ -1,5 +1,6 @@
 import { ProjectData } from './Project';
 import { ThreadSearchMatch } from './SessionManagement';
+import { recentThreads } from './ThreadSuggestions';
 import { ThreadViewModel } from '../viewmodel/SessionViewModels';
 
 export type DesktopCommand = 'new-chat' | 'standalone' | 'history' | 'files' | 'browser' | 'linux-console' | 'linux-script' | 'detail' |
@@ -38,15 +39,25 @@ export function desktopCommandResults(commands: DesktopCommandItem[], query: str
     command.shortcut.toLocaleLowerCase().includes(shortcutNeedle));
   if (commandsOnly) { return matchingCommands; }
 
-  const threadResults: DesktopCommandItem[] = [];
-  const titles: DesktopCommandItem[] = [];
+  // filteredThreads already matched the text. Rank the lightweight views before asking for any excerpts.
+  const slots = RESULT_LIMIT - matchingCommands.length;
+  if (needle && slots <= 0) { return matchingCommands.slice(0, RESULT_LIMIT); }
+  const titles: ThreadViewModel[] = [];
+  const bodies: ThreadViewModel[] = [];
+  if (needle) {
+    for (const thread of threads) {
+      if (thread.displayTitle.toLocaleLowerCase().includes(needle)) {
+        titles.push(thread);
+        if (titles.length === slots) { break; }
+      } else if (bodies.length < slots) { bodies.push(thread); }
+    }
+  }
+  const candidates = needle ? titles.concat(bodies.slice(0, slots - titles.length)) : recentThreads(threads);
   const projectsById = new Map(projects.map((project: ProjectData) => [project.id, project.name]));
-  // The caller has already matched message contents with the same search as the sidebar.
-  const candidates = needle.length === 0 ? threads.slice().sort((left, right) => right.updatedAt - left.updatedAt).slice(0, 6) : threads;
-  for (const thread of candidates) {
-    const titleMatch = thread.displayTitle.toLocaleLowerCase().includes(needle);
-    const match = needle.length > 0 && !titleMatch ? resolveMatch?.(thread, needle) : undefined;
-    const message = needle.length === 0 || titleMatch || resolveMatch !== undefined ? undefined :
+  const threadResults = candidates.map((thread, index): DesktopCommandItem => {
+    const contentHit = needle.length > 0 && index >= titles.length;
+    const match = contentHit ? resolveMatch?.(thread, needle) : undefined;
+    const message = !contentHit || resolveMatch !== undefined ? undefined :
       thread.messages.find((item) => item.content.toLocaleLowerCase().includes(needle));
     const project = projectsById.get(thread.projectId || '') || ordinaryLabel;
     const messageId = match?.messageId || message?.id || '';
@@ -59,11 +70,7 @@ export function desktopCommandResults(commands: DesktopCommandItem[], query: str
       item.excerpt = (start > 0 ? '…' : '') + message.content.slice(start, end).replace(/\s+/g, ' ').trim() +
         (end < message.content.length ? '…' : '');
     }
-    if (titleMatch && needle.length > 0) {
-      if (titles.length < RESULT_LIMIT) { titles.push(item); }
-    } else if (threadResults.length < RESULT_LIMIT) { threadResults.push(item); }
-    if (titles.length >= RESULT_LIMIT) { break; }
-  }
-  if (needle.length === 0) { return threadResults.concat(matchingCommands); }
-  return matchingCommands.concat(titles, threadResults).slice(0, RESULT_LIMIT);
+    return item;
+  });
+  return needle ? matchingCommands.concat(threadResults) : threadResults.concat(matchingCommands);
 }

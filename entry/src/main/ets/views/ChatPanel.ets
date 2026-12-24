@@ -36,7 +36,8 @@ import { VoiceHoldButton } from '../common/VoiceHoldButton';
 import { VoiceRecordingOverlay } from '../common/VoiceRecordingOverlay';
 import { VoiceAction, VoiceTargetRect, voiceActionAtPoint } from '../model/VoiceGesture';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { ThreadReference, referenceQuery } from '../model/ThreadReferences';
+import { MAX_THREAD_REFERENCES, ThreadReference, referenceQuery } from '../model/ThreadReferences';
+import { canReference, matchingReferences } from '../model/ThreadSuggestions';
 import { ThreadReferenceCard } from './ThreadReferenceCard';
 import { curves, FrameCallback, LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
@@ -78,6 +79,11 @@ import { WindowViewport } from '../viewmodel/WindowViewport';
 import { MessageData } from '../model/Conversation';
 import { MessageListSource } from '../viewmodel/MessageListSource';
 import { SendFrame, SendOrigin } from '../common/SendBubbleMotion';
+
+// An empty state occupies one list row, so ArkUI needs only one reactive match calculation.
+function suggestionRows<T>(matches: T[]): (T | undefined)[] {
+  return matches.length ? matches : [undefined];
+}
 
 // onFrame precedes dirty-property updates; focus and list positioning need the completed layout.
 class ChatLayoutFrame extends FrameCallback {
@@ -1499,10 +1505,10 @@ export struct ChatPanel {
   projectMenu() {
     Menu() {
       MenuItemGroup({ header: this.projectMenuHeader }) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('普通聊天'), icon: $r('sys.symbol.text_bubble_left_2'),
+        MenuItem(materialMenuContent({ label: t('普通聊天'), icon: $r('sys.symbol.text_bubble_left_2'),
           selected: !this.thread.projectId })).onClick(() => { this.switchWorkspace(); })
         ForEach(this.app.projects, (project: ProjectData) => {
-          MenuItem(() => materialMenuContent.bind(this)({ label: project.name, icon: $r('sys.symbol.folder'),
+          MenuItem(materialMenuContent({ label: project.name, icon: $r('sys.symbol.folder'),
             selected: this.thread.projectId === project.id })).onClick(() => { this.switchWorkspace(project.id); })
         }, (project: ProjectData) => project.id)
       }
@@ -1814,7 +1820,7 @@ export struct ChatPanel {
   @Builder
   sendMenu() {
     Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: t("加入队列"), icon: $r('sys.symbol.text_and_plus') }))
+      MenuItem(materialMenuContent({ label: t("加入队列"), icon: $r('sys.symbol.text_and_plus') }))
         .enabled(this.app.canQueueInput && this.hasDraft())
         .onClick(() => this.app.enqueueInput('followUp'))
       if (this.desktop) {
@@ -1890,7 +1896,7 @@ export struct ChatPanel {
         () => { this.showPlusMenu = false; this.onFiles(); })
       Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: 10, right: 10, top: 4, bottom: 4 })
       this.plusMenuRow($r('sys.symbol.link'), t('引用其他会话'), 'plus-menu-reference',
-        this.canAttach() && this.thread.references.length < 4, false, () => this.queuePlusAction(() => this.addThreadReference()))
+        this.canAttach() && this.thread.references.length < MAX_THREAD_REFERENCES, false, () => this.queuePlusAction(() => this.addThreadReference()))
       if (!this.desktop || this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
         Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) :
           t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS]))
@@ -1928,7 +1934,7 @@ export struct ChatPanel {
         this.plusTile($r('sys.symbol.folder'), $r('app.color.model_text_ink'), t("工作区"), 'open-workspace', !this.app.busy,
           () => { this.showPlus = false; this.onFiles(); })
         this.plusTile($r('sys.symbol.link'), this.appearance.accent, t('引用对话'), 'add-thread-reference',
-          this.canAttach() && this.thread.references.length < 4, () => this.queuePlusAction(() => this.addThreadReference()))
+          this.canAttach() && this.thread.references.length < MAX_THREAD_REFERENCES, () => this.queuePlusAction(() => this.addThreadReference()))
       }.width('100%').alignItems(VerticalAlign.Top)
         .transition(this.appearance.effectStrength > 0 ? TransitionEffect.asymmetric(Motion.rise(1, 8), TransitionEffect.IDENTITY) : TransitionEffect.IDENTITY)
       Text(this.thread.attachments.length >= MAX_MESSAGE_ATTACHMENTS ? t('已达到每条消息 {0} 个附件的上限', [MAX_MESSAGE_ATTACHMENTS]) : t('每条消息最多 {0} 个附件。', [MAX_MESSAGE_ATTACHMENTS])).fontFamily(this.appearance.fontFamily)
@@ -2236,7 +2242,7 @@ export struct ChatPanel {
     return !this.speechActive() && !this.app.busy && !this.thread.archived && this.app.saveError.length === 0 && draft.startsWith('/') && command.startsWith(draft);
   }
   private referenceSuggested(): boolean {
-    return this.canAttach() && this.thread.references.length < 4 && !this.skillSuggested() && referenceQuery(this.app.draft) !== undefined;
+    return this.canAttach() && this.thread.references.length < MAX_THREAD_REFERENCES && !this.skillSuggested() && referenceQuery(this.app.draft) !== undefined;
   }
   private currentSkillQuery(): SkillQuery | undefined {
     if (this.composerSelectionStart !== this.composerSelectionEnd) { return undefined; }
@@ -2257,24 +2263,13 @@ export struct ChatPanel {
     });
     if (applied) { this.focusDraftRequested(); }
   }
-  private canReference(item: ThreadViewModel): boolean {
-    if (item.sideChat || item.id === this.thread.id || this.thread.references.some((ref) => ref.threadId === item.id)) {
-      return false;
-    }
-    // Older turns may still be on disk. referenceThread hydrates and checks the selected transcript.
-    return (item.historySize || 0) > item.records.length ||
-      item.records.some((message) => message.role === 'assistant' && message.status === 'complete');
-  }
-  private referenceMatches(): ThreadViewModel[] {
-    const query = (referenceQuery(this.app.draft) || '').trim().toLowerCase();
-    return this.app.threads.filter((item) => item.title.toLowerCase().includes(query) && this.canReference(item))
-      .sort((a, b) => Number(!!this.thread.projectId && b.projectId === this.thread.projectId) -
-        Number(!!this.thread.projectId && a.projectId === this.thread.projectId) || b.updatedAt - a.updatedAt).slice(0, 6);
+  private referenceMatches(existenceOnly: boolean = false): ThreadViewModel[] {
+    return matchingReferences(this.app.threads, this.thread, referenceQuery(this.app.draft) || '', existenceOnly);
   }
 
-  private completionCount(): number {
+  private completionCount(existenceOnly: boolean = false): number {
     if (this.skillSuggested()) { return this.skillMatches().length; }
-    if (this.referenceSuggested()) { return this.referenceMatches().length; }
+    if (this.referenceSuggested()) { return this.referenceMatches(existenceOnly).length; }
     return Number(this.commandSuggested('/compact'));
   }
 
@@ -2301,8 +2296,12 @@ export struct ChatPanel {
       !this.shortcutsCovered && (this.remoteSession || (this.chatShortcutsAvailable() && this.speechEnabled));
   }
 
+  private canCompleteDraft(): boolean {
+    return !this.remoteSession && this.commandSearch && this.completionDismissed !== this.app.draft;
+  }
+
   private draftEnterType(): EnterKeyType {
-    if (!this.remoteSession && this.commandSearch && this.completionDismissed !== this.app.draft && this.completionCount()) {
+    if (this.canCompleteDraft() && this.completionCount(true)) {
       return EnterKeyType.Go;
     }
     return this.desktop && this.enterToSend && !this.app.generating ? EnterKeyType.Send : EnterKeyType.NEW_LINE;
@@ -2323,14 +2322,18 @@ export struct ChatPanel {
 
   private submitDraft(threadId: string, action: EnterKeyType, event?: SubmitEvent): void {
     event?.keepEditableState();
-    if (!this.editorActive(threadId) || this.composerHasPreview || (event && event.text !== this.app.draft) ||
-      action !== this.draftEnterType()) { return; }
-    if (action === EnterKeyType.Send && this.canSend()) { this.send(); }
-    if (action !== EnterKeyType.Go) { return; }
-    const index = Math.min(this.completionIndex, this.completionCount() - 1);
-    if (this.skillSuggested()) { this.selectSkill(this.skillMatches()[index].name); }
-    else if (this.referenceSuggested()) { this.app.referenceThread(this.referenceMatches()[index].id); }
-    else { this.app.setDraft('/compact'); this.send(); }
+    if (!this.editorActive(threadId) || this.composerHasPreview || (event && event.text !== this.app.draft)) { return; }
+    if (action === EnterKeyType.Send && this.draftEnterType() === action && this.canSend()) { this.send(); }
+    if (action !== EnterKeyType.Go || !this.canCompleteDraft()) { return; }
+    if (this.skillSuggested()) {
+      const skills = this.skillMatches();
+      if (skills.length) { this.selectSkill(skills[Math.min(this.completionIndex, skills.length - 1)].name); }
+    } else if (this.referenceSuggested()) {
+      const threads = this.referenceMatches();
+      if (threads.length) { this.app.referenceThread(threads[Math.min(this.completionIndex, threads.length - 1)].id); }
+    } else if (this.commandSuggested('/compact')) {
+      this.app.setDraft('/compact'); this.send();
+    }
   }
 
   private closeSuggestions(): void {
@@ -2370,34 +2373,35 @@ export struct ChatPanel {
   skillSuggestions() {
     Column() {
       this.suggestionHeader(t('技能'), true)
-      if (this.skillMatches().length === 0) {
-        Text(t('没有匹配的已启用技能')).fontFamily(this.appearance.fontFamily).fontSize(13)
-          .fontColor($r('app.color.text_tertiary')).padding(12)
-      }
       List({ scroller: this.skillScroller }) {
-        ForEach(this.skillMatches(), (skill: SkillData, index: number) => {
+        ForEach(suggestionRows(this.skillMatches()), (skill: SkillData | undefined, index: number) => {
           ListItem() {
-            Row({ space: 8 }) {
-              SkillIcon({ category: skillArtwork(skill), diameter: 34 })
-              Column({ space: 2 }) {
-                Row({ space: 6 }) {
-                  SkillResultText({ content: skillDisplayName(skill), query: this.currentSkillQuery()?.text || '',
-                    title: true, compact: true }).layoutWeight(1)
-                  if (skill.manualOnly || skill.source?.alias) {
-                    Text(skill.source?.alias || t('仅手动调用')).fontFamily(this.appearance.fontFamily).fontSize(11)
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(this.appearance.accent)
-                      .constraintSize({ maxWidth: '40%' })
+            if (skill) {
+              Row({ space: 8 }) {
+                SkillIcon({ category: skillArtwork(skill), diameter: 34 })
+                Column({ space: 2 }) {
+                  Row({ space: 6 }) {
+                    SkillResultText({ content: skillDisplayName(skill), query: this.currentSkillQuery()?.text || '',
+                      title: true, compact: true }).layoutWeight(1)
+                    if (skill.manualOnly || skill.source?.alias) {
+                      Text(skill.source?.alias || t('仅手动调用')).fontFamily(this.appearance.fontFamily).fontSize(11)
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(this.appearance.accent)
+                        .constraintSize({ maxWidth: '40%' })
+                    }
                   }
-                }
-                SkillResultText({ content: skillDescription(skill), query: this.currentSkillQuery()?.text || '', compact: true })
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            }.id('mention-skill-' + skill.name).constraintSize({ minHeight: 56 }).accessibilityGroup(true).width('100%').padding({ left: 12, right: 12 })
-              .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
-              .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
-              .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-              .focusOnTouch(false).onClick(() => this.selectSkill(skill.name))
+                  SkillResultText({ content: skillDescription(skill), query: this.currentSkillQuery()?.text || '', compact: true })
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              }.id('mention-skill-' + skill.name).constraintSize({ minHeight: 56 }).accessibilityGroup(true).width('100%').padding({ left: 12, right: 12 })
+                .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
+                .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
+                .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+                .focusOnTouch(false).onClick(() => this.selectSkill(skill.name))
+            } else {
+              Text(t('没有匹配的已启用技能')).fontFamily(this.appearance.fontFamily).fontSize(13)
+                .fontColor($r('app.color.text_tertiary')).padding(12)
+            }
           }
-        }, (skill: SkillData, index: number) => index + ':' + skill.name)
+        }, (skill: SkillData | undefined, index: number) => index + ':' + (skill?.name || ''))
       }.width('100%').constraintSize({ maxHeight: 176 }).scrollBar(BarState.Auto)
     }.id('skill-suggestions').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: 4, right: 4, bottom: 4 })
@@ -2410,31 +2414,32 @@ export struct ChatPanel {
   referenceSuggestions() {
     Column() {
       this.suggestionHeader(t('引用对话'))
-      if (this.referenceMatches().length === 0) {
-        Text(t('没有可引用的匹配会话')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_tertiary')).padding(12)
-      }
       List({ scroller: this.referenceScroller }) {
-        ForEach(this.referenceMatches(), (item: ThreadViewModel, index: number) => {
+        ForEach(suggestionRows(this.referenceMatches()), (item: ThreadViewModel | undefined, index: number) => {
           ListItem() {
-            Row({ space: 8 }) {
-              SymbolGlyph(item.projectId ? $r('sys.symbol.folder') : $r('sys.symbol.ellipsis_message'))
-                .fontSize(16).fontColor([item.projectId ? $r('app.color.model_text_ink') : this.appearance.accent])
-              Text(item.displayTitle).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontColor($r('app.color.text_primary')).layoutWeight(1)
-              if (item.projectId) {
-                Text(this.app.projects.find((project: ProjectData) => project.id === item.projectId)?.name || '')
-                  .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.model_text_ink'))
-                  .constraintSize({ maxWidth: '23%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              Text(item.archived ? t('已归档') : shortTime(item.updatedAt)).fontFamily(this.appearance.fontFamily)
-                .fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(1)
-            }.id('mention-thread-' + item.id).height(44).width('100%').padding({ left: 12, right: 12 })
-              .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
-              .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
-              .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
-              .onClick(() => { this.app.referenceThread(item.id); })
+            if (item) {
+              Row({ space: 8 }) {
+                SymbolGlyph(item.projectId ? $r('sys.symbol.folder') : $r('sys.symbol.ellipsis_message'))
+                  .fontSize(16).fontColor([item.projectId ? $r('app.color.model_text_ink') : this.appearance.accent])
+                Text(item.displayTitle).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontColor($r('app.color.text_primary')).layoutWeight(1)
+                if (item.projectId) {
+                  Text(this.app.projects.find((project: ProjectData) => project.id === item.projectId)?.name || '')
+                    .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.model_text_ink'))
+                    .constraintSize({ maxWidth: '23%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                Text(item.archived ? t('已归档') : shortTime(item.updatedAt)).fontFamily(this.appearance.fontFamily)
+                  .fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(1)
+              }.id('mention-thread-' + item.id).height(44).width('100%').padding({ left: 12, right: 12 })
+                .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
+                .backgroundColor(this.commandSearch && index === this.completionIndex ? $r('app.color.selection') : Color.Transparent)
+                .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+                .onClick(() => { this.app.referenceThread(item.id); })
+            } else {
+              Text(t('没有可引用的匹配会话')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_tertiary')).padding(12)
+            }
           }
-        }, (item: ThreadViewModel, index: number) => index + ':' + item.id)
+        }, (item: ThreadViewModel | undefined, index: number) => index + ':' + (item?.id || ''))
       }.width('100%').constraintSize({ maxHeight: 176 }).scrollBar(BarState.Auto)
     }.id('reference-suggestions').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: 4, right: 4, bottom: 4 })
@@ -3114,7 +3119,7 @@ export struct ChatPanel {
         this.quickAction($r('sys.symbol.wand_and_stars'), $r('app.color.model_image_ink'), t('技能'), 'welcome-skills', () => this.startSkill())
       }
       this.quickAction($r('sys.symbol.pencil_tip'), $r('app.color.warning'), t('手绘'), 'welcome-draw', () => this.openDrawing())
-      if (this.app.threads.some((item: ThreadViewModel) => this.canReference(item))) {
+      if (this.app.threads.some((item: ThreadViewModel) => canReference(this.thread, item))) {
         this.quickAction($r('sys.symbol.text_bubble_left_2'), this.appearance.accent, t('引用对话'), 'welcome-reference', () => this.addThreadReference())
       }
     }.width('100%').justifyContent(FlexAlign.Center).margin({ top: 12 })

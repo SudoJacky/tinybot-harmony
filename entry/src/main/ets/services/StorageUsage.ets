@@ -237,6 +237,30 @@ export class StorageUsage {
     return folders.concat(result);
   }
 
+  private static async diagnosticFiles(roots: StorageRoots, failures: string[], cancellation?: Cancellation): Promise<DiskFile[]> {
+    const files: DiskFile[] = [];
+    const diagnosticPaths: string[] = [roots.abilityFilesDir + '/performance-current.jsonl',
+      roots.abilityFilesDir + '/performance-previous.jsonl', roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_FILE,
+      roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_JOURNAL,
+      roots.appFilesDir + '/tinybot-cpu.json'];
+    for (const path of diagnosticPaths) {
+      cancellation?.check();
+      let operation: string = 'access';
+      try {
+        if (await fs.access(path)) {
+          operation = 'stat';
+          const stat = await fs.lstat(path);
+          if (stat.isFile() && !stat.isSymbolicLink()) {
+            files.push({ path: path, relative: baseName(path), bytes: stat.size, modifiedAt: stat.mtime * 1000 });
+          }
+        }
+      } catch (error) {
+        if (!StorageUsage.missing(error as Error)) { StorageUsage.failed(failures, path, error as Error, operation); }
+      }
+    }
+    return files;
+  }
+
   static async scan(context: common.Context, data: AppData, cancellation?: Cancellation): Promise<StorageReport> {
     cancellation?.check();
     const roots = StorageUsage.roots(context);
@@ -259,26 +283,8 @@ export class StorageUsage {
     const requestSizes = await StorageUsage.arkDataSizes(roots, 'usage', failures);
     const usage = await StorageUsage.listFiles(roots.abilityFilesDir + '/usage-records', failures, cancellation);
     addCategory(report, 'usage', sumFiles(usage) + (requestSizes || []).reduce((total, item) => total + item.bytes, 0), usage.length + (requestSizes?.length || 0));
-    let diagnosticsBytes = 0, diagnosticsFiles = 0;
-    const diagnosticPaths: string[] = [roots.abilityFilesDir + '/performance-current.jsonl',
-      roots.abilityFilesDir + '/performance-previous.jsonl', roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_FILE,
-      roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_JOURNAL,
-      roots.appFilesDir + '/tinybot-cpu.json'];
-    for (const path of diagnosticPaths) {
-      cancellation?.check();
-      let operation: string = 'access';
-      try {
-        if (await fs.access(path)) {
-          operation = 'stat';
-          const stat = await fs.lstat(path);
-          if (stat.isFile() && !stat.isSymbolicLink()) { diagnosticsBytes += stat.size; diagnosticsFiles++; }
-        }
-      } catch (error) {
-        if (!StorageUsage.missing(error as Error)) { StorageUsage.failed(failures, path, error as Error, operation); }
-        continue;
-      }
-    }
-    addCategory(report, 'diagnostics', diagnosticsBytes, diagnosticsFiles);
+    const diagnostics = await StorageUsage.diagnosticFiles(roots, failures, cancellation);
+    addCategory(report, 'diagnostics', sumFiles(diagnostics), diagnostics.length);
     const cache = inventory.cache;
     addCategory(report, 'cache', sumFiles(cache), cache.length);
     const feedback = await StorageUsage.listFiles(roots.abilityFilesDir + '/feedback-files', failures, cancellation);
@@ -421,26 +427,8 @@ export class StorageUsage {
         }
       }
     } else if (category === 'diagnostics') {
-      const paths: string[] = [roots.abilityFilesDir + '/performance-current.jsonl',
-        roots.abilityFilesDir + '/performance-previous.jsonl', roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_FILE,
-        roots.abilityFilesDir + '/' + TIMED_DIAGNOSTICS_JOURNAL,
-        roots.appFilesDir + '/tinybot-cpu.json'];
-      for (const path of paths) {
-        cancellation?.check();
-        let operation: string = 'access';
-        try {
-          if (await fs.access(path)) {
-            operation = 'stat';
-            const stat = await fs.lstat(path);
-            if (stat.isFile() && !stat.isSymbolicLink()) {
-              result.push({ path: path, label: baseName(path), detail: t('开发者模式中清理'), bytes: stat.size,
-                category: 'diagnostics', removable: false, directory: false });
-            }
-          }
-        } catch (error) {
-          if (!StorageUsage.missing(error as Error)) { StorageUsage.failed(failures, path, error as Error, operation); }
-          continue;
-        }
+      for (const file of await StorageUsage.diagnosticFiles(roots, failures, cancellation)) {
+        result.push(fileEntry(file, 'diagnostics', file.relative, t('开发者模式中清理'), false));
       }
     } else if (category === 'cache') {
       for (const file of await StorageUsage.listFiles(roots.cacheDir, failures, cancellation)) {

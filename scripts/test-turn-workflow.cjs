@@ -11,20 +11,26 @@ const { buildTimeline, thoughtTail, turnPhase, workflowEntryState } = load('mode
 const { MessageViewModel, ThreadViewModel } = load('viewmodel/SessionViewModels');
 const { ChatViewModel } = load('viewmodel/ChatViewModel');
 const chat = new ChatViewModel();
+let contextReads = 0;
 const state = { phase: 'running', ready: true, acceptingSteering: true, error: '', saveError: '',
   contextStatus: '', contextTokens: 120, contextSource: 'estimate',
-  contextBreakdown: [{ id: 'prompt', kind: 'message', tokens: 120, messageId: 'm', step: 0, name: 'Prompt' }] };
+  readContextItems() {
+    contextReads++;
+    return [{ id: 'prompt', kind: 'message', tokens: 120, messageId: 'm', step: 0, name: 'Prompt' }];
+  } };
 chat.project({ kind: 'state', state });
 const contextItems = chat.contextItems;
-for (let i = 0; i < 1000; i++) chat.project({ kind: 'stream', state: JSON.parse(JSON.stringify(state)) });
+for (let i = 0; i < 1000; i++) chat.project({ kind: 'stream', state: { ...state } });
+assert.equal(contextReads, 1, 'A thousand unchanged stream frames read the prepared context only once');
+chat.project({ kind: 'state', state: { ...state, readContextItems: () => state.readContextItems() } });
 assert.equal(chat.contextItems, contextItems, 'Token snapshots retain equal observed context rows');
 for (const [field, value] of Object.entries({ id: 'next', kind: 'tool', tokens: 121, messageId: 'n', step: 1, name: 'Tool' })) {
-  const changed = JSON.parse(JSON.stringify(state)); changed.contextBreakdown[0][field] = value;
+  const changed = { ...state, readContextItems: () => [{ ...state.readContextItems()[0], [field]: value }] };
   chat.project({ kind: 'state', state: changed });
   assert.equal(chat.contextItems[0][field], value, 'Changed context field updates: ' + field);
   chat.project({ kind: 'state', state });
 }
-chat.project({ kind: 'state', state: { ...state, phase: 'idle', acceptingSteering: false, contextTokens: 0, contextBreakdown: [] } });
+chat.project({ kind: 'state', state: { ...state, phase: 'idle', acceptingSteering: false, contextTokens: 0, readContextItems: undefined } });
 assert.equal(chat.contextItems.length, 0); assert.equal(chat.contextTokens, 0);
 assert.equal(chat.generating, false); assert.equal(chat.acceptingSteering, false);
 console.log('PASS stream snapshots retain equal context rows while projecting changed rows, tokens and run state');

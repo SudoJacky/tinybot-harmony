@@ -38,9 +38,12 @@ export class FeedbackFiles {
         try {
           const info = await source.getImageInfo();
           if (info.size.width * info.size.height > 24000000) { throw new Error(t('图片最多 2,400 万像素，请先缩小。')); }
-          const pixel = await source.createPixelMap(); const packer = image.createImagePacker();
-          try { bytes = await packer.packing(pixel, { format: 'image/jpeg', quality: 90 }); }
-          finally { await packer.release(); await pixel.release(); }
+          const pixel = await source.createPixelMap();
+          try {
+            const packer = image.createImagePacker();
+            try { bytes = await packer.packToData(pixel, { format: 'image/jpeg', quality: 90 }); }
+            finally { await packer.release(); }
+          } finally { await pixel.release(); }
         } finally { await source.release(); }
         if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) { throw new Error(t('每张图片最多 5 MiB，请先缩小。')); }
         result.push(await FeedbackFiles.save(bytes, 'image', '.jpg'));

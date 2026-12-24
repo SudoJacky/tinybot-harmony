@@ -1,4 +1,6 @@
 import { AgentStep, PreviewScreenshot, ToolExecution, toolReceipts } from './Agent';
+import { BrowserStartPreview } from './BrowserAddress';
+import { MessageData } from './Conversation';
 import { parseUiSurface, uiParts } from './InteractiveUi';
 import { parseWebUi } from './WebUi';
 import { PreviewReceipt, readPreviewReceipt, referencePreviewId } from './PreviewReferences';
@@ -94,6 +96,30 @@ export function collectPreviewIds(messageId: string, steps: AgentStep[], latest:
       if (receipt) { latest.set(receipt.path, messageId + ':' + tool.call.id); }
     }
   }
+}
+
+// The browser launcher needs titles and destinations only. Leave UI parsing to the opened card.
+export function recentBrowserPreviews(messages: MessageData[], latestIds: string[]): BrowserStartPreview[] {
+  const previews: BrowserStartPreview[] = [];
+  if (!latestIds.length) { return previews; }
+  const latest = new Set(latestIds);
+  for (let i = messages.length - 1; i >= Math.max(0, messages.length - 12); i--) {
+    const message = messages[i];
+    const steps = message.steps || [];
+    for (let j = steps.length - 1; j >= 0; j--) {
+      const tools = toolReceipts(steps[j].tools);
+      for (let k = tools.length - 1; k >= 0; k--) {
+        const tool = tools[k];
+        const id = message.id + ':' + tool.call.id;
+        if (!latest.has(id) || !tool.previewContent) { continue; }
+        const receipt = previewReceipt(tool);
+        if (!receipt) { continue; }
+        previews.push({ id: id, title: receipt.title, messageId: message.id });
+        if (previews.length === 3) { return previews; }
+      }
+    }
+  }
+  return previews;
 }
 
 export function stepPreviews(messageId: string, step: AgentStep, index: number, latest: string[], includeReferenced: boolean = false): PublishedPreview[] {

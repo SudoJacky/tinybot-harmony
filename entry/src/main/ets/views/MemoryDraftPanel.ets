@@ -70,7 +70,7 @@ export struct MemoryDraftPanel {
   }
 
   private projectLabel(): string {
-    const id = this.app.threads.find((thread) => thread.id === this.threadId)?.projectId;
+    const id = this.app.threadIndex.get(this.threadId)?.projectId;
     if (!id) { return ''; }
     return t('项目 · {0}', [this.app.projects.find((project) => project.id === id)?.name || t('未知项目')]);
   }

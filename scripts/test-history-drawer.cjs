@@ -87,6 +87,7 @@ const uiGlobals = {
   TextInput: new Proxy({}, { get: (_, key) => key === 'onChange' ? handler => { inputChanged = handler; } : () => {} }),
   Text: new Proxy({}, { get: (_, key) => key === 'create' ? value => labels.push(value) : () => {} }),
   MenuItem: new Proxy({}, { get: (_, key) => key === 'create' ? item => { if (typeof item === 'function') item(); } : () => {} }),
+  makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
   materialMenuContent(options) {
     assert.equal(typeof this.observeComponentCreation2, 'function', 'Custom menu content must bind the ArkUI component');
     menuChoices.push(options);
@@ -127,7 +128,7 @@ let boardOpens = 0;
 let historyOffset = 0;
 const toolbar = Object.assign(new Toolbar(), {
   active: true, mounted: true, foreground: true, searchOpen: false, toolbarWidth: 280, workbench: true,
-  query: '', visibleCounts: {}, focusRequest: 0, searchInputRevision: 0, selecting: false, selectedIds: [], archived: false, projectFilter: null,
+  query: '', visibleCounts: {}, focusRequest: 0, searchInputRevision: 0, selecting: false, selectedIds: new Set(), archived: false, projectFilter: null,
   historyTopFade: 0, historyScroller: { currentOffset: () => ({ yOffset: historyOffset }) },
   appearance: {}, app: { ready: true, activeProject: { id: 'current' }, projects: [{ id: 'project', name: 'Project' }], threads: [], filteredThreads: () => [
     { id: 'one', projectId: 'project' }, { id: 'two' }, { id: 'old', projectId: 'deleted' }
@@ -219,7 +220,7 @@ assert.equal(buttonActions.has('workbench-new-chat'), false, 'Keep the batch too
 toolbar.selectAll();
 assert.deepEqual(Array.from(toolbar.selectedIds), ['two','old']);
 toolbar.selectAll();
-assert.equal(toolbar.selectedIds.length, 0);
+assert.equal(toolbar.selectedIds.size, 0);
 toolbar.modifySelection('two', false, true, []);
 assert.deepEqual(Array.from(toolbar.selectedIds), ['two']);
 toolbar.modifySelection('old', true, false, ['one', 'two', 'old']);
@@ -246,7 +247,7 @@ const history = [
 ];
 const group = Object.assign(new Groups(), { app: { historyStatusRevision: 0, projects: [{ id: 'p', name: 'P' }],
   filteredThreads: query => query ? history.slice(0, 1) : history }, query: '', historyFilter: '', archived: false,
-  searchOpen: true, projectFilter: null, remoteHistory: [{ id: 'remote', title: 'R' }], appearance: {},
+  searchOpen: true, selectedIds: new Set(), projectFilter: null, remoteHistory: [{ id: 'remote', title: 'R' }], appearance: {},
   collapsedProjects: ['p'], collapsedMatches: [], historyScroller: { scrollEdge() {} },
   getUIContext: () => ({ animateTo: (_, cb) => cb(), getFocusController: () => ({ clearFocus() {} }) }),
   observeComponentCreation2: toolbar.observeComponentCreation2, ifElseBranchUpdateFunction: toolbar.ifElseBranchUpdateFunction });
@@ -357,7 +358,7 @@ const NavigationPage = probe('pages/Index', 'Index', ['createChat', 'revealChat'
   assert.equal(toolbar.query, '', 'A closed field must ignore late text updates');
   let importSummary;
   const imported = Object.assign(new Toolbar(), {
-    mounted: true, archived: true, projectFilter: 'project', collapsedProjects: ['project', '@imported'],
+    mounted: true, selectedIds: new Set(), archived: true, projectFilter: 'project', collapsedProjects: ['project', '@imported'],
     app: {}, appearance: {},
     getUIContext: () => ({ getHostContext: () => ({}), getPromptAction: () => ({ showToast(value) { importSummary = value.message; } }) })
   });

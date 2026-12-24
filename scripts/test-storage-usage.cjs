@@ -173,6 +173,9 @@ const data = {
   const sessions = await StorageUsage.entries(context, data, 'sessions');
   assert.ok(sessions.entries.length === 1 && sessions.entries[0].removable === false && sessions.entries[0].label === 'Notes');
   const diagnostics = await StorageUsage.entries(context, data, 'diagnostics');
+  assert.equal(diagnostics.entries.reduce((bytes, item) => bytes + item.bytes, 0),
+    report.categories.find(item => item.id === 'diagnostics').bytes);
+  assert.ok(diagnostics.entries.every(item => !item.removable));
   assert.equal(diagnostics.entries.find(item => item.label === 'tinybot-diagnostics.json').bytes, 16);
   assert.equal(diagnostics.entries.find(item => item.label === 'tinybot-diagnostics.jsonl').bytes, 9);
   const cacheEntries = await StorageUsage.entries(context, data, 'cache');

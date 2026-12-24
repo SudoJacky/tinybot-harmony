@@ -27,19 +27,18 @@ export struct SubagentPanel {
   @State private allMembers: boolean = false;
 
   private root(): ThreadViewModel {
-    return this.app.threads.find((item) => item.id === this.thread.subagent?.rootId) ?? this.thread;
+    return this.app.threadIndex.get(this.thread.subagent?.rootId) ?? this.thread;
   }
 
   private children(parent: ThreadViewModel): ThreadViewModel[] {
     const running = this.app.runningThreadIds;
-    return this.app.threads.filter((member) => parent.subagentIds.includes(member.id))
+    return this.members().filter((member) => member.parentThreadId === parent.id)
       .sort((left, right) => Number(running.includes(right.id)) - Number(running.includes(left.id)) ||
         right.updatedAt - left.updatedAt);
   }
 
   private members(): ThreadViewModel[] {
-    const rootId = this.root().id;
-    return this.app.threads.filter((member) => member.subagent?.rootId === rootId);
+    return this.app.threadIndex.subagents(this.root().id);
   }
 
   private memberRows(members: ThreadViewModel[], depth: number = 0): MemberRow[] {
@@ -58,14 +57,14 @@ export struct SubagentPanel {
   }
 
   private ownerPath(member: ThreadViewModel): string {
-    const parent = this.app.threads.find((item) => item.id === member.parentThreadId);
+    const parent = this.app.threadIndex.get(member.parentThreadId);
     return parent?.subagent ? this.ownerPath(parent) + '/' + this.memberName(member) : this.memberName(member);
   }
 
   private ownerName(task: SharedTask): string {
     if (!task.ownerId) { return t('未分配'); }
     if (task.ownerId === this.root().id) { return t('主会话助手'); }
-    const member = this.app.threads.find((item) => item.id === task.ownerId);
+    const member = this.app.threadIndex.get(task.ownerId);
     return member ? this.ownerPath(member) : task.ownerId;
   }
 

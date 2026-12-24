@@ -177,7 +177,7 @@ assert.equal(zero.page.present, false); assert.equal(zero.page.renderContent, fa
 console.log('PASS hidden retained editors/Web hosts survive, disposed callbacks are inert, synchronous completion releases correctly');
 
 const Browser = probe('pages/Index', 'Index', ['currentDetailTab', 'closeBrowser', 'browserPresenceChanged', 'revealBrowserTab', 'openDetailTab',
-  'removeDetailTab', 'detailTabPresent', 'detailTabsAvailable', 'setDetailPane', 'compactDetailLauncher', 'hideBrowserTab', 'saveDetailSelection'],
+  'removeDetailTab', 'sideChatForTab', 'hasDetailTabs', 'detailTabPresent', 'detailTabsAvailable', 'setDetailPane', 'compactDetailLauncher', 'hideBrowserTab', 'saveDetailSelection'],
   { Motion: { medium: 220, fast: 160 } });
 const calls = [];
 const browser = Object.assign(new Browser(), { browserPresent: true, browserClosing: false,

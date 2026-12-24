@@ -538,30 +538,30 @@ export struct MessageBubble {
   actions() {
     Menu() {
       if (this.message.content.length > 0) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t("复制"), icon: $r('sys.symbol.rectangle_on_rectangle') }))
+        MenuItem(materialMenuContent({ label: t("复制"), icon: $r('sys.symbol.rectangle_on_rectangle') }))
           .onClick(() => this.copy())
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('选择文本'), icon: $r('sys.symbol.rectangle_line_2_right_viewfinder') })).onClick(() => this.selectText())
+        MenuItem(materialMenuContent({ label: t('选择文本'), icon: $r('sys.symbol.rectangle_line_2_right_viewfinder') })).onClick(() => this.selectText())
       }
       if (this.message.role === 'user') {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('改写'), icon: $r('sys.symbol.square_and_pencil') }))
+        MenuItem(materialMenuContent({ label: t('改写'), icon: $r('sys.symbol.square_and_pencil') }))
           .enabled(this.actionsEnabled && this.canEdit).onClick(() => this.onEdit(this.message.id))
       } else {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t("从这里创建分支"), icon: $r('app.media.message_branch'), image: true }))
+        MenuItem(materialMenuContent({ label: t("从这里创建分支"), icon: $r('app.media.message_branch'), image: true }))
           .enabled(this.actionsEnabled).onClick(() => this.onFork(this.message.id))
       }
       if (this.message.role === 'assistant' && this.message.status !== 'generating') {
         if (this.message.content.trim().length > 0) {
-          MenuItem(() => materialMenuContent.bind(this)({ label: this.readingMessageId === this.message.id ? t('停止朗读') : t('朗读回答'),
+          MenuItem(materialMenuContent({ label: this.readingMessageId === this.message.id ? t('停止朗读') : t('朗读回答'),
             icon: this.readingMessageId === this.message.id ? $r('sys.symbol.stop_circle_fill') : $r('sys.symbol.speaker_wave_2') }))
             .id('read-answer-' + this.message.id).onClick(() => this.onRead(this.message.id))
         }
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('重新生成（保留原回答）'), icon: $r('sys.symbol.arrow_clockwise') }))
+        MenuItem(materialMenuContent({ label: t('重新生成（保留原回答）'), icon: $r('sys.symbol.arrow_clockwise') }))
           .enabled(this.actionsEnabled && this.canEdit).onClick(() => this.onRegenerate(this.message.id))
       }
       if (this.message.content.length > 0) {
-        MenuItem(() => materialMenuContent.bind(this)({ label: t("提炼为记忆…"), icon: $r('sys.symbol.lightbulb') }))
+        MenuItem(materialMenuContent({ label: t("提炼为记忆…"), icon: $r('sys.symbol.lightbulb') }))
           .enabled(this.actionsEnabled).onClick(() => this.onRemember(this.message.id, 'extract'))
-        MenuItem(() => materialMenuContent.bind(this)({ label: t('手动记下…'), icon: $r('sys.symbol.pencil_tip') }))
+        MenuItem(materialMenuContent({ label: t('手动记下…'), icon: $r('sys.symbol.pencil_tip') }))
           .enabled(this.actionsEnabled).onClick(() => this.onRemember(this.message.id, 'manual'))
       }
     }
@@ -642,11 +642,11 @@ export struct MessageBubble {
   @Builder
   feedbackMenu() {
     Menu() {
-      MenuItem(() => materialMenuContent.bind(this)({ label: this.experience.feedback(this.message.id) === 'good' ? t('取消好评') : t('回答不错'),
+      MenuItem(materialMenuContent({ label: this.experience.feedback(this.message.id) === 'good' ? t('取消好评') : t('回答不错'),
         icon: $r('sys.symbol.hand_thumbsup'),
         selected: this.experience.feedback(this.message.id) === 'good' }))
         .id('feedback-good-' + this.message.id).onClick(() => this.rateAnswer(this.message.id, 'good'))
-      MenuItem(() => materialMenuContent.bind(this)({ label: this.experience.feedback(this.message.id) === 'bad' ? t('取消差评') : t('回答不佳'),
+      MenuItem(materialMenuContent({ label: this.experience.feedback(this.message.id) === 'bad' ? t('取消差评') : t('回答不佳'),
         icon: $r('sys.symbol.hand_thumbsdown'),
         selected: this.experience.feedback(this.message.id) === 'bad' }))
         .id('feedback-bad-' + this.message.id).onClick(() => this.rateAnswer(this.message.id, 'bad'))

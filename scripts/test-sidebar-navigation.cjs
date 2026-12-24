@@ -162,8 +162,16 @@ test('inline settings search keeps results on return and locates a switch withou
   assert.equal(focus.length, 0, 'Wait for the mounted input before requesting focus');
   page.focusSettingsSearch(); page.focusSettingsSearch();
   assert.deepEqual(focus, ['settings-search-input']);
+  const queries = [];
+  Object.defineProperty(page, 'settingsSearchQuery', {
+    configurable: true, get: () => queries.at(-1) ?? '', set: value => queries.push(value)
+  });
+  page.updateSettingsSearch('mo');
+  page.updateSettingsSearch('mode');
   page.updateSettingsSearch('model');
+  assert.deepEqual(queries, [], 'Do not update a parent during the native input callback');
   await Promise.resolve();
+  assert.deepEqual(queries, ['model'], 'A burst of input only projects the final query');
   page.selectSettingsResult({ id: 'open-image-generation', section: 'models', route: 'image-generation' });
   assert.deepEqual(routes.map(route => route.name), ['settings', 'image-generation']);
   page.paths.pop();

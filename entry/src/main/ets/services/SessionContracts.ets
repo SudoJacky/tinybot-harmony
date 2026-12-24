@@ -74,7 +74,8 @@ export interface SessionState {
   saveError: string;
   contextStatus: string;
   contextTokens: number;
-  contextBreakdown?: ContextTokenItem[];
+  // Stable for one prepared request. Each consumer reads its own detached rows on change.
+  readContextItems?: () => ContextTokenItem[];
   contextSource?: string;
   acceptingSteering: boolean;
 }
@@ -115,7 +116,18 @@ export interface TranscriptUpdate {
   moveToFront: boolean;
 }
 
-// Structural application changes carry snapshots. A transcript update replaces one thread's suffix.
+// Membership changes preserve the existing transcript views. Only new chats carry message data.
+export interface ArchiveChange { ids: string[]; archived: boolean; }
+export interface ThreadListUpdate {
+  projects?: ProjectData[];
+  added?: ThreadData[];
+  append?: boolean;
+  parent?: ThreadData;
+  removed?: string[];
+  archive?: ArchiveChange;
+}
+
+// A transcript update replaces one thread's suffix.
 export interface SessionEvent {
   kind: 'snapshot' | 'selection' | 'preferences' | 'model-selection' | 'message' | 'tool' | 'stream' | 'draft' | 'state' | 'thread' | 'thread-list' | 'task-complete' | 'transcript';
   state: SessionState;
@@ -124,7 +136,7 @@ export interface SessionEvent {
   modelSelection?: ModelSelection;
   data?: AppData;
   thread?: ThreadData;
-  threadUpdates?: ThreadData[];
+  threadList?: ThreadListUpdate;
   activeThreadId?: string;
   transcript?: TranscriptUpdate;
   threadId?: string;

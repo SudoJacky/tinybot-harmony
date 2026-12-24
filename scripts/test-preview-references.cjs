@@ -7,7 +7,7 @@ function load(file){file=path.resolve(file.endsWith('.ets')?file:file+'.ets');if
   {exports,Error,Observed:cls=>cls,console,setTimeout,clearTimeout,require:id=>id.endsWith('/I18n')?{t:s=>s}:load(path.resolve(path.dirname(file),id))},{filename:file});return exports;}
 const from=name=>load(path.join(root,name)),plain=x=>JSON.parse(JSON.stringify(x));
 const {previewReference,previewReferenceParts,previewReferenceTargets,previewReferenceError}=from('model/PreviewReferences');
-const {publishedAnswerParts,stepPreviews,stepDisplayContent,latestPreviewIds}=from('model/PublishedPreview');
+const {publishedAnswerParts,stepPreviews,stepDisplayContent,latestPreviewIds,recentBrowserPreviews}=from('model/PublishedPreview');
 const {AnswerReferenceParser}=from('model/AnswerReferences');
 const {PreviewTools}=from('services/PreviewTools'),{runAgentLoop}=from('services/AgentLoop'),{Cancellation}=from('services/Cancellation');
 const {validateSteps}=from('model/Agent'),{parseAppData,emptyData}=from('model/Conversation');
@@ -163,6 +163,14 @@ async function main(){
   assert.equal(previewReferenceError([legacy],'Old answer'),'');
   const revision=plain(f.turn.steps[0]);const updated=JSON.parse(revision.tools[0].output);updated.previewId='pv_revision';updated.reference=previewReference(updated.previewId);revision.tools[0].call.id='revision';revision.tools[0].output=JSON.stringify(updated);
   assert.equal(previewReferenceError([f.turn.steps[0],revision],updated.reference),'');
+  const items = [legacy, revision, legacy, revision, legacy].map((step, index) => ({ id: 'r' + index,
+    steps: [{ tools: step.tools, get content() { throw Error('The launcher must not parse rendered cards'); } }] }));
+  const destinations = items.map(m => m.id + ':' + m.steps[0].tools[0].call.id);
+  const older = { get steps() { throw Error('Only inspect the visible preview window'); } };
+  const cards = recentBrowserPreviews([older, ...items], destinations.filter((_, i) => i !== 3));
+  assert.deepEqual(Array.from(cards, item => item.messageId), ['r4', 'r2', 'r1']);
+  assert.equal(cards[2].title, updated.title);
+  assert.equal(recentBrowserPreviews([older, ...Array(12).fill({})], destinations).length, 0);
   assert.ok(previewReferenceError([f.turn.steps[0],revision],reference).includes('Missing'));
   const second=plain(revision),secondReceipt=JSON.parse(second.tools[0].output);
   secondReceipt.path='second.html';second.tools[0].output=JSON.stringify(secondReceipt);

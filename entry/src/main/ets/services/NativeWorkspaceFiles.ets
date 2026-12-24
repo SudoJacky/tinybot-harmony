@@ -19,10 +19,15 @@ import { ArkDataWorkspace, isManagedWorkspaceRecord } from './ArkDataWorkspace';
 import { WorkspaceFiles, WorkspaceEntry, WorkspaceListing, WorkspaceText, WorkspaceWrite, WorkspaceWriteGuard,
   FileBaseline, StreamingJobWorkspace, WORKSPACE_PAGE_SIZE, workspaceListing, workspacePage } from './WorkspaceFiles';
 
-async function contentVersion(content: string): Promise<string> {
+interface TextWriteReceipt extends WorkspaceWrite { before: string; }
+interface PreparedTextWrite { bytes: Uint8Array; receipt: TextWriteReceipt; }
+
+async function contentVersion(content: string | Uint8Array): Promise<string> {
   const hash = cryptoFramework.createMd('SHA256');
   // The device encoder returns undefined for an empty string.
-  if (content.length > 0) { await hash.update({ data: new util.TextEncoder().encodeInto(content) }); }
+  if (content.length > 0) {
+    await hash.update({ data: typeof content === 'string' ? new util.TextEncoder().encodeInto(content) : content });
+  }
   return new util.Base64Helper().encodeToStringSync((await hash.digest()).data);
 }
 
@@ -416,22 +421,18 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     if (maximumTextBytes !== undefined && isDocumentPath(path)) {
       throw new ToolFailure('INVALID_ARGUMENTS', 'Use workspace.read for Office or PDF bytes, or read_file for extracted text.', 'fix_arguments', { path: path });
     }
+    let file: fs.File;
+    const mode = fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW;
     if (this.isShared(path)) {
       const mount = await this.requireMount(path);
       if (!mount.relative) { throw new Error(t("请选择共享文件夹中的文件。")); }
       cancellation.check();
-      const file = await this.openExternal(mount.folder, mount.relative, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-      try {
-        const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation, forceOcr) :
-          await readUtf8File(file.fd, cancellation, maximumTextBytes);
-        return { path: path, content: content, version: await contentVersion(content) };
-      } finally {
-        await fs.close(file);
-      }
+      file = await this.openExternal(mount.folder, mount.relative, mode);
+    } else {
+      const absolute = await this.resolve(path, false, cancellation);
+      cancellation.check();
+      file = await fs.open(absolute, mode);
     }
-    const absolute = await this.resolve(path, false, cancellation);
-    cancellation.check();
-    const file = await fs.open(absolute, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
     try {
       const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation, forceOcr) :
         await readUtf8File(file.fd, cancellation, maximumTextBytes);
@@ -549,11 +550,8 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     });
   }
 
-  private async mutate(path: string, content: string, edits: TextEdit[], cancellation: Cancellation,
-    guard?: WorkspaceWriteGuard, capture: boolean = true): Promise<WorkspaceWrite> {
-    cancellation.check();
-    const absolute = await this.resolve(path, true, cancellation);
-    const existing = await this.optionalStat(absolute);
+  private async prepareTextWrite(path: string, existing: fs.Stat | undefined, content: string, edits: TextEdit[],
+    cancellation: Cancellation, guard?: WorkspaceWriteGuard): Promise<PreparedTextWrite> {
     if (existing && (!existing.isFile() || existing.isSymbolicLink())) {
       throw new Error(t("只能写入普通文件，不能覆盖目录或符号链接。"));
     }
@@ -564,15 +562,23 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     }
     const before = original ? original.content : '';
     if (edits.length > 0) { content = applyTextEdits(before, edits); }
-    // Some device SDKs return undefined for encodeInto(''), despite its declared return type.
+    if (content.includes('\u0000')) { throw new Error(t('文本不能包含空字符。')); }
+    // Some device SDKs return undefined for encodeInto('').
     const bytes = content.length === 0 ? new Uint8Array(0) : new util.TextEncoder().encodeInto(content);
-    if (content.includes('\u0000')) {
-      throw new Error(t('文本不能包含空字符。'));
-    }
-    const version = await contentVersion(content);
-    if (capture) { await this.capture(path, existing !== undefined, cancellation, before); }
-    await this.replaceBytes(absolute, bytes, cancellation);
-    return { path: path, bytes: bytes.byteLength, written: true, before: before, after: content, created: !existing, version: version };
+    const version = await contentVersion(bytes);
+    return { bytes: bytes, receipt: { path: path, bytes: bytes.byteLength, written: true, before: before,
+      after: content, created: !existing, version: version } };
+  }
+
+  private async mutate(path: string, content: string, edits: TextEdit[], cancellation: Cancellation,
+    guard?: WorkspaceWriteGuard, capture: boolean = true): Promise<WorkspaceWrite> {
+    cancellation.check();
+    const absolute = await this.resolve(path, true, cancellation);
+    const existing = await this.optionalStat(absolute);
+    const prepared = await this.prepareTextWrite(path, existing, content, edits, cancellation, guard);
+    if (capture) { await this.capture(path, existing !== undefined, cancellation, prepared.receipt.before); }
+    await this.replaceBytes(absolute, prepared.bytes, cancellation);
+    return prepared.receipt;
   }
 
   private async replaceBytes(absolute: string, bytes: Uint8Array, cancellation: Cancellation): Promise<void> {
@@ -605,19 +611,9 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     if (!mount.relative) { throw new Error(t("请选择共享文件夹中的文件。")); }
     cancellation.check();
     const existing = await this.externalStat(mount.folder, mount.relative);
-    if (existing && (!existing.isFile() || existing.isSymbolicLink())) {
-      throw new Error(t("只能写入普通文件，不能覆盖目录或符号链接。"));
-    }
-    if (guard && guard.version === null && existing) { throw new ToolFailure('FS_NOT_OBSERVED', t('覆盖已有文件前，请先用 read_file 读取。'), 'read_file', { path: path }); }
-    const original = existing ? await this.readUnlocked(path, cancellation) : undefined;
-    if (guard && guard.version !== null && (!original || original.version !== guard.version)) {
-      throw new ToolFailure('FS_STALE_VERSION', t('文件自上次读取后已变化，请重新读取再修改。'), 'read_file', { path: path });
-    }
-    const before = original ? original.content : '';
-    if (edits.length > 0) { content = applyTextEdits(before, edits); }
-    const bytes = content.length === 0 ? new Uint8Array(0) : new util.TextEncoder().encodeInto(content);
-    if (content.includes('\u0000')) { throw new Error(t('文本不能包含空字符。')); }
-    const version = await contentVersion(content);
+    const prepared = await this.prepareTextWrite(path, existing, content, edits, cancellation, guard);
+    const before = prepared.receipt.before;
+    const bytes = prepared.bytes;
     // Public providers may allow open/write while rejecting rename/unlink. Never truncate on open.
     // Keep the first unreviewed backup in our private workspace before touching target bytes.
     let stage = 'backup';
@@ -665,7 +661,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
       throw new ToolFailure('FS_EXTERNAL_IO', message, 'inspect_backup',
         { path: path, category: stage, nativeCode: (failure as BusinessError).code });
     }
-    return { path: path, bytes: bytes.byteLength, written: true, before: before, after: content, created: !existing, version: version };
+    return prepared.receipt;
   }
 
   private async writeFd(fd: number, bytes: Uint8Array, cancellation: Cancellation): Promise<void> {

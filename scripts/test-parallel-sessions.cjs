@@ -330,6 +330,90 @@ async function main() {
     } finally { MessageViewModel.prototype.update = update; }
     console.log('PASS archive rollback, durable replacement selection and restore avoid projecting unchanged transcripts');
   }
+  {
+    const f = await fixture(data => {
+      for (let i = 0; i < 250; i++) data.threads.push({ ...data.threads[1], id: 'row-' + i, title: 'bulk item' });
+    });
+    const { session, app } = f, surviving = app.active, events = [];
+    session.subscribe(event => events.push(event.kind));
+    events.length = 0;
+    const ids = Array.from(app.filteredThreads('bulk', false), thread => thread.id);
+    assert.equal(ids.length, 250);
+    ids.push(ids[0]);
+    let lookups = 0;
+    const lookup = session.requireThread.bind(session);
+    session.requireThread = id => { lookups++; return lookup(id); };
+    assert.equal(await session.archiveThreads(ids, true), true);
+    assert.equal(f.writeScopes.at(-1).length, 250);
+    assert.equal(app.filteredThreads('bulk', false).length, 0);
+    assert.equal(app.filteredThreads('bulk', true).length, 250);
+    assert.equal(await session.archiveThreads(ids, false), true);
+    assert.equal(app.filteredThreads('bulk', false).length, 250);
+    session.setDraft('Deleted draft', ids[0]);
+    const save = f.repository.beforeSave;
+    f.repository.beforeSave = async () => { throw Error('delete failure'); };
+    assert.equal(await session.deleteThreads(ids), false);
+    assert.equal(app.filteredThreads('bulk', false).length, 250);
+    assert.match(app.error, /delete failure/);
+    f.repository.beforeSave = save;
+    assert.equal(await session.deleteThreads(ids), true);
+    assert.equal(app.filteredThreads('bulk', false).length, 0);
+    assert.deepEqual(f.writeScopes.at(-1), [], 'Deleting rows must not rewrite surviving transcripts or deleted drafts');
+    assert.deepEqual(Array.from(app.threads, t => t.id), ['a', 'b']);
+    assert.equal(app.active, surviving);
+    assert.ok(lookups < 20, 'Batch size must not drive per-id linear lookups: ' + lookups);
+    assert.equal(await session.deleteThreads(['a', 'b']), true);
+    assert.equal(app.threads.length, 1);
+    assert.equal(app.threads[0], app.active);
+    assert.deepEqual(f.writeScopes.at(-1), [app.active.id]);
+    assert.equal(app.active.id, JSON.parse(f.repository.saved).activeThreadId);
+    assert.equal(events.includes('snapshot'), false);
+    assert.equal(f.errors.some(e => e.event === 'observer_failed'), false);
+    console.log('PASS bulk archive, restore and delete keep search and replacement selection in sync without full snapshots');
+  }
+  {
+    const { session, app } = await fixture();
+    let reads = 0;
+    const first = session.requireThread('a');
+    Object.defineProperty(first, 'id', { enumerable: true, get() { reads++; return 'a'; } });
+    for (let i = 0; i < 100; i++) { session.setDraft('Edit ' + i, 'b'); }
+    assert.equal(reads, 0, 'Editing one chat cannot scan the other chats on each keystroke');
+    assert.equal(session.requireThread('b').draft, 'Edit 99');
+    assert.equal(await session.deleteThread('b'), true);
+    assert.throws(() => session.requireThread('b'), /b/);
+    const imported = { ...first, id: 'b', title: 'New import', messages: [] };
+    assert.equal(await session.importDeepSeek([imported], async () => async () => {}), 1);
+    session.setDraft('New draft', 'b');
+    assert.equal(app.threadIndex.get('b').title, 'New import');
+    assert.equal(session.requireThread('b').draft, 'New draft');
+    assert.equal(await session.importDeepSeek([imported], async () => assert.fail('Duplicate import')), 0);
+    console.log('PASS draft edits use live rows and the same id may be imported again after deletion');
+  }
+  {
+    const { session, repository } = await fixture();
+    repository.releaseHistory = () => assert.fail('Blank conversations have no transcript to release');
+    const background = session.execution('b');
+    background.updateContext({ context: { tokens: 10 }, breakdown: [{ id: 'test', tokens: 10 }] });
+    session.touchHistory('b');
+    background.state.phase = 'running';
+    session.trimHistories();
+    assert.equal(session.executions.get('b'), background);
+    background.state.phase = 'idle';
+    session.application.saveError = 'unsaved';
+    session.trimHistories();
+    assert.equal(background.state.readContextItems().length, 1);
+    session.application.saveError = '';
+    background.state.error = 'visible failure';
+    session.trimHistories();
+    assert.equal(background.state.readContextItems, undefined);
+    assert.equal(background.contextRevision, -1);
+    assert.equal(session.execution('b').state.error, 'visible failure');
+    background.state.error = '';
+    session.touchHistory('b');
+    session.trimHistories();
+    assert.equal(session.executions.has('b'), false);
+    console.log('PASS idle context eviction respects running jobs, save failures and user-visible errors');
+  }
   for (const action of ['stop', 'stopAll']) {
     const f = await fixture();
     const before = f.repository.saved;
@@ -562,7 +646,12 @@ async function main() {
     assert.equal(thread(f, 'a', true).references[0].threadId, id);
     assert.equal(thread(f, 'a', true).messages.some(item => item.content.includes('Why compact?')), false);
     assert.equal(parseAppData(f.repository.saved).threads.find(item => item.id === id).parentThreadId, 'a');
+    assert.equal(await f.app.selectThread('b'), true);
+    assert.equal(f.app.sideChats().length, 0);
+    assert.equal(await f.app.selectThread('a'), true);
+    assert.equal(f.app.sideChats()[0].id, id);
     assert.equal(await f.app.deleteThread('a'), true);
+    assert.equal(f.app.threadIndex.get(id), undefined);
     assert.equal(thread(f, id, true), undefined);
     console.log('PASS side chat shares read access, runs independently, stays hidden, and returns context only on request');
   }
@@ -595,6 +684,15 @@ async function main() {
     const step = thread(f, 'a').messages.at(-1).steps[0];
     assert.equal(f.app.contextTokens, step.context.tokens, 'The composer uses the prepared request estimate');
     assert.ok(f.app.contextItems.length > 0);
+    const read = f.session.state.readContextItems;
+    const snapshot = read();
+    const originalTokens = snapshot[0].tokens;
+    snapshot[0].tokens = -1;
+    assert.equal(f.session.state.readContextItems, read);
+    assert.equal(read()[0].tokens, originalTokens, 'A consumer cannot modify another context snapshot');
+    assert.equal(f.app.contextItems[0].tokens, originalTokens);
+    f.requests[0].text('partial answer');
+    assert.equal(f.session.state.readContextItems, read, 'Streaming must not replace a prepared context');
     for (const content of before) assert.ok(f.requests[0].request.messages.some(m => m.content === content));
     assert.ok(f.requests[0].request.messages.some(m => m.content.includes('Use the full report procedure.')));
     f.requests[0].finish('done'); await run;

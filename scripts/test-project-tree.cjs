@@ -17,6 +17,35 @@ vm.runInNewContext(compileScript(`${cls('ThreadSection').getText(tree)}
 class Sidebar { ${cls('ThreadList').members.filter(n => methods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} }
 exports.Sidebar = Sidebar;`), globals);
 const { ChatViewModel } = load('viewmodel/ChatViewModel');
+{
+  const { ThreadIndex } = load('viewmodel/ThreadIndex');
+  const rows = [
+    { id: 'child-b', parentThreadId: 'root' }, { id: 'ignored' }, { id: 'root' },
+    { id: 'child-a', parentThreadId: 'root' }, { id: 'grandchild', parentThreadId: 'child-b' },
+    { id: 'missing', parentThreadId: 'removed' }, { id: 'orphan-root', parentThreadId: 'removed' },
+    { id: 'orphan-child', parentThreadId: 'orphan-root' }, { id: 'side', parentThreadId: 'root', sideChat: true },
+    { id: 'loop1', parentThreadId: 'loop2' }, { id: 'loop2', parentThreadId: 'loop1' }
+  ];
+  const index = new ThreadIndex(rows);
+  assert.equal(index.get('root'), rows[2]);
+  assert.equal(index.sideChats('root')[0], rows[8]);
+  assert.equal(index.sideChats('root'), index.sideChats('root'));
+  assert.equal(index.sideChats('ignored').length, 0);
+  const nestedAgent = { id: 'nested', parentThreadId: 'worker', subagent: { rootId: 'root' } };
+  const worker = { id: 'worker', parentThreadId: 'root', subagent: { rootId: 'root' } };
+  const agents = new ThreadIndex([...rows, nestedAgent, worker, { id: 'unrelated', subagent: { rootId: 'other' } }]);
+  assert.deepEqual(Array.from(agents.subagents('root')), [nestedAgent, worker]);
+  assert.equal(agents.subagents('missing').length, 0);
+  assert.equal(agents.get(nestedAgent.parentThreadId), worker);
+  const tree = index.branches();
+  assert.deepEqual(Array.from(tree, row => row.thread.id + ':' + row.depth),
+    ['root:0', 'child-b:1', 'grandchild:2', 'child-a:1', 'orphan-root:0', 'orphan-child:1', 'loop1:2', 'loop2:2']);
+  assert.equal(index.branches(), tree);
+  const deep = new ThreadIndex(Array.from({ length: 3000 }, (_, i) => ({ id: 'node-' + i, parentThreadId: i ? 'node-' + (i - 1) : undefined })));
+  assert.equal(deep.branches().length, 3000);
+  assert.equal(deep.branches().at(-1).depth, 12);
+  console.log('PASS indexed family tree preserves sibling order, isolated side chats, missing parents, cycles and deep chains');
+}
 const indexSource = path.join(root, 'entry/src/main/ets/pages/Index.ets');
 const indexEmitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/pages/Index.ts');
 assert.ok(fs.statSync(indexEmitted).mtimeMs >= fs.statSync(indexSource).mtimeMs, 'Build Index before testing');
@@ -85,9 +114,32 @@ async function testWorkspacePicker() {
 
 (async () => {
   await testWorkspacePicker();
+  const navigation = new ChatViewModel();
+  navigation.threads = [
+    { id: 'old', projectId: 'target', updatedAt: 1 },
+    { id: 'active', projectId: 'target', updatedAt: 8 },
+    { id: 'tie', projectId: 'target', updatedAt: 8 },
+    { id: 'archived', projectId: 'target', updatedAt: 9, archived: true },
+    { id: 'side', projectId: 'target', updatedAt: 10, sideChat: true },
+    { id: 'agent', projectId: 'target', updatedAt: 11, subagent: {} }
+  ];
+  navigation.selectThread = async id => 'open-' + id;
+  navigation.newThread = async id => 'new-' + id;
+  assert.equal(await navigation.openProject('target'), 'open-active');
+  assert.equal(await navigation.openProject('empty'), 'new-empty');
   const data = seed();
   data.projects = ['alpha', 'beta', 'empty'].map(id => ({ id, name: 'Same name', instructions: '', workspaceId: 'project-' + id, createdAt: 1, updatedAt: 1 }));
+  const { savedProjectCandidate } = load('services/SessionCandidates');
   const original = data.threads[0];
+  const projectData = { ...data, threads: [{ ...original, messages: [{
+    get content() { throw Error('Project edits must not read message bodies'); }
+  }] }] };
+  const renamed = savedProjectCandidate(projectData, 'Renamed', '', () => assert.fail(), () => assert.fail(), 'alpha');
+  assert.equal(renamed.project.name, 'Renamed');
+  assert.equal(projectData.projects[0].name, 'Same name', 'Candidate must not publish before commit');
+  const created = savedProjectCandidate(projectData, 'New', '', () => ({ id: 'new-chat', messages: [] }), () => 'new');
+  assert.equal(created.data.threads[0].id, 'new-chat');
+  assert.equal(projectData.threads.length, 1, 'Creating a candidate must not insert into live threads');
   data.threads = [
     { ...original, id: 'a1', projectId: 'alpha', title: 'Find this', pinned: false, updatedAt: 200 },
     { ...original, id: 'a2', projectId: 'alpha', title: 'Pinned', pinned: true, updatedAt: 100 },
@@ -96,6 +148,55 @@ async function testWorkspacePicker() {
     { ...original, id: 'archive', projectId: 'alpha', archived: true, title: 'Archived' }
   ];
   data.activeThreadId = 'a1';
+  const projectFixture = new Fixture(data);
+  const projectApp = new ChatViewModel();
+  await projectApp.initialize(projectFixture.session);
+  const beforeThreads = projectApp.threads;
+  const events = [];
+  projectFixture.session.subscribe(event => events.push(event.kind));
+  events.length = 0;
+  const writes = [];
+  const store = projectFixture.repository;
+  const save = store.save.bind(store);
+  store.save = (state, ids) => { writes.push(ids); return save(state); };
+  store.beforeSave = async () => {
+    store.beforeSave = async () => {};
+    projectFixture.session.setDraft('Typed while saving');
+  };
+  assert.equal(await projectFixture.session.saveProject('Renamed', '', 'alpha'), true);
+  assert.deepEqual(Array.from(writes[0]), [], 'An isolated rename requires no transcript writes');
+  assert.equal(projectFixture.session.snapshot().threads.find(t => t.id === 'a1').draft, 'Typed while saving');
+  assert.equal((await store.load()).threads.find(t => t.id === 'a1').draft, 'Typed while saving');
+
+  assert.equal(projectApp.threads, beforeThreads);
+  assert.equal(projectApp.projects[0].name, 'Renamed');
+  assert.equal(projectApp.draft, 'Typed while saving');
+  projectFixture.session.setDraft('Draft before metadata write');
+  const beforeSearch = projectApp.filteredThreads('Find this', false);
+  assert.equal(await projectFixture.session.saveProject('Renamed', 'Updated instructions', 'alpha'), true);
+  assert.equal(projectApp.filteredThreads('Find this', false), beforeSearch, 'A project edit must not reset chat search');
+  assert.deepEqual(Array.from(writes.at(-1)), ['a1']);
+  const savedCount = writes.length;
+  await projectFixture.session.flushDraft();
+  assert.equal(writes.length, savedCount, 'A successful metadata commit already wrote the same draft');
+  projectApp.projects[0].name = 'Local edit';
+  projectFixture.session.setDraft('Draft on failed commit');
+  assert.equal(projectFixture.session.snapshot().projects[0].name, 'Renamed', 'Never expose live project records');
+  store.beforeSave = async () => { throw Error('disk full'); };
+  assert.equal(await projectFixture.session.saveProject('Not saved', '', 'alpha'), false);
+  assert.equal(projectApp.projects[0].name, 'Local edit', 'A rejected write cannot publish a new project list');
+  assert.match(projectApp.error, /disk full/);
+  store.beforeSave = async () => {};
+  await projectFixture.session.flushDraft();
+  assert.equal((await store.load()).threads.find(t => t.id === 'a1').draft, 'Draft on failed commit');
+  assert.equal(await projectFixture.session.saveProject('Created', ''), true);
+  assert.equal(projectApp.active.projectId, projectApp.projects.at(-1).id);
+  assert.equal(projectApp.threads[0], projectApp.active);
+  assert.equal(projectApp.threads[1], beforeThreads[0]);
+  assert.equal(events.includes('snapshot'), false, 'Project changes should not publish unrelated transcripts');
+  assert.deepEqual(Array.from(writes.at(-1)), [projectApp.active.id]);
+  console.log('PASS project changes publish after commit, retain search, preserve edits in flight and isolate the view');
+
   const f = new Fixture(data), app = new ChatViewModel(); await app.initialize(f.session);
   const sidebar = Object.assign(new globals.exports.Sidebar(), { app, query: '', archived: false, projectFilter: null,
     appearance: { effectStrength: 1 }, visibleCounts: {}, collapsedProjects: [], collapsedMatches: [],
@@ -180,6 +281,12 @@ async function testWorkspacePicker() {
   await header.createChat(); assert.equal(toasts.length, 5, 'A failed creation reports its error above the current page');
   assert.ok(headerApp.saveError); assert.equal(toasts.at(-1), headerApp.saveError);
   await header.createChat(); assert.equal(toasts.length, 6); assert.equal(toasts.at(-1), headerApp.saveError);
+  headerFixture.repository.beforeSave = async () => {};
+  await headerApp.retrySave();
+  assert.equal(headerApp.saveError, '');
+  const retried = JSON.parse(headerFixture.repository.saved);
+  assert.equal(retried.activeThreadId, headerApp.active.id);
+  assert.ok(retried.threads.some(thread => thread.draft === 'Must survive a save failure'));
   assert.equal(headerFixture.provider.requests.length, 0);
   console.log('PASS actual header with real sessions: untouched toast, repeated taps, draft persistence, project membership and save failure');
 })().catch(error => { console.error(error); process.exitCode = 1; });

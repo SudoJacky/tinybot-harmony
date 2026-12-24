@@ -84,6 +84,17 @@ function sameBackupThread(leftText: string, rightText: string): boolean {
 interface BackupFile { threadId?: string; workspaceId?: string; path: string; bytes: string; }
 interface BackupAttachment { id: string; bytes: string; }
 interface BackupEnvelope { skillArchives?: BackupAttachment[]; protectedKeys?: EncryptedBackupKeys; deviceState?: BackupDeviceState; orphanWorkspaceIds?: string[]; format: string; data: AppData; attachments: BackupAttachment[]; files: BackupFile[]; miniAppWorkspaceIds?: string[]; lifePanelWorkspaceIds?: string[]; lifeBoardWorkspaceIds?: string[]; lifePanelSourceWorkspaceIds?: string[]; }
+// The first category to claim a workspace determines its position and owner in the archive.
+function claimWorkspaces(roots: Set<string>, ids: string[]): string[] {
+  const added: string[] = [];
+  for (const id of ids) {
+    if (roots.has(id)) { continue; }
+    roots.add(id);
+    added.push(id);
+  }
+  return added;
+}
+
 interface PreparedFile { files: NativeWorkspaceFiles; path: string; version: string; }
 async function rollbackPreparedFiles(files: PreparedFile[]): Promise<void> {
   const failures: string[] = [];
@@ -218,20 +229,17 @@ export async function createBackupFile(context: common.UIAbilityContext, snapsho
   }
   const workspaces = new WorkspaceStore(context.getApplicationContext().filesDir);
   const projectRoots = new Set((data.projects || []).map((project) => project.workspaceId));
-  const ownedRoots = Array.from(projectRoots).concat(data.threads.filter((thread) => !thread.projectId).map((thread) => thread.id));
-  const ownership = await WorkspaceRetention.inventory(workspaces.rootDir);
-  const appRoots = ownership.filter((item) => item.manifests.includes('mini-apps')).map((item) => item.id);
-  envelope.miniAppWorkspaceIds = Array.from(new Set(appRoots.filter((id) => !ownedRoots.includes(id))));
-  const panelRoots = ownership.filter((item) => item.manifests.includes('life-panels')).map((item) => item.id);
-  envelope.lifePanelWorkspaceIds = Array.from(new Set(panelRoots.filter((id) => !ownedRoots.includes(id) && !envelope.miniAppWorkspaceIds!.includes(id))));
-  const boardRoots = ownership.filter((item) => item.manifests.includes('life-boards')).map((item) => item.id);
-  envelope.lifeBoardWorkspaceIds = Array.from(new Set(boardRoots.filter((id) => !ownedRoots.includes(id) && !envelope.miniAppWorkspaceIds!.includes(id) && !envelope.lifePanelWorkspaceIds!.includes(id))));
-  const artifactRoots = ownedRoots.concat(envelope.miniAppWorkspaceIds, envelope.lifePanelWorkspaceIds, envelope.lifeBoardWorkspaceIds);
-  envelope.lifePanelSourceWorkspaceIds = Array.from(new Set(ownership.flatMap((item) => item.sources).filter((id: string) => !artifactRoots.includes(id))));
+  const roots = new Set(projectRoots);
+  for (const thread of data.threads) { if (!thread.projectId) { roots.add(thread.id); } }
+  const ownership = await WorkspaceRetention.inventory(workspaces.rootDir, cancellation);
+  const claimManifest = (kind: string): string[] =>
+    claimWorkspaces(roots, ownership.filter((item) => item.manifests.includes(kind)).map((item) => item.id));
+  envelope.miniAppWorkspaceIds = claimManifest('mini-apps');
+  envelope.lifePanelWorkspaceIds = claimManifest('life-panels');
+  envelope.lifeBoardWorkspaceIds = claimManifest('life-boards');
+  envelope.lifePanelSourceWorkspaceIds = claimWorkspaces(roots, ownership.flatMap((item) => item.sources));
   for (const id of envelope.lifePanelSourceWorkspaceIds) { await workspaces.requireWorkspace(id); }
-  const roots = Array.from(new Set(artifactRoots.concat(envelope.lifePanelSourceWorkspaceIds)));
-  envelope.orphanWorkspaceIds = ownership.filter((item) => !roots.includes(item.id)).map((item) => item.id);
-  roots.push(...envelope.orphanWorkspaceIds);
+  envelope.orphanWorkspaceIds = claimWorkspaces(roots, ownership.map((item) => item.id));
   for (const workspaceId of roots) {
     const root = workspaces.pathFor(workspaceId); const pending = [''];
     if (!projectRoots.has(workspaceId) && !await fs.access(root)) { continue; }

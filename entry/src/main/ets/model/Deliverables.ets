@@ -1,4 +1,5 @@
 import { AgentStep, ToolExecution, toolReceipts } from './Agent';
+import { MessageData } from './Conversation';
 
 export interface PresentedFile { path: string; description?: string; generatedImage?: boolean; }
 interface DeliveryReceipt { files?: PresentedFile[]; }
@@ -59,22 +60,36 @@ export function latestImageDelivery(steps: AgentStep[], active: boolean): ImageD
 }
 
 export function deliveredFiles(steps: AgentStep[]): PresentedFile[] {
-  const files: PresentedFile[] = [];
+  const files = new Map<string, PresentedFile>();
   for (const step of steps) {
     for (const tool of toolReceipts(step.tools)) {
       // Team-worker files must still be presented explicitly in this workspace.
       const generated = tool.call.function.name === 'image_gen';
       if ((!generated && tool.call.function.name !== 'present_files') || tool.status !== 'complete') { continue; }
       for (const file of receiptFiles(tool, generated)) {
-        const previous = files.find((item) => item.path === file.path);
+        const previous = files.get(file.path);
         if (previous) {
           if (generated) { previous.generatedImage = true; }
           continue;
         }
         const delivery: PresentedFile = { path: file.path, description: typeof file.description === 'string' ? file.description : undefined };
         if (generated) { delivery.generatedImage = true; }
-        files.push(delivery);
+        files.set(file.path, delivery);
       }
+    }
+  }
+  return Array.from(files.values());
+}
+
+export function recentDeliveries(messages: MessageData[]): PresentedFile[] {
+  const files: PresentedFile[] = [];
+  const paths = new Set<string>();
+  for (let i = messages.length - 1; i >= Math.max(0, messages.length - 12); i--) {
+    for (const file of deliveredFiles(messages[i].steps || [])) {
+      if (paths.has(file.path)) { continue; }
+      paths.add(file.path);
+      files.push(file);
+      if (files.length === 4) { return files; }
     }
   }
   return files;

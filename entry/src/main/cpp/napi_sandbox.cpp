@@ -1,4 +1,4 @@
-#include "napi/native_api.h"
+#include "napi_string.h"
 #include "sandbox.h"
 #include "native_job_result.h"
 #include <memory>
@@ -10,6 +10,7 @@ void InstallLinux(napi_env env, napi_value exports);
 #endif
 
 namespace {
+using tinybot::ReadString;
 struct Job {
     std::string id;
     std::string source;
@@ -22,16 +23,6 @@ struct Job {
 std::mutex activeMutex;
 Job *active = nullptr; // Owned by the async work until Complete; always accessed under activeMutex.
 
-bool ReadString(napi_env env, napi_value value, size_t limit, std::string &out)
-{
-    size_t length = 0;
-    if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok || length > limit) { return false; }
-    out.resize(length + 1);
-    size_t copied = 0;
-    if (napi_get_value_string_utf8(env, value, &out[0], out.size(), &copied) != napi_ok || copied != length) { return false; }
-    out.resize(length);
-    return true;
-}
 void Release(Job *job)
 {
     std::lock_guard<std::mutex> lock(activeMutex);

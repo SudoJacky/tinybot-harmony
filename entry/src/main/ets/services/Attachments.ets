@@ -74,10 +74,9 @@ export class Attachments {
     return Attachments.saveImage(pixel, name);
   }
   static async saveInspection(bytes: Uint8Array, name: string): Promise<Attachment> {
-    return Attachments.saveJpeg(await Attachments.encodeInspection(bytes), name);
+    return Attachments.saveJpeg(await Attachments.encodeSource(image.createImageSource(bytes.buffer as ArrayBuffer)), name);
   }
-  private static async encodeInspection(bytes: Uint8Array): Promise<ArrayBuffer> {
-    const source = image.createImageSource(bytes.buffer as ArrayBuffer);
+  private static async encodeSource(source: image.ImageSource): Promise<ArrayBuffer> {
     try {
       const info = await source.getImageInfo();
       if (info.size.width * info.size.height > 80000000) { throw new Error(t("图片像素过大，请先缩小。")); }
@@ -93,7 +92,7 @@ export class Attachments {
     if (photo) {
       // Unsupported image data is recoverable. Storage errors must reach the transaction.
       let jpeg: ArrayBuffer;
-      try { jpeg = await Attachments.encodeInspection(new Uint8Array(bytes)); }
+      try { jpeg = await Attachments.encodeSource(image.createImageSource(bytes)); }
       catch (_) { return undefined; }
       return Attachments.saveJpeg(jpeg, name);
     }
@@ -141,9 +140,9 @@ export class Attachments {
     if (scale < 1) { await pixel.scale(scale, scale); }
     const packer = image.createImagePacker();
     let bytes: ArrayBuffer;
-    try { bytes = await packer.packing(pixel, { format: 'image/jpeg', quality: 85 }); }
+    try { bytes = await packer.packToData(pixel, { format: 'image/jpeg', quality: 85 }); }
     finally { await packer.release(); }
-    if (bytes.byteLength > 4 * 1024 * 1024) { throw new Error(t('压缩后图片仍超过 4 MB。')); }
+    if (bytes.byteLength > MODEL_IMAGE_BYTES) { throw new Error(t('压缩后图片仍超过 4 MB。')); }
     return bytes;
   }
   private static async saveJpeg(bytes: ArrayBuffer, name: string): Promise<Attachment> {
@@ -173,12 +172,11 @@ export class Attachments {
   }
   static async import(uri: string, photo: boolean): Promise<Attachment> {
     if (!Attachments.root) { throw new Error(t("附件存储尚未就绪。")); }
-    if (!await fs.access(Attachments.root)) { await fs.mkdir(Attachments.root); }
-    const id = util.generateRandomUUID();
     let name = uri.slice(uri.lastIndexOf('/') + 1).split('?')[0];
     try { name = decodeURIComponent(name); } catch (_) { /* Keep literal URI name. */ }
     name = safeAttachmentName(name);
     if (!photo) {
+      const id = util.generateRandomUUID();
       const relative = 'attachments/' + id + '/' + name;
       const directory = Attachments.root + '/attachments/' + id;
       await fs.mkdir(directory, true);
@@ -192,22 +190,8 @@ export class Attachments {
       const stat = await fs.stat(file.fd);
       if (!stat.isFile()) { throw new Error(t('请选择普通文件。')); }
       if (stat.size > 20 * 1024 * 1024) { throw new Error(t('图片最多 20 MB。')); }
-      let bytes: ArrayBuffer;
-      const source = image.createImageSource(file.fd);
-      try {
-        const info = await source.getImageInfo();
-        if (info.size.width * info.size.height > 80000000) { throw new Error(t("图片像素过大，请先缩小。")); }
-        const scale = Math.min(1, 1600 / Math.max(info.size.width, info.size.height));
-        const pixel = await source.createPixelMap({ desiredSize: {
-          width: Math.max(1, Math.round(info.size.width * scale)), height: Math.max(1, Math.round(info.size.height * scale)) } });
-        const packer = image.createImagePacker();
-        try { bytes = await packer.packing(pixel, { format: 'image/jpeg', quality: 85 }); }
-        finally { await packer.release(); await pixel.release(); }
-      } finally { await source.release(); }
-      if (bytes.byteLength > 4 * 1024 * 1024) { throw new Error(t("压缩后图片仍超过 4 MB。")); }
-      const item: Attachment = { id: id, name: name,
-        mime: 'image/jpeg', path: id + '.jpg', size: bytes.byteLength };
-      await writeBytes(Attachments.path(item), bytes); return item;
+      const bytes = await Attachments.encodeSource(image.createImageSource(file.fd));
+      return await Attachments.saveJpeg(bytes, name);
     } finally { await fs.close(file); }
   }
   static async hydrate(messages: ModelMessage[], cancellation?: Cancellation): Promise<ModelMessage[]> {

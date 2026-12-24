@@ -263,7 +263,7 @@ export struct UsagePanel {
   }
   private sessionName(id: string): string {
     if (id === 'unassigned') { return t('未归属'); }
-    return this.app.threads.find((item) => item.id === id)?.displayTitle || this.sessionOptions.find((item) => item.key === id)?.label || t('已删除会话');
+    return this.app.threadIndex.get(id)?.displayTitle || this.sessionOptions.find((item) => item.key === id)?.label || t('已删除会话');
   }
   private filterTitle(): string { return this.filterKind === 'provider' ? t('服务') : this.filterKind === 'model' ? t('模型') : t('会话'); }
   private optionName(id: string): string {

@@ -170,7 +170,7 @@ struct ModelChoiceRow {
   choiceMenu() {
     Menu() {
       ForEach(this.options, (label: string, index: number) => {
-        MenuItem(() => materialMenuContent.bind(this)({ label: label, selected: index === this.selected }))
+        MenuItem(materialMenuContent({ label: label, selected: index === this.selected }))
           .selected(index === this.selected).onClick(() => this.onSelect(index))
       }, (label: string, index: number) => index + label)
     }

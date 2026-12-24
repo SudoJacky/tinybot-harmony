@@ -1,4 +1,4 @@
-#include "napi/native_api.h"
+#include "napi_string.h"
 #include "sandbox.h"
 #include "native_job_result.h"
 #include <condition_variable>
@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 namespace {
+using tinybot::ReadString;
 struct Invocation { std::string job; int id; std::string name; std::string arguments; };
 struct Job : tinybot::ToolHost {
     std::string id, source, catalog;
@@ -37,13 +38,6 @@ struct Job : tinybot::ToolHost {
 };
 std::mutex jobsMutex;
 std::unordered_map<std::string, Job *> jobs;
-bool Read(napi_env env, napi_value value, size_t limit, std::string &out) {
-    size_t size = 0;
-    if (napi_get_value_string_utf8(env, value, nullptr, 0, &size) != napi_ok || size > limit) { return false; }
-    out.resize(size + 1);
-    if (napi_get_value_string_utf8(env, value, &out[0], out.size(), &size) != napi_ok) { return false; }
-    out.resize(size); return true;
-}
 void Reply(const std::string &id, tinybot::ToolReply reply) {
     std::lock_guard<std::mutex> lock(jobsMutex);
     auto found = jobs.find(id);
@@ -102,8 +96,8 @@ napi_value Start(napi_env env, napi_callback_info info) {
     bool workspaceCode = false;
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || (argc != 4 && argc != 5) ||
         (argc == 5 && napi_get_value_bool(env, args[4], &workspaceCode) != napi_ok) ||
-        !Read(env, args[0], 128, job->id) || job->id.empty() || !Read(env, args[1], std::numeric_limits<size_t>::max() - 1, job->source) || job->source.empty() ||
-        !Read(env, args[2], std::numeric_limits<size_t>::max() - 1, job->catalog) || napi_typeof(env, args[3], &callbackType) != napi_ok || callbackType != napi_function) {
+        !ReadString(env, args[0], 128, job->id) || job->id.empty() || !ReadString(env, args[1], std::numeric_limits<size_t>::max() - 1, job->source) || job->source.empty() ||
+        !ReadString(env, args[2], std::numeric_limits<size_t>::max() - 1, job->catalog) || napi_typeof(env, args[3], &callbackType) != napi_ok || callbackType != napi_function) {
         napi_throw_type_error(env, nullptr, "Expected execution id, code, catalog and callback"); return nullptr;
     }
     if (workspaceCode) { job->budget.UseWorkspaceCodeLimits(); }
@@ -126,15 +120,15 @@ napi_value Start(napi_env env, napi_callback_info info) {
 napi_value Settle(napi_env env, napi_callback_info info) {
     napi_value args[5], result; size_t argc = 5; std::string id; tinybot::ToolReply reply;
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 4 ||
-        !Read(env, args[0], 128, id) || napi_get_value_int32(env, args[1], &reply.id) != napi_ok ||
-        !Read(env, args[2], std::numeric_limits<size_t>::max() - 1, reply.value) || napi_get_value_bool(env, args[3], &reply.error) != napi_ok) {
+        !ReadString(env, args[0], 128, id) || napi_get_value_int32(env, args[1], &reply.id) != napi_ok ||
+        !ReadString(env, args[2], std::numeric_limits<size_t>::max() - 1, reply.value) || napi_get_value_bool(env, args[3], &reply.error) != napi_ok) {
         napi_throw_type_error(env, nullptr, "Invalid orchestration reply"); return nullptr;
     }
     Reply(id, std::move(reply)); napi_get_undefined(env, &result); return result;
 }
 napi_value Cancel(napi_env env, napi_callback_info info) {
     napi_value args[2], result; size_t argc = 2; std::string id;
-    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 || !Read(env, args[0], 128, id)) {
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 || !ReadString(env, args[0], 128, id)) {
         napi_throw_type_error(env, nullptr, "Expected orchestration id"); return nullptr;
     }
     { std::lock_guard<std::mutex> lock(jobsMutex); auto found = jobs.find(id);
