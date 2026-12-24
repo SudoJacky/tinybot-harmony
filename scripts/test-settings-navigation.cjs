@@ -88,7 +88,9 @@ function form(app, tab, entryId = '') {
   console.log('PASS settings search matches bilingual titles, aliases and configured services across categories');
 
   let scale = 1, locale = 'zh-CN';
-  const Overview = controller('SettingsOverview', ['updateColumns'], { Space: { sm: 8 }, getLocale: () => locale });
+  const Overview = controller('SettingsOverview', ['updateColumns'], {
+    TILE_LABEL_SIZE: 12, Space: { sm: 8 }, getLocale: () => locale
+  });
   const overview = Object.assign(new Overview(), {
     getUIContext: () => ({ fp2px: size => size * scale * 3, px2vp: size => size / 3 })
   });

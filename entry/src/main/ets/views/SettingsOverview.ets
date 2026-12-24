@@ -53,6 +53,7 @@ const MORE: OverviewTile[] = [
 ];
 const DEVELOPER = tile('open-developer', 'M7 6 1.5 12 7 18 M17 6l5.5 6-5.5 6 M14 3l-4 18');
 const ABOUT = settingsEntry('open-about');
+const TILE_LABEL_SIZE = 12;
 
 @Component
 export struct SettingsOverview {
@@ -71,7 +72,7 @@ export struct SettingsOverview {
   private updateColumns(width: number): void {
     if (width <= 0) { return; }
     const ui = this.getUIContext();
-    const labelSize = ui.px2vp(ui.fp2px(13));
+    const labelSize = ui.px2vp(ui.fp2px(TILE_LABEL_SIZE));
     const minWidth = Math.max(76, labelSize * (getLocale() === 'en' ? 7.5 : 5) + 10);
     const available = width - 2 * Space.sm;
     this.tileWidth = available >= 4 * minWidth ? '25%' : available >= 3 * minWidth ? '33.33%' : '50%';
@@ -92,18 +93,18 @@ export struct SettingsOverview {
       Divider().strokeWidth(0.5).color($r('app.color.divider'))
         .margin({ left: Space.sm, right: Space.sm, top: Space.sm }).accessibilityLevel('no')
     }
-    Text(title).fontFamily(this.appearance.fontFamily).fontSize(20).lineHeight(27).fontWeight(FontWeight.Bold)
-      .fontColor($r('app.color.text_primary')).width('100%').padding({ left: Space.sm, top: first ? 20 : 18, bottom: 7 })
+    Text(title).fontFamily(this.appearance.fontFamily).fontSize(18).lineHeight(24).fontWeight(FontWeight.Bold)
+      .fontColor($r('app.color.text_primary')).width('100%').padding({ left: Space.sm, top: first ? 20 : 18, bottom: 10 })
       .accessibilityGroup(true)
     Flex({ wrap: FlexWrap.Wrap }) {
       ForEach(tiles, (entry: OverviewTile) => {
         Button({ type: ButtonType.Normal }) {
           Column({ space: 10 }) {
-            this.glyph(entry.path, 28)
-            Text(t(entry.label)).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(18).fontWeight(FontWeight.Medium)
+            this.glyph(entry.path, 26)
+            Text(t(entry.label)).fontFamily(this.appearance.fontFamily).fontSize(TILE_LABEL_SIZE).lineHeight(16).fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center).maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-          }.width('100%').padding({ top: 14, bottom: 14, left: 3, right: 3 })
+          }.width('100%').padding({ top: 16, bottom: 16, left: 3, right: 3 })
         }.id('settings-tile-' + entry.item.id)
           .width(this.tileWidth).constraintSize({ minHeight: 84 }).padding(0).borderRadius(Radius.md)
           .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
