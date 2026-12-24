@@ -6,8 +6,10 @@ import { t } from './I18n';
 export async function rollbackBackupActions(actions: (() => Promise<void>)[]): Promise<void> {
   let failure: Error | undefined;
   for (const action of actions) {
-    try { await action(); }
-    catch (error) {
+    try {
+      const cleanup: Promise<void> = action();
+      await cleanup;
+    } catch (error) {
       if (!failure) { failure = error as Error; } else { failure.message += '; ' + (error as Error).message; }
     }
   }

@@ -1,4 +1,4 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { ColorMetrics, LengthMetrics } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
@@ -39,7 +39,7 @@ export struct DetailLauncher {
         Text(label).fontFamily(this.appearance.fontFamily).fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium)
           .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor($r('app.color.text_primary'))
-        Chevron({ pointing: 'right', subtle: true })
+        chevronGlyph({ pointing: 'right', subtle: true })
       }.width('100%').accessibilityLevel('no-hide-descendants')
     }.id(compId).width('100%').height(this.desktop ? 38 : 48).padding({ left: Space.md, right: Space.md })
     .borderRadius(Radius.sm).backgroundColor(this.hovered === compId ? $r('app.color.surface_variant') : $r('app.color.page_background'))

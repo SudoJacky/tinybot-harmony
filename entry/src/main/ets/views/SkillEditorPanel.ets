@@ -11,9 +11,9 @@ import { skillCharacters } from '../model/SkillReading';
 import { MAX_SKILL_TEXT, MAX_SKILL_REFERENCE, SkillFile } from '../model/Skills';
 import { builtinSkillInfo } from '../model/SkillReferences';
 import { readSkillImport } from '../services/SkillImport';
-import { SkillFilePage, localSkillFile, SkillFileIcon, SkillFileLabel } from './SkillFiles';
+import { SkillFilePage, localSkillFile, skillFileIcon, skillFileLabel } from './SkillFiles';
 import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
-import { Banner, BottomBar, EmptyState, Segmented } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, Segmented } from '../common/Widgets';
 
 @Component
 export struct SkillEditorPanel {
@@ -281,7 +281,7 @@ export struct SkillEditorPanel {
           .lineHeight(22).layoutWeight(1).padding(14).maxLength(MAX_SKILL_REFERENCE).backgroundColor($r('app.color.surface'))
           .enabled(this.idle()).accessibilityText(t('文件内容'))
           .onChange((value: string) => { this.editor.referenceText = value; this.editor.referenceError = ''; })
-        if (this.editor.referenceError) { Banner({ text: this.editor.referenceError }) }
+        if (this.editor.referenceError) { noticeBanner({ appearance: this.appearance, text: this.editor.referenceError }) }
       }.padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
         .alignItems(HorizontalAlign.Start).width('100%').layoutWeight(1)
       BottomBar({ sheet: true }) {
@@ -319,8 +319,8 @@ export struct SkillEditorPanel {
           ListItem() {
             Row() {
               Row({ space: Space.md }) {
-                SkillFileIcon({ path: file.path })
-                SkillFileLabel({ path: file.path, query: this.query }).layoutWeight(1)
+                skillFileIcon({ appearance: this.appearance, path: file.path })
+                Row() { skillFileLabel({ appearance: this.appearance, path: file.path, query: this.query }) }.layoutWeight(1)
                 SymbolGlyph(file.asset ? $r('sys.symbol.chevron_right') : $r('sys.symbol.square_and_pencil'))
                   .fontSize(16).fontColor([$r('app.color.text_secondary')])
               }.layoutWeight(1).constraintSize({ minHeight: 56 }).padding({ top: Space.sm, bottom: Space.sm, left: Space.lg, right: Space.sm })
@@ -339,10 +339,10 @@ export struct SkillEditorPanel {
     } else {
       Column() {
         if (this.query.trim()) {
-          EmptyState({ icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的文件'),
+          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的文件'),
             actionLabel: t('清除筛选'), onAction: () => { this.query = ''; } })
         } else {
-          EmptyState({ icon: $r('sys.symbol.folder_badge_plus'), title: t('还没有参考文件'),
+          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.folder_badge_plus'), title: t('还没有参考文件'),
             actionLabel: t('添加参考文件'), actionId: 'new-skill-reference', onAction: () => this.openReference() })
         }
       }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
@@ -361,7 +361,7 @@ export struct SkillEditorPanel {
       BottomBar() {
         Column({ space: Space.sm }) {
           if (this.editor.error && (this.editor.sourceMode || !this.editor.invalidField)) {
-            Banner({ text: this.editor.error, compId: 'skill-error' })
+            noticeBanner({ appearance: this.appearance, text: this.editor.error, compId: 'skill-error' })
           }
           Button(this.saving ? t('正在保存…') : this.editor.originalName ? t('保存更改') : t('创建并启用'))
             .id('save-skill').attributeModifier(Btn.primary).width('100%')

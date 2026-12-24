@@ -1,5 +1,5 @@
 import { Space, systemInsets } from '../common/Theme';
-import { GroupCard, NavRow, RowDivider } from '../common/Widgets';
+import { GroupCard, NavRow, rowDivider } from '../common/Widgets';
 import { AgentMode, AGENT_MODES, agentModeName } from '../model/AgentMode';
 import { ChatViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { CustomToolsPanel } from './CustomToolsPanel';
@@ -32,7 +32,7 @@ export struct ToolScopePanel {
         GroupCard() {
           Column() {
             ForEach(AGENT_MODES, (mode: AgentMode, index: number) => {
-              if (index > 0) { RowDivider() }
+              if (index > 0) { rowDivider() }
               NavRow({ title: agentModeName(mode), trailing: 'select', active: this.thread.agentMode === mode,
                 compId: 'conversation-tool-scope-' + mode, disabled: !this.editable(), onTap: () => this.selectMode(mode) })
             }, (mode: AgentMode) => mode)

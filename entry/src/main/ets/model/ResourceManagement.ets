@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import { ToolFailure, parseToolArguments } from './ToolFailure';
 import { ExtensionSettings, SkillData, SkillFile, MAX_SKILL_FILES, parseSkill, validateExtensions, validHubIdentity } from './Skills';
 import { hubInstalled, hubNewer } from './SkillHub';
@@ -37,7 +38,7 @@ export interface McpSummary { id: string; name: string; transport: string; url: 
 // Shared by settings and chat. Work on detached candidates; callers own the durable commit.
 export function saveSkillCandidate(settings: ExtensionSettings, original: string, document: string,
   files: SkillFile[], imported?: SkillData): ExtensionSettings {
-  const next = JSON.parse(JSON.stringify(settings)) as ExtensionSettings;
+  const next = copyData(settings);
   const existing = next.skills.find((item) => item.name === original);
   const source = imported ? imported.source : existing?.source;
   const skill = parseSkill(document, source?.hub);
@@ -49,7 +50,7 @@ export function saveSkillCandidate(settings: ExtensionSettings, original: string
   if (original && !existing) { throw new ToolFailure('NOT_FOUND', 'Skill does not exist: ' + original, 'check_resource'); }
   if (next.skills.some((item) => item.name === skill.name && item.name !== original)) { throw new ToolFailure('ALREADY_EXISTS', 'Skill already exists: ' + skill.name, 'check_resource'); }
   skill.enabled = existing ? existing.enabled : true;
-  skill.files = JSON.parse(JSON.stringify(files)) as SkillFile[];
+  skill.files = copyData(files);
   skill.source = source;
   if (!imported && skill.source) { skill.source.modified = true; }
   if (skill.source?.archive && !skill.files.some((file) => !!file.asset)) { skill.source.archive = undefined; }
@@ -78,7 +79,7 @@ export function saveHubCandidate(settings: ExtensionSettings, skill: SkillData, 
 }
 
 export function changeSkillCandidate(settings: ExtensionSettings, name: string, action: string): ExtensionSettings {
-  const next = JSON.parse(JSON.stringify(settings)) as ExtensionSettings;
+  const next = copyData(settings);
   const skill = next.skills.find((item) => item.name === name);
   if (!skill) { throw new ToolFailure('NOT_FOUND', 'Skill does not exist: ' + name, 'check_resource'); }
   if (action === 'remove') { next.skills = next.skills.filter((item) => item.name !== name); }
@@ -88,7 +89,7 @@ export function changeSkillCandidate(settings: ExtensionSettings, name: string, 
 }
 
 export function saveMcpCandidate(data: ProductivityData, server: McpServer): ProductivityData {
-  const next = JSON.parse(JSON.stringify(data)) as ProductivityData;
+  const next = copyData(data);
   const index = next.servers.findIndex((item) => item.id === server.id);
   if (index < 0) { next.servers.push(server); } else { next.servers[index] = mergeSavedConfiguration(next.servers[index], server); }
   validateProductivity(next); return next;

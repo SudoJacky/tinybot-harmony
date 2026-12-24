@@ -2,19 +2,19 @@ import { PageEnterFrame } from '../common/AnimatedPage';
 import { text as graphicsText } from '@kit.ArkGraphics2D';
 import { skillFileCount, skillCharacters, skillFileKind, skillFileTypeLabel, skillPageStarts, skillReadPage, SkillTextSearch } from '../model/SkillReading';
 import { highlightCode } from '../model/CodeHighlight';
-import { MarkdownSpan } from '../model/Markdown';
+import { MarkdownSpan, markdownSpanKey } from '../model/Markdown';
 import { MarkdownView } from './MarkdownView';
-import { SkillResultText } from './SkillResultText';
+import { skillResultText } from './SkillResultText';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AdaptiveUi } from '../model/AdaptiveUi';
 import { PageStyles } from '../common/PageStyles';
 import { Btn, Font, Radius, Space, codeTokenColor } from '../common/Theme';
-import { Banner, Segmented, EmptyState, IconBadge } from '../common/Widgets';
+import { noticeBanner, Segmented, emptyState, iconBadge } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { USER_GUIDE_PAGES } from '../model/BuiltinSkillCatalog';
 import { builtinSkillInfo } from '../model/SkillReferences';
@@ -72,77 +72,74 @@ function fileSize(page: SkillFilePage): string {
   return hubSize(page.content ? new util.TextEncoder().encodeInto(page.content).byteLength : 0);
 }
 
-@Component
-export struct SkillFileIcon {
-  @Prop path: string;
-  build() {
-    if (this.path === 'SKILL.md') {
-      IconBadge({ icon: $r('sys.symbol.wand_and_stars'), diameter: 34 })
-    } else if (skillFileKind(this.path) === 'code') {
-      IconBadge({ icon: $r('sys.symbol.code_square'), diameter: 34,
-        tint: $r('app.color.model_image_ink'), fill: $r('app.color.model_image_fill') })
-    } else if (skillFileKind(this.path) === 'documents') {
-      IconBadge({ icon: $r('sys.symbol.doc_text'), diameter: 34,
-        tint: $r('app.color.model_text_ink'), fill: $r('app.color.model_text_fill') })
-    } else if (skillFileKind(this.path) === 'images') {
-      IconBadge({ icon: $r('sys.symbol.picture'), diameter: 34,
-        tint: $r('app.color.warning'), fill: $r('app.color.warning_container') })
-    } else {
-      IconBadge({ icon: fileIcon(this.path), diameter: 34, tint: $r('app.color.text_secondary'),
-        fill: $r('app.color.surface_variant') })
+interface SkillFileIconOptions { appearance: AppearanceStyle; path: string; }
+
+@Builder
+export function skillFileIcon($$: SkillFileIconOptions) {
+  if ($$.path === 'SKILL.md') {
+    iconBadge({ appearance: $$.appearance, icon: $r('sys.symbol.wand_and_stars'), diameter: 34 })
+  } else if (skillFileKind($$.path) === 'code') {
+    iconBadge({ appearance: $$.appearance, icon: $r('sys.symbol.code_square'), diameter: 34,
+      tint: $r('app.color.model_image_ink'), fill: $r('app.color.model_image_fill') })
+  } else if (skillFileKind($$.path) === 'documents') {
+    iconBadge({ appearance: $$.appearance, icon: $r('sys.symbol.doc_text'), diameter: 34,
+      tint: $r('app.color.model_text_ink'), fill: $r('app.color.model_text_fill') })
+  } else if (skillFileKind($$.path) === 'images') {
+    iconBadge({ appearance: $$.appearance, icon: $r('sys.symbol.picture'), diameter: 34,
+      tint: $r('app.color.warning'), fill: $r('app.color.warning_container') })
+  } else {
+    iconBadge({ appearance: $$.appearance, icon: fileIcon($$.path), diameter: 34, tint: $r('app.color.text_secondary'),
+      fill: $r('app.color.surface_variant') })
+  }
+}
+
+interface SkillFileLabelOptions { appearance: AppearanceStyle; path: string; query: string; }
+
+@Builder
+export function skillFileLabel($$: SkillFileLabelOptions) {
+  Column({ space: 2 }) {
+    skillResultText({ appearance: $$.appearance, content: $$.path.split('/').pop()!, query: $$.query, fileName: true })
+    if ($$.path.includes('/')) {
+      skillResultText({ appearance: $$.appearance, content: $$.path.slice(0, $$.path.lastIndexOf('/')), query: $$.query, compact: true })
     }
-  }
+  }.width('100%').alignItems(HorizontalAlign.Start)
 }
 
-@Component
-export struct SkillFileLabel {
-  @Prop path: string;
-  @Prop query: string;
-
-  build() {
-    Column({ space: 2 }) {
-      SkillResultText({ content: this.path.split('/').pop()!, query: this.query, fileName: true })
-      if (this.path.includes('/')) {
-        SkillResultText({ content: this.path.slice(0, this.path.lastIndexOf('/')), query: this.query, compact: true })
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start)
-  }
+interface SkillFileRowOptions {
+  appearance: AppearanceStyle;
+  page: SkillFilePage;
+  index: number;
+  instruction?: boolean;
+  split?: boolean;
+  selected?: boolean;
+  disabled?: boolean;
+  query?: string;
+  onFile: (page: SkillFilePage) => void;
 }
 
-@Component
-export struct SkillFileRow {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop page: SkillFilePage;
-  index: number = 0;
-  instruction: boolean = false;
-  @Prop split: boolean = false;
-  @Prop selected: boolean = false;
-  @Prop query: string = '';
-  onFile: (page: SkillFilePage) => void = () => {};
-
-  build() {
-    Row({ space: Space.md }) {
-      SkillFileIcon({ path: this.page.file.path })
-      Column({ space: 3 }) {
-        if (this.instruction) {
-          Text(t('查看指令')).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_primary'))
-          Text(this.page.file.path).fontSize(Font.caption).fontFamily('monospace').fontColor($r('app.color.text_secondary'))
-        } else {
-          SkillFileLabel({ path: this.page.file.path, query: this.query })
-        }
-        if (hubFileProblem(this.page.file)) {
-          Text(hubFileProblem(this.page.file)).fontFamily(this.appearance.fontFamily)
-            .fontSize(Font.caption).fontColor($r('app.color.danger'))
-        }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      if (!this.page.resource) {
-        Text(fileSize(this.page)).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
+@Builder
+export function skillFileRow($$: SkillFileRowOptions) {
+  Row({ space: Space.md }) {
+    skillFileIcon({ appearance: $$.appearance, path: $$.page.file.path })
+    Column({ space: 3 }) {
+      if ($$.instruction) {
+        Text(t('查看指令')).fontFamily($$.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_primary'))
+        Text($$.page.file.path).fontSize(Font.caption).fontFamily('monospace').fontColor($r('app.color.text_secondary'))
+      } else {
+        skillFileLabel({ appearance: $$.appearance, path: $$.page.file.path, query: $$.query ?? '' })
       }
-      if (!this.split && !hubFileProblem(this.page.file)) { Chevron({ pointing: 'right', subtle: true }) }
-    }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: Space.lg, right: Space.md, top: 10, bottom: 10 })
-      .id('hub-file-' + this.index).enabled(!hubFileProblem(this.page.file)).accessibilityGroup(true)
-      .accessibilitySelected(this.selected).hoverEffect(HoverEffect.Highlight).onClick(() => this.onFile(this.page))
-  }
+      if (hubFileProblem($$.page.file)) {
+        Text(hubFileProblem($$.page.file)).fontFamily($$.appearance.fontFamily)
+          .fontSize(Font.caption).fontColor($r('app.color.danger'))
+      }
+    }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    if (!$$.page.resource) {
+      Text(fileSize($$.page)).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
+    }
+    if (!$$.split && !hubFileProblem($$.page.file)) { chevronGlyph({ pointing: 'right', subtle: true }) }
+  }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: Space.lg, right: Space.md, top: 10, bottom: 10 })
+    .id('hub-file-' + $$.index).enabled(!$$.disabled && !hubFileProblem($$.page.file)).accessibilityGroup(true)
+    .accessibilitySelected(!!$$.selected).hoverEffect(HoverEffect.Highlight).onClick(() => $$.onFile($$.page))
 }
 
 @Component
@@ -232,7 +229,7 @@ export struct SkillFilesPanel {
       List({ scroller: this.scroller }) {
         ForEach(this.pages.slice(0, this.limit), (page: SkillFilePage, index: number) => {
           ListItem() {
-            SkillFileRow({ page: page, index: index, split: this.split, query: this.query,
+            skillFileRow({ appearance: this.appearance, page: page, index: index, split: this.split, query: this.query,
               selected: this.split && this.current?.file.path === page.file.path,
               onFile: (selected) => this.select(selected) })
           }.backgroundColor(this.split && this.current?.file.path === page.file.path ?
@@ -246,7 +243,7 @@ export struct SkillFilesPanel {
         .onReachEnd(() => { if (this.limit < this.pages.length) { this.limit += 40; } })
     } else {
       Column() {
-        EmptyState({ icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的文件'), compact: true,
+        emptyState({ appearance: this.appearance, icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的文件'), compact: true,
           actionLabel: t('清除筛选'), onAction: () => this.filter('', '') })
       }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
     }
@@ -294,7 +291,7 @@ export struct SkillFilesPanel {
               SkillMarketFile({ app: this.app, page: page })
             }, (page: SkillFilePage) => page.file.path)
           } else {
-            EmptyState({ icon: $r('sys.symbol.folder'), title: t('选择文件'), compact: true })
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.folder'), title: t('选择文件'), compact: true })
           }
         }.height('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
           .visibility(this.split || this.single ? Visibility.Visible : Visibility.None)
@@ -514,7 +511,7 @@ export struct SkillMarketFile {
       } else if (this.tokens.length > 1) {
         ForEach(this.tokens, (part: MarkdownSpan) => {
           Span(part.text).fontColor(codeTokenColor(part.kind))
-        })
+        }, markdownSpanKey)
       } else { Span(this.excerpt()) }
     }.id('hub-file-text').fontFamily('monospace').fontSize(14).lineHeight(22)
       .width('100%').fontColor($r('app.color.text_primary')).copyOption(CopyOptions.LocalDevice)
@@ -545,7 +542,7 @@ export struct SkillMarketFile {
   @Builder
   header() {
     Row({ space: Space.sm }) {
-      SkillFileIcon({ path: this.page.file.path })
+      skillFileIcon({ appearance: this.appearance, path: this.page.file.path })
       Column({ space: 3 }) {
         Text(this.page.file.path.split('/').pop()).fontFamily(this.appearance.fontFamily)
           .fontSize(Font.body).fontWeight(FontWeight.Medium).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -576,12 +573,13 @@ export struct SkillMarketFile {
   build() {
     Column() {
       if (this.error) {
-        EmptyState({ title: t('无法预览文件'), caption: this.error, actionLabel: t('重试'), onAction: () => this.load() })
+        emptyState({ appearance: this.appearance, title: t('无法预览文件'), caption: this.error, actionLabel: t('重试'),
+          onAction: () => this.load() })
       } else if (this.ready) {
         this.header()
         if (this.actionError) {
-          Banner({ text: this.actionError, actionLabel: t('关闭'), onAction: () => { this.actionError = ''; } })
-            .margin({ left: Space.page, right: Space.page, bottom: Space.sm })
+          noticeBanner({ appearance: this.appearance, text: this.actionError, actionLabel: t('关闭'),
+            onAction: () => { this.actionError = ''; }, margin: { left: Space.page, right: Space.page, bottom: Space.sm } })
         }
         if (this.source()) {
           this.textContents()
@@ -590,7 +588,7 @@ export struct SkillMarketFile {
             .accessibilityText(this.page.file.path)
         } else {
           Column() {
-            EmptyState({ icon: fileIcon(this.page.file.path),
+            emptyState({ appearance: this.appearance, icon: fileIcon(this.page.file.path),
               title: this.data!.text === '' ? t('文件为空') : t('此附件可保存到本机'),
               actionLabel: t('保存到文件'), onAction: () => this.save() })
           }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)

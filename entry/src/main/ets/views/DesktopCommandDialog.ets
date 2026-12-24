@@ -1,6 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Keycap } from '../common/Keycap';
+import { keycap } from '../common/Keycap';
 import { resultStep } from '../common/KeyboardShortcuts';
 import { Font, Motion, Radius, Space } from '../common/Theme';
 import { DesktopCommandItem, desktopCommandResults } from '../model/DesktopCommandPalette';
@@ -170,7 +170,7 @@ export struct DesktopCommandDialog {
           if (this.compact) {
             Text(item.shortcut).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary'))
           } else {
-            Keycap({ chord: item.shortcut })
+            keycap({ appearance: this.appearance, chord: item.shortcut })
           }
         }
       }.width('100%')
@@ -222,14 +222,14 @@ export struct DesktopCommandDialog {
           .onScrollIndex((first: number, last: number) => { this.visibleResults = Math.max(1, last - first + 1); })
       }
       Row({ space: 6 }) {
-        Keycap({ chord: '↑+↓' })
+        keycap({ appearance: this.appearance, chord: '↑+↓' })
         Text(t('选择')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-        Keycap({ chord: 'Enter' }).margin({ left: 6 })
+        keycap({ appearance: this.appearance, chord: 'Enter', leftMargin: 6 })
         Text(t('打开')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
         Blank().layoutWeight(1)
         Button({ type: ButtonType.Normal }) {
           Row({ space: 6 }) {
-            Keycap({ chord: '>' })
+            keycap({ appearance: this.appearance, chord: '>' })
             Text(t('只看命令')).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
               .fontColor(this.commandsOnly() ? this.appearance.accent : $r('app.color.text_secondary'))

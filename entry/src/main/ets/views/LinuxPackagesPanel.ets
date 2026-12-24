@@ -4,7 +4,7 @@ import { util } from '@kit.ArkTS';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, IconButton, Segmented } from '../common/Widgets';
+import { noticeBanner, IconButton, Segmented } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { packageName, packageVersion } from '../model/LinuxPackages';
 import { storageSize } from '../model/StoragePlan';
@@ -15,8 +15,7 @@ import { LinuxWorkspace, LinuxWorkspaceScope } from '../services/LinuxWorkspace'
 import { PackagePage } from '../viewmodel/LinuxPackageBrowser';
 import { LinuxPackageDraft, LinuxPackageRow } from '../viewmodel/LinuxPackageDraft';
 import { LinuxPackageBrowser } from './LinuxPackageBrowser';
-import { LinuxMirrorPicker } from './LinuxMirrorPicker';
-import { LinuxNetworkSwitch } from './LinuxNetworkSwitch';
+import { linuxMirrorPicker, linuxNetworkSwitch } from './LinuxSettingsControls';
 import { InputListing, LinuxInputPicker, ManifestReader } from './LinuxScriptFiles';
 import { LinuxInk, LinuxProgressText } from './LinuxSource';
 
@@ -390,7 +389,7 @@ export struct LinuxPackagesPanel {
         }
         Text(t('工作区依赖')).fontFamily(this.appearance.fontFamily).fontSize(Font.title)
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        LinuxMirrorPicker({ selected: this.runtime.settings.packageMirror, locked: this.locked(),
+        linuxMirrorPicker({ appearance: this.appearance, selected: this.runtime.settings.packageMirror, locked: this.locked(),
           compId: 'linux-packages-mirror', onError: (message: string) => { this.draft.error = message; } })
         if (this.draft.changed() && !this.draft.pending && !this.draft.loadError) {
           Button(t('撤销更改')).id('linux-packages-reset').attributeModifier(Btn.textSmall).onClick(() => this.draft.reset())
@@ -401,7 +400,9 @@ export struct LinuxPackagesPanel {
       Scroll(this.contentScroller) {
         Column({ space: Space.md }) {
           if (this.draft.error) {
-            Banner({ text: this.draft.error, compId: 'linux-packages-error' })
+            Column() {
+              noticeBanner({ appearance: this.appearance, text: this.draft.error, compId: 'linux-packages-error' })
+            }.width('100%')
               .onAppear(() => this.contentScroller.scrollEdge(Edge.Top))
           }
           if (this.draft.notice) {
@@ -416,7 +417,7 @@ export struct LinuxPackagesPanel {
             }.width('100%').constraintSize({ maxHeight: 172 }).backgroundColor(LinuxInk.canvas).borderRadius(Radius.md)
           }
           if (this.draft.loadError) {
-            Banner({ text: this.draft.loadError, compId: 'linux-packages-read-error' })
+            noticeBanner({ appearance: this.appearance, text: this.draft.loadError, compId: 'linux-packages-read-error' })
           } else if (this.draft.pending === 'read') {
             LoadingProgress().width(26).height(26).color(this.appearance.accent)
           } else {
@@ -432,7 +433,7 @@ export struct LinuxPackagesPanel {
         if (!this.draft.loadError && this.draft.pending !== 'install' &&
           (this.runtime.settings.allowNetwork || this.draft.needsNetwork())) {
           Column() {
-            LinuxNetworkSwitch({ online: this.runtime.settings.allowNetwork, compId: 'linux-packages-network',
+            linuxNetworkSwitch({ appearance: this.appearance, online: this.runtime.settings.allowNetwork, compId: 'linux-packages-network',
               locked: this.locked() || !this.runtime.settings.enabled || !!this.runtime.fault,
               onError: (message: string) => { this.draft.error = message; } })
           }.width('100%').borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))

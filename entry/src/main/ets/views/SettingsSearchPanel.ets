@@ -1,10 +1,10 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { Font, Motion, Radius, Space } from '../common/Theme';
-import { GroupCard, NavRow, RowDivider, SettingsGlyph } from '../common/Widgets';
+import { GroupCard, NavRow, rowDivider, settingsGlyph } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { KeyCode } from '@kit.InputKit';
-import { Keycap } from '../common/Keycap';
+import { keycap } from '../common/Keycap';
 import { resultStep } from '../common/KeyboardShortcuts';
 import { SETTINGS_SHORTCUTS, SHORTCUT_LABELS, SettingsSearchItem, findSettings, settingsSectionTitle } from '../model/SettingsSearch';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
@@ -108,15 +108,14 @@ struct SettingsSearchResults {
   desktopResult(item: SettingsSearchItem, index: number) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 10 }) {
-        SettingsGlyph({ icon: this.icon(item), tint: this.tint(item) })
+        settingsGlyph({ icon: this.icon(item), tint: this.tint(item) })
         Text(item.route === 'provider' ? item.title : t(item.title)).fontFamily(this.appearance.fontFamily)
           .fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(item.group ? t(item.group) : settingsSectionTitle(item.section)).fontFamily(this.appearance.fontFamily)
           .fontSize(12).fontColor($r('app.color.text_secondary')).constraintSize({ maxWidth: '32%' }).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Keycap({ chord: 'Enter' }).visibility(index === this.selection() ? Visibility.Visible : Visibility.Hidden)
-          .accessibilityLevel('no-hide-descendants')
+        keycap({ appearance: this.appearance, chord: 'Enter', selectionHint: index === this.selection() })
       }.width('100%')
     }.id('settings-result-' + item.id).width('100%').constraintSize({ minHeight: 44 })
       .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(Radius.md)
@@ -172,7 +171,7 @@ struct SettingsSearchResults {
   shortcut(item: SettingsSearchItem) {
     Button({ type: ButtonType.Normal }) {
       Column({ space: Space.sm }) {
-        SettingsGlyph({ icon: this.icon(item), tint: this.tint(item) })
+        settingsGlyph({ icon: this.icon(item), tint: this.tint(item) })
         Text(t(SHORTCUT_LABELS[item.id])).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
           .fontColor($r('app.color.text_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center)
@@ -202,7 +201,7 @@ struct SettingsSearchResults {
       GroupCard() {
         Column() {
           ForEach(this.items, (item: SettingsSearchItem, index: number) => {
-            if (index > 0) { RowDivider({ inset: 58 }) }
+            if (index > 0) { rowDivider(58) }
             NavRow({ icon: this.icon(item), iconTint: this.tint(item),
               title: item.route === 'provider' ? item.title : t(item.title), compId: 'settings-result-' + item.id,
               subtitle: item.group ? t(item.group) : settingsSectionTitle(item.section), disabled: this.unavailable(item),

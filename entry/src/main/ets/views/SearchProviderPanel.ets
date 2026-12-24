@@ -1,8 +1,9 @@
+import { copyData } from '../model/DataCopy';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { menuMaterialAttribute, systemMaterialAttribute } from '../common/MaterialAttributes';
 import { Btn, Space } from '../common/Theme';
-import { Banner, BottomBar, GroupCard, RowDivider } from '../common/Widgets';
+import { noticeBanner, BottomBar, GroupCard, rowDivider } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { ProviderProfile } from '../model/ProviderProfiles';
 import { deepSeekSearchProfiles, isSupportedSearchProvider } from '../model/WebSearch';
@@ -17,13 +18,13 @@ export struct SearchProviderPanel {
   @State private draft: SearchEditorDraft = searchEditorDraft();
   onDone: (draft?: SearchEditorDraft) => void = () => {};
 
-  aboutToAppear(): void { this.draft = JSON.parse(JSON.stringify(this.request.draft)) as SearchEditorDraft; }
+  aboutToAppear(): void { this.draft = copyData(this.request.draft); }
   aboutToDisappear(): void { this.draft.apiKey = ''; this.request.draft.apiKey = ''; }
   private candidates(): ProviderProfile[] { return deepSeekSearchProfiles(this.app.providerProfiles); }
   private locked(): boolean { return this.app.sharedBusy || !!this.app.saveError; }
   private done(): void {
     if (this.locked()) { return; }
-    this.onDone(isSupportedSearchProvider(this.request.provider) ? JSON.parse(JSON.stringify(this.draft)) as SearchEditorDraft : undefined);
+    this.onDone(isSupportedSearchProvider(this.request.provider) ? copyData(this.draft) : undefined);
   }
   @Builder
   deepseek() {
@@ -39,7 +40,8 @@ export struct SearchProviderPanel {
         .attributeModifier(menuMaterialAttribute(this.appearance.menu))
         .onSelect((index: number) => { this.draft.modelProviderId = this.candidates()[index].id; })
     } else {
-      Banner({ text: t('请先在设置中添加并启用 DeepSeek 官方模型服务，配置 API Key。'), danger: false, compId: 'search-provider-key-missing' })
+      noticeBanner({ appearance: this.appearance, text: t('请先在设置中添加并启用 DeepSeek 官方模型服务，配置 API Key。'), danger: false,
+        compId: 'search-provider-key-missing' })
     }
   }
   @Builder
@@ -57,9 +59,9 @@ export struct SearchProviderPanel {
         .onClick(() => { this.draft.clearKey = !this.draft.clearKey; this.draft.apiKey = ''; })
     }
     if (this.draft.clearKey) {
-      Banner({ text: t('密钥将在列表页保存后清除。'), danger: false, compId: 'search-key-removal-pending' })
+      noticeBanner({ appearance: this.appearance, text: t('密钥将在列表页保存后清除。'), danger: false, compId: 'search-key-removal-pending' })
     } else if (this.draft.savedKey && this.draft.baseUrl.trim().replace(/\/+$/, '') !== this.draft.savedBaseUrl && !this.draft.apiKey.trim()) {
-      Banner({ text: t('更换搜索地址后需要重新填写密钥。'), danger: false, compId: 'search-key-endpoint-changed' })
+      noticeBanner({ appearance: this.appearance, text: t('更换搜索地址后需要重新填写密钥。'), danger: false, compId: 'search-key-endpoint-changed' })
     }
   }
   @Builder
@@ -84,7 +86,7 @@ export struct SearchProviderPanel {
     GroupCard() {
       Column() {
         this.statusRow(t('允许网页读取与搜索'), this.app.extensions.webEnabled ? t('已启用') : t('已停用'), 'search-browser-web-status')
-        RowDivider()
+        rowDivider()
         this.statusRow(t('应用内浏览器'), this.app.extensions.browserPolicy === 'enabled' ? t('已启用') :
           this.app.extensions.browserPolicy === 'disabled' ? t('已停用') : t('首次使用时询问'), 'search-browser-permission-status')
       }
@@ -101,7 +103,8 @@ export struct SearchProviderPanel {
           else if (this.request.provider === 'searxng') { this.searxng() }
           else if (this.request.provider === 'bing-browser') { this.bing() }
           else {
-            Banner({ text: t('配置已保留，请选择受支持的提供方或升级应用。'), danger: false, compId: 'search-provider-unsupported' })
+            noticeBanner({ appearance: this.appearance, text: t('配置已保留，请选择受支持的提供方或升级应用。'), danger: false,
+              compId: 'search-provider-unsupported' })
           }
           if (this.request.provider === 'deepseek' || this.request.provider === 'tavily' || this.request.provider === 'searxng') {
             Text(t('完成后返回列表，点击“保存”才会生效。')).fontFamily(this.appearance.fontFamily)

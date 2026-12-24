@@ -94,10 +94,13 @@ function hex(bytes: Uint8Array): string {
   return result;
 }
 
-async function hmac(secret: string, value: string): Promise<string> {
+// Tencent COS mandates this signature for IMA's temporary upload credentials.
+// https://cloud.tencent.com/document/product/436/7778
+async function cosHmac(secret: string, value: string): Promise<string> {
   const encoder = new util.TextEncoder();
   const generator = cryptoFramework.createSymKeyGenerator('HMAC');
   const key = await generator.convertKey({ data: encoder.encodeInto(secret) });
+  // eslint-disable-next-line @security/no-unsafe-mac
   const mac = cryptoFramework.createMac('SHA1');
   await mac.init(key);
   await mac.update({ data: encoder.encodeInto(value) });
@@ -106,17 +109,19 @@ async function hmac(secret: string, value: string): Promise<string> {
 
 async function signedUpload(grant: ImaUploadGrant, host: string, pathname: string, size: number): Promise<string> {
   const keyTime = grant.start_time + ';' + grant.expired_time;
-  const signingKey = await hmac(grant.secret_key, keyTime);
+  const signingKey = await cosHmac(grant.secret_key, keyTime);
+  // The canonical request digest must match the same COS signing algorithm.
+  // eslint-disable-next-line @security/no-unsafe-hash
   const digest = cryptoFramework.createMd('SHA1');
   await digest.update({ data: new util.TextEncoder().encodeInto('put\n' + pathname + '\n\ncontent-length=' + size + '&host=' + host + '\n') });
-  const signature = await hmac(signingKey, 'sha1\n' + keyTime + '\n' + hex((await digest.digest()).data) + '\n');
+  const signature = await cosHmac(signingKey, 'sha1\n' + keyTime + '\n' + hex((await digest.digest()).data) + '\n');
   return 'q-sign-algorithm=sha1&q-ak=' + grant.secret_id + '&q-sign-time=' + keyTime + '&q-key-time=' + keyTime +
     '&q-header-list=content-length;host&q-url-param-list=&q-signature=' + signature;
 }
 
 async function exchange(headers: Record<string, string>, maximum: number, cancellation: Cancellation,
   checkAccess: () => void, perform: (session: rcp.Session) => Promise<rcp.Response>): Promise<rcp.Response> {
-  const end = await NetworkTransfers.begin(cancellation);
+  const transfer = await NetworkTransfers.begin(cancellation);
   let session: rcp.Session | undefined;
   let off = (): void => {};
   let limitReached = false;
@@ -149,7 +154,7 @@ async function exchange(headers: Record<string, string>, maximum: number, cancel
     return response;
   } finally {
     off();
-    try { session?.close(); } finally { await end(); }
+    try { session?.close(); } finally { await transfer.end(); }
   }
 }
 

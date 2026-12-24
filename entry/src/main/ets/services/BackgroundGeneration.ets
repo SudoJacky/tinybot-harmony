@@ -119,9 +119,7 @@ export class BackgroundGeneration {
       this.reconcileLifecycle();
       throw new RunCancelledError(this.blockedReason);
     }
-    let ended = false;
     return async (): Promise<void> => {
-      if (ended) { return; } ended = true;
       this.transfers.delete(id);
       await this.reconcile();
     };

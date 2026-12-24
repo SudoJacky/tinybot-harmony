@@ -1,11 +1,11 @@
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { IS_PC } from '../common/DeviceForm';
 import { LiquidToggle } from '../common/LiquidToggle';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
-import { Banner, IconButton, SwitchRow } from '../common/Widgets';
+import { noticeBanner, IconButton, settingsSwitch } from '../common/Widgets';
 import { linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { LinuxAction, LinuxParameters, actionFields, parseActionFields } from '../model/LinuxAction';
@@ -123,7 +123,7 @@ struct LinuxActionRun {
   @Builder
   private results() {
     if (this.error && this.error !== this.status) {
-      Banner({ text: this.error, compId: 'linux-action-failed' })
+      noticeBanner({ appearance: this.appearance, text: this.error, compId: 'linux-action-failed' })
     }
     if (this.status || this.output) {
       Column() {
@@ -319,7 +319,7 @@ export struct LinuxActionPanel {
     }.width('100%').padding(14).backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
     LinuxCodeReview({ source: this.script.source, language: this.script.language })
     Column() {
-      SwitchRow({ title: t('允许本工作区的看板调用'), isOn: this.allowPanels,
+      settingsSwitch({ appearance: this.appearance, title: t('允许本工作区的看板调用'), isOn: this.allowPanels,
         compId: 'linux-action-allow-panels', disabled: !this.writable || this.busy || !!this.configError,
         subtitle: this.allowPanels ? t('看板可在前台定时运行此代码，无需逐次确认。脚本使用当前沙盒联网权限。') : '',
         onChange: (value: boolean) => { this.allowPanels = value; } })
@@ -340,7 +340,7 @@ export struct LinuxActionPanel {
             ' · ' + (item.allowPanels ? t('已允许看板调用') : t('未授权看板')))
             .fontSize(Font.caption).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary'))
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-        Chevron({ pointing: 'right', subtle: true })
+        chevronGlyph({ pointing: 'right', subtle: true })
       }.width('100%')
     }.id('linux-action-' + item.id).type(ButtonType.Normal).width('100%').padding(Space.md)
       .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
@@ -387,7 +387,7 @@ export struct LinuxActionPanel {
         }
       }.width('100%').constraintSize({ minHeight: IS_PC ? 32 : 44 })
         .padding({ left: this.showBack ? 0 : Space.sm, right: Space.sm })
-      if (this.error) { Banner({ text: this.error, compId: 'linux-actions-error' }) }
+      if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'linux-actions-error' }) }
       Scroll() {
         Column({ space: Space.md }) {
           if (this.creating()) {

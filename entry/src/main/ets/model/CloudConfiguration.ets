@@ -1,9 +1,10 @@
+import { copyData } from './DataCopy';
 import { AppData, ModelConfig } from './Conversation';
 import { ProviderProfile } from './ProviderProfiles';
 
 function cloudProfile(profile: ProviderProfile): ProviderProfile {
   if (!profile.modelAliases) { return profile; }
-  const copy = JSON.parse(JSON.stringify(profile)) as ProviderProfile;
+  const copy = copyData(profile);
   copy.modelAliases = undefined;
   return copy;
 }

@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import { parseWebUi } from './WebUi';
 import { parseUiJson } from './UiJson';
 import { UiDiagnosticError, locateUiError } from './UiRepair';
@@ -38,7 +39,7 @@ export function validateUiValues(values: UiValues): void {
     if (!uiIdentifier(key) || !['string', 'number', 'boolean'].includes(typeof value) || (typeof value === 'number' && !Number.isFinite(value))) { fail('invalid state field ' + key); }
   }
 }
-export function copyUiValues(values: UiValues): UiValues { return JSON.parse(JSON.stringify(values)) as UiValues; }
+export function copyUiValues(values: UiValues): UiValues { return copyData(values); }
 export function validateUiStates(states: UiSavedState[]): void {
   if (!Array.isArray(states) || states.length > 32) { fail('too many saved surfaces'); }
   const keys = new Set<string>();

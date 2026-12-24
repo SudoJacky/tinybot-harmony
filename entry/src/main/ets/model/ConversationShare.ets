@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import { ThreadData, MessageData } from './Conversation';
 import { ProviderProfile } from './ProviderProfiles';
 import { t } from './I18n';
@@ -51,7 +52,7 @@ export function selectedConversation(thread: ThreadData, ids: string[]): ThreadD
   const messages = sharingMessages(thread.messages.filter((message) => wanted.has(message.id)));
   if (messages.length === 0) { throw new Error(t('请至少选择一条消息')); }
   const selected = copyThreadForMetadataSave(thread);
-  selected.messages = JSON.parse(JSON.stringify(messages)) as MessageData[];
+  selected.messages = copyData(messages);
   return selected;
 }
 

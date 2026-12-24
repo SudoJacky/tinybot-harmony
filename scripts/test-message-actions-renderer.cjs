@@ -51,8 +51,9 @@ const Text = new Proxy({}, { get: (_, method) => value => {
   else if (method === 'fontSize') node.size = value;
   else if (method === 'letterSpacing') node.spacing = value;
 } });
-const globals = { exports: {}, ViewPU, Button, Flex: noUi, Row: noUi, FlexWrap: {}, FlexAlign: {}, VerticalAlign: { Center: 'Center' }, FontWeight: { Bold: 'Bold' },
-  SymbolGlyph, AnimatedIcon: class {}, Chevron: class {}, Font: {}, Text, Image: noUi, If: noUi, ButtonType: {}, Color: {}, Motion: {}, ImageFit: {},
+const globals = { exports: {}, makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
+  ViewPU, Button, Flex: noUi, Row: noUi, FlexWrap: {}, FlexAlign: {}, VerticalAlign: { Center: 'Center' }, FontWeight: { Bold: 'Bold' },
+  SymbolGlyph, AnimatedIcon: class {}, chevronGlyph() {}, Font: {}, Text, Image: noUi, If: noUi, ButtonType: {}, Color: {}, Motion: {}, ImageFit: {},
   Context: { animation() {} }, HitTestMode: { None: 'none', Default: 'default' }, HoverEffect: { Highlight: 'highlight' },
   t: text => text, gradientColor: () => '', TransitionEffect: { IDENTITY: 0 } };
 const probe = `class Probe extends ViewPU { experience = {feedback: () => undefined, action() {}}; ${methods.join('\n')} } exports.Probe = Probe;`;
@@ -237,7 +238,6 @@ copyFeedback().catch(error => { console.error(error); process.exitCode = 1; });
 
 globals.Menu = noUi;
 globals.MenuItem = Button;
-globals.makeBuilderParameterProxy = require('./arkts-test.cjs').makeBuilderParameterProxy;
 let menuLabel;
 globals.materialMenuContent = item => { menuLabel = item.label; };
 function renderedLabel(item) {

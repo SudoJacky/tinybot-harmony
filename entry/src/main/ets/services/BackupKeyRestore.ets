@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { AppData } from '../model/Conversation';
 import { Diagnostics } from '../model/Diagnostics';
 import { ImageGenerationConfig, ModelReference, ProviderProfile, modelConfig } from '../model/ProviderProfiles';
@@ -54,7 +55,7 @@ export async function commitBackupKeys(local: AppData, imported: AppData, candid
         }
         continue;
       }
-      const profile = JSON.parse(JSON.stringify(item.profile)) as ProviderProfile;
+      const profile = copyData(item.profile);
       profile.pendingSetup = undefined;
       profile.id = id; profile.credentialAlias = ''; profile.balanceCredentialAlias = undefined;
       if (!profile.noApiKey) {

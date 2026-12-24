@@ -1966,7 +1966,10 @@ async function test(name, run) {
       tools:()=>({definitions:()=>[],execute:async()=>{throw Error('restore must not execute tools');}})};
     const session=new SessionService(repository,idleRuntime(vault),vault,resources);await session.initialize();
     const local=session.snapshot();assert.equal(await session.importSnapshot(restored),true,session.state.error);
-    const merged=await repository.load();assert.deepEqual(merged.providerProfiles,local.providerProfiles);assert.deepEqual(merged.config,local.config);
+    const merged=await repository.load();
+    // Store and in-memory snapshots originate in separate VM contexts. Compare all fields in this realm.
+    assert.deepEqual(structuredClone(merged.providerProfiles), structuredClone(local.providerProfiles));
+    assert.deepEqual(structuredClone(merged.config), structuredClone(local.config));
     assert.equal(merged.threads.length,1,'restoring an existing conversation must not duplicate it');assert.equal(merged.threads[0].modelRef.providerId,'provider');
     model.parseAppData(JSON.stringify(restored));const bad=JSON.parse(exported);bad.files[0].path='../escape';fs.writeFileSync(nativePath(selectedFile),JSON.stringify(bad));await assert.rejects(readBackup(context,model.emptyData()),/路径/);
   });

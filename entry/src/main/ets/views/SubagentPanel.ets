@@ -1,5 +1,5 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
 import { t } from '../model/I18n';
 import { SharedTask, SharedTaskStatus, taskReady } from '../model/Subagent';
@@ -275,7 +275,7 @@ export struct SubagentPanel {
       Row({ space: Space.sm }) {
         Text(this.foldLabel(isTaskSection)).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
           .fontWeight(FontWeight.Medium).fontColor(this.appearance.accent)
-        Chevron({ pointing: (isTaskSection ? this.allTasks : this.allMembers) ? 'up' : 'down',
+        chevronGlyph({ pointing: (isTaskSection ? this.allTasks : this.allMembers) ? 'up' : 'down',
           tint: this.appearance.accent, subtle: true })
       }.width('100%').padding({ left: Space.lg, right: Space.lg })
     }.id(isTaskSection ? 'shared-task-fold' : 'subagent-fold').width('100%').height(48).backgroundColor(Color.Transparent)
@@ -302,7 +302,7 @@ export struct SubagentPanel {
             .maxLines(this.expandedTask === task.id ? 10 : 2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor($r('app.color.text_primary'))
           this.statusLabel(() => this.taskStatus(task), () => this.taskState(task))
-          Chevron({ pointing: this.expandedTask === task.id ? 'up' : 'down', subtle: true })
+          chevronGlyph({ pointing: this.expandedTask === task.id ? 'up' : 'down', subtle: true })
         }.width('100%').constraintSize({ minHeight: 50 })
           .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.sm })
       }.id('shared-task-' + task.id).width('100%').backgroundColor(Color.Transparent)
@@ -339,7 +339,7 @@ export struct SubagentPanel {
           Text(this.memberName(row.thread)).layoutWeight(1).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
           this.statusLabel(() => this.memberStatus(row.thread), () => this.memberState(row.thread))
-          Chevron({ pointing: 'right', subtle: true })
+          chevronGlyph({ pointing: 'right', subtle: true })
         }.width('100%').padding({ left: row.depth > 0 ? Space.xs : Space.lg,
           right: row.thread.subagentIds.length > 0 ? Space.xs : Space.lg })
       }.id('subagent-open-' + row.thread.id).layoutWeight(1).height(MEMBER_ROW_HEIGHT).backgroundColor(Color.Transparent)
@@ -349,7 +349,7 @@ export struct SubagentPanel {
       if (row.thread.subagentIds.length > 0) {
         Button({ type: ButtonType.Normal }) {
           Stack() {
-            Chevron({ pointing: this.expandedMembers.includes(row.thread.id) ? 'up' : 'down', subtle: true })
+            chevronGlyph({ pointing: this.expandedMembers.includes(row.thread.id) ? 'up' : 'down', subtle: true })
           }.width(28).height(28).borderRadius(9)
             .backgroundColor(this.expandedMembers.includes(row.thread.id) ? this.appearance.accentTint : $r('app.color.surface_variant'))
         }.id('subagent-branch-' + row.thread.id).width(46).height(MEMBER_ROW_HEIGHT).backgroundColor(Color.Transparent)

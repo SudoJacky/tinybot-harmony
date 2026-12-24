@@ -1,7 +1,7 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, IconButton, SwitchRow } from '../common/Widgets';
+import { noticeBanner, IconButton, settingsSwitch } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { Cancellation } from '../services/Cancellation';
 import { sortWorkspaceEntries, WorkspaceEntry, WorkspaceListing } from '../services/WorkspaceFiles';
@@ -51,7 +51,8 @@ export struct LinuxInputPicker {
       this.next = -1;
     }
     try {
-      const page = await this.onListInputs!(directory, request, offset);
+      const listing: Promise<WorkspaceListing> = this.onListInputs!(directory, request, offset);
+      const page = await listing;
       if (request.cancelled) { return; }
       const entries = page.entries.filter((item: WorkspaceEntry) => item.kind === 'directory' || this.accept(item.name));
       this.entries = sortWorkspaceEntries(this.entries.concat(entries), { field: 'name', descending: false });
@@ -133,7 +134,7 @@ export struct LinuxInputPicker {
         Text(this.hint).id('linux-input-hint').fontSize(Font.small).fontColor($r('app.color.text_secondary'))
           .width('100%').maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis }).copyOption(CopyOptions.LocalDevice)
       }
-      if (this.error) { Banner({ text: this.error }) }
+      if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
       List({ scroller: this.scroller }) {
         ForEach(this.entries, (entry: WorkspaceEntry) => {
           ListItem() {
@@ -369,7 +370,7 @@ export struct LinuxScriptFiles {
     Scroll() {
       Column() {
         if (this.script.projectDirectory()) {
-          SwitchRow({ title: t('自动导入项目文件'), subtitle: this.script.projectDirectory() + '/',
+          settingsSwitch({ appearance: this.appearance, title: t('自动导入项目文件'), subtitle: this.script.projectDirectory() + '/',
             compId: 'linux-project-files', disabled: !this.writable, isOn: this.script.projectFiles,
             onChange: (value: boolean) => { this.script.projectFiles = value; this.script.error = ''; } })
         }

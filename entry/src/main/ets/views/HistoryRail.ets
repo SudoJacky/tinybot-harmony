@@ -40,45 +40,46 @@ struct RailButton {
   }
 }
 
-@Component
-export struct HistoryRail {
-  @Prop active: boolean = true;
-  @Prop desktop: boolean = false;
-  @Prop canOpenFiles: boolean = true;
-  @Prop filesSelected: boolean = false;
-  @Prop section: string = '';
-  onFiles: () => void = () => {};
-  onMemory: () => void = () => {};
-  onNewChat: () => void = () => {};
-  onSearch: () => void = () => {};
-  onSettings: () => void = () => {};
+interface HistoryRailOptions {
+  width: number;
+  active: boolean;
+  desktop: boolean;
+  canOpenFiles: boolean;
+  filesSelected: boolean;
+  section: string;
+  onFiles: () => void;
+  onMemory: () => void;
+  onNewChat: () => void;
+  onSearch: () => void;
+  onSettings: () => void;
+}
 
-  build() {
-    Stack() {
-      Column().width('100%').height('100%').backgroundColor($r('app.color.page_background'))
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-      Column() {
-        Column({ space: 12 }) {
-          RailButton({ icon: 'newChat', label: t('新建对话'),
-            shortcut: this.desktop ? 'Ctrl+N' : '', compId: 'workbench-rail-new-chat', disabled: !this.active, onTap: this.onNewChat })
-          RailButton({ icon: 'search', label: t('搜索对话'),
-            compId: 'workbench-rail-search', disabled: !this.active, onTap: this.onSearch })
-          if (this.desktop) {
-            Divider().width(22).strokeWidth(1).color($r('app.color.divider'))
-            RailButton({ icon: 'folder', label: t('工作区文件'), shortcut: 'Ctrl+Shift+F',
-              compId: 'workbench-rail-files', selected: this.filesSelected,
-              disabled: !this.active || !this.canOpenFiles, onTap: this.onFiles })
-            RailButton({ icon: 'tools', label: t('记忆与工具'), compId: 'workbench-rail-memory',
-              selected: this.section === 'productivity', disabled: !this.active, onTap: this.onMemory })
-          }
-        }.width('100%').alignItems(HorizontalAlign.Center)
-        Blank().layoutWeight(1)
-        RailButton({ icon: 'settings', label: t('设置'), compId: 'workbench-rail-settings',
-          selected: this.section === 'settings', shortcut: this.desktop ? 'Ctrl+,' : '',
-          disabled: !this.active, onTap: this.onSettings })
-      }.width('100%').height('100%').padding({ left: 10, right: 10, top: 12, bottom: 12 })
-    }.width('100%').height('100%')
-    .border({ width: { right: 0.5 }, color: $r('app.color.divider') })
-  }
+@Builder
+export function historyRail($$: HistoryRailOptions) {
+  Stack() {
+    Column().width('100%').height('100%').backgroundColor($r('app.color.page_background'))
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+    Column() {
+      Column({ space: 12 }) {
+        RailButton({ icon: 'newChat', label: t('新建对话'),
+          shortcut: $$.desktop ? 'Ctrl+N' : '', compId: 'workbench-rail-new-chat', disabled: !$$.active, onTap: $$.onNewChat })
+        RailButton({ icon: 'search', label: t('搜索对话'),
+          compId: 'workbench-rail-search', disabled: !$$.active, onTap: $$.onSearch })
+        if ($$.desktop) {
+          Divider().width(22).strokeWidth(1).color($r('app.color.divider'))
+          RailButton({ icon: 'folder', label: t('工作区文件'), shortcut: 'Ctrl+Shift+F',
+            compId: 'workbench-rail-files', selected: $$.filesSelected,
+            disabled: !$$.active || !$$.canOpenFiles, onTap: $$.onFiles })
+          RailButton({ icon: 'tools', label: t('记忆与工具'), compId: 'workbench-rail-memory',
+            selected: $$.section === 'productivity', disabled: !$$.active, onTap: $$.onMemory })
+        }
+      }.width('100%').alignItems(HorizontalAlign.Center)
+      Blank().layoutWeight(1)
+      RailButton({ icon: 'settings', label: t('设置'), compId: 'workbench-rail-settings',
+        selected: $$.section === 'settings', shortcut: $$.desktop ? 'Ctrl+,' : '',
+        disabled: !$$.active, onTap: $$.onSettings })
+    }.width('100%').height('100%').padding({ left: 10, right: 10, top: 12, bottom: 12 })
+  }.width($$.width).height('100%')
+  .border({ width: { right: 0.5 }, color: $r('app.color.divider') })
 }

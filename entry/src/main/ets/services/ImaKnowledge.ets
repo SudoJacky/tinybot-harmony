@@ -62,6 +62,10 @@ export class ImaKnowledge {
     this.client = client; this.workspace = workspace; this.cache = cache; this.approval = approval;
   }
 
+  private confirm(title: string, details: string, signal: Cancellation): Promise<void> {
+    return this.approval ? this.approval(title, details, signal) : Promise.resolve();
+  }
+
   private async original(session: ImaSession, id: string): Promise<ImaMedia> {
     const media = await session.query('get_media_info', { media_id: id }) as ImaMedia;
     if (media.media_type === 11 && typeof media.notebook_ext_info?.notebook_id === 'string' && media.notebook_ext_info.notebook_id) { return media; }
@@ -133,7 +137,7 @@ export class ImaKnowledge {
     const name = path.slice(path.lastIndexOf('/') + 1);
     const ext = extension(name), type = imaFileType(ext);
     const details = [name, target.knowledgeBaseId, target.folderId || ''].filter(value => value).join('\n');
-    await this.approval?.(t('允许上传文件到腾讯 ima？'), details, cancellation);
+    await this.confirm(t('允许上传文件到腾讯 ima？'), details, cancellation);
     const key = 'ima-upload:' + JSON.stringify([target.knowledgeBaseId, target.folderId, name, type.media]);
     return withFileMutation(key, () => this.client.withAccess(cancellation, (session) =>
       this.workspace.withJobInput(path, type.maximum, cancellation, async (fd, size, modifiedAt): Promise<ImaUploadResult> => {
@@ -161,13 +165,13 @@ export class ImaKnowledge {
   }
 
   async importLinks(target: ImaDestination, links: string[], cancellation: Cancellation): Promise<Object> {
-    await this.approval?.(t('允许导入链接到腾讯 ima？'), [target.knowledgeBaseId, target.folderId || ''].concat(links).join('\n'), cancellation);
+    await this.confirm(t('允许导入链接到腾讯 ima？'), [target.knowledgeBaseId, target.folderId || ''].concat(links).join('\n'), cancellation);
     return this.client.query('import_urls', { knowledge_base_id: target.knowledgeBaseId, folder_id: target.folderId || target.knowledgeBaseId,
       urls: links }, cancellation);
   }
 
   async addReference(target: ImaDestination, kind: string, id: string, title: string, cancellation: Cancellation): Promise<Object> {
-    await this.approval?.(t('允许添加资料到腾讯 ima？'), [title, target.knowledgeBaseId, target.folderId || ''].join('\n'), cancellation);
+    await this.confirm(t('允许添加资料到腾讯 ima？'), [title, target.knowledgeBaseId, target.folderId || ''].join('\n'), cancellation);
     return this.client.query('add_knowledge', { knowledge_base_id: target.knowledgeBaseId, folder_id: target.folderId,
       title: title, media_type: kind === 'note' ? 11 : 12,
       note_info: kind === 'note' ? { content_id: id } : undefined,

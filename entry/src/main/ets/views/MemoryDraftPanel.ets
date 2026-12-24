@@ -10,9 +10,9 @@ import { MemoryEntry, MemoryScope } from '../model/Productivity';
 import { MEMORY_DRAFT_COUNT, MEMORY_DRAFT_LIMIT } from '../model/MemorySuggestions';
 import { MemoryCard } from './MemoryCard';
 import lazy { ProductivityPanel } from './ProductivityPanel';
-import { MemoryScopePicker } from './MemoryScopePicker';
+import { memoryScopePicker } from './MemoryScopePicker';
 import { gradientColor, Motion, Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, BottomBar, EmptyState } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState } from '../common/Widgets';
 
 @Component
 export struct MemoryDraftPanel {
@@ -128,7 +128,8 @@ export struct MemoryDraftPanel {
 
   @Builder
   scopePicker() {
-    MemoryScopePicker({ scope: this.scope, desktop: this.desktop, projectLabel: this.projectLabel(), disabled: this.saving,
+    memoryScopePicker({ appearance: this.appearance, scope: this.scope, desktop: this.desktop,
+      projectLabel: this.projectLabel(), disabled: this.saving,
       onSelect: (value: MemoryScope) => { this.scope = value; } })
   }
 
@@ -179,14 +180,15 @@ export struct MemoryDraftPanel {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontColor($r('app.color.text_secondary')).width('100%').padding({ left: Space.sm, right: Space.sm })
             } else if (!this.manual && this.source().length > 12000) {
-              Banner({ text: t("消息较长，仅提炼了前 12000 字符，可手动补充遗漏。"), danger: false })
+              noticeBanner({ appearance: this.appearance, text: t("消息较长，仅提炼了前 12000 字符，可手动补充遗漏。"), danger: false })
             }
             if (!this.items.length && this.error) {
-              Banner({ text: this.error, compId: 'memory-proposal-error', actionLabel: t('重试'), actionId: 'retry-memory-draft',
+              noticeBanner({ appearance: this.appearance, text: this.error, compId: 'memory-proposal-error',
+                actionLabel: t('重试'), actionId: 'retry-memory-draft',
                 actionEnabled: !this.app.sharedBusy, onAction: () => this.retry() })
             } else if (!this.items.length) {
-              EmptyState({ icon: $r('sys.symbol.lightbulb'), title: t("没有发现新的长期记忆"), caption: t("相关内容可能已经保存过。你也可以手动写一条。") })
-                .id('memory-empty')
+              emptyState({ appearance: this.appearance, icon: $r('sys.symbol.lightbulb'), title: t("没有发现新的长期记忆"),
+                caption: t("相关内容可能已经保存过。你也可以手动写一条。"), compId: 'memory-empty' })
             }
             ForEach(this.items, (item: string, index: number) => { this.draftCard(item, index) }, (_item: string, index: number) => String(index))
             if (this.items.length < MEMORY_DRAFT_COUNT) {
@@ -204,7 +206,7 @@ export struct MemoryDraftPanel {
                 .width('100%').padding({ left: 4, top: Space.sm })
               this.scopePicker()
             }
-            if (this.error && this.items.length) { Banner({ text: this.error }) }
+            if (this.error && this.items.length) { noticeBanner({ appearance: this.appearance, text: this.error }) }
           }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.lg })
         }.id('memory-draft-list').layoutWeight(1).width('100%').scrollBar(this.desktop ? BarState.Auto : BarState.Off).align(Alignment.Top)
           .onAreaChange((before: Area, after: Area) => {
@@ -215,7 +217,9 @@ export struct MemoryDraftPanel {
           Row() { this.scopePicker() }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
         }
       }
-      if (this.loading && this.error) { Banner({ text: this.error }).padding({ left: Space.page, right: Space.page }) }
+      if (this.loading && this.error) { Column() {
+        noticeBanner({ appearance: this.appearance, text: this.error })
+      }.width('100%').padding({ left: Space.page, right: Space.page }) }
       BottomBar({ sheet: !this.desktop }) {
         Row({ space: Space.md }) {
           Button(this.loading ? t("取消提炼") : t("取消")).fontFamily(this.appearance.fontFamily).id('cancel-memory-draft')
@@ -307,7 +311,7 @@ export struct MessageMemories {
       List({ space: 10 }) {
         if (!this.entries().length) {
           ListItem() {
-            EmptyState({ title: t('这条消息已没有关联记忆'), icon: $r('sys.symbol.lightbulb'), compact: true })
+            emptyState({ appearance: this.appearance, title: t('这条消息已没有关联记忆'), icon: $r('sys.symbol.lightbulb'), compact: true })
           }
         }
         ForEach(this.entries(), (item: MemoryEntry) => {

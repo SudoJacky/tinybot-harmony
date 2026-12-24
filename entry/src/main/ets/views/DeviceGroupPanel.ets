@@ -5,7 +5,7 @@ import { AnimatorResult, ColorMetrics, FrameCallback } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { deviceFormIcon } from '../common/DeviceForm';
 import { Btn, Font, Motion, Radius, Space, Styles } from '../common/Theme';
-import { Banner, EmptyState, GroupCard, IconButton, NavRow, RowDivider } from '../common/Widgets';
+import { noticeBanner, emptyState, GroupCard, IconButton, NavRow, rowDivider } from '../common/Widgets';
 import { CollaborationThread, GroupDevice } from '../model/DeviceCollaboration';
 import { t } from '../model/I18n';
 import { CollaborationSessions } from '../services/CollaborationSessions';
@@ -203,11 +203,11 @@ export struct DeviceGroupPanel {
           IconButton({ icon: $r('sys.symbol.xmark'), iconSize: 14, label: t('关闭'), compId: 'device-group-close-invitation',
             onTap: () => this.dismissInvitation() })
         }.width('100%')
-        if (this.group.error) { Banner({ text: this.group.error }) }
+        if (this.group.error) { noticeBanner({ appearance: this.appearance, text: this.group.error }) }
         if (this.group.joinRequests.length > 0) {
           GroupCard() {
             ForEach(this.group.joinRequests, (request: PairingRequest, index: number) => {
-              if (index > 0) { RowDivider() }
+              if (index > 0) { rowDivider() }
               Column({ space: Space.sm }) {
                 Text(t('「{0}」请求加入设备组', [request.name])).fontFamily(this.appearance.fontFamily)
                   .fontSize(Font.body).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -261,7 +261,7 @@ export struct DeviceGroupPanel {
   @Builder
   connectionSheet() {
     Column({ space: Space.md }) {
-      if (this.group.error) { Banner({ text: this.group.error }) }
+      if (this.group.error) { noticeBanner({ appearance: this.appearance, text: this.group.error }) }
       if (this.group.address) {
         Text(this.group.address + ':' + this.group.listenPort).fontFamily(this.appearance.fontFamily)
           .fontSize(Font.caption).fontColor($r('app.color.text_secondary')).copyOption(CopyOptions.LocalDevice)
@@ -283,7 +283,7 @@ export struct DeviceGroupPanel {
   devices() {
     GroupCard() {
       ForEach(this.group.peers, (peer: GroupDevice, index: number) => {
-        if (index > 0) { RowDivider() }
+        if (index > 0) { rowDivider() }
         NavRow({ title: peer.name, icon: deviceFormIcon(peer.form),
           subtitle: this.group.online.includes(peer.key) ?
             (this.sessions.runningDevices.includes(peer.key) ? t('执行中') : t('在线')) : t('离线'),
@@ -313,12 +313,12 @@ export struct DeviceGroupPanel {
     if (this.sessions.threads.length) {
       GroupCard() {
         ForEach(this.sessions.threads, (thread: CollaborationThread, index: number) => {
-          if (index > 0) { RowDivider() }
+          if (index > 0) { rowDivider() }
           NavRow({ title: thread.title, subtitle: collaborationStatus(thread), onTap: () => this.openChat(thread.id) })
         }, (thread: CollaborationThread) => thread.id + ':' + thread.title + ':' + collaborationStatus(thread))
       }
     } else {
-      EmptyState({ title: !this.sessions.online ? t('设备离线') :
+      emptyState({ appearance: this.appearance, title: !this.sessions.online ? t('设备离线') :
         this.sessions.hasCatalog ? t('此设备暂无会话') : t('正在同步…') })
     }
   }
@@ -365,10 +365,10 @@ export struct DeviceGroupPanel {
       Column({ space: Space.lg }) {
         if (this.group.enabled) {
           if (this.group.joiningInvitation) {
-            Banner({ text: t('等待邀请设备确认…'), danger: false, icon: $r('sys.symbol.connection') })
+            noticeBanner({ appearance: this.appearance, text: t('等待邀请设备确认…'), danger: false, icon: $r('sys.symbol.connection') })
           }
           if (!this.group.address) {
-            Banner({ text: t('请连接同一局域网后重试。'), danger: false, icon: $r('sys.symbol.connection') })
+            noticeBanner({ appearance: this.appearance, text: t('请连接同一局域网后重试。'), danger: false, icon: $r('sys.symbol.connection') })
           }
         }
         if (this.group.enabled && this.group.peers.length > 0) {
@@ -386,8 +386,8 @@ export struct DeviceGroupPanel {
     Column() {
       Column({ space: Space.xs }) {
         this.header()
-        if (this.group.error) { Banner({ text: this.group.error }) }
-        if (this.sessions.catalogWarning) { Banner({ text: this.sessions.catalogWarning }) }
+        if (this.group.error) { noticeBanner({ appearance: this.appearance, text: this.group.error }) }
+        if (this.sessions.catalogWarning) { noticeBanner({ appearance: this.appearance, text: this.sessions.catalogWarning }) }
         this.hub()
       }.width('100%').height('100%').constraintSize({ maxWidth: PANEL_MAX_WIDTH }).padding({ left: Space.page, right: Space.page })
     }.width('100%').height('100%')

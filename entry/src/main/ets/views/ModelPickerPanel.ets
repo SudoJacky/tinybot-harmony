@@ -3,14 +3,14 @@ import { t } from '../model/I18n';
 import { ChatViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { ModelChoice, providerModelSpec } from '../model/ProviderProfiles';
 import { ModelMedia } from '../model/ModelMetadata';
-import { ModelMediaGlyphs } from './ModelMediaGlyphs';
+import { modelMediaGlyphs } from './ModelMediaGlyphs';
 import { Font, Radius, Space, Styles, Motion } from '../common/Theme';
-import { ProviderGlyph } from '../common/ProviderBrand';
-import { Chevron } from '../common/Chevron';
-import { Banner, EmptyState, IconButton } from '../common/Widgets';
+import { providerGlyph } from '../common/ProviderBrand';
+import { chevronGlyph } from '../common/Chevron';
+import { noticeBanner, emptyState, IconButton } from '../common/Widgets';
 import { KeyCode } from '@kit.InputKit';
 import { resultStep } from '../common/KeyboardShortcuts';
-import { Keycap } from '../common/Keycap';
+import { keycap } from '../common/Keycap';
 import { Diagnostics } from '../model/Diagnostics';
 
 class ProviderGroup {
@@ -183,14 +183,14 @@ export struct ModelPickerPanel {
   @Builder
   groupHeader(group: ProviderGroup) {
     Row({ space: 7 }) {
-      ProviderGlyph({ preset: this.app.providerProfiles.find((item) => item.id === group.providerId)?.presetId || '', iconSize: 18 })
+      providerGlyph({ preset: this.app.providerProfiles.find((item) => item.id === group.providerId)?.presetId || '', iconSize: 18 })
       Text() { this.highlighted(group.name) }
         .fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).fontColor($r('app.color.text_secondary'))
       Text(String(group.choices.length)).fontSize(11).fontColor($r('app.color.text_secondary'))
         .padding({ left: 6, right: 6 }).height(18).borderRadius(9).backgroundColor($r('app.color.surface_variant'))
       if (!this.query.trim()) {
-        Chevron({ pointing: 'down', subtle: true }).rotate({ angle: this.expanded(group.providerId) ? 0 : -90 })
+        chevronGlyph({ pointing: 'down', subtle: true, angle: this.expanded(group.providerId) ? 0 : -90 })
       }
     }.id('picker-provider-' + group.providerId).width('100%').height(this.desktop ? 34 : 42)
       .focusable(this.desktop && !this.query.trim()).focusOnTouch(false)
@@ -212,7 +212,7 @@ export struct ModelPickerPanel {
               .flexShrink(1).constraintSize({ minWidth: 0 }).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontWeight(this.isCurrent(choice) ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(this.isCurrent(choice) ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
-            if (media) { ModelMediaGlyphs({ media: media }) }
+            if (media) { modelMediaGlyphs({ appearance: this.appearance, media: media }) }
           }.width('100%')
           if (choice.alias) {
             Text() { this.highlighted(choice.modelId) }
@@ -224,8 +224,7 @@ export struct ModelPickerPanel {
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (this.desktop) {
-          Keycap({ chord: 'Enter' }).visibility(index === this.cursor ? Visibility.Visible : Visibility.Hidden)
-            .accessibilityLevel('no-hide-descendants')
+          keycap({ appearance: this.appearance, chord: 'Enter', selectionHint: index === this.cursor })
         }
         if (this.isCurrent(choice)) {
           SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(20).fontColor([this.appearance.accent])
@@ -248,7 +247,7 @@ export struct ModelPickerPanel {
   choices() {
     if (this.groups().length === 0) {
       Column() {
-        EmptyState({ icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的模型'), compact: true })
+        emptyState({ appearance: this.appearance, icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的模型'), compact: true })
       }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
     } else {
       List({ scroller: this.scroller, space: Space.xs }) {
@@ -310,14 +309,14 @@ export struct ModelPickerPanel {
       }
       if (this.app.modelChoices.length === 0) {
         Column() {
-          EmptyState({ icon: $r('sys.symbol.cloud'), title: t('尚无已启用的模型服务'), compact: true,
+          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.cloud'), title: t('尚无已启用的模型服务'), compact: true,
             caption: this.remote ? t('请先在执行设备配置可用模型。') : '',
             actionLabel: this.remote ? '' : t('添加模型服务'), actionId: 'picker-add-provider', onAction: () => this.onSettings() })
         }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
       } else {
         this.choices()
       }
-      if (this.app.error.length > 0) { Banner({ text: this.app.error, compId: 'model-picker-error' }) }
+      if (this.app.error.length > 0) { noticeBanner({ appearance: this.appearance, text: this.app.error, compId: 'model-picker-error' }) }
     }.padding(Space.sm).width('100%').height('100%')
   }
 }

@@ -1,4 +1,4 @@
-import { BoardWidgetFields, BoardWidgetRefreshIcon } from '../BoardWidgetFace';
+import { boardWidgetFields, boardWidgetRefreshIcon } from '../BoardWidgetFace';
 import { loadingTransition } from '../../common/LoadingTransition';
 import { ChoiceTarget } from '../../model/WidgetChoice';
 
@@ -86,7 +86,7 @@ struct ChoiceCard {
       Image('memory://' + (this.turning && this.backAngle < 0 ? this.frontPicture : this.picture))
         .width('100%').height('100%').objectFit(ImageFit.Fill).accessibilityText(this.title)
     } else if (this.title) {
-      BoardWidgetFields({ title: this.title, line1: this.line1, line2: this.line2, line3: this.line3, status: this.status })
+      boardWidgetFields({ title: this.title, line1: this.line1, line2: this.line2, line3: this.line3, status: this.status })
     } else {
       Column({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.plus')).fontSize(22).fontColor([$r('app.color.accent')])
@@ -120,7 +120,9 @@ struct ChoiceCard {
     Stack() {
       this.croppedFace(target, this.frontPicture, false)
       if (this.picture && this.picture !== this.frontPicture) { this.croppedFace(target, this.picture, true) }
-      if (this.showPending && !this.flipping) { BoardWidgetRefreshIcon({ artwork: true, busy: true }).transition(loadingTransition(false)) }
+      if (this.showPending && !this.flipping) {
+        Stack() { boardWidgetRefreshIcon({ artwork: true, busy: true }) }.transition(loadingTransition(false))
+      }
     }.width((target.w * 100) + '%').height((target.h * 100) + '%').borderRadius(6).clip(true)
       .backgroundColor(this.frontReady || this.flipping ? '#18202B' : Color.Transparent)
       .position({ x: (target.x * 100) + '%', y: (target.y * 100) + '%' })
@@ -150,7 +152,9 @@ struct ChoiceCard {
       }, (target: ChoiceTarget) => this.picture + target.id)
       if (this.turning) { this.turnLayer(this.turning) }
       if (this.title) {
-        Stack() { BoardWidgetRefreshIcon({ artwork: !!this.picture, busy: this.refreshing }).rotate({ angle: this.refreshAngle }) }.width(36).height(36)
+        Stack() {
+          boardWidgetRefreshIcon({ artwork: !!this.picture, busy: this.refreshing, angle: this.refreshAngle })
+        }.width(36).height(36)
           .position({ right: 0, top: 0 }).accessibilityText(this.openToRefresh && !this.inlineRefresh ? $r('app.string.board_form_refresh_app') : $r('app.string.board_form_refresh')).accessibilityLevel('yes')
           .onClick(() => {
             if (this.actionPending()) { return; }

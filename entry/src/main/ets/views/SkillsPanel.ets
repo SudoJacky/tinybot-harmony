@@ -9,13 +9,13 @@ import { skillFileCount, skillResultCount } from '../model/SkillReading';
 import { SkillQuery, skillDisplayName, skillDescription, matchingSkills } from '../model/SkillCompletion';
 import { Cancellation } from '../services/Cancellation';
 import { SkillMarketViewModel } from '../viewmodel/SkillMarketViewModel';
-import { SkillResultText, SkillSynopsis } from './SkillResultText';
-import { SkillIcon, skillArtwork } from './SkillIcon';
+import { skillResultText, SkillSynopsis } from './SkillResultText';
+import { skillIcon, skillArtwork } from './SkillIcon';
 import { SkillMarket } from './SkillMarket';
 import { SkillFileList, SkillFilePage, localSkillFile, installedFiles } from './SkillFiles';
 import { builtinSkillInfo, skillReferencePaths } from '../model/SkillReferences';
 import { Btn, Font, Motion, Radius, Space, Styles } from '../common/Theme';
-import { Banner, EmptyState, Segmented, Tag, NavRow, RowDivider, GroupCard } from '../common/Widgets';
+import { noticeBanner, emptyState, Segmented, statusTag, NavRow, rowDivider, GroupCard } from '../common/Widgets';
 
 @Component
 export struct SkillsPanel {
@@ -193,6 +193,7 @@ export struct SkillsPanel {
     this.checking = true; this.updateError = '';
     const installed = this.installed();
     const versions: HubIdentity[] = [];
+    let updateError = '';
     try {
       for (let i = 0; i < installed.length; i += 3) {
         if (signal.cancelled) { return; }
@@ -201,10 +202,13 @@ export struct SkillsPanel {
             const detail = await this.app.skillHub.detail(skill.source!.hub!, signal);
             versions.push(hubIdentity(detail));
           }
-          catch (error) { if (!signal.cancelled) { this.updateError = skill.name + ' · ' + (error as Error).message; } }
+          catch (error) { updateError = skill.name + ' · ' + (error as Error).message; }
         }));
       }
-      if (!signal.cancelled) { this.latest = versions; }
+      if (!signal.cancelled) {
+        this.latest = versions;
+        if (updateError) { this.updateError = updateError; }
+      }
     } finally { this.checking = false; }
   }
 
@@ -318,7 +322,10 @@ export struct SkillsPanel {
       }
     }.height(46).width('100%').padding({ left: Space.page + 2, right: Space.page })
     if (this.updateError) {
-      Banner({ text: this.updateError, actionLabel: t('关闭'), onAction: () => { this.updateError = ''; } })
+      Column() {
+        noticeBanner({ appearance: this.appearance, text: this.updateError, actionLabel: t('关闭'),
+          onAction: () => { this.updateError = ''; } })
+      }.width('100%')
         .padding({ left: Space.page, right: Space.page, bottom: Space.sm })
     }
   }
@@ -329,7 +336,7 @@ export struct SkillsPanel {
       Column({ space: Space.md }) {
         Column({ space: Space.md }) {
           Row({ space: Space.md }) {
-            SkillIcon({ category: skillArtwork(skill), diameter: 48 })
+            skillIcon({ appearance: this.appearance, category: skillArtwork(skill), diameter: 48 })
             Column({ space: Space.xs }) {
               Text(skillDisplayName(skill)).fontFamily(this.appearance.fontFamily).fontSize(18).fontWeight(FontWeight.Bold)
                 .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.LocalDevice)
@@ -339,9 +346,9 @@ export struct SkillsPanel {
           }.width('100%')
           SkillSynopsis({ content: skillDescription(skill) })
           Flex({ wrap: FlexWrap.Wrap }) {
-            Tag({ text: this.sourceLabel(skill) }).margin({ right: 6, bottom: 4 })
-            if (skill.manualOnly) { Tag({ text: t('仅手动调用') }).margin({ right: 6, bottom: 4 }) }
-            if (skill.source?.modified) { Tag({ text: t('本地已修改') }).margin({ right: 6, bottom: 4 }) }
+            statusTag({ appearance: this.appearance, text: this.sourceLabel(skill), margin: { right: 6, bottom: 4 } })
+            if (skill.manualOnly) { statusTag({ appearance: this.appearance, text: t('仅手动调用'), margin: { right: 6, bottom: 4 } }) }
+            if (skill.source?.modified) { statusTag({ appearance: this.appearance, text: t('本地已修改'), margin: { right: 6, bottom: 4 } }) }
           }.width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg).backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
         if (skill.enabled) {
@@ -356,18 +363,18 @@ export struct SkillsPanel {
           NavRow({ icon: $r('sys.symbol.doc_text'), title: t('查看指令'), value: 'SKILL.md', compId: 'view-instructions',
             onTap: () => this.afterSheet(() => this.onFile(localSkillFile({ path: 'SKILL.md', content: skill.document }))) })
           if (skillReferencePaths(skill).length) {
-            RowDivider({ inset: 54 })
+            rowDivider(54)
             NavRow({ icon: $r('sys.symbol.folder'), title: t('技能文件'),
               value: skillFileCount(skillReferencePaths(skill).length + 1), compId: 'sheet-skill-files',
               onTap: () => this.afterSheet(() => this.showLocalFiles(skill.name)) })
           }
           if (skill.source?.hub) {
-            RowDivider({ inset: 54 })
+            rowDivider(54)
             NavRow({ icon: $r('sys.symbol.wand_and_stars'), title: t('查看市场详情'),
               value: '@' + (skill.source.hub.namespace || skill.source.hub.owner), compId: 'view-market-skill',
               onTap: () => this.afterSheet(() => this.withMarketAccess(() => this.onOpen(skill.source!.hub!))) })
           }
-          RowDivider({ inset: 54 })
+          rowDivider(54)
           NavRow({ icon: $r('sys.symbol.square_and_pencil'), title: t('编辑技能'), compId: 'edit-skill-' + skill.name,
             disabled: this.locked(), onTap: () => this.afterSheet(() => this.edit(skill.name)) })
         }
@@ -395,7 +402,7 @@ export struct SkillsPanel {
           Button(t('取消')).attributeModifier(Btn.textSmall).onClick(() => this.restoreSignal?.cancel())
         }.width('100%')
       } else {
-        Banner({ text: this.canBrowse() ? t('本机缺少此版本的附件') : t('联网后可恢复附件'), danger: false,
+        noticeBanner({ appearance: this.appearance, text: this.canBrowse() ? t('本机缺少此版本的附件') : t('联网后可恢复附件'), danger: false,
           actionLabel: t('恢复附件'), actionEnabled: !this.locked(),
           onAction: () => this.withMarketAccess(() => this.restore(skill.name)) })
       }
@@ -407,9 +414,9 @@ export struct SkillsPanel {
     Column({ space: 4 }) {
       Row({ space: Space.sm }) {
         Row({ space: Space.md }) {
-          SkillIcon({ category: skillArtwork(skill), diameter: 40 })
+          skillIcon({ appearance: this.appearance, category: skillArtwork(skill), diameter: 40 })
           Column({ space: 3 }) {
-            SkillResultText({ content: skillDisplayName(skill), query: this.search, title: true })
+            skillResultText({ appearance: this.appearance, content: skillDisplayName(skill), query: this.search, title: true })
             Text(this.subtitle(skill))
               .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_tertiary'))
@@ -422,8 +429,9 @@ export struct SkillsPanel {
           .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.appearance.control))
           .onChange((value: boolean) => { if (value !== skill.enabled) { this.app.changeSkill(skill.name); } })
       }.width('100%').constraintSize({ minHeight: this.wide ? 48 : 44 })
-      SkillResultText({ content: skillDescription(skill), query: this.search })
-        .constraintSize({ minHeight: this.wide ? 42 : 0 })
+      Row() {
+        skillResultText({ appearance: this.appearance, content: skillDescription(skill), query: this.search })
+      }.width('100%').constraintSize({ minHeight: this.wide ? 42 : 0 })
         .onClick(() => this.showActions(skill))
       this.restoreState(skill)
       Row({ space: 4 }) {
@@ -466,11 +474,12 @@ export struct SkillsPanel {
         Column() {
           if (this.search.trim() || this.filter === 'market' || !this.app.extensions.skills.length ||
             (this.filter === 'updates' && !this.installed().length)) {
-            EmptyState({ icon: $r('sys.symbol.magnifyingglass'), title: this.emptyTitle(),
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.magnifyingglass'), title: this.emptyTitle(),
               actionLabel: this.search.trim() ? t('在 SkillHub 搜索') : t('技能市场'),
               compact: true, actionId: 'hub-search-local', onAction: () => this.browse() })
           } else {
-            EmptyState({ icon: this.filter === 'updates' ? $r('sys.symbol.arrow_clockwise') : $r('sys.symbol.magnifyingglass'),
+            emptyState({ appearance: this.appearance,
+              icon: this.filter === 'updates' ? $r('sys.symbol.arrow_clockwise') : $r('sys.symbol.magnifyingglass'),
               title: this.emptyTitle(), compact: true, actionLabel: t('清除筛选'), onAction: () => { this.search = ''; this.filter = 'all'; } })
           }
         }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
@@ -487,7 +496,7 @@ export struct SkillsPanel {
             }
           }
           if (this.app.error.length > 0) {
-            ListItem() { Banner({ text: this.app.error }) }
+            ListItem() { noticeBanner({ appearance: this.appearance, text: this.app.error }) }
           }
         }.lanes(this.wide ? 2 : 1, Space.md).layoutWeight(1).width('100%')
           .padding({ left: Space.page, right: Space.page }).scrollBar(BarState.Off)
@@ -511,7 +520,7 @@ export struct SkillsPanel {
           .layoutWeight(1).visibility(this.tab === 1 ? Visibility.Visible : Visibility.None)
       } else if (this.tab === 1) {
         Column() {
-          EmptyState({ icon: $r('sys.symbol.cloud'), title: t('技能市场需要联网'),
+          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.cloud'), title: t('技能市场需要联网'),
             caption: t('仅在本次管理技能时连接 SkillHub，助手的网页读取与搜索仍保持关闭。'),
             actionLabel: t('仅本次访问 SkillHub'), actionId: 'hub-enable-once', onAction: () => { this.marketOnly = true; } })
         }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)

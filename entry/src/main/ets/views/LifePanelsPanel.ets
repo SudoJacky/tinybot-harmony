@@ -14,7 +14,7 @@ import { SendFrame } from '../common/SendBubbleMotion';
 import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Motion, Radius, Styles, relativeTime, gradientColor } from '../common/Theme';
-import { Banner, GroupCard, IconButton } from '../common/Widgets';
+import { noticeBanner, GroupCard, IconButton } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
 import { PanelEntry } from '../model/LifePanel';
@@ -642,7 +642,7 @@ export struct LifePanelsPanel {
   @Builder private boardEditor() {
     Scroll(this.boardEditorScroller) {
       Column({ space: 16 }) {
-        if (this.error) { Banner({ text: this.error }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
         this.boardEditorForm()
         Column({ space: 4 }) {
           Row() {
@@ -713,7 +713,7 @@ export struct LifePanelsPanel {
             }.width('100%').padding({ top: 6, bottom: 6 })
           }, (key: string) => key)
         }
-        if (this.error) { Banner({ text: this.error }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
       }.width('100%').padding(24).alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%').align(Alignment.TopStart)
   }
@@ -808,7 +808,7 @@ export struct LifePanelsPanel {
           }.listDirection(Axis.Horizontal).height(40).width('100%').scrollBar(BarState.Off).onAreaChange(() => this.revealBoard())
           Row().width(12).height(40).linearGradient({ angle: 90, colors: [[gradientColor($r('app.color.page_background'), 0), 0], [gradientColor($r('app.color.page_background'), 1), 1]] }).hitTestBehavior(HitTestMode.None)
         }.width('100%')
-      if (this.error) { Banner({ text: this.error }) }
+      if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
       if (this.removed) { Text(t('已移除')).fontSize(14).width('100%') }
       if (this.selected && this.visible().some((entry: PanelEntry) => this.entryKey(entry) === this.selected)) {
         Button(t('返回卡片列表')).attributeModifier(Btn.textSmall).onClick(() => this.setCardDetail(''))

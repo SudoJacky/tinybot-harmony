@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import type { CompactionData, ThreadData, MessageData } from './Conversation';
 import type { AgentTurn } from './Agent';
 import { copyThreadForMetadataSave } from './ConversationCapture';
@@ -82,7 +83,7 @@ export function migrateTeamHistory(thread: ThreadData, childNames: string[], cre
   if (!paths.some((path) => !!path.teams?.length)) { return undefined; }
   const source = copyThreadForMetadataSave(thread);
   if (paths.slice(1).some((path) => !!path.teams?.length)) {
-    source.messages = JSON.parse(JSON.stringify(thread.messages)) as MessageData[];
+    source.messages = copyData(thread.messages);
   }
   const archives: ThreadData[] = [];
   const used = new Set(childNames);

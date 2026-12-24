@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { ExperienceSettings } from './ExperienceDialog';
 import { PageStyles } from '../common/PageStyles';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
@@ -21,7 +22,8 @@ import { SettingsSearchItem } from '../model/SettingsSearch';
 import { AssistantOptions, defaultAssistantOptions } from '../model/AssistantOptions';
 import { Btn, Font, Space, Styles, protocolName } from '../common/Theme';
 import { monochromeProviderLogo, providerLogo } from '../common/ProviderBrand';
-import { Banner, BottomBar, GroupCard, NavRow, RowDivider, SectionHeader, Segmented, SettingsGlyph, SwitchRow } from '../common/Widgets';
+import { noticeBanner, BottomBar, GroupCard, NavRow, rowDivider, sectionHeading,
+  Segmented, settingsGlyph, settingsSwitch } from '../common/Widgets';
 
 class SettingsRevealFrame extends FrameCallback {
   private reveal: () => void;
@@ -97,7 +99,7 @@ export struct SettingsPanel {
   aboutToAppear(): void { this.resetAssistantDraft(); this.revealSearchTarget(); }
 
   private resetAssistantDraft(): void {
-    this.assistantDraft = JSON.parse(JSON.stringify(this.app.productivity.options || defaultAssistantOptions())) as AssistantOptions;
+    this.assistantDraft = copyData(this.app.productivity.options || defaultAssistantOptions());
   }
 
   private setToggleDraft(kind: SettingsToggle, value: boolean): void {
@@ -153,7 +155,7 @@ export struct SettingsPanel {
       Column() {
         ForEach(this.app.providerPresets.filter((preset: ProviderInfo) =>
           preset.id !== 'openai-compatible' && (preset.channel || '') === channel), (preset: ProviderInfo, index: number) => {
-          if (index > 0) { RowDivider() }
+          if (index > 0) { rowDivider() }
           NavRow({ title: preset.name, subtitle: channel || preset.name === protocolName(preset.protocol) ? '' : protocolName(preset.protocol),
             compId: 'preset-' + preset.id, image: providerLogo(preset.id), tintImage: monochromeProviderLogo(preset.id),
             icon: $r('sys.symbol.cloud'), disabled: !this.canEdit(), onTap: () => this.choosePreset(preset.id) })
@@ -170,11 +172,11 @@ export struct SettingsPanel {
           NavRow({ title: t('添加自定义服务'), compId: 'add-custom-provider', icon: $r('sys.symbol.plus'), accent: true,
             disabled: !this.canEdit(), onTap: () => this.choosePreset('') })
         }
-        SectionHeader({ title: t('模型服务商') })
+        sectionHeading({ appearance: this.appearance, title: t('模型服务商') })
         this.presetGroup('')
-        SectionHeader({ title: t('中转服务') })
+        sectionHeading({ appearance: this.appearance, title: t('中转服务') })
         this.presetGroup('gateway')
-        SectionHeader({ title: t('订阅服务') })
+        sectionHeading({ appearance: this.appearance, title: t('订阅服务') })
         this.presetGroup('subscription')
       }.width('100%').padding(Space.page)
     }.width('100%').height('100%').attributeModifier(PageStyles.form).align(Alignment.Top).scrollBar(BarState.Auto)
@@ -184,15 +186,15 @@ export struct SettingsPanel {
   @Builder
   statusBanners() {
     if (this.blocked()) {
-      Banner({ text: t('有任务正在进行，完成后可修改设置。'), danger: false, icon: $r('sys.symbol.clock'), compId: 'settings-busy' })
-        .margin({ top: Space.sm })
+      noticeBanner({ appearance: this.appearance, text: t('有任务正在进行，完成后可修改设置。'), danger: false,
+        icon: $r('sys.symbol.clock'), compId: 'settings-busy', margin: { top: Space.sm } })
     }
     if (this.app.saveError.length > 0) {
-      Banner({ text: this.app.saveError, compId: 'settings-save-error' }).margin({ top: Space.sm })
+      noticeBanner({ appearance: this.appearance, text: this.app.saveError, compId: 'settings-save-error', margin: { top: Space.sm } })
     } else if (this.settings.error.length > 0) {
-      Banner({ text: this.settings.error, compId: 'settings-error' }).margin({ top: Space.sm })
+      noticeBanner({ appearance: this.appearance, text: this.settings.error, compId: 'settings-error', margin: { top: Space.sm } })
     } else if (this.app.error.length > 0) {
-      Banner({ text: this.app.error, compId: 'provider-list-error' }).margin({ top: Space.sm })
+      noticeBanner({ appearance: this.appearance, text: this.app.error, compId: 'provider-list-error', margin: { top: Space.sm } })
     }
   }
 
@@ -205,14 +207,14 @@ export struct SettingsPanel {
           SettingsOverview({ canEdit: this.canEdit(), developer: this.developerEnabled, onSelect: this.onOverviewSelect })
         }
         if (!this.section || this.section === 'account') {
-        if (!this.titled) { SectionHeader({ title: t('账号') }) }
+        if (!this.titled) { sectionHeading({ appearance: this.appearance, title: t('账号') }) }
         GroupCard() {
           NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('华为账号'), value: this.account.signedIn ? t('已登录') : t('未登录'),
             icon: $r('sys.symbol.person'), compId: 'open-huawei-account', onTap: this.onAccount })
         }
         }
         if (!this.section || this.section === 'models') {
-        if (!this.titled) { SectionHeader({ title: t('模型与服务') }) }
+        if (!this.titled) { sectionHeading({ appearance: this.appearance, title: t('模型与服务') }) }
         GroupCard() {
           Column() {
             ForEach(this.app.providerProfiles, (profile: ProviderProfile) => {
@@ -229,77 +231,83 @@ export struct SettingsPanel {
                       (usesBalanceCredential(profile.balance) ? !!profile.balanceCredentialAlias : !profile.noApiKey && !!profile.credentialAlias) })
                 }.padding({ left: 12, right: 12, bottom: 8 }).width('100%')
               }
-              RowDivider({ inset: 58 })
+              rowDivider(58)
             }, (profile: ProviderProfile) => JSON.stringify(profile))
             NavRow({ iconTint: this.appearance.accent, title: t('添加模型服务'), compId: 'add-provider', icon: $r('sys.symbol.plus'), accent: true,
               disabled: !this.canEdit(), onTap: this.onAddProvider })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('模型分工与能力'), compId: 'open-model-settings',
               icon: $r('sys.symbol.person_2'), disabled: !this.canEdit(), onTap: () => this.onModels() })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('图片生成'), subtitle: this.imageGenerationSummary(), compId: 'open-image-generation',
               icon: $r('sys.symbol.picture'), disabled: !this.canEdit(), onTap: this.onImageGeneration })
           }
         }
         }
         if (!this.section || this.section === 'assistant') {
-        if (!this.titled) { SectionHeader({ title: t('助手偏好') }) }
+        if (!this.titled) { sectionHeading({ appearance: this.appearance, title: t('助手偏好') }) }
         GroupCard() {
           Column() {
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('称呼与回答偏好'), subtitle: this.userDocumentPreview(), compId: 'open-user-document',
               icon: $r('sys.symbol.person_text_rectangle'), disabled: !this.canEdit(), onTap: () => this.onUserDocument() })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: this.appearance.accent, title: t('系统提示词'), compId: 'open-system-prompt',
               icon: $r('sys.symbol.textformat'), disabled: !this.canEdit(), onTap: () => this.onSystemPrompt() })
-            RowDivider({ inset: 58 })
-            SwitchRow({ iconTint: $r('app.color.warning'), title: t('自动保存任务结果'), icon: $r('sys.symbol.archivebox'), subtitle: t('把成功的回答归档到工作区的“任务结果”目录。'), compId: 'save-summary',
+            rowDivider(58)
+            settingsSwitch({ appearance: this.appearance, iconTint: $r('app.color.warning'), title: t('自动保存任务结果'),
+              icon: $r('sys.symbol.archivebox'), subtitle: t('把成功的回答归档到工作区的“任务结果”目录。'), compId: 'save-summary',
               isOn: this.assistantDraft.saveSummary, disabled: !this.canEdit(), highlighted: this.searchTarget === 'save-summary',
               onChange: (value: boolean) => this.saveToggle('saveSummary', value) })
           }
         }
         }
         if (!this.section || this.section === 'assistant') {
-        SectionHeader({ title: t('记忆与上下文') })
+        sectionHeading({ appearance: this.appearance, title: t('记忆与上下文') })
         GroupCard() {
           Column() {
-            SwitchRow({ iconTint: $r('app.color.model_image_ink'), title: t('自动提取长期记忆'), icon: $r('sys.symbol.wand_and_stars'), compId: 'auto-memory',
+            settingsSwitch({ appearance: this.appearance, iconTint: $r('app.color.model_image_ink'),
+              title: t('自动提取长期记忆'), icon: $r('sys.symbol.wand_and_stars'), compId: 'auto-memory',
               subtitle: t('切换对话、空闲 1 分钟或累计 5 轮时，额外调用模型整理记忆。'),
               isOn: this.assistantDraft.autoMemory, disabled: !this.canEdit(), highlighted: this.searchTarget === 'auto-memory',
               onChange: (value: boolean) => this.saveToggle('autoMemory', value) })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('管理长期记忆'), compId: 'open-memory',
               value: String(this.app.productivity.memories.length),
               icon: $r('sys.symbol.bookmark_notepad'), disabled: !this.canEdit(), onTap: () => this.onTools('memory') })
-            RowDivider({ inset: 58 })
-            SwitchRow({ iconTint: this.appearance.accent, title: t('自动压缩历史'), icon: $r('sys.symbol.list_bullet'), compId: 'auto-compact', isOn: this.settings.autoCompact,
+            rowDivider(58)
+            settingsSwitch({ appearance: this.appearance, iconTint: this.appearance.accent, title: t('自动压缩历史'),
+              icon: $r('sys.symbol.list_bullet'), compId: 'auto-compact', isOn: this.settings.autoCompact,
               subtitle: t('接近上下文上限时生成摘要，完整记录保留。'), disabled: !this.canEdit(), highlighted: this.searchTarget === 'auto-compact',
               onChange: (value: boolean) => this.saveToggle('autoCompact', value) })
           }
         }
         }
         if (!this.section || this.section === 'tools') {
-        if (!this.titled) { SectionHeader({ title: t('工具与权限') }) }
+        if (!this.titled) { sectionHeading({ appearance: this.appearance, title: t('工具与权限') }) }
         GroupCard() {
           Column() {
-            SwitchRow({ iconTint: $r('app.color.warning'), title: t('只读模式'), icon: $r('sys.symbol.lock'), subtitle: t('对所有对话生效，阻止修改文件和调用远程工具。'), compId: 'read-only',
+            settingsSwitch({ appearance: this.appearance, iconTint: $r('app.color.warning'), title: t('只读模式'),
+              icon: $r('sys.symbol.lock'), subtitle: t('对所有对话生效，阻止修改文件和调用远程工具。'), compId: 'read-only',
               isOn: this.assistantDraft.readOnly, disabled: !this.canEdit(), highlighted: this.searchTarget === 'read-only',
               onChange: (value: boolean) => this.saveToggle('readOnly', value) })
-            RowDivider({ inset: 58 })
-            SwitchRow({ iconTint: $r('app.color.model_text_ink'), title: t('允许网页读取与搜索'), icon: $r('sys.symbol.doc_text'), compId: 'web-enabled', isOn: this.settings.webEnabled,
+            rowDivider(58)
+            settingsSwitch({ appearance: this.appearance, iconTint: $r('app.color.model_text_ink'),
+              title: t('允许网页读取与搜索'), icon: $r('sys.symbol.doc_text'), compId: 'web-enabled', isOn: this.settings.webEnabled,
               subtitle: t('不影响模型服务与浏览器权限。'), disabled: !this.canEdit(), highlighted: this.searchTarget === 'web-enabled',
               onChange: (value: boolean) => this.saveToggle('webEnabled', value) })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: this.appearance.accent, title: t('搜索服务'), icon: $r('sys.symbol.magnifyingglass'), subtitle: searchSettingsSummary(this.app.productivity.options?.search), compId: 'open-search-settings',
               disabled: !this.canEdit(), onTap: this.onSearch })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: this.appearance.accent, title: t('邮箱连接'), icon: $r('sys.symbol.envelope'), subtitle: t('只读访问邮件，为助手和卡片提供数据'), compId: 'open-mail-settings', onTap: this.onMail })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: this.appearance.accent, title: t('知识库'), icon: $r('sys.symbol.bookmark_notepad'), subtitle: t('为助手连接可检索的资料源'),
               compId: 'open-knowledge-base-settings', onTap: this.onKnowledgeBases })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: this.appearance.accent, title: t('沙盒管理'), icon: $r('sys.symbol.lock'), compId: 'open-sandbox-management', onTap: this.onSandbox })
-            RowDivider({ inset: 58 })
-            SwitchRow({ iconTint: this.appearance.accent, title: t('应用内浏览器'), icon: $r('sys.symbol.worldclock'), compId: 'browser-enabled', isOn: this.browser.policy === 'enabled',
+            rowDivider(58)
+            settingsSwitch({ appearance: this.appearance, iconTint: this.appearance.accent, title: t('应用内浏览器'),
+              icon: $r('sys.symbol.worldclock'), compId: 'browser-enabled', isOn: this.browser.policy === 'enabled',
               highlighted: this.searchTarget === 'browser-enabled',
               subtitle: this.browser.policy === 'unset' ? t('尚未设置，首次使用时询问。') : this.browser.policy === 'disabled' ? t('已关闭，助手不会再次请求启用。') : t('允许助手操作网页；你可以随时接管。'),
               disabled: this.browser.permissionSaving || !this.app.ready || this.app.saveError.length > 0,
@@ -310,29 +318,29 @@ export struct SettingsPanel {
                 .onClick(async () => { try { await this.browser.setEnabled(false); }
                   catch (error) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message }); } })
             }
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('技能'), compId: 'open-skills', icon: $r('sys.symbol.wand_and_stars'),
               value: t('{0} 个已启用', [this.app.extensions.skills.filter((skill) => skill.enabled).length]),
               disabled: !this.canEdit(), onTap: () => this.onSkills() })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: this.appearance.accent, title: t('MCP 服务'), compId: 'open-mcp', icon: $r('sys.symbol.connection'),
               disabled: !this.canEdit(), onTap: () => this.onTools('mcp') })
           }
         }
         }
         if (!this.section || this.section === 'appearance') {
-        if (!this.titled) { SectionHeader({ title: t('界面与语言') }) }
+        if (!this.titled) { sectionHeading({ appearance: this.appearance, title: t('界面与语言') }) }
         GroupCard() {
           Column() {
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('界面与外观'), icon: $r('sys.symbol.paintpalette'),
               compId: 'open-appearance', onTap: () => this.onAppearance() })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('语言'), icon: $r('sys.symbol.translate'), value: languageName(this.language),
               compId: 'open-language', disabled: !this.canEdit(), onTap: this.onLanguage })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             Row({ space: Space.xs }) {
               Row({ space: Space.md }) {
-                SettingsGlyph({ icon: $r('sys.symbol.square_and_pencil'), tint: this.appearance.accent })
+                settingsGlyph({ icon: $r('sys.symbol.square_and_pencil'), tint: this.appearance.accent })
                 Text(t('启动时打开')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
                   .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               }.layoutWeight(1)
@@ -350,15 +358,15 @@ export struct SettingsPanel {
         }
         }
         if (!this.section || this.section === 'data') {
-        if (!this.titled) { SectionHeader({ title: t('数据与用量') }) }
+        if (!this.titled) { sectionHeading({ appearance: this.appearance, title: t('数据与用量') }) }
         GroupCard() {
           Column() {
             NavRow({ iconTint: this.appearance.accent, title: t('Token 用量'), compId: 'open-usage',
               icon: $r('sys.symbol.clock'), onTap: () => this.onUsage() })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('存储空间'), compId: 'open-storage', icon: $r('sys.symbol.externaldrive'),
               subtitle: t('查看分类占用并清理缓存'), disabled: !this.canEdit(), onTap: () => this.onStorage() })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('备份与恢复'), compId: 'open-backup', icon: $r('sys.symbol.folder_badge_plus'),
               disabled: !this.canEdit(), onTap: () => this.onBackup() })
           }
@@ -366,16 +374,16 @@ export struct SettingsPanel {
         ExperienceSettings({ highlighted: this.searchTarget === 'experience-plan' }).margin({ top: Space.lg })
         }
         if (!this.section || this.section === 'help') {
-        if (!this.titled) { SectionHeader({ title: t('帮助与关于') }) }
+        if (!this.titled) { sectionHeading({ appearance: this.appearance, title: t('帮助与关于') }) }
         GroupCard() {
           Column() {
             NavRow({ iconTint: $r('app.color.model_text_ink'), title: t('使用帮助'), icon: $r('sys.symbol.questionmark_circle'), compId: 'open-help', onTap: () => this.onSupport('help') })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.warning'), title: t('评分和评论'), icon: $r('sys.symbol.star'), compId: 'open-rating', onTap: () => this.onSupport('rating') })
-            RowDivider({ inset: 58 })
+            rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('关于 Tinybot'), icon: $r('sys.symbol.info_circle'), compId: 'open-about', onTap: () => this.onSupport('about') })
             if (this.developerEnabled) {
-              RowDivider({ inset: 58 })
+              rowDivider(58)
               NavRow({ iconTint: this.appearance.accent, title: t('开发者模式'), icon: $r('sys.symbol.wrench_and_screwdriver'), subtitle: t('性能统计、慢操作与诊断日志'), compId: 'open-developer', onTap: () => this.onSupport('developer') })
             }
           }
@@ -410,7 +418,7 @@ export struct UserDocumentPanel {
           .enabled(!this.app.sharedBusy && this.app.saveError.length === 0)
           .onChange((value: string) => { this.settings.userDocument = value; })
         if (this.settings.error.length > 0) {
-          Banner({ text: this.settings.error })
+          noticeBanner({ appearance: this.appearance, text: this.settings.error })
         }
       }.layoutWeight(1).padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
       BottomBar() {
@@ -444,7 +452,7 @@ export struct SystemPromptPanel {
           .fontFamily(this.appearance.fontFamily).id('system-prompt-text').attributeModifier(Styles.area).layoutWeight(1)
           .backgroundColor($r('app.color.surface')).enabled(!this.app.sharedBusy && !this.app.saveError)
           .onChange((value: string) => { this.prompt = value; })
-        if (this.error) { Banner({ text: this.error }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
       }.layoutWeight(1).padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
       BottomBar() {
         Row({ space: Space.md }) {

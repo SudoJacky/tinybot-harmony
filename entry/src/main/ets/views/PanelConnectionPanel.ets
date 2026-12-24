@@ -1,6 +1,7 @@
+import { AppearanceStyle } from '../common/AppearanceStyle';
 import { common } from '@kit.AbilityKit';
 import { Motion, Btn } from '../common/Theme';
-import { Banner } from '../common/Widgets';
+import { noticeBanner } from '../common/Widgets';
 import { PanelEntry } from '../model/LifePanel';
 import { LifePanels } from '../services/LifePanels';
 import { Cancellation } from '../services/Cancellation';
@@ -9,6 +10,7 @@ import { t } from '../model/I18n';
 
 @Component
 export struct PanelConnectionPanel {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop entry: PanelEntry;
   onConnected: () => void = () => {};
   @State private secret: string = '';
@@ -55,7 +57,7 @@ export struct PanelConnectionPanel {
           Button(t('断开连接')).attributeModifier(Btn.tonal).enabled(!this.busy).onClick(() => { this.run('disconnect'); })
         }
         if (this.busy) { LoadingProgress().width(28).height(28).transition(Motion.loadingExit) }
-        if (this.error) { Banner({ text: this.error }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
       }.width('100%').padding(24).alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%').align(Alignment.TopStart)
   }

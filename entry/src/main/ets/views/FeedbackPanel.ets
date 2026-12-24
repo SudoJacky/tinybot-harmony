@@ -3,7 +3,7 @@ import { PageStyles } from '../common/PageStyles';
 import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, GroupCard, IconButton, NavRow, SectionHeader } from '../common/Widgets';
+import { noticeBanner, GroupCard, IconButton, NavRow, sectionHeading } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { contextualError } from '../model/DetailedError';
 import { Diagnostics } from '../model/Diagnostics';
@@ -266,13 +266,13 @@ export struct FeedbackPanel {
   }
   @Builder
   uploadTask() {
-    SectionHeader({ title: t('附件任务'), caption: t('正文已经提交，附件结果单独记录。') })
+    sectionHeading({ appearance: this.appearance, title: t('附件任务'), caption: t('正文已经提交，附件结果单独记录。') })
     ForEach(this.service.uploads, (file: FeedbackUpload) => {
       GroupCard() {
         Column({ space: Space.sm }) {
           Text(file.filename).fontSize(Font.small).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_primary')).width('100%')
           Text(this.uploadState(file)).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
-          if (file.error) { Banner({ text: file.error }) }
+          if (file.error) { noticeBanner({ appearance: this.appearance, text: file.error }) }
         }.padding(Space.md).width('100%')
       }
     }, (file: FeedbackUpload) => file.localId)
@@ -292,7 +292,8 @@ export struct FeedbackPanel {
       Blank()
       Button(t('刷新')).id('feedback-detail-refresh').attributeModifier(Btn.text).enabled(!this.locked()).onClick(() => this.open(item.id))
     }.width('100%')
-    SectionHeader({ title: this.typeName(item.type) + ' · ' + this.status(item), caption: this.date(item.createdAt) })
+    sectionHeading({ appearance: this.appearance, title: this.typeName(item.type) + ' · ' + this.status(item),
+      caption: this.date(item.createdAt) })
     GroupCard() {
       Column({ space: Space.md }) {
         Text(item.body).id('feedback-detail-body').fontFamily(this.appearance.fontFamily).fontSize(Font.body)
@@ -301,7 +302,7 @@ export struct FeedbackPanel {
       }.width('100%').padding(Space.lg)
     }
     if (item.attachments.length) {
-      SectionHeader({ title: t('附件') })
+      sectionHeading({ appearance: this.appearance, title: t('附件') })
       ForEach(item.attachments, (file: FeedbackAttachment) => {
         GroupCard() {
           Row() {
@@ -319,7 +320,7 @@ export struct FeedbackPanel {
       Button(t('将所选附件上传到这条反馈')).id('feedback-recover-attachments').attributeModifier(Btn.tonal).enabled(!this.locked())
         .onClick(() => this.service.attachToRecoveredFeedback(item))
     }
-    SectionHeader({ title: t('开发者回复') })
+    sectionHeading({ appearance: this.appearance, title: t('开发者回复') })
     GroupCard() {
       Column({ space: Space.md }) {
         Text(item.reply ? item.reply.body : t('尚未回复')).id('feedback-reply').fontFamily(this.appearance.fontFamily).fontSize(Font.body)
@@ -333,13 +334,13 @@ export struct FeedbackPanel {
       this.header()
       Scroll() {
         Column({ space: this.history ? Space.md : Space.sm }) {
-          if (this.service.error) { Banner({ text: this.service.error, compId: 'feedback-error' }) }
-          if (this.service.notice) { Banner({ text: this.service.notice, danger: false }) }
+          if (this.service.error) { noticeBanner({ appearance: this.appearance, text: this.service.error, compId: 'feedback-error' }) }
+          if (this.service.notice) { noticeBanner({ appearance: this.appearance, text: this.service.notice, danger: false }) }
           if (!this.service.ready && !this.service.busy) { Button(t('重试')).attributeModifier(Btn.tonal).onClick(() => this.start()) }
           if (this.service.busy) { ShuffleLoader({ diameter: 24, label: t('等待中') }).id('feedback-loading').transition(Motion.loadingExit) }
           if (this.service.progress) { Text(this.service.progress).fontSize(Font.small).fontColor($r('app.color.text_secondary')) }
           if (this.service.uncertain) {
-            Banner({ text: t('提交结果尚未确认，请先查询近期反馈，避免重复提交。'), compId: 'feedback-uncertain' })
+            noticeBanner({ appearance: this.appearance, text: t('提交结果尚未确认，请先查询近期反馈，避免重复提交。'), compId: 'feedback-uncertain' })
             Button(t('查询近期反馈')).id('feedback-check-recent').attributeModifier(Btn.tonal).enabled(!this.locked()).onClick(() => this.showHistory())
             Button(t('已核对近期记录')).id('feedback-resolve').attributeModifier(Btn.text).enabled(!this.locked()).onClick(() => this.confirmRetry())
           }

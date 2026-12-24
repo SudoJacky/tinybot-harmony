@@ -3,7 +3,7 @@ import { t } from '../model/I18n';
 import { FormField } from '../model/RichArtifacts';
 import { ToolApproval } from '../services/ToolApproval';
 import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
-import { IconBadge } from '../common/Widgets';
+import { iconBadge } from '../common/Widgets';
 
 // The assistant paused to ask for structured input; sits above the composer like the tool approval card.
 @Component
@@ -36,7 +36,7 @@ export struct InputFormCard {
   build() {
     Column({ space: Space.md }) {
       Row({ space: Space.sm }) {
-        IconBadge({ icon: $r('sys.symbol.questionmark_circle'), diameter: 32 })
+        iconBadge({ appearance: this.appearance, icon: $r('sys.symbol.questionmark_circle'), diameter: 32 })
         Column({ space: 2 }) {
           Text(t("助手需要你补充信息")).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
           Text(this.approval.form?.title || '').fontFamily(this.appearance.fontFamily).fontSize(15).fontWeight(FontWeight.Medium).maxLines(2)
@@ -63,7 +63,7 @@ export struct InputFormCard {
                   .maxLength(2000).onChange((value) => this.set(index, value))
               }
             }.width('100%').alignItems(HorizontalAlign.Start)
-          })
+          }, (field: FormField) => field.name)
         }.width('100%')
       }.constraintSize({ maxHeight: 280 }).width('100%').scrollBar(BarState.Off).align(Alignment.TopStart)
       if (this.approval.formError) {

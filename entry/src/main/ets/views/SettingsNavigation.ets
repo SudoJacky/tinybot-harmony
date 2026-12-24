@@ -2,7 +2,7 @@ import { AnimatorResult } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { SegmentFrame, SegmentedMotion } from '../common/SegmentedMotion';
 import { Btn, Motion, Radius, Space, gradientColor } from '../common/Theme';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { IS_PC } from '../common/DeviceForm';
 import { t } from '../model/I18n';
 import { settingsSectionTitle } from '../model/SettingsSearch';
@@ -249,7 +249,7 @@ export struct SettingsNavigation {
       if (this.desktop) {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 8 }) {
-            Chevron({ pointing: 'left', tint: $r('app.color.text_secondary'), subtle: true })
+            chevronGlyph({ pointing: 'left', tint: $r('app.color.text_secondary'), subtle: true })
             Text(t('返回对话')).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_primary'))
           }
         }.height(36).padding({ left: 10, right: 12 }).id('settings-return-chat').borderRadius(Radius.md)

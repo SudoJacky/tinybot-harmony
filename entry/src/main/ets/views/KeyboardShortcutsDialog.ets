@@ -1,5 +1,5 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Keycap } from '../common/Keycap';
+import { keycap } from '../common/Keycap';
 import { ShortcutGroup, ShortcutHint, shortcutGroups } from '../common/KeyboardShortcuts';
 import { Font, Space } from '../common/Theme';
 import { t } from '../model/I18n';
@@ -28,7 +28,7 @@ export struct KeyboardShortcutsDialog {
     Row({ space: Space.md }) {
       Text(shortcut.label).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
         .fontColor($r('app.color.text_secondary')).layoutWeight(1)
-      Keycap({ chord: shortcut.chord })
+      keycap({ appearance: this.appearance, chord: shortcut.chord })
     }.id('keyboard-shortcut-' + shortcut.chord).width('100%').constraintSize({ minHeight: 36 })
       .padding({ top: Space.xs, bottom: Space.xs }).accessibilityGroup(true)
   }

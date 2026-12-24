@@ -7,14 +7,14 @@ import { LiquidToggle } from '../common/LiquidToggle';
 import { IS_PC } from '../common/DeviceForm';
 import { LinuxTask } from '../services/LinuxQueue';
 import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
-import { Banner, GroupCard, IconButton, RowDivider, SectionHeader, Segmented, SwitchRow } from '../common/Widgets';
+import { noticeBanner, GroupCard, IconButton, rowDivider, sectionHeading, Segmented, settingsSwitch } from '../common/Widgets';
 import { linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { SharedFolder } from '../model/SharedFolders';
 import { storageSize } from '../model/StoragePlan';
 import { RunCancelledError } from '../services/Cancellation';
-import { LinuxMirrorPicker } from './LinuxMirrorPicker';
-import { LinuxWebLink } from './LinuxWebPanel';
+import { linuxMirrorPicker } from './LinuxSettingsControls';
+import { linuxWebLink } from './LinuxWebPanel';
 import { LINUX_MEMORY, LINUX_TIMEOUTS, MIN_LINUX_MEMORY, linuxMemoryError, LinuxJobStatus, LinuxRuntimeSettingsUpdate, LinuxRuntimeSnapshot, linuxRuntime } from '../services/LinuxRuntime';
 import { LinuxWorkspace, LinuxWorkspaceInfo } from '../services/LinuxWorkspace';
 import { ProjectFolderAccess } from '../services/ProjectFolderAccess';
@@ -299,7 +299,9 @@ export struct SandboxManagementPanel {
         }.width('100%')
       }, (task: LinuxTask) => String(task.id))
     }
-    if (this.runtime.webAddress && !this.runtime.stopping) { LinuxWebLink({ url: this.runtime.webAddress }) }
+    if (this.runtime.webAddress && !this.runtime.stopping) {
+      linuxWebLink({ appearance: this.appearance, ui: this.getUIContext(), url: this.runtime.webAddress })
+    }
     ForEach(this.runtime.queued, (task: LinuxTask, index: number) => {
       Row({ space: Space.sm }) {
         Text(String(index + 1)).fontFamily('monospace').fontSize(13).fontColor($r('app.color.text_secondary')).width(18)
@@ -361,19 +363,21 @@ export struct SandboxManagementPanel {
   private access() {
     GroupCard() {
       Column() {
-        SwitchRow({ title: t('允许沙盒联网'), isOn: this.runtime.ready && this.runtime.settings.allowNetwork,
+        settingsSwitch({ appearance: this.appearance, title: t('允许沙盒联网'), isOn: this.runtime.ready && this.runtime.settings.allowNetwork,
           icon: $r('sys.symbol.worldclock'),
           disabled: this.locked() || !this.runtime.settings.enabled, compId: 'linux-runtime-network',
           onChange: (value: boolean) => this.save({ allowNetwork: value }) })
-        RowDivider({ inset: 56 })
-        LinuxMirrorPicker({ selected: this.runtime.settings.packageMirror, locked: this.locked(), expanded: true,
+        rowDivider(56)
+        linuxMirrorPicker({ appearance: this.appearance, selected: this.runtime.settings.packageMirror,
+          locked: this.locked(), expanded: true,
           compId: 'linux-runtime-mirror', onError: (message: string) => { this.error = message; } })
-        RowDivider({ inset: 56 })
-        SwitchRow({ title: t('允许从工作区导入文件'), isOn: this.runtime.ready && this.runtime.settings.allowInput,
+        rowDivider(56)
+        settingsSwitch({ appearance: this.appearance, title: t('允许从工作区导入文件'), isOn: this.runtime.ready && this.runtime.settings.allowInput,
           icon: $r('sys.symbol.arrow_down'), disabled: this.locked() || !this.runtime.settings.enabled,
           compId: 'linux-runtime-import', onChange: (value: boolean) => this.save({ allowInput: value }) })
-        RowDivider({ inset: 56 })
-        SwitchRow({ title: t('允许向工作区导出文件'), isOn: this.runtime.ready && this.runtime.settings.allowOutput,
+        rowDivider(56)
+        settingsSwitch({ appearance: this.appearance, title: t('允许向工作区导出文件'),
+          isOn: this.runtime.ready && this.runtime.settings.allowOutput,
           icon: $r('sys.symbol.arrow_up'), disabled: this.locked() || !this.runtime.settings.enabled,
           compId: 'linux-runtime-export', onChange: (value: boolean) => this.save({ allowOutput: value }) })
       }
@@ -384,7 +388,7 @@ export struct SandboxManagementPanel {
   private resources() {
     GroupCard() {
       Column() {
-        SwitchRow({ title: t('打开应用后预热'), isOn: this.runtime.settings.startup === 'prewarm',
+        settingsSwitch({ appearance: this.appearance, title: t('打开应用后预热'), isOn: this.runtime.settings.startup === 'prewarm',
           disabled: this.locked() || !this.runtime.settings.enabled, compId: 'linux-runtime-startup',
           onChange: (value: boolean) => this.save({ startup: value ? 'prewarm' : 'on-demand' }) })
         if (this.runtime.memoryInUse === undefined && !this.runtime.active && !this.runtime.fault) {
@@ -393,7 +397,7 @@ export struct SandboxManagementPanel {
               .enabled(this.canStart()).onClick(() => this.warmUp())
           }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.md })
         }
-        RowDivider()
+        rowDivider()
         Column({ space: Space.md }) {
           Text(t('任务超时')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
           Segmented({ options: LINUX_TIMEOUTS.map((seconds: number) => t('{0} 秒', [seconds])),
@@ -402,7 +406,7 @@ export struct SandboxManagementPanel {
             onSelect: (index: number) => this.save({ timeoutSeconds: LINUX_TIMEOUTS[index] }) })
             .width('100%').enabled(!this.locked() && this.runtime.settings.enabled)
         }.id('linux-runtime-timeout').width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg)
-        RowDivider()
+        rowDivider()
         Column({ space: Space.md }) {
           Text(t('虚拟机内存（MiB）')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
           Segmented({ options: this.presets().map((memory: number) => String(memory)).concat(t('自定义')),
@@ -440,14 +444,15 @@ export struct SandboxManagementPanel {
       Column({ space: Space.md }) {
         this.overview()
         if (this.error || this.runtime.settingsError || this.runtime.fault) {
-          Banner({ text: this.error || this.runtime.settingsError || this.runtime.fault,
+          noticeBanner({ appearance: this.appearance, text: this.error || this.runtime.settingsError || this.runtime.fault,
             compId: 'linux-runtime-error' })
         } else if (this.runtime.prewarmPaused && this.runtime.settings.startup === 'prewarm') {
-          Banner({ text: t('上次启动 Linux 被中断，已暂停自动预热。手动预热成功后将恢复。'), compId: 'linux-prewarm-paused' })
+          noticeBanner({ appearance: this.appearance, text: t('上次启动 Linux 被中断，已暂停自动预热。手动预热成功后将恢复。'), compId: 'linux-prewarm-paused' })
         }
         if (this.runtime.available && this.runtime.ready) {
           if (this.readOnly && this.runtime.settings.enabled) {
-            Banner({ text: t('只读模式已开启，助手无法调用 Linux 沙盒。'), danger: false, compId: 'linux-runtime-read-only' })
+            noticeBanner({ appearance: this.appearance, text: t('只读模式已开启，助手无法调用 Linux 沙盒。'), danger: false,
+              compId: 'linux-runtime-read-only' })
           }
           if (this.runtime.settings.enabled) {
             this.access()
@@ -463,11 +468,12 @@ export struct SandboxManagementPanel {
 
   @Builder
   private directories() {
-    SectionHeader({ title: this.projectName || t('当前对话') })
+    sectionHeading({ appearance: this.appearance, title: this.projectName || t('当前对话') })
     GroupCard() {
       Column() {
         if (this.projectName) {
-          SwitchRow({ title: t('项目持久目录'), subtitle: this.workspace.persistent && (!this.runtime.settings.allowInput || !this.runtime.settings.allowOutput) ?
+          settingsSwitch({ appearance: this.appearance, title: t('项目持久目录'),
+            subtitle: this.workspace.persistent && (!this.runtime.settings.allowInput || !this.runtime.settings.allowOutput) ?
             t('启用工作区导入和导出后，任务才能使用项目持久目录。') : '/work/project',
             isOn: this.workspace.persistent, disabled: this.locked() || !this.scopeReady, compId: 'linux-project-persistent',
             onChange: (value: boolean) => this.editWorkspace((workspace) => workspace.setPersistent(value)) })
@@ -479,7 +485,7 @@ export struct SandboxManagementPanel {
                 .enabled(!this.locked() && this.scopeReady).onClick(() => this.confirmClear())
             }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.md })
           }
-          RowDivider()
+          rowDivider()
         }
         Row({ space: Space.md }) {
           Column({ space: Space.xs }) {
@@ -495,7 +501,7 @@ export struct SandboxManagementPanel {
           }
         }.width('100%').padding(Space.lg)
         ForEach(this.workspace.mounts, (mount: SharedFolder) => {
-          RowDivider()
+          rowDivider()
           Row({ space: Space.sm }) {
             Text('/work/mounts/' + mount.name).fontFamily('monospace').fontSize(Font.small).copyOption(CopyOptions.LocalDevice)
               .fontColor($r('app.color.text_primary')).layoutWeight(1).wordBreak(WordBreak.BREAK_ALL)
@@ -507,21 +513,22 @@ export struct SandboxManagementPanel {
       }
     }
     if (this.workspace.mounts.length > 0 && !this.runtime.settings.allowInput) {
-      Banner({ text: t('启用工作区导入后，任务才能读取挂载的目录。'), danger: false })
+      noticeBanner({ appearance: this.appearance, text: t('启用工作区导入后，任务才能读取挂载的目录。'), danger: false })
     }
     if (this.workspaceError) {
-      Banner({ text: this.workspaceError, compId: 'linux-workspace-error', actionLabel: this.scopeReady ? '' : t('重试'),
+      noticeBanner({ appearance: this.appearance, text: this.workspaceError, compId: 'linux-workspace-error',
+        actionLabel: this.scopeReady ? '' : t('重试'),
         actionId: 'linux-reload-folders', onAction: () => this.refreshWorkspace() })
     }
   }
 
   @Builder
   private history() {
-    SectionHeader({ title: t('最近沙盒任务') })
+    sectionHeading({ appearance: this.appearance, title: t('最近沙盒任务') })
     GroupCard() {
       Column() {
         ForEach(this.runtime.history, (job: LinuxJobStatus, index: number) => {
-          if (index > 0) { RowDivider({ inset: 50 }) }
+          if (index > 0) { rowDivider(50) }
           Column({ space: Space.sm }) {
             Row({ space: Space.md }) {
               SymbolGlyph(job.outcome === 'complete' ? $r('sys.symbol.checkmark_circle') :

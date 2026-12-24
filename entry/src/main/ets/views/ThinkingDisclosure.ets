@@ -1,4 +1,4 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { thoughtTail } from '../model/ProcessPresentation';
@@ -54,7 +54,7 @@ export struct ThinkingDisclosure {
           Blank()
         }
         Stack({ alignContent: Alignment.Center }) {
-          Chevron({ pointing: 'right', subtle: true })
+          chevronGlyph({ pointing: 'right', subtle: true })
         }.width(16).height(16).rotate({ angle: this.disclosure.open ? 90 : 0 })
           .animation({ duration: Motion.medium, curve: Motion.standard })
       }.id('thinking-toggle-' + this.identity).width('100%').height(PROCESS_ROW_HEIGHT)

@@ -261,7 +261,7 @@ export class LinuxWorkspace {
       await fileShare.activatePermission([policy]);
       signal.check();
       const path = new fileUri.FileUri(folder.uri).path.replace(/\/+$/, '') || '/';
-      const pending = native.packLinuxDirectory(path, folder.name, fd, offset + size);
+      const pending: Promise<number> = native.packLinuxDirectory(path, folder.name, fd, offset + size);
       const unsubscribe = signal.onCancel(() => { native.cancelLinuxDirectory(); });
       try { size += await pending; }
       finally { unsubscribe(); signal.check(); }

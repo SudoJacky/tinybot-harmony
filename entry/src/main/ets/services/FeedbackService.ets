@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { copyData } from '../model/DataCopy';
 import { Diagnostics } from '../model/Diagnostics';
 import { preferences } from '@kit.ArkData';
 import { CredentialStore } from './CredentialStore';
@@ -13,7 +14,7 @@ import { FeedbackAttachment, FeedbackCounts, FeedbackDraft, FeedbackFilter, Feed
 const BASE: string = 'https://sudotinybot.cn/api/feedback';
 const ALIAS: string = 'tinybot.feedback.identity.v1';
 interface UploadQueue { feedbackId: string; files: FeedbackUpload[]; }
-function copyUpload(file: FeedbackUpload): FeedbackUpload { return JSON.parse(JSON.stringify(file)) as FeedbackUpload; }
+function copyUpload(file: FeedbackUpload): FeedbackUpload { return copyData(file); }
 class FeedbackHttpError extends Error {
   status: number;
   constructor(status: number, seconds: number) {
@@ -383,7 +384,7 @@ export class FeedbackService {
       const response = await this.exchange('/' + encodeURIComponent(item.id) + '/attachments/' + encodeURIComponent(file.id), 'query', this.token, 'DELETE');
       const result = JSON.parse(response.text) as Record<string, boolean>;
       if (result.deleted !== true) { throw new Error('Invalid deletion response'); }
-      const next = JSON.parse(JSON.stringify(item)) as FeedbackItem;
+      const next = copyData(item);
       next.attachments = item.attachments.filter((old: FeedbackAttachment) => old.id !== file.id); this.detail = next;
       this.items = this.items.map((old: FeedbackItem) => old.id === item.id ? this.detail as FeedbackItem : old);
     } catch (error) {

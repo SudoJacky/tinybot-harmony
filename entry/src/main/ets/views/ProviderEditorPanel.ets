@@ -14,7 +14,8 @@ import { ProviderEditorViewModel } from '../viewmodel/ProviderEditorViewModel';
 import { ProviderBalanceCard } from './ProviderBalanceCard';
 import { Btn, Motion, Radius, Space, Styles, protocolName } from '../common/Theme';
 import { IMAGE_PROTOCOLS, isImageProtocol } from '../model/ProviderEndpoint';
-import { Banner, BottomBar, FieldError, GroupCard, IconButton, NavRow, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
+import { noticeBanner, BottomBar, fieldErrorText, GroupCard, IconButton, NavRow,
+  rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
 
 class ProviderFocusFrame extends FrameCallback {
   private action: () => void;
@@ -172,7 +173,7 @@ export struct ProviderEditorPanel {
 
   @Builder
   fieldError(field: string) {
-    FieldError({ text: this.validationMessage(field), compId: 'provider-field-error-' + field })
+    fieldErrorText({ appearance: this.appearance, text: this.validationMessage(field), compId: 'provider-field-error-' + field })
   }
   private protocolHint(protocol: string): string {
     if (isImageProtocol(protocol)) { return t('用于图片生成和编辑'); }
@@ -277,7 +278,7 @@ export struct ProviderEditorPanel {
           .onChange((value: string) => { this.editor.modelInput = value; this.modelError = ''; })
         Button(t('添加到列表')).fontFamily(this.appearance.fontFamily).id('add-manual-models').attributeModifier(Btn.tonal).width('100%')
           .enabled(this.editor.modelInput.trim().length > 0).onClick(() => this.addManual())
-        if (this.modelError) { Banner({ text: this.modelError }) }
+        if (this.modelError) { noticeBanner({ appearance: this.appearance, text: this.modelError }) }
         this.fieldError('models')
       }.padding({ left: Space.page, right: Space.page })
       List() {
@@ -323,7 +324,7 @@ export struct ProviderEditorPanel {
       }.layoutWeight(1).width('100%').padding({ left: Space.page, right: Space.page })
       BottomBar() {
         Column({ space: 8 }) {
-          if (this.modelError) { Banner({ text: this.modelError }) }
+          if (this.modelError) { noticeBanner({ appearance: this.appearance, text: this.modelError }) }
           Button(this.selectedModels.size ? t('添加 {0} 个模型', [this.selectedModels.size]) : t('添加所选模型'))
             .fontFamily(this.appearance.fontFamily).id('add-discovered-models')
             .attributeModifier(Btn.primary).width('100%').enabled(this.selectedModels.size > 0)
@@ -351,11 +352,11 @@ export struct ProviderEditorPanel {
         Column() {
           Column() {
             GroupCard() {
-              SwitchRow({ title: t('启用此服务'), compId: 'provider-enabled', isOn: this.editor.enabled,
+              settingsSwitch({ appearance: this.appearance, title: t('启用此服务'), compId: 'provider-enabled', isOn: this.editor.enabled,
                 onChange: (value: boolean) => { this.editor.enabled = value; } })
             }
           }.margin({ top: Space.sm })
-          SectionHeader({ title: t('连接') })
+          sectionHeading({ appearance: this.appearance, title: t('连接') })
           GroupCard() {
             Column({ space: 12 }) {
               Column() {
@@ -383,13 +384,13 @@ export struct ProviderEditorPanel {
               }
             }.padding(12)
           }
-          SectionHeader({ title: 'API Key', caption: this.editor.subscriptionHint })
+          sectionHeading({ appearance: this.appearance, title: 'API Key', caption: this.editor.subscriptionHint })
           GroupCard() {
             Column() {
-              SwitchRow({ title: t('使用 API Key'), subtitle: t('本地模型或内网代理可关闭'), compId: 'provider-no-key',
+              settingsSwitch({ appearance: this.appearance, title: t('使用 API Key'), subtitle: t('本地模型或内网代理可关闭'), compId: 'provider-no-key',
                 isOn: !this.editor.noApiKey, onChange: (value: boolean) => { this.editor.noApiKey = !value; this.editor.clearDiscoveredModels(); } })
               if (!this.editor.noApiKey) {
-                RowDivider()
+                rowDivider()
                 if (this.editor.canKeepKey && !this.replacingKey) {
                   Row({ space: 8 }) {
                     SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.appearance.accent])
@@ -423,14 +424,14 @@ export struct ProviderEditorPanel {
               .accessibilityText(t('获取 API Key，在浏览器中打开'))
               .enabled(!this.locked()).onClick(() => this.openProviderPage(this.editor.apiKeyUrl))
           }
-          SectionHeader({ title: t('模型'), caption: t('已添加 {0} 个模型', [this.editor.modelList.length]) })
+          sectionHeading({ appearance: this.appearance, title: t('模型'), caption: t('已添加 {0} 个模型', [this.editor.modelList.length]) })
           GroupCard() {
             Column() {
-              ForEach(this.editor.modelList.slice(0, 3), (id: string) => { this.modelRow(id); RowDivider() }, (id: string) => id)
+              ForEach(this.editor.modelList.slice(0, 3), (id: string) => { this.modelRow(id); rowDivider() }, (id: string) => id)
               if (this.editor.modelList.length > 3) {
                 NavRow({ title: t('查看全部 {0} 个模型', [this.editor.modelList.length]), compId: 'view-all-models',
                   disabled: this.locked(), onTap: () => this.onModels('') })
-                RowDivider()
+                rowDivider()
               }
               if (this.editor.modelList.length === 0) {
                 Text(isImageProtocol(this.editor.protocol) ? t('填写图片模型 ID。') : t('添加至少一个模型，即可开始对话。')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).padding(16).width('100%')
@@ -457,7 +458,7 @@ export struct ProviderEditorPanel {
                   trailing: 'expand', active: this.advanced, compId: 'provider-advanced', disabled: this.locked(),
                   onTap: () => { this.advanced = !this.advanced; } })
                 if (this.advanced) {
-                  RowDivider()
+                  rowDivider()
                   Column({ space: 12 }) {
                     Column() {
                       this.label(t('协议'))
@@ -484,7 +485,7 @@ export struct ProviderEditorPanel {
       }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).align(Alignment.Top)
       BottomBar() {
         Column({ space: 8 }) {
-          if (this.editor.error) { Banner({ text: this.editor.error, compId: 'provider-error' }) }
+          if (this.editor.error) { noticeBanner({ appearance: this.appearance, text: this.editor.error, compId: 'provider-error' }) }
           Button(this.app.saving ? t('正在保存…') : this.editor.id ? t('保存更改') : t('保存服务')).fontFamily(this.appearance.fontFamily).id('save-provider')
             .attributeModifier(Btn.primary).width('100%').enabled(!this.locked()).onClick(() => this.save())
         }

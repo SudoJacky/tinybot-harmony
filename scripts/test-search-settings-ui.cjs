@@ -23,7 +23,10 @@ const globals = { ...editor, ...search, t: from('model/I18n').t, exports: {},
   Alignment: { Top: 0 }, HorizontalAlign: { Start: 0 }, InputType: { Password: 0 },
   PageStyles: { form: {} }, Space: {}, Btn: {}, systemMaterialAttribute() {}, menuMaterialAttribute() {},
   ...Object.fromEntries(['Column','Row','Scroll','Text','Button','Select','TextInput','If','ForEach','__Common__'].map(k => [k, native(k)])),
-  ...Object.fromEntries(['GroupCard','BottomBar','SectionHeader','NavRow','RowDivider','Banner','SwitchRow'].map(k => [k, custom(k)]))
+  makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
+  rowDivider() {}, sectionHeading() {}, settingsSwitch(props) { components.push({ kind: 'switch', props }); },
+  noticeBanner(props) { components.push({ kind: 'banner', props }); },
+  ...Object.fromEntries(['GroupCard','BottomBar','NavRow'].map(k => [k, custom(k)]))
 };
 function emitted(relative) {
   const source = path.join(root, 'entry/src/main/ets', relative + '.ets');
@@ -34,7 +37,7 @@ function emitted(relative) {
 function controller(name) {
   const tree = emitted('views/' + name), component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === name);
   const methods = component.members.filter(n => ts.isMethodDeclaration(n) && !['rerender','aboutToBeDeleted','setInitiallyProvidedValue','updateStateVars','purgeVariableDependenciesOnElmtId'].includes(n.name.getText(tree)));
-  const sandbox = { ...globals, exports: {} };
+  const sandbox = { ...globals, ...from('model/DataCopy'), exports: {} };
   vm.runInNewContext(compileScript(`class Page { ${methods.map(n => n.getText(tree)).join('\n')} } exports.Page = Page;`), sandbox);
   return sandbox.exports.Page;
 }

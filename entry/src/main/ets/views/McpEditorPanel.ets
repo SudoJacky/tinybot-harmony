@@ -4,7 +4,7 @@ import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { confirmEditorDiscard } from '../common/EditorDiscard';
 import { Motion, Radius, Space, Styles } from '../common/Theme';
-import { Banner, Segmented } from '../common/Widgets';
+import { noticeBanner, Segmented } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { readBounded, writeBytes } from '../services/FileBytes';
 import { McpChoice, McpEditorViewModel, McpForm } from '../viewmodel/McpEditorViewModel';
@@ -138,7 +138,7 @@ export struct McpEditorPanel {
       .onFocus(() => { this.focused = true; }).onBlur(() => { this.focused = false; })
       .onChange((value) => this.editor.input(value))
     if (this.editor.issue) {
-      Banner({ text: this.editor.issue, compId: 'mcp-json-error' })
+      noticeBanner({ appearance: this.appearance, text: this.editor.issue, compId: 'mcp-json-error' })
     } else {
       if (this.editor.multiple) {
         Text(t('已选 {0} / {1}', [this.editor.count, this.editor.choices.length]))
@@ -210,8 +210,8 @@ export struct McpEditorPanel {
           .onAreaChange((_previous, current) => { this.viewport = Number(current.height); })
       }
       if (this.editor.error) {
-        Banner({ text: this.editor.error, compId: 'productivity-error' })
-          .margin({ left: Space.page, right: Space.page, bottom: Space.sm })
+        noticeBanner({ appearance: this.appearance, text: this.editor.error, compId: 'productivity-error',
+          margin: { left: Space.page, right: Space.page, bottom: Space.sm } })
       } else if (!this.editor.json && this.editor.dirty && this.editor.choices[this.editor.current]?.issue &&
         (this.editor.review || this.editor.forms[this.editor.current].command || this.editor.forms[this.editor.current].url)) {
         Text(this.editor.choices[this.editor.current].issue).id('mcp-form-issue').fontFamily(this.appearance.fontFamily)

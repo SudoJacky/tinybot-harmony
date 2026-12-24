@@ -1,5 +1,11 @@
 export interface MarkdownBlock { kind: string; text: string; level: number; rows: string[][]; fenceClosed?: boolean; }
 export interface MarkdownSpan { text: string; kind: string; url: string; marked?: boolean; }
+
+// A span may change in place as text streams, links close or a search match moves.
+export function markdownSpanKey(span: MarkdownSpan, index: number): string {
+  return index + ':' + span.kind + (span.marked ? ':1:' : ':0:') + span.url.length + ':' + span.url + span.text;
+}
+
 interface TableTail { rows: string[][]; complete: number; }
 interface CodeFence { language: string; close: RegExp; body: number; }
 interface MarkdownTail { start: number; offset: number; table?: TableTail; fence?: CodeFence; }

@@ -813,7 +813,7 @@ class LinuxRuntime {
       if (disk && (request.projectBytes || request.mountBytes || request.packageBytes || request.inputs || request.inputBytes)) {
         await fs.fsync(disk.fd);
       }
-      if (job.verify) { await job.verify(); }
+      if (job.verify) { await Promise.resolve(job.verify()); }
       signal.check();
       const dispatch = Date.now();
       metrics.projectReadBytes = reuse ? 0 : request.projectBytes;

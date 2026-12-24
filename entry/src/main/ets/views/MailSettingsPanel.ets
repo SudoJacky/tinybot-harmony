@@ -1,7 +1,8 @@
+import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { util } from '@kit.ArkTS';
 import { Motion, Btn, Space, Styles } from '../common/Theme';
-import { Banner, GroupCard, NavRow, SectionHeader, SwitchRow, BottomBar, EmptyState } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, sectionHeading, settingsSwitch, BottomBar, emptyState } from '../common/Widgets';
 import { MailAccount } from '../model/Mail';
 import { t } from '../model/I18n';
 import { Diagnostics } from '../model/Diagnostics';
@@ -10,6 +11,7 @@ import { MailService } from '../services/MailService';
 import { Cancellation } from '../services/Cancellation';
 @Component
 export struct MailSettingsPanel {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @StorageProp('tinybot.foreground') @Watch('activityChanged') private foreground: boolean = true;
   @State private accounts: MailAccount[] = [];
   @State private editing: boolean = false;
@@ -80,9 +82,11 @@ export struct MailSettingsPanel {
         .attributeModifier(Styles.input).id('mail-secret').onChange((value: string) => { this.secret = value; })
       GroupCard() {
         Column() {
-          SwitchRow({ title: t('允许助手和卡片读取邮件'), subtitle: t('邮件标题和发件人可发送给当前模型。'), icon: $r('sys.symbol.doc_text'), isOn: this.accessEnabled,
+          settingsSwitch({ appearance: this.appearance, title: t('允许助手和卡片读取邮件'), subtitle: t('邮件标题和发件人可发送给当前模型。'),
+            icon: $r('sys.symbol.doc_text'), isOn: this.accessEnabled,
             onChange: (value: boolean) => { this.accessEnabled = value; } })
-          SwitchRow({ title: t('允许读取邮件正文'), subtitle: t('开启后，助手可按任务需要读取正文并发送给当前模型。'), icon: $r('sys.symbol.doc_plaintext'), isOn: this.allowBody,
+          settingsSwitch({ appearance: this.appearance, title: t('允许读取邮件正文'), subtitle: t('开启后，助手可按任务需要读取正文并发送给当前模型。'),
+            icon: $r('sys.symbol.doc_plaintext'), isOn: this.allowBody,
             onChange: (value: boolean) => { this.allowBody = value; } })
         }
       }
@@ -95,15 +99,20 @@ export struct MailSettingsPanel {
   }
   build() {
     Column() {
-      if (this.error) { Banner({ text: this.error, compId: 'mail-error' }).padding({ left: Space.page, right: Space.page, top: Space.sm }) }
-      if (this.notice) { Banner({ text: this.notice, danger: false, compId: 'mail-notice' }).padding({ left: Space.page, right: Space.page, top: Space.sm }) }
+      if (this.error) { Column() {
+        noticeBanner({ appearance: this.appearance, text: this.error, compId: 'mail-error' })
+      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm }) }
+      if (this.notice) { Column() {
+        noticeBanner({ appearance: this.appearance, text: this.notice, danger: false, compId: 'mail-notice' })
+      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm }) }
     Scroll() {
       Column({ space: Space.md }) {
         if (this.editing) { this.editor() }
         else {
-          SectionHeader({ title: t('邮箱连接') })
+          sectionHeading({ appearance: this.appearance, title: t('邮箱连接') })
           if (this.accounts.length === 0) {
-            EmptyState({ icon: $r('sys.symbol.doc_text'), title: t('还没有邮箱连接'), caption: t('连接邮箱后，可让助手读取未读数量和邮件。') })
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.doc_text'), title: t('还没有邮箱连接'),
+              caption: t('连接邮箱后，可让助手读取未读数量和邮件。') })
           }
           ForEach(this.accounts, (account: MailAccount) => {
             GroupCard() {

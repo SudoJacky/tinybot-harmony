@@ -1,4 +1,4 @@
-import { MarkdownSpan } from '../model/Markdown';
+import { MarkdownSpan, markdownSpanKey } from '../model/Markdown';
 import { scriptLineLabel, scriptLines } from '../viewmodel/LinuxScript';
 import { IS_PC } from '../common/DeviceForm';
 import { Radius, Space } from '../common/Theme';
@@ -74,7 +74,7 @@ export struct LinuxSource {
               Text() {
                 ForEach(line.item, (span: MarkdownSpan) => {
                   Span(span.text).fontColor(LinuxInk.syntax(span.kind))
-                })
+                }, markdownSpanKey)
               }.layoutWeight(1).fontFamily('monospace').fontSize(14).lineHeight(22).fontColor(LinuxInk.text)
                 .wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
             }.width('100%').alignItems(VerticalAlign.Top)

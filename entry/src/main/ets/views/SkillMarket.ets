@@ -1,9 +1,9 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { Btn, Font, Motion, Radius, Space, gradientColor } from '../common/Theme';
-import { SkillResultText } from './SkillResultText';
-import { SkillIcon } from './SkillIcon';
-import { EmptyState, Tag } from '../common/Widgets';
+import { skillResultText } from './SkillResultText';
+import { skillIcon } from './SkillIcon';
+import { emptyState, statusTag } from '../common/Widgets';
 import { getLocale, t } from '../model/I18n';
 import { HubCategory, HubEntry, hubInstalled, hubNewer, hubCount, hubKey, hubIdentity } from '../model/SkillHub';
 import { skillResultCount } from '../model/SkillReading';
@@ -143,7 +143,7 @@ export struct SkillMarket {
               Column() {
                 Button({ type: ButtonType.Normal }) {
                   Row({ space: Space.sm }) {
-                    SkillIcon({ category: item.key || 'all', diameter: 32 })
+                    skillIcon({ appearance: this.appearance, category: item.key || 'all', diameter: 32 })
                     Text(item.key ? item.name : t('全部分类')).fontFamily(this.appearance.fontFamily).fontSize(14)
                       .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).fontWeight(FontWeight.Medium)
                       .fontColor(this.draftCategory === item.key ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
@@ -313,9 +313,9 @@ export struct SkillMarket {
   card(item: HubEntry, index: number) {
     Column({ space: 10 }) {
       Row({ space: Space.md }) {
-        SkillIcon({ category: item.category })
+        skillIcon({ appearance: this.appearance, category: item.category, diameter: 44 })
         Column({ space: 4 }) {
-          SkillResultText({ content: item.title, query: this.market.keyword, title: true })
+          skillResultText({ appearance: this.appearance, content: item.title, query: this.market.keyword, title: true })
           Text(this.subtitle(item)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
@@ -323,21 +323,24 @@ export struct SkillMarket {
           Text('0' + (index + 1)).fontSize(23).fontWeight(FontWeight.Bold)
             .fontColor(gradientColor(this.appearance.accent, index === 0 ? 0.86 : 0.64))
         } else {
-          Chevron({ pointing: 'right', subtle: true })
+          chevronGlyph({ pointing: 'right', subtle: true })
         }
       }.width('100%').constraintSize({ minHeight: this.wide ? 64 : 44 })
       if (item.summary || this.wide) {
-        SkillResultText({ content: item.summary, query: this.market.keyword })
-          .constraintSize({ minHeight: this.wide ? 42 : 0 })
+        Row() {
+          skillResultText({ appearance: this.appearance, content: item.summary, query: this.market.keyword })
+        }.width('100%').constraintSize({ minHeight: this.wide ? 42 : 0 })
       }
       Row({ space: Space.md }) {
         this.metric($r('sys.symbol.arrow_down'), item.downloads, t('下载'))
         this.metric($r('sys.symbol.star'), item.stars, t('收藏'))
         Text('v' + item.version).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
           .fontColor($r('app.color.text_tertiary')).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (this.status(item)) { Tag({ text: this.status(item), strong: this.status(item) === t('更新') }) }
-        else if (item.paid) { Tag({ text: t('付费技能') }) }
-        else if (item.needsKey) { Tag({ text: t('需要 API Key') }) }
+        if (this.status(item)) {
+          statusTag({ appearance: this.appearance, text: this.status(item), strong: this.status(item) === t('更新') })
+        }
+        else if (item.paid) { statusTag({ appearance: this.appearance, text: t('付费技能') }) }
+        else if (item.needsKey) { statusTag({ appearance: this.appearance, text: t('需要 API Key') }) }
       }.width('100%').constraintSize({ minHeight: 20 })
     }.padding(Space.lg).backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).width('100%')
       .linearGradient({ angle: 125, colors: [[gradientColor(this.appearance.accent, 0), 0.42],
@@ -390,10 +393,11 @@ export struct SkillMarket {
       } else if (!this.market.entries.length) {
         Column() {
           if (this.market.error) {
-            EmptyState({ icon: $r('sys.symbol.cloud'), title: t('无法加载技能'), compact: true, caption: this.market.error,
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.cloud'), title: t('无法加载技能'), compact: true,
+              caption: this.market.error,
               actionLabel: t('重试'), actionId: 'hub-retry', onAction: () => this.market.reset(this.app.skillHub) })
           } else {
-            EmptyState({ icon: $r('sys.symbol.magnifyingglass'), title: t('没有找到匹配的技能'), compact: true,
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.magnifyingglass'), title: t('没有找到匹配的技能'), compact: true,
               actionLabel: this.filterCount() ? t('清除筛选') : t('清空搜索'), actionId: 'hub-clear', onAction: () => {
                 const keepQuery = this.filterCount();
                 this.market.clearFilters();

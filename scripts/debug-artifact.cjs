@@ -24,4 +24,16 @@ function debugArtifact(relative) {
   return emitted;
 }
 
-module.exports = { debugArtifact };
+// Run the actual compiled @Builder bodies against the same ArkUI doubles as component tests.
+function loadBuilders(relative, globals = {}) {
+  const { ts, compileModule, makeBuilderParameterProxy } = require('./arkts-test.cjs');
+  const file = debugArtifact(relative);
+  const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const functions = tree.statements.filter(ts.isFunctionDeclaration).map(node => node.getText(tree));
+  const exports = {};
+  require('node:vm').runInNewContext(compileModule(functions.join('\n')),
+    { makeBuilderParameterProxy, ...globals, exports }, { filename: file });
+  return exports;
+}
+
+module.exports = { debugArtifact, loadBuilders };

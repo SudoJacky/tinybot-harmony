@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { skillArchiveName, verifySkillBackup } from './NativeSkillPackages';
 import { HUB_ARCHIVE_BYTES } from '../model/SkillHub';
 import { canRestoreSkill } from '../model/BackupSettings';
@@ -40,7 +41,8 @@ import { BackupRestoreReport, attachBackupRestoreReport } from '../model/BackupR
 export type BackupConflictMode = 'skip' | 'copy';
 type BackupRestoreApproval = (report: BackupRestoreReport) => Promise<boolean>;
 
-async function approveRestore(report: BackupRestoreReport, cancellation: Cancellation, approve?: BackupRestoreApproval): Promise<void> {
+async function approveRestore(report: BackupRestoreReport, cancellation: Cancellation,
+  approve?: (report: BackupRestoreReport) => Promise<boolean>): Promise<void> {
   cancellation.check();
   if (approve && !await approve(report)) { throw new RunCancelledError(); }
   cancellation.check();
@@ -63,7 +65,8 @@ function claimWorkspaces(roots: Set<string>, ids: string[]): string[] {
 interface PreparedFile { files: NativeWorkspaceFiles; path: string; version: string; }
 async function rollbackPreparedFiles(files: PreparedFile[]): Promise<void> {
   const failures: string[] = [];
-  for (const item of files.slice().reverse()) {
+  for (let i = files.length - 1; i >= 0; i--) {
+    const item: PreparedFile = files[i];
     try { await item.files.remove(item.path, item.version); }
     catch (error) { failures.push((error as Error).message); }
   }
@@ -84,10 +87,16 @@ class NativeBackupImport implements BackupImportActions {
     this.files = files;
   }
   async prepare(candidate: SessionImportCandidate): Promise<() => Promise<void>> {
-    let rollback: () => Promise<void>;
-    try { rollback = await prepareBackupConnections(this.context.getApplicationContext().filesDir, this.local, candidate, this.connections, this.panels, this.workspaces); }
-    catch (error) { await rollbackBackupFailure(error as Error, () => rollbackPreparedFiles(this.files)); throw error as Error; }
-    return () => rollbackBackupActions([rollback, () => rollbackPreparedFiles(this.files)]);
+    const discard = (): Promise<void> => rollbackPreparedFiles(this.files);
+    try {
+      const preparing: Promise<() => Promise<void>> = prepareBackupConnections(this.context.getApplicationContext().filesDir,
+        this.local, candidate, this.connections, this.panels, this.workspaces);
+      const rollback = await preparing;
+      return () => rollbackBackupActions([rollback, discard]);
+    } catch (error) {
+      await rollbackBackupFailure(error as Error, discard);
+      throw error as Error;
+    }
   }
   finish(): Promise<void> { return mergeBackupDeviceState(this.context, this.deviceState); }
   discard(): Promise<void> { return rollbackPreparedFiles(this.files); }
@@ -143,7 +152,7 @@ export async function createConfigurationFile(context: common.UIAbilityContext, 
   cancellation?: Cancellation): Promise<string> {
   cancellation?.check();
   const settings = cloudConfiguration(source);
-  const data = JSON.parse(JSON.stringify(settings)) as AppData;
+  const data = copyData(settings);
   redactBackupSettings(data);
   const connections = await captureBackupConnections(settings, context.getApplicationContext().filesDir, [], false);
   const envelope: BackupEnvelope = { format: 'tinybot-harmony.config.v1', data: data, attachments: [], files: [],
@@ -162,7 +171,7 @@ export async function createBackupFile(context: common.UIAbilityContext, snapsho
   cancellation?.check();
   const openID = authorizedOpenID ?? await huaweiAccount.backupOpenID(context);
   cancellation?.check();
-  const data = JSON.parse(JSON.stringify(snapshot)) as AppData;
+  const data = copyData(snapshot);
   // Keep the field for older readers, without exporting retired prompt templates.
   if (data.productivity) { data.productivity.templates = []; }
   const envelope: BackupEnvelope = { format: 'tinybot-harmony.backup.v4', data: data, attachments: [], files: [], deviceState: await captureBackupDeviceState(context) };
@@ -506,7 +515,7 @@ async function planWorkspaces(local: AppData, data: AppData, workspaceIds: Set<s
   data.projects = (data.projects || []).map((project): ProjectData => {
     const previous = project.workspaceId;
     const existing = localProjects.get(project.id);
-    if (existing) { project = JSON.parse(JSON.stringify(existing)) as ProjectData; }
+    if (existing) { project = copyData(existing); }
     else { project.workspaceId = 'project-' + util.generateRandomUUID(); }
     destinations.set(previous, project.workspaceId);
     return project;

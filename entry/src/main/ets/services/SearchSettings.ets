@@ -1,6 +1,7 @@
+import { copyData } from '../model/DataCopy';
 import { AppData } from '../model/Conversation';
 import { Diagnostics } from '../model/Diagnostics';
-import { ProductivityData, defaultProductivity } from '../model/Productivity';
+import { defaultProductivity } from '../model/Productivity';
 import { defaultAssistantOptions } from '../model/AssistantOptions';
 import { SearchConfig, SearchDraft, TavilySettings, validateSearchConfig, deepSeekSearchProfile, searchCredentialAlias } from '../model/WebSearch';
 import { t } from '../model/I18n';
@@ -8,12 +9,12 @@ import { CredentialVault } from './ProfileSettings';
 
 export async function saveSearchSettings(data: AppData, draft: SearchDraft, credentials: CredentialVault,
   createId: () => string, commit: (data: AppData) => Promise<void>): Promise<string> {
-  const productivity = JSON.parse(JSON.stringify(data.productivity || defaultProductivity())) as ProductivityData;
+  const productivity = copyData(data.productivity || defaultProductivity());
   const options = productivity.options || defaultAssistantOptions();
   const previous = options.search;
   let retained: TavilySettings | undefined = previous?.tavily;
   if (previous?.provider === 'tavily') {
-    retained = retained ? JSON.parse(JSON.stringify(retained)) as TavilySettings : { baseUrl: '', credentialAlias: '' };
+    retained = retained ? copyData(retained) : { baseUrl: '', credentialAlias: '' };
     retained.baseUrl = previous.baseUrl!; retained.credentialAlias = previous.credentialAlias!;
   }
   const tavilyDraft = draft.tavily || (draft.provider === 'tavily' ?
@@ -21,7 +22,7 @@ export async function saveSearchSettings(data: AppData, draft: SearchDraft, cred
   const key = (tavilyDraft?.apiKey || '').trim();
   if (key && tavilyDraft?.clearKey) { throw new Error(t('不能同时替换和清除搜索密钥。')); }
   // Clone to retain unknown fields; clear only the known active-provider bindings.
-  const config: SearchConfig = previous ? JSON.parse(JSON.stringify(previous)) as SearchConfig : { provider: draft.provider, enabled: draft.enabled };
+  const config: SearchConfig = previous ? copyData(previous) : { provider: draft.provider, enabled: draft.enabled };
   config.provider = draft.provider; config.enabled = draft.enabled;
   config.baseUrl = undefined; config.credentialAlias = undefined; config.modelProviderId = undefined;
   config.tavily = retained;
@@ -36,7 +37,7 @@ export async function saveSearchSettings(data: AppData, draft: SearchDraft, cred
   }
   if (tavilyDraft) {
     const baseUrl = tavilyDraft.baseUrl.trim().replace(/\/+$/, '');
-    const tavily: TavilySettings = config.tavily ? JSON.parse(JSON.stringify(config.tavily)) as TavilySettings : { baseUrl: baseUrl, credentialAlias: '' };
+    const tavily: TavilySettings = config.tavily ? copyData(config.tavily) : { baseUrl: baseUrl, credentialAlias: '' };
     tavily.baseUrl = baseUrl;
     tavily.credentialAlias = key ? 'pending-key' : !tavilyDraft.clearKey && retained?.baseUrl === baseUrl ? retained.credentialAlias : '';
     config.tavily = tavily;

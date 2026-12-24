@@ -1,6 +1,7 @@
 // Build first. Exercise the real command transformation, view model and emitted picker callbacks.
+const { loadBuilders } = require('./debug-artifact.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const { ts, compileModule } = require('./arkts-test.cjs');
+const { ts, compileModule, makeBuilderParameterProxy } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets'), cache = new Map();
 const compile = code => compileModule(code, { decorators: true });
 function load(file) {
@@ -82,8 +83,8 @@ const viewModel = viewTree.statements.find(node => ts.isClassDeclaration(node) &
 const use = viewModel.members.find(node => node.name?.getText(viewTree) === 'useSkill').getText(viewTree);
 const frames = [], focus = [], caret = [], nodes = [], suggestions = []; let active;
 const scope = { exports: {}, MAX_INPUT_TEXT: load(root + '/model/PendingInput').MAX_INPUT_TEXT, skillQuery, skillDraft, matchingSkills, skillDisplayName, builtinSkillInfo, t: value => value,
-  skillDescription, skillArtwork: skill => skill.name, SkillIcon: class {}, ViewPU: { create() {} },
-  SkillResultText: class { constructor(_owner, props) { suggestions.push(props); } },
+  skillDescription, skillArtwork: skill => skill.name, skillIcon() {}, makeBuilderParameterProxy, ViewPU: { create() {} },
+  skillResultText(props) { suggestions.push(props); },
   ScrollAlign: { AUTO: 'auto' }, HoverEffect: {}, FontWeight: {}, ButtonType: {}, TransitionEffect: {},
   KeyType: { Down: 1 }, KeyCode: { KEYCODE_DPAD_UP: 10, KEYCODE_DPAD_DOWN: 11, KEYCODE_ESCAPE: 12 },
   gradientColor: () => 'tint',
@@ -213,3 +214,43 @@ assert.equal(errors.length, 1);
 console.log('PASS the composer accepts an exact fit and reports overflow without changing the previous draft');
 console.log('PASS returning from SkillHub positions the caret before punctuation, consumes the request once, and rejects changed text');
 console.log('PASS opening SkillHub uses only the typed prefix, replaces a complete matching token, and preserves changed drafts');
+
+// Reuse the emitted attribute callbacks so we also catch stale values behind nested builder arguments.
+{
+  const attr = {}, updates = [], spans = [];
+  const stub = (methods = {}) => new Proxy(methods, { get: (target, key) => target[key] || (() => {}) });
+  const host = {
+    observeComponentCreation2(render) { updates.push(render); render(1, true); },
+    ifElseBranchUpdateFunction(_id, render) { render(); },
+    forEachUpdateFunction(_id, items, render) { items.forEach(render); }
+  };
+  const ui = {
+    If: stub(), Column: stub(), ForEach: stub(), TextOverflow: {}, HorizontalAlign: {}, HoverEffect: {},
+    FontWeight: {}, Font: {}, Space: {}, skillFragments,
+    Text: stub({ fontFamily: value => { attr.font = value; } }),
+    Span: stub({ create: value => spans.push(value), textBackgroundStyle: style => { attr.fill = style.color; } }),
+    Row: stub({ enabled: value => { attr.enabled = value; }, onClick: cb => { attr.click = cb; } })
+  };
+  const { skillResultText } = loadBuilders('views/SkillResultText', ui);
+  const { skillFileRow } = loadBuilders('views/SkillFiles', {
+    ...ui, skillResultText, iconBadge() {}, ...load(root + '/model/SkillHub'), ...load(root + '/model/SkillReading')
+  });
+  const options = { appearance: { fontFamily: 'old', accentContainer: 1 }, split: true, disabled: true,
+    query: 'skill', page: { resource: true, file: { path: 'SKILL.md' } }, onFile: () => assert.fail('stale callback') };
+  skillFileRow.call(host, makeBuilderParameterProxy('skillFileRow',
+    Object.fromEntries(Object.keys(options).map(key => [key, () => options[key]]))));
+  assert.equal(attr.enabled, false);
+  assert.equal(spans.join(''), 'SKILL.md');
+  assert.equal(attr.fill, 1);
+  const select = attr.click;
+  options.appearance = { fontFamily: 'new', accentContainer: 2 };
+  options.disabled = false;
+  options.onFile = page => { attr.selected = page; };
+  updates.slice().forEach(render => render(1, false));
+  assert.equal(attr.enabled, true);
+  assert.equal(attr.font, 'new');
+  assert.equal(attr.fill, 2);
+  select();
+  assert.equal(attr.selected, options.page);
+  console.log('PASS nested file rows retain current appearance, search highlights, permissions and action callbacks');
+}

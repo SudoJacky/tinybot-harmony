@@ -88,7 +88,7 @@ export class McpClient implements McpConnection {
     cancellation.check();
     if (this.session) { headers['Mcp-Session-Id'] = this.session; }
     // Cancellation notices must not acquire a new task after the user stopped the original call.
-    const endTransfer = method === 'notifications/cancelled' ? async (): Promise<void> => {} : await NetworkTransfers.begin(cancellation);
+    const transfer = method === 'notifications/cancelled' ? undefined : await NetworkTransfers.begin(cancellation);
     try {
       return await new Promise<Object>((resolve, reject) => {
         let done = false; let code = 0; let text = ''; let ended = false;
@@ -161,6 +161,6 @@ export class McpClient implements McpConnection {
         });
         if (done) { stop(); }
       });
-    } finally { await endTransfer(); }
+    } finally { await transfer?.end(); }
   }
 }

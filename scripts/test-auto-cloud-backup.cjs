@@ -16,7 +16,9 @@ function checkCompiledPanel(f) {
   class Child { constructor(_parent, props) { if (props.compId) nodes.set(props.compId, props); props.content?.(); } }
   vm.runInNewContext(compileScript('class Probe {' + methods.map(name => component.members.find(n => n.name?.getText(tree) === name).getText(tree)).join('\n') + '} exports.Probe=Probe;'), { PageStyles: {form:{}}, exports, t: (s, args = []) => s.replace(/\{(\d+)\}/g, (_, i) => args[i]), getLocale: () => 'en-US',
     Scroll: widget, Column: widget, Text: widget, Row: widget, If: widget, ForEach: widget, SymbolGlyph: widget, LoadingProgress: widget, __Common__: widget,
-    SectionHeader: Child, GroupCard: Child, SwitchRow: Child, NavRow: Child, RowDivider: Child, Banner: Child, IconButton: Child,
+    makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
+    sectionHeading() {}, GroupCard: Child, settingsSwitch(props) { new Child(this, props); }, NavRow: Child,
+    rowDivider() {}, noticeBanner(props) { new Child(this, props); }, IconButton: Child,
     ViewPU: { create() {} }, Motion: { loadingExit: {}, contentEnter: {} }, Space: {}, Radius: {}, BarState: { Off: 0 }, Alignment: { Top: 0 }, VerticalAlign: { Top: 0 } });
   const actions = [];
   const panel = Object.assign(new exports.Probe(), { devices: [], automatic: f.service, app: { sharedBusy: false }, busy: false, status: '', error: '', backupDate: '', cloud: value => actions.push(value), chooseRestore:()=>actions.push('versions'),

@@ -1,7 +1,7 @@
 import { LinuxWebOptions } from '../services/LinuxWeb';
 import { watchAgentWebLog } from '../services/LinuxAgentWeb';
 import { Cancellation } from '../services/Cancellation';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
 import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
@@ -16,7 +16,7 @@ import { linuxRuntime, LinuxRuntimeSnapshot } from '../services/LinuxRuntime';
 import { LinuxFile } from '../services/LinuxTransfer';
 import { ThreadViewModel, ToolExecutionViewModel } from '../viewmodel/SessionViewModels';
 import { LinuxScript } from '../viewmodel/LinuxScript';
-import { LinuxWebLink } from './LinuxWebPanel';
+import { linuxWebLink } from './LinuxWebPanel';
 import { LinuxScriptEditor } from './LinuxScriptEditor';
 import { InputListing, ManifestReader } from './LinuxScriptFiles';
 import { LinuxCommand, LinuxHistoryItem, LinuxImportIssue, LinuxWorkbenchState, ManualRun, commandFrom, commandPreview,
@@ -25,7 +25,6 @@ import { LinuxCommand, LinuxHistoryItem, LinuxImportIssue, LinuxWorkbenchState, 
 import { LinuxConsolePanel } from './LinuxConsolePanel';
 import { LinuxToolSheet } from './LinuxToolRow';
 
-type ScriptReader = (command: LinuxCommand, signal: Cancellation) => Promise<LinuxScript>;
 
 @Component
 struct TaskDetail {
@@ -42,7 +41,7 @@ struct TaskDetail {
   onPackages: (manager: string) => void = () => {};
   onFocusChange: (focused: boolean) => void = () => {};
   onEdit: (script: LinuxScript) => void = () => {};
-  onOpenScript?: ScriptReader;
+  onOpenScript?: (command: LinuxCommand, signal: Cancellation) => Promise<LinuxScript>;
   private opening?: Cancellation;
   onRun: (script: LinuxScript) => void = () => {};
   onExport: (script: LinuxScript) => void = () => {};
@@ -163,7 +162,7 @@ struct TaskDetail {
         Text(file.path).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_primary'))
           .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(storageSize(file.bytes)).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
-        Chevron({ pointing: 'right', subtle: true })
+        chevronGlyph({ pointing: 'right', subtle: true })
       }.width('100%')
     }.id('linux-file-' + file.path).type(ButtonType.Normal).height(IS_PC ? 40 : 50).width('100%').padding({ left: 14, right: 12 })
       .borderRadius(Radius.md).backgroundColor($r('app.color.surface'))
@@ -190,7 +189,7 @@ struct TaskDetail {
           IconButton({ chevron: 'left', label: t('执行记录'), compId: 'linux-tasks-back', diameter: IS_PC ? 32 : 44, onTap: this.onBack })
         }
         if (this.address()) {
-          LinuxWebLink({ url: this.address() }).layoutWeight(1)
+          Row() { linuxWebLink({ appearance: this.appearance, ui: this.getUIContext(), url: this.address() }) }.layoutWeight(1)
         } else {
           LinuxComputerIcon({ status: this.displayStatus(), iconSize: 36 })
           Text(this.status()).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontWeight(FontWeight.Medium)
@@ -266,7 +265,7 @@ export struct LinuxWorkbenchPanel {
   @State private stopping: boolean = false;
   private unsubscribe?: () => void;
   onEdit: (script: LinuxScript) => void = () => {};
-  onOpenScript?: ScriptReader;
+  onOpenScript?: (command: LinuxCommand, signal: Cancellation) => Promise<LinuxScript>;
   onSave: () => void = () => {};
   onListInputs?: InputListing;
   onReadManifest?: ManifestReader;
@@ -508,7 +507,7 @@ export struct LinuxWorkbenchPanel {
               .fontSize(11).fontColor($r('app.color.text_secondary'))
           }
         }
-        if (!this.split) { Chevron({ pointing: 'right', subtle: true }) }
+        if (!this.split) { chevronGlyph({ pointing: 'right', subtle: true }) }
       }.width('100%')
     }.id('linux-history-' + item.id).type(ButtonType.Normal).padding(12)
       .backgroundColor(this.desk.selected?.call.id === item.execution.call.id ? this.appearance.accentTint : $r('app.color.surface'))

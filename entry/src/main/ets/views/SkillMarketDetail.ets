@@ -1,10 +1,10 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { common } from '@kit.AbilityKit';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { skillFileSummary } from '../model/SkillReading';
 import { PageStyles } from '../common/PageStyles';
 import { Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, BottomBar, EmptyState, GroupCard, IconBadge, SectionHeader, Tag } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, GroupCard, iconBadge, sectionHeading, statusTag } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { HubIdentity, SkillData, hubLink } from '../model/Skills';
 import { SkillQuery } from '../model/SkillCompletion';
@@ -13,9 +13,9 @@ import { HubEntry, HubPreview, HubReview, hubCount, hubSize, hubInstalled, hubIn
 import { Cancellation } from '../services/Cancellation';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { SkillSynopsis } from './SkillResultText';
-import { SkillIcon } from './SkillIcon';
+import { skillIcon } from './SkillIcon';
 
-import { SkillFileList, SkillFilePage, SkillFileRow, marketFiles, installedFiles } from './SkillFiles';
+import { SkillFileList, SkillFilePage, skillFileRow, marketFiles, installedFiles } from './SkillFiles';
 
 export interface SkillMarketTarget { item: HubIdentity; listing?: HubEntry; query?: SkillQuery; }
 
@@ -169,7 +169,7 @@ export struct SkillMarketDetail {
   overview() {
     Column({ space: Space.md }) {
       Row({ space: Space.md }) {
-        SkillIcon({ category: this.item().category, diameter: 52 })
+        skillIcon({ appearance: this.appearance, category: this.item().category, diameter: 52 })
         Column({ space: 4 }) {
           Text(this.item().title).fontFamily(this.appearance.fontFamily).fontSize(19).fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.LocalDevice)
@@ -197,9 +197,10 @@ export struct SkillMarketDetail {
       if (this.preview) {
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(hubRequirements(this.preview.entry, this.preview.files), (label: string) => {
-            Tag({ text: label, strong: !this.preview!.entry.paid }).margin({ right: Space.sm, bottom: 4 })
+            statusTag({ appearance: this.appearance, text: label, strong: !this.preview!.entry.paid,
+              margin: { right: Space.sm, bottom: 4 } })
           }, (label: string) => label)
-          if (this.local()?.source?.modified) { Tag({ text: t('本地已修改') }) }
+          if (this.local()?.source?.modified) { statusTag({ appearance: this.appearance, text: t('本地已修改') }) }
         }.width('100%')
       } else if (!this.error) {
         Row({ space: Space.sm }) {
@@ -209,11 +210,12 @@ export struct SkillMarketDetail {
       }
     }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
     if (this.problem() && !this.preview!.entry.paid) {
-      Banner({ text: this.problem(), compId: 'hub-incompatible', danger: false }).margin({ top: Space.md })
+      noticeBanner({ appearance: this.appearance, text: this.problem(), compId: 'hub-incompatible', danger: false,
+        margin: { top: Space.md } })
     }
     if (this.preview?.name && !this.local() && this.localName() !== this.preview.name) {
-      Banner({ text: t('已有同名技能，将使用 /skill:{0}，原技能保留。', [this.localName()]), danger: false })
-        .margin({ top: Space.md })
+      noticeBanner({ appearance: this.appearance, text: t('已有同名技能，将使用 /skill:{0}，原技能保留。', [this.localName()]),
+        danger: false, margin: { top: Space.md } })
     }
   }
 
@@ -233,13 +235,13 @@ export struct SkillMarketDetail {
     GroupCard() {
       ForEach(this.visibleFiles(), (page: SkillFilePage, index: number) => {
         if (index > 0) { Divider().color($r('app.color.divider')).strokeWidth(0.5).margin({ left: 60 }) }
-        SkillFileRow({ page: page, index: index, onFile: this.onFile, instruction: page.file.path === 'SKILL.md' })
-          .enabled(!this.progress)
+        skillFileRow({ appearance: this.appearance, page: page, index: index, onFile: this.onFile,
+          instruction: page.file.path === 'SKILL.md', disabled: !!this.progress })
       }, (page: SkillFilePage) => (page.archive || (page.item ? 'market' : 'local')) + ':' + page.file.path + page.file.sha256)
       if (this.preview!.files.length > 3) {
         Divider().color($r('app.color.divider')).strokeWidth(0.5).margin({ left: 60 })
         Row({ space: Space.md }) {
-          IconBadge({ icon: $r('sys.symbol.folder'), diameter: 34, tint: $r('app.color.model_text_ink'),
+          iconBadge({ appearance: this.appearance, icon: $r('sys.symbol.folder'), diameter: 34, tint: $r('app.color.model_text_ink'),
             fill: $r('app.color.model_text_fill') })
           Column({ space: 3 }) {
             Text(t('查看全部 {0} 个文件', [this.preview!.files.length])).fontFamily(this.appearance.fontFamily)
@@ -247,7 +249,7 @@ export struct SkillMarketDetail {
             Text(skillFileSummary(this.preview!.files)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
               .fontColor($r('app.color.text_secondary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Chevron({ pointing: 'right', subtle: true })
+          chevronGlyph({ pointing: 'right', subtle: true })
         }.id('hub-all-files').width('100%').padding({ left: Space.lg, right: Space.md, top: 10, bottom: 10 })
           .hoverEffect(HoverEffect.Highlight).accessibilityGroup(true).enabled(!this.progress)
           .onClick(() => this.onFiles(this.fileList(this.preview!)))
@@ -257,9 +259,10 @@ export struct SkillMarketDetail {
 
   @Builder
   evaluation() {
-    SectionHeader({ title: t('SkillHub 评测') })
+    sectionHeading({ appearance: this.appearance, title: t('SkillHub 评测') })
     if (this.reviewError) {
-      Banner({ text: this.reviewError, actionLabel: t('重试'), onAction: () => this.loadReview(this.info!, this.loadSignal) })
+      noticeBanner({ appearance: this.appearance, text: this.reviewError, actionLabel: t('重试'),
+        onAction: () => this.loadReview(this.info!, this.loadSignal) })
     } else if (this.review) {
       Column({ space: Space.sm }) {
         Row({ space: Space.sm }) {
@@ -293,14 +296,14 @@ export struct SkillMarketDetail {
                 Row().width(index ? '68%' : '26%').height(10).borderRadius(5).backgroundColor($r('app.color.surface_variant'))
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }.width('100%').height(54)
-          })
+          }, (index: number) => index.toString())
         }.width('100%').padding({ left: Space.lg, right: Space.lg })
           .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
       }.alignItems(HorizontalAlign.Start).padding({ top: this.wide ? 0 : Space.lg }).width('100%')
         .accessibilityLevel('no-hide-descendants')
     }
     if (this.update()) {
-      SectionHeader({ title: t('版本更新') })
+      sectionHeading({ appearance: this.appearance, title: t('版本更新') })
       Column({ space: Space.sm }) {
         Text('v' + this.local()!.source!.hub!.version + '   →   v' + this.info!.version)
           .fontSize(Font.small).fontWeight(FontWeight.Medium).fontColor(this.appearance.accent)
@@ -326,9 +329,9 @@ export struct SkillMarketDetail {
   actions() {
     BottomBar() {
       Column({ space: Space.sm }) {
-        if (this.installError) { Banner({ text: this.installError, compId: 'hub-install-error' }) }
+        if (this.installError) { noticeBanner({ appearance: this.appearance, text: this.installError, compId: 'hub-install-error' }) }
         if (this.error) {
-          Banner({ text: this.error, actionLabel: t('重试'), onAction: () => this.load() })
+          noticeBanner({ appearance: this.appearance, text: this.error, actionLabel: t('重试'), onAction: () => this.load() })
         } else if (!this.preview) {
           Row({ space: Space.sm }) {
             LoadingProgress().width(20).height(20).color(this.appearance.accent)
@@ -413,7 +416,8 @@ export struct SkillMarketDetail {
       if (this.info || this.target.listing) {
         this.details()
       } else if (this.error) {
-        EmptyState({ title: t('无法加载技能'), caption: this.error, actionLabel: t('重试'), onAction: () => this.load() })
+        emptyState({ appearance: this.appearance, title: t('无法加载技能'), caption: this.error, actionLabel: t('重试'),
+          onAction: () => this.load() })
       } else {
         LoadingProgress().width(32).height(32).color(this.appearance.accent)
       }

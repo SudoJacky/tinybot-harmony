@@ -1,8 +1,9 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { copyData } from '../model/DataCopy';
 import { Diagnostics } from '../model/Diagnostics';
 import { util } from '@kit.ArkTS';
 import { AppData } from '../model/Conversation';
-import { ModelReference, ProviderProfile, validateProfile } from '../model/ProviderProfiles';
+import { ModelReference, validateProfile } from '../model/ProviderProfiles';
 import { t } from '../model/I18n';
 import { CredentialVault } from './ProfileSettings';
 import { BackupKeyPayload, ProviderKey } from './BackupKeyRestore';
@@ -24,7 +25,7 @@ export async function encryptBackupKeys(data: AppData, openID: string, vault: Cr
   if (!openID) { throw new Error(t('请登录创建备份时使用的华为账号。')); }
   const providers: ProviderKey[] = [];
   for (const source of data.providerProfiles || []) {
-    const profile = JSON.parse(JSON.stringify(source)) as ProviderProfile;
+    const profile = copyData(source);
     const secret = source.noApiKey ? '' : await vault.read(source.credentialAlias);
     if (!source.noApiKey && !secret) { throw new Error(t('无法读取模型服务的 API Key，备份未创建。')); }
     profile.credentialAlias = '';

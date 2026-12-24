@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { t } from '../model/I18n';
 import { McpEdit, McpDraft } from '../model/McpConfig';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
@@ -69,7 +70,7 @@ export class McpSettings {
         next = saveMcpCandidate(host.current(), server);
       } else {
         if (!previous || !['remove', 'enable', 'disable'].includes(request.action)) { throw new Error('Invalid MCP change.'); }
-        next = JSON.parse(JSON.stringify(host.current())) as ProductivityData;
+        next = copyData(host.current());
         if (request.action === 'remove') { next.servers = next.servers.filter((item) => item.id !== id); }
         else {
           const target = next.servers.find((item) => item.id === id);
@@ -96,7 +97,7 @@ export class McpSettings {
   private async saveDrafts(edits: McpEdit[], host: McpSettingsHost, cancellation: Cancellation): Promise<McpSettingsResult> {
     if (!edits.length) { throw new Error(t('请至少选择一个 MCP 服务。')); }
     const before = host.current();
-    const next = JSON.parse(JSON.stringify(before)) as ProductivityData;
+    const next = copyData(before);
     const replaced: Set<string> = new Set();
     const created: string[] = [];
     const retired: string[] = [];

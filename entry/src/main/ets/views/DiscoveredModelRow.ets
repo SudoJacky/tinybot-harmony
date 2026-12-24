@@ -1,9 +1,9 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { Motion, Radius } from '../common/Theme';
 import { getLocale, t } from '../model/I18n';
 import { ListedModel, ModelLimits, modelMediaDescription } from '../model/ModelMetadata';
-import { ModelMediaGlyphs } from './ModelMediaGlyphs';
+import { modelMediaGlyphs } from './ModelMediaGlyphs';
 
 function compactLimit(value: number): string {
   if (value % 1000000 === 0) { return (value / 1000000) + 'M'; }
@@ -62,7 +62,7 @@ export struct DiscoveredModelRow {
           Text(compactLimit(limits.contextWindow)).fontSize(14).fontFamily(this.appearance.fontFamily)
             .fontColor($r('app.color.text_primary')).fontWeight(FontWeight.Medium)
         }
-        Chevron({ subtle: true }).scale({ x: 0.8, y: 0.8 }).rotate({ angle: this.expanded ? 180 : 0 })
+        chevronGlyph({ subtle: true, scale: 0.8, angle: this.expanded ? 180 : 0 })
       }
     }.id('discovered-limits-' + this.modelId).height(44).padding(0).backgroundColor(Color.Transparent)
       .accessibilityText((limits.contextWindow !== undefined ? t('上下文 {0} tokens', [limits.contextWindow]) : t('Token 上限')) +
@@ -99,7 +99,9 @@ export struct DiscoveredModelRow {
       if (modelMediaDescription(this.spec?.media) || this.spec?.limits) {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
           justifyContent: modelMediaDescription(this.spec?.media) ? FlexAlign.SpaceBetween : FlexAlign.End }) {
-          if (modelMediaDescription(this.spec?.media)) { ModelMediaGlyphs({ media: this.spec?.media, framed: true }) }
+          if (modelMediaDescription(this.spec?.media)) {
+            modelMediaGlyphs({ appearance: this.appearance, media: this.spec?.media, framed: true })
+          }
           if (this.spec?.limits) { this.limitButton(this.spec.limits) }
         }.width('100%').constraintSize({ minHeight: 32 })
       }

@@ -5,7 +5,7 @@ import { AnimatedIcon } from '../common/AnimatedIcon';
 import { PreviewFullscreenMotion, previewFullscreenMotion } from '../common/FullscreenTransition';
 import { t } from '../model/I18n';
 import { highlightCodeBlocks } from '../model/CodeHighlight';
-import { MarkdownSpan } from '../model/Markdown';
+import { MarkdownSpan, markdownSpanKey } from '../model/Markdown';
 import { PublishedPreview, publishedPreviewSource } from '../model/PublishedPreview';
 import { UiSavedState, UiValues } from '../model/InteractiveUi';
 import { Attachments } from '../services/Attachments';
@@ -179,7 +179,7 @@ export struct PublishedPreviewCard {
               Text() {
                 ForEach(block.item, (span: MarkdownSpan) => {
                   Span(span.text).fontColor(codeTokenColor(span.kind))
-                })
+                }, markdownSpanKey)
               }.width('100%').constraintSize({ minHeight: 20 }).fontSize(13).lineHeight(20).fontFamily('monospace')
                 .wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
             }

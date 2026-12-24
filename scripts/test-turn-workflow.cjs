@@ -182,13 +182,13 @@ class Child {
   constructor(parent, params, _storage, id) { this.parent = parent; this.id = id; Object.assign(this, params); }
 }
 class ToolRow extends Child {}
-class RichToolResult extends Child {}
+class DataViewCard extends Child {}
 class ThinkingDisclosure extends Child {}
 const noUi = new Proxy({}, { get: () => () => {} });
 const textUi = new Proxy({}, { get: (_target, name) => value => {
   const node = activeView.texts.get(activeElement) || {}; node[name] = value; activeView.texts.set(activeElement, node);
 } });
-Object.assign(context, { RenderView, ViewPU: RenderView, ToolRow, RichToolResult, ThinkingDisclosure, Column: noUi, ForEach: noUi, If: noUi,
+Object.assign(context, { RenderView, ViewPU: RenderView, ToolRow, DataViewCard, ThinkingDisclosure, Column: noUi, ForEach: noUi, If: noUi,
   Text: textUi, HorizontalAlign: {}, CopyOptions: {}, Space: { xs: 4, sm: 8 }, t: text => text });
 vm.runInNewContext(compileScript(`class ProcessProbe extends RenderView {
   ${processComponent.members.filter(n => processMethods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
@@ -227,16 +227,27 @@ const foldedView = mountProcess(true);
 assert.equal(foldedView.texts.size, 0, 'Folding hides all ordinary process text');
 assert.equal([...foldedView.children.values()].filter(child => child instanceof ToolRow).length, 0);
 assert.equal([...foldedView.children.values()].filter(child => child instanceof ThinkingDisclosure).length, 0);
-assert.equal([...foldedView.children.values()].filter(child => child instanceof RichToolResult).length, 1,
+assert.equal([...foldedView.children.values()].filter(child => child instanceof DataViewCard).length, 1,
   'Published content remains available while the process is folded');
-const nestedChart = tool('nested-chart', 'complete'); nestedChart.call.function.name = 'publish_data_view';
+const nestedChart = tool('nested-chart', 'complete'); nestedChart.call.function.name = 'publish_data_view'; nestedChart.output = 'nested chart data';
 const outer = tool('nested-workflow', 'failed'); outer.call.function.name = 'orchestrate'; outer.children = [nestedChart];
 processData.steps[1].tools = [outer]; processMessage.update(processData);
 const foldedNested = mountProcess(true);
-const richNested = [...foldedNested.children.values()].filter(child => child instanceof RichToolResult);
+const richNested = [...foldedNested.children.values()].filter(child => child instanceof DataViewCard);
 assert.equal(richNested.length, 1, 'Committed child chart survives a folded failed orchestration');
-assert.equal(richNested[0].toolName, 'publish_data_view');
-assert.equal(richNested[0].callId, 'nested-chart');
+assert.equal(richNested[0].content, 'nested chart data');
+let resume, resumed;
+Object.assign(context, { Row: noUi, SymbolGlyph: noUi, Btn: {}, Button: new Proxy({}, {
+  get: (_, key) => key === 'onClick' ? action => { resume = action; } : () => {}
+}) });
+const form = tool('interrupted-form', 'interrupted');
+form.call.function.name = 'request_user_input';
+processData.steps[1].tools = [form];
+processMessage.update(processData);
+const foldedForm = mountProcess(true);
+foldedForm.onResume = id => { resumed = id; };
+resume();
+assert.equal(resumed, form.call.id, 'A folded form resumes its own call');
 
 // The actual thought component handles its own compact toggle and bounded body.
 const thoughtSource = path.join(root, 'views/ThinkingDisclosure.ets');
@@ -254,7 +265,8 @@ const rowUi = new Proxy({}, { get: (_target, name) => value => {
 const transition = { combine() { return this; }, animation() { return this; } };
 const themeSource = fs.readFileSync(path.join(root, 'common/Theme.ets'), 'utf8');
 const processRowHeight = Number(themeSource.match(/export const PROCESS_ROW_HEIGHT: number = (\d+);/)[1]);
-Object.assign(context, { Row: rowUi, Blank: noUi, Stack: noUi, SymbolGlyph: noUi, Chevron: Child, __Common__: noUi,
+Object.assign(context, { Row: rowUi, Blank: noUi, Stack: noUi, SymbolGlyph: noUi, chevronGlyph() {}, __Common__: noUi,
+  makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
   TextOverflow: {}, Alignment: {},
   Context: noUi, ThinkingLine: class extends Child {}, TransitionEffect: { OPACITY: transition, translate() {} },
   PROCESS_ROW_HEIGHT: processRowHeight });

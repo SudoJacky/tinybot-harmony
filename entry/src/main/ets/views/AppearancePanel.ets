@@ -10,7 +10,7 @@ import { AppearanceOptions, AppearanceMode, AccentName, LightEffect, APPEARANCE_
 import { AppearancePreferences } from '../services/AppearancePreferences';
 import { t } from '../model/I18n';
 import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, GroupCard, NavRow, RowDivider, SectionHeader, Segmented } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, rowDivider, sectionHeading, Segmented } from '../common/Widgets';
 import { text } from '@kit.ArkGraphics2D';
 
 let readingFonts: string[] | undefined;
@@ -133,7 +133,7 @@ export struct AppearancePanel {
         .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
         .shadow({ radius: 4, color: '#12000000', offsetY: 2 })
       HsvPalette({ color: this.customColor, idPrefix: 'appearance-color', onColor: (value: string) => this.updateColor(value) })
-      if (!this.validColor()) { Banner({ text: t('请输入 #RRGGBB 格式的颜色代码。') }) }
+      if (!this.validColor()) { noticeBanner({ appearance: this.appearance, text: t('请输入 #RRGGBB 格式的颜色代码。') }) }
       Button(t('应用颜色')).fontFamily(this.appearance.fontFamily).id('appearance-color-apply').attributeModifier(Btn.primary).width('100%')
         .enabled(this.validColor() && !this.saving).onClick(() => this.applyColor())
     }.width('100%').constraintSize({ maxWidth: 270 })
@@ -147,7 +147,7 @@ export struct AppearancePanel {
         Column() {
           if (this.choice === 'mode') {
             ForEach(APPEARANCE_MODES, (mode: AppearanceMode, index: number) => {
-              if (index > 0) { RowDivider() }
+              if (index > 0) { rowDivider() }
               NavRow({ title: this.modeName(mode), active: this.options.mode === mode, trailing: 'select',
                 disabled: this.saving, compId: 'appearance-mode-' + mode, onTap: () => this.selectMode(mode) })
             }, (mode: AppearanceMode) => mode)
@@ -159,18 +159,18 @@ export struct AppearancePanel {
               }.width('100%').padding(Space.lg).transition(Motion.loadingExit)
             }
             ForEach(this.fonts, (family: string, index: number) => {
-              if (index > 0) { RowDivider() }
+              if (index > 0) { rowDivider() }
               NavRow({ title: this.fontName(family), active: this.options.fontFamily === family, trailing: 'select',
                 titleFont: family, disabled: this.saving, compId: 'appearance-font-' + index, onTap: () => this.selectFont(family) })
                 .transition(Motion.contentEnter)
             }, (family: string) => family)
           } else {
             if (!this.materialAvailable()) {
-              Banner({ text: t('当前系统不提供沉浸光感材质，界面使用普通配色。'), danger: false,
+              noticeBanner({ appearance: this.appearance, text: t('当前系统不提供沉浸光感材质，界面使用普通配色。'), danger: false,
                 compId: 'appearance-effect-unavailable' })
             }
             ForEach(LIGHT_EFFECTS, (effect: LightEffect, index: number) => {
-              if (index > 0) { RowDivider() }
+              if (index > 0) { rowDivider() }
               NavRow({ title: this.effectName(effect), subtitle: this.effectDescription(effect),
                 active: this.materialAvailable() ? this.options.lightEffect === effect : effect === 'off',
                 trailing: 'select', disabled: this.saving || !this.materialAvailable(), compId: 'appearance-effect-' + effect,
@@ -179,7 +179,7 @@ export struct AppearancePanel {
           }
         }
       } }
-      if (this.error) { Banner({ text: this.error, compId: 'appearance-sheet-error' }) }
+      if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'appearance-sheet-error' }) }
     }.width('100%').attributeModifier(PageStyles.choices).padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
   }
 
@@ -223,11 +223,11 @@ export struct AppearancePanel {
     Scroll() {
       Column({ space: Space.sm }) {
         this.preview()
-        SectionHeader({ title: t('主题') })
+        sectionHeading({ appearance: this.appearance, title: t('主题') })
         GroupCard() {
           Column() {
             NavRow({ title: t('明暗模式'), icon: $r('sys.symbol.circle'), value: this.modeName(this.options.mode), compId: 'appearance-mode', onTap: () => this.open('mode') })
-            RowDivider()
+            rowDivider()
             Column({ space: Space.md }) {
               Text(t('主题色')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary')).width('100%')
               Row({ space: Space.xs }) {
@@ -249,17 +249,17 @@ export struct AppearancePanel {
                 }, (name: AccentName) => name)
               }.width('100%')
             }.padding(Space.lg).width('100%')
-            RowDivider()
+            rowDivider()
             NavRow({ title: t('自定义颜色'), icon: $r('sys.symbol.paintpalette'), value: this.options.accent === 'custom' ? this.options.customColor : '',
               compId: 'appearance-custom-color', onTap: () => this.open('custom') })
           }
         }
-        SectionHeader({ title: t('字体') })
+        sectionHeading({ appearance: this.appearance, title: t('字体') })
         GroupCard() {
           Column() {
             NavRow({ title: t('界面字体'), icon: $r('sys.symbol.textformat'), value: this.fontName(this.options.fontFamily),
               compId: 'appearance-font', onTap: () => this.open('font') })
-            RowDivider()
+            rowDivider()
             Column({ space: Space.md }) {
               Text(t('字号')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary')).width('100%')
               Segmented({ options: this.scaleNames(), selected: FONT_SCALES.indexOf(this.options.fontScale),
@@ -268,14 +268,14 @@ export struct AppearancePanel {
             }.width('100%').padding(Space.lg)
           }
         }
-        SectionHeader({ title: t('光感与材质') })
+        sectionHeading({ appearance: this.appearance, title: t('光感与材质') })
         GroupCard() {
           NavRow({ title: t('光感效果'), icon: $r('sys.symbol.lightbulb_max'),
             value: this.materialAvailable() ? this.effectName(this.options.lightEffect) : t('关闭'),
             subtitle: this.materialAvailable() ? '' : t('使用纯色控件，关闭光感材质。'),
             compId: 'appearance-effect', onTap: () => this.open('effect') })
         }
-        if (this.error) { Banner({ text: this.error, compId: 'appearance-error' }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'appearance-error' }) }
         Button(t('恢复默认外观')).fontFamily(this.appearance.fontFamily).id('appearance-reset').attributeModifier(Btn.text)
           .enabled(!this.saving).onClick(() => this.save(defaultAppearance())).margin({ top: Space.sm })
       }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).attributeModifier(PageStyles.form)

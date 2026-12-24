@@ -1,12 +1,12 @@
 import { ReplyScroll } from '../common/ReplyScroll';
 import { ShuffleLoader } from '../common/ShuffleLoader';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { FileAnnotationList } from './FileAnnotationList';
 import { FileAnnotation } from '../model/FileAnnotation';
 import { filePreviewIcon } from '../common/FileArtwork';
 import { KeyCode } from '@kit.InputKit';
 import { TextMatchLayout } from '../common/TextMatchLayout';
-import { Keycap } from '../common/Keycap';
+import { keycap } from '../common/Keycap';
 import { ChatShortcut, ChatShortcutAction, NavigationShortcut, chatShortcuts, handleDraftEnter } from '../common/KeyboardShortcuts';
 import { AdaptiveUi } from '../model/AdaptiveUi';
 import { materialMenuContent, materialMenuHeader } from '../common/MaterialMenu';
@@ -33,7 +33,7 @@ import { ReasoningEffortPicker } from './ReasoningEffortPicker';
 import { SpeechInput } from '../services/SpeechInput';
 import { ComposerDictation, DictationResult, dictationOwner } from '../model/DictationDraft';
 import { VoiceHoldButton } from '../common/VoiceHoldButton';
-import { VoiceRecordingOverlay } from '../common/VoiceRecordingOverlay';
+import { voiceRecordingOverlay } from '../common/VoiceRecordingOverlay';
 import { VoiceAction, VoiceTargetRect, voiceActionAtPoint } from '../model/VoiceGesture';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { MAX_THREAD_REFERENCES, ThreadReference, referenceQuery } from '../model/ThreadReferences';
@@ -50,8 +50,8 @@ import { DrawingBoardOptions, DrawingDraft } from '../model/DrawingDraft';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { SkillData } from '../model/Skills';
 import { SkillQuery, matchingSkills, skillDisplayName, skillDescription, skillQuery } from '../model/SkillCompletion';
-import { SkillIcon, skillArtwork } from './SkillIcon';
-import { SkillResultText } from './SkillResultText';
+import { skillIcon, skillArtwork } from './SkillIcon';
+import { skillResultText } from './SkillResultText';
 import { selectAttachments } from '../services/NativeActions';
 import { captureAttachment } from '../services/CameraCapture';
 import { ToolApproval } from '../services/ToolApproval';
@@ -73,8 +73,8 @@ import { InputQueuePanel } from './InputQueuePanel';
 import { ContextDetails } from './ContextDetails';
 import { Btn, Font, Motion, Radius, Space, fileSize, gradientColor, shortTime } from '../common/Theme';
 import { ChatHorizon } from './ChatHorizon';
-import { ProviderGlyph } from '../common/ProviderBrand';
-import { Banner, IconBadge, IconButton } from '../common/Widgets';
+import { providerGlyph } from '../common/ProviderBrand';
+import { noticeBanner, iconBadge, IconButton } from '../common/Widgets';
 import { WindowViewport } from '../viewmodel/WindowViewport';
 import { MessageData } from '../model/Conversation';
 import { MessageListSource } from '../viewmodel/MessageListSource';
@@ -107,7 +107,9 @@ const ATTACHMENT_FLAP_SPRING: ICurve = curves.interpolatingSpring(0, 1, 420, 33)
 const MODEL_MENU_EXPAND_SPRING: ICurve = curves.springMotion(0.30, 0.84);
 const MODEL_MENU_COLLAPSE_SPRING: ICurve = curves.springMotion(0.24, 0.90);
 
+// Measuring and placing the composer during keyboard resize requires ArkUI layout callbacks.
 @Component
+// eslint-disable-next-line @performance/avoid-overusing-custom-component-check
 struct ChatViewportLayout {
   @Prop centeredHeight: number = 0;
   @Prop dockedHeight: number = 0;
@@ -1521,7 +1523,7 @@ export struct ChatPanel {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.folder')).fontSize(17).fontColor([$r('app.color.text_primary')])
           Text(this.app.activeProject?.name || t('普通聊天')).fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Chevron({ pointing: 'down', tint: $r('app.color.text_secondary') })
+          chevronGlyph({ pointing: 'down', tint: $r('app.color.text_secondary') })
         }.constraintSize({ maxWidth: 240 })
       }.id('workbench-project-picker').height(40).padding({ left: 10, right: 10 }).borderRadius(10)
         .backgroundColor(Color.Transparent).fontColor($r('app.color.text_primary')).enabled(!this.app.busy && !this.app.saveError)
@@ -1539,7 +1541,7 @@ export struct ChatPanel {
         Text(this.app.activeProject?.name || t('普通聊天')).fontFamily(this.appearance.fontFamily).fontSize(13)
           .fontColor(this.appearance.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .constraintSize({ maxWidth: Math.max(100, Math.min(220, this.panelWidth - 140)) })
-        Chevron({ pointing: 'down', tint: this.appearance.accent, subtle: true })
+        chevronGlyph({ pointing: 'down', tint: this.appearance.accent, subtle: true })
       }
     }.id('phone-project-picker').height(36).padding({ left: 13, right: 12 })
     .backgroundColor(gradientColor(this.appearance.accent, 0.085))
@@ -1652,6 +1654,8 @@ export struct ChatPanel {
         }
         LazyForEach(this.messageSource, (message: MessageViewModel) => {
           ListItem() {
+            // Each bubble owns message-bound selection, preview callbacks and copy timers until it disappears.
+            // eslint-disable-next-line @performance/hp-arkui-use-reusable-component
             MessageBubble({ onGuideLink: this.onGuideLink, onLinuxTask: this.onLinuxTask, onLinuxCode: this.onLinuxCode,
               message: message, modelName: this.app.modelDisplayName(message.modelRef),
               latestPreviewIds: this.thread.latestPreviewIds, turnStatus: message.status, webEnabled: this.app.extensions.webEnabled, desktop: this.desktop, onOpenFile: this.remoteSession ? undefined : this.onOpenFile,
@@ -1805,8 +1809,8 @@ export struct ChatPanel {
   sendShortcut() {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 5 }) {
-        Keycap({ chord: this.enterToSend ? 'Enter' : 'Alt+Enter' })
-        Chevron({ pointing: 'down', subtle: true })
+        keycap({ appearance: this.appearance, chord: this.enterToSend ? 'Enter' : 'Alt+Enter' })
+        chevronGlyph({ pointing: 'down', subtle: true })
       }.accessibilityLevel('no-hide-descendants')
     }.id('pc-send-shortcut').height(32).padding({ left: 7, right: 7 }).borderRadius(Radius.sm)
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.Highlight)
@@ -1855,9 +1859,9 @@ export struct ChatPanel {
         .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         .fontColor(enabled ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
       if (this.desktop && (compId === 'plus-menu-workspace' || compId === 'plus-menu-text')) {
-        Keycap({ chord: compId === 'plus-menu-text' ? 'Ctrl+O' : 'Ctrl+Shift+F' })
+        keycap({ appearance: this.appearance, chord: compId === 'plus-menu-text' ? 'Ctrl+O' : 'Ctrl+Shift+F' })
       } else if (withChevron) {
-        Chevron({ pointing: 'right' })
+        chevronGlyph({ pointing: 'right' })
       }
     }
     .id(compId).width('100%').height(this.desktop ? 36 : 46).padding({ left: 10, right: 8 }).borderRadius(10)
@@ -1980,8 +1984,7 @@ export struct ChatPanel {
         Row({ space: Space.xs }) {
           Text(t('{0} 条网页批注', [items.length])).fontFamily(this.appearance.fontFamily)
             .fontSize(Font.small).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
-          Chevron({ pointing: 'down', tint: $r('app.color.text_secondary') })
-            .rotate({ angle: this.showBrowserAnnotations ? 0 : 180 }).accessibilityLevel('no')
+          chevronGlyph({ pointing: 'down', tint: $r('app.color.text_secondary'), angle: this.showBrowserAnnotations ? 0 : 180 })
         }
       }.id('draft-browser-annotations').attributeModifier(Btn.tonalSmall)
         .accessibilityText((this.showBrowserAnnotations ? t('收起') : t('展开')) + ' ' + t('{0} 条网页批注', [items.length]))
@@ -2377,18 +2380,21 @@ export struct ChatPanel {
           ListItem() {
             if (skill) {
               Row({ space: 8 }) {
-                SkillIcon({ category: skillArtwork(skill), diameter: 34 })
+                skillIcon({ appearance: this.appearance, category: skillArtwork(skill), diameter: 34 })
                 Column({ space: 2 }) {
                   Row({ space: 6 }) {
-                    SkillResultText({ content: skillDisplayName(skill), query: this.currentSkillQuery()?.text || '',
-                      title: true, compact: true }).layoutWeight(1)
+                    Row() {
+                      skillResultText({ appearance: this.appearance, content: skillDisplayName(skill),
+                        query: this.currentSkillQuery()?.text || '', title: true, compact: true })
+                    }.layoutWeight(1)
                     if (skill.manualOnly || skill.source?.alias) {
                       Text(skill.source?.alias || t('仅手动调用')).fontFamily(this.appearance.fontFamily).fontSize(11)
                         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(this.appearance.accent)
                         .constraintSize({ maxWidth: '40%' })
                     }
                   }
-                  SkillResultText({ content: skillDescription(skill), query: this.currentSkillQuery()?.text || '', compact: true })
+                  skillResultText({ appearance: this.appearance, content: skillDescription(skill),
+                    query: this.currentSkillQuery()?.text || '', compact: true })
                 }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               }.id('mention-skill-' + skill.name).constraintSize({ minHeight: 56 }).accessibilityGroup(true).width('100%').padding({ left: 12, right: 12 })
                 .borderRadius(Radius.md).hoverEffect(HoverEffect.Highlight)
@@ -2450,7 +2456,7 @@ export struct ChatPanel {
   @Builder
   compactSuggestion() {
     Row({ space: Space.md }) {
-      IconBadge({ icon: $r('sys.symbol.doc_text'), diameter: 36 })
+      iconBadge({ appearance: this.appearance, icon: $r('sys.symbol.doc_text'), diameter: 36 })
       Column({ space: 2 }) {
         Text('/compact').fontSize(14).fontWeight(FontWeight.Medium).fontFamily('monospace').fontColor($r('app.color.text_primary'))
         Text(t('压缩较早对话，保留完整记录')).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
@@ -2587,12 +2593,11 @@ export struct ChatPanel {
   modelButton() {
     Button({ type: ButtonType.Capsule }) {
       Row({ space: 6 }) {
-        ProviderGlyph({ preset: this.selectedProvider()?.presetId || '', iconSize: 15 })
+        providerGlyph({ preset: this.selectedProvider()?.presetId || '', iconSize: 15 })
         Text(this.app.modelDisplayName(this.thread.modelRef) || t('选择模型')).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1)
           .flexShrink(1).fontColor($r('app.color.text_primary')).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Chevron({ pointing: 'down', subtle: true, tint: $r('app.color.text_secondary') })
-          .rotate({ angle: this.showModelMenu ? 180 : 0 })
-          .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
+        chevronGlyph({ pointing: 'down', subtle: true, tint: $r('app.color.text_secondary'), angle: this.showModelMenu ? 180 : 0,
+          animation: { duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard } })
       }
     }.id('composer-model-picker').height(COMPOSER_FOOTER_CONTROL_HEIGHT)
       .responseRegion(this.composerFooterTouchRegion())
@@ -3185,38 +3190,40 @@ export struct ChatPanel {
           this.approvalCard()
         }
         if (this.thread.subagent?.mode === 'history') {
-          Banner({ text: t('历史团队') + ' · ' + t('只读'), danger: false })
+          noticeBanner({ appearance: this.appearance, text: t('历史团队') + ' · ' + t('只读'), danger: false })
         } else if (this.thread.archived) {
-          Banner({ text: t("这段对话已归档"), danger: false, actionLabel: t("恢复对话"), actionId: 'restore-thread',
+          noticeBanner({ appearance: this.appearance, text: t("这段对话已归档"), danger: false, actionLabel: t("恢复对话"),
+            actionId: 'restore-thread',
             actionEnabled: !this.app.busy && this.app.saveError.length === 0,
             onAction: () => { this.app.archiveThread(this.thread.subagent?.rootId ?? this.thread.id); } })
         }
         if (this.app.compatibilityWarnings.length > 0) {
-          Banner({ text: t('部分配置来自较新版本，相关功能暂不可用。原配置已保留。'), danger: false,
+          noticeBanner({ appearance: this.appearance, text: t('部分配置来自较新版本，相关功能暂不可用。原配置已保留。'), danger: false,
             compId: 'configuration-compatibility', actionLabel: t('查看详情'), actionId: 'configuration-compatibility-details',
             onAction: () => this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface,
               title: t('配置兼容性'), message: this.app.compatibilityWarnings.join('\n\n'),
               confirm: { value: t('知道了'), action: () => {} } }) })
         }
         if (this.app.error.length > 0) {
-          Banner({ text: this.app.error, compId: 'chat-error', actionLabel: t("关闭"), actionId: 'dismiss-error',
+          noticeBanner({ appearance: this.appearance, text: this.app.error, compId: 'chat-error', actionLabel: t("关闭"),
+            actionId: 'dismiss-error',
             onAction: () => { this.app.error = ''; } })
         }
         if (this.reading.messageId) {
-          Banner({ text: this.reading.preparing ? t('正在准备朗读…') : t('正在朗读回答'), danger: false,
+          noticeBanner({ appearance: this.appearance, text: this.reading.preparing ? t('正在准备朗读…') : t('正在朗读回答'), danger: false,
             compId: 'answer-speech', actionId: 'stop-answer-speech', actionLabel: t('停止朗读'), onAction: () => this.reading.stop() })
         }
         if (this.reading.error) {
-          Banner({ text: this.reading.error, compId: 'answer-speech-error', actionLabel: t('关闭'),
+          noticeBanner({ appearance: this.appearance, text: this.reading.error, compId: 'answer-speech-error', actionLabel: t('关闭'),
             onAction: () => { this.reading.error = ''; } })
         }
         if (this.speech.error.length > 0) {
-          Banner({ text: this.speech.error, compId: 'speech-error', actionId: 'speech-error-action',
+          noticeBanner({ appearance: this.appearance, text: this.speech.error, compId: 'speech-error', actionId: 'speech-error-action',
             actionLabel: this.unwrittenSpeech ? t('复制识别文字') : this.speech.permissionDenied ? t('允许麦克风') : t('关闭'),
             onAction: () => this.speechErrorAction() })
         }
         if (this.app.saveError.length > 0) {
-          Banner({ text: this.app.saveError, actionLabel: t("重试保存"), actionId: 'retry-save',
+          noticeBanner({ appearance: this.appearance, text: this.app.saveError, actionLabel: t("重试保存"), actionId: 'retry-save',
             actionEnabled: !this.app.busy, onAction: () => { this.app.retrySave(); } })
         }
         if (!this.remoteSession && !this.app.busy && this.thread.records.length > 0
@@ -3239,7 +3246,7 @@ export struct ChatPanel {
           ChatPlanPanel({ plan: message.plan })
         }, (message: MessageViewModel) => this.thread.id + ':' + message.id)
         if (!this.remoteSession && this.account.ready && !this.account.signedIn && !this.workbench) {
-          Banner({ text: t('登录华为账号后即可使用 AI 生成功能。'), danger: false, compId: 'chat-login-required',
+          noticeBanner({ appearance: this.appearance, text: t('登录华为账号后即可使用 AI 生成功能。'), danger: false, compId: 'chat-login-required',
             actionLabel: t('去登录'), actionId: 'chat-open-account', onAction: this.onAccount })
         }
         if (!this.remoteSession && this.workbench && this.thread.records.length === 0) { this.workbenchContext() }
@@ -3312,7 +3319,7 @@ export struct ChatPanel {
       this.shortcutBindings()
       if (this.voiceOverlayVisible()) {
         Column() {
-          VoiceRecordingOverlay({ phase: this.speech.phase === 'complete' ? 'finishing' : this.speech.phase,
+          voiceRecordingOverlay({ appearance: this.appearance, phase: this.speech.phase === 'complete' ? 'finishing' : this.speech.phase,
             text: this.speech.text, speaking: this.speech.speaking, action: this.speechTarget,
             onCancel: (): void => this.releaseSpeech('cancel'), onEdit: (): void => this.releaseSpeech('edit') })
         }.width(this.workbench ? 'calc(100% - 48vp)' : 'calc(100% - 20vp)')

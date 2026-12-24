@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { t } from '../model/I18n';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { RequestUsage, UsageToolActivity } from '../model/Usage';
@@ -172,7 +173,7 @@ export class UsageLedger {
       await UsageLedger.queue;
       if (!UsageLedger.ready) { throw new Error(UsageLedger.error || 'Usage storage is not ready for backup'); }
       await UsageLedger.flush();
-      return JSON.parse(JSON.stringify(UsageLedger.records)) as RequestUsage[];
+      return copyData(UsageLedger.records);
     }
     return readLegacyUsage(root);
   }
@@ -187,9 +188,9 @@ export class UsageLedger {
   }
   static recordTool(requestId: string, activity: UsageToolActivity): void {
     const position = UsageLedger.positions.get(requestId); if (position === undefined) { return; }
-    const updated = JSON.parse(JSON.stringify(UsageLedger.records[position])) as RequestUsage;
+    const updated = copyData(UsageLedger.records[position]);
     updated.tools = (updated.tools || []).filter((item) => item.id !== activity.id)
-      .concat([JSON.parse(JSON.stringify(activity)) as UsageToolActivity]);
+      .concat([copyData(activity)]);
     UsageLedger.record(updated);
   }
   static record(item: RequestUsage): void {

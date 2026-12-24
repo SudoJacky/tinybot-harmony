@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { TurnAction } from '../model/ExperienceMetrics';
 import { experiencePlan } from './ExperiencePlan';
 import { BrowserPreview } from '../model/BrowserPreview';
@@ -252,7 +253,7 @@ export class NativeSessionResources implements SessionResources {
     await new NativeWorkspaceFiles(this.workspaces.pathFor(workspaceId || threadId)).write('任务结果/' + messageId + '.md', content, new Cancellation());
   }
   configureProviders(profiles: ProviderProfile[]): void {
-    this.profiles = JSON.parse(JSON.stringify(profiles)) as ProviderProfile[];
+    this.profiles = copyData(profiles);
     ProviderBalanceSource.configure(this.profiles);
     for (const info of this.providers.list()) { this.providers.unregister(info.id); }
     for (const profile of profiles) {

@@ -1,4 +1,5 @@
 // Build first: exercise production window callbacks and emitted editor/preview handlers.
+const { loadBuilders } = require('./debug-artifact.cjs');
 const { load, Fixture } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
@@ -544,23 +545,23 @@ const railGlobals = {
   Color: { Transparent: 0 }, ButtonType: { Normal: 0 }, t: value => value, $r: value => value,
   RailButton: RailButtonStub, If: railUi, Divider: railUi
 };
-const Rail = probe('views/HistoryRail', 'HistoryRail', ['initialRender'], railGlobals);
+const { historyRail } = loadBuilders('views/HistoryRail', railGlobals);
 const actions = [];
-const rail = Object.assign(new Rail(), {
+const rail = { width: 68,
   active: true, onNewChat: () => actions.push('new'), onSearch: () => actions.push('search'),
   onSettings: () => actions.push('settings'),
   onFiles: () => actions.push('files'), onMemory: () => actions.push('memory'),
   ifElseBranchUpdateFunction(_id, build) { build(); },
   observeComponentCreation2(callback) { callback(1, true); }
-});
-rail.initialRender();
+};
+historyRail.call(rail, rail);
 assert.deepEqual(railProps.map((button) => button.compId), ['workbench-rail-new-chat', 'workbench-rail-search', 'workbench-rail-settings']);
 for (const button of railProps) { button.onTap(); }
 assert.deepEqual(actions, ['new', 'search', 'settings']);
 railProps.length = 0;
 actions.length = 0;
 Object.assign(rail, { desktop: true, canOpenFiles: false, section: 'productivity' });
-rail.initialRender();
+historyRail.call(rail, rail);
 assert.equal(railProps.find(button => button.compId === 'workbench-rail-files').disabled, true);
 assert.equal(railProps.find(button => button.compId === 'workbench-rail-memory').selected, true);
 for (const button of railProps) button.onTap();
@@ -594,7 +595,7 @@ const Picker = probe('views/ChatPanel', 'ChatPanel', ['modelButton', 'composerFo
   Radius: { lg: 18 }, HoverEffect, ButtonType: {}, TextOverflow: {}, Color: {}, BlurStyle: {},
   Placement: { TopRight: 'top-right' }, RenderFit: { BOTTOM: 'bottom' }, TransitionEffect: modelTransitionEffect,
   curves: { springMotion: (...params) => params }, $r: value => value, t: value => value, reasoningEfforts,
-  Chevron: class {}, ProviderGlyph: class {}, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
+  chevronGlyph() {}, providerGlyph() {}, makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy, ReasoningEffortPicker: EffortStub, ModelPickerPanel: ModelListStub
 }, ['COMPOSER_FOOTER_CONTROL_HEIGHT', 'PHONE_COMPOSER_ACTION_SIZE', 'MODEL_MENU_EXPAND_SPRING', 'MODEL_MENU_COLLAPSE_SPRING']);
 const picker = Object.assign(new Picker(), { desktop: false, showModelMenu: false, appearance: { effectStrength: 1 }, panelWidth: 360, panelTop: 0,
   thread: { id: 'chat', modelRef: { providerId: 'openai', modelId: 'gpt-5.4' }, reasoningEffort: 'high' },
@@ -1363,7 +1364,7 @@ const toolbarButtons = new Map();
 const noopUi = new Proxy({}, { get: () => () => {} });
 const captureButton = (props) => Object.assign(toolbarButtons.get(buttonId), props);
 const modeRows = [];
-const cardGlobals = { IS_PC: false, Column: new Proxy({}, { get: (_, name) => ({
+const cardGlobals = { IS_PC: false, markdownSpanKey: load('model/Markdown').markdownSpanKey, Column: new Proxy({}, { get: (_, name) => ({
     bindContentCover: (...args) => { fullscreenCover = args; }, padding: value => { previewPadding = value; }
   })[name] || (() => {}) }),
   Row: new Proxy({}, { get: (_, name) => value => {
@@ -1406,7 +1407,7 @@ const cardGlobals = { IS_PC: false, Column: new Proxy({}, { get: (_, name) => ({
   t: value => value,
   previewFullscreenMotion: (_ui, anchor, animated) => ({ anchor, animated }),
   publishedPreviewSource: preview => ({ text: preview.content, language: 'js' }),
-  highlightCodeBlocks: (text, language) => { highlighted = { text, language }; return [[{ text, kind: 'syntax-keyword' }]]; },
+  highlightCodeBlocks: (text, language) => { highlighted = { text, language }; return [[{ text, kind: 'syntax-keyword', url: '' }]]; },
   codeTokenColor: kind => kind,
   NodeContainer: new Proxy({}, { get: (_, name) => ({
     create: () => { surfaces++; }, height: value => { previewHeight = value; }, opacity: value => { previewOpacity = value; },

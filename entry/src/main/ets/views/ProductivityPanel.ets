@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { confirmEditorDiscard } from '../common/EditorDiscard';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
@@ -9,17 +10,17 @@ import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { appliesToMemoryScope, ProductivityData, MemoryEntry, MemoryScope, McpServer, validateProductivity } from '../model/Productivity';
 import { McpEditorViewModel } from '../viewmodel/McpEditorViewModel';
 import { McpEditorPanel } from './McpEditorPanel';
-import { MemoryScopePicker } from './MemoryScopePicker';
+import { memoryScopePicker } from './MemoryScopePicker';
 import { AdaptiveUi } from '../model/AdaptiveUi';
 import { Diagnostics } from '../model/Diagnostics';
 import { memoryExcerpt, memoryPattern } from '../model/ConversationNavigation';
-import { Keycap } from '../common/Keycap';
+import { keycap } from '../common/Keycap';
 import { KeyCode } from '@kit.InputKit';
 import { MemoryCard, memoryLabel } from './MemoryCard';
 import { MemoryOverview } from './MemoryOverview';
 import { Cancellation } from '../services/Cancellation';
 import { gradientColor, Motion, Btn, Font, Radius, Space, Styles } from '../common/Theme';
-import { Banner, BottomBar, EmptyState, IconBadge, Segmented, Tag } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, iconBadge, Segmented, statusTag } from '../common/Widgets';
 
 const TABS: string[] = ['memory', 'mcp'];
 const SCOPE_WIDTH: number = 296;
@@ -261,7 +262,7 @@ export struct ProductivityPanel {
     if (this.tab === 'mcp' && this.mcp.review) { return t('保存 {0} 个服务', [this.mcp.count]); }
     return t('保存');
   }
-  private snapshot(): ProductivityData { return JSON.parse(JSON.stringify(this.app.productivity)) as ProductivityData; }
+  private snapshot(): ProductivityData { return copyData(this.app.productivity); }
   private async save(): Promise<void> {
     if (this.locked()) { return; }
     this.busy = true; this.error = '';
@@ -471,7 +472,7 @@ export struct ProductivityPanel {
         .onKeyEvent((event: KeyEvent) => this.searchKey(event))
         .onChange((value: string, preview?: PreviewText) => { if (!preview?.value) { this.search(value); } })
         .onFocus(() => { this.searchFocused = true; }).onBlur(() => { this.searchFocused = false; })
-      if (!this.searchFocused && !this.memoryQuery) { Keycap({ chord: 'Ctrl+F' }) }
+      if (!this.searchFocused && !this.memoryQuery) { keycap({ appearance: this.appearance, chord: 'Ctrl+F' }) }
       if (this.active && !this.dialogOpen) {
         Column().width(0).height(0).accessibilityLevel('no')
           .keyboardShortcut('f', [ModifierKey.CTRL], () => this.focusField('memory-search'))
@@ -505,7 +506,8 @@ export struct ProductivityPanel {
     // builder by value would freeze both the empty state and the initial rows.
     if (this.filtered(this.memoryFilter).length === 0) {
       ListItem() {
-        EmptyState({ icon: this.memoryQuery.trim() ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.bookmark_notepad'),
+        emptyState({ appearance: this.appearance,
+          icon: this.memoryQuery.trim() ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.bookmark_notepad'),
           title: this.memoryQuery.trim() ? t('没有匹配的记忆') : this.memoryFilter === 0 ? t('还没有记忆') : t('此范围内暂无记忆'),
           caption: this.memoryQuery.trim() || this.memoryFilter !== 0 ? '' : this.desktop ?
             t('添加你的偏好、身份背景或常用约定，也可以在对话中保存。') : t('添加你的偏好、身份背景或常用约定；也可以长按聊天消息保存。') })
@@ -570,7 +572,7 @@ export struct ProductivityPanel {
       }
       if (this.app.productivity.servers.length === 0) {
         ListItem() {
-          EmptyState({ icon: $r('sys.symbol.connection'), title: t('还没有 MCP 服务'),
+          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.connection'), title: t('还没有 MCP 服务'),
             caption: t('用表单或 JSON 添加服务。') })
         }
       }
@@ -581,7 +583,7 @@ export struct ProductivityPanel {
             onDelete: () => this.remove(item.id, t('这个 MCP 服务')) }) {
           Column({ space: 10 }) {
             Row({ space: Space.md }) {
-              IconBadge({ icon: $r('sys.symbol.connection'),
+              iconBadge({ appearance: this.appearance, diameter: 36, icon: $r('sys.symbol.connection'),
                 tint: item.enabled ? this.appearance.accent : $r('app.color.text_tertiary'),
                 fill: item.enabled ? this.appearance.accentContainer : $r('app.color.surface_variant') })
               Column({ space: 3 }) {
@@ -597,12 +599,13 @@ export struct ProductivityPanel {
                 .onChange((value: boolean) => { this.toggle(item, value); })
             }.width('100%')
             Row({ space: 6 }) {
-              Tag({ text: item.transport === 'stdio' ? 'STDIO' : 'Streamable HTTP' })
+              statusTag({ appearance: this.appearance, text: item.transport === 'stdio' ? 'STDIO' : 'Streamable HTTP' })
               if (item.transport !== 'stdio' && item.credentialAlias) {
-                Tag({ text: item.authType === 'oauth' ? 'OAuth' : item.authType === 'headers' ? t('请求头') : 'Bearer Token' })
+                statusTag({ appearance: this.appearance,
+                  text: item.authType === 'oauth' ? 'OAuth' : item.authType === 'headers' ? t('请求头') : 'Bearer Token' })
               }
               if (this.app.active.disabledMcpIds.includes(item.id)) {
-                Tag({ text: t("本对话已停用"), danger: true })
+                statusTag({ appearance: this.appearance, text: t("本对话已停用"), danger: true })
               }
             }.width('100%')
             Divider().strokeWidth(0.5).color($r('app.color.divider'))
@@ -719,7 +722,8 @@ export struct ProductivityPanel {
       .onFocus(() => { this.writing = true; }).onBlur(() => { this.writing = false; })
       .maxLength(2000).onChange((value) => { this.content = value; })
     if (!this.desktop) { this.fieldLabel(t('生效范围'), Space.lg) }
-    MemoryScopePicker({ scope: this.scope, desktop: this.desktop, disabled: this.locked(), onSelect: (value: MemoryScope) => { this.scope = value; },
+    memoryScopePicker({ appearance: this.appearance, scope: this.scope, desktop: this.desktop, disabled: this.locked(),
+      onSelect: (value: MemoryScope) => { this.scope = value; },
       projectLabel: this.projectScope() ? memoryLabel(this.app, '', this.projectScope()) : '',
       threadLabel: memoryLabel(this.app, this.app.productivity.memories.find((item) => item.id === this.editingId)?.threadId || this.app.active.id) })
   }
@@ -730,7 +734,7 @@ export struct ProductivityPanel {
       Column({ space: Space.sm }) {
         this.memoryFields()
         if (this.error.length > 0) {
-          Banner({ text: this.error, compId: 'productivity-error' }).margin({ top: Space.sm })
+          noticeBanner({ appearance: this.appearance, text: this.error, compId: 'productivity-error', margin: { top: Space.sm } })
         }
       }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.lg })
     }.layoutWeight(1).scrollBar(this.desktop ? BarState.Auto : BarState.Off).align(Alignment.Top)
@@ -747,7 +751,7 @@ export struct ProductivityPanel {
       } else if (this.desktop) {
         Column({ space: Space.md }) {
           this.memoryFields()
-          if (this.error) { Banner({ text: this.error, compId: 'productivity-error' }) }
+          if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'productivity-error' }) }
         }.width('100%').layoutWeight(1).padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
       } else {
         this.scrollingFields()
@@ -823,7 +827,9 @@ export struct ProductivityPanel {
       .opacity(1 - this.tabShift * 0.3).translate({ y: this.tabShift * 3 })
       .onChange((index: number) => { this.swipeRow = ''; this.tab = TABS[index]; })
       if (this.error.length > 0) {
-        Banner({ text: this.error }).padding({ left: Space.page, right: Space.page })
+        Column() {
+          noticeBanner({ appearance: this.appearance, text: this.error })
+        }.width('100%').padding({ left: Space.page, right: Space.page })
       }
       if (!this.desktop) {
         BottomBar() {

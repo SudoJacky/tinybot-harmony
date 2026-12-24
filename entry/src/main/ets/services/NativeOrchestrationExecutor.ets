@@ -34,7 +34,7 @@ export class NativeOrchestrationExecutor implements OrchestrationExecutor {
       try { sandbox.settle(id, callId, output, error); }
       catch (failure) { bridgeError = failure as Error; sandbox.cancelOrchestration(id); }
     };
-    const result = sandbox.orchestrate(id, source, catalog, (callId, name, argumentsJson) => {
+    const dispatch = (callId: number, name: string, argumentsJson: string): void => {
       if (!accepting || cancellation.cancelled) { return; }
       const work = async (): Promise<void> => {
         try {
@@ -43,10 +43,11 @@ export class NativeOrchestrationExecutor implements OrchestrationExecutor {
         } catch (error) { settle(callId, toolError(error as Error), true); }
       };
       pending.push(work());
-    }, this.workspaceCode);
+    };
+    const launch = (): Promise<string> => sandbox.orchestrate(id, source, catalog, dispatch, this.workspaceCode);
     const unsubscribe = cancellation.onCancel(() => sandbox.cancelOrchestration(id));
     try {
-      const output = await result;
+      const output = await launch();
       if (bridgeError) { throw bridgeError as Error; }
       cancellation.check();
       return output;

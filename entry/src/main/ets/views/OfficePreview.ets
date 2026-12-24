@@ -15,7 +15,7 @@ import { PresentationImage } from '../services/PresentationImage';
 import { Attachments } from '../services/Attachments';
 import { MAX_PRESENTATION_BYTES } from '../services/OfficeLayoutReview';
 import { capturePaintedWebSurface, WIDGET_PAINT_STRIP } from '../services/WidgetSurface';
-import { Banner } from '../common/Widgets';
+import { noticeBanner } from '../common/Widgets';
 
 const HOST = 'resource://rawfile/office/preview.html';
 const CHUNK_SIZE = 192 * 1024;
@@ -461,7 +461,7 @@ export struct OfficePreview {
           .fontSize(Font.small).attributeModifier(Styles.input).maxLength(7).layoutWeight(1)
           .accessibilityText(t('颜色代码')).onChange((value: string) => this.updateSlideColor(value))
       }.width('100%')
-      if (!this.validSlideColor()) { Banner({ text: t('请输入 #RRGGBB 格式的颜色代码。') }) }
+      if (!this.validSlideColor()) { noticeBanner({ appearance: this.appearance, text: t('请输入 #RRGGBB 格式的颜色代码。') }) }
     }.padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.page }).width('100%')
   }
 
@@ -537,7 +537,7 @@ export struct OfficePreview {
 
   build() {
     Column() {
-      if (this.error) { Banner({ text: this.error }).width('100%') }
+      if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
       else {
         Stack() {
           Web({ src: HOST, controller: this.controller,

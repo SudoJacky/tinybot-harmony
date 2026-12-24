@@ -215,8 +215,10 @@ module.exports = async function completeBackup({ load, fs, nativePath, selectFil
   assert.equal(await vault.read(repairedProfile.balanceCredentialAlias), balanceKey);
   assert.equal(repaired.config.credentialAlias, repairedProfile.credentialAlias);
   assert.equal(repaired.threads.find(thread => thread.id === 'owner').modelRef.providerId, originalProfile.id);
-  assert.deepEqual({ ...repairedProfile, credentialAlias: originalProfile.credentialAlias,
-    balanceCredentialAlias: originalProfile.balanceCredentialAlias }, { ...originalProfile }, 'Repair changes only aliases');
+  const repairedSettings = structuredClone(repairedProfile);
+  repairedSettings.credentialAlias = originalProfile.credentialAlias;
+  repairedSettings.balanceCredentialAlias = originalProfile.balanceCredentialAlias;
+  assert.deepEqual(repairedSettings, structuredClone(originalProfile), 'Repair changes only aliases');
 
   // Existing endpoints under different IDs must bind imported cards to local services and mailboxes.
   const mergeTarget = context('/sandbox/complete-merge'); secrets.clear();

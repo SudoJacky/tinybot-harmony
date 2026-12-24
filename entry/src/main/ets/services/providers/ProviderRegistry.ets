@@ -1,3 +1,4 @@
+import { copyData } from '../../model/DataCopy';
 import { t } from '../../model/I18n';
 import { ModelMessage, ModelTurn, ToolDefinition } from '../../model/Agent';
 import { CONTENT_GUARD_REFUSAL } from '../../model/ContentGuard';
@@ -33,7 +34,7 @@ class BoundModel implements ModelSession {
     this.authorize = authorize;
     this.outputWords = outputWords;
     this.onDispatch = onDispatch;
-    this.origin = origin ? JSON.parse(JSON.stringify(origin)) as UsageOrigin : undefined;
+    this.origin = origin ? copyData(origin) : undefined;
     this.baseUrl = config.baseUrl;
     this.model = config.model;
     this.alias = config.credentialAlias;
@@ -57,7 +58,7 @@ class BoundModel implements ModelSession {
         if (message.previewScreenshot || message.imageInspection) { return message; }
         const photos = (message.attachments || []).filter((item) => !item.original && item.mime === 'image/jpeg');
         if (!photos.length) { return message; }
-        const copy = JSON.parse(JSON.stringify(message)) as ModelMessage;
+        const copy = copyData(message);
         copy.content += photos.map(attachmentContext).join('');
         if (this.images === false) {
           copy.attachments = message.attachments?.filter((item) => !photos.includes(item));
@@ -74,7 +75,7 @@ class BoundModel implements ModelSession {
     await this.authorize?.();
     const matcher = await this.outputWords?.();
     cancellation.check();
-    const origin: UsageOrigin = this.origin ? JSON.parse(JSON.stringify(this.origin)) as UsageOrigin : {};
+    const origin: UsageOrigin = this.origin ? copyData(this.origin) : {};
     if (options?.usagePurpose) { origin.purpose = options.usagePurpose; }
     if (options?.usageStep !== undefined) { origin.step = options.usageStep; }
     const answer = matcher ? new OutputWordGuard(matcher, onText) : undefined;

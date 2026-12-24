@@ -1,4 +1,4 @@
-import { Chevron, CHEVRON_SIZE, ChevronDirection } from './Chevron';
+import { chevronGlyph, CHEVRON_SIZE, ChevronDirection } from './Chevron';
 import { AppearanceStyle } from './AppearanceStyle';
 import { systemMaterialAttribute } from './MaterialAttributes';
 import { t } from '../model/I18n';
@@ -72,7 +72,7 @@ export struct IconButton {
           AnimatedIcon({ iconName: this.animatedIcon, iconSize: this.iconSize, tint: this.tint,
             interacting: !this.disabled && this.iconHovered, pressed: this.pressed(), selected: !this.disabled && this.animatedSelected })
         } else if (this.chevron) {
-          Chevron({ pointing: this.chevron, tint: this.tint })
+          chevronGlyph({ pointing: this.chevron, tint: this.tint })
         } else {
           SymbolGlyph(this.icon).fontSize(this.iconSize).fontColor([this.tint])
         }
@@ -102,23 +102,22 @@ export struct IconButton {
   }
 }
 
-@Component
-export struct SectionHeader {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop title: string = '';
-  @Prop caption: string = '';
+interface SectionHeaderOptions { appearance: AppearanceStyle; title: string; caption?: string; }
 
-  build() {
-    Column({ space: 2 }) {
-      Text(this.title).fontFamily(this.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
-      if (this.caption.length > 0) {
-        Text(this.caption).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(18).fontColor($r('app.color.text_tertiary'))
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 4, right: 4, top: Space.lg, bottom: Space.sm })
-  }
+@Builder
+export function sectionHeading($$: SectionHeaderOptions) {
+  Column({ space: 2 }) {
+    Text($$.title).fontFamily($$.appearance.fontFamily).fontSize(13).fontWeight(FontWeight.Medium)
+      .fontColor($r('app.color.text_secondary'))
+    if ($$.caption) {
+      Text($$.caption).fontFamily($$.appearance.fontFamily).fontSize(Font.caption).lineHeight(18).fontColor($r('app.color.text_tertiary'))
+    }
+  }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 4, right: 4, top: Space.lg, bottom: Space.sm })
 }
 
+// The card owns the trailing content slot. A global builder cannot accept a trailing closure.
 @Component
+// eslint-disable-next-line @performance/avoid-overusing-custom-component-check
 export struct GroupCard {
   @BuilderParam content: () => void;
 
@@ -129,25 +128,19 @@ export struct GroupCard {
   }
 }
 
-@Component
-export struct RowDivider {
-  inset: number = Space.lg;
-  build() {
-    Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: this.inset })
-  }
+@Builder
+export function rowDivider(inset: number = Space.lg) {
+  Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: inset })
 }
 
-@Component
-export struct SettingsGlyph {
-  @Prop icon: Resource;
-  @Prop tint: ResourceColor;
+interface SettingsGlyphOptions { icon: Resource; tint: ResourceColor; }
 
-  build() {
-    Stack() {
-      SymbolGlyph(this.icon).fontSize(18).fontColor([this.tint])
-    }.width(30).height(30).borderRadius(10).backgroundColor(gradientColor(this.tint, 0.11))
-      .accessibilityLevel('no-hide-descendants')
-  }
+@Builder
+export function settingsGlyph($$: SettingsGlyphOptions) {
+  Stack() {
+    SymbolGlyph($$.icon).fontSize(18).fontColor([$$.tint])
+  }.width(30).height(30).borderRadius(10).backgroundColor(gradientColor($$.tint, 0.11))
+    .accessibilityLevel('no-hide-descendants')
 }
 
 // The trailing mark tells what a tap does: 'chevron' opens another page,
@@ -185,7 +178,7 @@ export struct NavRow {
   build() {
     Row({ space: Space.md }) {
       if (this.icon && this.iconTint && !this.image && !this.animatedIcon) {
-        SettingsGlyph({ icon: this.icon, tint: this.iconTint })
+        settingsGlyph({ icon: this.icon, tint: this.iconTint })
       } else if (this.image || this.icon || this.animatedIcon) {
         Stack() {
           if (this.animatedIcon) {
@@ -227,11 +220,10 @@ export struct NavRow {
       if (this.trailing === 'select') {
         SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.appearance.accent]).opacity(this.active ? 1 : 0)
       } else if (this.trailing === 'expand') {
-        Chevron({ pointing: 'down' })
-          .rotate({ angle: this.active ? 180 : 0 })
-          .animation(this.appearance.effectStrength > 0 ? { duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard } : null)
+        chevronGlyph({ pointing: 'down', angle: this.active ? 180 : 0,
+          animation: this.appearance.effectStrength > 0 ? { duration: IS_PC ? Motion.desktop : Motion.fast, curve: Motion.standard } : null })
       } else if (!this.accent) {
-        Chevron({ pointing: 'right' })
+        chevronGlyph({ pointing: 'right' })
       }
     }
     .id(this.compId).width('100%').constraintSize({ minHeight: 56 }).padding({ left: Space.lg, right: Space.lg, top: 10, bottom: 10 })
@@ -258,88 +250,85 @@ export struct NavRow {
   }
 }
 
-@Component
-export struct SwitchRow {
-  @Prop iconTint: ResourceColor | undefined = undefined;
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop title: string = '';
-  @Prop titleFont: string = '';
-  @Prop subtitle: string = '';
-  @Prop isOn: boolean = false;
-  @Prop disabled: boolean = false;
-  @Prop highlighted: boolean = false;
+interface SwitchRowOptions {
+  appearance: AppearanceStyle;
+  title: string;
+  titleFont?: string;
+  subtitle?: string;
   icon?: Resource;
-  compId: string = '';
-  onChange: (value: boolean) => void = () => {};
-
-  build() {
-    Row({ space: Space.md }) {
-      if (this.icon && this.iconTint) {
-        SettingsGlyph({ icon: this.icon, tint: this.iconTint })
-      } else if (this.icon) {
-        Stack() {
-          SymbolGlyph(this.icon).fontSize(20).fontColor([$r('app.color.text_secondary')])
-        }.width(28).height(28).accessibilityLevel('no-hide-descendants')
-      }
-      Column({ space: 3 }) {
-        Text(this.title).fontFamily(this.titleFont || this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
-        if (this.subtitle.length > 0) {
-          Text(this.subtitle).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(17).fontColor($r('app.color.text_secondary'))
-        }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      LiquidToggle({ isOn: this.isOn, disabled: this.disabled, label: this.title, compId: this.compId,
-        onChange: (value: boolean) => this.onChange(value) })
-    }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: Space.lg, right: Space.md, top: 10, bottom: 10 })
-    .backgroundColor(this.highlighted ? this.appearance.accentTint : Color.Transparent)
-    .opacity(this.disabled ? 0.4 : 1)
-  }
+  iconTint?: ResourceColor;
+  isOn: boolean;
+  disabled?: boolean;
+  highlighted?: boolean;
+  compId?: string;
+  onChange: (value: boolean) => void;
 }
 
-@Component
-export struct FieldError {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop text: string = '';
-  @Prop compId: string = '';
-
-  build() {
-    if (this.text) {
-      Text(this.text).id(this.compId).width('100%').fontFamily(this.appearance.fontFamily)
-        .fontSize(Font.caption).lineHeight(18).fontColor($r('app.color.danger')).margin({ top: Space.xs })
+@Builder
+export function settingsSwitch($$: SwitchRowOptions) {
+  Row({ space: Space.md }) {
+    if ($$.icon && $$.iconTint) {
+      settingsGlyph({ icon: $$.icon, tint: $$.iconTint })
+    } else if ($$.icon) {
+      Stack() {
+        SymbolGlyph($$.icon).fontSize(20).fontColor([$r('app.color.text_secondary')])
+      }.width(28).height(28).accessibilityLevel('no-hide-descendants')
     }
+    Column({ space: 3 }) {
+      Text($$.title).fontFamily($$.titleFont || $$.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
+      if ($$.subtitle) {
+        Text($$.subtitle).fontFamily($$.appearance.fontFamily).fontSize(Font.caption).lineHeight(17)
+          .fontColor($r('app.color.text_secondary'))
+      }
+    }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    LiquidToggle({ isOn: $$.isOn, disabled: !!$$.disabled, label: $$.title, compId: $$.compId ?? '',
+      onChange: (value: boolean) => $$.onChange(value) })
+  }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: Space.lg, right: Space.md, top: 10, bottom: 10 })
+  .backgroundColor($$.highlighted ? $$.appearance.accentTint : Color.Transparent)
+  .opacity($$.disabled ? 0.4 : 1)
+}
+
+interface FieldErrorOptions { text: string; compId: string; appearance: AppearanceStyle; }
+
+@Builder
+export function fieldErrorText($$: FieldErrorOptions) {
+  if ($$.text) {
+    Text($$.text).id($$.compId).width('100%').fontFamily($$.appearance.fontFamily)
+      .fontSize(Font.caption).lineHeight(18).fontColor($r('app.color.danger')).margin({ top: Space.xs })
   }
 }
 
 // Inline status message with an optional action, e.g. save failures.
-@Component
-export struct Banner {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop text: string = '';
-  @Prop danger: boolean = true;
-  @Prop actionLabel: string = '';
-  @Prop actionEnabled: boolean = true;
-  compId: string = '';
-  actionId: string = '';
-  // Glyph for neutral banners; danger banners always use the alert mark.
-  icon: Resource = $r('sys.symbol.archivebox');
-  onAction: () => void = () => {};
+interface BannerOptions {
+  appearance: AppearanceStyle;
+  text: string;
+  danger?: boolean;
+  icon?: Resource;
+  compId?: string;
+  margin?: Margin;
+  actionLabel?: string;
+  actionId?: string;
+  actionEnabled?: boolean;
+  onAction?: () => void;
+}
 
-  build() {
-    Row({ space: Space.sm }) {
-      SymbolGlyph(this.danger ? $r('sys.symbol.exclamationmark_circle') : this.icon).fontSize(18)
-        .fontColor([this.danger ? $r('app.color.danger') : $r('app.color.text_secondary')])
-      Text(this.text).fontFamily(this.appearance.fontFamily).id(this.compId).fontSize(13).lineHeight(19).layoutWeight(1)
-        .fontColor(this.danger ? $r('app.color.danger') : $r('app.color.text_primary'))
-      if (this.actionLabel.length > 0) {
-        Button(this.actionLabel).fontFamily(this.appearance.fontFamily).id(this.actionId).attributeModifier(Btn.textSmall)
-          .enabled(this.actionEnabled).onClick(() => this.onAction())
-      }
+@Builder
+export function noticeBanner($$: BannerOptions) {
+  Row({ space: Space.sm }) {
+    SymbolGlyph($$.danger !== false ? $r('sys.symbol.exclamationmark_circle') : $$.icon ?? $r('sys.symbol.archivebox')).fontSize(18)
+      .fontColor([$$.danger !== false ? $r('app.color.danger') : $r('app.color.text_secondary')])
+    Text($$.text).fontFamily($$.appearance.fontFamily).id($$.compId).fontSize(13).lineHeight(19).layoutWeight(1)
+      .fontColor($$.danger !== false ? $r('app.color.danger') : $r('app.color.text_primary'))
+    if ($$.actionLabel && $$.onAction) {
+      Button($$.actionLabel).fontFamily($$.appearance.fontFamily).id($$.actionId).attributeModifier(Btn.textSmall)
+        .enabled($$.actionEnabled !== false).onClick($$.onAction)
     }
-    .width('100%').padding({ left: Space.md, right: Space.xs, top: 6, bottom: 6 }).constraintSize({ minHeight: 44 })
-    .borderRadius(Radius.md)
-    .backgroundColor(this.danger ? $r('app.color.danger_container') : $r('app.color.surface_variant'))
-    .transition(this.appearance.effectStrength > 0 ? (IS_PC ?
-      TransitionEffect.OPACITY.animation({ duration: Motion.desktop, curve: Motion.standard }) : Motion.rise()) : TransitionEffect.IDENTITY)
   }
+  .width('100%').margin($$.margin ?? 0).padding({ left: Space.md, right: Space.xs, top: 6, bottom: 6 }).constraintSize({ minHeight: 44 })
+  .borderRadius(Radius.md)
+  .backgroundColor($$.danger !== false ? $r('app.color.danger_container') : $r('app.color.surface_variant'))
+  .transition($$.appearance.effectStrength > 0 ? (IS_PC ?
+    TransitionEffect.OPACITY.animation({ duration: Motion.desktop, curve: Motion.standard }) : Motion.rise()) : TransitionEffect.IDENTITY)
 }
 
 // Sticky footer for primary actions on form pages.
@@ -365,42 +354,44 @@ export struct BottomBar {
 }
 
 // Centered placeholder for empty lists.
-@Component
-export struct EmptyState {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop icon: Resource = $r('sys.symbol.doc_text');
-  @Prop title: string = '';
-  @Prop caption: string = '';
-  @Prop compact: boolean = false;
-  @Prop actionLabel: string = '';
-  actionId: string = '';
-  onAction: () => void = () => {};
+interface EmptyStateOptions {
+  appearance: AppearanceStyle;
+  title: string;
+  icon?: Resource;
+  caption?: string;
+  compact?: boolean;
+  actionLabel?: string;
+  actionId?: string;
+  onAction?: () => void;
   animatedIcon?: AnimatedIconName;
+  compId?: string;
+  transition?: TransitionEffect;
+}
 
-  build() {
-    Column({ space: Space.sm }) {
-      Stack() {
-        if (this.animatedIcon) {
-          AnimatedIcon({ iconName: this.animatedIcon, iconSize: this.compact ? 20 : 24, tint: $r('app.color.text_secondary') })
-        } else {
-          SymbolGlyph(this.icon).fontSize(this.compact ? 20 : 24).fontColor([$r('app.color.text_secondary')])
-        }
-      }.width(this.compact ? 40 : 48).height(this.compact ? 40 : 48).borderRadius(Radius.xl)
-        .backgroundColor($r('app.color.surface_variant'))
-        .accessibilityLevel('no-hide-descendants')
-      Text(this.title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
-        .textAlign(TextAlign.Center).fontColor($r('app.color.text_primary'))
-      if (this.caption) {
-        Text(this.caption).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(19).textAlign(TextAlign.Center)
-          .fontColor($r('app.color.text_secondary')).constraintSize({ maxWidth: 320 })
+@Builder
+export function emptyState($$: EmptyStateOptions) {
+  Column({ space: Space.sm }) {
+    Stack() {
+      if ($$.animatedIcon) {
+        AnimatedIcon({ iconName: $$.animatedIcon, iconSize: $$.compact ? 20 : 24, tint: $r('app.color.text_secondary') })
+      } else {
+        SymbolGlyph($$.icon ?? $r('sys.symbol.doc_text')).fontSize($$.compact ? 20 : 24).fontColor([$r('app.color.text_secondary')])
       }
-      if (this.actionLabel) {
-        Button(this.actionLabel).id(this.actionId).attributeModifier(Btn.tonal).margin({ top: Space.xs })
-          .onClick(() => this.onAction())
-      }
-    }.width('100%').padding({ left: Space.xl, right: Space.xl,
-      top: this.compact ? Space.md : 56, bottom: this.compact ? Space.md : 56 })
-  }
+    }.width($$.compact ? 40 : 48).height($$.compact ? 40 : 48).borderRadius(Radius.xl)
+      .backgroundColor($r('app.color.surface_variant'))
+      .accessibilityLevel('no-hide-descendants')
+    Text($$.title).fontFamily($$.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+      .textAlign(TextAlign.Center).fontColor($r('app.color.text_primary'))
+    if ($$.caption) {
+      Text($$.caption).fontFamily($$.appearance.fontFamily).fontSize(13).lineHeight(19).textAlign(TextAlign.Center)
+        .fontColor($r('app.color.text_secondary')).constraintSize({ maxWidth: 320 })
+    }
+    if ($$.actionLabel && $$.onAction) {
+      Button($$.actionLabel).id($$.actionId).attributeModifier(Btn.tonal).margin({ top: Space.xs })
+        .onClick($$.onAction)
+    }
+  }.width('100%').id($$.compId).transition($$.transition).padding({ left: Space.xl, right: Space.xl,
+    top: $$.compact ? Space.md : 56, bottom: $$.compact ? Space.md : 56 })
 }
 
 const SEGMENT_TRACK_INSET: number = 3;
@@ -650,54 +641,40 @@ export struct ThinkingLine {
 }
 
 // Rounded-square symbol used as the leading visual of cards and rows.
-@Component
-export struct IconBadge {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop icon: Resource = $r('sys.symbol.doc_text');
-  @Prop tint?: ResourceColor;
-  @Prop fill?: ResourceColor;
-  diameter: number = 36;
+interface IconBadgeOptions {
+  appearance: AppearanceStyle;
+  icon: Resource;
+  diameter: number;
+  tint?: ResourceColor;
+  fill?: ResourceColor;
   animatedIcon?: AnimatedIconName;
+}
 
-  build() {
-    Column() {
-      if (this.animatedIcon) {
-        AnimatedIcon({ iconName: this.animatedIcon, iconSize: Math.round(this.diameter * 0.55), tint: this.tint || this.appearance.accent })
-      } else {
-        SymbolGlyph(this.icon).fontSize(Math.round(this.diameter * 0.55)).fontColor([this.tint || this.appearance.accent]).accessibilityLevel('no')
-      }
-    }.width(this.diameter).height(this.diameter).borderRadius(Math.round(this.diameter * 0.3))
-    .justifyContent(FlexAlign.Center).backgroundColor(this.fill || this.appearance.accentContainer)
-  }
+@Builder
+export function iconBadge($$: IconBadgeOptions) {
+  Column() {
+    if ($$.animatedIcon) {
+      AnimatedIcon({ iconName: $$.animatedIcon, iconSize: Math.round($$.diameter * 0.55), tint: $$.tint || $$.appearance.accent })
+    } else {
+      SymbolGlyph($$.icon).fontSize(Math.round($$.diameter * 0.55)).fontColor([$$.tint || $$.appearance.accent]).accessibilityLevel('no')
+    }
+  }.width($$.diameter).height($$.diameter).borderRadius(Math.round($$.diameter * 0.3))
+  .justifyContent(FlexAlign.Center).backgroundColor($$.fill || $$.appearance.accentContainer)
 }
 
 // Small status pill, e.g. "仅本对话" / "OAuth" / "失败".
-@Component
-export struct Tag {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop text: string = '';
-  @Prop strong: boolean = false;
-  @Prop danger: boolean = false;
-
-  build() {
-    Text(this.text).fontFamily(this.appearance.fontFamily).fontSize(11).height(20).padding({ left: 8, right: 8 }).borderRadius(10).maxLines(1)
-      .fontColor(this.danger ? $r('app.color.danger') : this.strong ? this.appearance.onAccentContainer : $r('app.color.text_secondary'))
-      .backgroundColor(this.danger ? $r('app.color.danger_container') : this.strong ? this.appearance.accentContainer : $r('app.color.surface_variant'))
-  }
+interface TagOptions {
+  appearance: AppearanceStyle;
+  text: string;
+  strong?: boolean;
+  danger?: boolean;
+  margin?: Margin;
 }
 
-// Headline number with a caption, laid out in rows of equal-width tiles.
-@Component
-export struct StatTile {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop value: string = '';
-  @Prop label: string = '';
-
-  build() {
-    Column({ space: 2 }) {
-      Text(this.value).fontFamily(this.appearance.fontFamily).fontSize(20).fontWeight(FontWeight.Bold).maxLines(1).fontColor($r('app.color.text_primary'))
-      Text(this.label).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1).fontColor($r('app.color.text_secondary'))
-    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ left: 14, right: 10, top: 12, bottom: 12 })
-    .borderRadius(Radius.md).backgroundColor($r('app.color.surface'))
-  }
+@Builder
+export function statusTag($$: TagOptions) {
+  Text($$.text).fontFamily($$.appearance.fontFamily).fontSize(11).height(20).padding({ left: 8, right: 8 }).borderRadius(10)
+    .maxLines(1).margin($$.margin ?? 0)
+    .fontColor($$.danger ? $r('app.color.danger') : $$.strong ? $$.appearance.onAccentContainer : $r('app.color.text_secondary'))
+    .backgroundColor($$.danger ? $r('app.color.danger_container') : $$.strong ? $$.appearance.accentContainer : $r('app.color.surface_variant'))
 }

@@ -103,6 +103,17 @@ async function advance(ms) {
   const { Diagnostics } = load(path.join(root, 'main/ets/model/Diagnostics'));
   const { Fixture } = load(path.join(root, 'test/SessionService.test'));
   const logs = []; Diagnostics.start(); Diagnostics.configureLogSink(event => logs.push(event));
+  let scopeReleases = 0;
+  const stopObserving = NetworkTransfers.observe(async signal => {
+    if (scopeReleases) signal.cancel();
+    return async () => { scopeReleases++; };
+  });
+  const transfer = await NetworkTransfers.begin(new Cancellation());
+  await Promise.all([transfer.end(), transfer.end()]);
+  assert.equal(scopeReleases, 1, 'Overlapping cleanup paths must release exactly once');
+  await assert.rejects(NetworkTransfers.begin(new Cancellation()), RunCancelledError);
+  assert.equal(scopeReleases, 2, 'Cancellation during admission releases even before begin returns');
+  stopObserving();
   const ability = new EntryAbility(); ability.context = context;
   ability.onCreate({}, {});
   const resourcesFile = path.join(root, 'main/ets/services/NativeSessionService.ets');
@@ -123,8 +134,8 @@ async function advance(ms) {
     prepareGeneration(f);
     const original = f.provider.stream.bind(f.provider);
     f.provider.stream = async (request, signal, ...args) => {
-      const end = await NetworkTransfers.begin(signal);
-      try { request.onDispatch?.(); return await original(request, signal, ...args); } finally { await end(); }
+      const transfer = await NetworkTransfers.begin(signal);
+      try { request.onDispatch?.(); return await original(request, signal, ...args); } finally { await transfer.end(); }
     };
     f.provider.respond = (_index, signal) => new Promise((resolve, reject) => {
       f.complete = (content = 'done', toolCalls = []) => resolve({ content, toolCalls });
@@ -300,11 +311,11 @@ async function advance(ms) {
   console.log('PASS unknown-length SSE expires at nine minutes without fake progress, lease renewal or request replay');
 
   f = await fixture(); ({ pending } = await send(f)); ability.onBackground(); await settle();
-  const secondSignal = new Cancellation(), endSecond = await NetworkTransfers.begin(secondSignal);
+  const secondSignal = new Cancellation(), secondTransfer = await NetworkTransfers.begin(secondSignal);
   f.complete(); await pending; await settle(); assert.equal(leases.size, 0, 'Session ending releases even an abandoned child scope');
   assert.equal(secondSignal.cancelled, true, 'Session teardown cancels independent child network signals');
   const releases = stopCalls;
-  await endSecond(); await endSecond(); assert.equal(leases.size, 0);
+  await secondTransfer.end(); await secondTransfer.end(); assert.equal(leases.size, 0);
   assert.equal(stopCalls, releases, 'Ending an abandoned child twice must not stop the native task again');
   console.log('PASS parallel request scopes and idempotent end callbacks do not lose native ownership');
 

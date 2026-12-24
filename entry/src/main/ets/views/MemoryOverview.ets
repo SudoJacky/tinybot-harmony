@@ -1,7 +1,7 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { Font, Motion, Radius, Space, gradientColor, shortTime } from '../common/Theme';
-import { Banner } from '../common/Widgets';
+import { noticeBanner } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { MEMORY_CHAR_LIMIT, memoryCharacters } from '../model/MemoryMaintenance';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
@@ -104,8 +104,7 @@ export struct MemoryOverview {
           .fontColor($r('app.color.text_secondary')).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.reviewSummary()).fontFamily(this.appearance.fontFamily).fontSize(13)
           .fontColor(this.app.latestMemoryReview?.memoryReview?.error ? $r('app.color.danger') : this.appearance.accent)
-        Chevron({ pointing: 'down', tint: $r('app.color.text_secondary'), subtle: true })
-          .rotate({ angle: this.expanded ? 180 : 0 })
+        chevronGlyph({ pointing: 'down', tint: $r('app.color.text_secondary'), subtle: true, angle: this.expanded ? 180 : 0 })
       }.id('memory-review-details').width('100%').constraintSize({ minHeight: 44 }).accessibilityGroup(true)
       .focusable(true).hoverEffect(this.desktop ? HoverEffect.Highlight : HoverEffect.None).borderRadius(Radius.sm)
       .onClick(() => this.toggleDetails())
@@ -124,8 +123,8 @@ export struct MemoryOverview {
         .transition(this.appearance.effectStrength > 0 ? TransitionEffect.OPACITY : TransitionEffect.IDENTITY)
       }
       if (this.app.latestMemoryReview?.memoryReview?.error) {
-        Banner({ text: this.app.latestMemoryReview?.memoryReview?.error || '', compId: 'memory-review-error' })
-          .margin({ bottom: Space.md })
+        noticeBanner({ appearance: this.appearance, text: this.app.latestMemoryReview?.memoryReview?.error || '',
+          compId: 'memory-review-error', margin: { bottom: Space.md } })
       }
     }.width('100%').padding({ left: 16, right: 16 })
   }

@@ -1,7 +1,7 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { Btn, Font, Space, Styles, protocolName } from '../common/Theme';
-import { Banner, BottomBar, GroupCard, NavRow, RowDivider } from '../common/Widgets';
+import { noticeBanner, BottomBar, GroupCard, NavRow, rowDivider } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { IMAGE_PROTOCOLS, isImageProtocol } from '../model/ProviderEndpoint';
 import { ImageGenerationConfig, ImageGenerationDraft, ProviderProfile, imageGenerationDraft, imageModelsForProtocol,
@@ -90,7 +90,7 @@ export struct ImageGenerationPanel {
                   .value(this.choices()[this.selectedIndex()] || t('所选模型不可用'))
                   .onSelect((index: number) => this.chooseProvider(this.providers()[index - 1]))
               }.padding(Space.md).width('100%')
-              RowDivider()
+              rowDivider()
               NavRow({ title: t('添加模型服务'), compId: 'image-add-provider', icon: $r('sys.symbol.plus'), accent: true,
                 disabled: this.locked(), onTap: () => this.addProvider() })
             }
@@ -124,7 +124,9 @@ export struct ImageGenerationPanel {
       }.width('100%').layoutWeight(1).align(Alignment.Top)
       BottomBar() {
         Column({ space: Space.sm }) {
-          if (this.error || this.app.saveError) { Banner({ text: this.error || this.app.saveError, compId: 'image-save-error' }) }
+          if (this.error || this.app.saveError) {
+            noticeBanner({ appearance: this.appearance, text: this.error || this.app.saveError, compId: 'image-save-error' })
+          }
           Button(this.saving ? t('正在保存…') : t('保存')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.primary).width('100%')
             .enabled(!this.locked() && (!this.providerId || (!!this.selectedProvider() && isImageProtocol(this.protocol) && !!this.modelId.trim())))
             .id('save-image-settings').onClick(() => this.save())

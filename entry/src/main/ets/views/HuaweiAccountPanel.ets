@@ -1,7 +1,7 @@
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
-import { Banner, GroupCard, NavRow, RowDivider } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, rowDivider } from '../common/Widgets';
 import { Btn, Font, Motion, Space } from '../common/Theme';
 import { t } from '../model/I18n';
 import { HuaweiAccount } from '../services/HuaweiAccount';
@@ -25,7 +25,7 @@ export struct HuaweiAccountPanel {
         Text(this.account.signedIn ? t('已登录华为账号') : t('登录华为账号'))
           .fontFamily(this.appearance.fontFamily).fontSize(Font.title).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary')).id('huawei-account-status')
-        if (this.account.error) { Banner({ text: this.account.error, compId: 'huawei-account-error' }) }
+        if (this.account.error) { noticeBanner({ appearance: this.appearance, text: this.account.error, compId: 'huawei-account-error' }) }
         if (this.account.signedIn) {
           Button(t('退出登录')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.tonal)
             .id('huawei-account-signout').width('100%').enabled(!this.account.busy && !this.taskBusy)
@@ -35,7 +35,7 @@ export struct HuaweiAccountPanel {
         GroupCard() {
           Column() {
             NavRow({ title: t('用户协议'), icon: $r('sys.symbol.doc_plaintext'), compId: 'account-user-agreement', onTap: () => this.onSupport('terms') })
-            RowDivider()
+            rowDivider()
             NavRow({ title: t('隐私政策'), icon: $r('sys.symbol.lock'), compId: 'account-privacy-policy', onTap: () => this.onSupport('privacy') })
           }
         }
@@ -63,7 +63,7 @@ export struct HuaweiAccountPanel {
         t('登录后即可使用 AI 生成功能。'))
         .fontFamily(this.appearance.fontFamily).fontSize(14).lineHeight(21).fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Center).width('100%').padding({ left: 8, right: 8 })
-      if (this.account.error) { Banner({ text: this.account.error, compId: 'huawei-account-error' }) }
+      if (this.account.error) { noticeBanner({ appearance: this.appearance, text: this.account.error, compId: 'huawei-account-error' }) }
       Row({ space: 10 }) {
         Checkbox().id('huawei-account-consent').select(this.agreed).selectedColor(this.appearance.accent)
           .enabled(!this.account.busy).accessibilityText(t('我已阅读并同意用户协议'))

@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { ToolCall, ToolDefinition, ToolProperty } from '../model/Agent';
 import { AgentTools } from './AgentLoop';
 import { ToolFailure, ToolFailureDetails, parseToolArguments } from '../model/ToolFailure';
@@ -202,7 +203,7 @@ export class LifePanelTools implements AgentTools {
       const inputs = reconcilePanelInputs(spec.inputs, previous?.inputs || {});
       const retained = previous && !args.replaceData ? previous.data : spec.data;
       // Validate retained data too: changing a view must not silently replace its live snapshot.
-      const candidate = JSON.parse(JSON.stringify(spec)) as PanelSpec; candidate.data = retained;
+      const candidate = copyData(spec); candidate.data = retained;
       parsePanelSpec(JSON.stringify(candidate));
       stage = 'source';
       const testedData = args.checkSource === false ? retained : await repository.probe(spec, id, retained, inputs, cancellation);

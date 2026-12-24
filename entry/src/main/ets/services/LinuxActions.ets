@@ -89,7 +89,8 @@ export class LinuxActions {
     const args = actionInputs(action, inputs);
     signal.check();
     if (review) {
-      await review(action, args, signal);
+      const approval: Promise<void> = review(action, args, signal);
+      await approval;
       signal.check();
     }
     const checkAccess = (): void => {

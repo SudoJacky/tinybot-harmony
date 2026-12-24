@@ -56,7 +56,7 @@ class ViewPU {
 }
 const noop = new Proxy({}, { get: () => () => {} });
 const globals = { exports: {}, ViewPU, ObservedObject: { GetRawObject: value => value }, t: key => key, Motion: {}, Space: {}, Btn: {}, AppMaterials: {}, IS_PC: false,
-  IconButton: class {}, Chevron: class {}, SymbolGlyphModifier: class { fontColor() { return this; } }, Context: noop,
+  IconButton: class {}, chevronGlyph() {}, SymbolGlyphModifier: class { fontColor() { return this; } }, Context: noop,
   HoverEffect: { None: 'none', Highlight: 'highlight' }, HitTestMode: { None: 'none' }, ShadowStyle: { OUTER_DEFAULT_SM: 'raised' },
   TransitionEffect: { OPACITY: { animation() { return this; } } },
   ListItemGroup: { create(options) { if (initial) { groups.add(current); options.header(); } }, pop() {} },

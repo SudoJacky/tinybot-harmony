@@ -4,7 +4,7 @@ import { BASIC_FILE_TOOLS, OPTIONAL_TOOL_NAMES, TOOL_CAPABILITIES, ToolCapabilit
 import { toolTitle, toolGroupTitle, toolCapabilityDescription } from '../model/ToolPresentation';
 import { toolEnabled } from '../model/AgentMode';
 import { ChatViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
-import { GroupCard, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
+import { GroupCard, rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
 import { Btn, Font, Space } from '../common/Theme';
 
 @Component
@@ -35,19 +35,20 @@ export struct CustomToolsPanel {
             .padding({ left: Space.sm, right: Space.sm }).enabled(this.editable() && this.enabledCount() > 0)
             .onClick(() => { this.app.setDisabledTools(OPTIONAL_TOOL_NAMES); })
         }.id('tool-capabilities-toolbar').width('100%').padding({ left: Space.md, right: Space.md, top: Space.sm })
-        SectionHeader({ title: t('基础文件工具') })
+        sectionHeading({ appearance: this.appearance, title: t('基础文件工具') })
         GroupCard() {
           Text(BASIC_FILE_TOOLS.map((name) => toolTitle(name)).join('、')).fontFamily(this.appearance.fontFamily)
             .fontSize(Font.caption).lineHeight(20).fontColor($r('app.color.text_secondary'))
             .width('100%').padding(Space.md)
         }
         ForEach(['research', 'execution', 'delivery', 'extensions'], (section: string) => {
-          SectionHeader({ title: toolGroupTitle(section) })
+          sectionHeading({ appearance: this.appearance, title: toolGroupTitle(section) })
           GroupCard() {
             Column() {
               ForEach(TOOL_CAPABILITIES.filter((capability) => capability.section === section), (capability: ToolCapability, index: number) => {
-                if (index > 0) { RowDivider() }
-                SwitchRow({ title: toolGroupTitle(capability.id), subtitle: toolCapabilityDescription(capability.id),
+                if (index > 0) { rowDivider() }
+                settingsSwitch({ appearance: this.appearance, title: toolGroupTitle(capability.id),
+                  subtitle: toolCapabilityDescription(capability.id),
                   compId: 'custom-capability-' + capability.id, isOn: this.isEnabled(capability),
                   disabled: !this.editable(),
                   onChange: (enabled: boolean) => { this.app.setToolEnabled(capability.tools[0], enabled); } })

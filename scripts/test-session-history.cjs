@@ -9,6 +9,27 @@ const { mergeDeviceData, deviceData } = createEtsLoader({
   decorators: true, kits: { '@kit.ArkTS': {}, '@kit.CryptoArchitectureKit': {} }
 })('model/DeviceMerge');
 
+test('snapshots detach nested records and retain the persisted shape of optional data', () => {
+  const { copyData } = load('model/DataCopy');
+  const attachment = { name: 'one.txt', preview: undefined };
+  const custom = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"value":1}}');
+  const source = {
+    messages: [{ content: '大段消息'.repeat(65536), attachments: [attachment] }],
+    draft: attachment, optional: undefined, empty: null, slots: [, undefined, null, NaN, Infinity, -0], custom
+  };
+  const snapshot = copyData(source);
+  assert.deepEqual(structuredClone(snapshot), JSON.parse(JSON.stringify(source)));
+  assert.equal(snapshot.custom.polluted, undefined);
+  assert.equal(Object.hasOwn(snapshot.custom, '__proto__'), true);
+  snapshot.custom.__proto__.polluted = false;
+  snapshot.messages[0].attachments[0].name = 'two.txt';
+  snapshot.messages.push({ content: 'another message' });
+  assert.equal(custom.__proto__.polluted, true);
+  assert.equal(attachment.name, 'one.txt');
+  assert.equal(snapshot.draft.name, 'one.txt');
+  assert.equal(source.messages.length, 1);
+});
+
 function library(count = 12, length = 64) {
   const data = seed();
   data.threads = Array.from({ length: count }, (_, i) => ({

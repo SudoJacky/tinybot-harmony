@@ -1,4 +1,5 @@
-import { Chevron } from '../common/Chevron';
+import { copyData } from '../model/DataCopy';
+import { chevronGlyph } from '../common/Chevron';
 import { PageStyles } from '../common/PageStyles';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -8,12 +9,20 @@ import { reasoningEfforts, reasoningEffortName } from '../model/ReasoningEffort'
 import { AssistantOptions, ModelCapability, defaultAssistantOptions } from '../model/AssistantOptions';
 import { mergeSavedConfiguration } from '../model/SavedConfiguration';
 import { ModelReference, providerModelLimits } from '../model/ProviderProfiles';
-import { ProductivityData } from '../model/Productivity';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Btn, Font, Space } from '../common/Theme';
-import { Banner, BottomBar, EmptyState, GroupCard, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, GroupCard, rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
 
 type DedicatedModel = 'memory' | 'title' | 'teamWorker';
+
+interface ModelChoice {
+  title: string;
+  subtitle?: string;
+  options: string[];
+  selected: number;
+  selectable?: boolean;
+  onSelect: (index: number) => void;
+}
 
 @Component
 export struct ModelSettingsPanel {
@@ -26,7 +35,7 @@ export struct ModelSettingsPanel {
   @State private reasoning: string = 'default';
   @State private contextWindow: string = '';
   @State private error: string = '';
-  aboutToAppear(): void { this.options = JSON.parse(JSON.stringify(this.app.productivity.options || defaultAssistantOptions())) as AssistantOptions; this.loadCapability(); }
+  aboutToAppear(): void { this.options = copyData(this.app.productivity.options || defaultAssistantOptions()); this.loadCapability(); }
   private choices(): string[] { return [t("跟随当前模型")].concat(this.app.modelChoices.map((item) => item.providerName + ' · ' + (item.alias || item.modelId))); }
   private reference(index: number): ModelReference | undefined { const item = this.app.modelChoices[index - 1]; return item ? { providerId: item.providerId, modelId: item.modelId } : undefined; }
   private efforts(): string[] {
@@ -56,7 +65,7 @@ export struct ModelSettingsPanel {
     return context.estimated ? t('自动估算（{0}）', [context.window]) : t('自动（{0}）', [context.window]);
   }
   private async save(): Promise<void> {
-    this.error = ''; const extras = JSON.parse(JSON.stringify(this.app.productivity)) as ProductivityData;
+    this.error = ''; const extras = copyData(this.app.productivity);
     const reference = this.reference(this.capabilityIndex + 1);
     if (reference) {
       const capability: ModelCapability = { providerId: reference.providerId, modelId: reference.modelId, images: this.images,
@@ -71,7 +80,7 @@ export struct ModelSettingsPanel {
     else { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("模型设置已保存") }); }
   }
   private setDedicatedModel(kind: DedicatedModel, index: number): void {
-    const options = JSON.parse(JSON.stringify(this.options)) as AssistantOptions;
+    const options = copyData(this.options);
     const reference = this.reference(index);
     if (kind === 'memory') { options.memory = reference; }
     else if (kind === 'title') { options.title = reference; }
@@ -80,54 +89,89 @@ export struct ModelSettingsPanel {
   }
 
   @Builder
+  choiceMenu(choice: ModelChoice) {
+    Menu() {
+      ForEach(choice.options, (label: string, index: number) => {
+        MenuItem(materialMenuContent({ label: label, selected: index === choice.selected }))
+          .selected(index === choice.selected).onClick(() => choice.onSelect(index))
+      }, (label: string, index: number) => index + label)
+    }
+  }
+
+  @Builder
+  modelChoiceRow($$: ModelChoice) {
+    Row({ space: Space.md }) {
+      Column({ space: 3 }) {
+        Text($$.title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
+        if ($$.subtitle) {
+          Text($$.subtitle).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(17)
+            .fontColor($r('app.color.text_secondary'))
+        }
+      }.alignItems(HorizontalAlign.Start).flexShrink(0).constraintSize({ maxWidth: '55%' })
+      Text($$.selected < 0 ? t('所选模型不可用') : $$.options[$$.selected] || $$.options[0] || '')
+        .fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(2).textAlign(TextAlign.End).layoutWeight(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontColor($$.selected < 0 ? $r('app.color.danger') : $$.selected > 0 ? this.appearance.accent : $r('app.color.text_tertiary'))
+      chevronGlyph({ pointing: 'down' })
+    }
+    .width('100%').constraintSize({ minHeight: 56 }).padding({ left: Space.lg, right: Space.lg, top: 10, bottom: 10 })
+    .opacity($$.selectable !== false ? 1 : 0.4).enabled($$.selectable !== false)
+    .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor(Color.Transparent) } })
+    .bindMenu(this.choiceMenu($$), { systemMaterial: this.appearance.menu, mask: false })
+  }
+
+  @Builder
   settingsTab() {
     Column() {
       Scroll() {
         Column() {
-          SectionHeader({ title: t("专用模型") })
+          sectionHeading({ appearance: this.appearance, title: t("专用模型") })
           GroupCard() {
             Column() {
-              ModelChoiceRow({ title: t("记忆整理"), options: this.choices(), selected: this.chosen(this.options.memory),
+              this.modelChoiceRow({ title: t("记忆整理"), options: this.choices(), selected: this.chosen(this.options.memory),
                 onSelect: (index: number) => this.setDedicatedModel('memory', index) })
-              RowDivider()
-              ModelChoiceRow({ title: t('会话起名'), options: this.choices(), selected: this.chosen(this.options.title),
+              rowDivider()
+              this.modelChoiceRow({ title: t('会话起名'), options: this.choices(), selected: this.chosen(this.options.title),
                 onSelect: (index: number) => this.setDedicatedModel('title', index) })
-              RowDivider()
-              ModelChoiceRow({ title: t('子智能体默认模型'), subtitle: t('新建子会话可使用此模型，继承父会话上下文时沿用父会话模型。'),
+              rowDivider()
+              this.modelChoiceRow({ title: t('子智能体默认模型'), subtitle: t('新建子会话可使用此模型，继承父会话上下文时沿用父会话模型。'),
                 options: this.choices(), selected: this.chosen(this.options.teamWorker),
                 onSelect: (index: number) => this.setDedicatedModel('teamWorker', index) })
             }
           }
-          SectionHeader({ title: t('子智能体') })
+          sectionHeading({ appearance: this.appearance, title: t('子智能体') })
           GroupCard() {
             Column() {
-              ModelChoiceRow({ title: t('最大委派深度'), options: ['0', '1', '2', '3', '4'], selected: this.options.subagentDepth ?? 1,
+              this.modelChoiceRow({ title: t('最大委派深度'), options: ['0', '1', '2', '3', '4'], selected: this.options.subagentDepth ?? 1,
                 onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
                   this.options.subagentDepth = index; } })
-              RowDivider()
-              ModelChoiceRow({ title: t('子智能体并发上限'), options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16'],
+              rowDivider()
+              this.modelChoiceRow({ title: t('子智能体并发上限'),
+                options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16'],
                 selected: (this.options.maxActiveSubagents ?? 8) - 1,
                 onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
                   this.options.maxActiveSubagents = index + 1; } })
             }
           }
-          SectionHeader({ title: t("模型能力") })
+          sectionHeading({ appearance: this.appearance, title: t("模型能力") })
           if (this.app.modelChoices.length) {
             GroupCard() {
               Column() {
-                ModelChoiceRow({ title: t("模型"), options: this.choices().slice(1), selected: this.capabilityIndex,
+                this.modelChoiceRow({ title: t("模型"), options: this.choices().slice(1), selected: this.capabilityIndex,
                   onSelect: (index: number) => { this.capabilityIndex = index; this.loadCapability(); } })
-                RowDivider()
-                SwitchRow({ title: t("支持图片输入"), compId: 'capability-images', isOn: this.images, onChange: (value) => { this.images = value; } })
-                RowDivider()
-                SwitchRow({ title: t("请求流式用量"), subtitle: t("适用于支持 stream_options 的 Chat Completions 服务。"), compId: 'capability-usage',
+                rowDivider()
+                settingsSwitch({ appearance: this.appearance, title: t("支持图片输入"), compId: 'capability-images',
+                  isOn: this.images, onChange: (value) => { this.images = value; } })
+                rowDivider()
+                settingsSwitch({ appearance: this.appearance, title: t("请求流式用量"),
+                  subtitle: t("适用于支持 stream_options 的 Chat Completions 服务。"), compId: 'capability-usage',
                   isOn: this.usage, onChange: (value) => { this.usage = value; } })
-                RowDivider()
-                ModelChoiceRow({ title: t("推理强度"), subtitle: this.supportsReasoning() ? '' : t('当前模型使用服务默认设置'),
+                rowDivider()
+                this.modelChoiceRow({ title: t("推理强度"), subtitle: this.supportsReasoning() ? '' : t('当前模型使用服务默认设置'),
                   options: this.efforts().map((value) => reasoningEffortName(value)),
                   selected: Math.max(0, this.efforts().indexOf(this.reasoning)), selectable: this.supportsReasoning(),
                   onSelect: (index: number) => { this.reasoning = this.efforts()[index]; } })
-                RowDivider()
+                rowDivider()
                 Row({ space: Space.md }) {
                   Text(t("上下文窗口")).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
                   TextInput({ text: this.contextWindow, placeholder: this.contextPlaceholder() }).fontFamily(this.appearance.fontFamily).id('capability-context').type(InputType.Number)
@@ -140,10 +184,11 @@ export struct ModelSettingsPanel {
             }
           } else {
             GroupCard() {
-              EmptyState({ icon: $r('sys.symbol.cloud'), title: t("还没有可用的模型"), caption: t("先在“设置 › 模型与服务”中添加并启用服务。") })
+              emptyState({ appearance: this.appearance, icon: $r('sys.symbol.cloud'), title: t("还没有可用的模型"),
+                caption: t("先在“设置 › 模型与服务”中添加并启用服务。") })
             }
           }
-          if (this.error) { Banner({ text: this.error }).margin({ top: Space.md }) }
+          if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, margin: { top: Space.md } }) }
         }.width('100%').padding({ left: Space.page, right: Space.page, bottom: Space.lg })
       }.layoutWeight(1).scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).align(Alignment.Top)
       BottomBar() {
@@ -154,45 +199,4 @@ export struct ModelSettingsPanel {
   }
 
   build() { this.settingsTab() }
-}
-
-@Component
-struct ModelChoiceRow {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop title: string = '';
-  @Prop subtitle: string = '';
-  @Prop options: string[] = [];
-  @Prop selected: number = 0;
-  @Prop selectable: boolean = true;
-  onSelect: (index: number) => void = () => {};
-
-  @Builder
-  choiceMenu() {
-    Menu() {
-      ForEach(this.options, (label: string, index: number) => {
-        MenuItem(materialMenuContent({ label: label, selected: index === this.selected }))
-          .selected(index === this.selected).onClick(() => this.onSelect(index))
-      }, (label: string, index: number) => index + label)
-    }
-  }
-
-  build() {
-    Row({ space: Space.md }) {
-      Column({ space: 3 }) {
-        Text(this.title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
-        if (this.subtitle.length > 0) {
-          Text(this.subtitle).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(17).fontColor($r('app.color.text_secondary'))
-        }
-      }.alignItems(HorizontalAlign.Start).flexShrink(0).constraintSize({ maxWidth: '55%' })
-      Text(this.selected < 0 ? t('所选模型不可用') : this.options[this.selected] || this.options[0] || '')
-        .fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(2).textAlign(TextAlign.End).layoutWeight(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor(this.selected < 0 ? $r('app.color.danger') : this.selected > 0 ? this.appearance.accent : $r('app.color.text_tertiary'))
-      Chevron({ pointing: 'down' })
-    }
-    .width('100%').constraintSize({ minHeight: 56 }).padding({ left: Space.lg, right: Space.lg, top: 10, bottom: 10 })
-    .opacity(this.selectable ? 1 : 0.4).enabled(this.selectable)
-    .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor(Color.Transparent) } })
-    .bindMenu(this.choiceMenu(), { systemMaterial: this.appearance.menu, mask: false })
-  }
 }

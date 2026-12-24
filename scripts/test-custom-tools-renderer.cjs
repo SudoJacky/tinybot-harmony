@@ -1,6 +1,6 @@
 // Run after devecocli build. Exercise emitted ArkUI callbacks with keyed reuse.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
-const { compileModule } = require('./arkts-test.cjs');
+const { compileModule, makeBuilderParameterProxy } = require('./arkts-test.cjs');
 const root = path.resolve('entry/src/main/ets');
 const source = root + '/views/CustomToolsPanel.ets';
 const emitted = path.resolve('entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/CustomToolsPanel.ts');
@@ -27,7 +27,7 @@ class ViewPU {
 }
 class Child extends ViewPU { constructor(parent, params, storage, id) { super(parent, storage, id); Object.assign(this, params); } }
 class GroupCard extends Child {}
-class SwitchRow extends Child {}
+class LiquidToggle extends Child {}
 class NavRow extends Child {}
 const buttons = new Map(), texts = new Map();
 const ui = kind => new Proxy({}, { get: (_, name) => value => {
@@ -37,20 +37,23 @@ const ui = kind => new Proxy({}, { get: (_, name) => value => {
     if (['id', 'onClick', 'enabled'].includes(name)) button[name] = value;
   }
 } });
-const globals = { exports: {}, ViewPU, SynchedPropertyNesedObjectPU: Property, ObservedPropertySimplePU: Property,
+const globals = { exports: {}, ViewPU, makeBuilderParameterProxy, SynchedPropertyNesedObjectPU: Property, ObservedPropertySimplePU: Property,
   SynchedPropertySimpleOneWayPU: Property, BarState: {},
   require: id => {
     if (id.includes('I18n&')) return { t: (text, values) => values ? text + ':' + values.join('/') : text };
     if (id.includes('ToolGroups&')) return groups;
     if (id.includes('AgentMode&')) return mode;
     if (id.includes('ToolPresentation&')) return { toolTitle: name => name, toolGroupTitle: name => name, toolCapabilityDescription: name => 'Description: ' + name };
-    if (id.includes('Widgets&')) return { GroupCard, SwitchRow, NavRow, SectionHeader: Child, RowDivider: Child };
+    if (id.includes('Widgets&')) return { GroupCard, NavRow, settingsSwitch, sectionHeading() {}, rowDivider() {} };
     if (id.includes('Theme&')) return { Btn: {}, Font: {}, Space: {} };
     if (id.includes('AppearanceStyle&')) return { AppearanceStyle: class {} };
     throw Error('Unexpected import ' + id);
   }
 };
 for (const kind of ['Scroll', 'Column', 'Row', 'Text', 'Button', 'ForEach', 'If', 'Blank', '__Common__']) globals[kind] = ui(kind);
+const { settingsSwitch } = require('./debug-artifact.cjs').loadBuilders('common/Widgets', {
+  ...globals, LiquidToggle, Color: {}, Space: {}, Font: {}, HorizontalAlign: {}
+});
 vm.runInNewContext(compileModule(fs.readFileSync(emitted, 'utf8')), globals, { filename: emitted });
 const thread = { agentMode: 'custom', disabledTools: [], archived: false }, app = { busy: false, saveError: '',
   setToolEnabled: async (name, enabled) => {
@@ -61,7 +64,7 @@ const thread = { agentMode: 'custom', disabledTools: [], archived: false }, app 
   setDisabledTools: async names => { thread.disabledTools = Array.from(mode.normalizeDisabledTools(names)); }
 };
 const panel = new globals.exports.CustomToolsPanel(undefined, { app, thread }); panel.initialRender();
-const rows = () => [...panel.children.values()].filter(child => child instanceof SwitchRow);
+const rows = () => [...panel.children.values()].filter(child => child instanceof LiquidToggle);
 const row = name => rows().find(child => child.compId === 'custom-capability-' + name);
 const button = id => [...buttons.values()].find(value => value.id === id);
 (async () => {
@@ -83,7 +86,9 @@ const button = id => [...buttons.values()].find(value => value.id === id);
     assert.ok(groups.TOOL_CAPABILITIES.find(capability => capability.id === id).tools.every(name => thread.disabledTools.includes(name)));
     await row(id).onChange(true); panel.flush(); assert.equal(row(id).isOn, true);
   }
-  assert.ok(rows().every(child => child.subtitle.startsWith('Description: ')), 'Capability descriptions replace raw tool names');
+  const descriptions = [...texts.values()].filter(text => text.startsWith('Description: '));
+  assert.deepEqual(descriptions.sort(), Array.from(groups.TOOL_CAPABILITIES, item => 'Description: ' + item.id).sort(),
+    'Every rendered capability has a description instead of a raw tool name');
   await button('disable-optional-tools').onClick(); panel.flush();
   assert.deepEqual([...thread.disabledTools].sort(), Array.from(groups.OPTIONAL_TOOL_NAMES).sort()); assert.ok(rows().every(child => !child.isOn));
   assert.equal(button('disable-optional-tools').enabled,false);

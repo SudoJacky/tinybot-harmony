@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import { ToolFailure, parseToolArguments } from './ToolFailure';
 import { t } from './I18n';
 import { MemoryEntry, appliesToMemoryScope } from './Productivity';
@@ -68,7 +69,7 @@ export function parseMemoryOperations(text: string): MemoryOperation[] {
 export function applyMemoryOperations(existing: MemoryEntry[], operations: MemoryOperation[], threadId: string,
   evidenceIds: string[], createId: () => string, background: boolean = false, projectId?: string): MemoryChange {
   operations = parseMemoryOperations(JSON.stringify(operations));
-  let memories = JSON.parse(JSON.stringify(existing)) as MemoryEntry[];
+  let memories = copyData(existing);
   const receipt: MemoryReceipt = { added: 0, updated: 0, removed: 0, duplicates: 0, characters: 0 };
   const touched = new Set<string>();
   for (const operation of operations) {

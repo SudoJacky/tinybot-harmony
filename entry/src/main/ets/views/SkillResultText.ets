@@ -3,34 +3,34 @@ import { t } from '../model/I18n';
 import { Font } from '../common/Theme';
 import { skillFragments, SkillFragment } from '../model/SkillCompletion';
 
-@Component
-export struct SkillResultText {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop content: string;
-  @Prop query: string;
-  title: boolean = false;
-  compact: boolean = false;
-  fileName: boolean = false;
+interface SkillResultTextOptions {
+  appearance: AppearanceStyle;
+  content: string;
+  query: string;
+  title?: boolean;
+  compact?: boolean;
+  fileName?: boolean;
+}
 
-  build() {
-    Text() {
-      if (!this.query.trim()) {
-        Span(this.content.replace(/\s+/g, ' '))
-      } else {
-        ForEach(skillFragments(this.content, this.query, this.title), (part: SkillFragment) => {
-          if (part.hit) {
-            Span(part.text).fontWeight(FontWeight.Bold).fontColor(this.appearance.onAccentContainer)
-              .textBackgroundStyle({ color: this.appearance.accentContainer, radius: 3 })
-          } else { Span(part.text) }
-        }, (part: SkillFragment, index: number) => index + (part.hit ? '+' : '-') + part.text)
-      }
-    }.fontFamily(this.appearance.fontFamily)
-      .fontSize(this.compact ? (this.title ? 14 : 12) : (this.title ? Font.body : Font.small))
-      .fontColor(this.title || this.fileName ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
-      .fontWeight(this.title ? FontWeight.Medium : FontWeight.Regular)
-      .lineHeight(this.compact ? (this.title ? 19 : 16) : (this.title ? 22 : 21))
-      .maxLines(this.compact ? 1 : 2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-  }
+@Builder
+export function skillResultText($$: SkillResultTextOptions) {
+  Text() {
+    if (!$$.query.trim()) {
+      Span($$.content.replace(/\s+/g, ' '))
+    } else {
+      ForEach(skillFragments($$.content, $$.query, !!$$.title), (part: SkillFragment) => {
+        if (part.hit) {
+          Span(part.text).fontWeight(FontWeight.Bold).fontColor($$.appearance.onAccentContainer)
+            .textBackgroundStyle({ color: $$.appearance.accentContainer, radius: 3 })
+        } else { Span(part.text) }
+      }, (part: SkillFragment, index: number) => index + (part.hit ? '+' : '-') + part.text)
+    }
+  }.fontFamily($$.appearance.fontFamily)
+    .fontSize($$.compact ? ($$.title ? 14 : 12) : ($$.title ? Font.body : Font.small))
+    .fontColor($$.title || $$.fileName ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
+    .fontWeight($$.title ? FontWeight.Medium : FontWeight.Regular)
+    .lineHeight($$.compact ? ($$.title ? 19 : 16) : ($$.title ? 22 : 21))
+    .maxLines($$.compact ? 1 : 2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
 }
 
 @Component

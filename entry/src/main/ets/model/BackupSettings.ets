@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import { AppData, ModelConfig, defaultConfig } from './Conversation';
 import { AssistantOptions, defaultAssistantOptions } from './AssistantOptions';
 import { builtinSkillInfo, isRetiredBuiltinSkill } from './BuiltinSkills';
@@ -5,7 +6,7 @@ import { defaultExtensions, SkillData } from './Skills';
 
 // An existing non-default setting wins; factory defaults can be filled on a new installation.
 export function mergeBackupConfig(local: ModelConfig, incoming: ModelConfig): ModelConfig {
-  const base = defaultConfig(), merged = JSON.parse(JSON.stringify(local)) as ModelConfig;
+  const base = defaultConfig(), merged = copyData(local);
   if (local.customSystemPrompt === undefined) { merged.customSystemPrompt = incoming.customSystemPrompt; }
   if (local.contextWindow === undefined) { merged.contextWindow = incoming.contextWindow; }
   if (local.autoCompact === undefined || local.autoCompact === base.autoCompact) { merged.autoCompact = incoming.autoCompact ?? base.autoCompact; }
@@ -17,8 +18,8 @@ export function mergeBackupConfig(local: ModelConfig, incoming: ModelConfig): Mo
 }
 export function mergeBackupOptions(local: AssistantOptions | undefined, incoming: AssistantOptions | undefined): AssistantOptions | undefined {
   if (!incoming) { return local; }
-  if (!local) { return JSON.parse(JSON.stringify(incoming)) as AssistantOptions; }
-  const merged = JSON.parse(JSON.stringify(local)) as AssistantOptions, base = defaultAssistantOptions();
+  if (!local) { return copyData(incoming); }
+  const merged = copyData(local), base = defaultAssistantOptions();
   if (local.autoMemory === base.autoMemory) { merged.autoMemory = incoming.autoMemory; }
   if (local.saveSummary === base.saveSummary) { merged.saveSummary = incoming.saveSummary; }
   if (local.readOnly === base.readOnly) { merged.readOnly = incoming.readOnly; }

@@ -4,7 +4,7 @@ import { LogError } from '../model/DiagnosticLog';
 import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { BottomBar, Banner, Segmented } from '../common/Widgets';
+import { BottomBar, noticeBanner, Segmented } from '../common/Widgets';
 import { Btn, Motion, Radius, Space } from '../common/Theme';
 import { MessageData } from '../model/Conversation';
 import { ConversationShareData, selectedConversation, conversationMarkdown, conversationFileName, shareMessageText } from '../model/ConversationShare';
@@ -17,7 +17,7 @@ import { conversationImage } from '../services/ConversationImageExport';
 import { Cancellation } from '../services/Cancellation';
 import { hostedPrivacy } from '../services/HostedPrivacy';
 import { exportFile, shareFile } from '../services/NativeActions';
-import { CONVERSATION_EXPORT_WIDTH, ConversationExportSection, loadEditorialTitleFonts } from './ConversationExportSection';
+import { CONVERSATION_EXPORT_WIDTH, conversationExportSection, loadEditorialTitleFonts } from './ConversationExportSection';
 import { MarkdownView } from './MarkdownView';
 
 const STYLE_EXAMPLE_DURATION = 3200;
@@ -103,7 +103,7 @@ export struct ConversationSharePanel {
 
   @Builder
   imageSection(section: ConversationSection, style: ConversationImageStyle) {
-    ConversationExportSection({ section: section, style: style })
+    conversationExportSection(section, style)
   }
 
   private styleExampleSections(): ConversationSection[] {
@@ -300,7 +300,7 @@ export struct ConversationSharePanel {
                 LazyForEach(this.messageSource, (message: MessageData) => {
                   ListItem() { this.messageRow(message) }
                 }, (message: MessageData) => message.id)
-              }.width('100%').height('100%').id('share-message-list')
+              }.width('100%').height('100%').cachedCount(1).id('share-message-list')
               if (this.styleExampleVisible) {
                 Row() {
                   ForEach([this.imageStyle], (style: ConversationImageStyle) => {
@@ -325,7 +325,7 @@ export struct ConversationSharePanel {
             }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 4, bottom: 4 })
           }.layoutWeight(1).width('100%').padding({ left: Space.page, right: Space.page })
         }
-        if (this.error) { Banner({ text: this.error }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
         BottomBar() {
           Row({ space: 12 }) {
             if (this.previewPath) {

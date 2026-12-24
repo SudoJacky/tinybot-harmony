@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
 import { t } from '../model/I18n';
 import { ToolCall, ToolDefinition } from '../model/Agent';
@@ -24,8 +25,8 @@ export class SkillTools implements AgentTools {
     this.readResource = readResource;
     this.readAsset = readAsset;
     // Freeze documents as well as visibility for the entire run.
-    this.skills = JSON.parse(JSON.stringify(skills.filter((skill: SkillData) =>
-      skill.enabled && (!skill.manualOnly || skill.name === selected)))) as SkillData[];
+    this.skills = copyData(skills.filter((skill: SkillData) =>
+      skill.enabled && (!skill.manualOnly || skill.name === selected)));
   }
 
   definitions(): ToolDefinition[] {
@@ -82,7 +83,8 @@ export class SkillTools implements AgentTools {
           sha256: file.asset.sha256, next: 'The user can export this attachment from My skills. It cannot be read as text.' });
       }
       if (!this.readAsset || !skill.source?.archive) { throw new Error(t('本机缺少附件，请在“我的技能”中恢复。')); }
-      content = await this.readAsset(skill.source.archive, file, cancellation);
+      const asset: Promise<string> = this.readAsset(skill.source.archive, file, cancellation);
+      content = await asset;
       cancellation.check();
     }
     if (bundled) {

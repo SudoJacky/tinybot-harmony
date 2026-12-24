@@ -1,7 +1,7 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
-import { ProviderGlyph } from '../common/ProviderBrand';
+import { providerGlyph } from '../common/ProviderBrand';
 import { t } from '../model/I18n';
 import { reasoningEffortName } from '../model/ReasoningEffort';
 import { IconButton } from '../common/Widgets';
@@ -95,7 +95,7 @@ export struct ReasoningEffortPicker {
     Column({ space: 6 }) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 10 }) {
-          ProviderGlyph({ preset: this.providerPreset, iconSize: 22 }).flexShrink(0)
+          providerGlyph({ preset: this.providerPreset, iconSize: 22 })
           Column({ space: 2 }) {
             Text(this.modelName).fontFamily(this.appearance.fontFamily).fontSize(15).fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -104,7 +104,7 @@ export struct ReasoningEffortPicker {
                 .fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Chevron({ pointing: 'right', tint: $r('app.color.text_secondary') })
+          chevronGlyph({ pointing: 'right', tint: $r('app.color.text_secondary') })
         }.width('100%')
       }.id('reasoning-choose-model').width('100%').constraintSize({ minHeight: 42 })
         .padding({ left: 10, right: 10, top: 6, bottom: 6 }).attributeModifier(Styles.ghost)
@@ -138,13 +138,13 @@ export struct ReasoningEffortPicker {
               Text(reasoningEffortName(this.efforts[this.previewIndex])).fontFamily(this.appearance.fontFamily)
                 .fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
               Row({ space: 4 }) {
-                ProviderGlyph({ preset: this.providerPreset, iconSize: 14 }).flexShrink(0)
+                providerGlyph({ preset: this.providerPreset, iconSize: 14 })
                 Text('·').fontSize(12).fontColor($r('sys.color.font_secondary')).flexShrink(0).accessibilityLevel('no')
                 Text(this.modelName).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('sys.color.font_secondary'))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
               }.width('100%')
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            Chevron({ pointing: 'right', tint: $r('sys.color.font_secondary') })
+            chevronGlyph({ pointing: 'right', tint: $r('sys.color.font_secondary') })
           }.width('100%')
         }.id('reasoning-choose-model').layoutWeight(1).constraintSize({ minHeight: 54 })
           .padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(12)

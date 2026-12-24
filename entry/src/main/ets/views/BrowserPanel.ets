@@ -1,4 +1,4 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { BrowserActionFeedback, BrowserSession } from '../services/BrowserSession';
@@ -649,7 +649,7 @@ export struct BrowserStatusCard {
               Text(this.browser.handoffReason || this.browser.title || this.browser.url).fontFamily(this.appearance.fontFamily).fontSize(12).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            Chevron({ pointing: 'right', tint: $r('app.color.text_secondary') })
+            chevronGlyph({ pointing: 'right', tint: $r('app.color.text_secondary') })
           }.width('100%')
         }.fontFamily(this.appearance.fontFamily).id('open-agent-browser').attributeModifier(Btn.plainSmall).width('100%').onClick(this.onOpen)
       }

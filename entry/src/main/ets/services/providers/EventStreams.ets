@@ -3,7 +3,6 @@ import { UsageStream } from '../../model/Usage';
 import { t } from '../../model/I18n';
 import { AnthropicContentBlock, validateAnthropicContent } from '../../model/AnthropicContent';
 import { MAX_REASONING_CONTENT, MAX_TOOL_CALLS, ModelTurn, ToolCall, validateToolCalls } from '../../model/Agent';
-import { AnthropicBlock } from './WireProtocols';
 import { ProviderErrorData, ContextOverflowError, isContextOverflow, streamProviderError } from './ProviderErrors';
 import { DetailedError, providerErrorCode } from '../../model/DetailedError';
 
@@ -206,7 +205,13 @@ export class ResponsesStream implements ModelStream {
 }
 
 interface AnthropicDelta { type?: string; text?: string; thinking?: string; signature?: string; partial_json?: string; stop_reason?: string; }
-interface AnthropicEvent { type: string; index?: number; content_block?: AnthropicBlock; delta?: AnthropicDelta; error?: ProviderErrorData; }
+interface AnthropicEvent {
+  type: string;
+  index?: number;
+  content_block?: AnthropicContentBlock;
+  delta?: AnthropicDelta;
+  error?: ProviderErrorData;
+}
 
 export class AnthropicStream implements ModelStream {
   private preserved: Map<number, AnthropicContentBlock> = new Map<number, AnthropicContentBlock>();
@@ -288,7 +293,8 @@ export class AnthropicStream implements ModelStream {
       const block = event.content_block;
       if (!block || this.blocks.has(index) || !['text', 'tool_use', 'thinking', 'redacted_thinking'].includes(block.type)) { throw new Error(t("Anthropic 内容块无效或不支持。")); }
       this.blocks.set(index, block.type);
-      this.preserved.set(index, JSON.parse(JSON.stringify(block)) as AnthropicContentBlock);
+      // The frame owns this freshly parsed block. Later deltas append to it in order.
+      this.preserved.set(index, block);
       if (block.type === 'text') {
         if (typeof block.text !== 'string') { throw new Error(t("Anthropic 文本无效。")); }
         if (block.text) { this.append(block.text); }

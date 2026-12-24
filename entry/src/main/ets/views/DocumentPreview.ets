@@ -3,7 +3,7 @@ import { t } from '../model/I18n';
 import { MEMORY_DRAFT_LIMIT } from '../model/MemorySuggestions';
 import { parseDelimited } from '../model/RichArtifacts';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
-import { BottomBar, EmptyState, IconBadge, IconButton } from '../common/Widgets';
+import { BottomBar, emptyState, iconBadge, IconButton } from '../common/Widgets';
 import { DataTable } from './DataTable';
 
 @Component
@@ -48,7 +48,8 @@ export struct DocumentPreview {
   build() {
     Column() {
       Row({ space: Space.md }) {
-        IconBadge({ icon: this.rows.length ? $r('sys.symbol.text_alignleft') : $r('sys.symbol.doc_text') })
+        iconBadge({ appearance: this.appearance, diameter: 36,
+          icon: this.rows.length ? $r('sys.symbol.text_alignleft') : $r('sys.symbol.doc_text') })
         Column({ space: 2 }) {
           Text(this.name).fontFamily(this.appearance.fontFamily).fontSize(16).fontWeight(FontWeight.Medium).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
@@ -72,7 +73,8 @@ export struct DocumentPreview {
                 this.location = t('第 {0} 行，第 {1} 列', [row + 2, column + 1]);
               } })
           } else if (this.content.length === 0) {
-            EmptyState({ icon: $r('sys.symbol.doc_text'), title: t("没有可显示的文字"), caption: t("这个附件没有提取到文本内容。") })
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.doc_text'), title: t("没有可显示的文字"),
+              caption: t("这个附件没有提取到文本内容。") })
           } else {
             Text(this.content).fontFamily(this.appearance.fontFamily).fontSize(15).lineHeight(24).width('100%').fontColor($r('app.color.text_primary')).copyOption(CopyOptions.LocalDevice)
               .onTextSelectionChange((start, end) => this.selectText(start, end))

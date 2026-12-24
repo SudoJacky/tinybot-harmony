@@ -154,7 +154,7 @@ export class ImaClient {
 
   private async request(method: ImaMethod, input: ImaRequest, value: ImaConnection, cancellation: Cancellation,
     checkAccess?: () => void): Promise<Object> {
-    const endTransfer = checkAccess ? await NetworkTransfers.begin(cancellation) : undefined;
+    const transfer = checkAccess ? await NetworkTransfers.begin(cancellation) : undefined;
     const started = Date.now();
     try {
       cancellation.check();
@@ -209,7 +209,7 @@ export class ImaClient {
       Diagnostics.log(cancellation.cancelled ? 'debug' : 'warn', 'ima', 'request_failed',
         { operation: method, elapsedMs: Date.now() - started, cancelled: cancellation.cancelled }, error as Error);
       throw error as Error;
-    } finally { await endTransfer?.(); }
+    } finally { await transfer?.end(); }
   }
 }
 

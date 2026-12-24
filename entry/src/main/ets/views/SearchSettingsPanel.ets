@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
@@ -5,7 +6,7 @@ import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { isSupportedSearchProvider } from '../model/WebSearch';
 import { SearchEditorDraft, SearchProviderRoute, searchEditorDraft, searchProviderName, searchProviderStatus, searchSaveDraft } from '../model/SearchEditor';
 import { Btn, Space } from '../common/Theme';
-import { Banner, BottomBar, GroupCard, NavRow, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
+import { noticeBanner, BottomBar, GroupCard, NavRow, rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
 
 @Component
 export struct SearchSettingsPanel {
@@ -39,7 +40,7 @@ export struct SearchSettingsPanel {
   }
   private edit(provider: string): void {
     if (this.locked()) { return; }
-    const request: SearchProviderRoute = { provider: provider, draft: JSON.parse(JSON.stringify(this.draft)) as SearchEditorDraft };
+    const request: SearchProviderRoute = { provider: provider, draft: copyData(this.draft) };
     this.onEdit(request, (result?: SearchEditorDraft) => {
       if (!result) { return; }
       // Opening details never selects a provider, and returning does not reset other edits.
@@ -69,20 +70,22 @@ export struct SearchSettingsPanel {
         Column() {
           GroupCard() {
             Column() {
-              SwitchRow({ title: t('启用联网搜索'), isOn: this.draft.enabled,
+              settingsSwitch({ appearance: this.appearance, title: t('启用联网搜索'), isOn: this.draft.enabled,
                 disabled: this.locked() || !isSupportedSearchProvider(this.draft.provider), compId: 'search-enabled',
                 onChange: (enabled: boolean) => { this.draft.enabled = enabled; } })
               if (!this.app.extensions.webEnabled) {
-                Banner({ text: t('“允许网页读取与搜索”已关闭，启用后才能使用搜索。'), danger: false,
-                  icon: $r('sys.symbol.exclamationmark_circle'), compId: 'search-web-disabled' }).padding({ left: Space.md, right: Space.md, bottom: Space.sm })
+                Column() {
+                  noticeBanner({ appearance: this.appearance, text: t('“允许网页读取与搜索”已关闭，启用后才能使用搜索。'), danger: false,
+                    icon: $r('sys.symbol.exclamationmark_circle'), compId: 'search-web-disabled' })
+                }.width('100%').padding({ left: Space.md, right: Space.md, bottom: Space.sm })
               }
             }
           }
-          SectionHeader({ title: t('服务提供方') })
+          sectionHeading({ appearance: this.appearance, title: t('服务提供方') })
           GroupCard() {
             Column() {
               ForEach(this.providers(), (provider: string, index: number) => {
-                if (index > 0) { RowDivider() }
+                if (index > 0) { rowDivider() }
                 NavRow({ title: searchProviderName(provider),
                   subtitle: searchProviderStatus(provider, this.draft, this.app.providerProfiles, this.app.extensions.browserPolicy || 'unset'),
                   trailing: 'select', active: this.draft.provider === provider, disabled: this.locked(),
@@ -97,7 +100,9 @@ export struct SearchSettingsPanel {
       }.width('100%').layoutWeight(1).align(Alignment.Top)
       BottomBar() {
         Column({ space: Space.sm }) {
-          if (this.error || this.app.saveError) { Banner({ text: this.error || this.app.saveError, compId: 'search-save-error' }) }
+          if (this.error || this.app.saveError) {
+            noticeBanner({ appearance: this.appearance, text: this.error || this.app.saveError, compId: 'search-save-error' })
+          }
           if (this.dirty()) {
             Text(t('有未保存的更改')).fontFamily(this.appearance.fontFamily).fontSize(13)
               .fontColor($r('app.color.text_secondary')).id('search-unsaved-changes')

@@ -11,7 +11,7 @@ import { BackupRestoreReport } from '../model/BackupRestoreReport';
 import { AutoCloudBackup, autoCloudBackup } from '../services/AutoCloudBackup';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Motion, Btn, Space } from '../common/Theme';
-import { Banner, GroupCard, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, rowDivider, sectionHeading } from '../common/Widgets';
 import { BackupLoginRequired, huaweiAccount } from '../services/HuaweiAccount';
 import { NativeData } from '../services/NativeData';
 import { DeviceSyncStore, SyncDevice, trustedDevices } from '../services/DeviceSyncStore';
@@ -229,12 +229,12 @@ export struct BackupPanel {
   backupTab() {
     Scroll() {
       Column({ space: Space.md }) {
-        SectionHeader({ title: t('设备间数据同步'), caption: t('两端分别点发送和接收。发送完成后，在接收端点选发送设备。') })
+        sectionHeading({ appearance: this.appearance, title: t('设备间数据同步'), caption: t('两端分别点发送和接收。发送完成后，在接收端点选发送设备。') })
         GroupCard() {
           Column() {
             NavRow({ title: t('发送到其他设备'), icon: $r('sys.symbol.arrow_up'), compId: 'device-sync-send',
               disabled: this.locked(), onTap: () => this.discover(true) })
-            RowDivider()
+            rowDivider()
             NavRow({ title: t('从其他设备接收'), icon: $r('sys.symbol.arrow_down'), compId: 'device-sync-receive',
               disabled: this.locked(), onTap: () => this.discover(false) })
             ForEach(this.devices, (device: SyncDevice) => {
@@ -243,17 +243,17 @@ export struct BackupPanel {
             }, (device: SyncDevice) => device.id)
           }
         }
-        SectionHeader({ title: t('第三方备份位置') })
+        sectionHeading({ appearance: this.appearance, title: t('第三方备份位置') })
         GroupCard() {
           NavRow({ title: t('WebDAV'), subtitle: t('使用自己的 WebDAV 服务器手动备份和恢复'),
             compId: 'webdav-backup-settings', icon: $r('sys.symbol.cloud'), disabled: this.locked(), onTap: () => this.onWebDav() })
         }
-        SectionHeader({ title: t('华为云空间') })
+        sectionHeading({ appearance: this.appearance, title: t('华为云空间') })
         GroupCard() {
           Column() {
             NavRow({ title: t('备份'), subtitle: t('只保留一份配置，自动清理旧备份（含完整备份）。'),
               compId: 'create-cloud-backup', animatedIcon: 'backup', disabled: this.locked(), onTap: () => this.cloud(false) })
-            RowDivider()
+            rowDivider()
             NavRow({ title: t('恢复备份'), subtitle: t('选择设备与版本，确认恢复内容'),
               compId: 'restore-cloud-backup', animatedIcon: 'restore', disabled: this.locked(), onTap: () => this.chooseRestore() })
           }
@@ -276,12 +276,12 @@ export struct BackupPanel {
         Text(this.recoveryPending ? t('数据恢复期间已暂停自动备份。恢复备份或手动上传配置后，将继续自动备份。') : this.automatic.status)
           .id('auto-cloud-backup-status').fontSize(13)
           .fontColor($r('app.color.text_secondary')).width('100%')
-        SectionHeader({ title: t('本地备份'), caption: t('聊天和文件在备份中未加密，请妥善保管。') })
+        sectionHeading({ appearance: this.appearance, title: t('本地备份'), caption: t('聊天和文件在备份中未加密，请妥善保管。') })
         GroupCard() {
           Column() {
             NavRow({ title: t('导出完整备份'), subtitle: t('将会话、项目、附件、工作区与配置保存到 .tinybot 文件'),
               icon: $r('sys.symbol.square_and_arrow_down'), compId: 'export-local-backup', disabled: this.locked(), onTap: () => this.localBackup(false) })
-            RowDivider()
+            rowDivider()
             NavRow({ title: t('从备份导入'), subtitle: t('选择备份文件并合并到此设备'),
               icon: $r('sys.symbol.arrow_down'), compId: 'import-local-backup', disabled: this.locked(), onTap: () => this.localBackup(true) })
           }
@@ -296,9 +296,11 @@ export struct BackupPanel {
             }
           }.width('100%').transition(Motion.loadingExit)
         } else if (this.status) {
-          Banner({ text: this.status, danger: false, compId: 'cloud-backup-status' }).transition(Motion.contentEnter)
+          Column() {
+            noticeBanner({ appearance: this.appearance, text: this.status, danger: false, compId: 'cloud-backup-status' })
+          }.width('100%').transition(Motion.contentEnter)
         }
-        if (this.error) { Banner({ text: this.error, compId: 'cloud-backup-error' }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'cloud-backup-error' }) }
         if (this.needsLogin) {
           Button(t('登录华为账号')).attributeModifier(Btn.tonal).id('cloud-backup-login').onClick(() => this.onLogin())
         }

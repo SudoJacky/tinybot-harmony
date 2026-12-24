@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Font, Space } from '../common/Theme';
-import { Banner, GroupCard, RowDivider, SectionHeader, SwitchRow, Segmented } from '../common/Widgets';
+import { noticeBanner, GroupCard, rowDivider, sectionHeading, settingsSwitch, Segmented } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { Diagnostics, PerfEvent, PerfSnapshot, PerfSummary } from '../model/Diagnostics';
 import { LOG_LEVELS, LogLevel, logRank } from '../model/DiagnosticLog';
@@ -97,19 +97,21 @@ export struct DeveloperPanel {
     if (this.developerEnabled) {
       Scroll() {
         Column({ space: Space.md }) {
-          Banner({ text: t('统一采集性能数据与脱敏运行日志，不记录密钥、请求地址、对话正文或工具参数。采集会影响被测性能；可随时停止。'), danger: false })
-          if (this.error || this.adapterError) { Banner({ text: this.error || this.adapterError, compId: 'developer-error' }) }
+          noticeBanner({ appearance: this.appearance, text: t('统一采集性能数据与脱敏运行日志，不记录密钥、请求地址、对话正文或工具参数。采集会影响被测性能；可随时停止。'), danger: false })
+          if (this.error || this.adapterError) {
+            noticeBanner({ appearance: this.appearance, text: this.error || this.adapterError, compId: 'developer-error' })
+          }
           GroupCard() {
             Column() {
-              SwitchRow({ title: t('诊断采集'), subtitle: t('收集运行日志，前台每秒采样资源，每 250 ms 检查主线程延迟；重启后需手动开始。'),
+              settingsSwitch({ appearance: this.appearance, title: t('诊断采集'), subtitle: t('收集运行日志，前台每秒采样资源，每 250 ms 检查主线程延迟；重启后需手动开始。'),
                 compId: 'developer-recording', isOn: this.recording, disabled: this.busy,
                 onChange: (value: boolean) => { if (value) { DeveloperDiagnostics.start(); } else { DeveloperDiagnostics.stop(); } this.refresh(); } })
-              RowDivider()
-              SwitchRow({ title: t('详细事件时间线'), subtitle: t('记录各次解析、布局、增量和工具操作；关闭后保留统计、慢操作及资源数据。'),
+              rowDivider()
+              settingsSwitch({ appearance: this.appearance, title: t('详细事件时间线'), subtitle: t('记录各次解析、布局、增量和工具操作；关闭后保留统计、慢操作及资源数据。'),
                 compId: 'developer-detailed', isOn: this.detailed, disabled: this.busy || this.timedRecording,
                 onChange: (value: boolean) => { this.detailed = value; Diagnostics.detailed = value; } })
-              RowDivider()
-              SwitchRow({ title: t('逐帧回调采样'), subtitle: t('额外请求 Vsync，增加功耗与采样开销。统计回调间隔，不代表实际掉帧率。'),
+              rowDivider()
+              settingsSwitch({ appearance: this.appearance, title: t('逐帧回调采样'), subtitle: t('额外请求 Vsync，增加功耗与采样开销。统计回调间隔，不代表实际掉帧率。'),
                 compId: 'developer-frames', isOn: this.frames, disabled: this.busy,
                 onChange: (value: boolean) => { this.frames = value; DeveloperDiagnostics.setFrames(value); } })
             }
@@ -127,7 +129,7 @@ export struct DeveloperPanel {
             .width('100%').enabled(!this.busy).onClick(() => this.exportData(true))
           Text(t('JSON 包含完整统计、最近 12000 条事件、两份滚动日志及 Chrome Trace 时间线。P50/P95/P99 为直方图上界；资源仅当前应用进程，不含独立 Web 进程。'))
             .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
-          SectionHeader({ title: t('运行日志') })
+          sectionHeading({ appearance: this.appearance, title: t('运行日志') })
           Segmented({ options: ['Debug', 'Info', 'Warn', 'Error'], selected: LOG_LEVELS.indexOf(this.minimumLevel),
             compIdPrefix: 'developer-log-level', onSelect: (index: number) => {
               this.minimumLevel = LOG_LEVELS[index]; Diagnostics.logLevel = this.minimumLevel;
@@ -147,14 +149,14 @@ export struct DeveloperPanel {
               }, (event: PerfEvent) => this.stats.session + ':' + event.seq)
             }.padding(Space.md).width('100%')
           }
-          SectionHeader({ title: t('ArkTS 调用栈采样') })
+          sectionHeading({ appearance: this.appearance, title: t('ArkTS 调用栈采样') })
           Text(t('手动采样 UI 虚拟机的 CPU 调用栈，最多 30 秒，进入后台自动停止。包含函数名与源码路径；会增加开销，不包含原生或 GPU 调用栈。'))
             .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
           Button(this.cpuRecording ? t('正在采样调用栈…') : t('开始 30 秒 CPU 采样')).fontFamily(this.appearance.fontFamily)
             .id('developer-cpu-start').attributeModifier(Btn.tonal).width('100%').enabled(!this.busy && !this.cpuRecording).onClick(() => this.cpuProfile(false))
           Button(t('停止并导出 CPU Profile')).fontFamily(this.appearance.fontFamily).id('developer-cpu-export').attributeModifier(Btn.tonal)
             .width('100%').enabled(!this.busy).onClick(() => this.cpuProfile(true))
-          SectionHeader({ title: t('全程统计') })
+          sectionHeading({ appearance: this.appearance, title: t('全程统计') })
           GroupCard() {
             Column({ space: Space.sm }) {
               if (!this.stats.metrics.length) { Text(t('开始采集后，在聊天中复现需要分析的场景。')).fontFamily(this.appearance.fontFamily) }
@@ -166,7 +168,7 @@ export struct DeveloperPanel {
               }, (metric: PerfSummary) => metric.name)
             }.padding(Space.md).width('100%')
           }
-          SectionHeader({ title: t('最近慢操作与标记') })
+          sectionHeading({ appearance: this.appearance, title: t('最近慢操作与标记') })
           GroupCard() {
             Column({ space: Space.sm }) {
               ForEach(this.recent, (event: PerfEvent) => {

@@ -167,6 +167,15 @@ async function main() {
   assert.equal(logs.at(-1).event,'orchestration_failed');
   assert.equal(logs.at(-1).fields.errorCode,'NATIVE_EXCEPTION');
   assert.ok(!JSON.stringify(logs).includes(failure.message));
+  const launch = native.orchestrate, startupSignal = new Cancellation();
+  const startupError = Object.assign(new Error('Launch failed'), { code: 'NATIVE_NAPI_FAILED' });
+  native.orchestrate = id => { nativeJob = { id, cancels: 0 }; throw startupError; };
+  try {
+    await assert.rejects(adapter.execute('return 2;', '[]', async () => '', startupSignal), error => error === startupError);
+    assert.equal(startupSignal.cancelled, true);
+    assert.equal(nativeJob.cancels, 1);
+    assert.equal(logs.at(-1).fields.errorCode, 'NATIVE_NAPI_FAILED');
+  } finally { native.orchestrate = launch; }
   console.log('PASS native orchestration failures preserve the original error and emit sanitized diagnostics');
 }
 

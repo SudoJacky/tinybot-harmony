@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import { McpServer, validateProductivity } from './Productivity';
 import { SearchConfig, validateSearchConfig } from './WebSearch';
 import { MailAccount, validateMailAccount } from './Mail';
@@ -47,7 +48,7 @@ export function validateBackupConnections(value: BackupConnections): void {
   if (value.feedbackIdentity !== undefined && !validFeedbackToken(value.feedbackIdentity)) { throw new Error('Invalid feedback backup identity'); }
 }
 export function backupSearchConfig(source: SearchConfig): SearchConfig {
-  const config = JSON.parse(JSON.stringify(source)) as SearchConfig;
+  const config = copyData(source);
   if (config.tavily) { config.tavily.credentialAlias = ''; }
   if (config.provider === 'tavily') { config.credentialAlias = ''; config.enabled = false; }
   return config;

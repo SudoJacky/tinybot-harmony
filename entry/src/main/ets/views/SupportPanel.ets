@@ -4,11 +4,11 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { ThirdPartyLicensesPanel } from './ThirdPartyLicensesPanel';
+import { thirdPartyLicensesPanel } from './ThirdPartyLicensesPanel';
 import { LegalDocumentPanel } from './LegalDocumentPanel';
 import { readAppInformation } from '../services/AppInformation';
 import { Motion, Font, Radius, Space } from '../common/Theme';
-import { Banner, GroupCard, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, rowDivider, sectionHeading } from '../common/Widgets';
 import { HelpDemo } from './HelpDemo';
 import { HelpDemoKind } from '../model/HelpTutorial';
 import { DeveloperGate, Diagnostics } from '../model/Diagnostics';
@@ -76,7 +76,9 @@ export struct SupportPanel {
       TextInput({ text: this.developerPassword, placeholder: t('开发者密码') }).type(InputType.Password).id('developer-password')
         .fontFamily(this.appearance.fontFamily).enterKeyType(EnterKeyType.Done).onSubmit(() => this.unlockDeveloper())
         .onChange((value: string) => { this.developerPassword = value; })
-      if (this.developerError) { Banner({ text: this.developerError, compId: 'developer-password-error' }) }
+      if (this.developerError) {
+        noticeBanner({ appearance: this.appearance, text: this.developerError, compId: 'developer-password-error' })
+      }
       Button(t('开启开发者模式')).fontFamily(this.appearance.fontFamily).id('developer-unlock').attributeModifier(Btn.primary)
         .width('100%').onClick(() => this.unlockDeveloper())
     }.width('100%').padding(Space.page)
@@ -159,45 +161,45 @@ export struct SupportPanel {
       Column() {
         NavRow({ title: t('GitHub 仓库'), icon: $r('sys.symbol.link'), subtitle: 'SudoJacky/tinybot-harmony', compId: 'about-github',
           onTap: () => this.openWebsite('https://github.com/SudoJacky/tinybot-harmony') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: t('反馈与建议'), icon: $r('sys.symbol.ellipsis_message'), compId: 'about-feedback',
           onTap: () => this.onOpen('feedback') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: t('QQ 交流群'), icon: $r('sys.symbol.person_2'), subtitle: t('{0} · 点击加群', [QQ_GROUP_NUMBER]),
           compId: 'about-qq-group', disabled: this.openingGroup || this.copyingGroup,
           actionLabel: t('复制群号'), actionId: 'about-copy-qq-group',
           onTap: () => this.openGroupInvite(), onAction: () => this.copyGroupNumber() })
         if (this.groupError) {
-          Banner({ text: this.groupError, compId: 'about-qq-group-error' })
-            .margin({ left: Space.md, right: Space.md, bottom: Space.sm })
+          noticeBanner({ appearance: this.appearance, text: this.groupError, compId: 'about-qq-group-error',
+            margin: { left: Space.md, right: Space.md, bottom: Space.sm } })
         }
       }
     }
     GroupCard() {
       Column() {
         NavRow({ title: t('更新说明'), icon: $r('sys.symbol.doc_text'), compId: 'open-release-notes', onTap: () => this.onOpen('updates') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: t('公告'), icon: $r('sys.symbol.speaker_wave_2'), compId: 'open-announcements', onTap: () => this.onOpen('announcements') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: t('评分和评论'), icon: $r('sys.symbol.star'), compId: 'open-about-rating', onTap: () => this.onOpen('rating') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: t('首次使用指引'), image: $r('app.media.tinybot'), compId: 'open-startup-guide', onTap: () => this.onOpen('guide') })
       }
     }
-    SectionHeader({ title: t('协议与政策') })
+    sectionHeading({ appearance: this.appearance, title: t('协议与政策') })
     GroupCard() {
       Column() {
         NavRow({ title: t('用户协议'), icon: $r('sys.symbol.doc_plaintext'), compId: 'user-agreement', onTap: () => this.onOpen('terms') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: t('隐私政策'), icon: $r('sys.symbol.lock'), compId: 'privacy-policy',
           onTap: () => this.onOpen('privacy') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: t('撤回隐私授权'), icon: $r('sys.symbol.lock'), compId: 'revoke-privacy-consent',
           onTap: () => this.onOpen('revoke-privacy') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: 'Apache License 2.0', icon: $r('sys.symbol.doc'), compId: 'about-project-license',
           onTap: () => this.openWebsite('https://github.com/SudoJacky/tinybot-harmony/blob/main/LICENSE') })
-        RowDivider()
+        rowDivider()
         NavRow({ title: t('第三方开源许可协议'), icon: $r('sys.symbol.doc_text'), compId: 'open-third-party-licenses',
           onTap: () => this.onOpen('licenses') })
       }
@@ -267,13 +269,13 @@ export struct SupportPanel {
     } else if (this.page === 'developer') {
       DeveloperPanel({ onDisabled: () => this.onOpen('about') })
     } else if (this.page === 'licenses') {
-      ThirdPartyLicensesPanel()
+      thirdPartyLicensesPanel({ appearance: this.appearance })
     } else if (this.page === 'terms') {
       LegalDocumentPanel()
     } else {
       Scroll() {
         Column({ space: Space.md }) {
-          if (this.error) { Banner({ text: this.error, compId: 'support-error' }) }
+          if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'support-error' }) }
           if (this.page === 'help') {
             this.help()
           } else if (this.page === 'updates') {
@@ -284,7 +286,7 @@ export struct SupportPanel {
             } else if (this.announcementService.loading) {
               ShuffleLoader({ diameter: 32, label: t('等待中') }).transition(Motion.loadingExit)
             } else if (this.announcementService.error) {
-              Banner({ text: this.announcementService.error, compId: 'announcement-error' })
+              noticeBanner({ appearance: this.appearance, text: this.announcementService.error, compId: 'announcement-error' })
             } else if (this.announcementService.current) {
               GroupCard() {
                 Column({ space: Space.md }) {

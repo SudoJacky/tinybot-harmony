@@ -1,5 +1,5 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
@@ -85,7 +85,7 @@ struct ScriptRequest {
             Text(this.script.source.trimStart()).fontFamily('monospace').fontSize(13).lineHeight(18).fontColor(LinuxInk.text)
               .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(t('详情')).fontSize(Font.caption).fontColor(LinuxInk.mint)
-            Chevron({ pointing: 'right', tint: LinuxInk.mint })
+            chevronGlyph({ pointing: 'right', tint: LinuxInk.mint })
           }.width('100%')
         }.id('linux-review-open').type(ButtonType.Normal).backgroundColor(LinuxInk.bar).borderRadius(Radius.md)
           .width('100%').constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })

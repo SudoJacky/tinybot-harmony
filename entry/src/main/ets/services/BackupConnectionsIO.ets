@@ -1,7 +1,7 @@
 import { util } from '@kit.ArkTS';
+import { copyData } from '../model/DataCopy';
 import { AppData } from '../model/Conversation';
 import { BackupConnections } from '../model/BackupConnections';
-import { MailAccount } from '../model/Mail';
 import { defaultAssistantOptions } from '../model/AssistantOptions';
 import { PanelRecord, parsePanelRecord } from '../model/LifePanel';
 import { WorkspaceStore } from '../model/WorkspaceStore';
@@ -88,7 +88,7 @@ export async function prepareBackupConnections(root: string, local: AppData, can
     for (const item of connections?.mail || []) {
       const match = existing.find((account) => account.host === item.account.host && account.port === item.account.port && account.username === item.account.username);
       if (match) { mailMap.set(item.account.id, match.id); continue; }
-      const account = JSON.parse(JSON.stringify(item.account)) as MailAccount;
+      const account = copyData(item.account);
       if (existing.some((entry) => entry.id === account.id)) { account.id = 'mail-' + util.generateRandomUUID(); }
       mailMap.set(item.account.id, account.id); await accounts.save(account, item.secret); mailIds.push(account.id); existing.push(account);
     }

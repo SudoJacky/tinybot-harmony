@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { ChatStream } from '../main/ets/services/ChatStream';
 import { emptyData, MessageData, parseAppData, requestHistory } from '../main/ets/model/Conversation';
+import { copyData } from '../main/ets/model/DataCopy';
 import { completionUrl } from '../main/ets/model/ProviderEndpoint';
 import { threadWorkspacePath } from '../main/ets/model/Workspace';
 
@@ -23,6 +24,19 @@ function message(id: string, role: string, status: string, content: string): Mes
 }
 
 export default function coreTests(): void {
+  describe('DataCopy', () => {
+    it('copiesProviderFieldsWithoutSharingArraysOrChangingTheirNames', 0, () => {
+      const source = JSON.parse('{"__proto__":["provider"],"constructor":["message"]}') as Record<string, string[]>;
+      const snapshot = copyData(source);
+      expect(Object.keys(snapshot).length).assertEqual(2);
+      expect(JSON.stringify(snapshot)).assertEqual(JSON.stringify(source));
+      snapshot['__proto__'].push('extra');
+      snapshot['constructor'][0] = 'updated';
+      expect(source['__proto__'].length).assertEqual(1);
+      expect(source['constructor'][0]).assertEqual('message');
+    });
+  });
+
   describe('Workspace', () => {
     it('rejectsIdsThatCouldEscapeOrAliasAnotherDirectory', 0, () => {
       const invalid = ['', '.', '..', '../other', 'a/../../other', '/absolute', 'a\\b', 'a.b', '%2e%2e', 'a\u0000b', 'a'.repeat(129)];

@@ -1,4 +1,4 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { ColorMetrics, LengthMetrics } from '@kit.ArkUI';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -158,7 +158,7 @@ export struct DetailTabs {
           Row({ space: 8 }) {
             Text(this.currentLabel()).fontFamily(this.appearance.fontFamily).fontSize(14).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary')).layoutWeight(1)
-            Chevron({ subtle: true, tint: $r('app.color.text_secondary') }).scale({ x: 0.8, y: 0.8 })
+            chevronGlyph({ subtle: true, tint: $r('app.color.text_secondary'), scale: 0.8 })
           }.width('100%')
         }.id('detail-switch-tab').height(this.touch ? 44 : 36).layoutWeight(1).attributeModifier(Styles.ghost)
           .accessibilityText(t('切换侧栏页签') + ' · ' + this.currentLabel())

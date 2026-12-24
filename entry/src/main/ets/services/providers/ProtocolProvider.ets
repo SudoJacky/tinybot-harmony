@@ -73,7 +73,7 @@ export class ProtocolProvider implements ModelProvider {
       (body as ChatRequest).stream_options = { include_usage: true };
     }
     applyReasoningEffort(this.info.protocol, input.model, input.reasoning, body);
-    const endTransfer = await NetworkTransfers.begin(cancellation);
+    const transfer = await NetworkTransfers.begin(cancellation);
     try {
       const request = http.createHttp();
       const startedAt = Date.now();
@@ -214,6 +214,6 @@ export class ProtocolProvider implements ModelProvider {
           settle(contextualError(t('创建模型网络请求失败'), 'connecting', error as Error) as Error);
         }
       });
-    } finally { await endTransfer(); }
+    } finally { await transfer.end(); }
   }
 }

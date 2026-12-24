@@ -1,4 +1,4 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { image } from '@kit.ImageKit';
 import { KeyCode } from '@kit.InputKit';
 import { PathShape } from '@kit.ArkUI';
@@ -90,8 +90,8 @@ export struct ImageCompare {
           .onClick((event: ClickEvent) => this.openAt(event), 8)
         Stack() {
           Row({ space: 2 }) {
-            Chevron({ pointing: 'left', tint: $r('app.color.text_primary') })
-            Chevron({ pointing: 'right', tint: $r('app.color.text_primary') })
+            chevronGlyph({ pointing: 'left', tint: $r('app.color.text_primary') })
+            chevronGlyph({ pointing: 'right', tint: $r('app.color.text_primary') })
           }.width(38).height(38).justifyContent(FlexAlign.Center).borderRadius(18).backgroundColor($r('app.color.surface'))
             .border({ width: this.focused ? 2 : 0, color: this.appearance.accent })
             .shadow({ radius: 8, color: '#44000000', offsetY: 2 })

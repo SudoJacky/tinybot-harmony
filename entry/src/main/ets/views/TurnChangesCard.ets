@@ -1,8 +1,8 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { FileDiff } from '../model/FileDiff';
 import { t } from '../model/I18n';
-import { FileDiffCard } from './FileDiffCard';
+import { fileDiffCard } from './FileDiffCard';
 import { Btn } from '../common/Theme';
 
 @Component
@@ -19,8 +19,7 @@ export struct TurnChangesCard {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 8 }) {
           Text(t('本轮修改 · {0} 个文件', [this.changes.length])).fontFamily(this.appearance.fontFamily).fontSize(13).layoutWeight(1).fontColor($r('app.color.text_primary'))
-          Chevron({ pointing: 'down', tint: $r('app.color.text_secondary') })
-            .rotate({ angle: this.expanded ? 180 : 0 })
+          chevronGlyph({ pointing: 'down', tint: $r('app.color.text_secondary'), angle: this.expanded ? 180 : 0 })
         }.width('100%')
       }.id('turn-changes-toggle').fontFamily(this.appearance.fontFamily).height(32).backgroundColor(Color.Transparent).onClick(() => { this.expanded = !this.expanded; })
       if (this.expanded) {
@@ -35,7 +34,7 @@ export struct TurnChangesCard {
             }.fontFamily(this.appearance.fontFamily).constraintSize({ minHeight: 36 }).backgroundColor(Color.Transparent)
               .onClick(() => { this.selected = this.selected === diff.path ? '' : diff.path; this.diffPage = 0; })
             if (this.selected === diff.path) {
-              FileDiffCard({ diff: diff, page: this.diffPage })
+              fileDiffCard({ appearance: this.appearance, ui: this.getUIContext(), diff: diff, page: this.diffPage })
               if (diff.rows.length > 40) {
                 Row({ space: 12 }) {
                   Button(t('上一页')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.textSmall).enabled(this.diffPage > 0).onClick(() => { this.diffPage--; })

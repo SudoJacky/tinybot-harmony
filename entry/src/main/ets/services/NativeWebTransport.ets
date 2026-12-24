@@ -72,7 +72,7 @@ export class NativeWebTransport implements WebTransport {
   private async request(address: string, cancellation: Cancellation, timeout: number, maxBytes: number): Promise<CompatResponse> {
     cancellation.check();
     if (timeout <= 0) { throw new ToolFailure('TIMEOUT', t("网页读取超过 30 秒。"), 'check_connection'); }
-    const endTransfer = await NetworkTransfers.begin(cancellation);
+    const transfer = await NetworkTransfers.begin(cancellation);
     try {
       return await new Promise<CompatResponse>((resolve, reject) => {
         let settled = false;
@@ -101,6 +101,6 @@ export class NativeWebTransport implements WebTransport {
           .then((response: CompatResponse) => finish(response))
           .catch((error: Error) => finish(undefined, error));
       });
-    } finally { await endTransfer(); }
+    } finally { await transfer.end(); }
   }
 }

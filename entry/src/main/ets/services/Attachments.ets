@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { t } from '../model/I18n';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
@@ -207,7 +208,7 @@ export class Attachments {
     const result: ModelMessage[] = [];
     for (const original of messages) {
       cancellation?.check();
-      const message = JSON.parse(JSON.stringify(original)) as ModelMessage;
+      const message = copyData(original);
       message.images = [];
       for (const item of message.attachments || []) {
         cancellation?.check();

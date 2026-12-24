@@ -147,6 +147,7 @@ struct BoardEditor {
     const session = this.session, context = this.editContext;
     if (!session || !context || !this.panel) { return; }
     this.publishing = true;
+    let syncError: string | undefined;
     try {
       while (this.pending) {
         const kind = this.pending, panel = this.panel;
@@ -157,12 +158,14 @@ struct BoardEditor {
           try {
             await session.publish(frame, panel, this.mounted ? this.previewId : '');
           } finally { await frame.pixel.release(); }
-          if (this.mounted) { this.syncError = ''; }
+          syncError = '';
         } catch (error) {
           Diagnostics.log('warn', 'widget', 'sync_failed', {}, error as Error);
-          if (this.mounted) { this.failedKind = kind; this.syncError = (error as Error).message; }
+          this.failedKind = kind;
+          syncError = (error as Error).message;
         }
       }
+      if (this.mounted && syncError !== undefined) { this.syncError = syncError; }
     } finally { this.publishing = false; }
   }
   build() {

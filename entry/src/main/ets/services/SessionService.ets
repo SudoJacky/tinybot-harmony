@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { McpDraft } from '../model/McpConfig';
 import { captureTurn } from '../model/ExperienceMetrics';
 import { CollaborationControls, CollaborationOptions, CollaborationThread, CollaborationOutput, CollaborationMessage, CollaborationTool } from '../model/DeviceCollaboration';
@@ -42,7 +43,6 @@ import { SharedTask, SubagentMode, changeSharedTask, newSharedTask, subagentName
 import { SubagentArgs, SubagentOperations, SubagentTools, SHARED_TASK_GUIDE, SUBAGENT_GUIDE } from './SubagentTools';
 import { ToolFailure } from '../model/ToolFailure';
 import { TeamTools, TeamToolLane } from './TeamToolLane';
-import type { CompactionData } from '../model/Conversation';
 import { Attachment, McpServer, MemoryEntry, MemoryScope, ProductivityData, defaultProductivity, validateAttachments, validateProductivity, supportedMcpAuth } from '../model/Productivity';
 import { defaultAssistantOptions } from '../model/AssistantOptions';
 import { validateMemorySuggestions } from '../model/MemorySuggestions';
@@ -72,6 +72,7 @@ import { replaceTurnPath } from '../model/TurnVersions';
 import { threadTitle } from '../model/SessionManagement';
 import { CONVERSATION_TITLE_PROMPT, sanitizeConversationTitle, shouldGenerateTitle, titleCharacters } from '../model/ConversationTitle';
 import { finishTurn, TurnCompletion } from '../model/TurnCompletion';
+import { ModelSession } from './providers/Provider';
 import { AgentEvent, AgentRuntime } from './AgentRuntime';
 import { AgentTools } from './AgentLoop';
 import { CredentialVault, ProfileSettings, ProviderDraft } from './ProfileSettings';
@@ -79,7 +80,6 @@ import { SessionThreads } from './SessionThreads';
 import { SessionEvent, SessionPreferences, SessionRepository, SessionResources, SessionState, SessionStreamUpdate, SettingsToggle, ThreadListUpdate, TranscriptMessage, TranscriptUpdate } from './SessionContracts';
 import { SessionWrite, SessionWrites, ThreadWrite } from './SessionWrites';
 import { DEFAULT_SYSTEM_PROMPT } from '../model/SystemPrompt';
-import { ContextTokenItem } from '../model/ContextBreakdown';
 import { PreparedRequest } from './RequestContext';
 import { ChatTurnInput, chatTurnInput, prepareSessionContext, sessionPromptSections, sessionContextSource } from './SessionContext';
 import { PromptSection } from '../model/ContextProjection';
@@ -116,7 +116,7 @@ class ThreadExecution {
   updateContext(prepared: PreparedRequest): void {
     const rows = prepared.breakdown;
     this.state.contextTokens = prepared.context.tokens;
-    this.state.readContextItems = rows ? () => JSON.parse(JSON.stringify(rows)) as ContextTokenItem[] : undefined;
+    this.state.readContextItems = rows ? () => copyData(rows) : undefined;
     this.state.contextSource = prepared.context.source;
   }
 }
@@ -194,7 +194,7 @@ export class SessionService {
       }
     });
   }
-  configurationSnapshot(): AppData { return JSON.parse(JSON.stringify(cloudConfiguration(this.data))) as AppData; }
+  configurationSnapshot(): AppData { return copyData(cloudConfiguration(this.data)); }
 
   runtimeSettings(): AppData {
     const settings = copyAppMetadata(this.data);
@@ -370,12 +370,12 @@ export class SessionService {
       this.runTasks(undefined, thread).catch((error: Error) => this.resources.reportError('tasks_failed', error, { threadId: id }));
     }
   }
-  snapshot(): AppData { return JSON.parse(JSON.stringify(this.data)) as AppData; }
+  snapshot(): AppData { return copyData(this.data); }
 
   activeSnapshot(): AppData {
     const data = copyAppMetadata(this.data);
     data.threads = [this.active];
-    return JSON.parse(JSON.stringify(data)) as AppData;
+    return copyData(data);
   }
 
   get hasDeferredHistories(): boolean { return this.data.threads.some((thread) => thread.deferredHistory !== undefined); }
@@ -923,7 +923,7 @@ export class SessionService {
         throw new Error(t('记忆容量不足：{0}/100 条，{1}/{2} 字符。请先整理已有记忆；本次未保存任何变更。',
           [value.memories.length, characters, MEMORY_CHAR_LIMIT]));
       }
-      preferences.productivity = JSON.parse(JSON.stringify(value)) as ProductivityData;
+      preferences.productivity = copyData(value);
     });
   }
   async setAttachments(items: Attachment[]): Promise<boolean> {
@@ -1125,7 +1125,7 @@ export class SessionService {
       await this.hydrateHistory(this.active);
       const message = this.active.messages.find((item) => item.id === id && item.role === 'user');
       if (!message) { throw new Error(t('消息已不存在。')); }
-      this.active.attachments = JSON.parse(JSON.stringify(message.attachments || [])) as Attachment[];
+      this.active.attachments = copyData(message.attachments || []);
       this.active.references = (message.references || []).map((item): ThreadReference => ({ threadId: item.threadId, title: item.title,
         content: item.content, capturedAt: item.capturedAt, truncated: item.truncated, fullContent: item.fullContent }));
       this.active.annotations = message.annotations?.slice();
@@ -1249,7 +1249,7 @@ export class SessionService {
       if (!this.canSwitchThreadWorkspace(threadId)) {
         throw new Error(t('只有未编辑的空白对话可以切换工作区。'));
       }
-      const updated = JSON.parse(JSON.stringify(thread)) as ThreadData;
+      const updated = copyData(thread);
       updated.projectId = projectId;
       const candidate = copyAppMetadata(this.data);
       candidate.threads = this.data.threads.map((item) => item.id === thread.id ? updated : item);
@@ -1893,13 +1893,13 @@ export class SessionService {
       if (mode === 'fork') {
         let end = caller.messages.length;
         while (end > 0 && caller.messages[end - 1].status !== 'complete') { end -= 2; }
-        child.messages = JSON.parse(JSON.stringify(caller.messages.slice(0, end))) as MessageData[];
+        child.messages = copyData(caller.messages.slice(0, end));
         for (const message of child.messages) {
           message.versions = undefined; message.replyVersions = undefined;
           for (const step of message.steps || []) { step.usage = undefined; }
         }
         if (caller.compaction && child.messages.some((entry) => entry.id === caller.compaction!.firstKeptMessageId)) {
-          child.compaction = JSON.parse(JSON.stringify(caller.compaction)) as CompactionData;
+          child.compaction = copyData(caller.compaction);
         }
       }
       child.pendingInputs = [this.agentInput(caller, prompt)];
@@ -2252,7 +2252,7 @@ export class SessionService {
       const result = await runtime.run({ sessionId: threadId, config: titleConfig, messages: [], contextOnly: true, tools: new ToolSet([]),
         usageOrigin: { threadId: threadId, threadTitle: fallback, turnId: sourceId, turnLabel: input.slice(0, 80), purpose: 'title' } }, {
         prepare: async () => {}, checkpoint: async () => {},
-        prepareContext: async (model, _messages, cancellation) => {
+        prepareContext: async (model: ModelSession, _messages, cancellation) => {
           const response = await model.stream([
             { role: 'system', content: CONVERSATION_TITLE_PROMPT },
             { role: 'user', content: titleCharacters(input, 4000) }
@@ -2322,7 +2322,7 @@ export class SessionService {
       validateUiStates(states);
       const candidate = copyAppMetadata(this.data);
       const updated = copyThreadForMetadataSave(thread);
-      const row = JSON.parse(JSON.stringify(message)) as MessageData;
+      const row = copyData(message);
       row.uiStates = states;
       updated.messages = thread.messages.map((item) => item === message ? row : item);
       candidate.threads = this.data.threads.map((item) => item === thread ? updated : item);
@@ -2714,7 +2714,7 @@ export class SessionService {
       if (batch.length < pending.length) { this.reviewRequested.add(threadId); }
       const user = turns[turns.length - 1];
       reviewedId = user.id;
-      const existing = JSON.parse(JSON.stringify(this.data.productivity?.memories || [])) as MemoryEntry[];
+      const existing = copyData(this.data.productivity?.memories || []);
       const runtime = this.runtime.fork();
       this.memoryRuntime = runtime;
       this.resources.reportMemory?.('review_started', { threadId: threadId, messageId: reviewedId, messages: batch.length });
@@ -2765,7 +2765,7 @@ export class SessionService {
   }
 
   private tools(thread: ThreadData, selected: string = '', includeDraft: boolean = true): AgentTools {
-    const extras = JSON.parse(JSON.stringify(this.data.productivity || defaultProductivity())) as ProductivityData;
+    const extras = copyData(this.data.productivity || defaultProductivity());
     extras.options = extras.options || defaultAssistantOptions();
     if (extras.options.search && !isSupportedSearchProvider(extras.options.search.provider)) { extras.options.search.enabled = false; }
     extras.options.readOnly = this.readOnly(thread);
@@ -2894,7 +2894,7 @@ export class SessionService {
         if (publication.update) {
           const update = publication.update;
           // Detached new rows and projects may still have live edits from the disk await.
-          const detached = update.added || update.projects ? JSON.parse(JSON.stringify(update)) as ThreadListUpdate : update;
+          const detached = update.added || update.projects ? copyData(update) : update;
           if (detached.added) { this.applyToolSelections(detached.added); }
           this.publishThreadList(detached);
         } else { this.publish('state'); }
@@ -2950,7 +2950,7 @@ export class SessionService {
   private preferencesSnapshot(): SessionPreferences {
     const preferences: SessionPreferences = { config: this.data.config, extensions: this.extensions,
       productivity: this.data.productivity || defaultProductivity() };
-    return JSON.parse(JSON.stringify(preferences)) as SessionPreferences;
+    return copyData(preferences);
   }
   private updatePreferences(prefix: string, edit: (preferences: SessionPreferences) => void,
     affectsContext: boolean = true): Promise<boolean> {
@@ -3058,7 +3058,7 @@ export class SessionService {
       const tool = (parent ? parent.children || [] : step.tools).find((item) => item.call.id === event.toolCallId);
       if (!tool) { throw new Error('Tool event has no matching execution: ' + event.toolCallId); }
       this.emit({ kind: 'tool', state: this.state, threadId: event.run.sessionId, messageId: answer.id,
-        step: event.step, parentToolCallId: event.parentToolCallId, tool: JSON.parse(JSON.stringify(tool)) as ToolExecution });
+        step: event.step, parentToolCallId: event.parentToolCallId, tool: copyData(tool) });
     } else if (event.type === 'reasoning_delta' || event.type === 'text_delta') {
       const step = event.step || 0;
       this.queueStream(event.run.sessionId, answer, step, event.type === 'reasoning_delta');
@@ -3067,7 +3067,7 @@ export class SessionService {
     }
   }
   private publishMessage(threadId: string, message: MessageData): void {
-    this.emit({ kind: 'message', state: this.state, threadId: threadId, message: JSON.parse(JSON.stringify(message)) as MessageData });
+    this.emit({ kind: 'message', state: this.state, threadId: threadId, message: copyData(message) });
   }
   private publishTranscript(thread: ThreadData, start: number, moveToFront: boolean = false, records: MessageData[] = thread.messages): void {
     const messages = records.slice(start).map((message, offset): TranscriptMessage => {
@@ -3081,7 +3081,7 @@ export class SessionService {
   }
   private emitTranscript(thread: ThreadData, update: TranscriptUpdate): void {
     this.emit({ kind: 'transcript', state: this.state, threadId: thread.id, thread: this.threadMetadata(thread),
-      transcript: JSON.parse(JSON.stringify(update)) as TranscriptUpdate });
+      transcript: copyData(update) });
   }
   private threadMetadata(thread: ThreadData): ThreadData {
     const selection = this.selectedToolSelection(thread);
@@ -3095,7 +3095,7 @@ export class SessionService {
       lastMemoryVersions: thread.lastMemoryVersions, memoryReview: thread.memoryReview, memoryPending: thread.memoryPending, reasoningEffort: thread.reasoningEffort,
       toolApprovalMode: thread.toolApprovalMode,
       agentMode: selection.agentMode, disabledTools: selection.disabledTools };
-    return JSON.parse(JSON.stringify(metadata)) as ThreadData;
+    return copyData(metadata);
   }
   private applyToolSelections(threads: ThreadData[]): void {
     for (const thread of threads) {
@@ -3133,7 +3133,7 @@ export class SessionService {
       visible.messages = window;
       return visible;
     });
-    return JSON.parse(JSON.stringify(data)) as AppData;
+    return copyData(data);
   }
 
   private publish(kind: 'snapshot' | 'selection' | 'state' | 'preferences', threadId?: string): void {

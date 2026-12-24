@@ -101,7 +101,8 @@ export class NativeSkillPackages implements HubPackages {
     const route = 'v1/skills/' + encodeURIComponent(item.slug) + '/file?version=' + encodeURIComponent(item.version) +
       '&path=' + encodeURIComponent(file.path);
     try {
-      const bytes = await this.fetch(route + hubNamespace(item), signal, Math.max(file.size, 4096), true);
+      const response: Promise<ArrayBuffer> = this.fetch(route + hubNamespace(item), signal, Math.max(file.size, 4096), true);
+      const bytes = await response;
       signal.check();
       return await verified(bytes, file);
     } catch (error) {
@@ -178,8 +179,10 @@ export class NativeSkillPackages implements HubPackages {
     const target = this.path(id);
     const route = 'v1/download?slug=' + encodeURIComponent(item.slug) + '&version=' + encodeURIComponent(item.version) + hubNamespace(item);
     let bytes: ArrayBuffer;
-    try { bytes = await this.fetch(route, signal, HUB_ARCHIVE_BYTES, true); }
-    catch (error) {
+    try {
+      const response: Promise<ArrayBuffer> = this.fetch(route, signal, HUB_ARCHIVE_BYTES, true);
+      bytes = await response;
+    } catch (error) {
       if (overBudget(error as Error)) {
         throw new Error(t('技能压缩包超过 {0}。', [hubSize(HUB_ARCHIVE_BYTES)]));
       }

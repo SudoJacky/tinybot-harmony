@@ -27,21 +27,18 @@ export function monochromeProviderLogo(presetId: string): boolean {
   return ['openai', 'openai-responses', 'ollama', 'anthropic', 'vercel', 'opencode-go', 'opendesign'].includes(presetId);
 }
 
-@Component
-export struct ProviderGlyph {
-  @Prop preset: string = '';
-  @Prop iconSize: number = 16;
+interface ProviderGlyphOptions { preset: string; iconSize: number; }
 
-  build() {
-    if (monochromeProviderLogo(this.preset)) {
-      Image(providerLogo(this.preset)).width(this.iconSize).height(this.iconSize).objectFit(ImageFit.Contain)
-        .fillColor($r('app.color.text_primary')).accessibilityLevel('no')
-    } else if (providerLogo(this.preset)) {
-      Image(providerLogo(this.preset)).width(this.iconSize).height(this.iconSize).objectFit(ImageFit.Contain)
-        .accessibilityLevel('no')
-    } else {
-      SymbolGlyph($r('sys.symbol.cloud')).fontSize(this.iconSize).fontColor([$r('app.color.text_secondary')])
-        .accessibilityLevel('no')
-    }
+@Builder
+export function providerGlyph($$: ProviderGlyphOptions) {
+  if (monochromeProviderLogo($$.preset)) {
+    Image(providerLogo($$.preset)).width($$.iconSize).height($$.iconSize).objectFit(ImageFit.Contain)
+      .fillColor($r('app.color.text_primary')).flexShrink(0).accessibilityLevel('no')
+  } else if (providerLogo($$.preset)) {
+    Image(providerLogo($$.preset)).width($$.iconSize).height($$.iconSize).objectFit(ImageFit.Contain)
+      .flexShrink(0).accessibilityLevel('no')
+  } else {
+    SymbolGlyph($r('sys.symbol.cloud')).fontSize($$.iconSize).fontColor([$r('app.color.text_secondary')])
+      .flexShrink(0).accessibilityLevel('no')
   }
 }

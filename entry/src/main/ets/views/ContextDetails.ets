@@ -1,4 +1,4 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { ContextTokenItem } from '../model/ContextBreakdown';
@@ -6,7 +6,7 @@ import { cacheHitRateLabel, MessageUsageSummary, summarizeUsage } from '../model
 import { RequestUsage } from '../model/Usage';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Btn, Motion, Radius, Space } from '../common/Theme';
-import { Banner } from '../common/Widgets';
+import { noticeBanner } from '../common/Widgets';
 import { ContextMeter, ContextMeterBand } from './ContextMeter';
 
 @Component
@@ -112,7 +112,7 @@ export struct ContextDetails {
           Text(this.app.contextStatus).fontFamily(this.appearance.fontFamily).id('context-status').fontSize(12).lineHeight(18).width('100%')
             .fontColor($r('app.color.text_secondary'))
         }
-        if (this.app.error.length > 0) { Banner({ text: this.app.error, compId: 'context-error' }) }
+        if (this.app.error.length > 0) { noticeBanner({ appearance: this.appearance, text: this.app.error, compId: 'context-error' }) }
         Divider().color($r('app.color.divider'))
         Button({ type: ButtonType.Normal }) {
           Row({ space: 8 }) {
@@ -120,8 +120,7 @@ export struct ContextDetails {
               .fontColor($r('app.color.text_primary')).layoutWeight(1).textAlign(TextAlign.Start)
             Text(this.percent(this.app.contextWindow > 0 ? this.app.contextUsed / this.app.contextWindow : 0))
               .fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
-            Chevron({ pointing: 'down' })
-              .rotate({ angle: this.showBreakdown ? 180 : 0 })
+            chevronGlyph({ pointing: 'down', angle: this.showBreakdown ? 180 : 0 })
           }.width('100%').constraintSize({ minHeight: 32 })
         }.id('context-toggle').width('100%').padding(0).backgroundColor(Color.Transparent)
           .accessibilityText(t('上下文构成（估算）') + ' ' + (this.showBreakdown ? t('收起') : t('展开')))

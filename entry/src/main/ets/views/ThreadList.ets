@@ -1,10 +1,10 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AnimatedIcon } from '../common/AnimatedIcon';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { SearchPill } from '../common/SearchPill';
+import { searchPill } from '../common/SearchPill';
 import { t } from '../model/I18n';
 import { CollaborationHistoryEntry } from '../model/DeviceCollaboration';
 import { deviceFormIcon, IS_PC } from '../common/DeviceForm';
@@ -26,7 +26,7 @@ import { Cancellation } from '../services/Cancellation';
 import { webDavSettings, webDavShareRoot, WebDavSettings } from '../services/WebDavConnection';
 import { listWebDavDirectory, WebDavDirectoryEntry } from '../services/WebDavWorkspaceFiles';
 import { Btn, Font, Motion, Radius, Space, Styles, gradientColor, shortTime } from '../common/Theme';
-import { Banner, BottomBar, EmptyState, GroupCard, IconButton, NavRow, RowDivider, SectionHeader } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, GroupCard, IconButton, NavRow, rowDivider, sectionHeading } from '../common/Widgets';
 
 const ROW_MENU_SIZE: number = 32;
 const RENAME_CONTROL_HEIGHT: number = 36;
@@ -837,14 +837,14 @@ export struct ThreadList {
           GroupCard() {
             Column() {
               ForEach(this.webDavConnections, (connection: WebDavSettings, index: number) => {
-                if (index > 0) { RowDivider() }
+                if (index > 0) { rowDivider() }
                 NavRow({ title: connection.name, subtitle: connection.username + ' · ' + connection.directory,
                   icon: $r('sys.symbol.cloud'), compId: 'project-cloud-connection-' + index,
                   disabled: this.cloudLoading, onTap: () => this.openCloudConnection(connection) })
               }, (connection: WebDavSettings) => connection.id)
             }
           }
-          if (this.projectFolderError) { Banner({ text: this.projectFolderError }) }
+          if (this.projectFolderError) { noticeBanner({ appearance: this.appearance, text: this.projectFolderError }) }
         }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
       }.width('100%').layoutWeight(1).align(Alignment.Top)
     }.width('100%').height('100%')
@@ -878,15 +878,17 @@ export struct ThreadList {
                 .fontColor($r('app.color.text_secondary'))
             }.width('100%').justifyContent(FlexAlign.Center).padding(Space.xl).transition(Motion.loadingExit)
           } else if (this.projectFolderError) {
-            Banner({ text: this.projectFolderError, actionLabel: t('重试'), actionId: 'project-cloud-retry',
+            noticeBanner({ appearance: this.appearance, text: this.projectFolderError, actionLabel: t('重试'),
+              actionId: 'project-cloud-retry',
               onAction: () => this.browseCloud(this.cloudPath.slice()) })
           } else if (this.cloudEntries.length === 0) {
-            EmptyState({ icon: $r('sys.symbol.folder'), title: t('没有子文件夹'), caption: t('可以将当前文件夹添加到项目。') }).transition(Motion.contentEnter)
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.folder'), title: t('没有子文件夹'),
+              caption: t('可以将当前文件夹添加到项目。'), transition: Motion.contentEnter })
           } else {
             GroupCard() {
               Column() {
                 ForEach(this.cloudEntries, (entry: WebDavDirectoryEntry, index: number) => {
-                  if (index > 0) { RowDivider() }
+                  if (index > 0) { rowDivider() }
                   NavRow({ title: entry.name, icon: $r('sys.symbol.folder'), compId: 'project-cloud-folder-' + index,
                     onTap: () => this.browseCloud(this.cloudPath.concat(entry)) })
                 }, (entry: WebDavDirectoryEntry) => entry.uri)
@@ -913,7 +915,7 @@ export struct ThreadList {
       Column() {
         Scroll() {
           Column() {
-            SectionHeader({ title: t('项目信息') })
+            sectionHeading({ appearance: this.appearance, title: t('项目信息') })
             GroupCard() {
               Column({ space: Space.sm }) {
                 Text(t('项目名称')).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
@@ -930,18 +932,18 @@ export struct ThreadList {
                   .onChange((value: string) => { this.projectInstructions = value; })
               }.width('100%').padding(Space.md)
             }
-            SectionHeader({ title: t('共享文件夹'),
+            sectionHeading({ appearance: this.appearance, title: t('共享文件夹'),
               caption: this.webDavConnections.length > 0 || this.projectFolders.some((folder) => folder.webDavConnectionId !== undefined) ?
                 t('云端文件夹仅对本项目开放，写入遵循会话的工具审批设置。') : t('项目内的会话可以读写这些文件夹。') })
             GroupCard() {
               Column() {
                 ForEach(this.projectFolders, (folder: SharedFolder) => {
                   this.projectFolderRow(folder)
-                  RowDivider()
+                  rowDivider()
                 }, (folder: SharedFolder) => folder.id)
                 NavRow({ title: t('添加本地文件夹'), icon: $r('sys.symbol.folder_badge_plus'), compId: 'project-add-folder',
                   disabled: this.locked() || this.projectFolders.length >= MAX_PROJECT_SHARED_FOLDERS, onTap: () => this.addProjectFolders() })
-                RowDivider()
+                rowDivider()
                 NavRow({ title: this.cloudLoading ? t('正在读取云端目录…') : t('添加 WebDAV'),
                   subtitle: this.webDavConnectionState === 'ready' && this.webDavConnections.length === 0 ? t('未配置 WebDAV') : '',
                   icon: $r('sys.symbol.cloud'), compId: 'project-add-cloud-folder',
@@ -953,8 +955,10 @@ export struct ThreadList {
                 .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary'))
                 .width('100%').margin({ top: Space.sm })
             }
-            if (this.projectFolderError.length > 0) { Banner({ text: this.projectFolderError }).margin({ top: Space.sm }) }
-            if (this.app.error) { Banner({ text: this.app.error }).margin({ top: Space.sm }) }
+            if (this.projectFolderError.length > 0) {
+              noticeBanner({ appearance: this.appearance, text: this.projectFolderError, margin: { top: Space.sm } })
+            }
+            if (this.app.error) { noticeBanner({ appearance: this.appearance, text: this.app.error, margin: { top: Space.sm } }) }
           }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
         }.width('100%').layoutWeight(1).align(Alignment.Top)
         BottomBar({ sheet: true }) {
@@ -1070,7 +1074,8 @@ export struct ThreadList {
 
   @Builder
   searchControl() {
-    SearchPill({ open: this.searchOpen, diameter: this.searchHeight(), expandedWidth: this.toolbarWidth, disabled: this.locked(),
+    searchPill({ appearance: this.appearance, ui: this.getUIContext(),
+      open: this.searchOpen, diameter: this.searchHeight(), expandedWidth: this.toolbarWidth, disabled: this.locked(),
       label: t('搜索对话'), value: this.query, pillId: 'thread-search-pill', toggleId: 'thread-search-toggle',
       inputId: 'search-threads', closeId: 'close-thread-search', onOpen: () => this.searchRequested(),
       onClose: () => this.closeSearch(), onChange: (value: string) => this.searchInputChanged(value) })
@@ -1192,9 +1197,8 @@ export struct ThreadList {
             .fontColor((this.app.active.projectId || (this.app.active.importSource === 'deepseek' ? DEEPSEEK_IMPORT_GROUP : '')) === id ?
               this.appearance.accent : $r('app.color.text_secondary'))
           if (this.desktop || !this.workbench) {
-            Chevron({ pointing: 'down' })
-              .rotate({ angle: this.groupOpen(id) ? 0 : -90 }).accessibilityLevel('no')
-              .animation({ duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard })
+            chevronGlyph({ pointing: 'down', angle: this.groupOpen(id) ? 0 : -90,
+              animation: { duration: this.appearance.effectStrength > 0 ? Motion.medium : 0, curve: Motion.standard } })
           }
         }.width('100%')
       }.fontFamily(this.appearance.fontFamily).id('project-group-' + (id || 'ordinary')).layoutWeight(1).height((this.desktop ? 36 : 38)).padding({ right: 4 })
@@ -1468,17 +1472,18 @@ export struct ThreadList {
       }
       this.historyItems()
       if (this.remoteHistoryError) {
-        Banner({ text: this.remoteHistoryError, compId: 'remote-history-error' })
+        noticeBanner({ appearance: this.appearance, text: this.remoteHistoryError, compId: 'remote-history-error' })
       }
       if (this.app.saveError.length > 0) {
-        Banner({ text: this.app.saveError, actionLabel: t("重试"), actionEnabled: !this.app.sharedBusy,
+        noticeBanner({ appearance: this.appearance, text: this.app.saveError, actionLabel: t("重试"), actionEnabled: !this.app.sharedBusy,
           onAction: () => { this.app.retrySave(); } })
       } else if (this.importingDeepSeek) {
-        Banner({ text: this.importingDeepSeekLink ? t('正在下载并导入 DeepSeek 会话…') : t('正在导入 DeepSeek 会话…'), danger: false })
+        noticeBanner({ appearance: this.appearance,
+          text: this.importingDeepSeekLink ? t('正在下载并导入 DeepSeek 会话…') : t('正在导入 DeepSeek 会话…'), danger: false })
       } else if (this.importError.length > 0) {
-        Banner({ text: this.importError, compId: 'deepseek-import-error' })
+        noticeBanner({ appearance: this.appearance, text: this.importError, compId: 'deepseek-import-error' })
       } else if (this.app.error.length > 0) {
-        Banner({ text: this.app.error })
+        noticeBanner({ appearance: this.appearance, text: this.app.error })
       }
       if (this.selecting) {
         Divider().strokeWidth(0.5).color($r('app.color.divider'))
@@ -1502,7 +1507,7 @@ export struct ThreadList {
             Text(t('已配置 {0} 个模型服务', [this.app.providerProfiles.length])).fontFamily(this.appearance.fontFamily)
               .layoutWeight(1).textAlign(TextAlign.End).minFontSize(10).maxFontSize(Font.caption)
               .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Chevron({ pointing: 'right' })
+            chevronGlyph({ pointing: 'right' })
           }
         }.id('open-settings').width('100%').height(48).padding({ left: Space.sm, right: Space.sm }).borderRadius(Radius.md)
           .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor(Color.Transparent) } })

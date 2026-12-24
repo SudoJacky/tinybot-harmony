@@ -2,7 +2,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
 import { webview } from '@kit.ArkWeb';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { LinuxResult, ManualRun, commandFrom, commandPreview, linuxInvocation, linuxLanguage, linuxRunDetails,
   resultFrom, webLaunch, workspaceWebTask } from '../viewmodel/LinuxWorkbenchState';
 import { linuxRuntime } from '../services/LinuxRuntime';
@@ -342,7 +342,7 @@ export struct LinuxToolRow {
         if (this.status === 'running') { LoadingProgress().width(14).height(14).color(this.appearance.accent) }
         Text(this.statusLabel()).fontFamily(this.appearance.fontFamily).fontSize(12)
           .fontColor(this.status === 'failed' ? $r('app.color.danger') : $r('app.color.text_secondary'))
-        Chevron({ pointing: 'right', subtle: true })
+        chevronGlyph({ pointing: 'right', subtle: true })
       }.width('100%')
     }.id(this.rowId).width('100%').constraintSize({ minHeight: 48 }).type(ButtonType.Normal)
       .padding({ top: 5, bottom: 5 }).backgroundColor(Color.Transparent).borderRadius(Radius.sm)
@@ -429,7 +429,7 @@ export struct ComposerLinuxCard {
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(this.live() ? (this.ready ? t('查看网页') : t('查看进度')) : toolStatusLabel(this.status()))
                 .fontSize(this.live() ? 14 : 12).fontColor(this.live() ? this.appearance.accent : $r('app.color.text_secondary'))
-              Chevron({ pointing: 'right', tint: $r('app.color.text_secondary') })
+              chevronGlyph({ pointing: 'right', tint: $r('app.color.text_secondary') })
             }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12, top: 3, bottom: 3 })
           }.id('composer-linux-computer').width('100%').type(ButtonType.Normal).padding(0)
             .backgroundColor(this.appearance.accentTint).borderRadius(12)

@@ -1,7 +1,8 @@
 import { common } from '@kit.AbilityKit';
+import { copyData } from '../model/DataCopy';
 import { builtinWidget, guideWidgets } from '../model/BuiltinWidgets';
 import { BALANCE_PANEL_HTML } from '../model/BalancePanelTemplate';
-import { PanelEntry, PanelSpec } from '../model/LifePanel';
+import { PanelEntry } from '../model/LifePanel';
 import { BoardItem, PanelTarget } from '../model/LifeBoard';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { webUiPage } from '../model/WebUi';
@@ -89,7 +90,7 @@ export class BuiltinBoard {
     const ascii = panel.sourcePath === 'builtin-widgets/ascii.html';
     if (!balance && !guide && !ascii) { return; }
     cancellation.check();
-    const definition = JSON.parse(JSON.stringify(panel.definition)) as PanelSpec;
+    const definition = copyData(panel.definition);
     definition.view = balance ? webUiPage('balance.html', BALANCE_PANEL_HTML) : (await new BuiltinWidgets(this.context).definition(ascii ? 'ascii' : guide!.id)).view;
     definition.view!.height = panel.definition.view.height;
     if (JSON.stringify(definition.view) === JSON.stringify(panel.definition.view)) { return; }

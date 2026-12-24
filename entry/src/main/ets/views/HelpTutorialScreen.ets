@@ -1,4 +1,4 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { AnimatedIconName } from '../common/IconArtwork';
@@ -18,7 +18,9 @@ export function tutorialText(key: string, locale: string): string {
 
 // Reproduce the native pages, using their icons, row widget, colors and control sizes.
 // Example content is independent of the user's conversations, services and credentials.
+// The demo animates two independent screens with different motion, opacity and translation.
 @Component
+// eslint-disable-next-line @performance/avoid-overusing-custom-component-check
 export struct HelpTutorialScreen {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop screen: TutorialScreen = 'chat';
@@ -49,7 +51,7 @@ export struct HelpTutorialScreen {
   @Builder
   pageTitle(title: string) {
     Row({ space: 8 }) {
-      Stack() { Chevron({ pointing: 'left', tint: $r('app.color.text_secondary') }) }
+      Stack() { chevronGlyph({ pointing: 'left', tint: $r('app.color.text_secondary') }) }
         .width(40).height(40).borderRadius(20).border({ width: 0.5, color: $r('app.color.divider') })
       Text(title).fontFamily(this.appearance.fontFamily).fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
     }.width(344).height(56).position({ x: 16, y: 24 })
@@ -89,7 +91,7 @@ export struct HelpTutorialScreen {
         Row({ space: 4 }) {
           Image(providerLogo('deepseek')).width(14).height(14)
           Text(this.screen === 'chat-v4' ? '· deepseek-v4-pro' : '· deepseek-flash').fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary'))
-          Chevron({ pointing: 'down', tint: $r('app.color.text_secondary') })
+          chevronGlyph({ pointing: 'down', tint: $r('app.color.text_secondary') })
         }
       }.width(202).height(44).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).position({ x: 54, y: 28 })
       Stack() { this.glyph($r('sys.symbol.ellipsis_circle')) }.width(44).height(44).position({ x: 264, y: 28 })

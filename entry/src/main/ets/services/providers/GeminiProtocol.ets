@@ -1,3 +1,4 @@
+import { copyData } from '../../model/DataCopy';
 import { t } from '../../model/I18n';
 import { fileAnnotationContext } from '../../model/FileAnnotation';
 import { ModelMessage, ToolDefinition, ToolParameters, validateToolCalls } from '../../model/Agent';
@@ -37,7 +38,7 @@ export function geminiRequest(messages: ModelMessage[], tools: ToolDefinition[],
       if (!['user', 'assistant'].includes(message.role)) { throw new Error(t('不支持的消息角色。')); }
       if (message.role === 'assistant' && message.geminiContent?.length) {
         validateGeminiContent(message.geminiContent);
-        parts = JSON.parse(JSON.stringify(message.geminiContent)) as GeminiPart[];
+        parts = copyData(message.geminiContent);
       } else {
         if (message.content) { parts.push({ text: message.content }); }
         const annotations = fileAnnotationContext(message.annotations);

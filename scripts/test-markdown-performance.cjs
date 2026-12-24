@@ -123,7 +123,16 @@ function methods(file, name, names) {
   return `class ${name} { ${members.join('\n')} } exports.${name} = ${name};`;
 }
 const { StreamInk, liveInline } = load('viewmodel/StreamInk');
-const { markdownSpans } = load('model/Markdown');
+const { markdownSpans, markdownSpanKey } = load('model/Markdown');
+const linkSpan = { kind: 'link', text: 'here', url: 'https://example.com/a' };
+const spanKey = markdownSpanKey(linkSpan, 0);
+assert.equal(spanKey, markdownSpanKey({ ...linkSpan }, 0));
+assert.notEqual(spanKey, markdownSpanKey(linkSpan, 1));
+for (const change of [{ text: 'next' }, { kind: 'bold' }, { url: 'https://example.com/b' }, { marked: true }]) {
+  assert.notEqual(spanKey, markdownSpanKey({ ...linkSpan, ...change }, 0));
+}
+assert.notEqual(spanKey, markdownSpanKey({ ...linkSpan, url: linkSpan.url + 'h', text: 'ere' }, 0));
+console.log('PASS stable span keys separate duplicates, stream edits, search hits and link targets');
 for (const [partial, shown, kind] of [
   ['**16:', '16:', 'bold'], ['**16:20*', '16:20', 'bold'], ['**16:20**', '16:20', 'bold'],
   ['__旅行_', '旅行', 'bold'], ['~~待定', '待定', 'strike'], ['`print()', 'print()', 'code'],

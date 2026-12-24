@@ -7,47 +7,9 @@ import { DisclosureState } from '../viewmodel/DisclosureState';
 import { Attachments } from '../services/Attachments';
 import { DataViewCard } from './DataViewCard';
 import { FileDiff } from '../model/FileDiff';
-import { FileDiffCard } from './FileDiffCard';
+import { fileDiffCard } from './FileDiffCard';
 
-@Component
-struct ReceiptSection {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop section: DetailSection;
-  @Prop compact: boolean = false;
-
-  private color(): ResourceColor {
-    return this.section.style === 'error' || this.section.style === 'removed' ? $r('app.color.danger') :
-      this.section.style === 'added' ? this.appearance.accent : $r('app.color.text_primary');
-  }
-  private surfaceColor(): ResourceColor {
-    return this.section.style === 'error' || this.section.style === 'removed' ? $r('app.color.danger_container') :
-      this.section.style === 'added' ? this.appearance.accentContainer : $r('app.color.surface_variant');
-  }
-  build() {
-    Column({ space: 6 }) {
-      Text(this.section.title).fontFamily(this.appearance.fontFamily).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.color())
-        .maxLines(this.compact ? 2 : 8).wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
-      if (this.section.body.length > 0) {
-        Text(this.compact ? this.section.body.slice(0, 900) : this.section.body)
-          .fontSize(13).lineHeight(20).width('100%').fontColor(this.color())
-          .fontFamily(['code', 'added', 'removed'].includes(this.section.style) ? 'monospace' : this.appearance.fontFamily)
-          .maxLines(this.compact ? 5 : 10000).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
-      }
-      ForEach(this.section.rows.slice(0, this.compact ? 2 : this.section.rows.length).map((_row: DetailRow, index: number) => index), (index: number) => {
-        Column({ space: 3 }) {
-          Text(this.section.rows[index].label).fontFamily(this.appearance.fontFamily).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
-            .maxLines(this.compact ? 2 : 10000).wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
-          if (this.section.rows[index].value.length > 0) {
-            Text(this.compact ? compactDetailValue(this.section.rows[index].value).slice(0, 240) : this.section.rows[index].value).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(20).width('100%')
-              .fontColor($r('app.color.text_primary')).maxLines(this.compact ? 2 : 10000)
-              .textOverflow({ overflow: TextOverflow.Ellipsis }).wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
-          }
-        }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 4, bottom: 4 })
-      }, (index: number) => index.toString())
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(10).backgroundColor(this.surfaceColor())
-  }
-}
+interface ReceiptOptions { section: DetailSection; compact?: boolean; }
 
 // One receipt renderer for chat, Team and nested calls. Full details live in a bounded, paged sheet.
 @Component
@@ -100,6 +62,44 @@ export struct ToolDetails {
     this.disclosure.detailPage += delta; this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
   }
 
+  private sectionColor(section: DetailSection): ResourceColor {
+    return section.style === 'error' || section.style === 'removed' ? $r('app.color.danger') :
+      section.style === 'added' ? this.appearance.accent : $r('app.color.text_primary');
+  }
+  private sectionSurface(section: DetailSection): ResourceColor {
+    return section.style === 'error' || section.style === 'removed' ? $r('app.color.danger_container') :
+      section.style === 'added' ? this.appearance.accentContainer : $r('app.color.surface_variant');
+  }
+
+  @Builder
+  receiptSection($$: ReceiptOptions) {
+    Column({ space: 6 }) {
+      Text($$.section.title).fontFamily(this.appearance.fontFamily).fontSize(12).fontWeight(FontWeight.Medium)
+        .fontColor(this.sectionColor($$.section))
+        .maxLines($$.compact ? 2 : 8).wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
+      if ($$.section.body.length > 0) {
+        Text($$.compact ? $$.section.body.slice(0, 900) : $$.section.body)
+          .fontSize(13).lineHeight(20).width('100%').fontColor(this.sectionColor($$.section))
+          .fontFamily(['code', 'added', 'removed'].includes($$.section.style) ? 'monospace' : this.appearance.fontFamily)
+          .maxLines($$.compact ? 5 : 10000).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
+      }
+      ForEach($$.compact ? $$.section.rows.slice(0, 2) : $$.section.rows, (_row: DetailRow, index: number) => {
+        Column({ space: 3 }) {
+          Text($$.section.rows[index].label).fontFamily(this.appearance.fontFamily).fontSize(12).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_secondary'))
+            .maxLines($$.compact ? 2 : 10000).wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
+          if ($$.section.rows[index].value.length > 0) {
+            Text($$.compact ? compactDetailValue($$.section.rows[index].value).slice(0, 240) : $$.section.rows[index].value)
+              .fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(20).width('100%')
+              .fontColor($r('app.color.text_primary')).maxLines($$.compact ? 2 : 10000)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).wordBreak(WordBreak.BREAK_ALL).copyOption(CopyOptions.LocalDevice)
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 4, bottom: 4 })
+      }, (_row: DetailRow, index: number) => index.toString())
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(10).backgroundColor(this.sectionSurface($$.section))
+  }
+
   @Builder
   picture() {
     if (this.content.image) {
@@ -150,11 +150,12 @@ export struct ToolDetails {
             if (this.name === 'publish_data_view' && this.status === 'complete') { DataViewCard({ content: this.output }) }
           }
           if (this.showingDiff()) {
-            FileDiffCard({ diff: this.diff as FileDiff, page: this.disclosure.detailPage })
-          } else if (this.pages.length > 0) { ReceiptSection({ section: this.pages[this.disclosure.detailPage] }) }
+            fileDiffCard({ appearance: this.appearance, ui: this.getUIContext(), diff: this.diff as FileDiff,
+              page: this.disclosure.detailPage })
+          } else if (this.pages.length > 0) { this.receiptSection({ section: this.pages[this.disclosure.detailPage] }) }
           ForEach(this.content.notices, (notice: string) => {
             Text(notice).fontFamily(this.appearance.fontFamily).fontSize(12).lineHeight(18).fontColor($r('app.color.warning')).width('100%')
-          })
+          }, (notice: string, index: number) => index + ':' + notice)
         }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 16 })
       }.layoutWeight(1).width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
       if (this.pageCount() > 1) {
@@ -175,7 +176,8 @@ export struct ToolDetails {
   build() {
     Column({ space: 8 }) {
       if (this.hasDiff()) {
-        FileDiffCard({ diff: this.diff as FileDiff, compact: true, onExpand: () => this.inspect('result') })
+        fileDiffCard({ appearance: this.appearance, ui: this.getUIContext(), diff: this.diff as FileDiff,
+          compact: true, onExpand: () => this.inspect('result') })
       } else {
         if (this.content.path) {
           Text(this.content.path).fontFamily(this.appearance.fontFamily).fontSize(12).lineHeight(18).maxLines(2).width('100%')
@@ -185,9 +187,9 @@ export struct ToolDetails {
           Text(this.content.summary).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_tertiary'))
         }
         this.picture()
-        ForEach(this.content.sections.slice(0, 2).map((_section: DetailSection, index: number) => index), (index: number) => {
-          ReceiptSection({ section: this.content.sections[index], compact: true })
-        }, (index: number) => index.toString())
+        ForEach(this.content.sections.slice(0, 2), (_section: DetailSection, index: number) => {
+          this.receiptSection({ section: this.content.sections[index], compact: true })
+        }, (_section: DetailSection, index: number) => index.toString())
         if (this.content.notices.length) {
           Text(this.content.notices[0]).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.warning'))
         }

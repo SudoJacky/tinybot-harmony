@@ -53,7 +53,8 @@ function card(wide) {
   } });
   const view = controller('widget/pages/WidgetCard', 'WidgetCard', ['initialRender', 'mascot', 'actions'], {
     ...Object.fromEntries(['Stack', 'Row', 'Column', 'If', 'FormLink', 'Circle', 'Image', 'Text', 'SymbolGlyph'].map(type => [type, element(type)])),
-    Chevron: class { constructor(_parent, props) { element('Chevron').create(props); } },
+    makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
+    chevronGlyph(props) { element('Chevron').create(props); },
     ViewPU: { create() {} },
     Alignment: { TopStart: 'top-start' }, Color: { Transparent: 'transparent' }, LineCapStyle: { Round: 'round' },
     FontWeight: { Bold: 'bold', Medium: 'medium' }, TextOverflow: { Ellipsis: 'ellipsis' },

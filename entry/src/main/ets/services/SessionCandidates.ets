@@ -1,10 +1,11 @@
+import { copyData } from '../model/DataCopy';
 import { t } from '../model/I18n';
-import { AppData, copyAppMetadata, MessageData, ThreadData } from '../model/Conversation';
+import { AppData, copyAppMetadata, ThreadData } from '../model/Conversation';
 import { copyThreadForMetadataSave } from '../model/ConversationCapture';
 import { prepareBackupServices } from '../model/BackupRestore';
 import { mergeBackupConfig, mergeBackupOptions, mergeBackupSkills } from '../model/BackupSettings';
 import { ToolSelection } from '../model/AgentMode';
-import { Attachment, PromptTemplate, defaultProductivity, validateProductivity } from '../model/Productivity';
+import { PromptTemplate, defaultProductivity, validateProductivity } from '../model/Productivity';
 import { defaultExtensions, validateExtensions } from '../model/Skills';
 import { ProjectData, projectIndex, projectName, validateProjects } from '../model/Project';
 import { SharedFolder, validateSharedFolders } from '../model/SharedFolders';
@@ -20,8 +21,8 @@ const LEGACY_BUILTIN_TEMPLATES: PromptTemplate[] = [
 
 // Build detached candidates only. SessionService owns admission, platform effects and commits.
 export function importedSessionCandidate(local: AppData, imported: AppData, createId: () => string): SessionImportCandidate {
-  const candidate = JSON.parse(JSON.stringify(local)) as AppData;
-  const restored = JSON.parse(JSON.stringify(imported)) as AppData;
+  const candidate = copyData(local);
+  const restored = copyData(imported);
   // Backup history must not schedule new model requests on the receiving device.
   for (const thread of restored.threads) { thread.memoryPending = undefined; }
   for (const project of restored.projects || []) {
@@ -116,7 +117,7 @@ export function savedProjectCandidate(local: AppData, name: string, instructions
   if (id && !project) { throw new Error(t('会话关联的项目不存在。')); }
   validateSharedFolders(folders);
   const previousFolders = project?.sharedFolders || [];
-  const nextFolders = folders === undefined ? previousFolders.slice() : JSON.parse(JSON.stringify(folders)) as SharedFolder[];
+  const nextFolders = folders === undefined ? previousFolders.slice() : copyData(folders);
   const now = Date.now();
   if (project) {
     project.name = projectName(name); project.instructions = instructions; project.updatedAt = now;
@@ -151,11 +152,11 @@ export function forkedThreadCandidate(source: ThreadData, createThread: () => Th
   branch.toolApprovalMode = source.toolApprovalMode;
   branch.agentMode = selection.agentMode; branch.disabledTools = selection.disabledTools;
   branch.disabledMcpIds = source.disabledMcpIds?.slice();
-  branch.messages = JSON.parse(JSON.stringify(source.messages.slice(0, end))) as MessageData[];
+  branch.messages = copyData(source.messages.slice(0, end));
   for (const message of branch.messages) { message.versions = undefined; message.replyVersions = undefined; }
   branch.draft = index >= 0 && index % 2 === 0 ? source.messages[index].content : '';
   branch.annotations = index >= 0 && index % 2 === 0 ? source.messages[index].annotations?.slice() : undefined;
-  branch.attachments = index >= 0 && index % 2 === 0 ? JSON.parse(JSON.stringify(source.messages[index].attachments || [])) as Attachment[] : [];
+  branch.attachments = index >= 0 && index % 2 === 0 ? copyData(source.messages[index].attachments || []) : [];
   branch.references = index >= 0 && index % 2 === 0 ? (source.messages[index].references || []).map((item): ThreadReference => ({
     threadId: item.threadId, title: item.title, content: item.content, capturedAt: item.capturedAt,
     truncated: item.truncated, fullContent: item.fullContent })) : [];

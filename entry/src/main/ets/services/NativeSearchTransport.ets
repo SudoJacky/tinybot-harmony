@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { ToolFailure, toolHttpFailure } from '../model/ToolFailure';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -25,7 +26,7 @@ export class NativeSearchTransport implements SearchTransport {
     profiles: () => ProviderProfile[]) {
     validateSearchConfig(config);
     if (config.provider === 'bing-browser') { throw new Error('Built-in Bing search requires the browser transport.'); }
-    this.config = JSON.parse(JSON.stringify(config)) as SearchConfig; this.credentials = credentials; this.threadId = threadId; this.recordUsage = recordUsage;
+    this.config = copyData(config); this.credentials = credentials; this.threadId = threadId; this.recordUsage = recordUsage;
     this.profiles = profiles;
     if (config.provider === 'tavily') { this.provider = new TavilySearchProvider(); }
     else if (config.provider === 'searxng') { this.provider = new SearXngSearchProvider(); }
@@ -56,7 +57,7 @@ export class NativeSearchTransport implements SearchTransport {
   // The search key must never reach a redirect target, so the request refuses redirects on every
   // supported system and a 3xx therefore surfaces as an ordinary HTTP failure.
   private async request(input: SearchHttpRequest, cancellation: Cancellation): Promise<string> {
-    const endTransfer = await NetworkTransfers.begin(cancellation);
+    const transfer = await NetworkTransfers.begin(cancellation);
     try {
       return await new Promise<string>((resolve, reject) => {
         let settled = false; let timer = -1; let unsubscribe = (): void => {}; let abort = (): void => {};
@@ -84,6 +85,6 @@ export class NativeSearchTransport implements SearchTransport {
           finish('', new ToolFailure('NETWORK_ERROR', 'Search network error (' + failure.code + ').', 'check_connection', { nativeCode: failure.code }));
         });
       });
-    } finally { await endTransfer(); }
+    } finally { await transfer.end(); }
   }
 }

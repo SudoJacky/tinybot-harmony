@@ -1,5 +1,5 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t, getLocale } from '../model/I18n';
@@ -10,48 +10,13 @@ import { UsageLedger } from '../services/UsageLedger';
 import { ContributionCell, ContributionWeek, UsageContributions, usageContributions } from '../model/UsageContributions';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Motion, Btn, Font, Radius, Space, compactNumber } from '../common/Theme';
-import { Banner, EmptyState, GroupCard, NavRow, RowDivider, SectionHeader, Segmented, StatTile, Tag } from '../common/Widgets';
+import { noticeBanner, emptyState, GroupCard, NavRow, rowDivider, sectionHeading, Segmented, statusTag } from '../common/Widgets';
 
 const CONTRIBUTION_CELL_SIZE: number = 16;
 const CONTRIBUTION_CELL_RADIUS: number = 3;
 const CONTRIBUTION_OUTLINE_INSET: number = 2;
 
-@Component
-struct UsageFilterChip {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  kind: string = '';
-  @Prop label: string = '';
-  @Prop active: boolean = false;
-  onSelect: () => void = () => {};
-  build() {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 4 }) {
-        Text(this.label).fontFamily(this.appearance.fontFamily).fontSize(12).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-          .fontColor(this.active ? this.appearance.accent : $r('app.color.text_secondary'))
-        Chevron({ pointing: 'down' })
-      }.width('100%')
-    }.id('usage-' + this.kind).layoutWeight(1).height(36).borderRadius(10)
-      .padding({ left: 10, right: 10 }).backgroundColor(this.active ? this.appearance.accentTint : $r('app.color.surface'))
-      .accessibilityText((this.kind === 'provider' ? t('服务') : this.kind === 'model' ? t('模型') : t('会话')) + ' · ' + this.label)
-      .onClick(() => this.onSelect())
-  }
-}
-
-@Component
-struct UsageProfileStat {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop label: string = '';
-  @Prop value: string = '';
-  build() {
-    Column({ space: 4 }) {
-      Text(this.value).fontFamily(this.appearance.fontFamily).fontSize(17).fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary')).maxLines(1).minFontSize(12).maxFontSize(17)
-      Text(this.label).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(2)
-    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding(10).constraintSize({ minHeight: 62 })
-      .borderRadius(10).backgroundColor($r('app.color.surface_variant'))
-  }
-}
+interface UsageStat { label: string; value: string; }
 
 @Component
 export struct UsagePanel {
@@ -265,13 +230,17 @@ export struct UsagePanel {
     if (id === 'unassigned') { return t('未归属'); }
     return this.app.threadIndex.get(id)?.displayTitle || this.sessionOptions.find((item) => item.key === id)?.label || t('已删除会话');
   }
-  private filterTitle(): string { return this.filterKind === 'provider' ? t('服务') : this.filterKind === 'model' ? t('模型') : t('会话'); }
-  private optionName(id: string): string {
-    if (this.filterKind === 'provider') { return id ? this.providerName(id) : t('全部服务'); }
-    if (this.filterKind === 'model') { return id || t('全部模型'); }
+  private filterTitle(kind: string = this.filterKind): string {
+    return kind === 'provider' ? t('服务') : kind === 'model' ? t('模型') : t('会话');
+  }
+  private optionName(id: string, kind: string = this.filterKind): string {
+    if (kind === 'provider') { return id ? this.providerName(id) : t('全部服务'); }
+    if (kind === 'model') { return id || t('全部模型'); }
     return id ? this.sessionName(id) : t('全部会话');
   }
-  private selectedFilter(): string { return this.filterKind === 'provider' ? this.provider : this.filterKind === 'model' ? this.model : this.threadFilter; }
+  private selectedFilter(kind: string = this.filterKind): string {
+    return kind === 'provider' ? this.provider : kind === 'model' ? this.model : this.threadFilter;
+  }
   private openFilter(kind: string): void {
     if (this.filterClosing) { this.pendingFilter = kind; return; }
     this.filterKind = kind; this.filterAll = this.filterOptions(); this.filterCount = this.filterAll.length; this.moveFilter(0);
@@ -311,7 +280,7 @@ export struct UsagePanel {
         Column() {
           Column() {
             ForEach(this.filterItems, (id: string, index: number) => {
-              if (index > 0) { RowDivider() }
+              if (index > 0) { rowDivider() }
               NavRow({ title: this.optionName(id), trailing: 'select', active: id === this.selectedFilter(),
                 compId: 'usage-filter-option-' + (this.filterPage * 50 + index), onTap: () => this.chooseFilter(id) })
             }, (id: string) => this.filterKind + ':' + id)
@@ -324,14 +293,29 @@ export struct UsagePanel {
   }
 
   @Builder
+  filterChip(kind: string) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 4 }) {
+        Text(this.optionName(this.selectedFilter(kind), kind)).fontFamily(this.appearance.fontFamily).fontSize(12).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          .fontColor(this.selectedFilter(kind) ? this.appearance.accent : $r('app.color.text_secondary'))
+        chevronGlyph({ pointing: 'down' })
+      }.width('100%')
+    }.id('usage-' + kind).layoutWeight(1).height(36).borderRadius(10).padding({ left: 10, right: 10 })
+      .backgroundColor(this.selectedFilter(kind) ? this.appearance.accentTint : $r('app.color.surface'))
+      .accessibilityText(this.filterTitle(kind) + ' · ' + this.optionName(this.selectedFilter(kind), kind))
+      .onClick(() => this.openFilter(kind))
+  }
+
+  @Builder
   filters() {
     Column({ space: Space.sm }) {
       Segmented({ options: [t('今天'), t('近 7 天'), t('近 30 天'), t('全部')], selected: this.range, compIdPrefix: 'usage-range',
         onSelect: (index: number) => { this.range = index; this.filter(); } })
       Row({ space: Space.sm }) {
-        UsageFilterChip({ kind: 'provider', label: this.provider ? this.providerName(this.provider) : t('全部服务'), active: !!this.provider, onSelect: () => this.openFilter('provider') })
-        UsageFilterChip({ kind: 'model', label: this.model || t('全部模型'), active: !!this.model, onSelect: () => this.openFilter('model') })
-        UsageFilterChip({ kind: 'thread', label: this.threadFilter ? this.sessionName(this.threadFilter) : t('全部会话'), active: !!this.threadFilter, onSelect: () => this.openFilter('thread') })
+        this.filterChip('provider')
+        this.filterChip('model')
+        this.filterChip('thread')
       }.width('100%')
     }.width('100%').padding({ top: Space.sm })
   }
@@ -345,6 +329,26 @@ export struct UsagePanel {
   }
 
   @Builder
+  profileStat($$: UsageStat) {
+    Column({ space: 4 }) {
+      Text($$.value).fontFamily(this.appearance.fontFamily).fontSize(17).fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary')).maxLines(1).minFontSize(12).maxFontSize(17)
+      Text($$.label).fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_secondary')).maxLines(2)
+    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding(10).constraintSize({ minHeight: 62 })
+      .borderRadius(10).backgroundColor($r('app.color.surface_variant'))
+  }
+
+  @Builder
+  statTile($$: UsageStat) {
+    Column({ space: 2 }) {
+      Text($$.value).fontFamily(this.appearance.fontFamily).fontSize(20).fontWeight(FontWeight.Bold).maxLines(1)
+        .fontColor($r('app.color.text_primary'))
+      Text($$.label).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1).fontColor($r('app.color.text_secondary'))
+    }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ left: 14, right: 10, top: 12, bottom: 12 })
+    .borderRadius(Radius.md).backgroundColor($r('app.color.surface'))
+  }
+
+  @Builder
   overview() {
     Column() {
       GroupCard() {
@@ -352,22 +356,22 @@ export struct UsagePanel {
           Row() {
             Text(t('总 Token')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
             Blank()
-            Tag({ text: [t('今天'), t('近 7 天'), t('近 30 天'), t('全部')][this.range] })
+            statusTag({ appearance: this.appearance, text: [t('今天'), t('近 7 天'), t('近 30 天'), t('全部')][this.range] })
           }.width('100%')
           Text(this.total(this.stats.totals.total)).fontFamily(this.appearance.fontFamily).id('usage-total').fontSize(38).fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary')).maxLines(1).minFontSize(20).maxFontSize(38)
           Row({ space: 6 }) {
-            UsageProfileStat({ label: t('输入 Token'), value: this.total(this.stats.totals.input) })
-            UsageProfileStat({ label: t('输出 Token'), value: this.total(this.stats.totals.output) })
-            UsageProfileStat({ label: t('请求'), value: this.number(this.stats.totals.calls) })
+            this.profileStat({ label: t('输入 Token'), value: this.total(this.stats.totals.input) })
+            this.profileStat({ label: t('输出 Token'), value: this.total(this.stats.totals.output) })
+            this.profileStat({ label: t('请求'), value: this.number(this.stats.totals.calls) })
           }.width('100%')
           this.trend()
         }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg)
       }
     }.width('100%').margin({ top: Space.md })
     Row({ space: Space.sm }) {
-      StatTile({ value: this.number(this.stats.totals.reported), label: t('已报告用量') })
-      StatTile({ value: this.number(this.stats.totals.missing), label: t('未报告') })
+      this.statTile({ value: this.number(this.stats.totals.reported), label: t('已报告用量') })
+      this.statTile({ value: this.number(this.stats.totals.missing), label: t('未报告') })
     }.width('100%').margin({ top: Space.sm })
     Text(t('失败 {0} · 已取消 {1} · 进行中 / 结果不确定 {2}', [this.stats.totals.failed, this.stats.totals.cancelled, this.stats.totals.pending])).fontFamily(this.appearance.fontFamily)
       .fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%').margin({ top: Space.sm })
@@ -457,7 +461,7 @@ export struct UsagePanel {
             Rect().width(9).height(9).radius(2).fill($r('app.color.surface_variant'))
             if (level > 0) { Rect().width(9).height(9).radius(2).fill(this.appearance.accent).opacity(level / 4) }
           }.width(9).height(9)
-        })
+        }, (level: number) => level.toString())
         Text(t('多')).fontFamily(this.appearance.fontFamily).fontSize(10).fontColor($r('app.color.text_tertiary'))
         Blank()
         Circle().width(4).height(4).fill($r('app.color.text_secondary'))
@@ -498,7 +502,7 @@ export struct UsagePanel {
       Row({ space: Space.sm }) {
         Text(item.model).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).layoutWeight(1).maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
-        Tag({ text: this.status(item), danger: item.status === 'failed' })
+        statusTag({ appearance: this.appearance, text: this.status(item), danger: item.status === 'failed' })
       }.width('100%')
       Text(this.providerName(item.provider) + ' · ' + new Date(item.startedAt).toLocaleString(getLocale())).fontFamily(this.appearance.fontFamily)
         .fontSize(Font.caption).fontColor($r('app.color.text_tertiary')).width('100%')
@@ -545,11 +549,11 @@ export struct UsagePanel {
 
   @Builder
   weekly() {
-    SectionHeader({ title: t('按周统计') })
+    sectionHeading({ appearance: this.appearance, title: t('按周统计') })
     GroupCard() {
       Column() {
         ForEach(this.stats.weeks, (week: UsagePeriod, index: number) => {
-          if (index > 0) { RowDivider() }
+          if (index > 0) { rowDivider() }
           NavRow({ title: this.weekLabel(week.key), value: week.reported ? compactNumber(week.total) : '—', trailing: 'expand',
             active: this.expandedWeek === week.key, compId: 'usage-week-' + week.key,
             onTap: () => { this.expandedWeek = this.expandedWeek === week.key ? '' : week.key; } })
@@ -569,7 +573,7 @@ export struct UsagePanel {
 
   @Builder
   sessions() {
-    SectionHeader({ title: t('会话用量排行') })
+    sectionHeading({ appearance: this.appearance, title: t('会话用量排行') })
     ForEach(this.stats.sessions, (session: UsageGroup, index: number) => {
       GroupCard() {
         Column() {
@@ -587,14 +591,14 @@ export struct UsagePanel {
               this.metric(t('Token 占比'), this.stats.totals.total > 0 && session.reported ? (session.total * 100 / this.stats.totals.total).toFixed(1) + '%' : '—')
             }.width('100%').padding(Space.lg)
             ForEach(this.turnRows, (turn: UsageGroup, turnIndex: number) => {
-              RowDivider()
+              rowDivider()
               NavRow({ title: turn.label || (turn.key === 'unassigned' ? t('未归属轮次') : t('轮次')),
                 subtitle: this.groupCaption(turn), value: turn.reported ? compactNumber(turn.total) + ' Token' : t('未报告'), trailing: 'expand',
                 active: this.expandedTurn === turn.key, compId: 'usage-turn-' + turnIndex,
                 onTap: () => { this.expandedTurn = this.expandedTurn === turn.key ? '' : turn.key; this.turnRequestPage = 0; this.turnCursors = [undefined]; this.turnRequests = []; this.loadDetails(); } })
               if (this.expandedTurn === turn.key) {
                 ForEach(this.turnRequests, (item: RequestUsage) => {
-                  RowDivider()
+                  rowDivider()
                   this.requestRow(item)
                 }, (item: RequestUsage) => item.id + ':' + this.revisionKey)
                 this.pager(this.turnRequestPage, this.turnHasNext, () => this.moveRequests(false, true), () => this.moveRequests(true, true))
@@ -614,7 +618,7 @@ export struct UsagePanel {
     GroupCard() {
       Column() {
         ForEach(items, (item: UsageActivity, index: number) => {
-          if (index > 0) { RowDivider() }
+          if (index > 0) { rowDivider() }
           Column({ space: Space.sm }) {
             this.metric(item.label, skills ? t('{0} 轮', [item.calls]) : t('{0} 次', [item.calls]))
             if (!skills && item.failed > 0) {
@@ -629,13 +633,13 @@ export struct UsagePanel {
 
   @Builder
   activities() {
-    SectionHeader({ title: t('工具调用') })
+    sectionHeading({ appearance: this.appearance, title: t('工具调用') })
     if (this.stats.tools.length > 0) { this.activityList(this.stats.tools, false) }
-    else { EmptyState({ icon: $r('sys.symbol.clock'), title: t('暂无工具活动记录') }) }
+    else { emptyState({ appearance: this.appearance, icon: $r('sys.symbol.clock'), title: t('暂无工具活动记录') }) }
     if (this.toolCount > 10) { this.pager(this.toolPage, (this.toolPage + 1) * 10 < this.toolCount, () => { this.toolPage--; this.applyPages(); }, () => { this.toolPage++; this.applyPages(); }) }
-    SectionHeader({ title: t('Skill 使用轮次') })
+    sectionHeading({ appearance: this.appearance, title: t('Skill 使用轮次') })
     if (this.stats.skills.length > 0) { this.activityList(this.stats.skills, true) }
-    else { EmptyState({ icon: $r('sys.symbol.clock'), title: t('暂无 Skill 活动记录') }) }
+    else { emptyState({ appearance: this.appearance, icon: $r('sys.symbol.clock'), title: t('暂无 Skill 活动记录') }) }
     if (this.skillCount > 10) { this.pager(this.skillPage, (this.skillPage + 1) * 10 < this.skillCount, () => { this.skillPage--; this.applyPages(); }, () => { this.skillPage++; this.applyPages(); }) }
   }
 
@@ -660,12 +664,12 @@ export struct UsagePanel {
           Segmented({ options: [t('总览'), t('会话'), t('活动'), t('请求')], selected: this.tab, compIdPrefix: 'usage-tab',
             onSelect: (index: number) => { this.tab = index; this.loadDetails(); } }).margin({ top: Space.md })
           if (this.loading || this.pageLoading) { ShuffleLoader({ diameter: 24, label: t('等待中') }).margin({ top: Space.sm }).transition(Motion.loadingExit) }
-          if (this.error) { Banner({ text: this.error }).margin({ top: Space.md }) }
+          if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, margin: { top: Space.md } }) }
           if (this.tab === 0 && (this.loading || this.stats.totals.calls > 0)) {
             this.overview()
           }
           if (this.stats.totals.calls > 0 && this.tab === 0) {
-            SectionHeader({ title: t('按用途统计') })
+            sectionHeading({ appearance: this.appearance, title: t('按用途统计') })
             GroupCard() {
               Column({ space: Space.md }) {
                 ForEach(this.stats.purposes, (item: UsageGroup) => {
@@ -674,26 +678,27 @@ export struct UsagePanel {
               }.width('100%').padding(Space.lg)
             }
             this.weekly()
-            SectionHeader({ title: t('模型分布') })
+            sectionHeading({ appearance: this.appearance, title: t('模型分布') })
             GroupCard() {
               Column() {
                 ForEach(this.stats.models, (item: UsageModel, index: number) => {
-                  if (index > 0) { RowDivider() }
+                  if (index > 0) { rowDivider() }
                   this.modelRow(item)
                 }, (item: UsageModel) => JSON.stringify(item))
                 if (this.modelCount > 5) { this.pager(this.modelPage, (this.modelPage + 1) * 5 < this.modelCount, () => { this.modelPage--; this.applyPages(); }, () => { this.modelPage++; this.applyPages(); }) }
               }
             }
           } else if (!this.loading && this.stats.totals.calls === 0 && this.tab !== 2) {
-            EmptyState({ icon: $r('sys.symbol.clock'), title: t('没有匹配的用量记录'),
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.clock'), title: t('没有匹配的用量记录'),
               caption: t('发送消息后会在这里显示用量。已有记录时，可调整上方筛选条件。') })
           }
           if (this.tab === 1) { this.sessions() }
           if (this.tab === 2) { this.activities() }
           if (this.tab === 3) {
             Row() {
-            SectionHeader({ title: t('请求明细') }).layoutWeight(1)
-            Button(t('刷新')).fontFamily(this.appearance.fontFamily).id('usage-refresh').attributeModifier(Btn.textSmall).onClick(() => this.refresh())
+              Row() { sectionHeading({ appearance: this.appearance, title: t('请求明细') }) }.layoutWeight(1)
+              Button(t('刷新')).fontFamily(this.appearance.fontFamily).id('usage-refresh')
+                .attributeModifier(Btn.textSmall).onClick(() => this.refresh())
             }.width('100%')
           }
         }.width('100%')

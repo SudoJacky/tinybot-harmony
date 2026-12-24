@@ -7,7 +7,7 @@ import { DataView, DataColumn, DataRow, parseDataView, dataCsv } from '../model/
 import { writeBytes } from '../services/Attachments';
 import { exportFile } from '../services/NativeActions';
 import { Btn, Font, Radius, Space, compactNumber } from '../common/Theme';
-import { Tag } from '../common/Widgets';
+import { statusTag } from '../common/Widgets';
 import { DataTable } from './DataTable';
 
 // Categorical series in fixed order (blue, orange, aqua, yellow), stepped separately for light and dark surfaces.
@@ -54,7 +54,10 @@ export struct DataViewCard {
   private grid: string = '#E1E5E0';
   private surface: string = '#FFFFFF';
 
+  // Metric rows have no IDs and may repeat. A reparse replaces all their values and columns.
+  private dataRevision: number = 0;
   private refreshData(): void {
+    this.dataRevision++;
     this.error = '';
     try { this.view = parseDataView(this.content); this.rows = this.view.rows; this.table = this.view.kind === 'table'; this.sortColumn = -1; this.draw(); }
     catch (error) { this.view = undefined; this.rows = []; this.error = (error as Error).message; }
@@ -222,10 +225,10 @@ export struct DataViewCard {
             if ((this.view?.columns.length || 0) > 2) {
               Text(column.label).fontSize(11).fontColor($r('app.color.text_tertiary'))
             }
-          })
+          }, (column: DataColumn) => column.key)
         }.width('48.5%').alignItems(HorizontalAlign.Start).padding(12).margin({ bottom: Space.sm })
         .borderRadius(Radius.sm).backgroundColor($r('app.color.surface_variant'))
-      })
+      }, (_row: DataRow, index: number) => this.dataRevision + ':' + index)
     }.width('100%')
   }
 
@@ -234,7 +237,7 @@ export struct DataViewCard {
       if (this.view) {
         Row({ space: Space.sm }) {
           Text(this.view.title).fontSize(15).fontWeight(FontWeight.Medium).layoutWeight(1).fontColor($r('app.color.text_primary'))
-          Tag({ text: KIND_NAMES()[this.view.kind] || this.view.kind })
+          statusTag({ appearance: this.appearance, text: KIND_NAMES()[this.view.kind] || this.view.kind })
         }.width('100%').alignItems(VerticalAlign.Top)
         if (this.view.insight) {
           Text(this.view.insight).fontSize(13).lineHeight(20).width('100%').fontColor($r('app.color.text_secondary'))

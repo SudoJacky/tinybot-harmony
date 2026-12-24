@@ -57,7 +57,7 @@ export struct BuiltinWidgetGallery {
               Text('✴').fontSize(14).fontColor('#DCC797')
               Text(name).fontSize(9).fontColor('#DCC797')
             }.width(24).height(48).justifyContent(FlexAlign.Center).borderRadius(4).backgroundColor('#253547')
-          })
+          }, (name: string) => name)
         }.margin({ top: 6 })
       } else if (widget.id === 'balance') {
         Text('—').fontSize(30).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
@@ -69,7 +69,7 @@ export struct BuiltinWidgetGallery {
         Row({ space: 5 }) {
           ForEach([0, 1, 2, 3, 4, 5, 6], (day: number) => {
             Circle().width(day === 3 ? 9 : 5).height(day === 3 ? 9 : 5).fill(day === 3 ? widget.color : gradientColor(widget.color, 0.25))
-          })
+          }, (day: number) => day.toString())
         }.margin({ top: 4 })
       } else if (widget.id === 'focus') {
         Stack() {
@@ -83,7 +83,7 @@ export struct BuiltinWidgetGallery {
               Circle().width(12).height(12).fill(row === 0 ? widget.color : Color.Transparent).stroke(widget.color).strokeWidth(1)
               Row().width(row === 1 ? '70%' : '50%').height(4).borderRadius(3).backgroundColor(gradientColor(widget.color, row === 0 ? 0.15 : 0.4))
             }.width('100%')
-          })
+          }, (row: number) => row.toString())
         }.padding({ top: 12, bottom: 4 }).width('100%')
       } else {
         Text(t('每一个\n值得期待的日子')).fontSize(18).fontWeight(FontWeight.Medium).fontColor(widget.color)

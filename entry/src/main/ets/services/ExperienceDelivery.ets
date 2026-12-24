@@ -66,7 +66,8 @@ export class ExperienceDelivery {
         let result: DeliveryResult = { status: 0 };
         try {
           const body = JSON.stringify(item.event, FIELDS);
-          result = await this.send(body, item.key, (abort: () => void) => { this.abort = abort; });
+          const delivery: Promise<DeliveryResult> = this.send(body, item.key, (abort: () => void) => { this.abort = abort; });
+          result = await delivery;
         } catch (error) {
           if (!this.stopped) { Diagnostics.log('warn', 'experience', 'event_failed', undefined, error as Error); }
         } finally { this.abort = undefined; }

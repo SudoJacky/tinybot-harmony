@@ -1,7 +1,8 @@
+import { AppearanceStyle } from '../common/AppearanceStyle';
 import { common } from '@kit.AbilityKit';
 import { PageStyles } from '../common/PageStyles';
 import { Space } from '../common/Theme';
-import { Banner, GroupCard, NavRow, SectionHeader, SwitchRow } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, sectionHeading, settingsSwitch } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { imaClient } from '../services/ImaClient';
@@ -9,6 +10,7 @@ import { knowledgeBaseAccess } from '../services/KnowledgeBaseAccess';
 
 @Component
 export struct KnowledgeBaseSettingsPanel {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @State private ready: boolean = false;
   @State private saving: boolean = false;
   @State private accessEnabled: boolean = false;
@@ -64,18 +66,21 @@ export struct KnowledgeBaseSettingsPanel {
     Scroll() {
       Column({ space: Space.md }) {
         GroupCard() {
-          SwitchRow({ title: t('启用知识库'), isOn: this.accessEnabled, disabled: !this.ready || this.saving, compId: 'knowledge-bases-enabled',
+          settingsSwitch({ appearance: this.appearance, title: t('启用知识库'), isOn: this.accessEnabled,
+            disabled: !this.ready || this.saving, compId: 'knowledge-bases-enabled',
             subtitle: t('关闭后，助手会停止访问所有知识库服务，已保存的连接会保留。'),
             onChange: (value: boolean) => this.toggle(value) })
         }
-        if (this.accessError) { Banner({ text: this.accessError, compId: 'knowledge-base-access-error' }) }
+        if (this.accessError) {
+          noticeBanner({ appearance: this.appearance, text: this.accessError, compId: 'knowledge-base-access-error' })
+        }
         if (this.accessEnabled) {
-          SectionHeader({ title: t('知识库服务') })
+          sectionHeading({ appearance: this.appearance, title: t('知识库服务') })
           GroupCard() {
             NavRow({ title: t('腾讯 ima 知识库'), icon: $r('sys.symbol.doc_text'), subtitle: t('检索、读取和导入腾讯 ima 知识库资料'),
               value: this.imaStatus, disabled: this.saving, compId: 'configure-ima-knowledge-base', onTap: () => this.onIma(() => this.reloadIma()) })
           }
-          if (this.imaError) { Banner({ text: this.imaError, compId: 'knowledge-base-ima-error' }) }
+          if (this.imaError) { noticeBanner({ appearance: this.appearance, text: this.imaError, compId: 'knowledge-base-ima-error' }) }
         }
       }.width('100%').padding(Space.page).attributeModifier(PageStyles.form)
     }.width('100%').height('100%').align(Alignment.Top).backgroundColor($r('app.color.page_background'))

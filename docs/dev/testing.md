@@ -5,10 +5,13 @@
 ## 一次跑完
 
 ```powershell
-devecocli check arkts
 devecocli build
+devecocli check arkts
+devecocli check lint entry
 .\scripts\test.ps1
 ```
+
+`devecocli check lint entry` 按项目配置检查当前唯一的应用模块，避免遍历仓库根目录的构建缓存。DevEco CLI 1.3.12 即使检出问题也可能返回退出码 0，请核对输出中的 `Issues` 或 JSON 报告的 `summary.issues`。
 
 `test.ps1` 默认运行 `source` 与 `debug` 两组 Node 验证脚本（词条与内置 Skill 检查、账号、日志、浏览器、渲染、设置、预览、工具、编排、团队、文件备份恢复、引导、法务文档），再用 DevEco 的 `hvigorw test` 跑 Hypium 单元测试，并检查报告确实刷新且 `Failure: 0, Error: 0`、通过数非零。
 

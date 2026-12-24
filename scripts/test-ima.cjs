@@ -231,7 +231,9 @@ async function main() {
   assert.equal(transferred.at(-1).url, 'https://ima-100.cos.ap-guangzhou.myqcloud.com/key/report.pdf');
   assert.equal(transferred.at(-1).body.fd, 41);
   assert.equal(transferred.at(-1).config.headers['ima-openapi-clientid'], undefined);
-  assert.match(transferred.at(-1).config.headers.Authorization, /q-signature=cc106e7afcf11a402b251339b86cecb3a1f04eb2$/);
+  assert.equal(transferred.at(-1).config.headers.Authorization,
+    'q-sign-algorithm=sha1&q-ak=cos-id&q-sign-time=1720000000;1720000100&q-key-time=1720000000;1720000100' +
+    '&q-header-list=content-length;host&q-url-param-list=&q-signature=cc106e7afcf11a402b251339b86cecb3a1f04eb2');
   assert.ok(approvals.length >= 5);
   console.log('PASS ima details, writable folders, originals, download, imports, approval, read-only and signed file upload');
 

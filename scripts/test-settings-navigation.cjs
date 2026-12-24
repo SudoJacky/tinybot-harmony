@@ -1,4 +1,5 @@
 // Build first: exercise the emitted controllers across settings subpage boundaries.
+const { loadBuilders } = require('./debug-artifact.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
@@ -17,7 +18,7 @@ function controller(name, names, globals = {}, className = name) {
   assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build ' + name + ' before testing');
   const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
-  const sandbox = { exports: {}, t, ...globals };
+  const sandbox = { exports: {}, t, ...model('model/DataCopy'), ...globals };
   const inputExtensions = tree.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text.startsWith('__TextInput__'));
   vm.runInNewContext(compileScript(`'use strict';
   ${inputExtensions.map(node => node.getText(tree)).join('\n')}
@@ -597,7 +598,7 @@ function form(app, tab, entryId = '') {
   const picture = 'picture glyph';
   let pictureId;
   const glyphNode = create => new Proxy({ create }, { get: (target, key) => target[key] || (() => {}) });
-  const Glyphs = controller('ModelMediaGlyphs', ['side', 'framedSide', 'initialRender'], {
+  const { modelMediaGlyphs } = loadBuilders('views/ModelMediaGlyphs', {
     ...model('model/ModelMetadata'), Row: glyphNode(() => {}), If: glyphNode(() => {}),
     Text: glyphNode(value => glyphs.push(value)), Stack: glyphNode(() => {}),
     SymbolGlyph: glyphNode(resource => {
@@ -607,14 +608,14 @@ function form(app, tab, entryId = '') {
     }),
     $r: name => name, FontWeight: { Medium: 500, Lighter: 300 }, TextAlign: { Center: 1 },
   });
-  const badge = Object.assign(new Glyphs(), { appearance: {}, media: undefined,
+  const badge = { appearance: {}, media: undefined,
     observeComponentCreation2(render) { render(1, true); },
     ifElseBranchUpdateFunction(_branch, render) { render(); },
-  });
+  };
   const display = media => {
     glyphs.length = 0;
     badge.media = media;
-    badge.initialRender();
+    modelMediaGlyphs.call(badge, badge);
     return glyphs.slice();
   };
   assert.deepEqual(display({ textInput: true, textOutput: true }), ['T', '→', 'T']);

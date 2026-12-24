@@ -147,7 +147,8 @@ export async function chooseDeepSeekArchive(context: common.UIAbilityContext, co
   return importDeepSeekArchive(uris[0], commit);
 }
 
-export async function importDeepSeekArchive(path: string, commit: CommitImport): Promise<DeepSeekImportResult> {
+export async function importDeepSeekArchive(path: string,
+  commit: (threads: ThreadData[], prepare: PrepareImportedFiles) => Promise<number>): Promise<DeepSeekImportResult> {
   const file = await fs.open(path, fs.OpenMode.READ_ONLY);
   try {
     const zip = await ZipArchive.readDirectory(file.fd);

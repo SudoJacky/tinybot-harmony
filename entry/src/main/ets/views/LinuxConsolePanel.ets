@@ -11,14 +11,14 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
-import { Banner, IconButton } from '../common/Widgets';
+import { noticeBanner, IconButton } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { ToolFailure } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from '../services/Cancellation';
 import { linuxRuntime } from '../services/LinuxRuntime';
 import { LinuxSerialEvents } from '../services/LinuxSerial';
-import { LinuxNetworkSwitch } from './LinuxNetworkSwitch';
+import { linuxNetworkSwitch } from './LinuxSettingsControls';
 
 type ConsolePhase = 'loading' | 'starting' | 'connected' | 'stopping' | 'stopped' | 'failed';
 const TERMINAL_BACKGROUND: string = '#1C1E20';
@@ -486,9 +486,9 @@ export struct LinuxConsolePanel {
           IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭'), diameter: IS_PC ? 32 : 44, ghost: true,
             onTap: () => { this.packageCommands = false; } })
         }.width('100%')
-        LinuxNetworkSwitch({ online: this.online, locked: this.networkLocked, compId: 'linux-console-network',
+        linuxNetworkSwitch({ appearance: this.appearance, online: this.online, locked: this.networkLocked, compId: 'linux-console-network',
           onError: (message: string) => { this.networkError = message; } })
-        if (this.networkError) { Banner({ text: this.networkError }) }
+        if (this.networkError) { noticeBanner({ appearance: this.appearance, text: this.networkError }) }
         if (this.online) {
           this.packageCommand(t('搜索软件包'), 'search', 'apk update && apk search')
         } else {
@@ -649,7 +649,7 @@ export struct LinuxConsolePanel {
 
   build() {
     Column({ space: Space.sm }) {
-      if (this.error) { Banner({ text: this.error, compId: 'linux-console-error' }) }
+      if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'linux-console-error' }) }
       if (linuxRuntime.available && this.sandboxEnabled) {
         Column() {
           this.header()

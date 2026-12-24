@@ -10,7 +10,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageEnterFrame } from '../common/AnimatedPage';
 import { IS_PC } from '../common/DeviceForm';
 import { Btn, Font, Motion, Radius, Space } from '../common/Theme';
-import { Banner, IconButton } from '../common/Widgets';
+import { noticeBanner, IconButton } from '../common/Widgets';
 import { linuxExtension, linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { insertScriptKey, LinuxScript, SCRIPT_LIMIT } from '../viewmodel/LinuxScript';
@@ -542,7 +542,7 @@ export struct LinuxScriptEditor {
 
   build() {
     Column({ space: Space.sm }) {
-      if (this.script.error) { Banner({ text: this.script.error, compId: 'linux-script-error' }) }
+      if (this.script.error) { noticeBanner({ appearance: this.appearance, text: this.script.error, compId: 'linux-script-error' }) }
       if (this.script.section === 'save' || this.script.section === 'actions') {
         LinuxActionPanel({ script: this.script, workspaceId: this.workspaceId, threadId: this.threadId, project: this.project,
           writable: this.writable && this.enabledRuntime, showBack: this.showBack, onFocusChange: this.onFocusChange,

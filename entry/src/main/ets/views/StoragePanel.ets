@@ -9,7 +9,7 @@ import { Cancellation } from '../services/Cancellation';
 import { StorageCategorySummary, StorageEntry, StorageEntryResult, StorageReport, emptyStorageEntryResult,
   emptyStorageReport, storageCategoryKey, storageSize } from '../model/StoragePlan';
 import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, EmptyState, GroupCard, IconButton, NavRow, RowDivider, SectionHeader, Tag } from '../common/Widgets';
+import { noticeBanner, emptyState, GroupCard, IconButton, NavRow, rowDivider, sectionHeading, statusTag } from '../common/Widgets';
 
 function categoryIcon(id: string): Resource {
   if (id === 'sessions') { return $r('sys.symbol.ellipsis_message'); }
@@ -137,7 +137,7 @@ export struct StoragePanel {
               Text(t('建议清理')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.text_primary'))
               if (this.report.safeBytes > 0) {
-                Tag({ text: t('可释放 {0}', [storageSize(this.report.safeBytes)]), strong: true })
+                statusTag({ appearance: this.appearance, text: t('可释放 {0}', [storageSize(this.report.safeBytes)]), strong: true })
               }
             }.width('100%')
             Text(t('缓存、临时文件、未使用的附件和已删除会话残留的工作区。聊天记录与工作区文件不会被删除。'))
@@ -163,12 +163,12 @@ export struct StoragePanel {
 
   @Builder
   categories() {
-    SectionHeader({ title: t('占用明细'), caption: t('已分类 {0} · 点按类别查看占用最大的文件',
+    sectionHeading({ appearance: this.appearance, title: t('占用明细'), caption: t('已分类 {0} · 点按类别查看占用最大的文件',
       [storageSize(this.report.categorizedBytes)]) })
     GroupCard() {
       Column() {
         ForEach(this.report.categories, (item: StorageCategorySummary, index: number) => {
-          if (index > 0) { RowDivider() }
+          if (index > 0) { rowDivider() }
           NavRow({ title: t(storageCategoryKey(item.id)), icon: categoryIcon(item.id), value: storageSize(item.bytes),
             subtitle: t('{0} 个文件', [item.files]), compId: 'storage-category-' + item.id,
             disabled: this.loading, onTap: () => this.onCategory(item.id) })
@@ -187,10 +187,12 @@ export struct StoragePanel {
               .fontColor($r('app.color.text_secondary'))
           }.width('100%').padding({ top: Space.sm }).transition(Motion.loadingExit)
         }
-        if (this.status.length > 0) { Banner({ text: this.status, danger: false, compId: 'storage-status' }) }
-        if (this.error.length > 0) { Banner({ text: this.error, compId: 'storage-error' }) }
+        if (this.status.length > 0) {
+          noticeBanner({ appearance: this.appearance, text: this.status, danger: false, compId: 'storage-status' })
+        }
+        if (this.error.length > 0) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'storage-error' }) }
         if (this.report.incomplete) {
-          Banner({ text: t('部分目录无法读取，统计结果可能不完整。'), danger: false,
+          noticeBanner({ appearance: this.appearance, text: t('部分目录无法读取，统计结果可能不完整。'), danger: false,
             icon: $r('sys.symbol.exclamationmark_circle'), compId: 'storage-incomplete' })
         }
         this.summary()
@@ -312,10 +314,12 @@ export struct StorageCategoryPanel {
               .fontColor($r('app.color.text_secondary'))
           }.width('100%').padding(Space.lg)
         }
-        if (this.status.length > 0) { Banner({ text: this.status, danger: false, compId: 'storage-category-status' }) }
-        if (this.error.length > 0) { Banner({ text: this.error, compId: 'storage-category-error' }) }
+        if (this.status.length > 0) {
+          noticeBanner({ appearance: this.appearance, text: this.status, danger: false, compId: 'storage-category-status' })
+        }
+        if (this.error.length > 0) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'storage-category-error' }) }
         if (this.result.incomplete) {
-          Banner({ text: t('部分目录无法读取，统计结果可能不完整。'), danger: false,
+          noticeBanner({ appearance: this.appearance, text: t('部分目录无法读取，统计结果可能不完整。'), danger: false,
             icon: $r('sys.symbol.exclamationmark_circle'), compId: 'storage-category-incomplete' })
         }
         if (this.loading) {
@@ -325,12 +329,13 @@ export struct StorageCategoryPanel {
               .fontColor($r('app.color.text_secondary'))
           }.width('100%').padding(Space.md).transition(Motion.loadingExit)
         } else if (this.result.entries.length === 0) {
-          EmptyState({ icon: $r('sys.symbol.folder'), title: t('这里还没有占用空间的文件') }).transition(Motion.contentEnter)
+          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.folder'), title: t('这里还没有占用空间的文件'),
+            transition: Motion.contentEnter })
         } else {
           GroupCard() {
             Column() {
               ForEach(this.result.entries, (entry: StorageEntry, index: number) => {
-                if (index > 0) { RowDivider() }
+                if (index > 0) { rowDivider() }
                 Row({ space: Space.sm }) {
                   Column({ space: 3 }) {
                     Text((entry.label.split(' / ').pop() || entry.label).split('/').pop() || entry.label).fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(1)

@@ -71,7 +71,7 @@ export class NativeImageGenerator implements ImageGenerator {
   }
 
   private async exchange(request: CompatRequest, cancellation: Cancellation): Promise<CompatResponse> {
-    const end = await NetworkTransfers.begin(cancellation);
+    const transfer = await NetworkTransfers.begin(cancellation);
     try {
       cancellation.check();
       return await new Promise<CompatResponse>((resolve, reject) => {
@@ -89,6 +89,6 @@ export class NativeImageGenerator implements ImageGenerator {
             new ToolFailure('NETWORK_ERROR', 'Image service network request failed.', 'check_connection', { nativeCode: native.code }));
         }).finally(unsubscribe);
       });
-    } finally { await end(); }
+    } finally { await transfer.end(); }
   }
 }

@@ -1,6 +1,6 @@
 // Run after a debug build. Test the actual callbacks without a keyboard, a provider, or persistent storage.
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
-const { debugArtifact } = require('./debug-artifact.cjs');
+const { debugArtifact, loadBuilders } = require('./debug-artifact.cjs');
 const { ts, compileModule } = require('./arkts-test.cjs');
 const t = (text, args = []) => text.replace('{0}', args[0]);
 const helpers = {};
@@ -28,12 +28,28 @@ assert.deepEqual(Array.from(helpers.parseMemorySuggestions('[]')), []);
 assert.throws(() => helpers.parseMemorySuggestions(JSON.stringify(['x'.repeat(201)])), /1–200/);
 console.log('PASS invalid model output is distinguished from empty candidates without quoting the response');
 
-const scope = panel('MemoryScopePicker', 'MemoryScopePicker', ['label', 'scopes'],
-  { threadLabel: '', projectLabel: '' });
-assert.deepEqual(Array.from(scope.scopes()), ['global', 'thread']);
+let selector, selection;
+const noop = new Proxy({}, { get: () => () => {} });
+const { memoryScopePicker } = loadBuilders('views/MemoryScopePicker', {
+  t: text => text, If: noop, __Common__: noop, ViewPU: { create() {} },
+  Segmented: class { constructor(_owner, props) { selector = props; } }
+});
+const scope = { desktop: true, threadLabel: '', projectLabel: '', scope: 'thread', disabled: false,
+  onSelect: key => { selection = key; },
+  observeComponentCreation2(render) { render(1, true); }, ifElseBranchUpdateFunction(_index, render) { render(); } };
+memoryScopePicker.call(scope, scope);
+assert.deepEqual(Array.from(selector.optionIds), ['memory-scope-global', 'memory-scope-thread']);
+assert.equal(selector.selected, 1);
 scope.threadLabel = '对话 · 春日旅行'; scope.projectLabel = '项目 · 京都';
-assert.deepEqual(Array.from(scope.scopes()), ['global', 'project', 'thread']);
-assert.deepEqual(Array.from(scope.scopes(), key => scope.label(key)), ['所有对话', scope.projectLabel, scope.threadLabel]);
+memoryScopePicker.call(scope, scope);
+assert.deepEqual(Array.from(selector.optionIds), ['memory-scope-global', 'memory-scope-project', 'memory-scope-thread']);
+assert.deepEqual(Array.from(selector.options), ['所有对话', scope.projectLabel, scope.threadLabel]);
+assert.equal(selector.selected, 2);
+selector.onSelect(1);
+assert.equal(selection, 'project');
+scope.disabled = true;
+selector.onSelect(0);
+assert.equal(selection, 'project');
 console.log('PASS desktop scope selection retains the source conversation and optional project');
 
 const events = [];

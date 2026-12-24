@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, IconButton } from '../common/Widgets';
+import { noticeBanner, IconButton } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { LinuxMirrorRoots } from '../model/LinuxMirrors';
 import { LinuxPackageNode } from '../model/LinuxPackageGraph';
@@ -13,8 +13,7 @@ import { linuxRuntime, LinuxRuntimeSnapshot } from '../services/LinuxRuntime';
 import { LinuxWorkspace, LinuxWorkspaceScope } from '../services/LinuxWorkspace';
 import { LinuxPackageBrowserModel, PackagePage } from '../viewmodel/LinuxPackageBrowser';
 import { LinuxPackageDraft } from '../viewmodel/LinuxPackageDraft';
-import { LinuxMirrorPicker } from './LinuxMirrorPicker';
-import { LinuxNetworkSwitch } from './LinuxNetworkSwitch';
+import { linuxMirrorPicker, linuxNetworkSwitch } from './LinuxSettingsControls';
 
 @Component
 export struct LinuxPackageBrowser {
@@ -139,7 +138,7 @@ export struct LinuxPackageBrowser {
       Text(this.title()).fontFamily(this.appearance.fontFamily).fontSize(Font.title).fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.vm.page !== 'tree') {
-        LinuxMirrorPicker({ selected: this.runtime.settings.packageMirror, compId: 'linux-browser-mirror',
+        linuxMirrorPicker({ appearance: this.appearance, selected: this.runtime.settings.packageMirror, compId: 'linux-browser-mirror',
           locked: this.runtime.saving || !!this.runtime.active || !this.runtime.ready || !this.writable,
           onError: (message: string) => { this.vm.error = message; } })
       }
@@ -296,13 +295,13 @@ export struct LinuxPackageBrowser {
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).copyOption(CopyOptions.LocalDevice)
       }
       if (this.vm.page !== 'tree' && !this.online()) {
-        LinuxNetworkSwitch({ online: this.runtime.settings.allowNetwork, compId: 'linux-browser-network',
+        linuxNetworkSwitch({ appearance: this.appearance, online: this.runtime.settings.allowNetwork, compId: 'linux-browser-network',
           locked: this.runtime.saving || this.runtime.starting || !!this.runtime.running || !this.runtime.ready ||
             !this.runtime.settings.enabled || !!this.runtime.fault || !this.writable,
           subtitle: this.vm.npm ? t('联网查询 npm 包和版本。') : t('联网查询 PyPI 版本。'),
           onError: (message: string) => { this.vm.error = message; } })
       }
-      if (this.vm.error) { Banner({ text: this.vm.error, compId: 'linux-browser-error' }) }
+      if (this.vm.error) { noticeBanner({ appearance: this.appearance, text: this.vm.error, compId: 'linux-browser-error' }) }
       if (this.vm.pending) {
         Row({ space: Space.sm }) {
           LoadingProgress().width(24).height(24).color(this.appearance.accent)

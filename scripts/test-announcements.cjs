@@ -172,7 +172,6 @@ const fresh = () => new Announcements('https://notices.example/feed.json');
     else { stack.at(-1).props[key] = args[0]; }
   } });
   class Markdown { constructor(_parent, params) { this.type = 'Markdown'; this.params = params; } }
-  class ErrorBanner { constructor(_parent, params) { this.type = 'Banner'; this.params = params; } }
   vm.runInNewContext(compile('export class Renderer {\n' + methods + '\n}'), { exports: rendererExports,
     ...Object.fromEntries(['Flex', 'Text', 'Scroll', 'Column', 'Row', 'If', 'Button', '__Common__'].map(type => [type, element(type)])),
     AnimatedIcon: class { constructor(_parent, params) { this.type = 'AnimatedIcon'; this.params = params; } },
@@ -180,7 +179,9 @@ const fresh = () => new Announcements('https://notices.example/feed.json');
     FlexDirection: { Column: 'column' }, FontWeight: { Bold: 'bold' }, TextOverflow: { Ellipsis: 'ellipsis' },
     Alignment: { TopStart: 'top-start' }, BarState: { Auto: 'auto' }, EdgeEffect: { None: 'none' },
     Space: { xl: 24, lg: 16, sm: 8 }, Font: { title: 17, body: 16 }, Btn: { primary: 'primary' }, t: key => key,
-    MarkdownView: Markdown, Banner: ErrorBanner, ViewPU: { create: view => nodes.push({ ...view, parent: stack.at(-1) }) }
+    makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
+    noticeBanner(params) { nodes.push({ type: 'Banner', params, parent: stack.at(-1) }); },
+    MarkdownView: Markdown, ViewPU: { create: view => nodes.push({ ...view, parent: stack.at(-1) }) }
   });
   const longBody = '# Maintenance\n\n' + 'Long **announcement** paragraph.\n\n'.repeat(500) + '## Final section\n\nLast line.';
   let clicks = 0;

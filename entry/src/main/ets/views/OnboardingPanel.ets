@@ -1,7 +1,7 @@
 import { vibrator } from '@kit.SensorServiceKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Motion, Radius, Space } from '../common/Theme';
-import { Banner, Segmented } from '../common/Widgets';
+import { noticeBanner, Segmented } from '../common/Widgets';
 import { APPEARANCE_MODES, AppearanceMode, AppearanceOptions, copyAppearance, defaultAppearance } from '../model/Appearance';
 import { Diagnostics } from '../model/Diagnostics';
 import { AppLanguage, t } from '../model/I18n';
@@ -448,7 +448,9 @@ export struct OnboardingPanel {
         Button(this.t('隐私政策')).id('onboarding-privacy').attributeModifier(Btn.textSmall)
           .padding({ left: 6, right: 0 }).onClick(() => this.onLegal('privacy'))
       }.width('100%').constraintSize({ minHeight: 44 })
-      if (this.account.error) { Banner({ text: this.account.error, compId: 'onboarding-account-error' }) }
+      if (this.account.error) {
+        noticeBanner({ appearance: this.appearance, text: this.account.error, compId: 'onboarding-account-error' })
+      }
     }
   }
 
@@ -590,7 +592,7 @@ export struct OnboardingPanel {
           }.width('100%').height(this.bodyHeight > 0 ? Math.min(this.bodyHeight, this.maxBodyHeight()) : undefined)
             .constraintSize({ maxHeight: this.maxBodyHeight() }).align(Alignment.Top).clip(true)
             .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
-          if (this.error) { Banner({ text: this.error, compId: 'onboarding-error' }) }
+          if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'onboarding-error' }) }
           this.footer()
         }.width('100%').padding({ left: 16, right: 16, top: 16, bottom: 6 }).borderRadius(Radius.xl)
           .backgroundColor($r('app.color.onboarding_surface')).border({ width: 1, color: $r('app.color.onboarding_outline') })

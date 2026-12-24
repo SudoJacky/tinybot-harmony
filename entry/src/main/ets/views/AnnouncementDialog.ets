@@ -1,7 +1,7 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { Btn, Font, Space } from '../common/Theme';
-import { Banner } from '../common/Widgets';
+import { noticeBanner } from '../common/Widgets';
 import { Announcement } from '../model/Announcement';
 import { t } from '../model/I18n';
 import { MarkdownView } from './MarkdownView';
@@ -46,7 +46,7 @@ export struct AnnouncementDialog {
       }.id('announcement-body').width('100%').layoutWeight(1).align(Alignment.TopStart)
         .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
       Column({ space: Space.sm }) {
-        if (this.error) { Banner({ text: this.error, compId: 'announcement-save-error' }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'announcement-save-error' }) }
         Button(t('知道了')).id('announcement-confirm').fontFamily(this.appearance.fontFamily)
           .attributeModifier(Btn.primary).width('100%').onClick(() => this.confirm())
       }.id('announcement-footer').width('100%').margin({ top: Space.lg })

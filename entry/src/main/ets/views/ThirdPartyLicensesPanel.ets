@@ -5,7 +5,7 @@ import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
 import { THIRD_PARTY_LICENSES, ThirdPartyLicense } from '../model/ThirdPartyLicenses';
 import { Font, Space } from '../common/Theme';
-import { Banner, GroupCard, NavRow, RowDivider } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, rowDivider } from '../common/Widgets';
 
 @Component
 struct LicenseCard {
@@ -45,11 +45,11 @@ struct LicenseCard {
           Text(this.item.copyright).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(20)
             .fontColor($r('app.color.text_secondary')).width('100%').copyOption(CopyOptions.LocalDevice)
         }.alignItems(HorizontalAlign.Start).width('100%').padding(Space.lg)
-        RowDivider()
+        rowDivider()
         NavRow({ title: this.expanded ? t('收起许可全文') : t('展开许可全文'),
           compId: 'license-toggle-' + this.item.id, trailing: 'expand', active: this.expanded,
           disabled: this.loading, onTap: () => this.toggle() })
-        if (this.error) { Banner({ text: this.error, compId: 'license-error-' + this.item.id }) }
+        if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'license-error-' + this.item.id }) }
         if (this.expanded) {
           Text(this.text).fontFamily(this.appearance.fontFamily).id('license-text-' + this.item.id).fontSize(Font.small).lineHeight(22)
             .fontColor($r('app.color.text_secondary')).width('100%').padding(Space.lg)
@@ -60,19 +60,18 @@ struct LicenseCard {
   }
 }
 
-@Component
-export struct ThirdPartyLicensesPanel {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  build() {
-    Scroll() {
-      Column({ space: Space.md }) {
-        Text(t('以下第三方组件与设计各自适用其许可证。展开条目可离线查看许可原文。')).fontFamily(this.appearance.fontFamily)
-          .fontSize(Font.small).lineHeight(22).fontColor($r('app.color.text_secondary')).width('100%')
-        ForEach(THIRD_PARTY_LICENSES, (item: ThirdPartyLicense) => {
-          LicenseCard({ item: item })
-        }, (item: ThirdPartyLicense) => item.id)
-      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.md, bottom: Space.xl }).attributeModifier(PageStyles.reading)
-    }.id('third-party-licenses').height('100%').width('100%').align(Alignment.Top)
-      .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
-  }
+interface ThirdPartyLicensesPanelOptions { appearance: AppearanceStyle; }
+
+@Builder
+export function thirdPartyLicensesPanel($$: ThirdPartyLicensesPanelOptions) {
+  Scroll() {
+    Column({ space: Space.md }) {
+      Text(t('以下第三方组件与设计各自适用其许可证。展开条目可离线查看许可原文。')).fontFamily($$.appearance.fontFamily)
+        .fontSize(Font.small).lineHeight(22).fontColor($r('app.color.text_secondary')).width('100%')
+      ForEach(THIRD_PARTY_LICENSES, (item: ThirdPartyLicense) => {
+        LicenseCard({ item: item })
+      }, (item: ThirdPartyLicense) => item.id)
+    }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.md, bottom: Space.xl }).attributeModifier(PageStyles.reading)
+  }.id('third-party-licenses').height('100%').width('100%').align(Alignment.Top)
+    .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
 }

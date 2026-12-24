@@ -3,7 +3,7 @@ import { MailAccounts } from './MailAccounts';
 import { ImapClient, ImapTransport } from './ImapClient';
 import { NativeImapTransport } from './NativeImapTransport';
 import { Cancellation } from './Cancellation';
-import { NetworkTransfers } from './NetworkTransfers';
+import { NetworkTransfer, NetworkTransfers } from './NetworkTransfers';
 import { Diagnostics } from '../model/Diagnostics';
 import { imapNumber } from '../model/ImapWire';
 export class MailService {
@@ -13,13 +13,14 @@ export class MailService {
   async available(): Promise<MailAccount[]> { return (await this.accounts.list()).filter((account: MailAccount) => account.enabled); }
   private async run<T>(id: string, body: boolean, cancellation: Cancellation, operation: (client: ImapClient) => Promise<T>): Promise<T> {
     cancellation.check(); const signal = new Cancellation(), unlink = cancellation.onCancel(() => signal.cancel()), unwatch = this.accounts.watch(id, signal);
-    let client: ImapClient | undefined; let end: () => Promise<void> = async (): Promise<void> => {};
+    let client: ImapClient | undefined;
+    let transfer: NetworkTransfer | undefined;
     const started = Date.now();
     try {
       const connection = await this.accounts.connection(id); signal.check();
       if (!connection.account.enabled) { throw new Error('Mailbox access is disabled in Settings'); }
       if (body && !connection.account.allowBody) { throw new Error('Email body access is disabled in Settings'); }
-      end = await NetworkTransfers.begin(signal); signal.check();
+      transfer = await NetworkTransfers.begin(signal); signal.check();
       client = new ImapClient(this.createTransport(), signal);
       Diagnostics.log('info', 'mail', 'query_started', { serverId: id });
       await client.login(connection.account, connection.secret);
@@ -29,7 +30,7 @@ export class MailService {
     } catch (error) {
       Diagnostics.log('error', 'mail', 'query_failed', { serverId: id, cancelled: signal.cancelled, elapsedMs: Date.now() - started }, error as Error);
       throw error as Error;
-    } finally { try { await client?.close(); } finally { unlink(); unwatch(); await end(); } }
+    } finally { try { await client?.close(); } finally { unlink(); unwatch(); await transfer?.end(); } }
   }
   async query(query: MailQuery, cancellation: Cancellation): Promise<MailSnapshot> {
     validateMailQuery(query); return this.run(query.accountId, false, cancellation, (client: ImapClient) => client.query(query));

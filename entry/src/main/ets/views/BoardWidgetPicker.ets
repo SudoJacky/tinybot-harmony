@@ -10,7 +10,7 @@ import { LifeBoards } from '../services/LifeBoards';
 import { LifePanels } from '../services/LifePanels';
 import { WidgetContent, WidgetInstance, widgetStatus } from '../services/BoardWidgetStore';
 import { supportsDesktopEditor, supportsInlineRefresh, widgetContent, widgetStamp } from '../services/BoardWidgetSource';
-import { BoardWidgetFields, BoardWidgetRefreshIcon } from '../widget/BoardWidgetFace';
+import { boardWidgetFields, boardWidgetRefreshIcon } from '../widget/BoardWidgetFace';
 import { boardWidgetWidth } from '../model/HomePanel';
 import { BoardWidgetArtwork } from './BoardWidgetArtwork';
 
@@ -87,7 +87,7 @@ export struct BoardWidgetPicker {
   }
 
   @Builder private summary(content: WidgetContent) {
-    BoardWidgetFields({ title: content.title, line1: content.lines[0] || '', line2: content.lines[1] || '',
+    boardWidgetFields({ title: content.title, line1: content.lines[0] || '', line2: content.lines[1] || '',
       line3: content.lines[2] || '', status: widgetStatus(content) })
   }
 
@@ -121,7 +121,7 @@ export struct BoardWidgetPicker {
             } else {
               ShuffleLoader({ diameter: 24, label: t('等待中') }).align(Alignment.Center).transition(Motion.loadingExit)
             }
-            BoardWidgetRefreshIcon({ artwork: this.showsArtwork() }).margin({ top: 10, right: 10 }).accessibilityLevel('no')
+            Stack() { boardWidgetRefreshIcon({ artwork: this.showsArtwork() }) }.margin({ top: 10, right: 10 }).accessibilityLevel('no')
           }.width(this.previewWidth()).height(this.previewHeight())
             .borderRadius(20).clip(true).backgroundColor($r('app.color.surface'))
         }.width('100%').height('100%').backgroundColor($r('app.color.surface_variant'))

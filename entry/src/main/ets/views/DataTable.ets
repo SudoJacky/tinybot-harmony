@@ -1,4 +1,4 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Font, Motion, Radius, gradientColor } from '../common/Theme';
 import { t } from '../model/I18n';
@@ -38,9 +38,8 @@ export struct DataTable {
         .textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(this.cellAlign(column))
         .fontColor(this.sortColumn === column ? this.appearance.accent : $r('app.color.text_primary'))
       if (this.sortColumn === column) {
-        Chevron({ pointing: 'up', tint: this.appearance.accent })
-          .scale({ x: 0.75, y: 0.75 }).rotate({ angle: this.ascending ? 0 : 180 })
-          .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
+        chevronGlyph({ pointing: 'up', tint: this.appearance.accent, scale: 0.75, angle: this.ascending ? 0 : 180,
+          animation: this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null })
       }
     }.width(this.columnWidth()).padding({ left: 10, right: 10, top: 10, bottom: 10 })
     .clickEffect(this.onHeaderTap && this.appearance.effectStrength > 0 ? Motion.press : null)

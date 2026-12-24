@@ -174,7 +174,7 @@ function approveProgram(request: ProgramRequest, job: LinuxJob, run: (job: Linux
   }, cancellation);
   return permission.then(async () => {
     cancellation.check();
-    await job.verify?.();
+    await Promise.resolve(job.verify?.());
     cancellation.check();
     return run(job);
   });

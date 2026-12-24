@@ -215,7 +215,7 @@ export struct GeneratedImageCard {
       Diagnostics.log('warn', 'preview', 'thumbnail_failed', undefined, error as Error);
       if (this.mounted) { this.displayResult(); }
     } finally {
-      for (const frame of frames) { await frame.release(); }
+      for (let i = 0; i < frames.length; i++) { await frames[i].release(); }
       this.loading = false;
     }
   }
@@ -227,7 +227,8 @@ export struct GeneratedImageCard {
   }
 
   private async decodeReference(path: string, read: ReferenceReader, signal: Cancellation, edge: number): Promise<DecodedReference> {
-    const bytes = await read(path, signal);
+    const pending: Promise<Uint8Array> = read(path, signal);
+    const bytes = await pending;
     signal.check();
     const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const source = image.createImageSource(data);

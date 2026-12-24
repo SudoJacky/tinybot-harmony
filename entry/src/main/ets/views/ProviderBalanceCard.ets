@@ -1,6 +1,6 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn } from '../common/Theme';
-import { GroupCard, SectionHeader } from '../common/Widgets';
+import { GroupCard, sectionHeading } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { ProviderProfile } from '../model/ProviderProfiles';
 import { supportsProviderBalance } from '../services/ProviderBalance';
@@ -23,7 +23,7 @@ export struct ProviderBalanceCard {
 
   build() {
     Column() {
-      SectionHeader({ title: t('余额与额度') })
+      sectionHeading({ appearance: this.appearance, title: t('余额与额度') })
       GroupCard() {
         Column({ space: 10 }) {
           Button(this.configuring ? t('收起查询设置') : t('余额查询设置')).fontFamily(this.appearance.fontFamily)

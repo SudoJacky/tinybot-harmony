@@ -28,7 +28,7 @@ export class PanelApiTransport {
         else { address += (address.includes('?') ? '&' : '?') + encodeURIComponent(source.auth.name!) + '=' + encodeURIComponent(value); }
       } else { headers['Authorization'] = 'Bearer ' + secret; }
     }
-    const endTransfer = await NetworkTransfers.begin(cancellation);
+    const transfer = await NetworkTransfers.begin(cancellation);
     try {
       // Each refresh makes exactly one request. POST query bodies are never automatically replayed.
       const response = await new Promise<CompatResponse>((resolve, reject) => {
@@ -58,6 +58,6 @@ export class PanelApiTransport {
       if (response.status < 200 || response.status >= 300) { throw new Error('API query returned HTTP ' + response.status); }
       if (response.bytes.byteLength > 256 * 1024) { throw new Error('API response exceeds 256 KiB'); }
       return new util.TextDecoder('utf-8', { fatal: true }).decodeToString(new Uint8Array(response.bytes));
-    } finally { await endTransfer(); }
+    } finally { await transfer.end(); }
   }
 }

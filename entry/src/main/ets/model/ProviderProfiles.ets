@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import { t } from './I18n';
 import { ModelConfig } from './Conversation';
 import { builtinProviderInfos } from './Provider';
@@ -304,7 +305,7 @@ export function modelConfig(profiles: ProviderProfile[], reference: ModelReferen
   if (!profile || !profile.enabled || !isSupportedProtocol(profile.protocol) || !profile.models.includes(reference.modelId)) {
     throw new Error(t("这段对话选择的模型服务已停用、删除或移除该模型，请重新选择。"));
   }
-  const config = JSON.parse(JSON.stringify(preferences)) as ModelConfig;
+  const config = copyData(preferences);
   config.configured = true; config.providerId = profile.id; config.baseUrl = profile.baseUrl; config.model = reference.modelId;
   config.credentialAlias = profile.credentialAlias; config.contextWindow = profile.contextWindow; config.modelLimits = undefined;
   // Model-specific options are resolved by SessionService, rather than copied from another model.

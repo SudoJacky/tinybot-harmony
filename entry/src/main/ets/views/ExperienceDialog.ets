@@ -1,6 +1,6 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Font, Radius, Space } from '../common/Theme';
-import { Banner, GroupCard, NavRow, RowDivider, SettingsGlyph, SwitchRow } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, rowDivider, settingsGlyph, settingsSwitch } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { ExperiencePlan, experiencePlan } from '../services/ExperiencePlan';
 
@@ -13,7 +13,7 @@ struct ExperienceDetails {
   @Builder
   scope(icon: Resource, title: string, text: string) {
     Row({ space: Space.md }) {
-      SettingsGlyph({ icon: icon, tint: this.appearance.accent })
+      settingsGlyph({ icon: icon, tint: this.appearance.accent })
       Column({ space: Space.xs }) {
         Text(title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
@@ -42,13 +42,13 @@ struct ExperienceDetails {
     }.width('100%').padding(Space.md).backgroundColor(this.appearance.accentTint).borderRadius(Radius.md)
     Column() {
       this.metric(t('模型 ID'), 'demo-model')
-      RowDivider({ inset: 0 })
+      rowDivider(0)
       this.metric(t('输入 / 输出'), '1,240 / 320 tokens')
-      RowDivider({ inset: 0 })
+      rowDivider(0)
       this.metric(t('工具调用'), t('读取文件 1 次'))
-      RowDivider({ inset: 0 })
+      rowDivider(0)
       this.metric(t('回答评价'), t('回答不错'))
-      RowDivider({ inset: 0 })
+      rowDivider(0)
       this.metric(t('后续操作'), t('复制 1 次'))
     }.width('100%')
   }
@@ -92,6 +92,8 @@ struct ExperienceLink {
   inline: boolean = false;
   private dialog?: CustomDialogController;
 
+  aboutToDisappear(): void { this.dialog?.close(); }
+
   private show(): void {
     if (this.dialog) { return; }
     this.dialog = new CustomDialogController({
@@ -132,7 +134,7 @@ export struct ExperienceDialog {
   build() {
     Column({ space: Space.lg }) {
       Row({ space: Space.md }) {
-        SettingsGlyph({ icon: $r('sys.symbol.checkmark_shield'), tint: this.appearance.accent })
+        settingsGlyph({ icon: $r('sys.symbol.checkmark_shield'), tint: this.appearance.accent })
         Text(t('帮助Tinybot做的更好')).layoutWeight(1).fontFamily(this.appearance.fontFamily).fontSize(Font.title)
           .fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
       }.width('100%')
@@ -141,14 +143,15 @@ export struct ExperienceDialog {
           Text(t('加入后会收集任务中的脱敏数据，请放心，不会收集您的隐私信息，应用开源且接受监督。你可以随时在「设置 → 数据与用量」中退出该计划。'))
             .fontFamily(this.appearance.fontFamily).fontSize(Font.small).lineHeight(22)
             .fontColor($r('app.color.text_secondary')).width('100%')
-          SwitchRow({ title: t('加入用户体验改进计划'), compId: 'experience-invite-share', isOn: this.join,
-            onChange: (value: boolean) => { this.join = value; } })
-            .backgroundColor(this.appearance.accentTint).borderRadius(Radius.md)
+          Column() {
+            settingsSwitch({ appearance: this.appearance, title: t('加入用户体验改进计划'), compId: 'experience-invite-share',
+              isOn: this.join, onChange: (value: boolean) => { this.join = value; } })
+          }.width('100%').backgroundColor(this.appearance.accentTint).borderRadius(Radius.md)
           Row({ space: Space.md }) {
             ExperienceLink({ inline: true }).layoutWeight(1)
             ExperienceLink({ inline: true, sample: true }).layoutWeight(1)
           }.width('100%')
-          if (this.error) { Banner({ text: this.error }) }
+          if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error }) }
         }.width('100%')
       }.constraintSize({ maxHeight: '60%' })
       Row({ space: Space.md }) {
@@ -201,16 +204,17 @@ export struct ExperienceSettings {
   build() {
     GroupCard() {
       ForEach([this.switchRevision], (revision: number) => {
-        SwitchRow({ title: t('加入用户体验改进计划'), icon: $r('sys.symbol.checkmark_shield'), iconTint: this.appearance.accent,
+        settingsSwitch({ appearance: this.appearance, title: t('加入用户体验改进计划'), icon: $r('sys.symbol.checkmark_shield'),
+          iconTint: this.appearance.accent,
           compId: 'experience-plan', highlighted: this.highlighted, isOn: this.plan.enabled,
           subtitle: t('自动上传每轮使用统计和回答评价，不含对话和文件正文。'),
           onChange: (value: boolean) => this.change(value) })
       }, (revision: number) => revision.toString())
-      RowDivider({ inset: 58 })
+      rowDivider(58)
       ExperienceLink()
-      RowDivider({ inset: 58 })
+      rowDivider(58)
       ExperienceLink({ sample: true })
-      if (this.error || this.plan.error) { Banner({ text: this.error || this.plan.error }) }
+      if (this.error || this.plan.error) { noticeBanner({ appearance: this.appearance, text: this.error || this.plan.error }) }
     }
   }
 }

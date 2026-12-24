@@ -1,9 +1,9 @@
 import { KeyCode } from '@kit.InputKit';
 import { resultStep } from '../common/KeyboardShortcuts';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { Font, Motion, Radius, Space, gradientColor } from '../common/Theme';
-import { EmptyState, IconButton } from '../common/Widgets';
+import { emptyState, IconButton } from '../common/Widgets';
 import { ConversationEntry, ConversationMemory, conversationEntries, memoryEntries, memorySources } from '../model/ConversationNavigation';
 import { MemoryEntry } from '../model/Productivity';
 import { t } from '../model/I18n';
@@ -197,7 +197,7 @@ export struct ConversationNavigator {
           SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.appearance.accent])
             .accessibilityText(t('当前定位'))
         } else {
-          Chevron({ pointing: 'right', subtle: true })
+          chevronGlyph({ pointing: 'right', subtle: true })
         }
       }.padding({ left: Space.md, right: Space.md, top: this.desktop ? 9 : 13, bottom: this.desktop ? 9 : 13 }).width('100%')
     }.id(item.memory ? 'conversation-memory-' + item.memory.id : 'conversation-entry-' + item.id).width('100%').padding(0)
@@ -228,7 +228,8 @@ export struct ConversationNavigator {
       if (this.loading) {
         LoadingProgress().width(30).height(30).color(this.appearance.accent).margin({ top: 60 })
       } else if (this.error) {
-        EmptyState({ title: t('无法读取历史消息'), caption: this.error, actionLabel: t('重试'), onAction: () => this.load() })
+        emptyState({ appearance: this.appearance, title: t('无法读取历史消息'), caption: this.error, actionLabel: t('重试'),
+          onAction: () => this.load() })
       } else {
         Row() {
           if (this.sources.length) {
@@ -253,7 +254,7 @@ export struct ConversationNavigator {
         }.width('100%').constraintSize({ minHeight: 36 }).padding({ left: this.sources.length ? 0 : 10 })
           .margin({ top: 7, bottom: this.sources.length ? 7 : 3 })
         if (!this.entries.length) {
-          EmptyState({ title: this.showMemories ? t('没有匹配的记忆') : this.query.trim() ? t('没有匹配的消息') : t('暂无提问'),
+          emptyState({ appearance: this.appearance, title: this.showMemories ? t('没有匹配的记忆') : this.query.trim() ? t('没有匹配的消息') : t('暂无提问'),
             icon: $r('sys.symbol.magnifyingglass'), compact: true, actionLabel: this.query ? t('清空搜索') : '', onAction: () => this.filter('') })
         } else {
           Column() {

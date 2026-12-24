@@ -79,7 +79,8 @@ export class SkillHub {
 
   private async json(path: string, signal: Cancellation): Promise<Object> {
     signal.check();
-    const body = await this.read(path, signal);
+    const response: Promise<string> = this.read(path, signal);
+    const body = await response;
     signal.check();
     try {
       const data = JSON.parse(body) as Object;

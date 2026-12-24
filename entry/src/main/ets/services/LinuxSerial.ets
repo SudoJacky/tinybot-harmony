@@ -258,7 +258,7 @@ export class LinuxSerial {
     finally {
       disconnect(); clearTimeout(timeout); clearTimeout(watchdog);
       // Never remove a rule before an in-flight hostfwd_add has settled.
-      await opening;
+      await Promise.resolve(opening);
     }
     if (!received) { throw new Error('Missing Linux task response'); }
     const decoder = util.TextDecoder.create('utf-8', { fatal: true });

@@ -96,12 +96,18 @@ export class UsageQuery {
     this.check(current);
     return turns.sort((a, b) => b.startedAt - a.startedAt || a.key.localeCompare(b.key));
   }
+  private requestOrder(scope: string): Promise<RequestUsage[]> {
+    const cached = this.ordered.get(scope);
+    if (cached) { return cached; }
+    const order = this.recordsFor(scope).then((records) => this.sortRequests(records));
+    this.ordered.set(scope, order);
+    return order;
+  }
+
   async page(filter: UsageFilter, cursor?: UsageCursor, thread: string = '', turn: string = '', current?: () => boolean): Promise<UsageRequestPage> {
     const result = new UsageRequestPage();
     const scope = thread || filter.threadId;
-    let order = this.ordered.get(scope);
-    if (!order) { order = this.recordsFor(scope).then((records) => this.sortRequests(records)); this.ordered.set(scope, order); }
-    const records = await order;
+    const records = await this.requestOrder(scope);
     this.check(current);
     const start = usageStart(filter);
     let low = 0; let high = records.length;

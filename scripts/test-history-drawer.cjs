@@ -103,17 +103,9 @@ const fadeDirections = [];
 uiGlobals.GradientDirection = { Top: 'top', Bottom: 'bottom' };
 uiGlobals.Column = new Proxy({}, { get: (_, key) => key === 'linearGradient'
   ? gradient => { fadeDirections.push(gradient.direction); } : () => {} });
-const Pill = probe('common/SearchPill', 'SearchPill', ['launcher', 'initialRender'], {
+uiGlobals.searchPill = require('./debug-artifact.cjs').loadBuilders('common/SearchPill', {
   ...uiGlobals, Flex: uiGlobals.Row, FlexDirection: { Row: 'right', RowReverse: 'left' }, ItemAlign: {}, EnterKeyType: {}
-});
-uiGlobals.SearchPill = class extends Pill {
-  constructor(parent, props) {
-    super();
-    Object.assign(this, props, { appearance: parent.appearance,
-      observeComponentCreation2: parent.observeComponentCreation2, ifElseBranchUpdateFunction: parent.ifElseBranchUpdateFunction });
-  }
-};
-uiGlobals.ViewPU.create = component => { if (component instanceof Pill) component.initialRender(); };
+}).searchPill;
 function loadToolbar(isPc) {
   return probe('views/ThreadList', 'ThreadList', ['historyToolbar','desktopFooter','scopeMenu','searchControl','searchRequested','closeSearch',
     'searchInputChanged','updateQuery','filtered','threadProject','setScope','endSelection','selectThread','selectAll','allSelected','searchHeight','modifySelection',

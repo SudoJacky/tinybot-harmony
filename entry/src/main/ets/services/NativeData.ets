@@ -11,7 +11,7 @@ import { t } from '../model/I18n';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { parseLifeBoard } from '../model/LifeBoard';
 import { parsePanelRecord } from '../model/LifePanel';
-import { ArkDataRecords, DATABASE_KEY_UNAVAILABLE, LOCAL_DATABASE, selectedDatabaseName } from './ArkDataRecords';
+import { ArkDataRecords, DATABASE_KEY_UNAVAILABLE, LOCAL_DATABASE, selectedDatabaseName, StoredRecord } from './ArkDataRecords';
 import { conversationRecords } from './ArkDataConversationStore';
 import { legacyWorkspaceRecords, registerWorkspaceDatabase } from './ArkDataWorkspace';
 import { readLegacyUsage, USAGE_SCOPE, usageRecordId } from './UsageLedger';
@@ -104,7 +104,7 @@ export class NativeData {
   private async migrate(name: string, useLegacy: boolean = true): Promise<ArkDataRecords> {
     const db = await ArkDataRecords.open(this.context, name);
     let threads = 0, requests = 0, panels = 0, boards = 0;
-    const migrated = await db.importLegacy(async (write) => {
+    const migrated = await db.importLegacy(async (write: (record: StoredRecord) => Promise<void>) => {
       const data = useLegacy ? await new ConversationStore(this.context.filesDir).load(false) : emptyData();
       const records = conversationRecords(new ConversationCapture().captureRecords(data));
       for (const record of records) { await write(record); }

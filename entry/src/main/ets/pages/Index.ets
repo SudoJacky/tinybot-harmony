@@ -7,14 +7,14 @@ import { CollaborationHistoryEntry, GroupDevice } from '../model/DeviceCollabora
 import { deviceFormIcon, IS_PC, localDeviceIcon } from '../common/DeviceForm';
 import { CollaborationHistory } from '../services/CollaborationHistory';
 import { CollaborationChatViewModel } from '../viewmodel/CollaborationChatViewModel';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import lazy { DeviceGroupPanel } from '../views/DeviceGroupPanel';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AppData } from '../model/Conversation';
 import { ConversationShareData, sharingMessages } from '../model/ConversationShare';
 import lazy { ConversationSharePanel } from '../views/ConversationSharePanel';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { SearchPill } from '../common/SearchPill';
+import { searchPill } from '../common/SearchPill';
 import { chatShortcuts, NavigationShortcut } from '../common/KeyboardShortcuts';
 import { KeyboardShortcutsDialog } from '../views/KeyboardShortcutsDialog';
 import lazy { DesktopCommandDialog } from '../views/DesktopCommandDialog';
@@ -120,13 +120,13 @@ import { AnnouncementDialog } from '../views/AnnouncementDialog';
 import { Diagnostics } from '../model/Diagnostics';
 import { DetailTabOrder } from '../model/DetailTabOrder';
 import { WorkbenchLayout } from '../model/WorkbenchLayout';
-import { Keycap } from '../common/Keycap';
+import { keycap } from '../common/Keycap';
 import { PageStyles } from '../common/PageStyles';
 import { DesktopLayoutPreferences } from '../services/DesktopLayoutPreferences';
 import { KeyCode } from '@kit.InputKit';
 import { PreviewPanel } from '../views/PreviewPanel';
 import { AnimatedPage } from '../common/AnimatedPage';
-import { HistoryRail } from '../views/HistoryRail';
+import { historyRail } from '../views/HistoryRail';
 import { PaneDivider } from '../common/PaneDivider';
 import { DetailLauncher } from '../views/DetailLauncher';
 import { DetailTabItem, DetailTabs } from '../views/DetailTabs';
@@ -2338,7 +2338,7 @@ struct Index {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
           Text(t('搜索设置')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary'))
-          Keycap({ chord: 'Ctrl+F' })
+          keycap({ appearance: this.appearance, chord: 'Ctrl+F' })
         }.accessibilityLevel('no-hide-descendants')
       }.id('open-settings-search').height(34).padding({ left: 12, right: 8 }).borderRadius(Radius.md)
         .backgroundColor($r('app.color.surface_variant')).hoverEffect(HoverEffect.Highlight)
@@ -2361,7 +2361,8 @@ struct Index {
             .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%').padding({ right: 56 })
         }
-        SearchPill({ open: this.settingsSearchOpen, expandedWidth: this.settingsSearchWidth,
+        searchPill({ appearance: this.appearance, ui: this.getUIContext(),
+          diameter: 44, open: this.settingsSearchOpen, expandedWidth: this.settingsSearchWidth,
           label: t('搜索设置'), value: this.settingsSearchQuery, maxLength: 120,
           pillId: 'settings-search-pill', toggleId: 'open-settings-search',
           inputId: 'settings-search-input', closeId: 'close-settings-search', onOpen: () => this.openSettingsSearch(),
@@ -2726,7 +2727,7 @@ struct Index {
             Text(this.executionName()).fontFamily(this.appearance.fontFamily).fontSize(13)
               .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .constraintSize({ maxWidth: this.windowWidth < 340 ? 88 : 128 })
-            Chevron({ pointing: 'down', tint: $r('sys.color.font_secondary') })
+            chevronGlyph({ pointing: 'down', tint: $r('sys.color.font_secondary') })
           }
         }.padding({ left: 10, right: 10 })
       }.id('chat-execution-device').height(this.desktop ? 34 : 40).padding(0).borderRadius(this.desktop ? 17 : 20)
@@ -2828,7 +2829,7 @@ struct Index {
                 Text(this.app.active.displayTitle).id('pc-chat-title').fontFamily(this.appearance.fontFamily)
                   .fontSize(this.desktop ? 14 : 15).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
-                Chevron({ pointing: 'down', subtle: true })
+                chevronGlyph({ pointing: 'down', subtle: true })
               }.constraintSize({ maxWidth: '100%' })
             }.id('workbench-conversation-title').height(this.desktop ? 34 : 44).flexShrink(1)
               .padding({ left: 8, right: 8 }).borderRadius(Radius.sm).backgroundColor(Color.Transparent)
@@ -2854,7 +2855,7 @@ struct Index {
           Row({ space: Space.sm }) {
             SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([$r('app.color.text_secondary')])
             Text(t('搜索对话或命令')).fontSize(13).fontColor($r('app.color.text_primary'))
-            if (this.desktop) { Keycap({ chord: 'Ctrl+K' }) }
+            if (this.desktop) { keycap({ appearance: this.appearance, chord: 'Ctrl+K' }) }
           }.accessibilityLevel('no-hide-descendants')
         }.id('pc-open-commands').height(this.desktop ? 34 : 44).padding({ left: 10, right: 8 }).borderRadius(Radius.sm)
           .backgroundColor($r('app.color.surface_variant')).enabled(this.app.ready)
@@ -2898,7 +2899,7 @@ struct Index {
               Text(this.app.active.title || t('对话目录')).fontFamily(this.appearance.fontFamily).fontWeight(FontWeight.Medium)
                 .fontSize(15).fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .flexShrink(1)
-              Chevron({ pointing: 'down', subtle: true })
+              chevronGlyph({ pointing: 'down', subtle: true })
             }.constraintSize({ maxWidth: '100%' })
           }.id('conversation-title').height(42).constraintSize({ maxWidth: '100%' })
             .padding({ left: 8, right: 8 }).backgroundColor(Color.Transparent)
@@ -3041,7 +3042,8 @@ struct Index {
     Stack() {
     Row() {
     if (this.workbench().rail) {
-      HistoryRail({ active: this.app.ready, desktop: this.desktop, canOpenFiles: !this.app.busy && !this.remoteChat.device,
+      historyRail({ width: this.workbench().historyWidth, active: this.app.ready, desktop: this.desktop,
+        canOpenFiles: !this.app.busy && !this.remoteChat.device,
         section: this.rootSection, filesSelected: this.detailOpen() && this.currentDetailTab() === 'files',
         onFiles: () => this.returnFromSettings(false, () => { this.revealChat(); this.addFilesTab(); }),
         onMemory: () => this.openTools('memory'),
@@ -3050,7 +3052,6 @@ struct Index {
         }),
         onSearch: () => this.returnFromSettings(false, () => { this.revealChat(); this.openHistorySearch(); }),
         onSettings: () => this.openSettings() })
-        .width(this.workbench().historyWidth).height('100%')
     } else {
       Column().width(this.workbench().historyWidth).height('100%')
     }

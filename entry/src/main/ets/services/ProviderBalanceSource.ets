@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { ProviderProfile } from '../model/ProviderProfiles';
 import { PanelInputs } from '../model/PanelContract';
 import { t } from '../model/I18n';
@@ -19,7 +20,7 @@ function identity(profile: ProviderProfile): string {
 export class ProviderBalanceSource {
   private static profiles: ProviderProfile[] = [];
   static configure(profiles: ProviderProfile[]): void {
-    ProviderBalanceSource.profiles = JSON.parse(JSON.stringify(profiles)) as ProviderProfile[];
+    ProviderBalanceSource.profiles = copyData(profiles);
   }
   static accounts(profiles: ProviderProfile[] = ProviderBalanceSource.profiles): BalancePanelAccount[] {
     return profiles.filter((profile) => profile.enabled &&
@@ -44,7 +45,7 @@ export class ProviderBalanceSource {
     if (!current || identity(current) !== scope) { throw new Error(t('余额查询配置已改变，请重新刷新。')); }
     const data: BalancePanelData = { accounts: accounts, providerId: profile.id, providerName: profile.name,
       amounts: result.amounts, checkedAt: result.checkedAt, available: result.available, notice: result.notice };
-    return JSON.parse(JSON.stringify(data)) as BalancePanelData;
+    return copyData(data);
   }
   private static async queryCached(profile: ProviderProfile): Promise<ProviderBalance> {
     let state: BalanceQueryState = { error: '', loading: true };

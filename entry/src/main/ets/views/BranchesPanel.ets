@@ -3,7 +3,7 @@ import { t } from '../model/I18n';
 import { ChatViewModel, ThreadViewModel } from '../viewmodel/ChatViewModel';
 import { BranchRow } from '../viewmodel/ThreadIndex';
 import { Btn, Font, Radius, Space, shortTime } from '../common/Theme';
-import { EmptyState, IconBadge, Tag } from '../common/Widgets';
+import { emptyState, iconBadge, statusTag } from '../common/Widgets';
 
 const INDENT: number = 20;
 
@@ -26,7 +26,8 @@ export struct BranchesPanel {
           .border({ width: { left: 1.5, bottom: 1.5 }, color: $r('app.color.divider') }).borderRadius({ bottomLeft: 8 })
       }
       Row({ space: Space.md }) {
-        IconBadge({ icon: $r('sys.symbol.ellipsis_message'), animatedIcon: thread.parentThreadId ? 'branch' : undefined,
+        iconBadge({ appearance: this.appearance, diameter: 36, icon: $r('sys.symbol.ellipsis_message'),
+          animatedIcon: thread.parentThreadId ? 'branch' : undefined,
           tint: thread.id === this.app.active.id ? this.appearance.accent : $r('app.color.text_secondary'),
           fill: thread.id === this.app.active.id ? this.appearance.accentContainer : $r('app.color.surface_variant') })
         Column({ space: 4 }) {
@@ -34,8 +35,8 @@ export struct BranchesPanel {
             .fontWeight(thread.id === this.app.active.id ? FontWeight.Medium : FontWeight.Normal)
             .fontColor($r('app.color.text_primary'))
           Row({ space: 6 }) {
-            if (thread.id === this.app.active.id) { Tag({ text: t("当前"), strong: true }) }
-            if (thread.archived) { Tag({ text: t("已归档") }) }
+            if (thread.id === this.app.active.id) { statusTag({ appearance: this.appearance, text: t("当前"), strong: true }) }
+            if (thread.archived) { statusTag({ appearance: this.appearance, text: t("已归档") }) }
             Text((thread.historySize ?? thread.records.length) + t(" 条消息 · ") + shortTime(thread.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(1)
               .fontColor($r('app.color.text_tertiary'))
           }
@@ -60,7 +61,7 @@ export struct BranchesPanel {
     List({ space: Space.sm }) {
       if (this.app.threadIndex.branches().length === 0) {
         ListItem() {
-          EmptyState({ animatedIcon: 'branch', title: t("还没有分支"),
+          emptyState({ appearance: this.appearance, animatedIcon: 'branch', title: t("还没有分支"),
             caption: t("长按任意消息，选择“从这里创建分支”，即可在不影响原对话的情况下尝试另一种方向。") })
         }
       }

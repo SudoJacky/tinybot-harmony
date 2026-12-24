@@ -1,9 +1,9 @@
 import { ExperiencePlan, experiencePlan } from '../services/ExperiencePlan';
 import { ResponseRating } from '../model/ExperienceReport';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { FileGlyph, filePreviewIcon } from '../common/FileArtwork';
+import { fileGlyph, filePreviewIcon } from '../common/FileArtwork';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { ToolExecution } from '../model/Agent';
 import { t } from '../model/I18n';
@@ -40,7 +40,7 @@ import { ThreadReference } from '../model/ThreadReferences';
 import { DisclosureState } from '../viewmodel/DisclosureState';
 import { LinuxToolRow } from './LinuxToolRow';
 import { ToolDetails } from './ToolDetails';
-import { OrchestrationReceipts } from './OrchestrationReceipts';
+import { orchestrationReceipts } from './OrchestrationReceipts';
 import { ProcessItem, TimelineEntry, durationLabel, elapsedMs, foldsToAnswer, persistentTool, persistentTools,
   summarizeProcess, turnPhase, workflowEntryState } from '../model/ProcessPresentation';
 import { toolFavicon, toolStat, toolTitle, toolStatusLabel } from '../model/ToolPresentation';
@@ -96,33 +96,6 @@ function toolIcon(name: string): Resource {
 }
 
 function activeTool(tool: ToolExecutionViewModel): boolean { return tool.status === 'running' || tool.status === 'pending'; }
-
-// Results that stay in view even when their process group or the whole answer is folded: charts and forms to resume.
-@Component
-struct RichToolResult {
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-  @Prop toolName: string = '';
-  @Prop status: string = '';
-  @Prop output: string = '';
-  @Prop callId: string = '';
-  onResume: (id: string) => void = () => {};
-
-  build() {
-    Column({ space: Space.sm }) {
-      if (this.toolName === 'request_user_input' && ['interrupted', 'cancelled'].includes(this.status)) {
-        Button() {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(15).fontColor([this.appearance.onAccentContainer])
-            Text(t("重新填写并继续")).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(this.appearance.onAccentContainer)
-          }
-        }.fontFamily(this.appearance.fontFamily).attributeModifier(Btn.tonalSmall).onClick(() => this.onResume(this.callId))
-      }
-      if (this.status === 'complete' && this.toolName === 'publish_data_view') {
-        DataViewCard({ content: this.output })
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start)
-  }
-}
 
 // One tool inside an opened process group; tapping expands its details in place.
 @Component
@@ -186,7 +159,7 @@ struct ToolRow {
             }
           }.translate({ y: this.glyphShift }).opacity(this.glyphOpacity)
           Stack({ alignContent: Alignment.Center }) {
-            Chevron({ pointing: 'right', subtle: true })
+            chevronGlyph({ pointing: 'right', subtle: true })
           }.width(16).height(16).rotate({ angle: this.disclosure.open ? 90 : 0 })
         }.id('tool-' + this.execution.call.id).width('100%').height(PROCESS_ROW_HEIGHT)
         .accessibilityText((this.disclosure.open ? t('收起') : t('展开')) + ' ' + toolTitle(this.name()) + ' ' + toolStatusLabel(this.execution.status))
@@ -201,7 +174,8 @@ struct ToolRow {
           ToolDetails({ disclosure: this.disclosure, identity: this.execution.call.id, name: this.name(), argumentsText: this.execution.call.function.arguments,
             output: this.execution.output, status: this.execution.status, diff: this.execution.fileDiff, onInspect: this.onInspect })
           if (this.execution.children.length > 0) {
-            OrchestrationReceipts({ children: this.execution.children, disclosures: this.disclosure.children, onInspect: this.onInspect })
+            orchestrationReceipts({ appearance: this.appearance, children: this.execution.children,
+              disclosures: this.disclosure.children, onInspect: this.onInspect })
           }
         }.width('100%').padding({ left: 19 })
       }
@@ -212,6 +186,7 @@ struct ToolRow {
 // The turn header owns process folding; groups only preserve chronological order.
 @Component
 struct ProcessGroup {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop webEnabled: boolean = false;
   @ObjectLink message: MessageViewModel;
   @Prop groupKey: string = '';
@@ -232,9 +207,9 @@ struct ProcessGroup {
     const tools: ToolExecution[] = [];
     for (const item of this.items()) {
       const tool = this.toolAt(item);
-      if (tool) { tools.push(...persistentTools([tool])); }
+      if (tool) { tools.push(tool); }
     }
-    return tools;
+    return persistentTools(tools);
   }
   private thinkingNow(step: number): boolean {
     const value = this.message.stepViews[step];
@@ -258,8 +233,16 @@ struct ProcessGroup {
         }, (item: ProcessItem) => item.step + '-' + item.tool)
       }
       ForEach(this.richTools(), (tool: ToolExecution) => {
-        RichToolResult({ toolName: tool.call.function.name, status: tool.status, output: tool.output,
-          callId: tool.call.id, onResume: this.onResume })
+        if (tool.call.function.name === 'request_user_input') {
+          Button() {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(15).fontColor([this.appearance.onAccentContainer])
+              Text(t("重新填写并继续")).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(this.appearance.onAccentContainer)
+            }
+          }.fontFamily(this.appearance.fontFamily).attributeModifier(Btn.tonalSmall).onClick(() => this.onResume(tool.call.id))
+        } else {
+          DataViewCard({ content: tool.output })
+        }
       }, (tool: ToolExecution) => tool.call.id)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -745,7 +728,7 @@ export struct MessageBubble {
   @Builder
   versionArrow(delta: number) {
     Button({ type: ButtonType.Normal }) {
-      Chevron({ pointing: delta < 0 ? 'left' : 'right', subtle: true })
+      chevronGlyph({ pointing: delta < 0 ? 'left' : 'right', subtle: true })
     }.id((delta < 0 ? 'previous-version-' : 'next-version-') + this.message.id)
       .width(36).height(this.desktop ? 34 : 44).padding(0).borderRadius(8).backgroundColor(Color.Transparent)
       .accessibilityText(delta < 0 ? t('上一个版本') : t('下一个版本'))
@@ -911,7 +894,7 @@ export struct MessageBubble {
           }
           if (this.timeline().length > 0 && (this.message.status === 'generating' || this.foldable())) {
             Stack({ alignContent: Alignment.Center }) {
-              Chevron({ pointing: 'right', subtle: true })
+              chevronGlyph({ pointing: 'right', subtle: true })
             }.width(16).height(16).rotate({ angle: this.folded() ? 0 : 90 })
               .animation({ duration: this.workflowDuration(), curve: Motion.standard })
           }
@@ -1030,14 +1013,14 @@ export struct MessageBubble {
               if (file.generatedImage) {
                 SymbolGlyph($r('sys.symbol.picture')).fontSize(24).fontColor([this.appearance.accent]).accessibilityLevel('no')
               } else {
-                FileGlyph({ path: file.path })
+                fileGlyph({ appearance: this.appearance, path: file.path })
               }
               Column({ space: 4 }) {
                 Text(file.generatedImage ? t('生成图片') : file.path).fontFamily(this.appearance.fontFamily).fontSize(14)
                   .fontColor($r('app.color.text_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                 if (file.description) { Text(file.description).fontFamily(this.appearance.fontFamily).fontSize(12).fontColor($r('app.color.text_secondary')).maxLines(3) }
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              Chevron({ pointing: 'right', tint: $r('app.color.text_secondary') })
+              chevronGlyph({ pointing: 'right', tint: $r('app.color.text_secondary') })
             }.width('100%').padding(14)
           }.width('100%')
         }.fontFamily(this.appearance.fontFamily).width('100%').type(ButtonType.Normal).borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))

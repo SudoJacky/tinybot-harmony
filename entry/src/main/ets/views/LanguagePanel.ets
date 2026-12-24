@@ -1,9 +1,10 @@
+import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { Space } from '../common/Theme';
 import { AppLanguage, getLocale, t } from '../model/I18n';
 import { LanguagePreferences } from '../services/LanguagePreferences';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
-import { Banner, GroupCard, NavRow, RowDivider } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, rowDivider } from '../common/Widgets';
 
 export function languageName(choice: string, locale: string = getLocale()): string {
   return choice === 'system' ? t('跟随系统', [], locale) : choice === 'zh-CN' ? '简体中文' : 'English';
@@ -11,6 +12,7 @@ export function languageName(choice: string, locale: string = getLocale()): stri
 
 @Component
 export struct LanguagePanel {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @StorageProp('tinybot.language') private language: string = 'system';
   @ObjectLink app: ChatViewModel;
   @State private error: string = '';
@@ -36,13 +38,13 @@ export struct LanguagePanel {
       GroupCard() {
         Column() {
           ForEach(['system', 'zh-CN', 'en'], (choice: string, index: number) => {
-            if (index > 0) { RowDivider() }
+            if (index > 0) { rowDivider() }
             NavRow({ title: languageName(choice), trailing: 'select', active: this.language === choice,
               compId: 'language-' + choice, disabled: !this.canEdit(), onTap: () => this.select(choice as AppLanguage) })
           }, (choice: string) => choice)
         }
       }
-      if (this.error || this.app.saveError) { Banner({ text: this.error || this.app.saveError }) }
+      if (this.error || this.app.saveError) { noticeBanner({ appearance: this.appearance, text: this.error || this.app.saveError }) }
     }.width('100%').attributeModifier(PageStyles.choices).padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
   }
 }

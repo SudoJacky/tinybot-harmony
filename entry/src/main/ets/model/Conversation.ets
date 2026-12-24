@@ -1,3 +1,4 @@
+import { copyData } from './DataCopy';
 import { t } from './I18n';
 import { ToolSelection, validateToolSelection, normalizeDisabledTools } from './AgentMode';
 import { ProjectData, validateProjects } from './Project';
@@ -85,7 +86,7 @@ export interface CompactionData {
 }
 
 export function copyModelConfig(config: ModelConfig, configured: boolean = config.configured): ModelConfig {
-  const result = JSON.parse(JSON.stringify(config)) as ModelConfig;
+  const result = copyData(config);
   result.configured = configured; return result;
 }
 

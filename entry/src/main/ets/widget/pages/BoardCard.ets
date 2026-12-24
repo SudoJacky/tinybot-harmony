@@ -1,4 +1,4 @@
-import { BoardWidgetFields, BoardWidgetRefreshIcon } from '../BoardWidgetFace';
+import { boardWidgetFields, boardWidgetRefreshIcon } from '../BoardWidgetFace';
 
 import { ChoiceTarget } from '../../model/WidgetChoice';
 
@@ -22,11 +22,13 @@ struct BoardCard {
   @Builder
   refreshButton() {
     if (this.inlineRefresh) {
-      FormLink({ action: 'message', params: { message: 'refresh' } }) { BoardWidgetRefreshIcon({ artwork: !!this.picture }) }
+      FormLink({ action: 'message', params: { message: 'refresh' } }) { boardWidgetRefreshIcon({ artwork: !!this.picture }) }
         .width(44).height(44).accessibilityText($r('app.string.board_form_refresh')).accessibilityLevel('yes')
     } else {
       FormLink({ action: 'router', abilityName: 'EntryAbility', moduleName: 'entry',
-        params: { tinybotAction: 'board-widget', widgetAction: 'refresh', widgetId: this.widgetId } }) { BoardWidgetRefreshIcon({ artwork: !!this.picture }) }
+        params: { tinybotAction: 'board-widget', widgetAction: 'refresh', widgetId: this.widgetId } }) {
+          boardWidgetRefreshIcon({ artwork: !!this.picture })
+        }
         .width(44).height(44).accessibilityText($r('app.string.board_form_refresh_app')).accessibilityLevel('yes')
     }
   }
@@ -36,7 +38,7 @@ struct BoardCard {
     if (this.picture) {
       Image('memory://' + this.picture).width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityText(this.title)
     } else if (this.title) {
-      BoardWidgetFields({ title: this.title, line1: this.line1, line2: this.line2, line3: this.line3, status: this.status })
+      boardWidgetFields({ title: this.title, line1: this.line1, line2: this.line2, line3: this.line3, status: this.status })
     } else {
       Column({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.plus')).fontSize(22).fontColor([$r('app.color.accent')])

@@ -1,6 +1,6 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Motion, Btn, Font, Space } from '../common/Theme';
-import { Banner } from '../common/Widgets';
+import { noticeBanner } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { BackupLoginRequired } from '../services/HuaweiAccount';
 
@@ -39,7 +39,7 @@ export struct StartupBackupDialog {
       Text(t('恢复 API Key 时需登录创建备份时使用的华为账号。')).fontFamily(this.appearance.fontFamily)
         .fontSize(Font.body).fontColor($r('app.color.text_secondary')).width('100%')
       if (this.busy) { LoadingProgress().width(24).height(24).transition(Motion.loadingExit) }
-      if (this.error) { Banner({ text: this.error, compId: 'startup-backup-error' }) }
+      if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'startup-backup-error' }) }
       if (this.needsLogin) {
         Button(t('登录华为账号')).id('startup-backup-login')
           .attributeModifier(Btn.primary).width('100%').enabled(!this.busy).onClick(() => this.login())

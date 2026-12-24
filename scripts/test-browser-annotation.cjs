@@ -112,7 +112,7 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
     .members.find(node => node.name?.getText(attachmentTree) === 'hydrate');
   const imageLimit = attachmentTree.statements.find(node => ts.isVariableStatement(node) &&
     node.declarationList.declarations.some(declaration => declaration.name.getText(attachmentTree) === 'MODEL_IMAGE_BYTES'));
-  const hydration = { exports: {}, attachmentContext, Attachments: { path: item => item.path },
+  const hydration = { exports: {}, attachmentContext, copyData: from('model/DataCopy').copyData, Attachments: { path: item => item.path },
     fs: { OpenMode: {}, open: async () => ({ fd: 1 }), close: async () => {} },
     util: { Base64Helper: class { encodeToStringSync() { return 'AQ=='; } } }, readBounded: async () => new Uint8Array([1]) };
   vm.runInNewContext(compile(imageLimit.getText(attachmentTree) + '\nexport class Probe {' + hydrate.getText(attachmentTree) + '}'), hydration);

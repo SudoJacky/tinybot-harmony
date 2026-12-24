@@ -1,3 +1,4 @@
+import { copyData } from '../../model/DataCopy';
 import { t } from '../../model/I18n';
 import { AnthropicContentBlock, validateAnthropicContent } from '../../model/AnthropicContent';
 import { fileAnnotationContext } from '../../model/FileAnnotation';
@@ -91,20 +92,8 @@ export function responsesRequest(model: string, messages: ModelMessage[], tools:
     }) : undefined };
 }
 
-interface ImageSource { type: string; media_type: string; data: string; }
-export interface AnthropicBlock {
+interface AnthropicBlock extends AnthropicContentBlock {
   cache_control?: AnthropicCacheControl;
-  thinking?: string;
-  signature?: string;
-  data?: string;
-  source?: ImageSource;
-  type: string;
-  text?: string;
-  id?: string;
-  name?: string;
-  input?: Object;
-  tool_use_id?: string;
-  content?: string;
 }
 interface AnthropicMessage {
   role: string;
@@ -142,7 +131,7 @@ export function anthropicRequest(model: string, messages: ModelMessage[], tools:
     if (message.role === 'assistant' && message.anthropicContent && message.anthropicContent.length > 0) {
       validateAnthropicContent(message.anthropicContent);
       // Replay signed blocks verbatim, in order, rather than regenerating thinking/text/tool blocks.
-      const content = JSON.parse(JSON.stringify(message.anthropicContent)) as AnthropicContentBlock[];
+      const content = copyData(message.anthropicContent);
       const previous = result[result.length - 1];
       if (previous?.role === 'assistant') previous.content = previous.content.concat(content);
       else result.push({ role: 'assistant', content: content });

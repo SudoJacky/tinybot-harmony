@@ -1,6 +1,6 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Font, Space } from '../common/Theme';
-import { Banner } from '../common/Widgets';
+import { noticeBanner } from '../common/Widgets';
 import { t } from '../model/I18n';
 
 export type ReviewChoice = 'review' | 'later' | 'never';
@@ -26,7 +26,7 @@ export struct ReviewInvitationDialog {
         .fontSize(Font.title).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%')
       Text(t('你的评分和评论能帮助我们改进 Tinybot，也能帮助更多人了解它。'))
         .fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_secondary')).width('100%')
-      if (this.error) { Banner({ text: this.error, compId: 'review-invitation-error' }) }
+      if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'review-invitation-error' }) }
       Button(t('去评分')).id('review-invitation-accept').fontFamily(this.appearance.fontFamily)
         .attributeModifier(Btn.primary).width('100%').enabled(!this.closing).onClick(() => this.choose('review'))
       Button(t('暂不')).id('review-invitation-later').fontFamily(this.appearance.fontFamily)

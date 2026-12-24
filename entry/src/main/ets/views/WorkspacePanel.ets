@@ -1,7 +1,7 @@
 import { experiencePlan } from '../services/ExperiencePlan';
 import { deliveredFiles } from '../model/Deliverables';
 import { ShuffleLoader } from '../common/ShuffleLoader';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AnimatedPage, PageEnterFrame } from '../common/AnimatedPage';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -28,7 +28,7 @@ import { MAX_PRESENTATION_BYTES } from '../services/OfficeLayoutReview';
 import { FileAnnotationInput, FileAnnotationTarget, SlideFocusRequest } from '../model/FileAnnotation';
 import { generatePresentationImage, pickPresentationImage, PresentationImage, presentationImage } from '../services/PresentationImage';
 import { MAX_IMAGE_BYTES } from '../services/ImageGenerationTools';
-import { FileGlyph } from '../common/FileArtwork';
+import { fileGlyph } from '../common/FileArtwork';
 import { HtmlFilePreview } from './HtmlFilePreview';
 import { WebUiSpec, htmlPreviewLibrary } from '../model/WebUi';
 import { numericDelimitedColumns, parseDelimited, sortedDelimitedRows } from '../model/RichArtifacts';
@@ -37,9 +37,9 @@ import { FileBaseline, WorkspaceEntry, WorkspaceSort, WorkspaceSortField, sortWo
 import { ToolFailure } from '../model/ToolFailure';
 import { Diagnostics } from '../model/Diagnostics';
 import { Btn, Font, Motion, Radius, Space, Styles, codeTokenColor, fileSize, shortTime, systemInsets } from '../common/Theme';
-import { Banner, BottomBar, EmptyState, IconButton, Segmented } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, IconButton, Segmented } from '../common/Widgets';
 import { highlightCode } from '../model/CodeHighlight';
-import { MarkdownSpan } from '../model/Markdown';
+import { MarkdownSpan, markdownSpanKey } from '../model/Markdown';
 
 const IMAGE_FILE: RegExp = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const MARKDOWN_FILE: RegExp = /\.(md|markdown)$/i;
@@ -659,7 +659,7 @@ export struct WorkspacePanel {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         Button(t('从系统相册选择')).attributeModifier(Btn.textSmall).onClick(() => this.usePresentationImage({ gallery: true }))
       }.width('100%')
-      if (this.imagePickerError) { Banner({ text: this.imagePickerError }) }
+      if (this.imagePickerError) { noticeBanner({ appearance: this.appearance, text: this.imagePickerError }) }
       List() {
         ForEach(this.imageEntries, (entry: WorkspaceEntry) => {
           ListItem() {
@@ -931,7 +931,7 @@ export struct WorkspacePanel {
       if (entry.kind === 'symlink') {
         SymbolGlyph($r('sys.symbol.link')).fontSize(22).width(40).fontColor([$r('app.color.text_secondary')]).accessibilityLevel('no')
       } else {
-        FileGlyph({ path: entry.name, folder: entry.kind === 'directory',
+        fileGlyph({ appearance: this.appearance, path: entry.name, folder: entry.kind === 'directory',
           cloud: entry.kind === 'directory' && !!this.files?.isCloudPath(this.join(entry.name)) })
       }
       Column({ space: 4 }) {
@@ -942,7 +942,7 @@ export struct WorkspacePanel {
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (entry.kind === 'directory') {
-        Chevron({ pointing: 'right', subtle: true })
+        chevronGlyph({ pointing: 'right', subtle: true })
       } else if (entry.bytes !== undefined) {
         Text(fileSize(entry.bytes)).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).maxLines(1)
       }
@@ -971,7 +971,7 @@ export struct WorkspacePanel {
           .fontWeight(this.directory ? FontWeight.Normal : FontWeight.Medium)
           .onClick(() => { if (this.directory) { this.go(''); } })
         ForEach(this.crumbs(), (part: string, index: number) => {
-          Chevron({ pointing: 'right', subtle: true }).scale({ x: 0.72, y: 0.72 })
+          chevronGlyph({ pointing: 'right', subtle: true, scale: 0.72 })
           Text(part).fontFamily(this.appearance.fontFamily).fontSize(14).padding({ left: 8, right: 8 })
             .height(this.desktop ? 32 : 44).borderRadius(16).maxLines(1)
             .constraintSize({ maxWidth: 188 }).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1099,7 +1099,7 @@ export struct WorkspacePanel {
       if (this.sourceTokens.length) {
         ForEach(this.sourceTokens, (span: MarkdownSpan) => {
           Span(span.text).fontColor(codeTokenColor(span.kind))
-        })
+        }, markdownSpanKey)
       } else {
         Span(this.content)
       }
@@ -1116,7 +1116,7 @@ export struct WorkspacePanel {
     Scroll() {
       Column() {
         if (this.previewError.length === 0 && this.content.length === 0) {
-          EmptyState({ icon: $r('sys.symbol.doc_text'), title: t("空文件"),
+          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.doc_text'), title: t("空文件"),
             caption: this.files?.isCloudPath(this.selected) && this.version.length === 0 ? '' : t("点右上角“编辑”开始写内容。") })
         } else if (source) {
           this.textSource()
@@ -1144,7 +1144,7 @@ export struct WorkspacePanel {
     Column() {
       Row({ space: 4 }) {
         Button({ type: ButtonType.Circle }) {
-          Chevron({ pointing: 'left', tint: $r('app.color.text_primary') }).accessibilityLevel('no')
+          chevronGlyph({ pointing: 'left', tint: $r('app.color.text_primary') })
         }.id('workspace-preview-back').fontFamily(this.appearance.fontFamily).width(this.desktop ? 32 : 44)
           .height(this.desktop ? 32 : 44).backgroundColor(Color.Transparent)
           .hoverEffect(HoverEffect.Highlight).clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
@@ -1195,9 +1195,13 @@ export struct WorkspacePanel {
         }
       }.width('100%').height(this.desktop ? 50 : 56).padding({ left: 4, right: this.desktop ? 8 : Space.page })
       if (this.previewError.length > 0) {
-        Banner({ text: this.previewError }).padding({ left: Space.page, right: Space.page })
+        Column() {
+          noticeBanner({ appearance: this.appearance, text: this.previewError })
+        }.width('100%').padding({ left: Space.page, right: Space.page })
       } else if (!this.editing && this.files?.isCloudPath(this.selected) && !isDocumentPath(this.selected) && this.version.length === 0) {
-        Banner({ text: t('服务器未提供文件版本，此文件仅供预览。'), danger: false, icon: $r('sys.symbol.lock') })
+        Column() {
+          noticeBanner({ appearance: this.appearance, text: t('服务器未提供文件版本，此文件仅供预览。'), danger: false, icon: $r('sys.symbol.lock') })
+        }.width('100%')
           .padding({ left: Space.page, right: Space.page })
       }
       if (this.editing) {
@@ -1255,7 +1259,9 @@ export struct WorkspacePanel {
         }, (path: string) => path + ':' + this.version)
       } else {
         if (this.tableError) {
-          Banner({ text: this.tableError }).padding({ left: Space.page, right: Space.page, bottom: Space.sm })
+          Column() {
+            noticeBanner({ appearance: this.appearance, text: this.tableError })
+          }.width('100%').padding({ left: Space.page, right: Space.page, bottom: Space.sm })
         } else if (!this.previewError && this.content && (this.csv.length > 0 || MARKDOWN_FILE.test(this.selected))) {
           this.textModes()
         }
@@ -1294,9 +1300,8 @@ export struct WorkspacePanel {
         Row({ space: Space.xs }) {
           Text(this.sortLabel(this.sort.field)).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
             .fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).maxLines(1)
-          Chevron({ subtle: true, tint: $r('app.color.text_secondary') })
-            .scale({ x: 0.8, y: 0.8 }).rotate({ angle: this.sortMenuOpen ? 180 : 0 })
-            .animation(this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null)
+          chevronGlyph({ subtle: true, tint: $r('app.color.text_secondary'), scale: 0.8, angle: this.sortMenuOpen ? 180 : 0,
+            animation: this.appearance.effectStrength > 0 ? { duration: Motion.medium, curve: Motion.standard } : null })
         }
       }.id('workspace-sort').height(this.desktop ? 32 : 44).padding({ left: Space.sm, right: Space.sm })
         .attributeModifier(this.sortMenuOpen ? Styles.ghostActive : Styles.ghost)
@@ -1416,8 +1421,10 @@ export struct WorkspacePanel {
             .padding({ left: this.desktop ? 10 : Space.page, right: this.desktop ? 10 : Space.page, top: 4, bottom: 9 })
         }
         if (this.error || this.listingError) {
-          Banner({ text: this.error || this.listingError, actionLabel: this.error ? t("关闭") : t('重试'),
-            onAction: () => { if (this.error) { this.error = ''; } else { this.refresh(); } } })
+          Column() {
+            noticeBanner({ appearance: this.appearance, text: this.error || this.listingError, actionLabel: this.error ? t("关闭") : t('重试'),
+              onAction: () => { if (this.error) { this.error = ''; } else { this.refresh(); } } })
+          }.width('100%')
             .padding({ left: Space.page, right: Space.page, bottom: Space.sm })
         }
         Refresh({ refreshing: $$this.refreshing }) {
@@ -1426,10 +1433,11 @@ export struct WorkspacePanel {
               if (!this.listingPending && this.entryCount === 0 && !this.error && !this.listingError) {
                 ListItem() {
                   if (this.fileQuery.trim()) {
-                    EmptyState({ icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的文件'), compact: true,
+                    emptyState({ appearance: this.appearance, icon: $r('sys.symbol.magnifyingglass'), title: t('没有匹配的文件'), compact: true,
                       actionLabel: t('清空搜索'), actionId: 'workspace-clear-search', onAction: () => this.filterFiles('') })
                   } else {
-                    EmptyState({ icon: $r('sys.symbol.folder'), title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
+                    emptyState({ appearance: this.appearance, icon: $r('sys.symbol.folder'),
+                      title: this.directory ? t("文件夹是空的") : t("这里还没有文件"),
                       caption: this.files?.isCloudPath(this.directory) ? t('在此新建的笔记会保存到 WebDAV。') :
                         this.canCreatePresentation() ? t('导入文件，或创建笔记与演示稿。') :
                           t("导入资料或新建笔记；助手在对话中写入的文件也会出现在这里。") })
@@ -1450,8 +1458,8 @@ export struct WorkspacePanel {
                     this.entryRow(entry)
                   }
                 }
-              }, (entry: WorkspaceEntry) => JSON.stringify([this.directory, entry.name, entry.kind, entry.modifiedAt, entry.bytes]))
-            }.width('100%').height('100%')
+              }, (entry: WorkspaceEntry) => entry.kind + ':' + entry.modifiedAt + ':' + entry.bytes + ':' + this.join(entry.name))
+            }.width('100%').height('100%').cachedCount(4)
             .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68, endMargin: Space.page })
             .scrollBar(BarState.Auto).edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring).contentEndOffset(Space.lg)
             .onScrollIndex((first: number, last: number) => { this.pageSize = Math.max(1, last - first); })

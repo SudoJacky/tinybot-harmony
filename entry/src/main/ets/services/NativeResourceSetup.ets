@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { Diagnostics } from '../model/Diagnostics';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -13,7 +14,7 @@ interface SecretReceipt { status: string; values?: Record<string, string>; }
 
 export async function prepareNativeMcp(server: McpServer, request: McpRequest, approval: ToolApproval,
   context: common.UIAbilityContext | undefined, cancellation: Cancellation, confirm: boolean = true): Promise<McpServer> {
-  const result = JSON.parse(JSON.stringify(server)) as McpServer;
+  const result = copyData(server);
   let alias = '';
   try {
     cancellation.check();

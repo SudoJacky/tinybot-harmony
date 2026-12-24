@@ -1,3 +1,4 @@
+import { copyData } from '../model/DataCopy';
 import { contextMetric, RunTrace, TurnAction, TurnSnapshot } from '../model/ExperienceMetrics';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
@@ -187,7 +188,7 @@ export class AgentRuntime {
             metrics.snapshot.harness.parallelExecution = request.toolExecution !== 'sequential';
           } catch (error) { Diagnostics.log('error', 'experience', 'snapshot_failed', undefined, error as Error); }
         }
-        const selection = JSON.parse(JSON.stringify(request.toolSelection || {})) as ToolSelection;
+        const selection = copyData<ToolSelection>(request.toolSelection || {});
         validateToolSelection(selection, true);
         try {
           model = this.providers.bind(config, this.credentials, request.usageOrigin, request.onDispatch);
@@ -195,7 +196,7 @@ export class AgentRuntime {
         } catch (error) {
           bindingError = error as Error;
         }
-        let messages = JSON.parse(JSON.stringify(request.messages)) as ModelMessage[];
+        let messages = copyData(request.messages);
         const settings = contextSettings(config);
         const limit = request.maxSteps === undefined ? MAX_AGENT_STEPS : request.maxSteps;
         const tools = request.tools;

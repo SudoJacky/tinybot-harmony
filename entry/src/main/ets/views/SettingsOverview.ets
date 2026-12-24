@@ -1,5 +1,5 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { Motion, Radius, Space } from '../common/Theme';
 import { getLocale, t } from '../model/I18n';
 import { settingsEntry, SettingsSearchItem } from '../model/SettingsSearch';
@@ -132,7 +132,7 @@ export struct SettingsOverview {
           Row({ space: Space.xs }) {
             Text(this.version).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Regular)
               .fontColor($r('app.color.text_tertiary')).maxLines(1)
-            Chevron({ pointing: 'right', subtle: true })
+            chevronGlyph({ pointing: 'right', subtle: true })
           }
         }.width('100%')
       }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 18, right: 16 }).borderRadius(Radius.lg)

@@ -66,6 +66,7 @@ function harness(initialToken, persisted = new Map()) {
     } finally { destroyed++; }
   } };
   const { FeedbackService } = load('services/FeedbackService.ets', {
+    '../model/DataCopy': load('model/DataCopy.ets', {}),
     '../model/Diagnostics': { Diagnostics: diagnostics },
     '@kit.ArkData': { preferences: { getPreferencesSync: () => store } },
     './CompatHttp': { CompatHttp: compat },

@@ -1,10 +1,10 @@
-import { Chevron } from '../common/Chevron';
+import { chevronGlyph } from '../common/Chevron';
 import { Diagnostics } from '../model/Diagnostics';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { t } from '../model/I18n';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { isMermaidBlock, linuxCodeLanguage, MarkdownBlock, MarkdownSpan, markdownSpans } from '../model/Markdown';
+import { isMermaidBlock, linuxCodeLanguage, MarkdownBlock, MarkdownSpan, markdownSpans, markdownSpanKey } from '../model/Markdown';
 import { guideLinkId } from '../model/UserGuideLinks';
 import { highlightCode } from '../model/CodeHighlight';
 import { codeTokenColor, Motion, Radius, Space, gradientColor } from '../common/Theme';
@@ -348,7 +348,7 @@ export struct MarkdownChunkView {
               span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None, color: span.kind === 'link' ? this.appearance.accent : color })
             .onClick(() => { if (span.url) { this.open(span.url); } })
         }
-      })
+      }, (span: InkSpan, index: number) => (span.arrived ?? '') + ':' + markdownSpanKey(span, index))
     }.fontFamily(this.appearance.fontFamily).fontSize(size).lineHeight(Math.round(size * 1.62)).fontColor(color).copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None).width('100%')
       .id(this.hitBlock >= 0 && key === this.hitBlock.toString() ? this.hitAnchor : undefined)
       .customProperty('conversation-text', this.textLayout(key, false))
@@ -427,7 +427,7 @@ export struct MarkdownChunkView {
       ForEach(this.findText ? markMatches(this.codeTokens[index], this.findText) : this.codeTokens[index], (span: MarkdownSpan) => {
         Span(span.text).fontColor(codeTokenColor(span.kind))
           .textBackgroundStyle({ color: span.marked ? this.appearance.accentGlow : Color.Transparent, radius: 3 })
-      })
+      }, markdownSpanKey)
     }.fontSize(13).lineHeight(20).fontFamily('monospace').wordBreak(WordBreak.BREAK_ALL)
       .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None).fontColor($r('app.color.text_primary'))
       .padding({ left: Space.md, right: Space.md, top: CODE_TOP_PADDING, bottom: 12 })
@@ -464,9 +464,8 @@ export struct MarkdownChunkView {
           Row({ space: 4 }) {
             Text(this.expanded.includes(index) ? t("收起") : t("展开全部 {0} 行", [this.lineCounts[index]]))
               .fontFamily(this.appearance.fontFamily).fontSize(13).fontColor(this.appearance.accent)
-            Chevron({ pointing: 'down', tint: this.appearance.accent })
-              .rotate({ angle: this.expanded.includes(index) ? 180 : 0 })
-              .animation(this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null)
+            chevronGlyph({ pointing: 'down', tint: this.appearance.accent, angle: this.expanded.includes(index) ? 180 : 0,
+              animation: this.appearance.effectStrength > 0 ? { duration: Motion.fast, curve: Motion.standard } : null })
           }
         }.width('100%').height(40).backgroundColor(Color.Transparent)
         .border({ width: { top: 0.5 }, color: $r('app.color.divider') })

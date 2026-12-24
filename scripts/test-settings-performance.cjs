@@ -14,7 +14,7 @@ assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(panelSource).mtimeMs, 'Bui
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const declaration = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'SettingsPanel');
 const names = ['blocked', 'canEdit', 'resetAssistantDraft', 'saveToggle', 'setToggleDraft', 'savedToggleValue'];
-const globals = { exports: {}, defaultAssistantOptions };
+const globals = { exports: {}, defaultAssistantOptions, ...load('model/DataCopy') };
 vm.runInNewContext(compileScript(`class Panel {
 ${declaration.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
 } exports.Panel = Panel;`), globals);

@@ -1,3 +1,4 @@
+import { UIContext } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -9,54 +10,51 @@ import { Diagnostics } from '../model/Diagnostics';
 import { LinuxWebOptions, validWebPort, webOptions, webUrl, WEB_LOOPBACK } from '../services/LinuxWeb';
 import { linuxRuntime, LinuxRuntimeSnapshot } from '../services/LinuxRuntime';
 import { LinuxScript } from '../viewmodel/LinuxScript';
-import { LinuxNetworkSwitch } from './LinuxNetworkSwitch';
+import { linuxNetworkSwitch } from './LinuxSettingsControls';
 
-@Component
-export struct LinuxWebLink {
-  @Prop url: string = '';
-  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
-
-  private async open(): Promise<void> {
-    const prompt = this.getUIContext().getPromptAction();
-    const runtime = linuxRuntime.snapshot();
-    if (!this.url || this.url !== runtime.webAddress || runtime.stopping || runtime.fault) {
-      prompt.showToast({ message: t('Web 应用已停止。') });
-      return;
-    }
-    try {
-      await (this.getUIContext().getHostContext() as common.UIAbilityContext)
-        .startAbility({ action: 'ohos.want.action.viewData', uri: this.url });
-    } catch (error) {
-      Diagnostics.log('warn', 'linux-web', 'open_link_failed', {}, error as Error);
-      prompt.showToast({ message: t('无法打开链接，可复制后在浏览器中打开。') });
-    }
+async function openLinuxUrl(ui: UIContext, url: string): Promise<void> {
+  const prompt = ui.getPromptAction();
+  const runtime = linuxRuntime.snapshot();
+  if (!url || url !== runtime.webAddress || runtime.stopping || runtime.fault) {
+    prompt.showToast({ message: t('Web 应用已停止。') });
+    return;
   }
-
-  private async copy(): Promise<void> {
-    const prompt = this.getUIContext().getPromptAction();
-    try {
-      await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.url));
-      prompt.showToast({ message: t('已复制') });
-    } catch (error) { prompt.showToast({ message: t('复制失败：') + (error as Error).message }); }
+  try {
+    await (ui.getHostContext() as common.UIAbilityContext)
+      .startAbility({ action: 'ohos.want.action.viewData', uri: url });
+  } catch (error) {
+    Diagnostics.log('warn', 'linux-web', 'open_link_failed', {}, error as Error);
+    prompt.showToast({ message: t('无法打开链接，可复制后在浏览器中打开。') });
   }
+}
 
-  build() {
-    Row({ space: 4 }) {
-      Button() {
-        Row({ space: Space.xs }) {
-          Text(this.url.replace(/^http:\/\//, '').replace(/\/$/, '')).id('linux-web-url')
-            .fontFamily(this.appearance.fontFamily).minFontSize(11).maxFontSize(14)
-            .fontColor(this.appearance.onAccentContainer).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize(14).fontColor([this.appearance.onAccentContainer])
-        }.width('100%')
-      }.id('linux-web-open').type(ButtonType.Normal).backgroundColor(Color.Transparent).layoutWeight(1)
-        .padding({ left: 12, right: 4, top: 6, bottom: 6 }).constraintSize({ minHeight: IS_PC ? 36 : 44 })
-        .accessibilityText(t('打开浏览器') + ' ' + this.url).accessibilityDescription(t('Web 应用运行中'))
-        .onClick(() => this.open())
-      IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: t('复制链接'), compId: 'linux-web-copy',
-        iconSize: 17, diameter: IS_PC ? 32 : 44, ghost: true, tint: this.appearance.onAccentContainer, onTap: () => this.copy() })
-    }.width('100%').backgroundColor(this.appearance.accentContainer).borderRadius(Radius.md)
-  }
+async function copyLinuxUrl(ui: UIContext, url: string): Promise<void> {
+  const prompt = ui.getPromptAction();
+  try {
+    await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url));
+    prompt.showToast({ message: t('已复制') });
+  } catch (error) { prompt.showToast({ message: t('复制失败：') + (error as Error).message }); }
+}
+
+interface LinuxWebLinkOptions { appearance: AppearanceStyle; ui: UIContext; url: string; }
+
+@Builder
+export function linuxWebLink($$: LinuxWebLinkOptions) {
+  Row({ space: 4 }) {
+    Button() {
+      Row({ space: Space.xs }) {
+        Text($$.url.replace(/^http:\/\//, '').replace(/\/$/, '')).id('linux-web-url')
+          .fontFamily($$.appearance.fontFamily).minFontSize(11).maxFontSize(14)
+          .fontColor($$.appearance.onAccentContainer).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize(14).fontColor([$$.appearance.onAccentContainer])
+      }.width('100%')
+    }.id('linux-web-open').type(ButtonType.Normal).backgroundColor(Color.Transparent).layoutWeight(1)
+      .padding({ left: 12, right: 4, top: 6, bottom: 6 }).constraintSize({ minHeight: IS_PC ? 36 : 44 })
+      .accessibilityText(t('打开浏览器') + ' ' + $$.url).accessibilityDescription(t('Web 应用运行中'))
+      .onClick(() => openLinuxUrl($$.ui, $$.url))
+    IconButton({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: t('复制链接'), compId: 'linux-web-copy',
+      iconSize: 17, diameter: IS_PC ? 32 : 44, ghost: true, tint: $$.appearance.onAccentContainer, onTap: () => copyLinuxUrl($$.ui, $$.url) })
+  }.width('100%').backgroundColor($$.appearance.accentContainer).borderRadius(Radius.md)
 }
 
 @Component
@@ -175,7 +173,7 @@ export struct LinuxWebPanel {
 
   @Builder
   private network() {
-    LinuxNetworkSwitch({ online: this.runtime.settings.allowNetwork, compId: 'linux-web-network',
+    linuxNetworkSwitch({ appearance: this.appearance, online: this.runtime.settings.allowNetwork, compId: 'linux-web-network',
       subtitle: this.lan ? (this.runtime.settings.allowNetwork ? t('启动前将确认当前局域网地址') :
         t('局域网分享需要开启沙盒联网。')) : '',
       locked: !this.writable || this.checking || this.runtime.saving || !!this.runtime.running || this.runtime.starting,

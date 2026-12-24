@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { Btn, Font, Space, Styles } from '../common/Theme';
-import { Banner, BottomBar, GroupCard, NavRow, RowDivider, SectionHeader, SwitchRow } from '../common/Widgets';
+import { noticeBanner, BottomBar, GroupCard, NavRow, rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { Cancellation } from '../services/Cancellation';
@@ -94,13 +94,13 @@ export struct ImaSettingsPanel {
 
   @Builder
   guide() {
-    SectionHeader({ title: t('连接指南') })
+    sectionHeading({ appearance: this.appearance, title: t('连接指南') })
     GroupCard() {
       Column() {
         NavRow({ title: t('1. 打开 ima 官方配置页'), icon: $r('sys.symbol.link'),
           subtitle: t('登录后生成 API Key，并复制 Client ID 和 API Key。'),
           compId: 'ima-open-setup', disabled: this.busy, onTap: () => this.openSetup() })
-        RowDivider()
+        rowDivider()
         Column({ space: Space.sm }) {
           Text(t('2. 返回这里，粘贴两项凭据。')).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
             .fontColor($r('app.color.text_primary')).width('100%')
@@ -125,7 +125,7 @@ export struct ImaSettingsPanel {
               .type(InputType.Password).showPasswordIcon(true).attributeModifier(Styles.input).id('ima-api-key')
               .onChange((value: string) => { this.apiKey = value; this.clearFeedback(); })
             GroupCard() {
-              SwitchRow({ title: t('允许助手访问腾讯 ima'), isOn: this.accessEnabled, compId: 'ima-enabled',
+              settingsSwitch({ appearance: this.appearance, title: t('允许助手访问腾讯 ima'), isOn: this.accessEnabled, compId: 'ima-enabled',
                 subtitle: t('搜索词、导入链接和上传的文件会发送给腾讯 ima。读取的资料可能发送给当前模型。'),
                 onChange: (value: boolean) => { this.accessEnabled = value; this.clearFeedback(); } })
             }
@@ -138,8 +138,8 @@ export struct ImaSettingsPanel {
       }.layoutWeight(1).width('100%').align(Alignment.Top)
       BottomBar() {
         Column({ space: Space.sm }) {
-          if (this.error) { Banner({ text: this.error, compId: 'ima-error' }) }
-          if (this.notice) { Banner({ text: this.notice, danger: false, compId: 'ima-notice' }) }
+          if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, compId: 'ima-error' }) }
+          if (this.notice) { noticeBanner({ appearance: this.appearance, text: this.notice, danger: false, compId: 'ima-notice' }) }
           Row({ space: Space.sm }) {
             Button(this.testing ? t('正在检查腾讯 ima 连接…') : t('测试连接')).fontFamily(this.appearance.fontFamily)
               .attributeModifier(Btn.tonal).layoutWeight(1).id('ima-test').onClick(() => this.test())

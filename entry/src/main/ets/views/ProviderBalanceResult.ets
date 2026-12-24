@@ -1,6 +1,6 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn } from '../common/Theme';
-import { Banner } from '../common/Widgets';
+import { noticeBanner } from '../common/Widgets';
 import { getLocale, t } from '../model/I18n';
 import { ProviderProfile } from '../model/ProviderProfiles';
 import { ProviderDraft } from '../services/ProfileSettings';
@@ -142,7 +142,9 @@ export struct ProviderBalanceResult {
         Text(t('查询时间：{0}', [new Date(this.result.checkedAt).toLocaleString(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })]))
           .fontFamily(this.appearance.fontFamily).fontSize(11).fontColor($r('app.color.text_tertiary'))
       }
-      if (this.error) { Banner({ text: this.error, compId: 'provider-balance-error-' + this.draft.id }) }
+      if (this.error) {
+        noticeBanner({ appearance: this.appearance, text: this.error, compId: 'provider-balance-error-' + this.draft.id })
+      }
       if (!this.compact) {
         Button(this.loading ? t('正在查询余额…') : t('查询 / 刷新余额')).fontFamily(this.appearance.fontFamily)
           .id('query-provider-balance').attributeModifier(Btn.tonal).enabled(!this.loading && !this.disabled && this.active)

@@ -1,7 +1,7 @@
 import { t } from '../model/I18n';
 import { ToolCall, ToolDefinition, ToolProperty } from '../model/Agent';
 import { AgentTools, ToolInvocationContext } from './AgentLoop';
-import { WorkspaceDiffComputer, workspaceDiffs } from '../model/WorkspaceDiff';
+import { WorkspaceDiffComputer, WorkspaceDiffs, workspaceDiffs } from '../model/WorkspaceDiff';
 import { TextEdit, validateEdits } from '../model/WorkspaceEdit';
 import { ToolFailure, parseToolArguments } from '../model/ToolFailure';
 import { repairGuidance } from '../model/UiRepair';
@@ -154,7 +154,9 @@ export class WorkspaceTools implements AgentTools {
     if (context && receipt.written && receipt.before !== undefined && receipt.after !== undefined) {
       let baseline = this.baselines.get(receipt.path);
       if (!baseline) { baseline = { content: receipt.before, created: receipt.created === true }; this.baselines.set(receipt.path, baseline); }
-      const diffs = await this.computeDiffs(receipt.path, receipt.before, receipt.after, baseline.content, receipt.created === true, baseline.created);
+      const pending: Promise<WorkspaceDiffs> = this.computeDiffs(receipt.path, receipt.before, receipt.after,
+        baseline.content, receipt.created === true, baseline.created);
+      const diffs = await pending;
       context.execution.fileDiff = diffs.current;
       context.execution.turnFileChange = { order: ++this.writeOrder, diff: diffs.cumulative };
     }
