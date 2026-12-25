@@ -5,7 +5,8 @@ import { chevronGlyph } from '../common/Chevron';
 import { skillFileSummary } from '../model/SkillReading';
 import { PageStyles } from '../common/PageStyles';
 import { Btn, Font, Radius, Space } from '../common/Theme';
-import { noticeBanner, BottomBar, emptyState, GroupCard, iconBadge, sectionHeading, statusTag } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, GroupCard, iconBadge, statusTag } from '../common/Widgets';
+import { AdaptiveUi } from '../model/AdaptiveUi';
 import { t } from '../model/I18n';
 import { HubIdentity, SkillData, hubLink } from '../model/Skills';
 import { SkillQuery } from '../model/SkillCompletion';
@@ -170,7 +171,7 @@ export struct SkillMarketDetail {
   overview() {
     Column({ space: Space.md }) {
       Row({ space: Space.md }) {
-        skillIcon({ appearance: this.appearance, category: this.item().category, diameter: 52 })
+        skillIcon({ appearance: this.appearance, plain: true, category: this.item().category, diameter: 52 })
         Column({ space: 4 }) {
           Text(this.item().title).fontFamily(this.appearance.fontFamily).fontSize(19).fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.LocalDevice)
@@ -260,24 +261,25 @@ export struct SkillMarketDetail {
 
   @Builder
   evaluation() {
-    sectionHeading({ appearance: this.appearance, title: t('SkillHub 评测') })
-    if (this.reviewError) {
-      noticeBanner({ appearance: this.appearance, text: this.reviewError, actionLabel: t('重试'),
-        onAction: () => this.loadReview(this.info!, this.loadSignal) })
-    } else if (this.review) {
-      Column({ space: Space.sm }) {
-        Row({ space: Space.sm }) {
-          SymbolGlyph($r('sys.symbol.doc_text')).fontSize(18).fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
-          Text(this.review.scan || t('暂无安全扫描结果')).fontFamily(this.appearance.fontFamily)
-            .fontSize(14).fontWeight(FontWeight.Medium).lineHeight(21).fontColor($r('app.color.text_primary')).layoutWeight(1)
-            .copyOption(CopyOptions.LocalDevice)
-        }.width('100%')
-        if (this.review.summary && this.review.summary !== this.review.scan) {
-          SkillSynopsis({ content: this.review.summary, small: true, wide: this.wide }).id('hub-review-more')
-        }
-      }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
-    } else {
-      LoadingProgress().width(24).height(24).color(this.appearance.accent)
+    GroupCard({ title: t('SkillHub 评测') }) {
+      if (this.reviewError) {
+        noticeBanner({ appearance: this.appearance, text: this.reviewError, actionLabel: t('重试'),
+          onAction: () => this.loadReview(this.info!, this.loadSignal) })
+      } else if (this.review) {
+        Column({ space: Space.sm }) {
+          Row({ space: Space.sm }) {
+            SymbolGlyph($r('sys.symbol.doc_text')).fontSize(18).fontColor([$r('app.color.text_primary')]).accessibilityLevel('no')
+            Text(this.review.scan || t('暂无安全扫描结果')).fontFamily(this.appearance.fontFamily)
+              .fontSize(14).fontWeight(FontWeight.Medium).lineHeight(21).fontColor($r('app.color.text_primary')).layoutWeight(1)
+              .copyOption(CopyOptions.LocalDevice)
+          }.width('100%')
+          if (this.review.summary && this.review.summary !== this.review.scan) {
+            SkillSynopsis({ content: this.review.summary, small: true, wide: this.wide }).id('hub-review-more')
+          }
+        }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
+      } else {
+        LoadingProgress().width(24).height(24).color(this.appearance.accent).margin({ bottom: Space.lg })
+      }
     }
   }
 
@@ -303,19 +305,23 @@ export struct SkillMarketDetail {
       }.alignItems(HorizontalAlign.Start).padding({ top: this.wide ? 0 : Space.lg }).width('100%')
         .accessibilityLevel('no-hide-descendants')
     }
-    if (this.update()) {
-      sectionHeading({ appearance: this.appearance, title: t('版本更新') })
-      Column({ space: Space.sm }) {
-        Text('v' + this.local()!.source!.hub!.version + '   →   v' + this.info!.version)
-          .fontSize(Font.small).fontWeight(FontWeight.Medium).fontColor(this.appearance.accent)
-        if (this.info!.changelog) {
-          Text(this.info!.changelog).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(20)
-            .fontColor($r('app.color.text_secondary')).copyOption(CopyOptions.LocalDevice)
+    if (this.info) {
+      Column({ space: Space.md }) {
+        if (this.update()) {
+          GroupCard({ title: t('版本更新') }) {
+            Column({ space: Space.sm }) {
+              Text('v' + this.local()!.source!.hub!.version + '   →   v' + this.info!.version)
+                .fontSize(Font.small).fontWeight(FontWeight.Medium).fontColor(this.appearance.accent)
+              if (this.info!.changelog) {
+                Text(this.info!.changelog).fontFamily(this.appearance.fontFamily).fontSize(13).lineHeight(20)
+                  .fontColor($r('app.color.text_secondary')).copyOption(CopyOptions.LocalDevice)
+              }
+            }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
+          }
         }
-      }.alignItems(HorizontalAlign.Start).width('100%').padding(Space.lg)
-        .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
+        this.evaluation()
+      }.width('100%').margin({ top: Space.md })
     }
-    if (this.info) { this.evaluation() }
     if (this.info && this.preview && !this.problem()) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 5 }) {
@@ -422,7 +428,7 @@ export struct SkillMarketDetail {
       } else {
         LoadingProgress().width(32).height(32).color(this.appearance.accent)
       }
-    }.width('100%').height('100%').constraintSize({ maxWidth: 980 }).justifyContent(FlexAlign.Center)
+    }.width('100%').height('100%').constraintSize({ maxWidth: AdaptiveUi.skillWidth }).justifyContent(FlexAlign.Center)
       .onAreaChange((_old, area) => { this.wide = Number(area.width) >= 740 && Number(area.height) >= 400; })
   }
 }

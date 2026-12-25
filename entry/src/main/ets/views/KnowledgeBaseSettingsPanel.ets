@@ -2,7 +2,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { common } from '@kit.AbilityKit';
 import { PageStyles } from '../common/PageStyles';
 import { Space } from '../common/Theme';
-import { noticeBanner, GroupCard, NavRow, sectionHeading, settingsSwitch } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, settingsSwitch } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { imaClient } from '../services/ImaClient';
@@ -66,7 +66,7 @@ export struct KnowledgeBaseSettingsPanel {
     Scroll() {
       Column({ space: Space.md }) {
         GroupCard() {
-          settingsSwitch({ appearance: this.appearance, title: t('启用知识库'), isOn: this.accessEnabled,
+          settingsSwitch({ appearance: this.appearance, title: t('启用知识库'), glyph: 'open-knowledge-base-settings', isOn: this.accessEnabled,
             disabled: !this.ready || this.saving, compId: 'knowledge-bases-enabled',
             subtitle: t('关闭后，助手会停止访问所有知识库服务，已保存的连接会保留。'),
             onChange: (value: boolean) => this.toggle(value) })
@@ -75,14 +75,13 @@ export struct KnowledgeBaseSettingsPanel {
           noticeBanner({ appearance: this.appearance, text: this.accessError, compId: 'knowledge-base-access-error' })
         }
         if (this.accessEnabled) {
-          sectionHeading({ appearance: this.appearance, title: t('知识库服务') })
-          GroupCard() {
-            NavRow({ title: t('腾讯 ima 知识库'), icon: $r('sys.symbol.doc_text'), subtitle: t('检索、读取和导入腾讯 ima 知识库资料'),
+          GroupCard({ title: t('知识库服务') }) {
+            NavRow({ title: t('腾讯 ima 知识库'), glyph: 'open-knowledge-base-settings', subtitle: t('检索、读取和导入腾讯 ima 知识库资料'),
               value: this.imaStatus, disabled: this.saving, compId: 'configure-ima-knowledge-base', onTap: () => this.onIma(() => this.reloadIma()) })
           }
           if (this.imaError) { noticeBanner({ appearance: this.appearance, text: this.imaError, compId: 'knowledge-base-ima-error' }) }
         }
-      }.width('100%').padding(Space.page).attributeModifier(PageStyles.form)
+      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).attributeModifier(PageStyles.form)
     }.width('100%').height('100%').align(Alignment.Top).backgroundColor($r('app.color.page_background'))
   }
 }

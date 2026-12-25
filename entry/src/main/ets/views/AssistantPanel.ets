@@ -1,5 +1,6 @@
 import { showNotice } from '../common/Toast';
 import { copyData } from '../model/DataCopy';
+import { settingsIcon } from '../common/SettingsIcons';
 import { chevronGlyph } from '../common/Chevron';
 import { PageStyles } from '../common/PageStyles';
 import { materialMenuContent } from '../common/MaterialMenu';
@@ -12,11 +13,12 @@ import { mergeSavedConfiguration } from '../model/SavedConfiguration';
 import { ModelReference, providerModelLimits } from '../model/ProviderProfiles';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Btn, Font, Space } from '../common/Theme';
-import { noticeBanner, BottomBar, emptyState, GroupCard, rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, GroupCard, rowDivider, settingsHeading, settingsSwitch } from '../common/Widgets';
 
 type DedicatedModel = 'memory' | 'title' | 'teamWorker';
 
 interface ModelChoice {
+  glyph?: string;
   title: string;
   subtitle?: string;
   options: string[];
@@ -101,21 +103,23 @@ export struct ModelSettingsPanel {
 
   @Builder
   modelChoiceRow($$: ModelChoice) {
-    Row({ space: Space.md }) {
-      Column({ space: 3 }) {
-        Text($$.title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
-        if ($$.subtitle) {
-          Text($$.subtitle).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(17)
-            .fontColor($r('app.color.text_secondary'))
-        }
-      }.alignItems(HorizontalAlign.Start).flexShrink(0).constraintSize({ maxWidth: '55%' })
-      Text($$.selected < 0 ? t('所选模型不可用') : $$.options[$$.selected] || $$.options[0] || '')
-        .fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(2).textAlign(TextAlign.End).layoutWeight(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor($$.selected < 0 ? $r('app.color.danger') : $$.selected > 0 ? this.appearance.accent : $r('app.color.text_tertiary'))
-      chevronGlyph({ pointing: 'down' })
+    Column({ space: Space.xs }) {
+      Row({ space: Space.sm }) {
+        if ($$.glyph) { settingsIcon($$.glyph) }
+        Text($$.title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary')).layoutWeight(1)
+        Text($$.selected < 0 ? t('所选模型不可用') : $$.options[$$.selected] || $$.options[0] || '')
+          .fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(2).textAlign(TextAlign.End)
+          .constraintSize({ maxWidth: '44%' }).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor($$.selected < 0 ? $r('app.color.danger') : $$.selected > 0 ? this.appearance.accent : $r('app.color.text_secondary'))
+        chevronGlyph({ pointing: 'down', subtle: true })
+      }.width('100%')
+      if ($$.subtitle) {
+        Text($$.subtitle).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(18)
+          .fontColor($r('app.color.text_secondary')).width('100%').padding({ left: $$.glyph ? 30 : 0 })
+      }
     }
-    .width('100%').constraintSize({ minHeight: 56 }).padding({ left: Space.lg, right: Space.lg, top: 10, bottom: 10 })
+    .width('100%').constraintSize({ minHeight: 56 }).padding({ left: Space.lg, right: Space.lg, top: 12, bottom: 12 })
     .opacity($$.selectable !== false ? 1 : 0.4).enabled($$.selectable !== false)
     .stateStyles({ pressed: { .backgroundColor($r('app.color.surface_variant')) }, normal: { .backgroundColor(Color.Transparent) } })
     .bindMenu(this.choiceMenu($$), { systemMaterial: this.appearance.menu, mask: false })
@@ -126,71 +130,58 @@ export struct ModelSettingsPanel {
     Column() {
       Scroll() {
         Column() {
-          sectionHeading({ appearance: this.appearance, title: t("专用模型") })
-          GroupCard() {
-            Column() {
-              this.modelChoiceRow({ title: t("记忆整理"), options: this.choices(), selected: this.chosen(this.options.memory),
-                onSelect: (index: number) => this.setDedicatedModel('memory', index) })
-              rowDivider()
-              this.modelChoiceRow({ title: t('会话起名'), options: this.choices(), selected: this.chosen(this.options.title),
-                onSelect: (index: number) => this.setDedicatedModel('title', index) })
-              rowDivider()
-              this.modelChoiceRow({ title: t('子智能体默认模型'), subtitle: t('新建子会话可使用此模型，继承父会话上下文时沿用父会话模型。'),
-                options: this.choices(), selected: this.chosen(this.options.teamWorker),
-                onSelect: (index: number) => this.setDedicatedModel('teamWorker', index) })
-            }
-          }
-          sectionHeading({ appearance: this.appearance, title: t('子智能体') })
-          GroupCard() {
-            Column() {
-              this.modelChoiceRow({ title: t('最大委派深度'), options: ['0', '1', '2', '3', '4'], selected: this.options.subagentDepth ?? 1,
-                onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
-                  this.options.subagentDepth = index; } })
-              rowDivider()
-              this.modelChoiceRow({ title: t('子智能体并发上限'),
-                options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16'],
-                selected: (this.options.maxActiveSubagents ?? 8) - 1,
-                onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
-                  this.options.maxActiveSubagents = index + 1; } })
-            }
-          }
-          sectionHeading({ appearance: this.appearance, title: t("模型能力") })
-          if (this.app.modelChoices.length) {
-            GroupCard() {
-              Column() {
-                this.modelChoiceRow({ title: t("模型"), options: this.choices().slice(1), selected: this.capabilityIndex,
-                  onSelect: (index: number) => { this.capabilityIndex = index; this.loadCapability(); } })
-                rowDivider()
-                settingsSwitch({ appearance: this.appearance, title: t("支持图片输入"), compId: 'capability-images',
-                  isOn: this.images, onChange: (value) => { this.images = value; } })
-                rowDivider()
-                settingsSwitch({ appearance: this.appearance, title: t("请求流式用量"),
-                  subtitle: t("适用于支持 stream_options 的 Chat Completions 服务。"), compId: 'capability-usage',
-                  isOn: this.usage, onChange: (value) => { this.usage = value; } })
-                rowDivider()
-                this.modelChoiceRow({ title: t("推理强度"), subtitle: this.supportsReasoning() ? '' : t('当前模型使用服务默认设置'),
-                  options: this.efforts().map((value) => reasoningEffortName(value)),
-                  selected: Math.max(0, this.efforts().indexOf(this.reasoning)), selectable: this.supportsReasoning(),
-                  onSelect: (index: number) => { this.reasoning = this.efforts()[index]; } })
-                rowDivider()
-                Row({ space: Space.md }) {
-                  Text(t("上下文窗口")).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
-                  TextInput({ text: this.contextWindow, placeholder: this.contextPlaceholder() }).fontFamily(this.appearance.fontFamily).id('capability-context').type(InputType.Number)
-                    .layoutWeight(1).height(40).fontSize(15).textAlign(TextAlign.End).backgroundColor(Color.Transparent)
-                    .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_tertiary'))
-                    .onChange((value) => { this.contextWindow = value; })
-                  Text('Token').fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_tertiary'))
-                }.width('100%').height(56).padding({ left: Space.lg, right: Space.lg })
-              }
-            }
-          } else {
-            GroupCard() {
-              emptyState({ appearance: this.appearance, icon: $r('sys.symbol.cloud'), title: t("还没有可用的模型"),
-                caption: t("先在“设置 › 模型与服务”中添加并启用服务。") })
+          GroupCard({ title: t("专用模型") }) {
+            this.modelChoiceRow({ glyph: 'open-memory', title: t("记忆整理"), options: this.choices(), selected: this.chosen(this.options.memory),
+              onSelect: (index: number) => this.setDedicatedModel('memory', index) })
+            rowDivider(46, Space.lg)
+            this.modelChoiceRow({ glyph: 'open-user-document', title: t('会话起名'), options: this.choices(), selected: this.chosen(this.options.title),
+              onSelect: (index: number) => this.setDedicatedModel('title', index) })
+            rowDivider(46, Space.lg)
+            this.modelChoiceRow({ glyph: 'open-model-settings', title: t('子智能体默认模型'), subtitle: t('新建子会话可使用此模型，继承父会话上下文时沿用父会话模型。'),
+              options: this.choices(), selected: this.chosen(this.options.teamWorker),
+              onSelect: (index: number) => this.setDedicatedModel('teamWorker', index) })
+            settingsHeading({ appearance: this.appearance, title: t('子智能体') })
+            this.modelChoiceRow({ title: t('最大委派深度'), options: ['0', '1', '2', '3', '4'], selected: this.options.subagentDepth ?? 1,
+              onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
+                this.options.subagentDepth = index; } })
+            rowDivider(Space.lg, Space.lg)
+            this.modelChoiceRow({ title: t('子智能体并发上限'),
+              options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16'],
+              selected: (this.options.maxActiveSubagents ?? 8) - 1,
+              onSelect: (index: number) => { this.options = mergeSavedConfiguration(this.options, this.options);
+                this.options.maxActiveSubagents = index + 1; } })
+            settingsHeading({ appearance: this.appearance, title: t("模型能力") })
+            if (this.app.modelChoices.length) {
+              this.modelChoiceRow({ title: t("模型"), options: this.choices().slice(1), selected: this.capabilityIndex,
+                onSelect: (index: number) => { this.capabilityIndex = index; this.loadCapability(); } })
+              rowDivider(Space.lg, Space.lg)
+              settingsSwitch({ appearance: this.appearance, title: t("支持图片输入"), compId: 'capability-images',
+                isOn: this.images, onChange: (value) => { this.images = value; } })
+              rowDivider(Space.lg, Space.lg)
+              settingsSwitch({ appearance: this.appearance, title: t("请求流式用量"),
+                subtitle: t("适用于支持 stream_options 的 Chat Completions 服务。"), compId: 'capability-usage',
+                isOn: this.usage, onChange: (value) => { this.usage = value; } })
+              rowDivider(Space.lg, Space.lg)
+              this.modelChoiceRow({ title: t("推理强度"), subtitle: this.supportsReasoning() ? '' : t('当前模型使用服务默认设置'),
+                options: this.efforts().map((value) => reasoningEffortName(value)),
+                selected: Math.max(0, this.efforts().indexOf(this.reasoning)), selectable: this.supportsReasoning(),
+                onSelect: (index: number) => { this.reasoning = this.efforts()[index]; } })
+              rowDivider(Space.lg, Space.lg)
+              Row({ space: Space.md }) {
+                Text(t("上下文窗口")).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
+                TextInput({ text: this.contextWindow, placeholder: this.contextPlaceholder() }).fontFamily(this.appearance.fontFamily).id('capability-context').type(InputType.Number)
+                  .layoutWeight(1).height(40).fontSize(15).textAlign(TextAlign.End).backgroundColor(Color.Transparent)
+                  .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_tertiary'))
+                  .onChange((value) => { this.contextWindow = value; })
+                Text('Token').fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_tertiary'))
+              }.width('100%').height(56).padding({ left: Space.lg, right: Space.lg })
+            } else {
+              emptyState({ appearance: this.appearance, compact: true, glyph: 'models', title: t("还没有可用的模型"),
+                caption: t("先在“设置 › 模型服务”中添加并启用服务。") })
             }
           }
           if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, margin: { top: Space.md } }) }
-        }.width('100%').padding({ left: Space.page, right: Space.page, bottom: Space.lg })
+        }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.lg })
       }.layoutWeight(1).scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).align(Alignment.Top)
       BottomBar() {
         Button(this.app.busy ? t("请等待当前任务完成") : t("保存")).fontFamily(this.appearance.fontFamily).id('save-assistant-options').attributeModifier(Btn.primary).width('100%')

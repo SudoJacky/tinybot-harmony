@@ -35,17 +35,15 @@ struct LicenseCard {
   }
 
   build() {
-    GroupCard() {
+    GroupCard({ title: this.item.name }) {
       Column() {
         Column({ space: Space.sm }) {
-          Text(this.item.name).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary')).width('100%')
           Text(t('许可证：{0}', [this.item.license])).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
             .fontColor($r('app.color.text_secondary')).width('100%')
           Text(this.item.copyright).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(20)
             .fontColor($r('app.color.text_secondary')).width('100%').copyOption(CopyOptions.LocalDevice)
-        }.alignItems(HorizontalAlign.Start).width('100%').padding(Space.lg)
-        rowDivider()
+        }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
+        rowDivider(Space.lg, Space.lg)
         NavRow({ title: this.expanded ? t('收起许可全文') : t('展开许可全文'),
           compId: 'license-toggle-' + this.item.id, trailing: 'expand', active: this.expanded,
           disabled: this.loading, onTap: () => this.toggle() })
@@ -71,7 +69,7 @@ export function thirdPartyLicensesPanel($$: ThirdPartyLicensesPanelOptions) {
       ForEach(THIRD_PARTY_LICENSES, (item: ThirdPartyLicense) => {
         LicenseCard({ item: item })
       }, (item: ThirdPartyLicense) => item.id)
-    }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.md, bottom: Space.xl }).attributeModifier(PageStyles.reading)
+    }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).attributeModifier(PageStyles.reading)
   }.id('third-party-licenses').height('100%').width('100%').align(Alignment.Top)
     .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
 }

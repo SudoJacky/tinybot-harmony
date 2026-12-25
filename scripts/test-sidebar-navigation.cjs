@@ -16,7 +16,7 @@ const methods = ['openGuideLink', 'openTools', 'openSettings', 'createChat', 're
   'openFiles', 'openDetailTab', 'openHistorySearch', 'toggleHistory', 'setHistoryCollapsed',
   'confirmProviderDiscard', 'confirmSkillDiscard', 'confirmRootNavigation', 'returnFromSettings', 'selectSettingsSection', 'settingsPageChanged',
   'settingsPageScrolled', 'settingsPageScrollState',
-  'openSettingPage', 'openSettingsSearch', 'focusSettingsSearch', 'updateSettingsSearch', 'closeSettingsSearch', 'selectSettingsResult', 'settingsBack'];
+  'openSettingPage', 'openOverviewItem', 'openSettingsSearch', 'focusSettingsSearch', 'updateSettingsSearch', 'closeSettingsSearch', 'selectSettingsResult', 'settingsBack'];
 const body = methods.map(name => cls.members.find(node => node.name?.getText(tree) === name).getText(tree)).join('\n');
 const globals = { showNotice, exports: {}, ...require('./session-fixture.cjs').load('model/DetailTabOrder'),
   t: text => text, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 2 }, Diagnostics: { log() {} }, Motion: {},
@@ -130,7 +130,49 @@ test('repeated settings taps preserve the current settings draft', () => {
   assert.equal(routes.length, 1);
   assert.equal(resets(), 1);
 });
-test('overview shortcuts open categories, controls and direct pages with predictable Back behavior', () => {
+test('overview tiles push one focused destination and keep the same overview instance', () => {
+  const { page, routes, resets } = fixture();
+  const { settingsEntry } = require('./arkts-test.cjs').createEtsLoader()('model/SettingsSearch');
+  page.openSettings();
+  for (const id of ['models', 'assistant', 'tools', 'browser-enabled', 'new-chat-on-startup', 'experience-plan']) {
+    const item = settingsEntry(id);
+    page.openOverviewItem(item);
+    page.openOverviewItem(item);
+    assert.deepEqual(routes.map(route => route.name), ['settings', 'settings-detail'], id);
+    const detail = page.paths.pop();
+    assert.equal(detail.param.id, id);
+    assert.equal(detail.param.target, '');
+    assert.equal(page.settingsSection, 'overview');
+  }
+  page.openOverviewItem(settingsEntry('open-appearance'));
+  assert.equal(page.paths.pop().name, 'appearance');
+  page.settingsActive = false;
+  page.openOverviewItem(settingsEntry('models'));
+  assert.equal(routes.length, 1, 'A hidden overview ignores taps');
+  assert.equal(resets(), 1, 'Returning to the overview preserves settings drafts');
+});
+test('compact search highlights switches in the same detail page and preserves the query on Back', async () => {
+  const { page, routes, resets } = fixture();
+  page.historyCollapsed = true;
+  page.openSettings();
+  page.openSettingsSearch();
+  page.updateSettingsSearch('read only');
+  await Promise.resolve();
+  for (const id of ['read-only', 'web-enabled', 'save-summary', 'auto-memory', 'auto-compact']) {
+    const item = globals.GUIDE_SETTINGS.find(item => item.id === id);
+    page.selectSettingsResult(item);
+    assert.equal(routes.at(-1).name, 'settings-detail');
+    const detail = page.paths.pop();
+    assert.equal(detail.param.id, item.section);
+    assert.equal(detail.param.target, item.id);
+    assert.equal(page.settingsSearchOpen, true);
+    assert.equal(page.settingsSearchQuery, 'read only');
+  }
+  assert.equal(page.settingsBack(), true);
+  assert.equal(page.settingsSection, 'overview');
+  assert.equal(resets(), 1);
+});
+test('expanded categories and controls retain predictable Back behavior', () => {
   const { page, routes, resets } = fixture();
   page.openSettings();
   assert.equal(page.settingsSection, 'overview');

@@ -9,7 +9,7 @@ import { thirdPartyLicensesPanel } from './ThirdPartyLicensesPanel';
 import { LegalDocumentPanel } from './LegalDocumentPanel';
 import { readAppInformation } from '../services/AppInformation';
 import { Motion, Font, Radius, Space } from '../common/Theme';
-import { noticeBanner, GroupCard, NavRow, rowDivider, sectionHeading } from '../common/Widgets';
+import { noticeBanner, GroupCard, NavRow, rowDivider } from '../common/Widgets';
 import { HelpDemo } from './HelpDemo';
 import { HelpDemoKind } from '../model/HelpTutorial';
 import { DeveloperGate, Diagnostics } from '../model/Diagnostics';
@@ -52,6 +52,7 @@ export struct SupportPanel {
   @State private developerError: string = '';
   private developerGate: DeveloperGate = new DeveloperGate();
   onOpen: (page: string) => void = () => {};
+  @Prop feedbackBack: number = 0;
   onClose: () => void = () => {};
 
   aboutToDisappear(): void { this.cancelDeveloperUnlock(); }
@@ -132,13 +133,11 @@ export struct SupportPanel {
 
   @Builder
   article(title: string, body: string, demo: HelpDemoKind | '' = '') {
-    GroupCard() {
+    GroupCard({ title: title }) {
       Column({ space: Space.sm }) {
-        Text(title).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
-          .width('100%')
         if (demo !== '') { HelpDemo({ kind: demo as HelpDemoKind }) }
         Text(body).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_secondary')).lineHeight(22).width('100%')
-      }.alignItems(HorizontalAlign.Start).width('100%').padding(Space.lg)
+      }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
     }
   }
 
@@ -162,10 +161,10 @@ export struct SupportPanel {
       Column() {
         NavRow({ title: t('GitHub 仓库'), icon: $r('sys.symbol.link'), subtitle: 'SudoJacky/tinybot-harmony', compId: 'about-github',
           onTap: () => this.openWebsite('https://github.com/SudoJacky/tinybot-harmony') })
-        rowDivider()
-        NavRow({ title: t('反馈与建议'), icon: $r('sys.symbol.ellipsis_message'), compId: 'about-feedback',
+        rowDivider(Space.lg, Space.lg)
+        NavRow({ title: t('反馈与建议'), glyph: 'about-feedback', compId: 'about-feedback',
           onTap: () => this.onOpen('feedback') })
-        rowDivider()
+        rowDivider(Space.lg, Space.lg)
         NavRow({ title: t('QQ 交流群'), icon: $r('sys.symbol.person_2'), subtitle: t('{0} · 点击加群', [QQ_GROUP_NUMBER]),
           compId: 'about-qq-group', disabled: this.openingGroup || this.copyingGroup,
           actionLabel: t('复制群号'), actionId: 'about-copy-qq-group',
@@ -178,29 +177,28 @@ export struct SupportPanel {
     }
     GroupCard() {
       Column() {
-        NavRow({ title: t('更新说明'), icon: $r('sys.symbol.doc_text'), compId: 'open-release-notes', onTap: () => this.onOpen('updates') })
-        rowDivider()
+        NavRow({ title: t('更新说明'), glyph: 'open-release-notes', compId: 'open-release-notes', onTap: () => this.onOpen('updates') })
+        rowDivider(Space.lg, Space.lg)
         NavRow({ title: t('公告'), icon: $r('sys.symbol.speaker_wave_2'), compId: 'open-announcements', onTap: () => this.onOpen('announcements') })
-        rowDivider()
-        NavRow({ title: t('评分和评论'), icon: $r('sys.symbol.star'), compId: 'open-about-rating', onTap: () => this.onOpen('rating') })
-        rowDivider()
+        rowDivider(Space.lg, Space.lg)
+        NavRow({ title: t('评分和评论'), glyph: 'open-rating', compId: 'open-about-rating', onTap: () => this.onOpen('rating') })
+        rowDivider(Space.lg, Space.lg)
         NavRow({ title: t('首次使用指引'), image: $r('app.media.tinybot'), compId: 'open-startup-guide', onTap: () => this.onOpen('guide') })
       }
     }
-    sectionHeading({ appearance: this.appearance, title: t('协议与政策') })
-    GroupCard() {
+    GroupCard({ title: t('协议与政策') }) {
       Column() {
-        NavRow({ title: t('用户协议'), icon: $r('sys.symbol.doc_plaintext'), compId: 'user-agreement', onTap: () => this.onOpen('terms') })
-        rowDivider()
-        NavRow({ title: t('隐私政策'), icon: $r('sys.symbol.lock'), compId: 'privacy-policy',
+        NavRow({ title: t('用户协议'), glyph: 'open-release-notes', compId: 'user-agreement', onTap: () => this.onOpen('terms') })
+        rowDivider(Space.lg, Space.lg)
+        NavRow({ title: t('隐私政策'), glyph: 'read-only', compId: 'privacy-policy',
           onTap: () => this.onOpen('privacy') })
-        rowDivider()
-        NavRow({ title: t('撤回隐私授权'), icon: $r('sys.symbol.lock'), compId: 'revoke-privacy-consent',
+        rowDivider(Space.lg, Space.lg)
+        NavRow({ title: t('撤回隐私授权'), glyph: 'tools', compId: 'revoke-privacy-consent',
           onTap: () => this.onOpen('revoke-privacy') })
-        rowDivider()
+        rowDivider(Space.lg, Space.lg)
         NavRow({ title: 'Apache License 2.0', icon: $r('sys.symbol.doc'), compId: 'about-project-license',
           onTap: () => this.openWebsite('https://github.com/SudoJacky/tinybot-harmony/blob/main/LICENSE') })
-        rowDivider()
+        rowDivider(Space.lg, Space.lg)
         NavRow({ title: t('第三方开源许可协议'), icon: $r('sys.symbol.doc_text'), compId: 'open-third-party-licenses',
           onTap: () => this.onOpen('licenses') })
       }
@@ -266,7 +264,7 @@ export struct SupportPanel {
 
   build() {
     if (this.page === 'feedback') {
-      FeedbackPanel({ onClose: this.onClose })
+      FeedbackPanel({ onClose: this.onClose, backRequest: this.feedbackBack })
     } else if (this.page === 'developer') {
       DeveloperPanel({ onDisabled: () => this.onOpen('about') })
     } else if (this.page === 'licenses') {
@@ -302,7 +300,7 @@ export struct SupportPanel {
           } else {
             this.about()
           }
-        }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.md, bottom: Space.xl }).attributeModifier(PageStyles.reading)
+        }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).attributeModifier(PageStyles.reading)
       }.height('100%').width('100%').align(Alignment.Top).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
     }
   }

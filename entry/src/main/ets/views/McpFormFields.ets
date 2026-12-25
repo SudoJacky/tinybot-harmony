@@ -10,8 +10,8 @@ import { McpForm, McpRow } from '../viewmodel/McpEditorViewModel';
 @Extend(TextInput)
 function mcpField(desktop: boolean, focused: boolean, color: ResourceColor) {
   .height(desktop ? 42 : 48).padding({ left: 13, right: 12 })
-  .backgroundColor($r('app.color.surface')).borderRadius(Radius.sm)
-  .border({ width: focused ? 1.5 : 1, color: focused ? color : $r('app.color.divider') })
+  .backgroundColor($r('app.color.surface_variant')).borderRadius(Radius.md)
+  .border({ width: 1.5, color: focused ? color : Color.Transparent })
 }
 
 @Component
@@ -200,7 +200,8 @@ export struct McpFormFields {
       }
       if (this.form.type === 'stdio') { this.local() }
       else { this.remote() }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg)
+      .backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
       .onAreaChange((_old, size) => { this.compact = Number(size.width) < 348; })
   }
 }

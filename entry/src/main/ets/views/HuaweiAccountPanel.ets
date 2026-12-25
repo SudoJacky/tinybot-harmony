@@ -13,14 +13,13 @@ export struct HuaweiAccountPanel {
   @ObjectLink account: HuaweiAccount;
   @Prop taskBusy: boolean = false;
   @State private agreed: boolean = false;
-  @State private bodyHeight: number = 0;
   onSupport: (page: string) => void = () => {};
 
   @Builder
   signedInContent() {
     Scroll() {
       Column({ space: Space.lg }) {
-        SymbolGlyph($r('sys.symbol.person')).fontSize(56).fontColor([$r('app.color.accent')])
+        SymbolGlyph($r('sys.symbol.person')).fontSize(56).fontColor([this.appearance.accent])
           .margin({ top: Space.xl })
         Text(this.account.signedIn ? t('已登录华为账号') : t('登录华为账号'))
           .fontFamily(this.appearance.fontFamily).fontSize(Font.title).fontWeight(FontWeight.Bold)
@@ -34,12 +33,12 @@ export struct HuaweiAccountPanel {
         if (this.taskBusy) { Text(t('有任务正在进行，完成后可修改登录状态。')).fontSize(Font.small).fontColor($r('app.color.text_secondary')) }
         GroupCard() {
           Column() {
-            NavRow({ title: t('用户协议'), icon: $r('sys.symbol.doc_plaintext'), compId: 'account-user-agreement', onTap: () => this.onSupport('terms') })
-            rowDivider()
-            NavRow({ title: t('隐私政策'), icon: $r('sys.symbol.lock'), compId: 'account-privacy-policy', onTap: () => this.onSupport('privacy') })
+            NavRow({ title: t('用户协议'), glyph: 'open-release-notes', compId: 'account-user-agreement', onTap: () => this.onSupport('terms') })
+            rowDivider(Space.lg, Space.lg)
+            NavRow({ title: t('隐私政策'), glyph: 'read-only', compId: 'account-privacy-policy', onTap: () => this.onSupport('privacy') })
           }
         }
-      }.width('100%').padding(Space.page).attributeModifier(PageStyles.form)
+      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).attributeModifier(PageStyles.form)
     }.width('100%').height('100%').align(Alignment.Top)
   }
 
@@ -53,7 +52,7 @@ export struct HuaweiAccountPanel {
 
   @Builder
   loginContent() {
-    Column({ space: 16 }) {
+    Column({ space: Space.md }) {
       Stack({ alignContent: Alignment.Center }) {
         OnboardingMascot({ diameter: 132, scene: 0, mood: 'curious', energized: true })
       }.id('huawei-account-mascot').width('100%').height(144)
@@ -64,6 +63,7 @@ export struct HuaweiAccountPanel {
         .fontFamily(this.appearance.fontFamily).fontSize(14).lineHeight(21).fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Center).width('100%').padding({ left: 8, right: 8 })
       if (this.account.error) { noticeBanner({ appearance: this.appearance, text: this.account.error, compId: 'huawei-account-error' }) }
+      rowDivider(0, 0)
       Row({ space: 10 }) {
         Checkbox().id('huawei-account-consent').select(this.agreed).selectedColor(this.appearance.accent)
           .enabled(!this.account.busy).accessibilityText(t('我已阅读并同意用户协议'))
@@ -83,8 +83,7 @@ export struct HuaweiAccountPanel {
         Text(t('有任务正在进行，完成后可修改登录状态。')).fontFamily(this.appearance.fontFamily)
           .fontSize(Font.small).fontColor($r('app.color.text_secondary'))
       }
-    }.width('100%').constraintSize({ minHeight: this.bodyHeight }).justifyContent(FlexAlign.Center)
-      .padding({ top: 12, bottom: 12 })
+    }.width('100%').padding(Space.lg)
   }
 
   build() {
@@ -92,24 +91,26 @@ export struct HuaweiAccountPanel {
       this.signedInContent()
     } else {
       Column() {
-        Scroll() { this.loginContent() }
-          .width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
-          .onAreaChange((_old: Area, area: Area) => { this.bodyHeight = Number(area.height); })
-        Column() {
-          Toggle({ type: ToggleType.Button, isOn: false }) {
-            Text(this.account.busy ? t('正在登录…') : t('华为账号登录')).fontFamily(this.appearance.fontFamily)
-              .fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.loginAvailable() ? this.appearance.onAccent : $r('app.color.text_secondary'))
-          }.id('huawei-account-signin').width('100%').height(48).borderRadius(24).padding(0)
-            .clickEffect(this.appearance.effectStrength > 0 ? null : Motion.press)
-            .backgroundColor(this.loginAvailable() ? this.appearance.accent : $r('app.color.surface_variant'))
-            .selectedColor(this.loginAvailable() ? this.appearance.accent : $r('app.color.surface_variant'))
-            .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.loginAvailable() ? this.appearance.accentControl : undefined))
-            .enabled(this.loginAvailable()).accessibilityRole(AccessibilityRoleType.BUTTON)
-            .accessibilityText(this.account.busy ? t('正在登录…') : t('华为账号登录'))
-            .onClick(() => this.signIn())
-        }.width('100%').padding({ top: 60, bottom: 8 })
-      }.width('100%').height('100%').padding({ left: 24, right: 24, top: 8, bottom: 4 }).attributeModifier(PageStyles.form)
+        Scroll() {
+          GroupCard() {
+            this.loginContent()
+            Column() {
+              Toggle({ type: ToggleType.Button, isOn: false }) {
+                Text(this.account.busy ? t('正在登录…') : t('华为账号登录')).fontFamily(this.appearance.fontFamily)
+                  .fontSize(15).fontWeight(FontWeight.Medium)
+                  .fontColor(this.loginAvailable() ? this.appearance.onAccent : $r('app.color.text_secondary'))
+              }.id('huawei-account-signin').width('100%').height(48).constraintSize({ maxWidth: 320 }).borderRadius(12).padding(0)
+                .clickEffect(this.appearance.effectStrength > 0 ? Motion.press : null)
+                .backgroundColor(this.loginAvailable() ? this.appearance.accent : $r('app.color.surface_variant'))
+                .selectedColor(this.loginAvailable() ? this.appearance.accent : $r('app.color.surface_variant'))
+                .attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.loginAvailable() ? this.appearance.accentControl : undefined))
+                .enabled(this.loginAvailable()).accessibilityRole(AccessibilityRoleType.BUTTON)
+                .accessibilityText(this.account.busy ? t('正在登录…') : t('华为账号登录'))
+                .onClick(() => this.signIn())
+            }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
+          }
+        }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
+      }.width('100%').height('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).attributeModifier(PageStyles.form)
     }
   }
 

@@ -26,6 +26,7 @@
     { "name": "console_key_top", "value": "#393B3C" },
     { "name": "console_key_bottom", "value": "#2B2D2E" },
     { "name": "console_key_edge", "value": "#464849" },
+    { "name": "settings_backdrop", "value": "#08090B" },
     { "name": "page_background", "value": "#151719" },
     { "name": "surface", "value": "#1D1F22" },
     { "name": "surface_variant", "value": "#292D32" },

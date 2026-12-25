@@ -16,7 +16,7 @@ import { ProviderBalanceCard } from './ProviderBalanceCard';
 import { Btn, Motion, Radius, Space, Styles, protocolName } from '../common/Theme';
 import { IMAGE_PROTOCOLS, isImageProtocol } from '../model/ProviderEndpoint';
 import { noticeBanner, BottomBar, fieldErrorText, GroupCard, IconButton, NavRow,
-  rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
+  rowDivider, settingsSwitch } from '../common/Widgets';
 
 class ProviderFocusFrame extends FrameCallback {
   private action: () => void;
@@ -272,19 +272,27 @@ export struct ProviderEditorPanel {
   @Builder
   modelsPage() {
     Column({ space: Space.md }) {
-      Column({ space: 8 }) {
-        Text(t('添加模型 ID')).fontFamily(this.appearance.fontFamily).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).width('100%')
-        TextArea({ text: this.editor.modelInput, placeholder: t('粘贴模型 ID，支持换行或逗号分隔') }).fontFamily(this.appearance.fontFamily).id('provider-models')
-          .attributeModifier(Styles.area).constraintSize({ minHeight: 60, maxHeight: 104 })
-          .onChange((value: string) => { this.editor.modelInput = value; this.modelError = ''; })
-        Button(t('添加到列表')).fontFamily(this.appearance.fontFamily).id('add-manual-models').attributeModifier(Btn.tonal).width('100%')
-          .enabled(this.editor.modelInput.trim().length > 0).onClick(() => this.addManual())
-        if (this.modelError) { noticeBanner({ appearance: this.appearance, text: this.modelError }) }
-        this.fieldError('models')
-      }.padding({ left: Space.page, right: Space.page })
+      Column() {
+        GroupCard({ title: t('添加模型 ID') }) {
+          Column({ space: Space.md }) {
+            TextArea({ text: this.editor.modelInput, placeholder: t('粘贴模型 ID，支持换行或逗号分隔') }).fontFamily(this.appearance.fontFamily).id('provider-models')
+              .attributeModifier(Styles.area).lineHeight(22).padding(Space.md).constraintSize({ minHeight: 88, maxHeight: 132 })
+              .onChange((value: string) => { this.editor.modelInput = value; this.modelError = ''; })
+            Button(t('添加到列表')).fontFamily(this.appearance.fontFamily).id('add-manual-models').attributeModifier(Btn.tonal).width('100%')
+              .enabled(this.editor.modelInput.trim().length > 0).onClick(() => this.addManual())
+            if (this.modelError) { noticeBanner({ appearance: this.appearance, text: this.modelError }) }
+            this.fieldError('models')
+          }.padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
+        }
+      }.width('100%').padding({ left: Space.page, right: Space.page })
       List() {
-        ForEach(this.editor.modelList, (id: string) => { ListItem() { this.modelRow(id) } }, (id: string) => id)
-      }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+        if (this.editor.modelList.length > 0) {
+          ListItemGroup() {
+            ForEach(this.editor.modelList, (id: string) => { ListItem() { this.modelRow(id) } }, (id: string) => id)
+          }.backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).clip(true)
+            .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: Space.lg, endMargin: Space.lg })
+        }
+      }.layoutWeight(1).width('100%').padding({ left: Space.page, right: Space.page }).scrollBar(BarState.Auto)
       BottomBar() {
         Button(t('完成 · {0} 个模型', [this.editor.modelList.length])).fontFamily(this.appearance.fontFamily).id('finish-models').attributeModifier(Btn.primary).width('100%')
           .onClick(() => {
@@ -292,7 +300,7 @@ export struct ProviderEditorPanel {
             this.getUIContext().getFocusController().clearFocus(); this.onSaved();
           })
       }
-    }.height('100%').width('100%').padding({ top: 8, bottom: 24 }).attributeModifier(PageStyles.form)
+    }.height('100%').width('100%').padding({ top: Space.sm }).attributeModifier(PageStyles.form)
   }
   @Builder
   discoveryPage() {
@@ -300,11 +308,11 @@ export struct ProviderEditorPanel {
       Column() {
         Search({ value: this.modelQuery, placeholder: t('搜索模型 ID') }).textFont({ family: this.appearance.fontFamily })
           .placeholderFont({ family: this.appearance.fontFamily }).id('discovered-model-search').height(44)
-          .borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
+          .borderRadius(Radius.md).backgroundColor($r('app.color.surface'))
           .onChange((value: string) => { this.modelQuery = value; })
         Row() {
           Text(this.modelQuery.trim() ? t('匹配 {0} 个模型', [this.matches().length]) : t('发现 {0} 个模型', [this.foundModels.length]))
-            .fontSize(13).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary')).layoutWeight(1)
+            .fontSize(16).fontWeight(FontWeight.Medium).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_primary')).layoutWeight(1)
           Button(this.allMatchingModelsSelected(this.matchingUnaddedModels()) ? t('取消全选') : t('全选'))
             .fontFamily(this.appearance.fontFamily).id('select-all-discovered-models').attributeModifier(Btn.text)
             .height(44).padding({ left: 8, right: 4 }).enabled(this.matchingUnaddedModels().length > 0)
@@ -335,7 +343,7 @@ export struct ProviderEditorPanel {
             })
         }
       }
-    }.height('100%').width('100%').padding({ top: 8, bottom: 24 }).attributeModifier(PageStyles.form)
+    }.height('100%').width('100%').padding({ top: Space.sm }).attributeModifier(PageStyles.form)
   }
 
   @Builder
@@ -350,15 +358,12 @@ export struct ProviderEditorPanel {
         }.width('100%').padding({ left: Space.page, right: Space.page })
       }
       Scroll(this.scroller) {
-        Column() {
-          Column() {
-            GroupCard() {
-              settingsSwitch({ appearance: this.appearance, title: t('启用此服务'), compId: 'provider-enabled', isOn: this.editor.enabled,
-                onChange: (value: boolean) => { this.editor.enabled = value; } })
-            }
-          }.margin({ top: Space.sm })
-          sectionHeading({ appearance: this.appearance, title: t('连接') })
+        Column({ space: Space.md }) {
           GroupCard() {
+            settingsSwitch({ appearance: this.appearance, title: t('启用此服务'), glyph: 'models', compId: 'provider-enabled', isOn: this.editor.enabled,
+              onChange: (value: boolean) => { this.editor.enabled = value; } })
+          }
+          GroupCard({ title: t('连接') }) {
             Column({ space: 12 }) {
               Column() {
                 this.label(t('服务名称'))
@@ -383,15 +388,14 @@ export struct ProviderEditorPanel {
                     .fontColor($r('app.color.warning')).margin({ top: 6 })
                 }
               }
-            }.padding(12)
+            }.padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
           }
-          sectionHeading({ appearance: this.appearance, title: 'API Key', caption: this.editor.subscriptionHint })
-          GroupCard() {
+          GroupCard({ title: 'API Key', caption: this.editor.subscriptionHint }) {
             Column() {
-              settingsSwitch({ appearance: this.appearance, title: t('使用 API Key'), subtitle: t('本地模型或内网代理可关闭'), compId: 'provider-no-key',
+              settingsSwitch({ appearance: this.appearance, title: t('使用 API Key'), subtitle: t('本地模型或内网代理可关闭'), glyph: 'read-only', compId: 'provider-no-key',
                 isOn: !this.editor.noApiKey, onChange: (value: boolean) => { this.editor.noApiKey = !value; this.editor.clearDiscoveredModels(); } })
               if (!this.editor.noApiKey) {
-                rowDivider()
+                rowDivider(Space.lg, Space.lg)
                 if (this.editor.canKeepKey && !this.replacingKey) {
                   Row({ space: 8 }) {
                     SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.appearance.accent])
@@ -425,14 +429,13 @@ export struct ProviderEditorPanel {
               .accessibilityText(t('获取 API Key，在浏览器中打开'))
               .enabled(!this.locked()).onClick(() => this.openProviderPage(this.editor.apiKeyUrl))
           }
-          sectionHeading({ appearance: this.appearance, title: t('模型'), caption: t('已添加 {0} 个模型', [this.editor.modelList.length]) })
-          GroupCard() {
+          GroupCard({ title: t('模型列表'), caption: t('已添加 {0} 个模型', [this.editor.modelList.length]) }) {
             Column() {
-              ForEach(this.editor.modelList.slice(0, 3), (id: string) => { this.modelRow(id); rowDivider() }, (id: string) => id)
+              ForEach(this.editor.modelList.slice(0, 3), (id: string) => { this.modelRow(id); rowDivider(Space.lg, Space.lg) }, (id: string) => id)
               if (this.editor.modelList.length > 3) {
                 NavRow({ title: t('查看全部 {0} 个模型', [this.editor.modelList.length]), compId: 'view-all-models',
                   disabled: this.locked(), onTap: () => this.onModels('') })
-                rowDivider()
+                rowDivider(Space.lg, Space.lg)
               }
               if (this.editor.modelList.length === 0) {
                 Text(isImageProtocol(this.editor.protocol) ? t('填写图片模型 ID。') : t('添加至少一个模型，即可开始对话。')).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).padding(16).width('100%')
@@ -455,11 +458,11 @@ export struct ProviderEditorPanel {
           Column() {
             GroupCard() {
               Column() {
-                NavRow({ title: t('高级设置'), subtitle: protocolName(this.editor.protocol) + ' · ' + (this.editor.contextWindow ? this.editor.contextWindow + ' tokens' : t('按模型自动设置')),
+                NavRow({ title: t('高级设置'), glyph: 'assistant', subtitle: protocolName(this.editor.protocol) + ' · ' + (this.editor.contextWindow ? this.editor.contextWindow + ' tokens' : t('按模型自动设置')),
                   trailing: 'expand', active: this.advanced, compId: 'provider-advanced', disabled: this.locked(),
                   onTap: () => { this.advanced = !this.advanced; } })
                 if (this.advanced) {
-                  rowDivider()
+                  rowDivider(Space.lg, Space.lg)
                   Column({ space: 12 }) {
                     Column() {
                       this.label(t('协议'))
@@ -481,8 +484,8 @@ export struct ProviderEditorPanel {
                 }
               }
             }
-          }.margin({ top: 16 })
-        }.padding({ left: Space.page, right: Space.page, bottom: Space.xl }).width('100%').enabled(!this.locked())
+          }
+        }.padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).width('100%').enabled(!this.locked())
       }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).align(Alignment.Top)
       BottomBar() {
         Column({ space: 8 }) {

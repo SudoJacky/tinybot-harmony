@@ -110,8 +110,7 @@ struct ExperienceLink {
         .padding({ left: 4, right: 4 }).width('100%').height(40).onClick(() => this.show())
     } else {
       NavRow({ title: this.sample ? t('统计样例') : t('统计范围'),
-        icon: this.sample ? $r('sys.symbol.doc_text') : $r('sys.symbol.info_circle'),
-        iconTint: this.sample ? $r('app.color.model_image_ink') : $r('app.color.model_text_ink'),
+        glyph: this.sample ? 'open-release-notes' : 'open-about',
         compId: this.sample ? 'experience-sample' : 'experience-scope', onTap: () => this.show() })
     }
   }
@@ -204,15 +203,14 @@ export struct ExperienceSettings {
   build() {
     GroupCard() {
       ForEach([this.switchRevision], (revision: number) => {
-        settingsSwitch({ appearance: this.appearance, title: t('加入用户体验改进计划'), icon: $r('sys.symbol.checkmark_shield'),
-          iconTint: this.appearance.accent,
+        settingsSwitch({ appearance: this.appearance, title: t('加入用户体验改进计划'), glyph: 'experience-plan',
           compId: 'experience-plan', highlighted: this.highlighted, isOn: this.plan.enabled,
           subtitle: t('自动上传每轮使用统计和回答评价，不含对话和文件正文。'),
           onChange: (value: boolean) => this.change(value) })
       }, (revision: number) => revision.toString())
-      rowDivider(58)
+      rowDivider(50, Space.lg)
       ExperienceLink()
-      rowDivider(58)
+      rowDivider(50, Space.lg)
       ExperienceLink({ sample: true })
       if (this.error || this.plan.error) { noticeBanner({ appearance: this.appearance, text: this.error || this.plan.error }) }
     }

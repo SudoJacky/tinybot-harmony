@@ -2,7 +2,7 @@ import { chevronGlyph } from '../common/Chevron';
 import { PageStyles } from '../common/PageStyles';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
-import { Btn, Font, Space } from '../common/Theme';
+import { Btn, Font, Radius, Space } from '../common/Theme';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { noticeBanner } from '../common/Widgets';
 import { t } from '../model/I18n';
@@ -41,10 +41,10 @@ export struct LegalDocumentPanel {
     Scroll() {
       Column({ space: Space.xs }) {
         if (this.panelWidth >= 760) {
-          Text(t('目录')).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').padding(Space.md)
+          Text(t('目录')).fontFamily(this.appearance.fontFamily).fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%').padding(Space.md)
         }
         ForEach(this.sections, (section: LegalSection, index: number) => {
-          Button(section.title).attributeModifier(Btn.text).id('legal-section-' + index)
+          Button(section.title).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.text).id('legal-section-' + index)
             .fontSize(13).width('100%').constraintSize({ minHeight: 44 }).height('auto')
             .padding(Space.md).labelStyle({ maxLines: 3 }).align(Alignment.Start)
             .backgroundColor(this.selected === index ? this.appearance.accentContainer : Color.Transparent)
@@ -56,17 +56,18 @@ export struct LegalDocumentPanel {
   }
 
   build() {
-    Column() {
+    Column({ space: Space.md }) {
       if (this.panelWidth < 760 && this.sections.length > 1) {
-        Button() {
+        Button({ type: ButtonType.Normal }) {
           Row({ space: Space.sm }) {
-            Text(t('目录')).fontSize(14).fontColor(this.appearance.accent)
-            Text(this.sections[this.selected]?.title || '').fontSize(13).layoutWeight(1).maxLines(1)
+            Text(t('目录')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary'))
+            Text(this.sections[this.selected]?.title || '').fontFamily(this.appearance.fontFamily).fontSize(Font.small).layoutWeight(1).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_secondary'))
-            chevronGlyph({ pointing: 'down', tint: this.appearance.accent })
+            chevronGlyph({ pointing: 'down', tint: $r('app.color.text_secondary') })
           }.width('100%')
-        }.id('legal-open-contents').height(44).width('100%').padding({ left: Space.page, right: Space.page })
-          .backgroundColor($r('app.color.page_background')).onClick(() => { this.showContents = true; })
+        }.id('legal-open-contents').height(52).width('100%').padding({ left: Space.lg, right: Space.lg })
+          .borderRadius(Radius.lg).backgroundColor($r('app.color.surface')).onClick(() => { this.showContents = true; })
           .bindSheet($$this.showContents, this.contents(), { title: { title: t('目录') },
             detents: [SheetSize.MEDIUM, SheetSize.LARGE], preferType: SheetType.BOTTOM,
             backgroundColor: $r('app.color.page_background'), showClose: true })
@@ -75,7 +76,8 @@ export struct LegalDocumentPanel {
         if (this.panelWidth >= 760 && this.sections.length > 1) {
           Column() {
             this.contents()
-          }.width(172).height('100%').align(Alignment.Top)
+          }.width(188).height('100%').align(Alignment.Top)
+            .backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).clip(true)
         }
         List({ scroller: this.scroller }) {
           if (this.error) {
@@ -84,15 +86,16 @@ export struct LegalDocumentPanel {
             ForEach(this.sections, (section: LegalSection) => {
               ListItem() {
                 MarkdownView({ content: section.content, fontSize: Font.body, selectable: true })
-              }.padding({ left: Space.page, right: Space.page, top: Space.md, bottom: Space.md })
+              }.padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
             }, (_section: LegalSection, index: number) => String(index))
           }
         }.id('user-agreement-page').layoutWeight(1).height('100%').attributeModifier(PageStyles.reading)
           .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring).contentEndOffset(Space.xl)
-          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+          .backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).clip(true)
           .onScrollIndex((first: number) => { this.selected = first; })
       }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
     }.width('100%').height('100%')
+      .padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
       .onAreaChange((_old: Area, area: Area) => { this.panelWidth = Number(area.width); })
   }
 }

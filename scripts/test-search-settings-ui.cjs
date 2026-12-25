@@ -22,10 +22,10 @@ function custom(kind) {
 const globals = { ...editor, ...search, t: from('model/I18n').t, exports: {},
   ViewPU: { create: component => component.render() },
   Alignment: { Top: 0 }, HorizontalAlign: { Start: 0 }, InputType: { Password: 0 },
-  PageStyles: { form: {} }, Space: {}, Btn: {}, systemMaterialAttribute() {}, menuMaterialAttribute() {},
+  PageStyles: { form: {} }, Space: {}, Btn: {}, Styles: {}, systemMaterialAttribute() {}, menuMaterialAttribute() {},
   ...Object.fromEntries(['Column','Row','Scroll','Text','Button','Select','TextInput','If','ForEach','__Common__'].map(k => [k, native(k)])),
   makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
-  rowDivider() {}, sectionHeading() {}, settingsSwitch(props) { components.push({ kind: 'switch', props }); },
+  rowDivider() {}, settingsSwitch(props) { components.push({ kind: 'switch', props }); },
   noticeBanner(props) { components.push({ kind: 'banner', props }); },
   ...Object.fromEntries(['GroupCard','BottomBar','NavRow'].map(k => [k, custom(k)]))
 };

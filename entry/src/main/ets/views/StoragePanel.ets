@@ -9,7 +9,7 @@ import { Cancellation } from '../services/Cancellation';
 import { StorageCategorySummary, StorageEntry, StorageEntryResult, StorageReport, emptyStorageEntryResult,
   emptyStorageReport, storageCategoryKey, storageSize } from '../model/StoragePlan';
 import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
-import { noticeBanner, emptyState, GroupCard, IconButton, NavRow, rowDivider, sectionHeading, statusTag } from '../common/Widgets';
+import { noticeBanner, emptyState, GroupCard, IconButton, NavRow, rowDivider, statusTag } from '../common/Widgets';
 
 function categoryIcon(id: string): Resource {
   if (id === 'sessions') { return $r('sys.symbol.ellipsis_message'); }
@@ -163,12 +163,11 @@ export struct StoragePanel {
 
   @Builder
   categories() {
-    sectionHeading({ appearance: this.appearance, title: t('占用明细'), caption: t('已分类 {0} · 点按类别查看占用最大的文件',
-      [storageSize(this.report.categorizedBytes)]) })
-    GroupCard() {
+    GroupCard({ title: t('占用明细'), caption: t('已分类 {0} · 点按类别查看占用最大的文件',
+      [storageSize(this.report.categorizedBytes)]) }) {
       Column() {
         ForEach(this.report.categories, (item: StorageCategorySummary, index: number) => {
-          if (index > 0) { rowDivider() }
+          if (index > 0) { rowDivider(Space.lg, Space.lg) }
           NavRow({ title: t(storageCategoryKey(item.id)), icon: categoryIcon(item.id), value: storageSize(item.bytes),
             subtitle: t('{0} 个文件', [item.files]), compId: 'storage-category-' + item.id,
             disabled: this.loading, onTap: () => this.onCategory(item.id) })
@@ -329,13 +328,15 @@ export struct StorageCategoryPanel {
               .fontColor($r('app.color.text_secondary'))
           }.width('100%').padding(Space.md).transition(Motion.loadingExit)
         } else if (this.result.entries.length === 0) {
-          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.folder'), title: t('这里还没有占用空间的文件'),
-            transition: Motion.contentEnter })
+          GroupCard() {
+            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.folder'), title: t('这里还没有占用空间的文件'),
+              transition: Motion.contentEnter })
+          }
         } else {
           GroupCard() {
             Column() {
               ForEach(this.result.entries, (entry: StorageEntry, index: number) => {
-                if (index > 0) { rowDivider() }
+                if (index > 0) { rowDivider(Space.lg, Space.lg) }
                 Row({ space: Space.sm }) {
                   Column({ space: 3 }) {
                     Text((entry.label.split(' / ').pop() || entry.label).split('/').pop() || entry.label).fontFamily(this.appearance.fontFamily).fontSize(Font.small).maxLines(1)

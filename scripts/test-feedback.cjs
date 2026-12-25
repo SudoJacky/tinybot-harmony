@@ -160,7 +160,7 @@ async function checkUi() {
   assert.ok(fs.statSync(file).mtimeMs >= fs.statSync(path.join(root, 'views/FeedbackPanel.ets')).mtimeMs, 'Build FeedbackPanel before --ui checks');
   const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'FeedbackPanel');
-  const names = ['aboutToAppear', 'aboutToDisappear', 'start', 'showHistory', 'submit', 'open', 'confirmRetry', 'context', 'cleanPreview',
+  const names = ['aboutToAppear', 'aboutToDisappear', 'start', 'back', 'showHistory', 'submit', 'open', 'confirmRetry', 'context', 'cleanPreview',
     'setLogAttached', 'locked', 'draftLocked', 'fileFailure', 'pickImages'];
   const exports = {};
   const code = 'class Page {\n' + component.members.filter(node => names.includes(node.name?.getText(tree))).map(node => node.getText(tree)).join('\n') + '\n} exports.Page = Page;';
@@ -176,6 +176,17 @@ async function checkUi() {
   await panel.submit(); assert.equal(panel.history, true); assert.equal(h.service.items.length, 1);
   h.enqueue({ schemaVersion: 1, feedback: item({ reply }) }); await panel.open(id);
   assert.equal(h.service.hasNewReply(h.service.detail), false, 'Visible detail marks reply read');
+  let closed = 0;
+  panel.onClose = () => closed++;
+  panel.back();
+  assert.equal(h.service.detail, null);
+  assert.equal(panel.history, true, 'Back from a reply keeps the feedback list open');
+  panel.back();
+  assert.equal(panel.history, false, 'Back from history restores the composer');
+  assert.equal(closed, 0);
+  panel.back();
+  assert.equal(closed, 1, 'Only the composer dismisses the destination');
+  panel.history = true;
   const editedReply = { ...reply, updatedAt: '2026-10-24T06:01:00.000Z' }; let finish;
   h.defer(() => new Promise(resolve => { finish = resolve; }));
   const inflight = panel.open(id); panel.aboutToDisappear();

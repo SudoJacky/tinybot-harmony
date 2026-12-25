@@ -1,5 +1,5 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
-import { Segmented } from '../common/Widgets';
+import { Segmented, settingsHeading } from '../common/Widgets';
 import { gradientColor, Motion, Radius } from '../common/Theme';
 import { t } from '../model/I18n';
 import { MemoryScope } from '../model/Productivity';
@@ -17,6 +17,7 @@ export function memoryScopeColor(scope: MemoryScope, accent: ResourceColor): Res
 }
 
 interface ScopeOptions {
+  title?: string;
   appearance: AppearanceStyle;
   scope: MemoryScope;
   projectLabel: string;
@@ -42,8 +43,9 @@ function scopeOption(options: ScopeOptions, value: MemoryScope) {
     Text(scopeLabel(options, value)).fontFamily(options.appearance.fontFamily).fontSize(15).layoutWeight(1)
       .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.text_primary'))
     Stack() {
-      Circle().width(20).height(20).fill(options.scope === value ? options.appearance.accent : Color.Transparent)
-        .stroke(options.scope === value ? options.appearance.accent : $r('app.color.text_tertiary')).strokeWidth(1)
+      Column().width(20).height(20).borderRadius(10)
+        .backgroundColor(options.scope === value ? options.appearance.accent : Color.Transparent)
+        .border({ color: options.scope === value ? options.appearance.accent : $r('app.color.text_tertiary'), width: 1 })
       SymbolGlyph($r('sys.symbol.checkmark')).fontSize(13).fontWeight(FontWeight.Bold).fontColor([options.appearance.onAccent])
         .scale({ x: options.scope === value ? 1 : 0, y: options.scope === value ? 1 : 0 })
         .animation({ duration: options.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.enter })
@@ -67,10 +69,11 @@ export function memoryScopePicker($$: ScopeOptions) {
       .accessibilityDescription(t('生效范围')).bindTips(t('生效范围') + ' · ' + scopeLabel($$, $$.scope), { appearingTime: 500 })
   } else {
     Column() {
+      if ($$.title) { settingsHeading({ appearance: $$.appearance, title: $$.title, first: true }) }
       scopeOption($$, 'global')
       if ($$.projectLabel) { scopeOption($$, 'project') }
       scopeOption($$, 'thread')
     }.width('100%').id('memory-scope').borderRadius(Radius.lg).clip(true)
-    .backgroundColor($r('app.color.surface')).border({ width: 0.5, color: $r('app.color.divider') })
+    .backgroundColor($r('app.color.surface'))
   }
 }

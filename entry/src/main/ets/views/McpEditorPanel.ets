@@ -113,7 +113,7 @@ export struct McpEditorPanel {
           .fontSize(13).fontColor(item.checked ? this.appearance.accent : $r('app.color.text_secondary'))
       }
     }.width('100%').padding({ left: 14, right: 14, top: 11, bottom: 11 })
-      .borderRadius(Radius.md).backgroundColor($r('app.color.surface'))
+      .borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
       .onClick(() => { if (this.editor.review && !item.issue) { this.editor.select(item.index, !item.checked); } })
   }
 
@@ -135,7 +135,7 @@ export struct McpEditorPanel {
       .fontFamily('monospace').fontSize(14).lineHeight(22).fontColor($r('app.color.text_primary'))
       .border({ width: this.focused ? 1.5 : 1, color: this.editor.issue ? $r('app.color.danger') :
         this.focused ? this.appearance.accent : $r('app.color.divider') })
-      .borderRadius(Radius.md).backgroundColor($r('app.color.surface')).accessibilityText(t('MCP JSON 配置'))
+      .borderRadius(Radius.lg).backgroundColor($r('app.color.surface')).accessibilityText(t('MCP JSON 配置'))
       .onFocus(() => { this.focused = true; }).onBlur(() => { this.focused = false; })
       .onChange((value) => this.editor.input(value))
     if (this.editor.issue) {
@@ -205,7 +205,7 @@ export struct McpEditorPanel {
         Scroll(this.scroll) {
           Column({ space: this.editor.json ? 10 : Space.lg }) {
             if (this.editor.json) { this.jsonFields() } else { this.formFields() }
-          }.width('100%').padding({ left: Space.page, right: Space.page, top: this.editor.json ? 0 : Space.lg, bottom: Space.lg })
+          }.width('100%').padding({ left: Space.page, right: Space.page, top: this.editor.json ? 0 : Space.sm, bottom: Space.lg })
         }.layoutWeight(1).scrollBar(this.desktop ? BarState.Auto : BarState.Off).align(Alignment.Top)
           .edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
           .onAreaChange((_previous, current) => { this.viewport = Number(current.height); })

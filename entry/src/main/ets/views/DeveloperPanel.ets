@@ -1,7 +1,8 @@
 import { common } from '@kit.AbilityKit';
+import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Font, Space } from '../common/Theme';
-import { noticeBanner, GroupCard, rowDivider, sectionHeading, settingsSwitch, Segmented } from '../common/Widgets';
+import { noticeBanner, GroupCard, rowDivider, settingsSwitch, Segmented } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { Diagnostics, PerfEvent, PerfSnapshot, PerfSummary } from '../model/Diagnostics';
 import { LOG_LEVELS, LogLevel, logRank } from '../model/DiagnosticLog';
@@ -129,35 +130,36 @@ export struct DeveloperPanel {
             .width('100%').enabled(!this.busy).onClick(() => this.exportData(true))
           Text(t('JSON 包含完整统计、最近 12000 条事件、两份滚动日志及 Chrome Trace 时间线。P50/P95/P99 为直方图上界；资源仅当前应用进程，不含独立 Web 进程。'))
             .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
-          sectionHeading({ appearance: this.appearance, title: t('运行日志') })
-          Segmented({ options: ['Debug', 'Info', 'Warn', 'Error'], selected: LOG_LEVELS.indexOf(this.minimumLevel),
-            compIdPrefix: 'developer-log-level', onSelect: (index: number) => {
-              this.minimumLevel = LOG_LEVELS[index]; Diagnostics.logLevel = this.minimumLevel;
-              Diagnostics.event('logging.level', { code: index }, 0, true); this.refresh();
-            } }).enabled(!this.timedRecording)
-          Text(t('Debug {0} · Info {1} · Warn {2} · Error {3} · 覆盖 {4} · 过滤 {5} · 拒绝 {6} · 输出失败 {7}',
-            [this.stats.logging.counts.debug, this.stats.logging.counts.info, this.stats.logging.counts.warn, this.stats.logging.counts.error,
-              this.stats.logging.overwritten, this.stats.logging.filtered, this.stats.logging.rejected, this.stats.logging.sinkFailures]))
-            .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%').id('developer-log-summary')
-          Text(t('保留最近 1000 条运行日志，独立于性能事件。关闭采集后仅保留脱敏 Warn/Error 系统日志，不写入诊断缓冲或文件。'))
-            .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
-          GroupCard() {
+          GroupCard({ title: t('运行日志') }) {
             Column({ space: Space.sm }) {
+              Segmented({ options: ['Debug', 'Info', 'Warn', 'Error'], selected: LOG_LEVELS.indexOf(this.minimumLevel),
+                compIdPrefix: 'developer-log-level', onSelect: (index: number) => {
+                  this.minimumLevel = LOG_LEVELS[index]; Diagnostics.logLevel = this.minimumLevel;
+                  Diagnostics.event('logging.level', { code: index }, 0, true); this.refresh();
+                } }).enabled(!this.timedRecording)
+              Text(t('Debug {0} · Info {1} · Warn {2} · Error {3} · 覆盖 {4} · 过滤 {5} · 拒绝 {6} · 输出失败 {7}',
+                [this.stats.logging.counts.debug, this.stats.logging.counts.info, this.stats.logging.counts.warn, this.stats.logging.counts.error,
+                  this.stats.logging.overwritten, this.stats.logging.filtered, this.stats.logging.rejected, this.stats.logging.sinkFailures]))
+                .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%').id('developer-log-summary')
+              Text(t('保留最近 1000 条运行日志，独立于性能事件。关闭采集后仅保留脱敏 Warn/Error 系统日志，不写入诊断缓冲或文件。'))
+                .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
               ForEach(this.runtimeLogs.filter((event: PerfEvent) => event.log !== undefined && logRank(event.log.level) >= logRank(this.minimumLevel)), (event: PerfEvent) => {
                 Text(this.value(event.time) + ' ms · ' + event.log!.level.toUpperCase() + ' · ' + event.log!.module + '.' + event.log!.event + '\n' + JSON.stringify(event.log!.fields))
                   .fontFamily('monospace').fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
               }, (event: PerfEvent) => this.stats.session + ':' + event.seq)
             }.padding(Space.md).width('100%')
           }
-          sectionHeading({ appearance: this.appearance, title: t('ArkTS 调用栈采样') })
-          Text(t('手动采样 UI 虚拟机的 CPU 调用栈，最多 30 秒，进入后台自动停止。包含函数名与源码路径；会增加开销，不包含原生或 GPU 调用栈。'))
-            .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
-          Button(this.cpuRecording ? t('正在采样调用栈…') : t('开始 30 秒 CPU 采样')).fontFamily(this.appearance.fontFamily)
-            .id('developer-cpu-start').attributeModifier(Btn.tonal).width('100%').enabled(!this.busy && !this.cpuRecording).onClick(() => this.cpuProfile(false))
-          Button(t('停止并导出 CPU Profile')).fontFamily(this.appearance.fontFamily).id('developer-cpu-export').attributeModifier(Btn.tonal)
-            .width('100%').enabled(!this.busy).onClick(() => this.cpuProfile(true))
-          sectionHeading({ appearance: this.appearance, title: t('全程统计') })
-          GroupCard() {
+          GroupCard({ title: t('ArkTS 调用栈采样') }) {
+            Column({ space: Space.md }) {
+              Text(t('手动采样 UI 虚拟机的 CPU 调用栈，最多 30 秒，进入后台自动停止。包含函数名与源码路径；会增加开销，不包含原生或 GPU 调用栈。'))
+                .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
+              Button(this.cpuRecording ? t('正在采样调用栈…') : t('开始 30 秒 CPU 采样')).fontFamily(this.appearance.fontFamily)
+                .id('developer-cpu-start').attributeModifier(Btn.tonal).width('100%').enabled(!this.busy && !this.cpuRecording).onClick(() => this.cpuProfile(false))
+              Button(t('停止并导出 CPU Profile')).fontFamily(this.appearance.fontFamily).id('developer-cpu-export').attributeModifier(Btn.tonal)
+                .width('100%').enabled(!this.busy).onClick(() => this.cpuProfile(true))
+            }.padding(Space.lg).width('100%')
+          }
+          GroupCard({ title: t('全程统计') }) {
             Column({ space: Space.sm }) {
               if (!this.stats.metrics.length) { Text(t('开始采集后，在聊天中复现需要分析的场景。')).fontFamily(this.appearance.fontFamily) }
               ForEach(this.stats.metrics, (metric: PerfSummary) => {
@@ -168,8 +170,7 @@ export struct DeveloperPanel {
               }, (metric: PerfSummary) => metric.name)
             }.padding(Space.md).width('100%')
           }
-          sectionHeading({ appearance: this.appearance, title: t('最近慢操作与标记') })
-          GroupCard() {
+          GroupCard({ title: t('最近慢操作与标记') }) {
             Column({ space: Space.sm }) {
               ForEach(this.recent, (event: PerfEvent) => {
                 Text(this.value(event.time) + ' ms · ' + event.name + ' #' + event.id + ' · ' + this.value(event.duration) + ' ms\n' + JSON.stringify(event.values))
@@ -181,7 +182,7 @@ export struct DeveloperPanel {
             .width('100%').enabled(!this.busy).onClick(() => this.clear())
           Button(t('关闭开发者模式')).fontFamily(this.appearance.fontFamily).id('developer-disable').attributeModifier(Btn.textSmall)
             .width('100%').enabled(!this.busy).onClick(() => this.disable())
-        }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
+        }.attributeModifier(PageStyles.reading).padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
       }.height('100%').width('100%').align(Alignment.Top).scrollBar(BarState.Auto)
     }
   }

@@ -32,6 +32,60 @@ for (const [level, desktop, expected] of [[1, true, 120], [1, false, 180], [0.35
   assert.equal(duration, expected);
   assert.deepEqual(shifts, level === 0 ? [0] : [level, 0]);
 }
+// The same transition drives the overview, nested settings and system Back.
+const operation = { PUSH: 1, POP: 2, REPLACE: 3 };
+function destination(root = false, level = 1, desktop = false, names = ['settings', 'settings-detail']) {
+  const Destination = probe('views/SettingsDestination', 'SettingsDestination', ['motion', 'back'], {
+    NavigationOperation: operation, IS_PC: desktop, Motion: { desktop: 120, medium: 220 },
+    Curve: { EaseOut: 'out', FastOutSlowIn: 'slide' }
+  });
+  return Object.assign(new Destination(), { root, depth: 0, slide: 0, fade: 0, appearance: { effectStrength: level },
+    paths: { getAllPathName: () => names, pop: () => names.pop() }, onBack: () => false });
+}
+for (const root of [true, false]) {
+  const parent = destination(root), child = destination();
+  const [sink] = parent.motion(operation.PUSH, false);
+  const [cover] = child.motion(operation.PUSH, true);
+  assert.deepEqual([parent.depth, child.slide], [0, 1]);
+  assert.ok(cover.delay > 0 && cover.delay < sink.duration, 'The page starts to recede before the child covers it');
+  sink.event(); cover.event();
+  assert.deepEqual([parent.depth, child.slide], [1, 0]);
+  const [leave] = child.motion(operation.POP, false);
+  const [rise] = parent.motion(operation.POP, true);
+  assert.deepEqual([parent.depth, child.slide], [1, 0]);
+  assert.ok(rise.delay > 0 && rise.delay < leave.duration);
+  leave.event(); rise.event();
+  assert.deepEqual([parent.depth, child.slide], [0, 1]);
+}
+const replacement = destination();
+const [replace] = replacement.motion(operation.REPLACE, true);
+assert.equal(replacement.slide, 1);
+replace.event();
+assert.equal(replacement.slide, 0);
+assert.equal(destination(true).motion(operation.PUSH, true), undefined);
+assert.equal(destination(true).motion(operation.POP, false), undefined);
+assert.equal(destination(false, 1, false, ['skills']).motion(operation.PUSH, true), undefined);
+assert.equal(destination(false, 0).motion(operation.PUSH, true), undefined);
+for (const [level, desktop] of [[0.35, false], [1, true]]) {
+  const child = destination(false, level, desktop), parent = destination(true, level, desktop);
+  const [appear] = child.motion(operation.PUSH, true);
+  assert.deepEqual([child.fade, child.slide, appear.duration], [1, 0, 120]);
+  appear.event();
+  assert.equal(child.fade, 0);
+  parent.motion(operation.PUSH, false)[0].event();
+  assert.deepEqual([parent.depth, parent.fade], [0, 0]);
+  child.motion(operation.POP, false)[0].event();
+  assert.deepEqual([child.fade, child.slide], [1, 0]);
+}
+const guarded = destination();
+guarded.onBack = () => true;
+guarded.back();
+assert.equal(guarded.paths.getAllPathName().length, 2, 'A pending discard confirmation must consume Back');
+guarded.onBack = () => false;
+guarded.back();
+assert.deepEqual(guarded.paths.getAllPathName(), ['settings']);
+console.log('PASS settings depth, nested navigation, reduced motion and Back guards');
+
 const Nav = probe('pages/Index', 'Index', ['navigationMotionChanged', 'settingsSectionChanged'], { Motion: Transition });
 const disabled = [], changes = [];
 const nav = Object.assign(new Nav(), { paths: { disableAnimation: value => disabled.push(value) },

@@ -3,6 +3,7 @@ import { AppearanceStyle } from './AppearanceStyle';
 import { systemMaterialAttribute } from './MaterialAttributes';
 import { t } from '../model/I18n';
 import { Btn, Font, Motion, Radius, Space, Styles, gradientColor } from './Theme';
+import { settingsIcon } from './SettingsIcons';
 import { LiquidToggle } from './LiquidToggle';
 import { AnimatorResult, ColorMetrics, uiMaterial } from '@kit.ArkUI';
 import { SegmentFrame, SegmentedMotion } from './SegmentedMotion';
@@ -115,22 +116,45 @@ export function sectionHeading($$: SectionHeaderOptions) {
   }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 4, right: 4, top: Space.lg, bottom: Space.sm })
 }
 
+// Settings panels keep headings inside the same surface as their controls.
+interface SettingsHeadingOptions extends SectionHeaderOptions { first?: boolean; }
+
+@Builder
+export function settingsHeading($$: SettingsHeadingOptions) {
+  if (!$$.first) {
+    Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: Space.lg, right: Space.lg, top: Space.sm })
+      .accessibilityLevel('no')
+  }
+  Column({ space: Space.xs }) {
+    Text($$.title).fontFamily($$.appearance.fontFamily).fontSize(18).lineHeight(24).fontWeight(FontWeight.Bold)
+      .fontColor($r('app.color.text_primary')).width('100%').accessibilityGroup(true)
+    if ($$.caption) {
+      Text($$.caption).fontFamily($$.appearance.fontFamily).fontSize(Font.caption).lineHeight(18)
+        .fontColor($r('app.color.text_secondary')).width('100%')
+    }
+  }.width('100%').padding({ left: Space.lg, right: Space.lg, top: $$.first ? 20 : 18, bottom: Space.sm })
+}
+
 // The card owns the trailing content slot. A global builder cannot accept a trailing closure.
 @Component
 // eslint-disable-next-line @performance/avoid-overusing-custom-component-check
 export struct GroupCard {
+  @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
+  @Prop title: string = '';
+  @Prop caption: string = '';
   @BuilderParam content: () => void;
 
   build() {
     Column() {
+      if (this.title) { settingsHeading({ appearance: this.appearance, title: this.title, caption: this.caption, first: true }) }
       this.content()
     }.width('100%').backgroundColor($r('app.color.surface')).borderRadius(Radius.lg).clip(true)
   }
 }
 
 @Builder
-export function rowDivider(inset: number = Space.lg) {
-  Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: inset })
+export function rowDivider(inset: number = Space.lg, end: number = 0) {
+  Divider().strokeWidth(0.5).color($r('app.color.divider')).margin({ left: inset, right: end })
 }
 
 interface SettingsGlyphOptions { icon: Resource; tint: ResourceColor; }
@@ -150,7 +174,7 @@ export type RowTrailing = 'chevron' | 'select' | 'expand';
 // Tappable list row with a trailing value and mark.
 @Component
 export struct NavRow {
-  @Prop iconTint: ResourceColor | undefined = undefined;
+  glyph: string = '';
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @Prop title: string = '';
   @Prop titleFont: string = '';
@@ -177,8 +201,8 @@ export struct NavRow {
 
   build() {
     Row({ space: Space.md }) {
-      if (this.icon && this.iconTint && !this.image && !this.animatedIcon) {
-        settingsGlyph({ icon: this.icon, tint: this.iconTint })
+      if (this.glyph && !this.image) {
+        settingsIcon(this.glyph)
       } else if (this.image || this.icon || this.animatedIcon) {
         Stack() {
           if (this.animatedIcon) {
@@ -199,9 +223,9 @@ export struct NavRow {
       }
       Column({ space: 3 }) {
         Text(this.title).fontFamily(this.titleFont || this.appearance.fontFamily).fontSize(Font.body)
-          .maxLines(this.iconTint ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .maxLines(this.glyph ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(this.accent ? this.appearance.accent : this.muted ? $r('app.color.text_secondary') : $r('app.color.text_primary'))
-          .fontWeight(this.accent ? FontWeight.Medium : FontWeight.Normal)
+          .fontWeight(this.accent || this.glyph ? FontWeight.Medium : FontWeight.Normal)
         if (this.subtitle.length > 0) {
           Text(this.subtitle).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(this.muted ? $r('app.color.text_tertiary') : $r('app.color.text_secondary'))
@@ -216,6 +240,7 @@ export struct NavRow {
       }
       if (this.value.length > 0) {
         Text(this.value).fontFamily(this.appearance.fontFamily).fontSize(13).maxLines(1).fontColor($r('app.color.text_tertiary'))
+          .constraintSize({ maxWidth: '42%' }).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       if (this.trailing === 'select') {
         SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.appearance.accent]).opacity(this.active ? 1 : 0)
@@ -251,12 +276,12 @@ export struct NavRow {
 }
 
 interface SwitchRowOptions {
+  glyph?: string;
   appearance: AppearanceStyle;
   title: string;
   titleFont?: string;
   subtitle?: string;
   icon?: Resource;
-  iconTint?: ResourceColor;
   isOn: boolean;
   disabled?: boolean;
   highlighted?: boolean;
@@ -267,8 +292,8 @@ interface SwitchRowOptions {
 @Builder
 export function settingsSwitch($$: SwitchRowOptions) {
   Row({ space: Space.md }) {
-    if ($$.icon && $$.iconTint) {
-      settingsGlyph({ icon: $$.icon, tint: $$.iconTint })
+    if ($$.glyph) {
+      settingsIcon($$.glyph)
     } else if ($$.icon) {
       Stack() {
         SymbolGlyph($$.icon).fontSize(20).fontColor([$r('app.color.text_secondary')])
@@ -276,6 +301,7 @@ export function settingsSwitch($$: SwitchRowOptions) {
     }
     Column({ space: 3 }) {
       Text($$.title).fontFamily($$.titleFont || $$.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
+        .fontWeight($$.glyph ? FontWeight.Medium : FontWeight.Normal)
       if ($$.subtitle) {
         Text($$.subtitle).fontFamily($$.appearance.fontFamily).fontSize(Font.caption).lineHeight(17)
           .fontColor($r('app.color.text_secondary'))
@@ -355,6 +381,7 @@ export struct BottomBar {
 
 // Centered placeholder for empty lists.
 interface EmptyStateOptions {
+  glyph?: string;
   appearance: AppearanceStyle;
   title: string;
   icon?: Resource;
@@ -372,7 +399,9 @@ interface EmptyStateOptions {
 export function emptyState($$: EmptyStateOptions) {
   Column({ space: Space.sm }) {
     Stack() {
-      if ($$.animatedIcon) {
+      if ($$.glyph) {
+        settingsIcon($$.glyph, $$.compact ? 22 : 26)
+      } else if ($$.animatedIcon) {
         AnimatedIcon({ iconName: $$.animatedIcon, iconSize: $$.compact ? 20 : 24, tint: $r('app.color.text_secondary') })
       } else {
         SymbolGlyph($$.icon ?? $r('sys.symbol.doc_text')).fontSize($$.compact ? 20 : 24).fontColor([$r('app.color.text_secondary')])

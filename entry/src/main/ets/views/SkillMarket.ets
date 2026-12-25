@@ -143,7 +143,7 @@ export struct SkillMarket {
               Column() {
                 Button({ type: ButtonType.Normal }) {
                   Row({ space: Space.sm }) {
-                    skillIcon({ appearance: this.appearance, category: item.key || 'all', diameter: 32 })
+                    skillIcon({ appearance: this.appearance, plain: true, category: item.key || 'all', diameter: 32 })
                     Text(item.key ? item.name : t('全部分类')).fontFamily(this.appearance.fontFamily).fontSize(14)
                       .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).fontWeight(FontWeight.Medium)
                       .fontColor(this.draftCategory === item.key ? this.appearance.onAccentContainer : $r('app.color.text_primary'))
@@ -313,7 +313,7 @@ export struct SkillMarket {
   card(item: HubEntry, index: number) {
     Column({ space: 10 }) {
       Row({ space: Space.md }) {
-        skillIcon({ appearance: this.appearance, category: item.category, diameter: 44 })
+        skillIcon({ appearance: this.appearance, plain: true, category: item.category, diameter: 44 })
         Column({ space: 4 }) {
           skillResultText({ appearance: this.appearance, content: item.title, query: this.market.keyword, title: true })
           Text(this.subtitle(item)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
