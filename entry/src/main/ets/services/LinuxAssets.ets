@@ -1,3 +1,5 @@
+import { tryCleanup, tryCleanupSync } from './ResourceCleanup';
+import { removeIfPresent, useFile, withOpenFile } from './StorageAccess';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -13,8 +15,8 @@ export function linuxImageSize(context: common.Context): number {
   for (const name of NAMES) {
     const resource = 'linux/' + name;
     const raw = context.resourceManager.getRawFdSync(resource);
-    try { size += raw.length; }
-    finally { context.resourceManager.closeRawFdSync(resource); }
+    size += raw.length;
+    context.resourceManager.closeRawFdSync(resource);
   }
   return size;
 }
@@ -35,23 +37,28 @@ async function stage(context: common.Context, name: string, path: string, instal
   // so a simultaneous size query in Settings can open and close the same name.
   let source: fs.File;
   try { source = fs.dup(raw.fd); }
-  finally { context.resourceManager.closeRawFdSync(resource); }
+  catch (error) {
+    tryCleanupSync(() => context.resourceManager.closeRawFdSync(resource));
+    throw error as Error;
+  }
   const temp = path + '.part';
   try {
-    if (raw.length <= 0) { throw new Error('Empty Linux image: ' + name); }
-    const target = await fs.open(temp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-    try {
-      await copyLinuxBytes(source.fd, target.fd, raw.offset, 0, raw.length, signal);
-      await fs.fsync(target.fd);
-    } finally { await fs.close(target); }
+    await useFile(source, async (input) => {
+      context.resourceManager.closeRawFdSync(resource);
+      if (raw.length <= 0) { throw new Error('Empty Linux image: ' + name); }
+      await withOpenFile(temp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC, async (target) => {
+        await copyLinuxBytes(input, target, raw.offset, 0, raw.length, signal);
+        await fs.fsync(target);
+      });
+    });
     await fs.rename(temp, path);
-    const bytes = new util.TextEncoder().encodeInto(signature(install, await fs.stat(path)));
-    await writeBytes(stamp, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-    return raw.length;
-  } finally {
-    try { await fs.close(source); }
-    finally { if (await fs.access(temp)) { await fs.unlink(temp); } }
+  } catch (error) {
+    await tryCleanup(() => removeIfPresent(temp));
+    throw error as Error;
   }
+  const bytes = new util.TextEncoder().encodeInto(signature(install, await fs.stat(path)));
+  await writeBytes(stamp, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+  return raw.length;
 }
 
 export async function prepareLinuxImages(context: common.Context, signal: Cancellation): Promise<number> {

@@ -1,8 +1,10 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { ts, compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 let saved, working, files, info, failFlush, syncs, listings, synced, items, syncError;
-const store = { getSync: (k,d) => working.has(k) ? working.get(k) : d, putSync: (k,v) => working.set(k,v),
+const store = { hasSync: key => working.has(key), deleteSync: key => working.delete(key),
+  getSync: (k,d) => working.has(k) ? working.get(k) : d, putSync: (k,v) => working.set(k,v),
   flushSync() { if(failFlush) throw Error('flush failed'); saved=new Map(working); } };
 const cloud = { sync:async()=>{syncs++;if(syncError)throw syncError;return synced;},list:async()=>{listings++;return items;} };
 const cache = new Map();
@@ -55,7 +57,7 @@ async function main(){
   reset();state=new StartupBackup(context);items=[];synced=false;await state.find(isStartupBackupCandidate(fresh()));assert.equal(saved.get('startupBackupState'),'pending','incomplete sync can retry later');
   assert.equal(listings,0,'Never offer a stale directory while waiting for cloud sync');
   syncError=Error('cloud unavailable');await assert.rejects(state.find(isStartupBackupCandidate(fresh())),/cloud unavailable/);assert.equal(saved.get('startupBackupState'),'pending');
-  reset();failFlush=true;assert.throws(()=>new StartupBackup(context),/flush failed/);assert.equal(working.get('startupBackupState'),'');
+  reset();failFlush=true;assert.throws(()=>new StartupBackup(context),/flush failed/);assert.equal(working.has('startupBackupState'),false);
   failFlush=false;state=new StartupBackup(context);failFlush=true;assert.throws(()=>state.finish(),/flush failed/);assert.equal(working.get('startupBackupState'),'pending');
   console.log('PASS fresh-install capture, upgrade exclusion, durable one-time decision, changed-data suppression, cloud retries and marker failures');
   if(process.argv.includes('--ui'))await uiTest();
@@ -69,7 +71,7 @@ async function uiTest(){
   const methods=['canOfferStartupBackup','offerStartupBackup','restoreStartupBackup'];
   const exports={},dialogs=[];let restore;
   vm.runInNewContext(compile('class Probe {'+methods.map(name=>component.members.find(n=>n.name?.getText(tree)===name).getText(tree)).join('\n')+'} exports.Probe=Probe;'),{
-    exports,t:(s,values=[])=>s.replace(/\{(\d+)\}/g,(_,i)=>values[i]),getLocale:()=> 'zh-CN',
+    exports,showNotice,t:(s,values=[])=>s.replace(/\{(\d+)\}/g,(_,i)=>values[i]),getLocale:()=> 'zh-CN',
     ShareInbox:{peek:()=>undefined},WorkbenchLayout:{dialogWidth:()=>0},DialogAlignment:{Center:0},Diagnostics:{log(){}},
     cloudBackupError:e=>e.message,CloudBackup:{restore:()=>restore()},StartupBackupDialog:class{},BackupLoginRequired:class extends Error {},
     CustomDialogController:class{constructor(options){this.options=options;dialogs.push(this);}open(){this.options.onDidAppear();}close(){this.options.onDidDisappear();}}
@@ -106,7 +108,7 @@ async function accountBackupUiTest(){
   const methods=['locked','cloud','aboutToDisappear'];
   const exports={},calls=[];const data={},configuration={};let imports=0,confirmRestore=false,closed=0;
   vm.runInNewContext(compile('class Probe {'+methods.map(name=>component.members.find(n=>n.name?.getText(tree)===name).getText(tree)).join('\n')+'} exports.Probe=Probe;'),{
-    exports,t:s=>s,cloudBackupError:e=>e.message,BackupLoginRequired:class extends Error {},
+    exports,showNotice,t:s=>s,cloudBackupError:e=>e.message,BackupLoginRequired:class extends Error {},
     NativeData:{forFilesDir:()=>undefined},
     reviewBackupRestore:async(_context,restored)=>{assert.equal(restored,data);calls.push(['review']);return confirmRestore;},
     CloudBackup:{create:async(_context,snapshot)=>{assert.equal(snapshot,configuration);calls.push(['create']);return true;},

@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
@@ -42,10 +43,8 @@ export class AutoCloudBackup {
 
   setEnabled(value: boolean): void {
     if (!this.store) { return; }
-    const previous = this.enabled;
-    try { this.store.putSync('autoCloudBackupEnabled', value); this.store.flushSync(); }
+    try { savePreference(this.store, 'autoCloudBackupEnabled', value); }
     catch (error) {
-      this.store.putSync('autoCloudBackupEnabled', previous);
       Diagnostics.log('warn', 'backup', 'auto_settings_failed', undefined, error as Error);
       throw error as Error;
     }

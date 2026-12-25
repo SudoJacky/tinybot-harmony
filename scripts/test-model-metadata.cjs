@@ -9,6 +9,7 @@ const bundled = fs.readFileSync(path.resolve(root, '../resources/rawfile/model-c
 function runtime(disk = new Map()) {
   const modules = new Map(), requests = [];
   const privacy = { allowed: true };
+  const partial = new Map();
   let reply = () => { throw Error('Unexpected network request'); };
   const replacements = {
     'services/CompatHttp': { CompatHttp: { async request(spec, registerAbort) {
@@ -19,15 +20,23 @@ function runtime(disk = new Map()) {
     'services/ProviderAccess': { providerDraftKey: async draft => draft.apiKey },
   };
   const kits = {
-    '@kit.ArkTS': { util: { TextDecoder: { create: () => ({ decodeToString: bytes => Buffer.from(bytes).toString('utf8') }) } } },
+    '@kit.ArkTS': { util: { TextEncoder: class { encodeInto(text) { return new Uint8Array(Buffer.from(text)); } }, TextDecoder: { create: () => ({ decodeToString: bytes => Buffer.from(bytes).toString('utf8') }) } } },
     '@kit.CoreFileKit': { fileIo: {
       OpenMode: { CREATE: 1, WRITE_ONLY: 2, TRUNC: 4 },
       access: async file => disk.has(file),
       stat: async file => ({ size: Buffer.byteLength(disk.get(file)) }),
       readText: async file => disk.get(file),
       open: async file => ({ fd: file }),
-      write: async (file, content) => { disk.set(file, content); },
-      close: async () => {},
+      write: async (file, content, { offset = 0 } = {}) => {
+        const before = partial.get(file) ?? Buffer.alloc(0);
+        assert.equal(offset, before.length);
+        const chunk = Buffer.from(content).subarray(0, 17);
+        partial.set(file, Buffer.concat([before, chunk]));
+        return chunk.length;
+      },
+      fsync: async () => {},
+      close: async file => { disk.set(file.fd, partial.get(file.fd).toString()); partial.delete(file.fd); },
+      unlink: async file => { disk.delete(file); },
       rename: async (from, to) => { disk.set(to, disk.get(from)); disk.delete(from); },
     } },
   };

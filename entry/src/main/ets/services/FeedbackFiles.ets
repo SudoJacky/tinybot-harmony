@@ -1,9 +1,12 @@
+import { withCleanup } from './ResourceCleanup';
+import { withOpenFile } from './StorageAccess';
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import lazy { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { image } from '@kit.ImageKit';
+import { packImage } from './ImageEncoding';
 import { util } from '@kit.ArkTS';
-import { readBounded, writeBytes } from './Attachments';
+import { readBounded, readBoundedFile, writeBytes } from './FileBytes';
 import { FeedbackAttachment, FeedbackUpload, redactFeedbackLog } from '../model/Feedback';
 import { t } from '../model/I18n';
 import { contextualError } from '../model/DetailedError';
@@ -31,20 +34,14 @@ export class FeedbackFiles {
     const result: FeedbackUpload[] = [];
     try {
       for (const uri of uris) {
-        const file = await fs.open(uri, fs.OpenMode.READ_ONLY);
-        let bytes: ArrayBuffer;
-        try { bytes = await readBounded(file.fd, 5 * 1024 * 1024); } finally { await fs.close(file); }
-        const source = image.createImageSource(bytes);
-        try {
+        const input = await withOpenFile(uri, fs.OpenMode.READ_ONLY, (fd) => readBounded(fd, 5 * 1024 * 1024));
+        const source = image.createImageSource(input);
+        const bytes = await withCleanup(async () => {
           const info = await source.getImageInfo();
           if (info.size.width * info.size.height > 24000000) { throw new Error(t('图片最多 2,400 万像素，请先缩小。')); }
           const pixel = await source.createPixelMap();
-          try {
-            const packer = image.createImagePacker();
-            try { bytes = await packer.packToData(pixel, { format: 'image/jpeg', quality: 90 }); }
-            finally { await packer.release(); }
-          } finally { await pixel.release(); }
-        } finally { await source.release(); }
+          return withCleanup(() => packImage(pixel, 'image/jpeg', 90), () => pixel.release());
+        }, () => source.release());
         if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) { throw new Error(t('每张图片最多 5 MiB，请先缩小。')); }
         result.push(await FeedbackFiles.save(bytes, 'image', '.jpg'));
       }
@@ -75,9 +72,7 @@ export class FeedbackFiles {
   }
   static async read(file: FeedbackUpload): Promise<ArrayBuffer> {
     FeedbackFiles.requirePath(file.path);
-    const input = await fs.open(file.path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-    try { return await readBounded(input.fd, file.kind === 'image' ? 5 * 1024 * 1024 : 2 * 1024 * 1024); }
-    finally { await fs.close(input); }
+    return readBoundedFile(file.path, (file.kind === 'image' ? 5 : 2) * 1024 * 1024);
   }
   static logText(bytes: ArrayBuffer): string { return new util.TextDecoder('utf-8', { fatal: true }).decodeToString(new Uint8Array(bytes)); }
   static async cache(file: FeedbackAttachment, bytes: ArrayBuffer): Promise<string> {

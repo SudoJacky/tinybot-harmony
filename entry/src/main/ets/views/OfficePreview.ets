@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { ColorPalette } from '../common/ColorPalette';
@@ -292,7 +293,7 @@ export struct OfficePreview {
   private notice(message: string): void {
     if (!this.mounted) { return; }
     try {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: message });
     } catch (error) {
       Diagnostics.log('warn', 'office_preview', 'notice_failed', { format: this.source.format }, error as Error);
     }

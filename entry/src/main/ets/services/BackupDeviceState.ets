@@ -1,3 +1,4 @@
+import { PreferenceChange, savePreference, savePreferences } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { AppearanceOptions, validateAppearance } from '../model/Appearance';
@@ -52,27 +53,20 @@ export async function mergeBackupDeviceState(context: common.UIAbilityContext, s
   const store = preferences.getPreferencesSync(context, { name: 'tinybot-ui' });
   const changes: PreferenceChange[] = [];
   const add = (key: string, value: string | boolean | string[] | undefined): void => {
-    if (value !== undefined && store.getSync(key, 'missing') === 'missing') { changes.push({ key: key, value: value }); }
+    if (value !== undefined && !store.hasSync(key)) { changes.push({ key: key, value: value }); }
   };
   add('appearance', state.appearance ? JSON.stringify(state.appearance) : undefined);
   add('language', state.language); add('reviewInvitation', state.reviewHistory);
   const seen = store.getSync('seenAnnouncementIds', []) as string[];
   const mergedSeen = Array.from(new Set(seen.concat(state.seenAnnouncements || [])));
   if (mergedSeen.length !== seen.length) { changes.push({ key: 'seenAnnouncementIds', value: mergedSeen }); }
-  if (changes.length) {
-    try { changes.forEach((item: PreferenceChange) => store.putSync(item.key, item.value)); store.flushSync(); }
-    catch (error) { changes.forEach((item: PreferenceChange) => {
-      if (item.key === 'seenAnnouncementIds') { store.putSync(item.key, seen); } else { store.deleteSync(item.key); }
-    }); store.flushSync(); throw error as Error; }
-  }
+  savePreferences(store, changes);
   const feedback = preferences.getPreferencesSync(context, { name: 'tinybot-feedback' });
   const original = feedback.getSync('seenReplies', '{}') as string, replies = JSON.parse(original) as Record<string, string>;
   const savedReplies: Record<string, string> = state.feedbackSeen || {};
   for (const id of Object.keys(savedReplies)) { if (replies[id] === undefined) { replies[id] = savedReplies[id]; } }
   if (JSON.stringify(replies) !== original) {
-    try { feedback.putSync('seenReplies', JSON.stringify(replies)); feedback.flushSync(); }
-    catch (error) { feedback.putSync('seenReplies', original); feedback.flushSync(); throw error as Error; }
+    savePreference(feedback, 'seenReplies', JSON.stringify(replies));
   }
   refreshPreferences();
 }
-interface PreferenceChange { key: string; value: string | boolean | string[]; }

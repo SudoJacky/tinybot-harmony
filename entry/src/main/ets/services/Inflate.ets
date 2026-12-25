@@ -1,3 +1,4 @@
+import { withCleanup } from './ResourceCleanup';
 import { zlib } from '@kit.BasicServicesKit';
 import { t } from '../model/I18n';
 
@@ -7,14 +8,12 @@ export async function inflateBytes(data: ArrayBuffer, size: number, format: 'raw
   const output = new ArrayBuffer(Math.max(size, 1));
   const stream: zlib.ZStream = { nextIn: data, availableIn: data.byteLength, nextOut: output, availableOut: output.byteLength };
   await zip.inflateInit2(stream, format === 'gzip' ? 31 : -15);
-  try {
+  return withCleanup(async () => {
     const status = await zip.inflate(stream, zlib.CompressFlushMode.FINISH);
     const result = await zip.getZStream();
     if (status !== zlib.ReturnStatus.STREAM_END || result.totalOut !== size || result.totalIn !== data.byteLength) {
       throw new Error(t('ZIP 文件损坏或使用了不支持的压缩格式。'));
     }
     return size === 0 ? new ArrayBuffer(0) : output;
-  } finally {
-    await zip.inflateEnd(stream);
-  }
+  }, async () => { await zip.inflateEnd(stream); });
 }

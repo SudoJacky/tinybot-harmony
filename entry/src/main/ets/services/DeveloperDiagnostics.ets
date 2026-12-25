@@ -1,3 +1,7 @@
+import { writeAll } from './FileWrite';
+import { tryCleanupSync } from './ResourceCleanup';
+import { replaceFile, withOpenFile } from './StorageAccess';
+import { savePreference } from './PreferenceWrite';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
@@ -48,6 +52,7 @@ export class DeveloperDiagnostics {
   private static timedTimer: number = -1;
   private static timedSession: number = -1;
   private static timedJournal?: TimedDiagnosticJournal;
+  private static writingTimedEntry: boolean = false;
   private static priorOptions?: CaptureOptions;
   private static pendingTimedCapture?: PerfSnapshot;
   private static timedSaving: boolean = false;
@@ -73,8 +78,7 @@ export class DeveloperDiagnostics {
   private static persist(enabled: boolean): void {
     const store = DeveloperDiagnostics.store;
     if (!store) { throw new Error('Developer preference storage is unavailable.'); }
-    try { store.putSync('enabled', enabled); store.flushSync(); }
-    catch (error) { store.putSync('enabled', DeveloperDiagnostics.unlocked); throw error as Error; }
+    savePreference(store, 'enabled', enabled);
     DeveloperDiagnostics.unlocked = enabled; AppStorage.setOrCreate('tinybot.developer.enabled', enabled);
   }
   static disable(): void { DeveloperDiagnostics.persist(false); DeveloperDiagnostics.stop(); }
@@ -277,11 +281,13 @@ export class DeveloperDiagnostics {
     Diagnostics.captureEventSink = undefined;
     const journal = DeveloperDiagnostics.timedJournal;
     DeveloperDiagnostics.timedJournal = undefined;
-    if (journal) { journal.close(); }
+    if (journal) { tryCleanupSync(() => journal.close()); }
   }
   private static recordTimedEntry(event?: PerfEvent): void {
     const journal = DeveloperDiagnostics.timedJournal;
-    if (!journal) { return; }
+    // The journal's own cleanup diagnostics must never re-enter a failed checkpoint.
+    if (!journal || DeveloperDiagnostics.writingTimedEntry) { return; }
+    DeveloperDiagnostics.writingTimedEntry = true;
     try {
       if (event) { journal.record(event); } else { journal.recordStatistics(); }
     } catch (error) {
@@ -289,6 +295,8 @@ export class DeveloperDiagnostics {
       DeveloperDiagnostics.closeTimedJournal();
       AppStorage.setOrCreate('tinybot.diagnostics.saveError', true);
       DeveloperDiagnostics.fail(8, error as Error);
+    } finally {
+      DeveloperDiagnostics.writingTimedEntry = false;
     }
   }
   private static restoreCaptureOptions(): void {
@@ -331,12 +339,9 @@ export class DeveloperDiagnostics {
     await fs.unlink(DeveloperDiagnostics.journalPath());
   }
   private static async writeTimedFile(path: string, data: TimedDiagnosticExport): Promise<void> {
-    const temporary = path + '.tmp';
-    const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
-    try {
-      await DeveloperDiagnostics.writeAll(file.fd, JSON.stringify(data));
-    } finally { await fs.close(file); }
-    await fs.rename(temporary, path);
+    await replaceFile(path, async (temporary) => {
+      await DeveloperDiagnostics.writeText(temporary, JSON.stringify(data));
+    });
   }
   static async timedCapturePath(): Promise<string> {
     if (DeveloperDiagnostics.timedDeadline > 0) { throw new Error(t('请先停止诊断日志采集。')); }
@@ -359,15 +364,11 @@ export class DeveloperDiagnostics {
     if (await fs.access(path)) { if (await fs.access(previous)) { await fs.unlink(previous); } await fs.rename(path, previous); }
     DeveloperDiagnostics.journalBytes = 0;
   }
-  private static async writeAll(fd: number, text: string): Promise<number> {
+  private static async writeText(path: string, text: string, append: boolean = false): Promise<number> {
     const bytes = new util.TextEncoder().encodeInto(text);
-    let written = 0;
-    while (written < bytes.byteLength) {
-      const count = await fs.write(fd, bytes.buffer.slice(written));
-      if (count <= 0) { throw new Error('Diagnostic file write did not complete.'); }
-      written += count;
-    }
-    return written;
+    const mode = fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | (append ? fs.OpenMode.APPEND : fs.OpenMode.TRUNC);
+    await withOpenFile(path, mode, (fd) => writeAll(fd, bytes, 'Diagnostic file write did not complete.'));
+    return bytes.byteLength;
   }
   static flush(): void {
     if (Diagnostics.session === DeveloperDiagnostics.timedSession) { DeveloperDiagnostics.recordTimedEntry(); return; }
@@ -379,8 +380,7 @@ export class DeveloperDiagnostics {
     const text = JSON.stringify({ type: 'statistics', capture: snapshot }) + '\n' + events.map((event: PerfEvent) => JSON.stringify(event)).join('\n') + '\n';
     DeveloperDiagnostics.writing = DeveloperDiagnostics.writing.then(async () => {
       if (DeveloperDiagnostics.journalSession !== session || DeveloperDiagnostics.journalBytes + text.length > 4 * 1024 * 1024) { await DeveloperDiagnostics.rotate(); }
-      const file = await fs.open(DeveloperDiagnostics.path(), fs.OpenMode.CREATE | fs.OpenMode.APPEND | fs.OpenMode.WRITE_ONLY);
-      try { DeveloperDiagnostics.journalBytes += await DeveloperDiagnostics.writeAll(file.fd, text); } finally { await fs.close(file); }
+      DeveloperDiagnostics.journalBytes += await DeveloperDiagnostics.writeText(DeveloperDiagnostics.path(), text, true);
       DeveloperDiagnostics.journalSession = session; DeveloperDiagnostics.journalSequence = sequence;
     }).catch((error: Error) => DeveloperDiagnostics.fail(6, error)).finally(() => { DeveloperDiagnostics.journalBusy = false; });
   }
@@ -417,8 +417,7 @@ export class DeveloperDiagnostics {
       }),
       displayTimeUnit: 'ms', journal: await DeveloperDiagnostics.readJournal(false), previousJournal: await DeveloperDiagnostics.readJournal(true) };
     const path = context.cacheDir + '/tinybot-performance.json';
-    const file = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
-    try { await DeveloperDiagnostics.writeAll(file.fd, JSON.stringify(data)); } finally { await fs.close(file); }
+    await DeveloperDiagnostics.writeText(path, JSON.stringify(data));
     return path;
   }
   static async clear(): Promise<void> {

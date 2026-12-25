@@ -1,3 +1,5 @@
+import { Diagnostics } from '../model/Diagnostics';
+import { showNotice } from '../common/Toast';
 import { ExperiencePlan, experiencePlan } from '../services/ExperiencePlan';
 import { ResponseRating } from '../model/ExperienceReport';
 import { chevronGlyph } from '../common/Chevron';
@@ -447,7 +449,7 @@ export struct MessageBubble {
     } catch (_) {
       if (request === this.copySequence) {
         this.copiedId = '';
-        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本选择复制。") });
+        showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本选择复制。") });
       }
       return;
     }
@@ -458,7 +460,7 @@ export struct MessageBubble {
       this.copiedId = id;
       this.copyTimer = setTimeout(() => { this.copiedId = ''; }, 1500);
     } else {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("已复制") });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t("已复制") });
     }
   }
 
@@ -485,12 +487,17 @@ export struct MessageBubble {
 
   private previewAnchorVisible(): boolean {
     if (!this.previewAnchorId || this.previewZoomed) { return false; }
-    const components = this.getUIContext().getComponentUtils();
-    const image = components.getRectangleById(this.previewAnchorId);
-    const list = components.getRectangleById('message-list');
-    return !!image && !!list && image.size.width > 0 && image.size.height > 0 && list.size.width > 0 && list.size.height > 0 &&
-      image.windowOffset.x < list.windowOffset.x + list.size.width && image.windowOffset.x + image.size.width > list.windowOffset.x &&
-      image.windowOffset.y < list.windowOffset.y + list.size.height && image.windowOffset.y + image.size.height > list.windowOffset.y;
+    try {
+      const components = this.getUIContext().getComponentUtils();
+      const image = components.getRectangleById(this.previewAnchorId);
+      const list = components.getRectangleById('message-list');
+      return !!image && !!list && image.size.width > 0 && image.size.height > 0 && list.size.width > 0 && list.size.height > 0 &&
+        image.windowOffset.x < list.windowOffset.x + list.size.width && image.windowOffset.x + image.size.width > list.windowOffset.x &&
+        image.windowOffset.y < list.windowOffset.y + list.size.height && image.windowOffset.y + image.size.height > list.windowOffset.y;
+    } catch (error) {
+      Diagnostics.log('warn', 'navigation', 'preview_measure_failed', undefined, error as Error);
+      return false;
+    }
   }
 
   private closePreview(): void {
@@ -617,7 +624,7 @@ export struct MessageBubble {
   private rateAnswer(id: string, rating: ResponseRating): void {
     try { this.experience.rate(id, rating); }
     catch (error) {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
         message: t('无法保存回答评价：{0}', [(error as Error).message]) });
     }
   }

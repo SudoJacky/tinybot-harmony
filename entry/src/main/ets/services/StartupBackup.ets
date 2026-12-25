@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -42,8 +43,6 @@ export class StartupBackup {
   }
   finish(): void { this.save('done'); }
   private save(value: string): void {
-    const previous = this.store.getSync('startupBackupState', '');
-    try { this.store.putSync('startupBackupState', value); this.store.flushSync(); }
-    catch (error) { this.store.putSync('startupBackupState', previous); throw error as Error; }
+    savePreference(this.store, 'startupBackupState', value);
   }
 }

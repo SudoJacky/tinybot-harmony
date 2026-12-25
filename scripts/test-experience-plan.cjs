@@ -2,13 +2,15 @@ const assert = require('node:assert/strict');
 const { createEtsLoader } = require('./arkts-test.cjs');
 let data = {}, fail = false, version = '1.4.0';
 const store = {
+  hasSync: key => Object.hasOwn(data, key),
   getSync: (key, fallback) => data[key] ?? fallback,
   getAllSync: () => ({ ...data }), clearSync: () => { data = {}; }, deleteSync: key => { delete data[key]; },
   putSync: (key, value) => { data[key] = value; },
   flushSync() { if (fail) throw Error('disk full'); }
 };
+let schedule = setTimeout;
 const load = createEtsLoader({
-  decorators: true, globals: { console, setTimeout, clearTimeout },
+  decorators: true, globals: { console, setTimeout: (...args) => schedule(...args), clearTimeout },
   kits: {
     '@kit.ArkTS': { util: { generateRandomUUID: require('node:crypto').randomUUID } },
     '@kit.ArkData': { preferences: { getPreferencesSync: () => store } },
@@ -431,6 +433,17 @@ async function deliveryChecks() {
   assert.equal(requests,1);
   assert.equal(busy.error,'');
   assert.deepEqual(data,{plan:'off'});
+  // Drive the real retry callbacks independently of host load and timer resolution.
+  const timers = [];
+  schedule = (callback, delay) => timers.push({ callback, delay });
+  const retry = async expectedDelay => {
+    await tick();
+    assert.equal(timers.length, 1);
+    const { callback, delay } = timers.shift();
+    assert.equal(delay, expectedDelay);
+    callback();
+    await tick();
+  };
   const backoff = new ExperiencePlan();
   const retries=[];
   backoff.initialize({},async(body,key)=>{
@@ -439,7 +452,7 @@ async function deliveryChecks() {
   });
   backoff.decide(true);
   backoff.begin()('stopped',turn,undefined,metrics);
-  await new Promise(resolve=>setTimeout(resolve,30));
+  await retry(5);
   assert.equal(retries.length,2);
   assert.equal(retries[0],retries[1]);
   backoff.suspend();
@@ -467,7 +480,9 @@ async function deliveryChecks() {
     assert.equal(silent.error, '');
     assert.ok(!silent.uploadError);
     silent.rate(metrics.answerId, 'good');
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await retry(1);
+    await retry(1);
+    assert.equal(timers.length, 0);
     assert.deepEqual(failures, [403, 503]);
     assert.equal(silent.error, '');
     assert.ok(!silent.uploadError);
@@ -477,6 +492,7 @@ async function deliveryChecks() {
     assert.equal(attempts, 5);
   } finally {
     silent.suspend();
+    schedule = setTimeout;
     Diagnostics.log = log;
   }
   console.log('PASS rejected uploads and exhausted retries only log diagnostics and allow later uploads.');

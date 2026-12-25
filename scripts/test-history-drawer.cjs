@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Build first. Exercise the emitted drawer animation lifecycle and inactive render branch.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
@@ -11,7 +12,7 @@ function probe(file, name, methods, globals = {}) {
   const cls = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === name);
   const selected = cls.members.filter(n => methods.includes(n.name?.getText(tree)));
   assert.equal(selected.length, methods.length);
-  const context = { exports: {}, ...globals };
+  const context = { showNotice, exports: {}, ...globals };
   vm.runInNewContext(compileScript('class Probe {' + selected.map(n => n.getText(tree)).join('\n') + '} exports.Probe = Probe;'), context);
   return context.exports.Probe;
 }

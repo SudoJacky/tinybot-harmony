@@ -1,3 +1,5 @@
+import { tryCleanup } from './ResourceCleanup';
+import { removeIfPresent } from './StorageAccess';
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -53,7 +55,10 @@ export class DeviceAssets {
         await copyFileBytes(source, directory + '/' + temp);
         if (await new NativeWorkspaceFiles(directory).binaryVersion(temp) !== digest) { throw new Error('Device asset changed during publication'); }
         await fs.rename(directory + '/' + temp, directory + '/' + name);
-      } finally { if (await fs.access(directory + '/' + temp)) { await fs.unlink(directory + '/' + temp); } }
+      } catch (error) {
+        await tryCleanup(() => removeIfPresent(directory + '/' + temp));
+        throw error as Error;
+      }
     }
     const after = await fs.lstat(source);
     if (before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs || before.size !== after.size || Number(before.mtime) !== Number(after.mtime)) {
@@ -195,7 +200,9 @@ export class DeviceAssets {
       }
       await db.commit(updates);
       return count;
-    } finally { if (connected) { await fs.disconnectDfs(device); } }
+    } finally {
+      if (connected) { await tryCleanup(() => fs.disconnectDfs(device)); }
+    }
   }
 
   async prune(origin: string, assets: DeviceAsset[]): Promise<void> {

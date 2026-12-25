@@ -1,7 +1,7 @@
 import { image } from '@kit.ImageKit';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { HandwriteComponent, HandwriteController, HiddenConfig, HiddenToolType, PenType } from '@kit.Penkit';
 import { ApiLevel } from '../common/ApiLevel';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -53,7 +53,10 @@ export struct DrawingBoard {
   // than evaluating the missing enum; the canvas, controller and export are all API 20 safe.
   private hiddenTools(): HiddenConfig | undefined {
     if (!ApiLevel.drawingTools) { return undefined; }
-    return { hiddenOptionalTools: [HiddenToolType.MOSAIC, HiddenToolType.LASER] };
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      return { hiddenOptionalTools: [HiddenToolType.MOSAIC, HiddenToolType.LASER] };
+    }
+    return undefined;
   }
   private initialize(): void {
     if (!this.controller) { return; }

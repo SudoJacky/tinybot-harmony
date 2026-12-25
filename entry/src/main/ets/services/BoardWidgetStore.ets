@@ -1,9 +1,13 @@
+import { Diagnostics } from '../model/Diagnostics';
+import { tryCleanupSync, withCleanup, withCleanupSync } from './ResourceCleanup';
+import { useFile } from './StorageAccess';
 import { BoardWidgetSize, boardWidgetHeight } from '../model/HomePanel';
 import { ChoiceTarget, StoredChoice } from '../model/WidgetChoice';
 import { image } from '@kit.ImageKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
+import { writeAllSync } from './FileWrite';
 import { formBindingData, formInfo, formProvider } from '@kit.FormKit';
 
 export interface WidgetSelection {
@@ -25,6 +29,11 @@ interface StoredWidgetInstance { id: string; size?: BoardWidgetSize; frameHeight
 const FILE_EXISTS = 13900015;
 const DIRECTORY_NOT_EMPTY = 13900032;
 export function formIdValid(id: string): boolean { return /^\d{1,20}$/.test(id); }
+// Once an image has been handed to the launcher, a close error cannot undo publication.
+export function releaseWidgetFile(file?: fs.File): void {
+  if (file) { tryCleanupSync(() => fs.closeSync(file)); }
+}
+
 export class BoardWidgetStore {
   readonly root: string;
   constructor(filesDir: string) { this.root = filesDir + '/board-widgets'; }
@@ -43,12 +52,16 @@ export class BoardWidgetStore {
     }
   }
   private write(path: string, value: Object): void {
+    const bytes = new util.TextEncoder().encodeInto(JSON.stringify(value));
     const temp = path + '.' + util.generateRandomUUID();
+    const file = fs.openSync(temp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
     try {
-      const file = fs.openSync(temp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
-      try { fs.writeSync(file.fd, JSON.stringify(value)); } finally { fs.closeSync(file); }
+      withCleanupSync(() => writeAllSync(file.fd, bytes), () => fs.closeSync(file));
       fs.renameSync(temp, path);
-    } finally { if (fs.accessSync(temp)) { fs.unlinkSync(temp); } }
+    } catch (error) {
+      tryCleanupSync(() => fs.unlinkSync(temp));
+      throw error as Error;
+    }
   }
   create(id: string, size: BoardWidgetSize, width: number = 0, height: number = 0, interactive: boolean = false): void {
     const dir = this.dir(id);
@@ -58,13 +71,19 @@ export class BoardWidgetStore {
     // Renaming a complete directory cannot replace another process's nonempty state directory.
     const staged = dir + '/.init-' + util.generateRandomUUID();
     fs.mkdirSync(staged);
+    let published = false;
     try {
       this.write(staged + '/binding', { id: id, size: size, interactive: interactive, frameHeight: boardWidgetHeight(size, width, height) } as WidgetInstance);
-      try { fs.renameSync(staged, dir + '/state'); } catch (error) {
+      try {
+        fs.renameSync(staged, dir + '/state');
+        published = true;
+      } catch (error) {
         const code = (error as BusinessError).code;
         if ((code !== FILE_EXISTS && code !== DIRECTORY_NOT_EMPTY) || !fs.accessSync(dir + '/state/binding')) { throw error as Error; }
       }
-    } finally { if (fs.accessSync(staged)) { fs.rmdirSync(staged); } }
+    } finally {
+      if (!published) { tryCleanupSync(() => fs.rmdirSync(staged)); }
+    }
   }
   ids(): string[] { return fs.accessSync(this.root) ? fs.listFileSync(this.root).filter(formIdValid) : []; }
   async published(id: string): Promise<WidgetInstance> {
@@ -85,7 +104,7 @@ export class BoardWidgetStore {
   bind(id: string, selection: WidgetSelection): void {
     const instance = this.get(id); instance.selection = selection;
     this.write(this.bindingPath(id), instance);
-    this.prune(id, selection.token);
+    tryCleanupSync(() => this.prune(id, selection.token));
   }
   async bindAndShow(id: string, selection: WidgetSelection, content: WidgetContent): Promise<void> {
     const previous = this.get(id), dir = this.dir(id);
@@ -95,13 +114,17 @@ export class BoardWidgetStore {
     try {
       await this.publish(id, content);
     } catch (error) {
-      if (this.current(id, selection.token)) {
-        this.write(this.bindingPath(id), previous);
-        this.prune(id, previous.selection?.token || '');
-      }
+      try {
+        if (this.current(id, selection.token)) {
+          this.write(this.bindingPath(id), previous);
+          tryCleanupSync(() => this.prune(id, previous.selection?.token || ''));
+        }
+      } catch (rollback) { Diagnostics.log('error', 'widget', 'rollback_failed', undefined, rollback as Error); }
       throw error as Error;
     }
-    if (this.current(id, selection.token)) { this.prune(id, selection.token); }
+    tryCleanupSync(() => {
+      if (this.current(id, selection.token)) { this.prune(id, selection.token); }
+    });
   }
   private prune(id: string, keep: string): void {
     const dir = this.dir(id);
@@ -131,13 +154,14 @@ export class BoardWidgetStore {
     const path = this.imagePath(id, name);
     const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
     try {
-      const packer = image.createImagePacker();
-      try { await packer.packToFile(pixel, file.fd, { format: 'image/jpeg', quality: 90 }); }
-      finally { await packer.release(); }
+      await useFile(file, async (fd) => {
+        const packer = image.createImagePacker();
+        await withCleanup(() => packer.packToFile(pixel, fd, { format: 'image/jpeg', quality: 90 }), () => packer.release());
+      });
     } catch (error) {
-      if (fs.accessSync(path)) { fs.unlinkSync(path); }
+      tryCleanupSync(() => fs.unlinkSync(path));
       throw error as Error;
-    } finally { fs.closeSync(file); }
+    }
     return name;
   }
   async show(id: string, token: string, data: WidgetContent, status: string = ''): Promise<void> {
@@ -149,7 +173,7 @@ export class BoardWidgetStore {
     const keep = [data.imageName, ...(data.choices || []).map((c: StoredChoice) => c.picture)];
     for (const name of [previous?.imageName || '', ...(previous?.choices || []).map((c: StoredChoice) => c.picture)]) {
       if (name && !keep.includes(name)) {
-        const old = this.imagePath(id, name); if (fs.accessSync(old)) { fs.unlinkSync(old); }
+        tryCleanupSync(() => this.discardImage(id, name));
       }
     }
   }
@@ -162,7 +186,7 @@ export class BoardWidgetStore {
   private async publish(id: string, content: WidgetContent, status: string = '', target: string = id): Promise<void> {
     const binding = this.bindingData(id, content, status);
     try { await formProvider.updateForm(target, binding.data); }
-    finally { if (binding.file) { fs.closeSync(binding.file); } }
+    finally { releaseWidgetFile(binding.file); }
   }
   bindingData(id: string, content?: WidgetContent, status: string = ''): WidgetData {
     const files: Record<string, number> = {};
@@ -171,12 +195,17 @@ export class BoardWidgetStore {
       file = fs.openSync(this.imagePath(id, content.imageName), fs.OpenMode.READ_ONLY);
       files[content.imageName] = file.fd;
     }
-    const data = formBindingData.createFormBindingData({ widgetId: id, title: content?.title || '',
-      line1: content?.lines[0] || '', line2: content?.lines[1] || '', line3: content?.lines[2] || '',
-      picture: content?.imageName || '', targets: widgetTargets(content), openToRefresh: content?.openToRefresh ?? !content?.imageName,
-      inlineRefresh: content?.inlineRefresh || false, editor: content?.editor ?? !!content?.imageName,
-      choiceError: status, status: status || widgetStatus(content), formImages: files });
-    return { data: data, file: file };
+    try {
+      const data = formBindingData.createFormBindingData({ widgetId: id, title: content?.title || '',
+        line1: content?.lines[0] || '', line2: content?.lines[1] || '', line3: content?.lines[2] || '',
+        picture: content?.imageName || '', targets: widgetTargets(content), openToRefresh: content?.openToRefresh ?? !content?.imageName,
+        inlineRefresh: content?.inlineRefresh || false, editor: content?.editor ?? !!content?.imageName,
+        choiceError: status, status: status || widgetStatus(content), formImages: files });
+      return { data: data, file: file };
+    } catch (error) {
+      releaseWidgetFile(file);
+      throw error as Error;
+    }
   }
 }
 interface WidgetData { data: formBindingData.FormBindingData; file?: fs.File; }

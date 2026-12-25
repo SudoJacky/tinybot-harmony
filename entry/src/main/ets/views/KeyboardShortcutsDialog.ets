@@ -1,8 +1,25 @@
+import { ColorMetrics } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { Diagnostics } from '../model/Diagnostics';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { keycap } from '../common/Keycap';
 import { ShortcutGroup, ShortcutHint, shortcutGroups } from '../common/KeyboardShortcuts';
 import { Font, Space } from '../common/Theme';
 import { t } from '../model/I18n';
+
+class ShortcutScrollStyle implements AttributeModifier<ScrollAttribute> {
+  applyNormalAttribute(scroll: ScrollAttribute): void {
+    const divider = $r('app.color.divider');
+    if (deviceInfo.sdkApiVersion >= 22) {
+      scroll.scrollBarColor(divider);
+      return;
+    }
+    // On API 20–21 only concrete colors are supported. Keep the system default if resolution fails.
+    try { scroll.scrollBarColor(ColorMetrics.resourceColor(divider).color); }
+    catch (error) { Diagnostics.log('warn', 'appearance', 'scrollbar_color_failed', undefined, error as Error); }
+  }
+}
+const shortcutScrollStyle = new ShortcutScrollStyle();
 
 @CustomDialog
 export struct KeyboardShortcutsDialog {
@@ -66,7 +83,8 @@ export struct KeyboardShortcutsDialog {
           }, (group: ShortcutGroup) => group.category + ':' + group.shortcuts.map((item) => item.chord).join(','))
         }.width('100%').padding({ right: Space.lg })
       }.id('keyboard-shortcuts-list').width('100%').layoutWeight(1).align(Alignment.TopStart)
-        .scrollBar(BarState.Auto).scrollBarWidth(5).scrollBarColor($r('app.color.divider')).edgeEffect(EdgeEffect.None)
+        .scrollBar(BarState.Auto).scrollBarWidth(5)
+        .attributeModifier(shortcutScrollStyle).edgeEffect(EdgeEffect.None)
     }.id('keyboard-shortcuts-dialog').width('100%').height(560).constraintSize({ maxHeight: '84%' })
       .padding({ left: 20, right: 20, top: Space.md, bottom: Space.md })
   }

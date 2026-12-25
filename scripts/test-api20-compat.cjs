@@ -13,7 +13,7 @@ const http = {
   HttpDataType: { STRING: 'string', ARRAY_BUFFER: 'buffer' },
   InterceptorType: { REDIRECTION: 'redirect' },
   HttpInterceptorChain: class {
-    addChain(items) { assert.equal(items.length, 1); return true; }
+    addChain(items) { assert.equal(items.length, 1); assert.equal(items[0].interceptorType, 'redirect'); return true; }
     apply() { interceptorChains++; return true; }
   },
   createHttp: () => ({ destroy() { aborted++; }, async request(url, options) {
@@ -80,15 +80,48 @@ function load(name) {
 // Module-level API level snapshots must be rebuilt when the simulated system changes.
 const atApi = sdk => { deviceSdk = sdk; cache.clear(); };
 
+function shortcutScrollBar() {
+  const source = fs.readFileSync(path.join(root, 'views/KeyboardShortcutsDialog.ets'), 'utf8');
+  const exports = {}, divider = { id: 'app.color.divider' }, errors = [];
+  let current, reads = 0;
+  const ui = { ColorMetrics: { resourceColor: resource => {
+    reads++; assert.equal(resource, divider);
+    if (!current) throw Error('theme unavailable');
+    return { color: current };
+  } } };
+  vm.runInNewContext(compile(source.split('@CustomDialog')[0] + '\nexport { shortcutScrollStyle };'), {
+    exports, $r: name => { assert.equal(name, divider.id); return divider; },
+    require: id => id === '@kit.ArkUI' ? ui : id === '../model/Diagnostics' ?
+      { Diagnostics: { log: (_, _module, event) => errors.push(event) } } : kits[id]
+  });
+  const scroll = { scrollBarColor: value => { scroll.value = value; } };
+  for (const scheme of ['base', 'dark']) {
+    const colors = JSON.parse(fs.readFileSync(path.join(root, '../resources', scheme, 'element/color.json'), 'utf8'));
+    current = colors.color.find(item => item.name === 'divider').value;
+    for (const sdk of [20, 21, 22, 26]) {
+      deviceSdk = sdk;
+      const before = reads;
+      exports.shortcutScrollStyle.applyNormalAttribute(scroll);
+      assert.equal(scroll.value, sdk < 22 ? current : divider);
+      assert.equal(reads - before, sdk < 22 ? 1 : 0);
+    }
+  }
+  current = undefined; deviceSdk = 20; scroll.value = undefined;
+  exports.shortcutScrollStyle.applyNormalAttribute(scroll);
+  assert.equal(scroll.value, undefined);
+  assert.deepEqual(errors, ['scrollbar_color_failed']);
+  console.log('PASS light and dark shortcut scrollbars resolve theme resources only on API 20 and 21');
+}
+
 async function main() {
+  shortcutScrollBar();
   // --- ApiLevel ---------------------------------------------------------------------------
-  for (const [sdk, expected] of [[20, [false, false, false, false]], [22, [false, false, false, false]],
-    [23, [false, true, true, false]], [26, [true, true, true, true]]]) {
+  for (const sdk of [20, 22, 23, 26]) {
     atApi(sdk);
     const { ApiLevel } = load('common/ApiLevel');
     assert.equal(ApiLevel.sdk, sdk);
-    assert.deepEqual([ApiLevel.material, ApiLevel.redirectLimit, ApiLevel.pdfTextContent, ApiLevel.drawingTools], expected,
-      'Capability gates at API ' + sdk);
+    assert.equal(ApiLevel.material, sdk >= 26);
+    assert.equal(ApiLevel.drawingTools, sdk >= 26);
   }
 
   // --- CompatHttp -------------------------------------------------------------------------
@@ -120,6 +153,32 @@ async function main() {
   assert.equal(response.status, 302); assert.equal(response.header.Location, '/next');
   assert.equal(interceptorChains, 1, 'Hop validation installs the redirect interceptor');
   assert.equal(httpCalls[0].options.maxRedirects, undefined, 'The interceptor path leaves maxRedirects unset');
+
+  // Gate the actual transport, including the API 22/23 boundary.
+  atApi(23);
+  CompatHttp = load('services/CompatHttp').CompatHttp;
+  httpCalls = [];
+  await CompatHttp.request(spec());
+  assert.equal(httpCalls[0].options.maxRedirects, 0);
+  const beforeAbort = aborted;
+  await assert.rejects(CompatHttp.request(spec(), close => { close(); throw Error('registration failed'); }), /registration failed/);
+  assert.equal(aborted, beforeAbort + 1, 'Abort and cleanup share one close');
+  const beforeRegistration = aborted;
+  await assert.rejects(CompatHttp.request(spec(), () => { throw Error('registration failed'); }), /registration failed/);
+  assert.equal(aborted, beforeRegistration + 1, 'Failed registration must release the request');
+  const beforeInterceptor = aborted, apply = http.HttpInterceptorChain.prototype.apply;
+  try {
+    http.HttpInterceptorChain.prototype.apply = () => false;
+    await assert.rejects(CompatHttp.request(spec({ redirect: 'return' })), /重定向校验/);
+    assert.equal(aborted, beforeInterceptor + 1);
+    assert.equal(httpCalls.length, 1, 'Never send a request when redirect control could not be installed');
+  } finally { http.HttpInterceptorChain.prototype.apply = apply; }
+  atApi(22);
+  rcpCalls = []; httpCalls = [];
+  rcpResponse = { statusCode: 200, headers: {}, body: new ArrayBuffer(0) };
+  await load('services/CompatHttp').CompatHttp.request(spec());
+  assert.equal(httpCalls.length, 0);
+  assert.equal(rcpCalls[0].requestConfiguration.transfer.autoRedirect, false);
 
   // API 20 cannot stop http redirects, so rcp carries the request with autoRedirect off.
   httpCalls = []; rcpCalls = []; rcpRequests = []; rcpClosed = 0;
@@ -156,6 +215,24 @@ async function main() {
   await CompatHttp.request(spec(), abort => { registeredAbort = abort; });
   assert.equal(typeof registeredAbort, 'function', 'Cancellation can end the exchange');
   assert.equal(rcpClosed, 1);
+
+  const createSession = rcp.createSession, initialCloses = rcpClosed, initialCancels = rcpCancelled;
+  try {
+    rcp.createSession = options => {
+      const session = createSession(options), { cancel, close } = session;
+      session.cancel = () => { cancel(); throw Error('cancel failed'); };
+      session.close = () => { close(); throw Error('close failed'); };
+      return session;
+    };
+    await assert.rejects(CompatHttp.request(spec(), () => { throw Error('failed to register'); }), /failed to register/);
+    assert.equal(rcpCancelled, initialCancels + 1);
+    assert.equal(rcpClosed, initialCloses + 1);
+    const settled = [];
+    CompatHttp.request(spec()).then(result => settled.push(result.status), error => settled.push(error.message));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(settled, [200], 'a close failure cannot prevent delivery of a completed response');
+    assert.equal(rcpClosed, initialCloses + 2);
+  } finally { rcp.createSession = createSession; }
 
   // Completed responses keep the handler contract on API 20.
   const seen = [];
@@ -318,6 +395,10 @@ async function main() {
   await assert.rejects(load('services/DocumentText').pdfText('/tmp/a.pdf', undefined, true), /此设备不支持强制 OCR/,
     'Explicit OCR fails clearly on devices without OCR even when a text layer exists');
 
+  atApi(23);
+  assert.match(await load('services/DocumentText').pdfText('/tmp/a.pdf'), /High version text/);
+  atApi(22);
+  assert.match(await load('services/DocumentText').pdfText('/tmp/a.pdf'), /object text/);
   pages.length = 0;
   pages.push({ objects: [{ type: 1, text: '第一行' }, { type: 3, text: 'ignored' }, { type: 1, text: 'second line' }], released: 0 });
   atApi(20);

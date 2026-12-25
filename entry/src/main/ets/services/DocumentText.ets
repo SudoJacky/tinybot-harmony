@@ -1,6 +1,6 @@
 import { t } from '../model/I18n';
 import { pdfService } from '@kit.PDFKit';
-import { ApiLevel } from '../common/ApiLevel';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { Cancellation } from './Cancellation';
 
 // PDFKit is a separate system module. On HarmonyOS 6.0.0(20) it is not installed at all, so the
@@ -29,7 +29,7 @@ export function assertPdfTextAvailable(): void {
 // that method, the graphics-object listing (5.0.0(12)) exposes the same text runs through
 // TextObject.text, so extraction keeps working instead of returning an empty page.
 function pageText(page: pdfService.PdfPage): string {
-  if (ApiLevel.pdfTextContent) { return page.getTextContent(); }
+  if (deviceInfo.sdkApiVersion >= 23) { return page.getTextContent(); }
   const lines: string[] = [];
   for (const object of page.getGraphicsObjects()) {
     if (object.type !== pdfService.GraphicsObjectType.OBJECT_TEXT) { continue; }

@@ -1,3 +1,4 @@
+import { withOpenFile, withTemporaryFile } from './StorageAccess';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { fileIo as fs, fileShare, fileUri } from '@kit.CoreFileKit';
@@ -33,25 +34,26 @@ function validPath(path: string): boolean {
     !path.split('/').some((part: string) => !part || part === '.' || part === '..');
 }
 
+function readLinuxFile<T>(path: string, read: (fd: number) => Promise<T>): Promise<T> {
+  return withOpenFile(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK, read);
+}
+
 async function readJson(path: string, limit?: number): Promise<string | undefined> {
   if (!await fs.access(path)) { return undefined; }
-  const file = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);
-  try {
-    const bytes = await readBounded(file.fd, limit ?? (await fs.stat(file.fd)).size);
+  return readLinuxFile(path, async (source) => {
+    const bytes = await readBounded(source, limit ?? (await fs.stat(source)).size);
     return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(new Uint8Array(bytes));
-  } finally { await fs.close(file); }
+  });
 }
 
 async function replace(path: string, write: (temporary: string) => Promise<void>,
   publish?: (commit: () => Promise<void>) => Promise<void>): Promise<void> {
   const temporary = path + '.' + util.generateRandomUUID() + '.tmp';
-  try {
-    await write(temporary);
-    if (publish) { await publish(() => fs.rename(temporary, path)); }
-    else { await fs.rename(temporary, path); }
-  } finally {
-    if (await fs.access(temporary)) { await fs.unlink(temporary); }
-  }
+  await withTemporaryFile(temporary, async (source) => {
+    await write(source);
+    if (publish) { await publish(() => fs.rename(source, path)); }
+    else { await fs.rename(source, path); }
+  });
 }
 
 async function replaceConfig(path: string, config: LinuxWorkspaceConfig): Promise<void> {
@@ -124,28 +126,24 @@ export class LinuxWorkspace {
 
   async packages(): Promise<LinuxPackageSnapshot | undefined> {
     if (!await fs.access(this.packagesPath)) { return undefined; }
-    const file = await fs.open(this.packagesPath, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);
-    try { return await this.packageHeader(file.fd); }
-    finally { await fs.close(file); }
+    return readLinuxFile(this.packagesPath, (fd) => this.packageHeader(fd));
   }
 
   async packageGraph(key: string, npm: boolean, signal: Cancellation): Promise<LinuxPackageGraph> {
-    const file = await fs.open(this.packagesPath, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);
-    try {
-      const snapshot = await this.packageHeader(file.fd);
+    return readLinuxFile(this.packagesPath, async (source) => {
+      const snapshot = await this.packageHeader(source);
       if (snapshot.key !== key) { throw new Error(t('依赖已更改，请重试。')); }
-      return await readPackageGraph(file.fd, PACKAGE_HEADER, snapshot, npm, signal);
-    } finally { await fs.close(file); }
+      return readPackageGraph(source, PACKAGE_HEADER, snapshot, npm, signal);
+    });
   }
 
   async packPackages(snapshot: LinuxPackageSnapshot, fd: number, offset: number, signal: Cancellation): Promise<void> {
-    const file = await fs.open(this.packagesPath, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);
-    try {
-      const current = await this.packageHeader(file.fd);
+    await readLinuxFile(this.packagesPath, async (source) => {
+      const current = await this.packageHeader(source);
       if (current.key !== snapshot.key || current.bytes !== snapshot.bytes) { throw new Error(t('依赖已更改，请重试。')); }
       if (current.bytes > (await fs.stat(fd)).size - offset) { throw new Error(t('依赖包超出可用空间。')); }
-      await copyLinuxBytes(file.fd, fd, PACKAGE_HEADER, offset, current.bytes, signal);
-    } finally { await fs.close(file); }
+      await copyLinuxBytes(source, fd, PACKAGE_HEADER, offset, current.bytes, signal);
+    });
   }
 
   async savePackages(source: number, size: number, packages: LinuxPackages, previous: string, signal: Cancellation): Promise<void> {
@@ -173,13 +171,12 @@ export class LinuxWorkspace {
     await withFileMutation(this.packagesPath, async () => {
       if (((await this.packages())?.key ?? '') !== previous) { throw new Error(t('依赖已更改，请重试。')); }
       await replace(this.packagesPath, async (temporary) => {
-        const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-        try {
-          await writeLinuxBytes(file.fd, header, 0);
+        await withOpenFile(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC, async (target) => {
+          await writeLinuxBytes(target, header, 0);
           signal.check();
-          await write(file.fd);
-          await fs.fsync(file.fd);
-        } finally { await fs.close(file); }
+          await write(target);
+          await fs.fsync(target);
+        });
         signal.check();
       });
     });
@@ -281,15 +278,14 @@ export class LinuxWorkspace {
 
   async packProject(fd: number, signal: Cancellation): Promise<number> {
     if (await fs.access(this.archivePath)) {
-      const file = await fs.open(this.archivePath, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW | fs.OpenMode.NONBLOCK);
-      try {
-        const info = await fs.stat(file.fd);
+      return readLinuxFile(this.archivePath, async (source) => {
+        const info = await fs.stat(source);
         if (!info.isFile() || info.size > (await fs.stat(fd)).size - LINUX_TREE_OFFSET) {
           throw new Error('The Linux project archive does not fit on the exchange disk');
         }
-        await copyLinuxBytes(file.fd, fd, 0, LINUX_TREE_OFFSET, info.size, signal);
+        await copyLinuxBytes(source, fd, 0, LINUX_TREE_OFFSET, info.size, signal);
         return info.size;
-      } finally { await fs.close(file); }
+      });
     }
     return this.packLegacyProject(fd, signal);
   }
@@ -329,11 +325,10 @@ export class LinuxWorkspace {
     }
     await this.preparePath();
     await replace(this.archivePath, async (temporary) => {
-      const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      try {
-        await copyLinuxBytes(source, file.fd, LINUX_TREE_OFFSET, 0, size, signal);
-        await fs.fsync(file.fd);
-      } finally { await fs.close(file); }
+      await withOpenFile(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC, async (target) => {
+        await copyLinuxBytes(source, target, LINUX_TREE_OFFSET, 0, size, signal);
+        await fs.fsync(target);
+      });
       signal.check();
     }, publishOutput);
     if (await fs.access(this.legacyPath)) { await fs.unlink(this.legacyPath); }

@@ -5,7 +5,7 @@ const root = path.resolve('entry/src/main/ets'), modules = new Map(), storage = 
 let disk = new Map(), working = new Map(), failFlush = false, failApply = false, deviceLevel = 0, levelReads = 0;
 let holdFlush;
 // The runtime API level decides whether the immersive-material module exists at all.
-let deviceSdk = 26;
+let deviceSdk = 26, versionChecks = 0;
 let deviceMaterialSupported = true, capabilityReads = 0;
 const store = { getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
   put: async (key, value) => working.set(key, value), async flush() {
@@ -19,7 +19,16 @@ const uiMaterial = { Material, ImmersiveMaterial, ImmersiveStyle: { THICK: 3, TH
   isImmersiveMaterialSupported: () => { capabilityReads++; return deviceMaterialSupported; },
   MaterialLevel: { EXQUISITE: 0, GENTLE: 1, SMOOTH: 2 }, getGlobalMaterialLevel: () => { levelReads++; return deviceLevel; } };
 const colorModes = { COLOR_MODE_DARK: 0, COLOR_MODE_LIGHT: 1, COLOR_MODE_NOT_SET: -1 };
-const kits = { '@kit.BasicServicesKit': { deviceInfo: { get sdkApiVersion() { return deviceSdk; } } },
+const kits = { '@kit.BasicServicesKit': { deviceInfo: {
+  get sdkApiVersion() { return deviceSdk; },
+  get distributionOSApiVersion() { return deviceSdk * 10000; },
+  apiAvailable(version) {
+    assert.ok(deviceSdk >= 26, 'Do not invoke API 26 availability checks on old devices');
+    assert.equal(version, '26.0.0');
+    versionChecks++;
+    return true;
+  }
+} },
   '@kit.ArkUI': { uiMaterial, ThemeControl: { setDefaultTheme: value => events.push(['theme', value]) } },
   '@kit.ArkData': { preferences: { getPreferencesSync: () => store } },
   '@kit.AbilityKit': { ConfigurationConstant: { ColorMode: colorModes } },
@@ -289,8 +298,17 @@ async function testAppearanceSelections() {
     assert.equal(capabilityReads, before, 'Importing a service cannot probe native UI capability before a window exists');
     deviceMaterialSupported = true;
     assert.equal(delayed.available, true, 'First UI use observes the ready native context');
-    assert.ok(delayed.control);
+    const control = delayed.control, accent = delayed.accentControl, empty = delayed.empty;
+    assert.ok(control && accent && empty);
+    const checks = versionChecks;
+    for (let i = 0; i < 100; i++) {
+      assert.equal(delayed.control, control);
+      assert.equal(delayed.accentControl, accent);
+      assert.equal(delayed.surface, empty);
+      assert.equal(delayed.menu, empty);
+    }
     assert.equal(capabilityReads, before + 1);
+    assert.equal(versionChecks, checks, 'Warm material getters must not parse the SDK version again');
   }
   console.log('PASS material support diagnostics distinguish API level, device rejection, construction failure and changed native result');
   console.log('PASS appearance: palette, persistence, rollback, material cache and plain controls on API 20 / unsupported API 26 devices');

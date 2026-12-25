@@ -18,7 +18,8 @@ const image = { id: 'drawing', name: 'Sketch.jpg', path: 'drawing.jpg', mime: 'i
 const attachmentPath = value => '/attachments/' + value.path;
 let painted;
 const uiImage = new Proxy({}, { get: (_, property) => value => { painted[property] = value; } });
-const scope = { exports: {}, Image: uiImage, ImageFit: { Cover: 'cover', Contain: 'contain' }, Radius: {},
+const previewErrors = [];
+const scope = { exports: {}, Diagnostics: { log: (...args) => previewErrors.push(args[2]) }, Image: uiImage, ImageFit: { Cover: 'cover', Contain: 'contain' }, Radius: {},
   Attachments: { path: attachmentPath }, TransitionEffect: { OPACITY: 'fade' },
   Motion: { medium: 220, fast: 160, desktop: 120, standard: 'standard' } };
 const previewMethods = ['imageAnchor', 'sharedImageId', 'preview', 'previewAnchorVisible', 'closePreview'];
@@ -89,6 +90,23 @@ for (const [strength, zoomed, y] of [[1, false, undefined], [1, false, 600], [1,
   assert.deepEqual(animations.splice(0).map(options => options.duration),
     strength === 0 ? [] : strength === 0.35 ? [120, 120] : [220, 160]);
 }
+for (const missing of ['message-list', 'thumbnail', 'components']) {
+  const preview = imagePreview(1);
+  preview.preview(image, 'message');
+  const ui = preview.getUIContext();
+  preview.getUIContext = () => ({ ...ui, getComponentUtils() {
+    if (missing === 'components') throw Error('detached');
+    return { getRectangleById(id) {
+      if ((id === 'message-list') === (missing === 'message-list')) throw Error('missing ' + id);
+      return ui.getComponentUtils().getRectangleById(id);
+    } };
+  } });
+  preview.closePreview();
+  assert.equal(preview.previewing, false);
+  assert.equal(preview.previewAnchorId, '');
+  assert.equal(animations.splice(0).at(-1).duration, 160);
+}
+assert.deepEqual(previewErrors, Array(3).fill('preview_measure_failed'));
 const thumbnails = imageCallbacks(composer, 'attachmentThumbnail');
 assert.equal(thumbnails.length, 1, 'Exercise the shared draft thumbnail');
 painted = {};

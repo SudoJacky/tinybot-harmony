@@ -1,11 +1,12 @@
 import { t } from '../model/I18n';
 import { common, Want } from '@kit.AbilityKit';
-import { fileIo as fs, picker, fileUri } from '@kit.CoreFileKit';
+import { picker, fileUri } from '@kit.CoreFileKit';
 import lazy { photoAccessHelper } from '@kit.MediaLibraryKit';
 import lazy { systemShare } from '@kit.ShareKit';
 import { util } from '@kit.ArkTS';
 import { Attachment, MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
-import { Attachments, AttachmentSource, readBounded, writeBytes } from './Attachments';
+import { Attachments, AttachmentSource } from './Attachments';
+import { readBoundedFile, writeBytes } from './FileBytes';
 import { exportMetadata, stampHtml, stampMarkdown } from '../model/ExportMetadata';
 
 export async function selectAttachments(context: common.UIAbilityContext, photo: boolean, maximum: number,
@@ -22,26 +23,21 @@ export async function selectAttachments(context: common.UIAbilityContext, photo:
 export async function exportFile(context: common.UIAbilityContext, source: string, name: string, aiAssisted: boolean = false): Promise<boolean> {
   const uris = await new picker.DocumentViewPicker(context).save({ newFileNames: [name] });
   if (!uris.length) { return false; }
-  const input = await fs.open(source, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-  try {
-    let bytes = await readBounded(input.fd, 20 * 1024 * 1024);
-    if (aiAssisted && /\.(md|markdown|html|htm)$/i.test(name)) {
-      const text = new util.TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decodeToString(new Uint8Array(bytes));
-      const metadata = exportMetadata(util.generateRandomUUID());
-      bytes = new util.TextEncoder().encodeInto(/\.html?$/i.test(name) ? stampHtml(text, metadata) : stampMarkdown(text, metadata)).buffer as ArrayBuffer;
-      if (bytes.byteLength > 20 * 1024 * 1024) { throw new Error(t('文件超出读取上限。')); }
-    }
-    await writeBytes(uris[0], bytes);
-    return true;
+  let bytes = await readBoundedFile(source, 20 * 1024 * 1024);
+  if (aiAssisted && /\.(md|markdown|html|htm)$/i.test(name)) {
+    const text = new util.TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decodeToString(new Uint8Array(bytes));
+    const metadata = exportMetadata(util.generateRandomUUID());
+    bytes = new util.TextEncoder().encodeInto(/\.html?$/i.test(name) ? stampHtml(text, metadata) : stampMarkdown(text, metadata)).buffer as ArrayBuffer;
+    if (bytes.byteLength > 20 * 1024 * 1024) { throw new Error(t('文件超出读取上限。')); }
   }
-  finally { await fs.close(input); }
+  await writeBytes(uris[0], bytes);
+  return true;
 }
 
 export async function shareFile(context: common.UIAbilityContext, source: string, name: string): Promise<void> {
   // Share a stable copy: changes to a workspace file after confirmation cannot change shared bytes.
   const path = context.cacheDir + '/' + util.generateRandomUUID() + '-' + name.replace(/[^a-zA-Z0-9._\u4e00-\u9fff-]/g, '_').slice(-100);
-  const input = await fs.open(source, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-  try { await writeBytes(path, await readBounded(input.fd, 20 * 1024 * 1024)); } finally { await fs.close(input); }
+  await writeBytes(path, await readBoundedFile(source, 20 * 1024 * 1024));
   const utd = /\.jpe?g$/i.test(name) ? 'general.jpeg' : /\.png$/i.test(name) ? 'general.png' :
     /\.md$/i.test(name) ? 'general.markdown' : /\.(txt|csv|json|log)$/i.test(name) ? 'general.plain-text' : 'general.file';
   await new systemShare.ShareController(new systemShare.SharedData({ utd: utd, uri: fileUri.getUriFromPath(path), title: name })).show(context, {});

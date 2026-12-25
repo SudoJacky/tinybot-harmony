@@ -655,6 +655,25 @@ async function main() {
   await assert.rejects(scheduled, { code: 'PERMISSION_DENIED' });
   assert.equal(jobs.length, beforeRevocation, 'A removed action cannot start after leaving the queue');
   assert.equal((await actions.list()).length, 0);
+  {
+    const io = platform['@kit.CoreFileKit'].fileIo, { fsync, truncate, close } = io;
+    const primary = Error('exchange flush failed');
+    let resets = 0, closes = 0;
+    try {
+      io.fsync = async fd => { if (fd.endsWith('/exchange')) throw primary; return fsync(fd); };
+      io.truncate = async (fd, length) => {
+        if (fd.endsWith('/exchange')) { resets++; throw Error('exchange reset failed'); }
+        return truncate(fd, length);
+      };
+      io.close = async file => {
+        if (file.fd.endsWith('/exchange')) { closes++; throw Error('exchange close failed'); }
+        return close(file);
+      };
+      await assert.rejects(exchangeTools.execute(call({ inputPath: 'in' }), new Cancellation()), error => error === primary);
+      assert.equal(resets, 1);
+      assert.equal(closes, 1);
+    } finally { io.fsync = fsync; io.truncate = truncate; io.close = close; }
+  }
   const scratchDisk = files.get(boots[0].dir + '/workspace');
   await exchangeTools.execute(call({ inputPath: 'in', outputPath: 'out' }), new Cancellation());
   assert.ok(scratchDisk);
@@ -1365,6 +1384,25 @@ async function main() {
 
   const { prepareLinuxImages } = load(path.join(root, 'services/LinuxAssets'));
   files.set(image, Buffer.alloc(0));
+  {
+    const io = platform['@kit.CoreFileKit'].fileIo, resources = context.resourceManager;
+    const { close, dup } = io, release = resources.closeRawFdSync;
+    const rawFailure = Error('raw release failed'), duplicateFailure = Error('dup failed');
+    let closes = 0, releases = 0;
+    try {
+      io.close = async () => { closes++; throw Error('secondary file close failure'); };
+      resources.closeRawFdSync = () => { releases++; throw rawFailure; };
+      await assert.rejects(prepareLinuxImages(context, new Cancellation()), error => error === rawFailure);
+      assert.equal(closes, 1, 'Close the duplicated image descriptor when releasing the raw asset fails');
+      io.dup = () => { throw duplicateFailure; };
+      await assert.rejects(prepareLinuxImages(context, new Cancellation()), error => error === duplicateFailure);
+      assert.equal(closes, 1);
+      assert.equal(releases, 2);
+      assert.equal(files.has(image + '.part'), false);
+    } finally {
+      io.close = close; io.dup = dup; resources.closeRawFdSync = release;
+    }
+  }
   assert.equal(await prepareLinuxImages(context, new Cancellation()), Buffer.byteLength('linux/root-v13-mcp.qcow2'));
   assert.equal(files.get(image).toString(), 'linux/root-v13-mcp.qcow2');
   installTime++;

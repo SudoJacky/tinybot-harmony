@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { compileModule } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
@@ -18,7 +19,7 @@ const end = source.indexOf('\n  private ', start + 1);
 const ui = {};
 const context = { requestAppReview: exported.requestAppReview, t: (text, values = []) => text.replace('{0}', values[0] ?? ''),
   Diagnostics: { log() {} },
-  $r: value => value, exports: ui };
+  showNotice, $r: value => value, exports: ui };
 vm.runInNewContext(compileModule('export class Probe {\n' + source.slice(start, end) + '\n}'), context);
 async function main() {
   const probe = new ui.Probe(); probe.appearance = { surface: 0 }; probe.ratingOpen = false;

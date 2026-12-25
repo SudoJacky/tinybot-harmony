@@ -2,6 +2,8 @@ import { drawing, text } from '@kit.ArkGraphics2D';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
+import { packImage } from './ImageEncoding';
+import { withCleanup } from './ResourceCleanup';
 import { Diagnostics } from '../model/Diagnostics';
 import { embedGeneratedImageXmp, generatedImageXmp } from '../model/GeneratedImageMetadata';
 import { ToolFailure } from '../model/ToolFailure';
@@ -52,32 +54,32 @@ function drawLabel(pixel: image.PixelMap, width: number, height: number): void {
 export async function labelGeneratedImage(bytes: Uint8Array, mime: string, id: string,
   cancellation: Cancellation): Promise<Uint8Array> {
   let stage = 'decode';
-  let source: image.ImageSource | undefined;
-  let pixel: image.PixelMap | undefined;
-  let packer: image.ImagePacker | undefined;
   try {
     cancellation.check();
     const data = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer :
       bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    source = image.createImageSource(data as ArrayBuffer);
-    const info = await source.getImageInfo();
-    const frameCount = await source.getFrameCount();
-    if (info.size.width * info.size.height > MAX_PIXELS || frameCount !== 1) {
-      throw new ToolFailure('INVALID_RESPONSE', 'The image service must return a single image within the pixel limit.', 'inspect_service');
-    }
-    cancellation.check();
-    pixel = await source.createPixelMap({ editable: true, desiredPixelFormat: image.PixelMapFormat.RGBA_8888 });
-    const size = (await pixel.getImageInfo()).size;
-    cancellation.check();
-    stage = 'draw';
-    drawLabel(pixel, size.width, size.height);
-    stage = 'encode';
-    packer = image.createImagePacker();
-    const packed = new Uint8Array(await packer.packToData(pixel, { format: mime, quality: 95 }));
-    cancellation.check();
-    stage = 'metadata';
-    const xmp = new util.TextEncoder().encodeInto(generatedImageXmp(id));
-    return embedGeneratedImageXmp(packed, mime, xmp, size.width, size.height);
+    const source = image.createImageSource(data as ArrayBuffer);
+    return await withCleanup(async () => {
+      const info = await source.getImageInfo();
+      const frameCount = await source.getFrameCount();
+      if (info.size.width * info.size.height > MAX_PIXELS || frameCount !== 1) {
+        throw new ToolFailure('INVALID_RESPONSE', 'The image service must return a single image within the pixel limit.', 'inspect_service');
+      }
+      cancellation.check();
+      const pixel = await source.createPixelMap({ editable: true, desiredPixelFormat: image.PixelMapFormat.RGBA_8888 });
+      return withCleanup(async () => {
+        const size = (await pixel.getImageInfo()).size;
+        cancellation.check();
+        stage = 'draw';
+        drawLabel(pixel, size.width, size.height);
+        stage = 'encode';
+        const packed = new Uint8Array(await packImage(pixel, mime, 95));
+        cancellation.check();
+        stage = 'metadata';
+        const xmp = new util.TextEncoder().encodeInto(generatedImageXmp(id));
+        return embedGeneratedImageXmp(packed, mime, xmp, size.width, size.height);
+      }, () => pixel.release());
+    }, () => source.release());
   } catch (error) {
     cancellation.check();
     const failure = error as BusinessError;
@@ -85,9 +87,5 @@ export async function labelGeneratedImage(bytes: Uint8Array, mime: string, id: s
     if (error instanceof ToolFailure) { throw error; }
     throw new ToolFailure('EXECUTION_FAILED', 'Could not apply the required AI label to the generated image.',
       'inspect_result_before_retry', { nativeCode: failure.code });
-  } finally {
-    if (packer) { await packer.release(); }
-    if (pixel) { await pixel.release(); }
-    if (source) { await source.release(); }
   }
 }

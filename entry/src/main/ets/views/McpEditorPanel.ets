@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
@@ -45,7 +46,7 @@ export struct McpEditorPanel {
         const target = await files.save({ newFileNames: ['mcp.json'] });
         if (!target.length) { return; }
         await writeBytes(target[0], new util.TextEncoder().encodeInto(template + '\n').buffer as ArrayBuffer);
-        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+        showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
           message: t('已导出模板，已隐藏凭据、启动参数和网址查询参数。') });
         return;
       }

@@ -2,11 +2,14 @@ import { copyData } from '../model/DataCopy';
 import { t } from '../model/I18n';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
+import { packImage } from './ImageEncoding';
 import { drawing } from '@kit.ArkGraphics2D';
 import { util } from '@kit.ArkTS';
 import { Attachment, validateAttachments } from '../model/Productivity';
 import { ModelMessage } from '../model/Agent';
 import { copyFileBytes, readBounded, writeBytes } from './FileBytes';
+import { tryCleanup, withCleanup } from './ResourceCleanup';
+import { withOpenFile } from './StorageAccess';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { NativeWorkspaceFiles } from './NativeWorkspaceFiles';
 import { attachmentContext } from '../model/AttachmentContext';
@@ -78,15 +81,14 @@ export class Attachments {
     return Attachments.saveJpeg(await Attachments.encodeSource(image.createImageSource(bytes.buffer as ArrayBuffer)), name);
   }
   private static async encodeSource(source: image.ImageSource): Promise<ArrayBuffer> {
-    try {
+    return withCleanup(async () => {
       const info = await source.getImageInfo();
       if (info.size.width * info.size.height > 80000000) { throw new Error(t("图片像素过大，请先缩小。")); }
       const scale = Math.min(1, 1600 / Math.max(info.size.width, info.size.height));
       const pixel = await source.createPixelMap({ desiredSize: {
         width: Math.max(1, Math.round(info.size.width * scale)), height: Math.max(1, Math.round(info.size.height * scale)) } });
-      try { return await Attachments.encodeImage(pixel); }
-      finally { await pixel.release(); }
-    } finally { await source.release(); }
+      return withCleanup(() => Attachments.encodeImage(pixel), () => pixel.release());
+    }, () => source.release());
   }
   static async saveImportedFile(bytes: ArrayBuffer, fileName: string, photo: boolean): Promise<Attachment | undefined> {
     const name = safeAttachmentName(fileName);
@@ -104,7 +106,7 @@ export class Attachments {
     const directory = Attachments.root + '/attachments/' + id;
     await fs.mkdir(directory, true);
     try { await writeBytes(Attachments.path(item), bytes); }
-    catch (error) { await fs.rmdir(directory); throw error as Error; }
+    catch (error) { await tryCleanup(() => fs.rmdir(directory)); throw error as Error; }
     return item;
   }
   static async discardImportedFile(item: Attachment): Promise<void> {
@@ -125,12 +127,12 @@ export class Attachments {
     const opaque = createEmptyPixel({ editable: true, pixelFormat: image.PixelMapFormat.RGBA_8888,
       alphaType: image.AlphaType.OPAQUE, size: {
         width: Math.max(1, Math.round(info.size.width * scale)), height: Math.max(1, Math.round(info.size.height * scale)) } });
-    try {
+    return withCleanup(async () => {
       // Pen Kit exports transparent ink; JPEG needs a solid background to keep black strokes visible.
       const canvas = new drawing.Canvas(opaque);
       canvas.drawColor(255, 255, 255, 255); canvas.drawImage(pixel, 0, 0);
-      return await Attachments.saveImage(opaque, t('手绘示意.jpg'));
-    } finally { await opaque.release(); }
+      return Attachments.saveImage(opaque, t('手绘示意.jpg'));
+    }, () => opaque.release());
   }
   private static async saveImage(pixel: image.PixelMap, name: string): Promise<Attachment> {
     return Attachments.saveJpeg(await Attachments.encodeImage(pixel), name);
@@ -139,10 +141,7 @@ export class Attachments {
     const info = await pixel.getImageInfo();
     const scale = Math.min(1, 1600 / Math.max(info.size.width, info.size.height));
     if (scale < 1) { await pixel.scale(scale, scale); }
-    const packer = image.createImagePacker();
-    let bytes: ArrayBuffer;
-    try { bytes = await packer.packToData(pixel, { format: 'image/jpeg', quality: 85 }); }
-    finally { await packer.release(); }
+    const bytes = await packImage(pixel, 'image/jpeg', 85);
     if (bytes.byteLength > MODEL_IMAGE_BYTES) { throw new Error(t('压缩后图片仍超过 4 MB。')); }
     return bytes;
   }
@@ -153,7 +152,10 @@ export class Attachments {
     const item: Attachment = { id: id, name: name, mime: 'image/jpeg', path: id + '.jpg', size: bytes.byteLength };
     const path = Attachments.path(item);
     try { await writeBytes(path, bytes); }
-    catch (error) { if (await fs.access(path)) { await fs.unlink(path); } throw error as Error; }
+    catch (error) {
+      await tryCleanup(async () => { if (await fs.access(path)) { await fs.unlink(path); } });
+      throw error as Error;
+    }
     return item;
   }
   // A batch belongs to the importer until every item is ready for the draft.
@@ -167,7 +169,7 @@ export class Attachments {
       if (!isCurrent()) { throw new Error(t('对话已切换，请在当前对话重新添加附件。')); }
       return items;
     } catch (error) {
-      for (const item of items) { await Attachments.discardImportedFile(item); }
+      for (const item of items) { await tryCleanup(() => Attachments.discardImportedFile(item)); }
       throw error as Error;
     }
   }
@@ -184,16 +186,15 @@ export class Attachments {
       try {
         const size = await copyFileBytes(uri, Attachments.root + '/' + relative);
         return { id: id, name: name, mime: documentMime(name), path: relative, size: size, original: true };
-      } catch (error) { await fs.rmdir(directory); throw error as Error; }
+      } catch (error) { await tryCleanup(() => fs.rmdir(directory)); throw error as Error; }
     }
-    const file = await fs.open(uri, fs.OpenMode.READ_ONLY);
-    try {
-      const stat = await fs.stat(file.fd);
+    const bytes = await withOpenFile(uri, fs.OpenMode.READ_ONLY, async (fd) => {
+      const stat = await fs.stat(fd);
       if (!stat.isFile()) { throw new Error(t('请选择普通文件。')); }
       if (stat.size > 20 * 1024 * 1024) { throw new Error(t('图片最多 20 MB。')); }
-      const bytes = await Attachments.encodeSource(image.createImageSource(file.fd));
-      return await Attachments.saveJpeg(bytes, name);
-    } finally { await fs.close(file); }
+      return Attachments.encodeSource(image.createImageSource(fd));
+    });
+    return Attachments.saveJpeg(bytes, name);
   }
   static async hydrate(messages: ModelMessage[], cancellation?: Cancellation): Promise<ModelMessage[]> {
     cancellation?.check();
@@ -217,13 +218,11 @@ export class Attachments {
           const path = Attachments.path(item);
           let encoded = cache?.get(path);
           if (encoded === undefined) {
-            const file = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-            try {
-              const bytes = await readBounded(file.fd, MODEL_IMAGE_BYTES, cancellation);
-              encoded = 'data:image/jpeg;base64,' + new util.Base64Helper().encodeToStringSync(new Uint8Array(bytes));
-              cancellation?.check();
-              cache?.store(path, encoded);
-            } finally { await fs.close(file); }
+            const bytes = await withOpenFile(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW,
+              (fd) => readBounded(fd, MODEL_IMAGE_BYTES, cancellation));
+            encoded = 'data:image/jpeg;base64,' + new util.Base64Helper().encodeToStringSync(new Uint8Array(bytes));
+            cancellation?.check();
+            cache?.store(path, encoded);
           }
           message.images.push(encoded);
         }

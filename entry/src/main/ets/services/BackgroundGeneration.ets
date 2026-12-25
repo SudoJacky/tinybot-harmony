@@ -30,7 +30,8 @@ export class BackgroundGeneration {
   private starting: boolean = false;
   private pendingCancels: Map<number, number> = new Map<number, number>();
   private pendingSuspends: Map<number, number> = new Map<number, number>();
-  private observing: boolean = false;
+  private observingCancel: boolean = false;
+  private observingSuspend: boolean = false;
   private blockedReason: string = '';
   private stopping: boolean = false;
   private deadline?: number;
@@ -148,21 +149,36 @@ export class BackgroundGeneration {
     if (this.task?.releaseError) { throw this.task.releaseError; }
     if (this.task && !this.wanted) { await this.releaseTask(this.task); }
     if (this.wanted && !this.task) { await this.acquire(); }
-    if (!this.session && !this.task && this.observing) {
-      backgroundTaskManager.off('continuousTaskCancel', this.cancelled);
-      backgroundTaskManager.off('continuousTaskSuspend', this.suspended);
-      this.observing = false;
+    if (!this.session && !this.task) { this.stopObserving(); }
+  }
+
+  private stopObserving(): void {
+    // Only forget listeners after a successful off(). A later acquire can reuse any still attached.
+    if (this.observingCancel) {
+      try {
+        backgroundTaskManager.off('continuousTaskCancel', this.cancelled);
+        this.observingCancel = false;
+      } catch (error) { Diagnostics.log('warn', 'background', 'release_failed', undefined, error as Error); }
+    }
+    if (this.observingSuspend) {
+      try {
+        backgroundTaskManager.off('continuousTaskSuspend', this.suspended);
+        this.observingSuspend = false;
+      } catch (error) { Diagnostics.log('warn', 'background', 'release_failed', undefined, error as Error); }
     }
   }
 
   private async acquire(): Promise<void> {
     const context = this.context;
     if (!context) { throw new Error('Background generation has no ability context'); }
-    if (!this.observing) {
+    if (!this.observingCancel) {
       backgroundTaskManager.on('continuousTaskCancel', this.cancelled);
+      this.observingCancel = true;
+    }
+    if (!this.observingSuspend) {
       try { backgroundTaskManager.on('continuousTaskSuspend', this.suspended); }
-      catch (error) { backgroundTaskManager.off('continuousTaskCancel', this.cancelled); throw error as Error; }
-      this.observing = true;
+      catch (error) { this.stopObserving(); throw error as Error; }
+      this.observingSuspend = true;
     }
     const agent = await wantAgent.getWantAgent({
       wants: [{ bundleName: context.abilityInfo.bundleName, abilityName: context.abilityInfo.name }],

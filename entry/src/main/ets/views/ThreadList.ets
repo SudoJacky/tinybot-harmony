@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { AnimatedIcon } from '../common/AnimatedIcon';
 import { chevronGlyph } from '../common/Chevron';
@@ -395,7 +396,7 @@ export struct ThreadList {
       if (!this.mounted || this.guideSheet !== sheet) { return; }
       if (this.app.sharedBusy || this.app.saveError || this.importingDeepSeek) {
         this.onGuideSheetHandled(true);
-        this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || t('有任务正在进行，请稍后重试。') });
+        showNotice(this.getUIContext(), { message: this.app.saveError || t('有任务正在进行，请稍后重试。') });
         return;
       }
       if (this.projectEditing || this.deepSeekImportOpen) { return; }
@@ -523,7 +524,7 @@ export struct ThreadList {
       }
       const summary = count > 0 ? t('已导入 {0} 段 DeepSeek 对话。', [count]) : t('此 ZIP 中的 DeepSeek 会话已导入。');
       const partial = result.skipped > 0 || result.skippedFiles > 0;
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
         duration: partial ? 5000 : 2500,
         message: partial ? t('导入 {0} 段，已有 {1} 段，跳过 {2} 段。未导入附件 {3} 个。',
           [count, result.existing, result.skipped, result.skippedFiles]) : summary });

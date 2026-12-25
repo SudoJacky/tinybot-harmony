@@ -43,6 +43,7 @@ declare namespace globalThis {
 }
 
 export default class EntryAbility extends UIAbility {
+  private windowStage?: window.WindowStage;
   private mainWindow?: window.Window;
   private servicesStarted: boolean = false;
   private pendingWants: Want[] = [];
@@ -124,16 +125,18 @@ export default class EntryAbility extends UIAbility {
   }
 
   // Pages paint under the status bar. Keep it transparent so the background follows system transitions.
-  private applySystemBars(): void {
+  private async applySystemBars(): Promise<void> {
     if (!this.mainWindow) {
       return;
     }
     const dark = AppStorage.get<boolean>('tinybot.appearance.dark') === true;
     try { this.mainWindow.setWindowBackgroundColor(dark ? '#151719' : '#F7F8FA'); }
     catch (error) { Diagnostics.log('error', 'app', 'bar_failed', undefined, error as Error); }
-    this.mainWindow.setWindowSystemBarProperties({ statusBarColor: '#00000000',
-      navigationBarColor: '#00000000', statusBarContentColor: dark ? '#FFFFFF' : '#000000' })
-      .catch((err: Error) => Diagnostics.log('error', 'app', 'bar_failed', undefined, err));
+    if (IS_PC) { return; }
+    try {
+      await this.mainWindow.setWindowSystemBarProperties({ statusBarColor: '#00000000',
+        navigationBarColor: '#00000000', statusBarContentColor: dark ? '#FFFFFF' : '#000000' });
+    } catch (error) { Diagnostics.log('error', 'app', 'bar_failed', undefined, error as Error); }
   }
 
   onConfigurationUpdate(config: Configuration): void {
@@ -202,6 +205,18 @@ export default class EntryAbility extends UIAbility {
     Diagnostics.log('info', 'app', 'destroyed');
   }
 
+  private attachMainWindow(stage: window.WindowStage): void {
+    try { this.mainWindow = stage.getMainWindowSync(); }
+    catch (error) {
+      this.mainWindow = undefined;
+      Diagnostics.log('warn', 'app', 'window_lookup_failed', undefined, error as Error);
+      return;
+    }
+    this.refreshFreeWindow();
+    try { this.mainWindow.on('windowStatusChange', this.refreshFreeWindow); }
+    catch (error) { Diagnostics.log('warn', 'navigation', 'free_window_observe_failed', undefined, error as Error); }
+  }
+
   onWindowStageCreate(windowStage: window.WindowStage): void {
     // Main window is created, set main page for this ability
     Diagnostics.log('info', 'app', 'window_created');
@@ -213,17 +228,17 @@ export default class EntryAbility extends UIAbility {
       catch (error) { Diagnostics.log('error', 'app', 'pc_window_observe_failed', undefined, error as Error); }
     }
 
-    this.mainWindow = windowStage.getMainWindowSync();
+    this.windowStage = windowStage;
     AppStorage.setOrCreate('tinybot.freeWindow', false);
-    this.refreshFreeWindow();
-    try { this.mainWindow.on('windowStatusChange', this.refreshFreeWindow); }
-    catch (error) { Diagnostics.log('warn', 'navigation', 'free_window_observe_failed', undefined, error as Error); }
+    this.attachMainWindow(windowStage);
     windowStage.loadContent('pages/Index', (err) => {
+      if (this.windowStage !== windowStage) { return; }
       if (err.code) {
         Diagnostics.log('error', 'app', 'window_failed', undefined, err);
         return;
       }
       Diagnostics.log('info', 'app', 'window_loaded');
+      if (!this.mainWindow) { this.attachMainWindow(windowStage); }
       if (this.mainWindow && (IS_PC || IS_TABLET)) { this.integrateTitleBar(this.mainWindow); }
       if (this.mainWindow && (IS_PC || AppStorage.get<boolean>('tinybot.freeWindow') === true)) {
         this.setPcWindowLimits(this.mainWindow);
@@ -234,6 +249,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageWillDestroy(windowStage: window.WindowStage): void {
+    this.windowStage = undefined;
     this.stopTitleButtons();
     try { this.mainWindow?.off('windowStatusChange', this.refreshFreeWindow); }
     catch (error) { Diagnostics.log('warn', 'navigation', 'free_window_unobserve_failed', undefined, error as Error); }
@@ -244,6 +260,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    this.windowStage = undefined;
     this.mainWindow = undefined;
     hostedPrivacy.onPageHide();
     // Main window is destroyed, release UI related resources

@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 
@@ -29,9 +30,7 @@ export class ReviewPreferences {
     return value;
   }
   private save(value: ReviewHistory): void {
-    const previous = this.store.getSync(KEY, '');
-    try { this.store.putSync(KEY, JSON.stringify(value)); this.store.flushSync(); }
-    catch (error) { this.store.putSync(KEY, previous); throw error as Error; }
+    savePreference(this.store, KEY, JSON.stringify(value));
   }
   recordTask(): void {
     const value = this.read();

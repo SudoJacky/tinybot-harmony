@@ -122,9 +122,11 @@ function setup() {
   clearTimeout: id => timers.delete(id) });
   const startupExports = {};
   const startupImports = {
+    './PreferenceWrite': require('./arkts-test.cjs').createEtsLoader()('services/PreferenceWrite'),
     '@kit.AbilityKit': { bundleManager: { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 },
       getBundleInfoForSelfSync: () => ({ installTime: 1, updateTime: 1 }) } },
-    '@kit.ArkData': { preferences: { getPreferencesSync: () => ({ getSync: (key, fallback) => state.get(key) ?? fallback,
+    '@kit.ArkData': { preferences: { getPreferencesSync: () => ({ hasSync: key => state.has(key), deleteSync: key => state.delete(key),
+      getSync: (key, fallback) => state.get(key) ?? fallback,
       putSync: (key, value) => state.set(key, value), flushSync() {} }) } },
     '@kit.CoreFileKit': { fileIo }, '../model/Onboarding': { ONBOARDING_STEP_KEY: 'onboardingStep' },
     './CloudBackup': exports

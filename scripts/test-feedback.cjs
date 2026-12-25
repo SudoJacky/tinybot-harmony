@@ -33,6 +33,7 @@ function harness(initialToken, persisted = new Map()) {
   const calls = [], events = [], responses = [];
   const disk = persisted, working = new Map(disk);
   const store = {
+    hasSync: key => working.has(key), deleteSync: key => working.delete(key),
     getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
     putSync: (key, value) => working.set(key, value),
     flushSync() { if (failFlush) throw Error('disk failure'); disk.clear(); for (const [k, v] of working) disk.set(k, v); }
@@ -66,6 +67,7 @@ function harness(initialToken, persisted = new Map()) {
     } finally { destroyed++; }
   } };
   const { FeedbackService } = load('services/FeedbackService.ets', {
+    './PreferenceWrite': require('./arkts-test.cjs').createEtsLoader()('services/PreferenceWrite'),
     '../model/DataCopy': load('model/DataCopy.ets', {}),
     '../model/Diagnostics': { Diagnostics: diagnostics },
     '@kit.ArkData': { preferences: { getPreferencesSync: () => store } },
@@ -93,27 +95,40 @@ async function checkNativeFiles() {
   let failCleanup = false;
   const recent = new recentModel.RecentDiagnosticLogs(() => Date.parse(time));
   recent.record({ level: 'error', module: 'network', event: 'request_failed', fields: { http: 500, errorKind: 'network' } });
+  const fileKit = { fileIo: {
+    OpenMode: { READ_ONLY: 1, NOFOLLOW: 2 }, access: async name => files.has(name), mkdir: async name => files.set(name, null),
+    open: async name => { if (name === 'photo://bad') throw Object.assign(Error('Read failed'), { code: 123 }); assert.ok(files.has(name)); return { fd: name }; },
+    close: async () => {}, unlink: async name => { if (failCleanup) throw Object.assign(Error('Cleanup failed'), { code: 456 }); return files.delete(name); }
+  }, picker: { DocumentViewPicker: class { constructor() { throw Error('Feedback must not open a log picker'); } } } };
+  const readBounded = async (name, max) => {
+    const bytes = files.get(name);
+    if (bytes.byteLength > max) throw Error('too large');
+    return bytes;
+  };
+  const imageKit = { image: {
+    createImageSource: () => ({ getImageInfo: async () => ({ size: { width: pixels, height: 1 } }),
+      createPixelMap: async () => ({ release: async () => releases++ }), release: async () => releases++ }),
+    createImagePacker: () => ({ packToData: async (_, options) => { assert.equal(options.format, 'image/jpeg'); return new ArrayBuffer(12); }, release: async () => releases++ })
+  } };
+  const loadFiles = require('./arkts-test.cjs').createEtsLoader({
+    kits: { '@kit.CoreFileKit': fileKit, '@kit.ImageKit': imageKit }
+  });
   const { FeedbackFiles } = load('services/FeedbackFiles.ets', {
     '../model/DetailedError': detailedErrors, '../model/Diagnostics': { Diagnostics: new DiagnosticsCollector() },
-    '@kit.CoreFileKit': { fileIo: {
-      OpenMode: { READ_ONLY: 1, NOFOLLOW: 2 }, access: async name => files.has(name), mkdir: async name => files.set(name, null),
-      open: async name => { if (name === 'photo://bad') throw Object.assign(Error('Read failed'), { code: 123 }); assert.ok(files.has(name)); return { fd: name }; },
-      close: async () => {}, unlink: async name => { if (failCleanup) throw Object.assign(Error('Cleanup failed'), { code: 456 }); return files.delete(name); }
-    }, picker: { DocumentViewPicker: class { constructor() { throw Error('Feedback must not open a log picker'); } } } },
+    '@kit.CoreFileKit': fileKit,
+    './ResourceCleanup': loadFiles('services/ResourceCleanup'),
+    './StorageAccess': loadFiles('services/StorageAccess'),
     '@kit.MediaLibraryKit': { photoAccessHelper: { PhotoViewMIMETypes: { IMAGE_TYPE: 'image/*' }, PhotoViewPicker: class {
       async select(options) { assert.ok(options.maxSelectNumber <= 3); return { photoUris: photos }; }
     } } },
-    '@kit.ImageKit': { image: {
-      createImageSource: () => ({ getImageInfo: async () => ({ size: { width: pixels, height: 1 } }),
-        createPixelMap: async () => ({ release: async () => releases++ }), release: async () => releases++ }),
-      createImagePacker: () => ({ packToData: async (_, options) => { assert.equal(options.format, 'image/jpeg'); return new ArrayBuffer(12); }, release: async () => releases++ })
-    } },
+    '@kit.ImageKit': imageKit,
+    './ImageEncoding': loadFiles('services/ImageEncoding'),
     '@kit.ArkTS': { util: { generateRandomUUID: () => `00000000-0000-0000-0000-${String(++sequence).padStart(12, '0')}`,
       TextEncoder: class { encodeInto(text) { return new TextEncoder().encode(text); } },
       TextDecoder: class { constructor(encoding, options) { this.decoder = new TextDecoder(encoding, options); } decodeToString(bytes) { return this.decoder.decode(bytes); } }
     } },
-    './Attachments': {
-      readBounded: async (fd, max) => { const bytes = files.get(fd); if (bytes.byteLength > max) throw Error('too large'); return bytes; },
+    './FileBytes': {
+      readBoundedFile: readBounded, readBounded,
       writeBytes: async (name, bytes) => { files.set(name, bytes); }
     }, '../model/Feedback': model, '../model/I18n': { t }, '../model/RecentDiagnosticLog': recentModel,
     './NativeDiagnosticLog': { recentDiagnosticLogs: () => recent.snapshot() },

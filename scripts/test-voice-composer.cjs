@@ -1,8 +1,9 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Run after devecocli build. Exercise the emitted composer at the recognition callback seam.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '..');
-const scope = { Diagnostics: require('./load-diagnostics.cjs').Diagnostics, exports: {}, t: text => text, hilog: { info() {}, error() {} }, Error,
+const scope = { showNotice, Diagnostics: require('./load-diagnostics.cjs').Diagnostics, exports: {}, t: text => text, hilog: { info() {}, error() {} }, Error,
   systemInsets: () => Promise.resolve([0, 0]) };
 const { load } = require('./session-fixture.cjs');
 const { ComposerDictation, dictationOwner } = load('model/DictationDraft');

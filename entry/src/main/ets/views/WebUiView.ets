@@ -424,12 +424,20 @@ export struct WebUiView {
       try {
         const saved = await this.onSave(message.values as UiValues);
         if (Diagnostics.acceptsLog('debug')) { Diagnostics.log('debug', 'web', 'state_saved', { operationId: id, keys: Object.keys(saved).length }); };
-        if (this.mounted && generation === this.generation) { this.ports[0].postMessageEvent(JSON.stringify({ type: 'ack', id: id, values: saved })); }
+        if (this.mounted && generation === this.generation) {
+          // A disconnected port cannot undo the save. Never send a second, contradictory reply.
+          const savedId = id;
+          id = 0;
+          this.ports[0].postMessageEvent(JSON.stringify({ type: 'ack', id: savedId, values: saved }));
+        }
       } finally { this.saving = false; this.visibilityChanged(); }
     } catch (error) {
       if (!this.mounted || generation !== this.generation) { return; }
       this.report(error as Error);
-      if (id && this.ports.length) { this.ports[0].postMessageEvent(JSON.stringify({ type: 'ack', id: id, error: (error as Error).message })); }
+      if (id && this.ports.length) {
+        try { this.ports[0].postMessageEvent(JSON.stringify({ type: 'ack', id: id, error: (error as Error).message })); }
+        catch (delivery) { Diagnostics.log('warn', 'web', 'ack_failed', { operationId: id }, delivery as Error); }
+      }
     }
   }
   build() {

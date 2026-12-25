@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { chevronGlyph } from '../common/Chevron';
 import { Diagnostics } from '../model/Diagnostics';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -272,7 +273,7 @@ export struct MarkdownChunkView {
     }
     if (!/^https?:\/\//.test(url)) { return; }
     try { await (this.getUIContext().getHostContext() as common.UIAbilityContext).startAbility({ action: 'ohos.want.action.viewData', uri: url }); }
-    catch (_) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("无法打开链接，可复制后在浏览器中打开。") }); }
+    catch (_) { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t("无法打开链接，可复制后在浏览器中打开。") }); }
   }
   private async copy(text: string, index: number): Promise<void> {
     try {
@@ -281,7 +282,7 @@ export struct MarkdownChunkView {
       this.copied = index; clearTimeout(this.copyTimer);
       this.copyTimer = setTimeout(() => { if (!this.disposed) { this.copied = -1; } this.copyTimer = -1; }, 1600);
     } catch (_) {
-      if (!this.disposed) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本复制。") }); }
+      if (!this.disposed) { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t("复制失败，请长按文本复制。") }); }
     }
   }
   private codeLines(block: MarkdownBlock, index: number): number {

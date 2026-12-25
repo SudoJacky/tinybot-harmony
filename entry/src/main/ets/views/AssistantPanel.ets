@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { copyData } from '../model/DataCopy';
 import { chevronGlyph } from '../common/Chevron';
 import { PageStyles } from '../common/PageStyles';
@@ -77,7 +78,7 @@ export struct ModelSettingsPanel {
     this.options.imageGeneration = extras.options?.imageGeneration;
     extras.options = this.options;
     if (!await this.app.saveProductivity(extras)) { this.error = this.app.error; }
-    else { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("模型设置已保存") }); }
+    else { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t("模型设置已保存") }); }
   }
   private setDedicatedModel(kind: DedicatedModel, index: number): void {
     const options = copyData(this.options);

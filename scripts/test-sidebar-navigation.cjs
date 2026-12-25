@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Exercise the real page controllers without a full ArkUI build.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
@@ -17,7 +18,7 @@ const methods = ['openGuideLink', 'openTools', 'openSettings', 'createChat', 're
   'settingsPageScrolled', 'settingsPageScrollState',
   'openSettingPage', 'openSettingsSearch', 'focusSettingsSearch', 'updateSettingsSearch', 'closeSettingsSearch', 'selectSettingsResult', 'settingsBack'];
 const body = methods.map(name => cls.members.find(node => node.name?.getText(tree) === name).getText(tree)).join('\n');
-const globals = { exports: {}, ...require('./session-fixture.cjs').load('model/DetailTabOrder'),
+const globals = { showNotice, exports: {}, ...require('./session-fixture.cjs').load('model/DetailTabOrder'),
   t: text => text, $r: value => value, LaunchMode: { POP_TO_SINGLETON: 2 }, Diagnostics: { log() {} }, Motion: {},
   knowledgeBaseAccess: { enabled: false }, ScrollState: { Idle: 0, Scroll: 1, Fling: 2 } };
 const categoryFile = path.join(__dirname, '../entry/src/main/ets/views/SettingsNavigation.ets');

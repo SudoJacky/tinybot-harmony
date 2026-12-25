@@ -1,3 +1,5 @@
+import { tryCleanup } from './ResourceCleanup';
+import { withOpenFile, withTemporaryFile } from './StorageAccess';
 import { copyData } from '../model/DataCopy';
 import { skillArchiveName, verifySkillBackup } from './NativeSkillPackages';
 import { HUB_ARCHIVE_BYTES } from '../model/SkillHub';
@@ -274,18 +276,15 @@ export async function exportBackup(context: common.UIAbilityContext, data: AppDa
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const uris = await new picker.DocumentViewPicker(context).save({ newFileNames: ['Tinybot-' + timestamp + '.tinybot'] });
     if (!uris.length) { return false; }
-    const input = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-    try {
-      const output = await fs.open(uris[0], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      try {
-        await fs.copyFile(input.fd, output.fd);
-        if ((await fs.stat(input.fd)).size !== (await fs.stat(output.fd)).size) { throw new Error(t('文件写入未完成。')); }
-        await fs.fsync(output.fd);
-      } finally { await fs.close(output); }
-    } finally { await fs.close(input); }
+    await withOpenFile(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, async (input) => {
+      await withOpenFile(uris[0], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC, async (output) => {
+        await fs.copyFile(input, output);
+        if ((await fs.stat(input)).size !== (await fs.stat(output)).size) { throw new Error(t('文件写入未完成。')); }
+        await fs.fsync(output);
+      });
+    });
     return true;
-  }
-  finally { await fs.unlink(path); }
+  } finally { await tryCleanup(() => fs.unlink(path)); }
 }
 export async function readBackup(context: common.UIAbilityContext, local: AppData, cancellation?: Cancellation,
   approve?: BackupRestoreApproval): Promise<AppData | undefined> {
@@ -336,9 +335,7 @@ export async function readBackupFile(context: common.UIAbilityContext, path: str
     }, cancellation);
     let text = archive?.metadata || '';
     if (!archive) {
-      const file = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-      try { text = await readUtf8File(file.fd, cancellation); }
-      finally { await fs.close(file); }
+      text = await withOpenFile(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, (fd) => readUtf8File(fd, cancellation));
     }
     const envelope = JSON.parse(text) as BackupEnvelope;
     const formats = archive ? ['tinybot-harmony.backup.v3', 'tinybot-harmony.backup.v4', 'tinybot-harmony.config.v1'] : ['tinybot-harmony.backup.v1', 'tinybot-harmony.backup.v2'];
@@ -586,10 +583,10 @@ async function stagePayload(files: NativeWorkspaceFiles, path: string, value: st
     return;
   }
   const temporary = state.attachmentRoot + '/restore-' + util.generateRandomUUID() + '.bin';
-  try {
-    await writePayload(value, temporary);
-    await files.importFile(temporary, path, true);
-  } finally { if (await fs.access(temporary)) { await fs.unlink(temporary); } }
+  await withTemporaryFile(temporary, async (source) => {
+    await writePayload(value, source);
+    await files.importFile(source, path, true);
+  });
 }
 
 async function stageWorkspaceFiles(envelope: BackupEnvelope, legacy: boolean, destinations: Map<string, string>,

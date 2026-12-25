@@ -52,11 +52,11 @@ const ERROR_CODES: string[] = ['STALE_BROWSER_SNAPSHOT', 'STALE_INTERACTIVE_STAT
 
 // Names and string values are catalogs, not free text. Unknown keys never reach either output.
 const EVENTS: Record<string, string[]> = {};
-EVENTS.app = ['bar_failed', 'created', 'destroyed', 'window_created', 'window_failed', 'window_loaded', 'window_destroyed', 'foreground', 'background',
+EVENTS.app = ['resource_release_failed', 'bar_failed', 'created', 'destroyed', 'window_created', 'window_lookup_failed', 'window_failed', 'window_loaded', 'window_destroyed', 'foreground', 'background',
   'pc_window_visibility', 'pc_window_limits', 'pc_window_limits_failed', 'pc_window_observe_failed', 'pc_window_unobserve_failed', 'pc_draft_flush_failed'];
 EVENTS.announcements = ['disabled', 'fetch_started', 'fetch_completed', 'fetch_failed', 'presented', 'present_failed', 'acknowledged', 'save_failed'];
 EVENTS.review = ['task_completed', 'presented', 'present_failed', 'accepted', 'deferred', 'disabled', 'request_completed', 'request_failed', 'save_failed'];
-EVENTS.appearance = ['material', 'material_support', 'material_unavailable', 'loaded', 'applied', 'save_failed', 'fonts_loaded', 'fonts_failed', 'insets_failed', 'keyboard_geometry'];
+EVENTS.appearance = ['material', 'material_support', 'material_unavailable', 'loaded', 'applied', 'save_failed', 'fonts_loaded', 'fonts_failed', 'insets_failed', 'keyboard_geometry', 'scrollbar_color_failed'];
 EVENTS.language = ['load_failed', 'save_failed'];
 EVENTS.experience = ['load_failed', 'save_failed', 'mark_shown_failed', 'present_failed', 'snapshot_failed', 'event_failed', 'count_failed', 'push_failed'];
 EVENTS.camera = ['dismissed', 'imported', 'capture_failed'];
@@ -76,7 +76,7 @@ EVENTS.collaboration = ['peer_ready', 'link_failed', 'socket_close_failed', 'lis
   'pairing_code_failed', 'pairing_motion_failed', 'pairing_image_release_failed', 'history_failed'];
 EVENTS.sync = ['device_discovery_failed', 'device_store_close_failed', 'device_published', 'device_transfer_failed', 'dfs_status'];
 EVENTS['life-panel'] = ['published', 'refresh_skipped', 'refresh_started', 'refresh_complete', 'refresh_cancelled', 'refresh_failed', 'manifest_failed', 'action_failed', 'expiry_failed', 'connection_failed', 'api_response', 'api_failed', 'transform_started', 'transform_complete', 'transform_failed'];
-EVENTS.widget = ['missing_form_id', 'invalid_action', 'invalid_route', 'action_failed', 'choice_failed', 'image_failed',
+EVENTS.widget = ['rollback_failed', 'missing_form_id', 'invalid_action', 'invalid_route', 'action_failed', 'choice_failed', 'image_failed',
   'refresh_failed', 'preview_failed', 'scan_failed', 'prepare_failed', 'sync_failed'];
 EVENTS.background = ['acquired', 'released', 'cancelled', 'suspended', 'release_failed', 'stop_failed', 'transition_failed', 'window_expired'];
 EVENTS.notification = ['authorization_checked', 'authorization_denied', 'authorization_failed', 'disabled', 'published', 'publish_failed'];
@@ -86,7 +86,7 @@ EVENTS.composer = ['sheet_action_queued', 'sheet_action_dispatched', 'sheet_acti
   'attachment_cleanup_failed'];
 EVENTS.focus = ['search_requested', 'provider_requested', 'onboarding_requested', 'settings_search_focus_failed',
   'command_input_focus_failed', 'mcp_field_focus_failed', 'memory_draft_focus_failed', 'memory_draft_reveal_failed',
-  'productivity_field_focus_failed', 'side_chat_focus_failed', 'workspace_field_focus_failed'];
+  'productivity_field_focus_failed', 'side_chat_focus_failed', 'workspace_field_focus_failed', 'webdav_field_focus_failed'];
 EVENTS.onboarding = ['haptic_failed'];
 EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'settings_repeated',
   'new_chat_blocked', 'new_chat_failed', 'new_chat_revealed', 'keyboard_shortcuts_open_failed',
@@ -94,13 +94,14 @@ EVENTS.navigation = ['tools_opened', 'tools_repeated', 'settings_opened', 'setti
   'editor_discard_prompt_failed', 'memory_discard_prompt_failed', 'productivity_editor_open_failed',
   'model_scroll_failed', 'send_shortcut_save_failed', 'shortcut_notice_failed',
   'window_title_setup_failed', 'window_title_restore_failed', 'window_title_unobserve_failed',
-  'free_window_query_failed', 'free_window_observe_failed', 'free_window_unobserve_failed', 'message_row_measure_failed'];
-EVENTS.web = ['storage_failed', 'engine_start', 'engine_ready', 'release', 'activate', 'failed', 'console_error', 'load_start', 'load_returned', 'host_ready', 'port_connected', 'ready', 'state_saved', 'attached', 'page_end', 'navigation_blocked', 'resource_failed'];
+  'free_window_query_failed', 'free_window_observe_failed', 'free_window_unobserve_failed', 'message_row_measure_failed',
+  'send_measure_failed', 'toast_failed', 'preview_measure_failed'];
+EVENTS.web = ['ack_failed', 'storage_failed', 'engine_start', 'engine_ready', 'release', 'activate', 'failed', 'console_error', 'load_start', 'load_returned', 'host_ready', 'port_connected', 'ready', 'state_saved', 'attached', 'page_end', 'navigation_blocked', 'resource_failed'];
 EVENTS.office_preview = ['startup_timeout', 'load_failed', 'update_annotations_failed', 'update_images_failed', 'update_theme_failed',
   'render_failed', 'annotation_failed', 'page_failed', 'invalid_view_event', 'process_exited', 'slide_save_failed',
   'focus_slide_failed', 'notice_failed', 'slide_asset_failed', 'slide_comment_batch_failed', 'slide_color_failed'];
 EVENTS.math = ['invalid_formula', 'formula_too_large', 'rasterize_failed', 'bitmap_release_failed', 'bitmap_display_failed',
-  'worker_failed', 'worker_message_failed', 'worker_exited', 'worker_timeout', 'worker_dispatch_failed'];
+  'worker_failed', 'worker_message_failed', 'worker_exited', 'worker_timeout', 'worker_dispatch_failed', 'worker_terminate_failed'];
 EVENTS.mermaid = ['startup_timeout', 'render_timeout', 'script_failed', 'diagram_failed', 'page_failed', 'process_exited',
   'snapshot_failed', 'snapshot_release_failed'];
 EVENTS.preview = ['failed', 'captured', 'thumbnail_failed', 'surface_moved', 'compare_reference_failed', 'cleanup_failed'];
@@ -115,7 +116,8 @@ EVENTS['linux-script'] = ['execution_failed'];
 EVENTS.tool = ['failed', 'partial'];
 EVENTS.workspace = ['mutation_failed', 'listing_failed', 'preview_failed', 'table_preview_failed', 'folder_support_failed', 'folder_picker_support_failed',
   'folder_persist_failed', 'folder_activate_failed', 'folder_revoke_failed', 'folder_startup_failed'];
-EVENTS.storage = ['scan_failed', 'metric_failed', 'cleanup_failed', 'cleanup_protected', 'usage_load_failed', 'usage_save_failed', 'migration_committed', 'history_order_upgrade_failed', 'history_index_failed'];
+EVENTS.storage = ['scan_failed', 'metric_failed', 'cleanup_failed', 'cleanup_protected', 'usage_load_failed', 'usage_save_failed', 'migration_committed', 'database_rollback_failed',
+  'preference_rollback_failed', 'history_order_upgrade_failed', 'history_index_failed'];
 EVENTS.mcp = ['request_failed', 'cancel_notice_failed', 'browser_launch_failed'];
 EVENTS.mail = ['transport_failed', 'cleanup_failed', 'account_saved', 'account_removed', 'query_started', 'query_complete', 'query_failed', 'command_failed', 'settings_failed'];
 EVENTS.ima = ['settings_failed', 'request_failed'];

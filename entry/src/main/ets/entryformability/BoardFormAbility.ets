@@ -2,8 +2,7 @@ import { Diagnostics } from '../model/Diagnostics';
 import { configureNativeDiagnosticLog } from '../services/NativeDiagnosticLog';
 import { Want } from '@kit.AbilityKit';
 import { FormExtensionAbility, formBindingData, formInfo, formProvider } from '@kit.FormKit';
-import { fileIo as fs } from '@kit.CoreFileKit';
-import { BoardWidgetStore, formIdValid } from '../services/BoardWidgetStore';
+import { BoardWidgetStore, formIdValid, releaseWidgetFile } from '../services/BoardWidgetStore';
 import { LanguagePreferences } from '../services/LanguagePreferences';
 import { BoardWidgetSource } from '../services/BoardWidgetSource';
 
@@ -24,7 +23,7 @@ export default class BoardFormAbility extends FormExtensionAbility {
     const result = store.bindingData(id, cached);
     if (cached?.imageName && !cached.stamp?.endsWith('|desktop-actions-v2')) { setTimeout(() => this.refresh(id, false), 0); }
     // The native callback marshals the returned descriptor before yielding the JS event loop.
-    if (result.file) { const file = result.file; setTimeout(() => fs.closeSync(file), 0); }
+    if (result.file) { const file = result.file; setTimeout(() => releaseWidgetFile(file), 0); }
     return result.data;
   }
   onFormEvent(id: string, message: string): void {

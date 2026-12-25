@@ -49,6 +49,9 @@ const globals = { exports: {}, ViewPU, SynchedPropertyNesedObjectPU: Property, O
   NavPathStack: class {}, BarStyle: {}, Color: {}, NavigationTitleMode: {}, NavigationMode: {},
   require: id => {
     if (id.includes('HandwritePaint')) return { HandwriteComponent: Child, HandwriteController: Controller, PenType: { BALLPOINT_PEN: 2 }, HiddenToolType: hiddenToolType };
+    if (id === '@ohos:deviceInfo') return { default: { get distributionOSApiVersion() {
+      assert.equal(drawingTools, true, 'No new SDK lookup on API 20'); return 260000;
+    } } };
     if (id.includes('ApiLevel&')) return { ApiLevel: { get drawingTools() { return drawingTools; } } };
     if (id.includes('MaterialAttributes&')) return { systemMaterialAttribute: () => ({}), menuMaterialAttribute: () => ({}) };
     if (id === '@ohos:util') return { default: { generateRandomUUID: () => 'unique' } };

@@ -1,5 +1,8 @@
+import { tryCleanup, withCleanup } from './ResourceCleanup';
+import { removeIfPresent, withOpenFile } from './StorageAccess';
 import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
+import { packImage } from './ImageEncoding';
 import { common2D, drawing } from '@kit.ArkGraphics2D';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -24,22 +27,19 @@ export interface ImageExportJob {
   onProgress: (completed: number, total: number) => void;
 }
 
-async function pack(pixel: image.PixelMap): Promise<ArrayBuffer> {
-  const packer = image.createImagePacker();
-  try { return await packer.packToData(pixel, { format: 'image/png', quality: 100 }); }
-  finally { await packer.release(); }
+function withImageSource<T>(path: string, read: (source: image.ImageSource) => Promise<T>): Promise<T> {
+  return withOpenFile(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, (fd) => {
+    const source = image.createImageSource(fd);
+    return withCleanup(() => read(source), () => source.release());
+  });
 }
 
-async function attachmentRatio(attachment: Attachment): Promise<number> {
-  const file = await fs.open(Attachments.path(attachment), fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-  try {
-    const source = image.createImageSource(file.fd);
-    try {
-      const size = (await source.getImageInfo()).size;
-      if (size.width <= 0 || size.height <= 0) { throw new Error(t('会话图片尺寸无效，未导出。')); }
-      return size.height / size.width;
-    } finally { await source.release(); }
-  } finally { await fs.close(file); }
+function attachmentRatio(attachment: Attachment): Promise<number> {
+  return withImageSource(Attachments.path(attachment), async (source) => {
+    const size = (await source.getImageInfo()).size;
+    if (size.width <= 0 || size.height <= 0) { throw new Error(t('会话图片尺寸无效，未导出。')); }
+    return size.height / size.width;
+  });
 }
 
 async function drawSection(canvas: drawing.Canvas, section: CapturedSection, top: number, width: number): Promise<void> {
@@ -51,15 +51,10 @@ async function drawSection(canvas: drawing.Canvas, section: CapturedSection, top
     await pixel.release();
     return;
   }
-  const file = await fs.open(section.path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-  try {
-    const source = image.createImageSource(file.fd);
-    try {
-      const pixel = await source.createPixelMap();
-      try { canvas.drawImageRect(pixel, rect); }
-      finally { await pixel.release(); }
-    } finally { await source.release(); }
-  } finally { await fs.close(file); }
+  await withImageSource(section.path, async (source) => {
+    const pixel = await source.createPixelMap();
+    await withCleanup(async () => { canvas.drawImageRect(pixel, rect); }, () => pixel.release());
+  });
 }
 
 // Keep common exports in memory and bound the extra bitmap memory needed to stitch long exports.
@@ -107,11 +102,15 @@ export async function conversationImage(context: common.UIAbilityContext, sectio
         } else {
           const path = context.cacheDir + '/conversation-' + id + '-' + captures.length + '.png';
           captures.push({ height: info.size.height, path: path });
-          const bytes = await pack(pixel);
+          const bytes = await packImage(pixel, 'image/png', 100);
           job?.cancellation.check();
           await writeBytes(path, bytes);
         }
-      } finally { if (!retained) { await pixel.release(); } }
+      } catch (error) {
+        if (!retained) { await tryCleanup(() => pixel.release()); }
+        throw error as Error;
+      }
+      if (!retained) { await pixel.release(); }
       job?.cancellation.check();
       job?.onProgress(++completedSteps, totalSteps);
     }
@@ -134,7 +133,7 @@ export async function conversationImage(context: common.UIAbilityContext, sectio
     }
     stage = 'encode';
     job?.cancellation.check();
-    const encoded = await pack(result);
+    const encoded = await packImage(result, 'image/png', 100);
     job?.cancellation.check();
     const bytes = stampPng(new Uint8Array(encoded),
       new util.TextEncoder().encodeInto(JSON.stringify(exportMetadata(id))));
@@ -153,11 +152,13 @@ export async function conversationImage(context: common.UIAbilityContext, sectio
     }
     throw error as Error;
   } finally {
-    await result?.release();
+    const composed = result;
+    if (composed) { await tryCleanup(() => composed.release()); }
     for (const section of captures) {
-      await section.pixel?.release();
-      if (section.path && await fs.access(section.path)) { await fs.unlink(section.path); }
+      const pixel = section.pixel;
+      if (pixel) { await tryCleanup(() => pixel.release()); }
+      if (section.path) { await tryCleanup(() => removeIfPresent(section.path)); }
     }
-    if (!complete && await fs.access(output)) { await fs.unlink(output); }
+    if (!complete) { await tryCleanup(() => removeIfPresent(output)); }
   }
 }

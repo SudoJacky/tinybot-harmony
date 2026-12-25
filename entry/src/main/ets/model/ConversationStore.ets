@@ -6,6 +6,8 @@ import { AppData, ThreadData, emptyData, parseAppData } from './Conversation';
 import { SessionRepository, ThreadCheckpoint } from '../services/SessionContracts';
 import { ConversationCapture } from './ConversationCapture';
 import { writeConversationFile } from '../services/ConversationWriter';
+import { tryCleanup } from '../services/ResourceCleanup';
+import { removeIfPresent, replaceFile } from '../services/StorageAccess';
 import { mergeSavedConfiguration } from './SavedConfiguration';
 
 interface ThreadFile { id: string; file: string; }
@@ -65,18 +67,28 @@ export class ConversationStore implements SessionRepository {
   private async commit(header: string, next: Map<string, string>): Promise<void> {
     if (!await fs.access(this.root)) { await fs.mkdir(this.root); }
     const entries: ThreadFile[] = [];
-    for (const id of Array.from(next.keys())) {
-      const text = next.get(id) as string;
-      let name = this.files.get(id);
-      if (!name || text !== this.serialized.get(id)) {
-        name = util.generateRandomUUID() + '.json'; await this.write(this.root + '/' + name, text);
+    const staged: string[] = [];
+    let manifest: Manifest;
+    try {
+      for (const id of Array.from(next.keys())) {
+        const text = next.get(id) as string;
+        let name = this.files.get(id);
+        if (!name || text !== this.serialized.get(id)) {
+          name = util.generateRandomUUID() + '.json';
+          const path = this.root + '/' + name;
+          staged.push(path);
+          await this.write(path, text);
+        }
+        entries.push({ id: id, file: name });
       }
-      entries.push({ id: id, file: name });
+      const edited: Manifest = { version: 2, data: JSON.parse(header) as AppData, threads: entries };
+      manifest = mergeSavedConfiguration(this.manifest, edited);
+      const index = JSON.stringify(manifest);
+      await replaceFile(this.root + '/index.json', (path) => this.write(path, index));
+    } catch (error) {
+      for (const path of staged) { await tryCleanup(() => removeIfPresent(path)); }
+      throw error as Error;
     }
-    const edited: Manifest = { version: 2, data: JSON.parse(header) as AppData, threads: entries };
-    const manifest = mergeSavedConfiguration(this.manifest, edited);
-    await this.write(this.root + '/index.json.tmp', JSON.stringify(manifest));
-    await fs.rename(this.root + '/index.json.tmp', this.root + '/index.json');
     this.manifest = manifest;
     const old = Array.from(this.files.values());
     const retained = new Set<string>();

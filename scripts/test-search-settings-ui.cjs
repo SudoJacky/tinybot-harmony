@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Build first. Exercise emitted ArkUI bindings and controllers without installing a HAP.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { ts, compileScript, createEtsLoader } = require('./arkts-test.cjs');
@@ -37,7 +38,7 @@ function emitted(relative) {
 function controller(name) {
   const tree = emitted('views/' + name), component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === name);
   const methods = component.members.filter(n => ts.isMethodDeclaration(n) && !['rerender','aboutToBeDeleted','setInitiallyProvidedValue','updateStateVars','purgeVariableDependenciesOnElmtId'].includes(n.name.getText(tree)));
-  const sandbox = { ...globals, ...from('model/DataCopy'), exports: {} };
+  const sandbox = { showNotice, ...globals, ...from('model/DataCopy'), exports: {} };
   vm.runInNewContext(compileScript(`class Page { ${methods.map(n => n.getText(tree)).join('\n')} } exports.Page = Page;`), sandbox);
   return sandbox.exports.Page;
 }

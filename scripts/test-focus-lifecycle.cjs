@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Build first. Drive emitted callbacks with independent native-render, timer and navigation clocks.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
@@ -13,7 +14,7 @@ function fixture(name, names, state) {
   let ready = false;
   vm.runInNewContext(compileScript(helpers.map(n => n.getText(tree)).join('\n') +
     `class Probe { ${cls.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} } exports.Probe = Probe;`), {
-    exports, FrameCallback: class {}, Edge: { Top: 0, Bottom: 1 }, t: text => text,
+    exports, showNotice, FrameCallback: class {}, Edge: { Top: 0, Bottom: 1 }, t: text => text,
     curves: { springMotion: (...parameters) => parameters },
     Diagnostics: { acceptsLog: () => true, log: (...args) => logs.push(args) },
     setTimeout: action => timers.push(action), clearTimeout() {}
@@ -145,6 +146,19 @@ check('opening and cancelling the editor leaves the original chat and draft inta
   assert.equal(f.panel.editReturnAnchor.left, 50);
   f.panel.finishTurnEditor();
   assert.equal(f.panel.editingMessage, undefined); assert.equal(f.panel.app.draft, 'separate draft');
+});
+check('editing survives an unmounted message bubble', () => {
+  const { panel } = chat();
+  panel.thread.messages[0].content = 'keep this';
+  const ui = panel.getUIContext();
+  panel.getUIContext = () => ({ ...ui, getComponentUtils: () => ({ getRectangleById() { throw Error('gone'); } }) });
+  panel.openTurnEditor('user');
+  assert.equal(panel.editAnchor, undefined);
+  assert.equal(panel.editingMessage.content, 'keep this');
+  panel.closeTurnEditor();
+  assert.equal(panel.editReturnAnchor, undefined);
+  panel.finishTurnEditor();
+  assert.equal(panel.editingMessage, undefined);
 });
 check('editing focuses the bubble once rendered and cancellation discards pending focus', () => {
   const normal = chat();

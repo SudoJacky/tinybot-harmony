@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 
@@ -44,12 +45,6 @@ export class DesktopLayoutPreferences {
   private save(key: string, value: number | boolean | string): void {
     const previous = this.store.getSync(key, typeof value === 'string' ? '' : typeof value === 'boolean' ? false : 0);
     if (previous === value) { return; }
-    try {
-      this.store.putSync(key, value);
-      this.store.flushSync();
-    } catch (error) {
-      this.store.putSync(key, previous);
-      throw error as Error;
-    }
+    savePreference(this.store, key, value);
   }
 }

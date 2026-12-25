@@ -2,7 +2,8 @@ import { copyData } from '../model/DataCopy';
 import { t } from '../model/I18n';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { RequestUsage, UsageToolActivity } from '../model/Usage';
-import { writeBytes } from './Attachments';
+import { writeBytes } from './FileBytes';
+import { replaceFile } from './StorageAccess';
 import { util } from '@kit.ArkTS';
 import { Diagnostics } from '../model/Diagnostics';
 import { withFileMutation } from './FileMutationQueue';
@@ -131,8 +132,8 @@ export class UsageLedger {
   }
   private static pagePath(page: number): string { return UsageLedger.path + '/' + page + '.json'; }
   private static async write(path: string, value: string): Promise<void> {
-    await writeBytes(path + '.tmp', new util.TextEncoder().encodeInto(value).buffer as ArrayBuffer);
-    await fs.rename(path + '.tmp', path);
+    const bytes = new util.TextEncoder().encodeInto(value);
+    await replaceFile(path, (temporary) => writeBytes(temporary, bytes.buffer as ArrayBuffer));
   }
   private static flush(): Promise<void> {
     // Backups can flush directly while request accounting schedules its own flush.

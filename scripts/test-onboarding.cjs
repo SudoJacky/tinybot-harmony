@@ -4,7 +4,8 @@ const root = path.resolve(__dirname, '..');
 const { ts, compileModule } = require('./arkts-test.cjs');
 const compile = source => compileModule(source, { decorators: true });
 let disk = new Map(), working = new Map(), failFlush = false;
-const store = { getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
+const store = { hasSync: key => working.has(key), deleteSync: key => working.delete(key),
+  getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
   putSync: (key, value) => working.set(key, value), flushSync() {
     if (failFlush) throw Error('preference write failed'); disk = new Map(working);
   } };

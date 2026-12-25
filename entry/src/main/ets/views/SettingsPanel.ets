@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { copyData } from '../model/DataCopy';
 import { ExperienceSettings } from './ExperienceDialog';
 import { PageStyles } from '../common/PageStyles';
@@ -131,7 +132,7 @@ export struct SettingsPanel {
     if (await this.app.setSettingsToggle(kind, value)) { return; }
     // An earlier failure cannot undo a newer click on the same switch.
     if (this.toggleRevisions.get(kind) === revision) { this.setToggleDraft(kind, this.savedToggleValue(kind)); }
-    this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: this.settings.error });
+    showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: this.settings.error });
   }
 
   private userDocumentPreview(): string {
@@ -314,11 +315,11 @@ export struct SettingsPanel {
               subtitle: this.browser.policy === 'unset' ? t('尚未设置，首次使用时询问。') : this.browser.policy === 'disabled' ? t('已关闭，助手不会再次请求启用。') : t('允许助手操作网页；你可以随时接管。'),
               disabled: this.browser.permissionSaving || !this.app.ready || this.app.saveError.length > 0,
               onChange: async (value: boolean) => { try { await this.browser.setEnabled(value); }
-                catch (error) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message }); } } })
+                catch (error) { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: (error as Error).message }); } } })
             if (this.browser.policy === 'unset') {
               Button(t('不再询问启用')).fontFamily(this.appearance.fontFamily).id('browser-disable-requests').attributeModifier(Btn.textSmall).enabled(!this.browser.permissionSaving)
                 .onClick(async () => { try { await this.browser.setEnabled(false); }
-                  catch (error) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message }); } })
+                  catch (error) { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: (error as Error).message }); } })
             }
             rowDivider(58)
             NavRow({ iconTint: $r('app.color.model_image_ink'), title: t('技能'), compId: 'open-skills', icon: $r('sys.symbol.wand_and_stars'),

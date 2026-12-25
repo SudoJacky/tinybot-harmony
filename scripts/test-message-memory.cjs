@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Run after a debug build. Test the actual callbacks without a keyboard, a provider, or persistent storage.
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact, loadBuilders } = require('./debug-artifact.cjs');
@@ -15,7 +16,7 @@ function panel(file, name, keys, props) {
   const cls = tree.statements.find(item => ts.isClassDeclaration(item) && item.name.text === name);
   const methods = keys.map(key => cls.members.find(item => item.name?.getText(tree) === key).getText(tree));
   const out = {};
-  vm.runInNewContext(compileModule('class Probe {' + methods.join('\n') + '} exports.Probe = Probe;'), { exports: out, ...helpers, t, Space: { sm: 8 }, Diagnostics: { log: (...args) => logs.push(args) } });
+  vm.runInNewContext(compileModule('class Probe {' + methods.join('\n') + '} exports.Probe = Probe;'), { showNotice, exports: out, ...helpers, t, Space: { sm: 8 }, Diagnostics: { log: (...args) => logs.push(args) } });
   return Object.assign(new out.Probe(), props);
 }
 

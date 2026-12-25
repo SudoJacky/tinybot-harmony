@@ -1,3 +1,4 @@
+import { withCleanup } from './ResourceCleanup';
 import { textRecognition } from '@kit.CoreVisionKit';
 import { image } from '@kit.ImageKit';
 import { pdfService } from '@kit.PDFKit';
@@ -14,19 +15,18 @@ export async function recognizePage(page: pdfService.PdfPage): Promise<string> {
   const width = Math.max(1, Math.round(area.width * scale));
   const height = Math.max(1, Math.round(area.height * scale));
   const pixelMap = page.getAreaPixelMap(area, width, height, false, true);
-  let converted: image.PixelMap | undefined = undefined;
-  try {
+  return withCleanup(async () => {
     const info = await pixelMap.getImageInfo();
-    if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888) {
-      const pixels = new ArrayBuffer(pixelMap.getPixelBytesNumber());
-      await pixelMap.readPixelsToBuffer(pixels);
-      converted = await image.createPixelMap(pixels, {
-        size: info.size, srcPixelFormat: info.pixelFormat, pixelFormat: image.PixelMapFormat.RGBA_8888
-      });
-    }
-    const result = await textRecognition.recognizeText({ pixelMap: converted ?? pixelMap });
-    return result.value;
-  } finally {
-    try { if (converted) { await converted.release(); } } finally { await pixelMap.release(); }
-  }
+    if (info.pixelFormat === image.PixelMapFormat.RGBA_8888) { return recognize(pixelMap); }
+    const pixels = new ArrayBuffer(pixelMap.getPixelBytesNumber());
+    await pixelMap.readPixelsToBuffer(pixels);
+    const converted = await image.createPixelMap(pixels, {
+      size: info.size, srcPixelFormat: info.pixelFormat, pixelFormat: image.PixelMapFormat.RGBA_8888
+    });
+    return withCleanup(() => recognize(converted), () => converted.release());
+  }, () => pixelMap.release());
+}
+
+async function recognize(pixelMap: image.PixelMap): Promise<string> {
+  return (await textRecognition.recognizeText({ pixelMap: pixelMap })).value;
 }

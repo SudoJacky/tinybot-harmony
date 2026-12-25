@@ -1,9 +1,9 @@
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 const { compileModule } = require('./arkts-test.cjs');
-function load(name, modules = {}) {
+function load(name, modules = {}, timers = {}) {
   const file = path.join(root, 'entry/src/main/ets', name + '.ets'), exports = {};
-  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8')), { exports, setTimeout, clearTimeout,
+  vm.runInNewContext(compileModule(fs.readFileSync(file, 'utf8')), { exports, setTimeout, clearTimeout, ...timers,
     require: id => modules[id] || load(path.posix.join(path.posix.dirname(name), id), modules) });
   return exports;
 }
@@ -157,6 +157,33 @@ async function checkWorkerCache() {
   pinned.release();
 }
 
-checkTypesetting().then(checkWorkerCache).then(() => {
+async function checkWorkerRestart() {
+  const workers = [], posts = [], events = [];
+  let expire, released = 0;
+  class ThreadWorker {
+    constructor() { workers.push(this); }
+    postMessage(job) { posts.push(job.tex); }
+    terminate() { throw Error('worker already gone'); }
+  }
+  const { acquireMath } = load('services/MathResources', {
+    '@kit.ArkTS': { worker: { ThreadWorker } },
+    '../model/Diagnostics': { Diagnostics: { log: (_level, _area, event) => events.push(event) } }
+  }, { setTimeout: callback => { expire = callback; return 42; }, clearTimeout() {} });
+  const first = acquireMath('slow', false, '#000000', 56);
+  const second = acquireMath('next', false, '#000000', 56);
+  const failed = assert.rejects(first.result, /worker_timeout/);
+  expire();
+  assert.deepEqual(posts, ['slow', 'next']);
+  assert.deepEqual(events, ['worker_terminate_failed', 'worker_timeout']);
+  await failed;
+  workers[0].onmessage({ data: { pixelMap: { release: async () => { released++; } } } });
+  const pixelMap = { release: async () => {} };
+  workers[1].onmessage({ data: { bytes: 16, width: 4, height: 1, descent: 0, pixelMap } });
+  assert.equal((await second.result).pixelMap, pixelMap);
+  assert.equal(released, 1, 'Discard a late result from the timed-out worker');
+  first.release(); second.release();
+}
+
+checkTypesetting().then(checkWorkerCache).then(checkWorkerRestart).then(() => {
   console.log('PASS Markdown formulas, offline SVG, isolated macros, Worker deduplication, cancellation and cache eviction');
 }).catch(error => { console.error(error); process.exitCode = 1; });

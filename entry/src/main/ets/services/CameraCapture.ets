@@ -1,3 +1,4 @@
+import { tryCleanup } from './ResourceCleanup';
 import { common } from '@kit.AbilityKit';
 import { camera, cameraPicker } from '@kit.CameraKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
@@ -43,6 +44,6 @@ export async function captureAttachment(context: common.UIAbilityContext): Promi
     Diagnostics.log('error', 'camera', 'capture_failed', undefined, error as Error);
     throw error as Error;
   } finally {
-    await fs.unlink(path);
+    await tryCleanup(() => fs.unlink(path));
   }
 }

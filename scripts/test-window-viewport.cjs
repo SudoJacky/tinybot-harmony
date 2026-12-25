@@ -58,6 +58,15 @@ const emit=(name,value)=>callbacks.get(name).forEach(callback=>callback(value));
   assert.equal(AdaptiveUi.compactComposer(440),true);assert.equal(AdaptiveUi.compactComposer(520),false);
   console.log('PASS keyboard geometry diagnostics and visibility are independent');
   sheet.dispose();assert.equal(callbacks.get('keyboardHeightChange').size,1);emit('keyboardHeightChange',1000);assert.equal(chat.keyboardHeight,1000);assert.equal(sheet.keyboardHeight,0);
+  const area = host.getWindowAvoidArea;
+  host.getWindowAvoidArea = () => { throw Error('window unavailable'); };
+  chat.keyboardTop = 123;
+  try {
+    assert.doesNotThrow(() => emit('keyboardHeightChange', 0));
+    assert.equal(chat.keyboardTop, -1);
+    assert.equal(shown.at(-1), false);
+    assert.deepEqual(errors.splice(0), ['insets_failed']);
+  } finally { host.getWindowAvoidArea = area; }
   chat.dispose();assert.equal(callbacks.get('avoidAreaChange').size,0);
   console.log('PASS disposing a sheet removes only its listeners and preserves chat observation');
   let resolve;platform.getLastWindow=()=>new Promise(done=>{resolve=done;});const abandoned=new WindowViewport();const starting=abandoned.observe(ui);abandoned.dispose();resolve(host);await starting;

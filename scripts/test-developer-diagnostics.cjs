@@ -80,7 +80,7 @@ console.log('PASS compiled developer page stops statistics polling when recordin
 const settings = new Map(), files = new Map(), handles = new Map(), timers = new Map(), storage = new Map();
 const timeouts = new Map();
 let next = 0, watches = 0, frameStarts = 0, frameStops = 0, cpuStarts = 0, cpuStops = 0, flushFailure = false;
-let samplingGate, frameCallback;
+let samplingGate, frameCallback, invalidWrites = 0;
 const collector = new DiagnosticsCollector(); collector.configureClock(() => now);
 const io = {
   OpenMode: { CREATE: 1, APPEND: 2, WRITE_ONLY: 4, TRUNC: 8 },
@@ -91,17 +91,20 @@ const io = {
   },
   readText: async name => files.get(name),
   openSync: (name, mode) => { if (mode & 8 || !files.has(name)) files.set(name, ''); const fd = ++next; handles.set(fd, name); return { fd }; },
+  unlinkSync: path => { files.delete(path); },
   closeSync: file => { handles.delete(file.fd ?? file); },
   writeSync: (fd, buffer) => {
     if (flushFailure) throw Object.assign(Error('disk'), { code: 28 });
     const bytes = Buffer.from(buffer), count = Math.min(bytes.length, 211); // Force partial writes.
+    if (!handles.has(fd)) { invalidWrites++; throw Error('Journal descriptor is closed'); }
     const name = handles.get(fd); files.set(name, files.get(name) + bytes.subarray(0, count).toString('utf8')); return count;
   }
 };
 for (const method of ['open', 'write', 'close', 'rename']) io[method] = async (...args) => io[method + 'Sync'](...args);
 const probe = { pss: 350000, rss: 450000, vss: 5000000, cpu: 3, privateDirty: 100, sharedDirty: 10, threads: [{ id: 17, cpu: 2 }], error: 0 };
 const dependencies = {
-  '@kit.AbilityKit': {}, '@kit.ArkData': { preferences: { getPreferencesSync: () => ({ getSync: (k, v) => settings.get(k) ?? v,
+  '@kit.AbilityKit': {}, '@kit.ArkData': { preferences: { getPreferencesSync: () => ({ hasSync: key => settings.has(key), deleteSync: key => settings.delete(key),
+    getSync: (k, v) => settings.get(k) ?? v,
     putSync: (k, v) => settings.set(k, v), flushSync() {} }) } }, '@kit.CoreFileKit': { fileIo: io },
   '@kit.BasicServicesKit': { systemDateTime: { TimeType: { STARTUP: 0 }, getUptime: () => now * 1e6 } },
   '@kit.ArkTS': { taskpool: { execute: () => samplingGate || Promise.resolve(probe) }, util: { TextEncoder: class { encodeInto(s) { return new Uint8Array(Buffer.from(s)); } } } },
@@ -120,6 +123,10 @@ const globals = { AppStorage: { setOrCreate: (k, v) => storage.set(k, v), get: k
   }, clearTimeout: id => { timers.delete(id); timeouts.delete(id); } };
 function diagnosticsProcess(instance) {
   const modules = { ...dependencies, '../model/Diagnostics': { Diagnostics: instance, TIMED_DIAGNOSTICS_FILE, TIMED_DIAGNOSTICS_JOURNAL } };
+  modules['./FileWrite'] = evaluate('services/FileWrite', modules);
+  modules['./ResourceCleanup'] = evaluate('services/ResourceCleanup', modules);
+  modules['./StorageAccess'] = evaluate('services/StorageAccess', modules);
+  modules['./PreferenceWrite'] = evaluate('services/PreferenceWrite', modules);
   modules['./TimedDiagnosticJournal'] = evaluate('services/TimedDiagnosticJournal', modules);
   return evaluate('services/DeveloperDiagnostics', modules, globals).DeveloperDiagnostics;
 }
@@ -225,6 +232,7 @@ const settle = async () => { for (let i = 0; i < 2000; i++) await Promise.resolv
   assert.equal(storage.get('tinybot.diagnostics.available'), false); assert.ok(!files.has(savedPath));
   // Simulate process death without calling stop, ticking a timer or delivering a lifecycle callback.
   d.setTimedRecording(true);
+  await settle(); // Drain the startup sample before destroying the simulated process's file handles.
   collector.log('warn', 'web', 'navigation_blocked', { url: 'PRIVATE_URL', threadId: 'PRIVATE_CHAT' });
   collector.measure('before.freeze', 15);
   d.flush();
@@ -249,10 +257,30 @@ const settle = async () => { for (let i = 0; i < 2000; i++) await Promise.resolv
   assert.equal(recovered.capture.metrics.find(m => m.name === 'before.freeze').last, 15);
   assert.ok(!JSON.stringify(recovered).includes('PRIVATE_'));
   flushFailure = true;
-  assert.throws(() => restarted.setTimedRecording(true), /disk/);
-  assert.equal(freshCollector.recording, false);
-  flushFailure = false;
+  const close = io.closeSync, beforeFailure = handles.size;
+  try {
+    io.closeSync = file => { close(file); throw Error('secondary journal error'); };
+    assert.throws(() => restarted.setTimedRecording(true), error => error.code === 28);
+    assert.equal(handles.size, beforeFailure);
+    assert.equal([...files.keys()].some(name => name.endsWith('.tmp')), false);
+    assert.equal(freshCollector.recording, false);
+  } finally { io.closeSync = close; flushFailure = false; }
   assert.deepEqual(JSON.parse(files.get(await restarted.timedCapturePath())), recovered);
+  restarted.setTimedRecording(true);
+  await settle();
+  try {
+    flushFailure = true;
+    io.closeSync = file => { close(file); throw Error('journal close failed'); };
+    restarted.timedJournal.appendedBytes = 1024 * 1024;
+    assert.doesNotThrow(() => freshCollector.event('test.diskFull', {}, 0, true));
+    assert.equal(freshCollector.captureEventSink, undefined);
+    assert.equal(storage.get('tinybot.developer.error'), 'Diagnostics 8 / 28');
+    assert.equal(storage.get('tinybot.diagnostics.saveError'), true);
+    assert.equal(handles.size, beforeFailure);
+  } finally { io.closeSync = close; flushFailure = false; }
+  restarted.stop();
+  await restarted.timedWriting;
+  assert.equal(invalidWrites, 0);
   await restarted.clear();
   await assert.rejects(() => restarted.timedCapturePath(), /暂无可导出/);
   assert.ok(!files.has(journalPath));

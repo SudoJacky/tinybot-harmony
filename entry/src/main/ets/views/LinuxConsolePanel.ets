@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { LengthMetrics } from '@kit.ArkUI';
 import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
 import { linuxKeyStyle } from '../common/LinuxKeyStyle';
@@ -390,7 +391,7 @@ export struct LinuxConsolePanel {
   }
 
   private toast(message: string): void {
-    if (this.mounted) { this.getUIContext().getPromptAction().showToast({ message: message, systemMaterial: this.appearance.surface }); }
+    if (this.mounted) { showNotice(this.getUIContext(), { message: message, systemMaterial: this.appearance.surface }); }
   }
 
   private async copyText(text: string, screen: boolean): Promise<void> {

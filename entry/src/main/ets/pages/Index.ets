@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { ExperienceDialog } from '../views/ExperienceDialog';
 import { experiencePlan } from '../services/ExperiencePlan';
 import { pushExperienceTurn } from '../services/ExperienceHttp';
@@ -498,7 +499,7 @@ struct Index {
 
   private reviewSaveFailed(error: Error): void {
     Diagnostics.log('error', 'review', 'save_failed', undefined, error);
-    this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+    showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
       message: t('无法保存评分邀请记录：{0}', [error.message]) });
   }
 
@@ -549,7 +550,7 @@ struct Index {
     } catch (error) {
       this.reviewDialog = undefined;
       Diagnostics.log('error', 'review', 'present_failed', undefined, error as Error);
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
         message: t('无法显示评分邀请：{0}', [(error as Error).message]) });
     }
   }
@@ -703,7 +704,7 @@ struct Index {
       if (!await this.app.importSnapshot(restored)) { throw new Error(this.app.error || this.app.saveError); }
       this.onboardingPreferences().complete();
       this.paths.clear(); this.onboardingActive = false;
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('备份已恢复，已跳过已有内容') });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('备份已恢复，已跳过已有内容') });
     } catch (error) {
       if (error instanceof BackupLoginRequired) { throw error; }
       throw new Error(cloudBackupError(error as Error));
@@ -730,7 +731,7 @@ struct Index {
     }
     if (!this.app.canNavigate) {
       Diagnostics.log('warn', 'navigation', 'new_chat_blocked', { count: this.paths.size() });
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
         message: this.app.saveError || this.app.error || t('请先完成当前操作或保存，再使用快捷入口。') });
       return;
     }
@@ -738,7 +739,7 @@ struct Index {
     // SessionService decides whether the current chat is untouched and reusable.
     if (!await this.app.newThread(projectId)) {
       Diagnostics.log('error', 'navigation', 'new_chat_failed', { count: this.paths.size() }, this.app.saveError || this.app.error);
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
         message: this.app.saveError || this.app.error || t('无法创建新对话。') });
       return;
     }
@@ -747,7 +748,7 @@ struct Index {
     this.revealChat();
     if (this.desktop) { this.focusDraftRequest++; }
     if (this.app.active.id === previousId) {
-      this.getUIContext().getPromptAction().showToast({
+      showNotice(this.getUIContext(), {
         systemMaterial: this.appearance.surface, message: t('已在新对话中'), duration: 1600
       });
     }
@@ -776,7 +777,7 @@ struct Index {
             throw new Error(this.app.error || this.app.saveError || t('无法打开通知对应的对话。'));
           }
         } catch (error) {
-          this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message });
+          showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: (error as Error).message });
           return;
         } finally { this.launching = false; }
       }
@@ -786,7 +787,7 @@ struct Index {
       return;
     }
     if (this.launching || this.receiving || !this.app.canNavigate) {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('请先完成当前操作或保存，再使用快捷入口。') });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('请先完成当前操作或保存，再使用快捷入口。') });
       return;
     }
     this.launching = true;
@@ -800,7 +801,7 @@ struct Index {
       this.revealChat();
       this.voiceRequest = action === 'voice-input' && LaunchActions.isForeground() ? this.app.active.id : '';
     } catch (error) {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: (error as Error).message });
     } finally { this.launching = false; }
   }
 
@@ -1575,7 +1576,7 @@ struct Index {
       const failure = error as BusinessError;
       if (!failure.message.toLowerCase().includes('cancel')) {
         Diagnostics.log('warn', 'linux-console', 'menu_failed', {}, failure);
-        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('无法打开工具列表。') });
+        showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('无法打开工具列表。') });
       }
     } finally { this.toolMenuOpen = false; }
   }
@@ -1631,7 +1632,7 @@ struct Index {
   }
 
   private linuxNotice(message: string): void {
-    this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message });
+    showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: message });
   }
 
   private canEditLinux(): boolean {
@@ -1828,7 +1829,7 @@ struct Index {
     try { this.browser.openForUser(); this.revealBrowserTab(); }
     catch (error) {
       this.browser.report((error as Error).message);
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: (error as Error).message });
     }
   }
 
@@ -1836,7 +1837,7 @@ struct Index {
     if (this.browser.permissionSaving) { return; }
     try { await this.browser.setEnabled(true); this.openBrowser(); }
     catch (error) {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: (error as Error).message });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: (error as Error).message });
     }
   }
   private async addBrowserAnnotation(threadId: string, pixel: image.PixelMap, page: AnnotationPage | undefined, note: string): Promise<void> {
@@ -2056,12 +2057,12 @@ struct Index {
     const busy = this.app.busy;
     if (!this.app.ready || this.paths.size() > 0) { return; }
     if (sideChat && ['share-chat', 'branches', 'tool-scope'].includes(id)) {
-      this.getUIContext().getPromptAction().showToast({ message: t('请在主对话中打开此入口。') });
+      showNotice(this.getUIContext(), { message: t('请在主对话中打开此入口。') });
       return;
     }
     if (setting) {
       if (setting.requiresEditable && ((this.app.sharedBusy && !this.app.saving) || this.app.saveError)) {
-        this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || t('有任务正在进行，完成后可修改设置。') });
+        showNotice(this.getUIContext(), { message: this.app.saveError || t('有任务正在进行，完成后可修改设置。') });
         return;
       }
       // Direct subpages need the same fresh drafts as opening them from Settings.
@@ -2098,7 +2099,7 @@ struct Index {
         break;
       default: return;
     }
-    this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || t('当前对话状态下无法打开此入口。') });
+    showNotice(this.getUIContext(), { message: this.app.saveError || t('当前对话状态下无法打开此入口。') });
   }
 
   private selectSettingsResult(item: SettingsSearchItem): void {
@@ -2132,7 +2133,7 @@ struct Index {
         secondaryButton: { value: t('拒绝并退出'), fontColor: $r('app.color.danger'), action: () => {
           try { this.privacy.revokeConsent(); }
           catch (error) {
-            this.getUIContext().getPromptAction().showToast({ message: (error as Error).message });
+            showNotice(this.getUIContext(), { message: (error as Error).message });
           }
         } } });
       return;
@@ -2140,7 +2141,7 @@ struct Index {
     if (page === 'view-privacy') {
       try { await this.privacy.openPolicy(this.getUIContext().getHostContext() as common.UIAbilityContext); }
       catch (error) {
-        this.getUIContext().getPromptAction().showToast({ message: t('无法打开托管隐私政策，请重试。') });
+        showNotice(this.getUIContext(), { message: t('无法打开托管隐私政策，请重试。') });
       }
       return;
     }
@@ -2151,7 +2152,7 @@ struct Index {
         if (step > 0) { preferences.begin(); }
         this.openOnboarding(step || 1);
       } catch (error) {
-        this.getUIContext().getPromptAction().showToast({ message: t('无法读取首次使用记录：{0}', [(error as Error).message]) });
+        showNotice(this.getUIContext(), { message: t('无法读取首次使用记录：{0}', [(error as Error).message]) });
       }
       return;
     }
@@ -2175,7 +2176,7 @@ struct Index {
       if (failure.code === 1021500007 || failure.code === 1021500009) {
         try { this.reviewPreferences().stopInvitations(); }
         catch (storageError) { this.reviewSaveFailed(storageError as Error); }
-        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+        showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
           message: t('你已评价过此应用，感谢反馈。') });
         return;
       }
@@ -2229,7 +2230,7 @@ struct Index {
 
   private async fork(): Promise<void> {
     if (await this.app.forkThread()) {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("已切换到新分支，原对话保留在列表中") });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t("已切换到新分支，原对话保留在列表中") });
     }
   }
 
@@ -2244,7 +2245,7 @@ struct Index {
     };
     data.thread.messages = sharingMessages(data.thread.messages);
     if (!data.thread.messages.length) {
-      this.getUIContext().getPromptAction().showToast({ message: t('暂无可分享的正文') });
+      showNotice(this.getUIContext(), { message: t('暂无可分享的正文') });
       return;
     }
     this.paths.pushPath({ name: 'share-conversation', param: data });
@@ -2645,7 +2646,7 @@ struct Index {
           onFile: (file: SkillFilePage) => this.paths.pushPath({ name: 'skill-market-file', param: file }),
           onEdit: (skill: string, done: (name: string) => void) => {
             if (!this.app.beginSkill(skill)) {
-              this.getUIContext().getPromptAction().showToast({ message: t('暂时无法编辑技能，请稍后重试。'),
+              showNotice(this.getUIContext(), { message: t('暂时无法编辑技能，请稍后重试。'),
                 systemMaterial: this.appearance.surface });
               return;
             }

@@ -1,4 +1,4 @@
-import { fileIo as fs } from '@kit.CoreFileKit';
+import { withTemporaryFile } from './StorageAccess';
 import { util } from '@kit.ArkTS';
 import { copyOpenFileBytes } from './FileBytes';
 import { readUtf8File } from './TextFiles';
@@ -18,6 +18,9 @@ export async function readDocumentFile(fd: number, path: string, temporaryDir: s
   cancellation.check();
   // PDFKit takes a path, so use a private snapshot even for a shared-folder URI.
   const temporary = temporaryDir + '/.tinybot-pdf-' + util.generateRandomUUID() + '.pdf';
-  try { await copyOpenFileBytes(fd, temporary); cancellation.check(); return await documentText.pdfText(temporary, cancellation, forceOcr); }
-  finally { if (await fs.access(temporary)) { await fs.unlink(temporary); } }
+  return withTemporaryFile(temporary, async (source) => {
+    await copyOpenFileBytes(fd, source);
+    cancellation.check();
+    return documentText.pdfText(source, cancellation, forceOcr);
+  });
 }

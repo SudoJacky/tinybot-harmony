@@ -3,7 +3,7 @@ const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { debugArtifact } = require('./debug-artifact.cjs');
 const root = path.resolve(__dirname, '..');
-const { ts, compileModule, compileScript } = require('./arkts-test.cjs');
+const { ts, compileModule, compileScript, createEtsLoader } = require('./arkts-test.cjs');
 const source = path.join(root, 'entry/src/main/ets/views/ThreadList.ets');
 const emitted = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug/entry/src/main/ets/views/ThreadList.ts');
 assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build before testing');
@@ -225,9 +225,9 @@ globals.MAX_PROJECT_SHARED_FOLDERS = load('model/SharedFolders').MAX_PROJECT_SHA
   const animated = animatedTree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'AnimatedIcon');
   const iconChildren = new Map();
   let accessibilityLabel, buttonBackground, buttonBorder, buttonAnimation, backgroundAnimation;
-  const materialAttributes = { exports: {} };
-  vm.runInNewContext(compileModule(fs.readFileSync(path.join(root,
-    'entry/src/main/ets/common/MaterialAttributes.ets'), 'utf8')), materialAttributes);
+  const { systemMaterialAttribute } = createEtsLoader({
+    kits: { '@kit.BasicServicesKit': { deviceInfo: { distributionOSApiVersion: 260000 } } }
+  })('common/MaterialAttributes');
   class Property {
     constructor(value) { this.value = value; }
     get() { if (current !== undefined) readers.add(current); return this.value; }
@@ -236,7 +236,7 @@ globals.MAX_PROJECT_SHARED_FOLDERS = load('model/SharedFolders').MAX_PROJECT_SHA
   }
   const widgets = { ...globals, exports: {}, Color: { Transparent: 'transparent' },
     Context: { animation: value => { buttonAnimation = value; } },
-    systemMaterialAttribute: materialAttributes.exports.systemMaterialAttribute,
+    systemMaterialAttribute,
     AppearanceStyle: class { controlBackground = 'transparent'; materialAvailable = true; materialEnabled = true; },
     ViewPU: class extends ViewPU {
       createStorageProp(_key, value) { return new Property(value); }

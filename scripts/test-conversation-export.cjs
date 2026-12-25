@@ -43,9 +43,13 @@ function load(name) {
   if (cache.has(name)) return cache.get(name);
   if (name === 'model/Diagnostics') return { Diagnostics: { log: (...args) => exportLogs.push(args) } };
   if (name === 'model/I18n') return { t: (s, values = []) => s.replace(/\{(\d+)\}/g, (_, n) => values[+n]) };
+  if (name === 'services/FileBytes') return {
+    readBoundedFile: async path => buffer(files.get(path)),
+    writeBytes: async (name, bytes) => { writes.push(name); files.set(name, Buffer.from(bytes)); }
+  };
   if (name === 'services/Attachments') return {
+    ...load('services/FileBytes'),
     readBounded: async fd => buffer(files.get(fd)),
-    writeBytes: async (name, bytes) => { writes.push(name); files.set(name, Buffer.from(bytes)); },
     Attachments: { path: item => item.path }
   };
   const exports = {}; cache.set(name, exports);
@@ -259,6 +263,15 @@ function crc32(bytes) {
   assert.equal(exportLogs.at(-1)[3].chunk, sections.length - 1);
   assert.equal(released.slice(releasesBeforeFailure).filter(entry => entry === 'capture').length, sections.length - 1);
   assert.equal([...files.keys()].filter(name => name.startsWith('cache/')).length, 0);
+  const cleanupStart = released.length;
+  let attempts = 0;
+  await assert.rejects(conversationImage(context, sections, async () => {
+    if (attempts++ === 2) throw Error('primary snapshot failure');
+    return { getImageInfo: async () => ({ size: { width: 720, height: 200 } }),
+      getPixelBytesNumber: () => 720 * 200 * 4,
+      release: async () => { released.push('secondary'); throw Error('release failure'); } };
+  }), /primary snapshot failure/);
+  assert.deepEqual(released.slice(cleanupStart), ['secondary', 'secondary'], 'A failing release must not skip later images');
   captureFailure = false; packFailure = true;
   await assert.rejects(conversationImage(context, sections, capture), /encoder failed/);
   assert.equal(exportLogs.at(-1)[3].phase, 'encode');

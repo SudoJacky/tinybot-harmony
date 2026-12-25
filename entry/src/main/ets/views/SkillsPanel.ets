@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { PageEnterFrame } from '../common/AnimatedPage';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
@@ -156,7 +157,7 @@ export struct SkillsPanel {
         const index = this.selectedSkills().findIndex((item) => item.name === saved);
         if (index >= 0) { this.localScroller.scrollToIndex(index, false, ScrollAlign.CENTER); }
       }));
-      this.getUIContext().getPromptAction().showToast({ message: name ? t('技能已保存') : t('技能已创建并启用'),
+      showNotice(this.getUIContext(), { message: name ? t('技能已保存') : t('技能已创建并启用'),
         systemMaterial: this.appearance.surface });
     });
   }
@@ -172,7 +173,7 @@ export struct SkillsPanel {
 
   private use(skill: SkillData): void {
     const applied = this.app.useSkill(skill.name, this.query, (message: string) => {
-      this.getUIContext().getPromptAction().showToast({ message: message, systemMaterial: this.appearance.surface });
+      showNotice(this.getUIContext(), { message: message, systemMaterial: this.appearance.surface });
     });
     if (applied) { this.onUse(); }
   }

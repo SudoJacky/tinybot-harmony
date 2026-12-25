@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { LinuxComputerIcon } from '../common/LinuxComputerIcon';
 import { webview } from '@kit.ArkWeb';
@@ -119,7 +120,7 @@ export struct LinuxToolSheet {
   }
 
   private async copyRecord(mode: string = this.page): Promise<void> {
-    const prompt = this.getUIContext().getPromptAction();
+    const ui = this.getUIContext();
     try {
       let text = mode === 'code' ? this.source : mode === 'raw' ? this.argumentsText : this.details;
       if (mode === 'all' || mode === 'output') {
@@ -133,11 +134,11 @@ export struct LinuxToolSheet {
         }
         text = parts.filter((part: string) => !!part).join('\n\n');
       }
-      if (!text) { prompt.showToast({ message: t('当前屏幕没有可复制的文本。') }); return; }
+      if (!text) { showNotice(ui, { message: t('当前屏幕没有可复制的文本。') }); return; }
       await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text));
-      prompt.showToast({ message: t('已复制') });
+      showNotice(ui, { message: t('已复制') });
     } catch (error) {
-      prompt.showToast({ message: t('复制失败：') + (error as Error).message });
+      showNotice(ui, { message: t('复制失败：') + (error as Error).message });
     }
   }
 

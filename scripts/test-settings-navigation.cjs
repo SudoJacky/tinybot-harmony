@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Build first: exercise the emitted controllers across settings subpage boundaries.
 const { loadBuilders } = require('./debug-artifact.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
@@ -18,7 +19,7 @@ function controller(name, names, globals = {}, className = name) {
   assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(source).mtimeMs, 'Build ' + name + ' before testing');
   const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
-  const sandbox = { exports: {}, t, ...model('model/DataCopy'), ...globals };
+  const sandbox = { showNotice, exports: {}, t, ...model('model/DataCopy'), ...globals };
   const inputExtensions = tree.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text.startsWith('__TextInput__'));
   vm.runInNewContext(compileScript(`'use strict';
   ${inputExtensions.map(node => node.getText(tree)).join('\n')}
@@ -369,7 +370,20 @@ function form(app, tab, entryId = '') {
   assert.equal(app.productivity.memories[0].content, 'previous preference', 'Opening and typing cannot mutate the saved record');
   await memory.value.save();
   assert.equal(memory.value.error, app.error); assert.equal(memory.closed.length, 0);
-  fail = false; await memory.value.save();
+  fail = false;
+  for (const method of ['getPromptAction', 'showToast']) {
+    const editor = form(app, 'memory', 'existing-memory');
+    editor.value.content = 'updated ' + method;
+    editor.value.getUIContext = () => ({ ...ui, getPromptAction() {
+      if (method === 'getPromptAction') throw Error('prompt detached');
+      return { showToast() { throw Error('toast detached'); } };
+    } });
+    await editor.value.save();
+    assert.equal(app.productivity.memories[0].content, editor.value.content);
+    assert.deepEqual(editor.closed, [''], 'An unavailable prompt must not turn a saved memory into a failed edit');
+    assert.equal(editor.value.error, '');
+  }
+  await memory.value.save();
   assert.equal(app.productivity.memories[0].content, 'local preference'); assert.equal(memory.closed.length, 1);
   assert.equal(app.productivity.memories[0].threadId, 'chat');
   app.active = {id:'elsewhere',projectId:'a'};

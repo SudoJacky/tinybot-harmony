@@ -1,3 +1,4 @@
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { Diagnostics } from '../model/Diagnostics';
 import { uiMaterial } from '@kit.ArkUI';
 import { LightEffect } from '../model/Appearance';
@@ -10,6 +11,7 @@ import { ApiLevel } from './ApiLevel';
 // devices use Material.empty when effects are switched off; undefined restores default material.
 export class AppMaterials {
   private static selectedStyle?: uiMaterial.ImmersiveStyle;
+  private static emptyMaterial?: uiMaterial.Material;
   private static controlMaterial?: uiMaterial.Material;
   private static accentControlMaterial?: uiMaterial.Material;
   private static effect: LightEffect = 'auto';
@@ -20,12 +22,21 @@ export class AppMaterials {
   private static supported?: boolean;
   private static unavailable: boolean = false;
 
+  // apiAvailable is itself an API 26 call. Keep it off the render path after the first probe.
+  private static probe(): boolean {
+    if (!ApiLevel.material) { return false; }
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      return uiMaterial.isImmersiveMaterialSupported();
+    }
+    return false;
+  }
+
   // True when immersive material can actually be applied on this system.
   static get available(): boolean {
     // Native support is not ready during module evaluation, before the UI context exists.
     // Resolve it at first rendering use instead of caching a transient false for the process.
     if (AppMaterials.supported === undefined) {
-      AppMaterials.supported = ApiLevel.material && uiMaterial.isImmersiveMaterialSupported();
+      AppMaterials.supported = AppMaterials.probe();
     }
     return AppMaterials.supported && !AppMaterials.unavailable;
   }
@@ -34,7 +45,7 @@ export class AppMaterials {
   // Compare with the first rendering result without changing the rendering decision.
   static reportSupport(): void {
     const available = AppMaterials.available;
-    const supported = ApiLevel.material && uiMaterial.isImmersiveMaterialSupported();
+    const supported = AppMaterials.probe();
     const failed = AppMaterials.supported && AppMaterials.unavailable;
     const reason = !ApiLevel.material ? 'api_level' : supported !== AppMaterials.supported ? 'capability_changed' :
       failed ? 'construction_failed' : !supported ? 'device_unsupported' : 'supported';
@@ -48,7 +59,13 @@ export class AppMaterials {
   static get enabled(): boolean { return AppMaterials.available && AppMaterials.effect !== 'off'; }
 
   static get empty(): uiMaterial.Material | undefined {
-    return AppMaterials.available ? uiMaterial.Material.empty : undefined;
+    if (!AppMaterials.available) { return undefined; }
+    if (!AppMaterials.emptyMaterial) {
+      if (deviceInfo.apiAvailable('26.0.0')) {
+        AppMaterials.emptyMaterial = uiMaterial.Material.empty;
+      }
+    }
+    return AppMaterials.emptyMaterial;
   }
 
   static configure(effect: LightEffect, accent: ResourceColor): void {
@@ -60,65 +77,63 @@ export class AppMaterials {
   }
 
   private static get style(): uiMaterial.ImmersiveStyle | undefined {
-    if (AppMaterials.effect === 'gentle') { return uiMaterial.ImmersiveStyle.THICK; }
-    if (AppMaterials.effect === 'standard') { return uiMaterial.ImmersiveStyle.THIN; }
-    if (AppMaterials.effect === 'vivid') { return uiMaterial.ImmersiveStyle.ULTRA_THIN; }
-    if (AppMaterials.selectedStyle === undefined) {
-      const level = uiMaterial.getGlobalMaterialLevel();
-      switch (level) {
-        case uiMaterial.MaterialLevel.EXQUISITE:
-          AppMaterials.selectedStyle = uiMaterial.ImmersiveStyle.ULTRA_THIN;
-          break;
-        case uiMaterial.MaterialLevel.GENTLE:
-          AppMaterials.selectedStyle = uiMaterial.ImmersiveStyle.THIN;
-          break;
-        case uiMaterial.MaterialLevel.SMOOTH:
-          AppMaterials.selectedStyle = uiMaterial.ImmersiveStyle.THICK;
-          break;
-        default:
-          throw new Error('Unsupported material level: ' + level);
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      if (AppMaterials.effect === 'gentle') { return uiMaterial.ImmersiveStyle.THICK; }
+      if (AppMaterials.effect === 'standard') { return uiMaterial.ImmersiveStyle.THIN; }
+      if (AppMaterials.effect === 'vivid') { return uiMaterial.ImmersiveStyle.ULTRA_THIN; }
+      if (AppMaterials.selectedStyle === undefined) {
+        const level = uiMaterial.getGlobalMaterialLevel();
+        switch (level) {
+          case uiMaterial.MaterialLevel.EXQUISITE:
+            AppMaterials.selectedStyle = uiMaterial.ImmersiveStyle.ULTRA_THIN;
+            break;
+          case uiMaterial.MaterialLevel.GENTLE:
+            AppMaterials.selectedStyle = uiMaterial.ImmersiveStyle.THIN;
+            break;
+          case uiMaterial.MaterialLevel.SMOOTH:
+            AppMaterials.selectedStyle = uiMaterial.ImmersiveStyle.THICK;
+            break;
+          default:
+            throw new Error('Unsupported material level: ' + level);
+        }
+        if (Diagnostics.acceptsLog('info')) { Diagnostics.log('info', 'appearance', 'material', { level: level, style: AppMaterials.selectedStyle }); }
       }
-      if (Diagnostics.acceptsLog('info')) { Diagnostics.log('info', 'appearance', 'material', { level: level, style: AppMaterials.selectedStyle }); };
     }
     return AppMaterials.selectedStyle;
   }
 
-  // One construction path: a constructor failure on a partially updated system disables the
-  // feature for the rest of the session instead of repeating the same crash on every surface.
-  private static build(candidate: () => uiMaterial.Material | undefined): uiMaterial.Material | undefined {
-    if (AppMaterials.unavailable) { return undefined; }
-    try { return candidate(); } catch (error) {
+  // Only cache misses reach the version and device-level checks. A construction
+  // failure disables immersive controls for this session.
+  private static build(accent: boolean): uiMaterial.Material | undefined {
+    try {
+      if (deviceInfo.apiAvailable('26.0.0')) {
+        // Shadows clip at title-bar edges and create a gray strip.
+        const options: uiMaterial.ImmersiveOptions = {
+          style: AppMaterials.style, applyShadow: false, interactive: AppMaterials.effect !== 'gentle',
+          lightEffect: AppMaterials.lightEffect()
+        };
+        if (accent) { options.materialColor = AppMaterials.accent; }
+        else { options.colorInvert = true; }
+        return new uiMaterial.ImmersiveMaterial(options);
+      }
+    } catch (error) {
       AppMaterials.unavailable = true;
       AppMaterials.controlMaterial = undefined;
       AppMaterials.accentControlMaterial = undefined;
       Diagnostics.log('error', 'appearance', 'material_unavailable', { code: ApiLevel.sdk }, error as Error);
-      return undefined;
     }
+    return undefined;
   }
 
-  // Navigation, native Select/Slider/Toggle controls, and onboarding action/choice buttons.
   static get control(): uiMaterial.Material | undefined {
-    if (!AppMaterials.available) { return undefined; }
-    if (AppMaterials.effect === 'off') { return uiMaterial.Material.empty; }
-    if (!AppMaterials.controlMaterial) {
-      AppMaterials.controlMaterial = AppMaterials.build(() => new uiMaterial.ImmersiveMaterial({
-        // Shadows overlap and clip at title-bar edges, creating an unwanted gray strip.
-        style: AppMaterials.style, applyShadow: false, colorInvert: true,
-        interactive: AppMaterials.effect !== 'gentle', lightEffect: AppMaterials.lightEffect()
-      }));
-    }
+    if (!AppMaterials.enabled) { return AppMaterials.empty; }
+    if (!AppMaterials.controlMaterial) { AppMaterials.controlMaterial = AppMaterials.build(false); }
     return AppMaterials.controlMaterial;
   }
 
   static get accentControl(): uiMaterial.Material | undefined {
-    if (!AppMaterials.available) { return undefined; }
-    if (AppMaterials.effect === 'off') { return uiMaterial.Material.empty; }
-    if (!AppMaterials.accentControlMaterial) {
-      AppMaterials.accentControlMaterial = AppMaterials.build(() => new uiMaterial.ImmersiveMaterial({
-        style: AppMaterials.style, materialColor: AppMaterials.accent, applyShadow: false,
-        interactive: AppMaterials.effect !== 'gentle', lightEffect: AppMaterials.lightEffect()
-      }));
-    }
+    if (!AppMaterials.enabled) { return AppMaterials.empty; }
+    if (!AppMaterials.accentControlMaterial) { AppMaterials.accentControlMaterial = AppMaterials.build(true); }
     return AppMaterials.accentControlMaterial;
   }
 

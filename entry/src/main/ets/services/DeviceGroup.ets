@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { preferences } from '@kit.ArkData';
@@ -76,12 +77,15 @@ export class DeviceGroup implements ChannelDelegate {
     } catch (error) { this.fail('enable_failed', error as Error); }
   }
   turnOff(): void {
-    try { this.store?.putSync('enabled', false); this.store?.flushSync(); this.disable(); }
+    try {
+      if (this.store) { savePreference(this.store, 'enabled', false); }
+      this.disable();
+    }
     catch (error) { this.fail('enable_failed', error as Error); }
   }
   private remember(group: string, peers: GroupDevice[], blocked: string[] = this.blocked): void {
     const record: Membership = { group, peers, blocked };
-    this.store!.putSync('membership', JSON.stringify(record)); this.store!.flushSync();
+    savePreference(this.store!, 'membership', JSON.stringify(record));
     this.group = group; this.peers = peers; this.blocked = blocked;
   }
   private async loadIdentity(): Promise<cryptoFramework.KeyPair> {
@@ -117,7 +121,7 @@ export class DeviceGroup implements ChannelDelegate {
         address: '', form: groupDeviceForm(deviceInfo.deviceType) };
       await this.refreshNetwork(generation);
       if (generation !== this.generation) { return; }
-      if (this.store.getSync('enabled', false) !== true) { this.store.putSync('enabled', true); this.store.flushSync(); }
+      if (this.store.getSync('enabled', false) !== true) { savePreference(this.store, 'enabled', true); }
       this.enabled = true;
       this.reconnect = setInterval(() => {
         this.refreshNetwork(generation).catch((error: Error) => this.fail('network_failed', error));

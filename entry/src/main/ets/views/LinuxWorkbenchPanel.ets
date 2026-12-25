@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { LinuxWebOptions } from '../services/LinuxWeb';
 import { watchAgentWebLog } from '../services/LinuxAgentWeb';
 import { Cancellation } from '../services/Cancellation';
@@ -133,7 +134,7 @@ struct TaskDetail {
       }
     } catch (error) {
       if (!signal.cancelled) {
-        this.getUIContext().getPromptAction().showToast({ message: (error as Error).message, systemMaterial: this.appearance.surface });
+        showNotice(this.getUIContext(), { message: (error as Error).message, systemMaterial: this.appearance.surface });
       }
     } finally { this.opening = undefined; }
   }

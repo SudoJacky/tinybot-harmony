@@ -90,7 +90,8 @@ export struct WebDavBackupPanel {
       try { webDavDirectoryUrl(this.directory); }
       catch (error) {
         this.directoryError = (error as Error).message;
-        this.getUIContext().getFocusController().requestFocus('webdav-directory');
+        try { this.getUIContext().getFocusController().requestFocus('webdav-directory'); }
+        catch (focus) { Diagnostics.log('warn', 'focus', 'webdav_field_focus_failed', undefined, focus as Error); }
         return;
       }
     }

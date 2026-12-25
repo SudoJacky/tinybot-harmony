@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -100,7 +101,7 @@ export struct SupportPanel {
     this.copyingGroup = true; this.groupError = '';
     try {
       await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, QQ_GROUP_NUMBER));
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
         message: t('群号已复制，请在 QQ 中搜索群号加入。') });
     } catch (error) {
       this.groupError = t('复制群号失败：{0}', [(error as Error).message]);

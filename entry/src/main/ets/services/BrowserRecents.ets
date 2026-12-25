@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { validateWebAddress } from './WebTools';
@@ -30,13 +31,6 @@ export class BrowserRecents {
     return next;
   }
   write(items: BrowserVisit[]): void {
-    const previous = this.store.getSync(RECENT_KEY, '[]');
-    try {
-      this.store.putSync(RECENT_KEY, JSON.stringify(items));
-      this.store.flushSync();
-    } catch (error) {
-      this.store.putSync(RECENT_KEY, previous);
-      throw error as Error;
-    }
+    savePreference(this.store, RECENT_KEY, JSON.stringify(items));
   }
 }

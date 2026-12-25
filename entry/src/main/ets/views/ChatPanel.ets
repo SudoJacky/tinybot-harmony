@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { ReplyScroll } from '../common/ReplyScroll';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { chevronGlyph } from '../common/Chevron';
@@ -175,9 +176,9 @@ export struct ChatPanel {
     if (!this.hasEarlierMessages() || this.loadingEarlierHistory) { return; }
     const first = this.messageSource.getData(0);
     if (first) {
-      const rect = this.scroller.getItemRect(1); // The earlier-history button occupies index zero.
+      const rect = this.measuredRow(1); // The earlier-history button occupies index zero.
       this.earlierAnchor = { threadId: this.thread.id, messageId: first.id,
-        y: rect.height > 0 ? rect.y : this.topInset + Space.sm };
+        y: rect && rect.height > 0 ? rect.y : this.topInset + Space.sm };
     }
     this.followOutput = false;
     clearTimeout(this.scrollTimer); this.scrollTimer = -1;
@@ -833,7 +834,7 @@ export struct ChatPanel {
     if (result.draft === undefined) {
       this.endSpeech();
       if (result.action === 'edit') { this.showSpeechKeyboard(); }
-      else { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('未识别到文字，请重试。') }); }
+      else { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('未识别到文字，请重试。') }); }
       return;
     }
     this.speech.cancel();
@@ -855,7 +856,7 @@ export struct ChatPanel {
     if (this.unwrittenSpeech) {
       try {
         await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.unwrittenSpeech));
-        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('已复制') });
+        showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('已复制') });
         this.unwrittenSpeech = ''; this.speech.error = '';
       } catch (error) { this.speech.error = t('复制失败：') + (error as Error).message; }
     } else if (this.speech.permissionDenied) {
@@ -929,9 +930,9 @@ export struct ChatPanel {
     if (lastIndex < 0) { return; }
     if (this.appearance.effectStrength === 0) { smooth = false; }
     if (smooth) {
-      const tail = this.scroller.getItemRect(lastIndex);
+      const tail = this.measuredRow(lastIndex);
       // ArkUI measures every row crossed by an animated scrollToIndex.
-      smooth = tail.height > 0 && tail.y + tail.height <= this.panelHeight * 2;
+      smooth = !!tail && tail.height > 0 && tail.y + tail.height <= this.panelHeight * 2;
     }
     this.inspectingOutput = false;
     // Resume following at onReachEnd so streaming updates cannot interrupt the native spring's soft landing.
@@ -984,12 +985,20 @@ export struct ChatPanel {
     if (this.hasNewerMessages() || this.app.searchMessageId) { this.scrollToLatest(false); }
     this.inspectingOutput = false; this.followOutput = true;
     const context = this.getUIContext();
-    const composer = context.getComponentUtils().getRectangleById('composer');
-    const viewport = context.getComponentUtils().getRectangleById('chat-swipe-area');
-    const origin: SendOrigin = { x: context.px2vp(composer.windowOffset.x + composer.size.width / 2),
-      y: context.px2vp(composer.windowOffset.y + composer.size.height / 2),
-      height: context.px2vp(composer.size.height),
-      viewportHeight: this.centeredWelcome() ? this.panelHeight : context.px2vp(viewport.size.height) };
+    let origin: SendOrigin | undefined;
+    try {
+      const components = context.getComponentUtils();
+      const composer = components.getRectangleById('composer');
+      const viewportHeight = this.centeredWelcome() ? this.panelHeight :
+        context.px2vp(components.getRectangleById('chat-swipe-area').size.height);
+      if (composer.size.width > 0 && composer.size.height > 0 && viewportHeight > 0) {
+        origin = { x: context.px2vp(composer.windowOffset.x + composer.size.width / 2),
+          y: context.px2vp(composer.windowOffset.y + composer.size.height / 2),
+          height: context.px2vp(composer.size.height), viewportHeight: viewportHeight };
+      }
+    } catch (error) {
+      Diagnostics.log('warn', 'navigation', 'send_measure_failed', { threadId: this.thread.id }, error as Error);
+    }
     const threadId = this.thread.id;
     const previous = new Set(this.thread.records.map((message) => message.id));
     let accepted = false;
@@ -1004,11 +1013,13 @@ export struct ChatPanel {
           context.getFocusController().clearFocus(); this.composerFocused = false;
         }
         if (message) {
-          accepted = true; this.sendOrigin = origin; this.sendingMessageId = message.id;
+          accepted = true; this.sendOrigin = origin; this.sendingMessageId = origin ? message.id : '';
           clearTimeout(this.scrollTimer); this.scrollTimer = -1;
-          context.postFrameCallback(new SendFrame(() => {
-            if (this.thread.id === sendThreadId && this.sendingMessageId === message.id) { this.scroller.scrollEdge(Edge.Bottom); }
-          }));
+          if (origin) {
+            context.postFrameCallback(new SendFrame(() => {
+              if (this.thread.id === sendThreadId && this.sendingMessageId === message.id) { this.scroller.scrollEdge(Edge.Bottom); }
+            }));
+          }
         }
       }
       this.follow();
@@ -1283,17 +1294,24 @@ export struct ChatPanel {
     const source = this.thread.message(id);
     if (!source || source.role !== 'user' || this.editingMessage || this.thread.archived || this.app.busy || this.app.saveError) { return; }
     this.editAnchor = this.turnBubbleAnchor(source);
-    if (!this.editAnchor) { Diagnostics.log('warn', 'composer', 'edit_bubble_origin_unavailable', { messageId: id }); }
     this.editTargetId = id;
     this.keyboardFocusRequest++; this.reading.stop(); this.editError = ''; this.editingMessage = source;
   }
 
   private turnBubbleAnchor(message: MessageViewModel): BubbleAnchor | undefined {
-    const ui = this.getUIContext();
-    const rect = ui.getComponentUtils().getRectangleById((message.content.length > 0 ? 'turn-message-bubble-' : 'sent-bubble-') + message.id);
-    if (rect.size.width <= 0 || rect.size.height <= 0) { return undefined; }
-    return { left: ui.px2vp(rect.windowOffset.x), top: ui.px2vp(rect.windowOffset.y),
-      width: ui.px2vp(rect.size.width), height: ui.px2vp(rect.size.height) };
+    try {
+      const ui = this.getUIContext();
+      const rect = ui.getComponentUtils().getRectangleById((message.content.length > 0 ? 'turn-message-bubble-' : 'sent-bubble-') + message.id);
+      if (rect.size.width <= 0 || rect.size.height <= 0) {
+        Diagnostics.log('warn', 'composer', 'edit_bubble_origin_unavailable', { messageId: message.id });
+        return undefined;
+      }
+      return { left: ui.px2vp(rect.windowOffset.x), top: ui.px2vp(rect.windowOffset.y),
+        width: ui.px2vp(rect.size.width), height: ui.px2vp(rect.size.height) };
+    } catch (error) {
+      Diagnostics.log('warn', 'composer', 'edit_bubble_origin_unavailable', { messageId: message.id }, error as Error);
+      return undefined;
+    }
   }
 
   private focusTurnEditor(): void {
@@ -1361,7 +1379,7 @@ export struct ChatPanel {
     const index = this.messageSource.indexOf(id);
     if (position < 0 || index < 0) { return; }
     const hidden = position - index;
-    const rect = this.scroller.getItemRect(index + (hidden > 0 ? 1 : 0));
+    const rect = this.measuredRow(index + (hidden > 0 ? 1 : 0));
     // The service publishes the selected path synchronously and saves it in the background.
     this.app.selectTurnVersion(threadId, id, version);
     const current = this.thread.records;
@@ -1377,7 +1395,7 @@ export struct ChatPanel {
     // Keep the same history window so the shared prefix stays in the list when the suffix changes length.
     this.app.historyWindowEnd = 0;
     this.app.visibleMessageCount = hidden > 0 ? current.length - hidden : Math.max(this.app.visibleMessageCount, current.length);
-    if (rect.height > 0) {
+    if (rect && rect.height > 0) {
       this.earlierAnchor = { threadId: threadId, messageId: current[position].id, y: Math.max(rect.y, this.topInset + Space.sm) };
     }
     this.syncMessages();
@@ -1386,7 +1404,7 @@ export struct ChatPanel {
   private async fork(id: string): Promise<void> {
     const owner = this.focusOwner;
     if (await this.app.forkThread(id) && owner === this.focusOwner && this.speechEnabled && this.foreground) {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t("已切换到新分支，原对话保留在列表中") });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t("已切换到新分支，原对话保留在列表中") });
     }
   }
   private async regenerate(id: string): Promise<void> {
@@ -1447,7 +1465,7 @@ export struct ChatPanel {
     if (saved) {
       if (!remaining.some((item) => !item.browserAnnotation)) { this.showAttachments = false; }
     } else if (this.showAttachments && (this.app.saveError || this.app.error)) {
-      this.getUIContext().getPromptAction().showToast({ message: this.app.saveError || this.app.error });
+      showNotice(this.getUIContext(), { message: this.app.saveError || this.app.error });
     }
   }
 
@@ -1487,7 +1505,7 @@ export struct ChatPanel {
     const changed = await this.app.switchThreadWorkspace(id, projectId);
     if (!this.composerMounted || id !== this.thread.id) { return; }
     if (!changed) {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
         message: this.app.saveError || this.app.error || t('切换工作区失败。') });
     } else if (!this.workbench && this.appearance.effectStrength > 0) {
       this.getUIContext().keyframeAnimateTo({}, [
@@ -2261,7 +2279,7 @@ export struct ChatPanel {
     const query = this.currentSkillQuery();
     if (!this.skillSuggested() || !query) { return; }
     const applied = this.app.useSkill(name, query, (message: string) => {
-      this.getUIContext().getPromptAction().showToast({ message: message, systemMaterial: this.appearance.surface });
+      showNotice(this.getUIContext(), { message: message, systemMaterial: this.appearance.surface });
     });
     if (applied) { this.focusDraftRequested(); }
   }
@@ -2623,7 +2641,7 @@ export struct ChatPanel {
   private async applyToolApprovalMode(mode: ToolApprovalMode, threadId: string): Promise<void> {
     if (this.app.active.id !== threadId || mode === this.thread.toolApprovalMode) { return; }
     if (!await this.app.setToolApprovalMode(mode) && this.app.error) {
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: this.app.error });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: this.app.error });
     }
   }
 

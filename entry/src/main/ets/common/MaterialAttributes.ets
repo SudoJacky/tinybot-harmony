@@ -1,4 +1,5 @@
 import { uiMaterial } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 
 // `systemMaterial` is a CommonMethod member that only exists from API 26. Calling it on an older
 // system raises a TypeError, and passing undefined does not help because the method itself is
@@ -12,7 +13,10 @@ class MaterialAttribute<T extends CommonAttribute> implements AttributeModifier<
   applyNormalAttribute(instance: T): void {
     const material = this.material;
     if (!material) { return; }
-    instance.systemMaterial(material);
+    // 26.0.0 in the numeric distribution version. Avoid parsing a version string on every update.
+    if (deviceInfo.distributionOSApiVersion >= 260000) {
+      instance.systemMaterial(material);
+    }
   }
 }
 
@@ -33,7 +37,9 @@ class MenuMaterialAttribute implements AttributeModifier<SelectAttribute> {
     instance.selectedOptionBgColor($r('sys.color.comp_background_tertiary'));
     const material = this.material;
     if (!material) { return; }
-    instance.menuSystemMaterial(material);
+    if (deviceInfo.distributionOSApiVersion >= 260000) {
+      instance.menuSystemMaterial(material);
+    }
   }
 }
 

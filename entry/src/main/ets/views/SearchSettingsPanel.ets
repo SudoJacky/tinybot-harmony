@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { copyData } from '../model/DataCopy';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -60,7 +61,7 @@ export struct SearchSettingsPanel {
       this.error = this.app.error;
       if (ok) {
         this.reset();
-        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('搜索设置已保存') });
+        showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('搜索设置已保存') });
       }
     } finally { this.saving = false; }
   }

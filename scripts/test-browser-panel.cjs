@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Run after devecocli build; exercise the actual emitted address callbacks and system-back handler.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { ts, compileModule } = require('./arkts-test.cjs');
@@ -104,7 +105,7 @@ console.log('PASS emitted system back: dismiss editing, navigate user history, c
 const browserMethods = ['openBrowser', 'enableAndOpenBrowser'].map(name =>
   index.members.find(node => node.name?.getText(indexTree) === name).getText(indexTree)).join('\n');
 const pageExports = {};
-vm.runInNewContext(compileModule(`export class Page { ${browserMethods} }`), { exports: pageExports, t: value => value });
+vm.runInNewContext(compileModule(`export class Page { ${browserMethods} }`), { showNotice, exports: pageExports, t: value => value });
 function page(policy) {
   const view = new pageExports.Page(), events = [];
   view.appearance = { surface: {} };

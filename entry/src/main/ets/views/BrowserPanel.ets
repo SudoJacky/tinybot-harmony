@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { chevronGlyph } from '../common/Chevron';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
@@ -273,7 +274,7 @@ export struct BrowserPanel {
           .startAbility({ action: 'ohos.want.action.viewData', uri: url });
       } else {
         await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url));
-        this.getUIContext().getPromptAction().showToast({ message: t('已复制链接') });
+        showNotice(this.getUIContext(), { message: t('已复制链接') });
       }
     } catch (error) { this.browser.report(error as Error); }
   }

@@ -142,9 +142,11 @@ export struct DeviceGroupPanel {
     if (this.scanning) { return; }
     this.scanning = true;
     try {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const result = await scanBarcode.startScanForResult(context, { scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false });
-      if (this.mounted && this.group.enabled) { this.group.join(result.originalValue); }
+      if (canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) {
+        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        const result = await scanBarcode.startScanForResult(context, { scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false });
+        if (this.mounted && this.group.enabled) { this.group.join(result.originalValue); }
+      }
     } catch (error) {
       if (this.mounted && (error as BusinessError).code !== SCAN_CANCELLED) {
         this.group.fail('scan_failed', error as Error);
@@ -328,8 +330,10 @@ export struct DeviceGroupPanel {
     Row({ space: Space.sm }) {
       Button(t('邀请设备')).id('device-group-invite').attributeModifier(Btn.tonal).layoutWeight(1)
         .enabled(!!this.group.address && !this.inviting).onClick(() => this.invite())
-      Button(t('扫码加入')).id('device-group-scan').attributeModifier(Btn.tonal).layoutWeight(1)
-        .enabled(!this.scanning && !this.group.joiningInvitation).onClick(() => this.scan())
+      if (canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) {
+        Button(t('扫码加入')).id('device-group-scan').attributeModifier(Btn.tonal).layoutWeight(1)
+          .enabled(!this.scanning && !this.group.joiningInvitation).onClick(() => this.scan())
+      }
     }.width('100%').constraintSize({ maxWidth: 320 })
   }
 

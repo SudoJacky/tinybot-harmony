@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
@@ -75,12 +76,8 @@ export class ExperiencePlan {
     const send = this.send;
     if (!store || !send) { throw new Error(this.error || 'Experience preferences unavailable'); }
     const version = join ? readAppInformation().versionName : '';
-    const previous = store.getSync('plan', '') as string;
-    try {
-      store.putSync('plan', join ? SHARING : 'off');
-      store.flushSync();
-    } catch (error) {
-      if (previous) { store.putSync('plan', previous); } else { store.deleteSync('plan'); }
+    try { savePreference(store, 'plan', join ? SHARING : 'off'); }
+    catch (error) {
       Diagnostics.log('error', 'experience', 'save_failed', undefined, error as Error);
       throw error as Error;
     }

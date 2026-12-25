@@ -1,5 +1,8 @@
+import { withCleanup } from './ResourceCleanup';
+import { withOpenFile } from './StorageAccess';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
+import { packImage } from './ImageEncoding';
 import lazy { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { util } from '@kit.ArkTS';
 import { t } from '../model/I18n';
@@ -22,8 +25,10 @@ const MAX_EMBED_IMAGE_BYTES: number = 12 * 1024 * 1024;
 export async function presentationImage(bytes: Uint8Array, cancellation: Cancellation): Promise<PresentationImage> {
   cancellation.check();
   const mime = rasterMime(bytes);
-  const source = image.createImageSource(bytes.buffer as ArrayBuffer);
-  try {
+  const data = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer :
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const source = image.createImageSource(data as ArrayBuffer);
+  return withCleanup(async (): Promise<PresentationImage> => {
     const info = await source.getImageInfo();
     if (info.size.width * info.size.height > 80000000) { throw new Error(t('图片像素过大，请先缩小。')); }
     if ((mime === 'image/png' || mime === 'image/jpeg') && bytes.length <= MAX_EMBED_IMAGE_BYTES) {
@@ -33,14 +38,11 @@ export async function presentationImage(bytes: Uint8Array, cancellation: Cancell
     const scale = Math.min(1, 1600 / Math.max(info.size.width, info.size.height));
     const pixel = await source.createPixelMap({ desiredSize: { width: Math.max(1, Math.round(info.size.width * scale)),
       height: Math.max(1, Math.round(info.size.height * scale)) } });
-    const packer = image.createImagePacker();
-    try {
-      const converted = await packer.packToData(pixel, { format: format, quality: 92 });
-      cancellation.check();
-      if (converted.byteLength > MAX_EMBED_IMAGE_BYTES) { throw new Error(t('文件超出读取上限。')); }
-      return { bytes: new Uint8Array(converted), mime: format };
-    } finally { await packer.release(); await pixel.release(); }
-  } finally { await source.release(); }
+    const converted = await withCleanup(() => packImage(pixel, format, 92), () => pixel.release());
+    cancellation.check();
+    if (converted.byteLength > MAX_EMBED_IMAGE_BYTES) { throw new Error(t('文件超出读取上限。')); }
+    return { bytes: new Uint8Array(converted), mime: format };
+  }, () => source.release());
 }
 
 export async function pickPresentationImage(cancellation: Cancellation): Promise<PresentationImage | undefined> {
@@ -49,9 +51,9 @@ export async function pickPresentationImage(cancellation: Cancellation): Promise
   });
   cancellation.check();
   if (!selection.photoUris.length) { return undefined; }
-  const file = await fs.open(selection.photoUris[0], fs.OpenMode.READ_ONLY);
-  try { return await presentationImage(new Uint8Array(await readBounded(file.fd, MAX_IMAGE_BYTES)), cancellation); }
-  finally { await fs.close(file); }
+  const bytes = await withOpenFile(selection.photoUris[0], fs.OpenMode.READ_ONLY,
+    (fd) => readBounded(fd, MAX_IMAGE_BYTES, cancellation));
+  return presentationImage(new Uint8Array(bytes), cancellation);
 }
 
 export async function generatePresentationImage(profiles: ProviderProfile[], config: ImageGenerationConfig | undefined,

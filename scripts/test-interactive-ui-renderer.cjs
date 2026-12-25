@@ -63,6 +63,7 @@ const globals = { exports: {}, ViewPU, SynchedPropertySimpleOneWayPU: Property, 
   require: id => {
     if (id.includes('InteractiveUi&')) return model(path.join(root, 'model/InteractiveUi'));
     if (id.includes('Diagnostics&')) return { Diagnostics: { log: (...args) => errors.push(args), acceptsLog: () => false, recording: false, begin: () => 0 } };
+    if (id.includes('common/Toast&')) return require('./arkts-test.cjs').createEtsLoader()('common/Toast');
     if (id.includes('I18n&')) return { t: text => text };
     if (id.includes('Theme&')) return { Space: {}, Radius: {}, Btn: {}, Motion: {} };
     if (id.includes('AppearanceStyle&')) return { AppearanceStyle: class { constructor() { this.fontFamily = ''; } } };
@@ -329,6 +330,23 @@ if (failed) process.exitCode = 1;
     view.onSave = async () => { throw new Error('Disk write failed'); };
     await view.receive('{"type":"save","id":2,"values":{"count":2}}',view.generation);
     assert.equal(sent.find(message => message.type === 'ack' && message.id === 2).error,'Disk write failed'); assert.equal(view.error,'Disk write failed');
+    const post = port.postMessageEvent;
+    let attempts = 0, commits = 0;
+    try {
+      port.postMessageEvent = data => {
+        if (JSON.parse(data).type === 'ack') attempts++;
+        throw Error('port disconnected');
+      };
+      await view.receive('{"type":"save","id":3,"values":{"count":3}}',view.generation);
+      assert.equal(view.error, 'Disk write failed');
+      assert.equal(view.saving, false);
+      assert.equal(attempts, 1);
+      view.onSave = async values => { commits++; return values; };
+      await view.receive('{"type":"save","id":4,"values":{"count":4}}',view.generation);
+      assert.equal(commits, 1);
+      assert.equal(attempts, 2, 'a failed success acknowledgement must not trigger a second failure acknowledgement');
+      assert.equal(view.error, 'port disconnected');
+    } finally { port.postMessageEvent = post; }
     console.log('PASS ArkWeb state acknowledgements follow persistence and expose save failures');
     await view.restart(); assert.equal(loads.length,2); assert.equal(intercept('data:text/html,host'),false);
     callbacks.onPageEnd({url:'data:text/html,host'}); await settle();

@@ -1,6 +1,7 @@
 import { unifiedDataChannel, uniformDataStruct, uniformTypeDescriptor } from '@kit.ArkData';
 import { Attachment, MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
 import { t } from '../model/I18n';
+import { Diagnostics } from '../model/Diagnostics';
 import { Attachments, AttachmentSource } from './Attachments';
 
 export const ATTACHMENT_DROP_TYPES: string[] = ['general.file-uri', 'general.file', 'general.image',
@@ -91,6 +92,8 @@ export class AttachmentDrop {
   cancel(ui: UIContext): void {
     const key = this.key;
     if (this.rejectLoad) { this.rejectLoad(new Error(t('对话已切换或当前无法添加附件，请重新拖入。'))); }
-    if (key) { ui.getDragController().cancelDataLoading(key); }
+    if (!key) { return; }
+    try { ui.getDragController().cancelDataLoading(key); }
+    catch (error) { Diagnostics.log('warn', 'composer', 'attachment_cleanup_failed', undefined, error as Error); }
   }
 }

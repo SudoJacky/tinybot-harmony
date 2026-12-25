@@ -15,7 +15,7 @@ let scanText = '', releasedBitmaps = 0, releasedConversions = 0;
 let selectedUris = [], sharedRecords = [], pickerMaximum;
 let cameraOutcome = 'photo', cameraPath, expectedCameraPosition = 1;
 let cameraDevices = [];
-const cameraDeviceInfo = { deviceType: 'phone' };
+const cameraDeviceInfo = { deviceType: 'phone', sdkApiVersion: 26 };
 const fileIo = {
   rmdir: async p => {
     const target = path.resolve(disk(p));
@@ -122,7 +122,6 @@ const kits = {
 const t = (text, values = []) => text.replace(/\{(\d+)\}/g, (_, i) => String(values[i]));
 function mock(name, value) { cache.set(path.join(source, name + '.ets'), value); }
 mock('model/I18n', { t }); mock('model/Diagnostics', { Diagnostics: { acceptsLog: () => false, log() {}, begin: () => 0, end() {} } });
-mock('common/ApiLevel', { ApiLevel: { pdfTextContent: true } });
 mock('services/ProjectFolderAccess', { ProjectFolderAccess: { activate: async () => {} } });
 mock('services/NativeActions', { exportFile: async () => {} });
 function compile(text) { return compileModule(text, { decorators: true }); }
@@ -184,10 +183,70 @@ async function backupWorkspaceOrderTest(createBackupFile) {
   } finally { WorkspaceRetention.inventory = inventory; }
 }
 
+async function workspaceCommitFailures() {
+  const id = 'file-writes';
+  await workspace.ensureThread(id);
+  const dir = disk(workspace.pathFor(id)), store = files(id);
+  const { write, close, rename } = fileIo;
+  const { writeConversationFile } = load('services/ConversationWriter');
+  try {
+    fileIo.rename = async () => { throw Error('baseline rename failed'); };
+    await assert.rejects(store.write('note.txt', 'test', new Cancellation()), /baseline rename failed/);
+    assert.deepEqual(fs.readdirSync(path.join(dir, '.tinybot-review')), [], 'discard an unpublished baseline');
+    assert.ok(!fs.existsSync(path.join(dir, 'note.txt')));
+    fileIo.rename = rename;
+    const failure = Object.assign(Error('short disk'), { code: 999 });
+    fileIo.write = async () => { throw failure; };
+    fileIo.close = async file => { await close(file); throw Error('secondary close'); };
+    await assert.rejects(store.createJobOutput('error.bin', Uint8Array.of(42), new Cancellation()), err => err === failure);
+    const conversation = workspace.pathFor(id) + '/conversation.json';
+    await assert.rejects(writeConversationFile(conversation, '{}'), err => err === failure);
+    fileIo.close = close;
+    const large = new Uint8Array(2 * 1024 * 1024 + 17);
+    large[large.length - 1] = 91;
+    let largestRetry = 0, first;
+    fileIo.write = (fd, data, options) => {
+      if (!options.offset) first = data;
+      else largestRetry = Math.max(largestRetry, data.byteLength);
+      return write(fd, data.slice(0, 64 * 1024), options);
+    };
+    await store.createJobOutput('large.bin', large, new Cancellation());
+    assert.ok(first === large.buffer, 'the normal full write reuses the original buffer');
+    assert.ok(largestRetry > 0 && largestRetry <= 256 * 1024, 'largest retry buffer: ' + largestRetry);
+    assert.ok(fs.readFileSync(path.join(dir, 'large.bin')).equals(Buffer.from(large)));
+    fileIo.write = (fd, data, options) => write(fd, data.slice(0, 2), options);
+    const text = JSON.stringify({ title: '聊天🚲' });
+    assert.equal(await writeConversationFile(conversation, text), Buffer.byteLength(text));
+    assert.equal(fs.readFileSync(disk(conversation), 'utf8'), text);
+    const view = Uint8Array.of(0, 1, 2, 3, 4, 5).subarray(1, 5);
+    await store.createJobOutput('slice.bin', view, new Cancellation());
+    assert.deepEqual([...fs.readFileSync(path.join(dir, 'slice.bin'))], [...view], 'write only the requested byte range');
+    await store.write('note.txt', '中文 📝', new Cancellation());
+    assert.equal(fs.readFileSync(path.join(dir, 'note.txt'), 'utf8'), '中文 📝');
+    assert.ok(!fs.readdirSync(dir).some(name => name.endsWith('.tmp')));
+    assert.equal(handles.size, 0);
+  } finally { Object.assign(fileIo, { write, close, rename }); }
+  console.log('PASS workspace baseline and job outputs commit complete byte ranges or discard temporary files');
+}
+
 async function main() {
   fs.mkdirSync(disk(root + '/cache'), { recursive: true }); Attachments.configure(root);
   const imageKit = kits['@kit.ImageKit'].image;
   const originalSource = imageKit.createImageSource, originalWrite = fileIo.write;
+  const originalPacker = imageKit.createImagePacker, primary = Error('encoding failed');
+  const disposed = [];
+  try {
+    const failRelease = name => async () => { disposed.push(name); throw Error(name + ' release failed'); };
+    imageKit.createImageSource = () => ({
+      getImageInfo: async () => ({ size: { width: 12, height: 9 } }), release: failRelease('source'),
+      createPixelMap: async () => ({
+        getImageInfo: async () => ({ size: { width: 12, height: 9 } }), release: failRelease('pixel')
+      })
+    });
+    imageKit.createImagePacker = () => ({ packToData: async () => { throw primary; }, release: failRelease('packer') });
+    await assert.rejects(Attachments.saveInspection(new Uint8Array(4), 'photo.jpg'), error => error === primary);
+    assert.deepEqual(disposed, ['packer', 'pixel', 'source']);
+  } finally { imageKit.createImagePacker = originalPacker; imageKit.createImageSource = originalSource; }
   try {
     imageKit.createImageSource = () => { throw Error('Cannot decode image'); };
     assert.equal(await Attachments.saveImportedFile(new ArrayBuffer(3), 'bad.png', true), undefined);
@@ -200,6 +259,7 @@ async function main() {
   }
   console.log('PASS DeepSeek skips undecodable images but reports storage failures');
   await workspace.ensureThread('existing');
+  await workspaceCommitFailures();
   await workspace.ensureThread('linux-exports');
   const batch = files('linux-exports');
   const exportsRoot = disk(workspace.pathFor('linux-exports'));
@@ -297,6 +357,20 @@ async function main() {
   await assert.rejects(invoke(tools('chat'), 'read_file', { path: pdf.path }), /第 2 页文字识别失败.*OCR service unavailable/);
   assert.equal(releasedBitmaps, 4, 'An OCR failure also releases the bitmap');
   assert.equal(releasedConversions, releasedBitmaps, 'Every converted OCR input was released');
+  const convert = imageKit.createPixelMap;
+  const released = [];
+  try {
+    const { recognizePage } = load('services/PdfOcr');
+    imageKit.createPixelMap = async () => ({ rgba: true, release: async () => { released.push('rgba'); throw Error('release'); } });
+    await assert.rejects(recognizePage({
+      getWidth: () => 10, getHeight: () => 10, getAreaPixelMap: () => ({
+        getImageInfo: async () => ({ size: { width: 10, height: 10 }, pixelFormat: 4 }),
+        getPixelBytesNumber: () => 4, readPixelsToBuffer: async () => {},
+        release: async () => { released.push('original'); throw Error('release'); }
+      })
+    }), error => error === scanText);
+    assert.deepEqual(released, ['rgba', 'original']);
+  } finally { imageKit.createPixelMap = convert; }
   const readSchema = tools('chat').definitions().find(def => def.function.name === 'read_file').function.parameters;
   assert.equal(readSchema.properties.forceOcr.type, 'boolean');
   assert.ok(!readSchema.required.includes('forceOcr'));
@@ -321,7 +395,21 @@ async function main() {
   }
   const broken = await attach('broken.docx', 'not a zip'); await assert.rejects(invoke(tools('chat'), 'read_file', { path: broken.path }));
   const binary = await attach('binary.dat', Buffer.from([0xff, 0, 0xfe])); await assert.rejects(invoke(tools('chat'), 'read_file', { path: binary.path }));
-  copyFailure = true; await assert.rejects(attach('failure.bin', 'partial'), /injected copy failure/); copyFailure = false;
+  const closeFile = fileIo.close, deleteFile = fileIo.unlink, deleteFolder = fileIo.rmdir;
+  let closes = 0, unlinks = 0, removals = 0;
+  copyFailure = true;
+  try {
+    await assert.rejects(attach('copy-error.bin', 'partial'), /injected copy failure/);
+    assert.equal(handles.size, 0);
+    fileIo.close = async file => { await closeFile(file); closes++; throw Error('close failed'); };
+    fileIo.unlink = async path => { await deleteFile(path); unlinks++; throw Error('unlink failed'); };
+    fileIo.rmdir = async path => { await deleteFolder(path); removals++; throw Error('cleanup failed'); };
+    await assert.rejects(attach('failure.bin', 'partial'), /injected copy failure/);
+    assert.deepEqual([closes, unlinks, removals], [2, 1, 1], 'try each cleanup exactly once even after another fails');
+  } finally {
+    fileIo.close = closeFile; fileIo.unlink = deleteFile; fileIo.rmdir = deleteFolder;
+    copyFailure = false;
+  }
   assert.equal(handles.size, 0);
   console.log('PASS lazy PDF/Office extraction, pagination past old cutoffs, scan/invalid-file errors and copy failure cleanup');
 
@@ -586,7 +674,9 @@ async function main() {
   listener({ status: 0, progress: 100 }, dragData([]));
   assert.equal(await pending, mixed);
   const canceled = receiver.load(event); const late = listener; let canceledKey = '';
-  receiver.cancel({ getDragController: () => ({ cancelDataLoading: key => { canceledKey = key; } }) });
+  assert.doesNotThrow(() => receiver.cancel({ getDragController: () => ({
+    cancelDataLoading: key => { canceledKey = key; throw Error('drag already ended'); }
+  }) }));
   await assert.rejects(canceled, /对话已切换/); assert.equal(canceledKey, 'drop-key');
   late({ status: 0, progress: 100 }, mixed);
   const failed = receiver.load(event); listener({ status: 204, progress: -1 }, null);
@@ -889,6 +979,23 @@ async function largeBackupTest() {
     const failed = app + '/cache/failed.tinybot';
     await assert.rejects(writeBackupArchive(failed, JSON.stringify(envelope), [sourceFile]), /disk full/);
     assert.equal(fs.existsSync(disk(failed)), false, 'failed writes never leave a completed backup');
+    const { close, unlink } = fileIo;
+    let closes = 0;
+    try {
+      fileIo.close = async file => { await close(file); closes++; throw Error('backup close failed'); };
+      fileIo.unlink = async path => { await unlink(path); throw Error('backup cleanup failed'); };
+      await assert.rejects(writeBackupArchive(failed, '{}', []), /disk full/);
+      assert.equal(closes, 1);
+      assert.equal(fs.existsSync(disk(failed)), false);
+      fileIo.write = originalWrite;
+      await assert.rejects(writeBackupArchive(failed, '{}', []), /backup close failed/);
+      assert.equal(closes, 2);
+      assert.equal(fs.existsSync(disk(failed)), false, 'An incomplete close cannot leave a usable-looking backup');
+      const invalid = app + '/cache/invalid-index.tinybot';
+      fs.writeFileSync(disk(invalid), Buffer.from([...fs.readFileSync(disk(bad)).subarray(0, 8), 0, 0, 0, 0]));
+      await assert.rejects(openBackupArchive(invalid, app + '/cache'), /备份不完整/);
+      assert.equal(closes, 3);
+    } finally { Object.assign(fileIo, { close, unlink, write: originalWrite }); }
     fileIo.write = async () => 0;
     await assert.rejects(writeBackupArchive(failed, JSON.stringify(envelope), []), /写入未完成/);
     assert.equal(fs.existsSync(disk(failed)), false);

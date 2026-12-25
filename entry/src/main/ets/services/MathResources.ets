@@ -37,6 +37,11 @@ let timeout: number = -1;
 let sequence: number = 0;
 let bytes: number = 0;
 
+async function releaseBitmap(pixelMap: image.PixelMap): Promise<void> {
+  try { await pixelMap.release(); }
+  catch (error) { Diagnostics.log('warn', 'math', 'bitmap_release_failed', undefined, error as Error); }
+}
+
 function trim(): void {
   for (const key of entries.keys()) {
     if (bytes <= CACHE_BYTES && entries.size <= CACHE_ENTRIES) { return; }
@@ -44,7 +49,7 @@ function trim(): void {
     if (!entry.done || entry.users) { continue; }
     entries.delete(key);
     bytes -= entry.bytes;
-    entry.image?.pixelMap.release().catch((error: Error) => Diagnostics.log('warn', 'math', 'bitmap_release_failed', undefined, error));
+    if (entry.image) { releaseBitmap(entry.image.pixelMap); }
   }
 }
 
@@ -70,7 +75,8 @@ function complete(response?: MathResponse, failure: string = 'worker_failed'): v
 function restart(code: string): void {
   const previous = renderer;
   renderer = undefined;
-  previous?.terminate();
+  try { previous?.terminate(); }
+  catch (error) { Diagnostics.log('warn', 'math', 'worker_terminate_failed', undefined, error as Error); }
   complete(undefined, code);
 }
 
@@ -79,7 +85,9 @@ function dispatch(entry: Entry): void {
     const thread = new worker.ThreadWorker('entry/ets/workers/MathWorker.ets');
     renderer = thread;
     thread.onmessage = (event: MessageEvents) => {
-      if (renderer === thread) { complete(event.data as MathResponse); }
+      const response = event.data as MathResponse;
+      if (renderer === thread) { complete(response); }
+      else if (response.pixelMap) { releaseBitmap(response.pixelMap); }
     };
     thread.onerror = () => { if (renderer === thread) { restart('worker_failed'); } };
     thread.onmessageerror = () => { if (renderer === thread) { restart('worker_message_failed'); } };

@@ -279,10 +279,11 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const diagnosticLifecycle = [];
   const bootOrder = [];
   const noOp = () => {};
+  const deviceForm = { IS_PC: false };
   const { default: EntryAbility } = load('entryability/EntryAbility.ets', {
     '../model/Diagnostics': { Diagnostics: { log: noOp, acceptsLog: () => false } },
     '../common/ApiLevel': { ApiLevel: { sdk: 20 } },
-    '../common/DeviceForm': { IS_PC: false },
+    '../common/DeviceForm': deviceForm,
     '@kit.ArkUI': {},
     '@kit.ArkWeb': { webview: { WebviewController: { initializeWebEngine() { engines++; } } } },
     '../services/NativeActions': { ShareInbox: { receive: want => wants.push(want) } },
@@ -307,6 +308,19 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const beforeStartupRequests = requests;
   const stage = { loadContent(_page, callback) { loads++; callback({ code: 0 }); },
     getMainWindowSync: () => ({ setWindowBackgroundColor: () => {}, setWindowSystemBarProperties: () => Promise.resolve() }) };
+  const bars = new EntryAbility(), calls = [];
+  bars.mainWindow = {
+    setWindowBackgroundColor: () => calls.push('background'),
+    setWindowSystemBarProperties: async () => calls.push('system')
+  };
+  deviceForm.IS_PC = true;
+  await bars.applySystemBars();
+  assert.deepEqual(calls.splice(0), ['background'], '2-in-1 windows have no mobile system bars');
+  deviceForm.IS_PC = false;
+  await bars.applySystemBars();
+  assert.deepEqual(calls, ['background', 'system']);
+  bars.mainWindow.setWindowSystemBarProperties = () => { throw Error('window detached'); };
+  await bars.applySystemBars();
   const ability = new EntryAbility(); ability.context = context;
   const sharedAction = 'ohos.want.action.sendData';
   ability.onCreate({ action: sharedAction, uri: 'initial' }, {}); await tick();
@@ -366,7 +380,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const indexSource = fs.readFileSync(path.join(root, 'pages/Index.ets'), 'utf8');
   const handler = indexSource.slice(indexSource.indexOf('  private async openSupport('), indexSource.indexOf('  private openFiles('));
   const uiExports = {}, dialogs = [], toasts = [];
-  vm.runInNewContext(compileModule('export class Probe {\n' + handler + '\n}'), { exports: uiExports, t: key => key, $r: key => key });
+  vm.runInNewContext(compileModule('export class Probe {\n' + handler + '\n}'), { exports: uiExports, t: key => key, $r: key => key,
+    showNotice: require('./arkts-test.cjs').createEtsLoader()('common/Toast').showNotice });
   records = agreed(); const uiPrivacy = new HostedPrivacy(); await initializeVisible(uiPrivacy, context, () => {});
   const probe = Object.assign(new uiExports.Probe(), { privacy: uiPrivacy, appearance: { surface: 0 },
     getUIContext: () => ({ showAlertDialog: dialog => dialogs.push(dialog), getHostContext: () => context,

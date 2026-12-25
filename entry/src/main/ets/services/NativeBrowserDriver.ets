@@ -70,13 +70,30 @@ export class NativeBrowserDriver implements BrowserDriver {
     this.initialized = true; this.loading = false;
     this.browser.loading = false;
     if (this.browser.loadFailed) { this.wake(); return; }
-    if (this.clearInitialHistory && url !== 'about:blank') { this.controller.clearHistory(); this.clearInitialHistory = false; }
-    this.browser.pageChanged(url, this.controller.getTitle()); this.historyChanged(); this.wake();
+    try {
+      if (this.clearInitialHistory && url !== 'about:blank') {
+        this.controller.clearHistory();
+        this.clearInitialHistory = false;
+      }
+      this.finishPage(url);
+    } catch (error) { this.failed(error as Error, url); }
+  }
+  private finishPage(url: string): void {
+    const title = this.controller.getTitle();
+    this.readHistory();
+    this.browser.pageChanged(url, title);
+    this.wake();
+  }
+  private readHistory(): void {
+    if (this.browser.preview) { return; }
+    const back = this.controller.accessBackward();
+    const forward = this.controller.accessForward();
+    this.browser.canGoBack = back;
+    this.browser.canGoForward = forward;
   }
   historyChanged(): void {
-    if (this.browser.preview) { return; }
-    this.browser.canGoBack = this.controller.accessBackward();
-    this.browser.canGoForward = this.controller.accessForward();
+    try { this.readHistory(); }
+    catch (error) { this.failed(error as Error); }
   }
   userTouch(event: TouchEvent): void {
     if (this.browser.preview && event.type === TouchType.Down) { this.browser.takeOver(); }
@@ -110,7 +127,7 @@ export class NativeBrowserDriver implements BrowserDriver {
     if (!this.initialized || this.loading) {
       await new Promise<void>((resolve, reject) => {
         const finish = (): void => {
-          if (this.browser.open && (!this.initialized || this.loading) && !this.error) { return; }
+          if (this.browser.open && (!this.initialized || this.loading) && !this.browser.loadFailed) { return; }
           clearTimeout(timer); this.waiters.delete(finish); resolve();
         };
         const timer = setTimeout(() => {
@@ -122,7 +139,7 @@ export class NativeBrowserDriver implements BrowserDriver {
       });
     }
     if (!this.browser.open) { throw new ToolFailure('BROWSER_CLOSED', 'Browser is closed.', 'respect_user_decision'); }
-    if (this.error) { throw new ToolFailure('BROWSER_LOAD_FAILED', this.error, 'inspect_browser'); }
+    if (this.browser.loadFailed) { throw new ToolFailure('BROWSER_LOAD_FAILED', this.error, 'inspect_browser'); }
   }
   async open(url: string): Promise<void> {
     if (this.browser.preview) {
@@ -131,7 +148,7 @@ export class NativeBrowserDriver implements BrowserDriver {
       this.browser.invalidateObservation();
     }
     if (!this.initialized) { await this.ready(); }
-    this.navigate(url);
+    this.navigate('open', url);
     await this.ready();
   }
   async openPreview(preview: BrowserPreview, cancellation?: Cancellation): Promise<void> {
@@ -170,9 +187,23 @@ export class NativeBrowserDriver implements BrowserDriver {
   private async captureBrowserSurface(): Promise<image.PixelMap> {
     await this.ready(); return image.createPixelMapFromSurface(this.controller.getSurfaceId());
   }
-  private navigate(url: string): void {
-    this.clearInitialHistory = this.clearInitialHistory || this.controller.getUrl() === 'about:blank';
-    this.startLoading(url); this.controller.loadUrl(url);
+  // Only an empty history lets the host handle Back. A controller failure
+  // belongs to the browser and must leave the retry action visible.
+  private navigate(action: 'open' | 'back' | 'forward' | 'reload', url: string, user: boolean = false): boolean {
+    try {
+      const controller = this.controller;
+      if (action === 'back' && !controller.accessBackward() || action === 'forward' && !controller.accessForward()) {
+        return false;
+      }
+      if (user) { this.browser.takeOver(); }
+      if (action === 'open' && controller.getUrl() === 'about:blank') { this.clearInitialHistory = true; }
+      this.startLoading(url);
+      if (action === 'open') { controller.loadUrl(url); }
+      else if (action === 'back') { controller.backward(); }
+      else if (action === 'forward') { controller.forward(); }
+      else { controller.refresh(); }
+    } catch (error) { this.failed(error as Error, url); }
+    return true;
   }
   async capture(): Promise<NativeBrowserCapture> {
     if (this.browser.preview) {
@@ -307,13 +338,9 @@ export class NativeBrowserDriver implements BrowserDriver {
     this.browser.clearActionFeedback();
     await this.ready();
     if (action.action === 'back' || action.action === 'forward' || action.action === 'reload') {
-      if (action.action === 'back' && !this.controller.accessBackward() || action.action === 'forward' && !this.controller.accessForward()) {
+      if (!this.navigate(action.action, this.browser.url)) {
         throw new ToolFailure('BROWSER_HISTORY_EMPTY', 'No page in this history direction.', 'inspect_browser');
       }
-      this.startLoading(this.browser.url);
-      if (action.action === 'back') { this.controller.backward(); }
-      else if (action.action === 'forward') { this.controller.forward(); }
-      else { this.controller.refresh(); }
       await this.ready(); return;
     }
     if (this.feedbackVisible && ['click', 'type', 'select'].includes(action.action)) {
@@ -354,32 +381,31 @@ export class NativeBrowserDriver implements BrowserDriver {
   }
   userNavigate(url: string): void {
     this.browser.takeOver();
-    if (!this.browser.preview) { this.navigate(url); return; }
-    this.open(url).catch((error: Error) => this.failed(error));
+    if (!this.browser.preview) { this.navigate('open', url); return; }
+    this.open(url).catch((error: Error) => {
+      if (!this.browser.loadFailed) { this.failed(error, url); }
+    });
   }
   userBack(): boolean {
-    if (this.browser.preview) { return false; }
-    if (!this.controller.accessBackward()) { return false; }
-    this.browser.takeOver(); this.startLoading(this.browser.url); this.controller.backward(); return true;
+    return !this.browser.preview && this.navigate('back', this.browser.url, true);
   }
   userForward(): boolean {
-    if (this.browser.preview) { return false; }
-    if (!this.controller.accessForward()) { return false; }
-    this.browser.takeOver(); this.startLoading(this.browser.url); this.controller.forward(); return true;
+    return !this.browser.preview && this.navigate('forward', this.browser.url, true);
   }
   userReload(): void {
     this.browser.takeOver();
     if (this.browser.preview) { this.openPreview(this.browser.preview).catch((error: Error) => this.failed(error)); return; }
-    if (this.browser.loadFailed && this.requestedUrl) { this.navigate(this.requestedUrl); return; }
+    if (this.browser.loadFailed && this.requestedUrl) { this.navigate('open', this.requestedUrl); return; }
     if (!this.browser.url) { return; }
-    this.startLoading(this.browser.url); this.controller.refresh();
+    this.navigate('reload', this.browser.url);
   }
   userStop(): void {
     if (!this.loading || this.browser.preview) { return; }
     this.browser.takeOver(); this.browser.documentChanged();
-    this.controller.stop();
-    this.loading = false; this.browser.loading = false;
-    this.browser.pageChanged(this.controller.getUrl(), this.controller.getTitle());
-    this.historyChanged(); this.wake();
+    try {
+      this.controller.stop();
+      this.loading = false; this.browser.loading = false;
+      this.finishPage(this.controller.getUrl());
+    } catch (error) { this.failed(error as Error); }
   }
 }

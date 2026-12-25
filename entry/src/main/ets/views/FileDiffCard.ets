@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { UIContext } from '@kit.ArkUI';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -26,8 +27,8 @@ function markColor(row: FileDiffRow, appearance: AppearanceStyle): ResourceColor
 async function copyDiff(options: FileDiffOptions): Promise<void> {
   try {
     await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, fileDiffText(options.diff)));
-    options.ui.getPromptAction().showToast({ systemMaterial: options.appearance.surface, message: t('已复制') });
-  } catch (_) { options.ui.getPromptAction().showToast({ systemMaterial: options.appearance.surface, message: t('复制失败，请长按文本选择复制。') }); }
+    showNotice(options.ui, { systemMaterial: options.appearance.surface, message: t('已复制') });
+  } catch (_) { showNotice(options.ui, { systemMaterial: options.appearance.surface, message: t('复制失败，请长按文本选择复制。') }); }
 }
 interface FileDiffOptions {
   appearance: AppearanceStyle;

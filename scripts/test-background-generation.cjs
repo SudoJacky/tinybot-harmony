@@ -103,6 +103,26 @@ async function advance(ms) {
   const { Diagnostics } = load(path.join(root, 'main/ets/model/Diagnostics'));
   const { Fixture } = load(path.join(root, 'test/SessionService.test'));
   const logs = []; Diagnostics.start(); Diagnostics.configureLogSink(event => logs.push(event));
+  const { on, off } = backgroundTaskManager;
+  const registration = Error('suspend registration failed');
+  backgroundGeneration.context = context;
+  try {
+    backgroundTaskManager.on = (event, handler) => {
+      if (event === 'continuousTaskSuspend') throw registration;
+      on(event, handler);
+    };
+    backgroundTaskManager.off = () => { throw Error('cancel observer release failed'); };
+    await assert.rejects(backgroundGeneration.acquire(), error => error === registration);
+    assert.equal(callbacks.size, 1);
+    backgroundTaskManager.on = on; backgroundTaskManager.off = off;
+    await backgroundGeneration.acquire();
+    assert.equal(callbacks.size, 2, 'a retry reuses the listener still registered with the OS');
+    await backgroundGeneration.syncTask();
+    assert.equal(callbacks.size, 0);
+  } finally {
+    backgroundGeneration.context = undefined;
+    backgroundTaskManager.on = on; backgroundTaskManager.off = off;
+  }
   let scopeReleases = 0;
   const stopObserving = NetworkTransfers.observe(async signal => {
     if (scopeReleases) signal.cancel();

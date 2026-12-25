@@ -441,6 +441,48 @@ const watchdog = setTimeout(() => { throw Error('Browser session tests did not f
   }
   {
     const { NativeBrowserDriver } = load(path.join(root, 'main/ets/services/NativeBrowserDriver'));
+    const url = 'https://example.com/next';
+    for (const [api, op] of [['loadUrl', 'open'], ['getUrl', 'navigate'], ['getTitle', 'finish'],
+      ['clearHistory', 'finish'], ['accessBackward', 'finish'], ['accessForward', 'history'],
+      ['accessBackward', 'back'], ['backward', 'back'], ['forward', 'forward'], ['refresh', 'reload'],
+      ['stop', 'stop'], ['getTitle', 'stop'], ['getUrl', 'stop'], ['refresh', 'agent']]) {
+      const f = fixture(); f.browser.openForUser();
+      const driver = new NativeBrowserDriver(f.browser), controller = driver.controller;
+      driver.pageEnd('about:blank');
+      const wait = ['finish', 'history', 'stop'].includes(op);
+      if (wait) driver.userNavigate(url);
+      else f.browser.url = url;
+      const pending = wait ? assert.rejects(driver.ready(), { code: 'BROWSER_LOAD_FAILED' }) : undefined;
+      const original = controller[api];
+      controller.backAvailable = controller.forwardAvailable = true;
+      controller[api] = () => { throw Error('detached ' + api); };
+      if (op === 'open') await assert.rejects(driver.open(url), { code: 'BROWSER_LOAD_FAILED' });
+      if (op === 'navigate') driver.userNavigate(url);
+      if (op === 'finish') driver.pageEnd(url);
+      if (op === 'history') driver.historyChanged();
+      if (op === 'back') assert.equal(driver.userBack(), true, 'consume back while showing an error');
+      if (op === 'forward') driver.userForward();
+      if (op === 'reload') driver.userReload();
+      if (op === 'stop') driver.userStop();
+      if (op === 'agent') await assert.rejects(driver.act({ action: 'reload' }), { code: 'BROWSER_LOAD_FAILED' });
+      assert.equal(f.browser.error, 'detached ' + api);
+      assert.equal(f.browser.loadFailed, true);
+      assert.equal(f.browser.loading, false);
+      assert.equal(driver.loading, false);
+      assert.equal(driver.waiters.size, 0);
+      await pending;
+      controller[api] = original;
+      driver.userReload();
+      assert.equal(controller.url, url, 'retry the same target');
+      driver.pageEnd(url);
+      await driver.ready();
+      assert.equal(f.browser.loadFailed, false);
+      assert.equal(f.browser.error, '');
+    }
+    console.log('PASS native browser navigation and page callbacks fail promptly, wake waiters and support retry');
+  }
+  {
+    const { NativeBrowserDriver } = load(path.join(root, 'main/ets/services/NativeBrowserDriver'));
     const f = fixture(); f.browser.openForUser();
     const driver = new NativeBrowserDriver(f.browser);
     driver.pageEnd('about:blank');

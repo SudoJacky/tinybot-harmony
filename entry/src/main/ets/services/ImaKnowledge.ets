@@ -1,3 +1,4 @@
+import { withOpenFile, withTemporaryFile } from './StorageAccess';
 import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { t } from '../model/I18n';
@@ -83,8 +84,7 @@ export class ImaKnowledge {
 
   private async temporary<T>(use: (path: string) => Promise<T>): Promise<T> {
     const path = this.cache + '/.tinybot-ima-' + util.generateRandomUUID();
-    try { return await use(path); }
-    finally { if (await fs.access(path)) { await fs.unlink(path); } }
+    return withTemporaryFile(path, use);
   }
 
   async read(id: string, fileName: string, cancellation: Cancellation): Promise<ImaReadResult> {
@@ -98,13 +98,12 @@ export class ImaKnowledge {
           if (!TEXT_EXTENSIONS.includes(fileExtension)) {
             throw new ToolFailure('UNSUPPORTED_FORMAT', t('此原文格式可下载到工作区。'), 'choose_another_path');
           }
-          const file = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-          try {
-            if ((await fs.stat(file.fd)).size > READ_LIMIT) {
+          return withOpenFile(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, async (fd) => {
+            if ((await fs.stat(fd)).size > READ_LIMIT) {
               throw new ToolFailure('LIMIT_EXCEEDED', t('原文超出直接读取上限，请下载到工作区。'), 'choose_another_path');
             }
-            return await readDocumentFile(file.fd, 'ima.' + fileExtension, this.cache, cancellation);
-          } finally { await fs.close(file); }
+            return readDocumentFile(fd, 'ima.' + fileExtension, this.cache, cancellation);
+          });
         });
       return { mediaId: id, content: content.slice(0, CONTENT_LIMIT), truncated: content.length > CONTENT_LIMIT };
     });

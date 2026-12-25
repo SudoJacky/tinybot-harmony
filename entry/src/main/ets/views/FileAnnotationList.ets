@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
@@ -24,7 +25,7 @@ export struct FileAnnotationList {
       await this.onChange(id, comment);
       this.editing = '';
     } catch (error) {
-      this.getUIContext().getPromptAction().showToast({ message: (error as Error).message });
+      showNotice(this.getUIContext(), { message: (error as Error).message });
     } finally { this.saving = false; }
   }
 

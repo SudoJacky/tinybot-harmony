@@ -1,3 +1,5 @@
+import { writeAll } from './FileWrite';
+import { withOpenFile } from './StorageAccess';
 import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { Cancellation } from './Cancellation';
@@ -6,16 +8,15 @@ const COPY_CHUNK: number = 1024 * 1024;
 export const LINUX_TREE_OFFSET: number = 4 * 1024 * 1024;
 
 async function createDisk(path: string, bytes: number, warmShellTools: boolean = false): Promise<void> {
-  const file = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-  try {
-    await fs.truncate(file.fd, bytes);
+  await withOpenFile(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC, async (fd) => {
+    await fs.truncate(fd, bytes);
     if (warmShellTools) {
       // The supervisor reads this hint once at boot. Task metadata travels over serial.
       const marker = new util.TextEncoder().encodeInto('TBW1');
-      await writeLinuxBytes(file.fd, marker.buffer as ArrayBuffer, 0);
-      await fs.fsync(file.fd);
+      await writeLinuxBytes(fd, marker.buffer as ArrayBuffer, 0);
+      await fs.fsync(fd);
     }
-  } finally { await fs.close(file); }
+  });
 }
 
 export async function createLinuxDisks(dir: string, bytes: number, warmShellTools: boolean): Promise<void> {
@@ -29,13 +30,8 @@ export async function resetLinuxDisk(fd: number, bytes: number): Promise<void> {
   await fs.truncate(fd, bytes);
 }
 
-export async function writeLinuxBytes(fd: number, bytes: ArrayBuffer, offset: number): Promise<void> {
-  let written = 0;
-  while (written < bytes.byteLength) {
-    const count = await fs.write(fd, written === 0 ? bytes : bytes.slice(written), { offset: offset + written });
-    if (count <= 0) { throw new Error('Incomplete Linux request'); }
-    written += count;
-  }
+export function writeLinuxBytes(fd: number, bytes: ArrayBuffer, offset: number): Promise<void> {
+  return writeAll(fd, new Uint8Array(bytes), 'Incomplete Linux request', offset);
 }
 
 export async function readLinuxBytes(fd: number, buffer: ArrayBuffer, offset: number): Promise<void> {

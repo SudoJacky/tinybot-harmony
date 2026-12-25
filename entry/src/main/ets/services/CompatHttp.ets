@@ -1,8 +1,8 @@
 import lazy { http } from '@kit.NetworkKit';
 import lazy { rcp } from '@kit.RemoteCommunicationKit';
 import { util } from '@kit.ArkTS';
-import { BusinessError } from '@kit.BasicServicesKit';
-import { ApiLevel } from '../common/ApiLevel';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { tryCleanupSync } from './ResourceCleanup';
 import { t } from '../model/I18n';
 import { ToolFailure } from '../model/ToolFailure';
 
@@ -45,8 +45,15 @@ export interface CompatHandlers {
   onError: (error: Error) => void;
 }
 
+interface NativeExchange {
+  request: http.HttpRequest;
+  options: http.HttpRequestOptions;
+  close: () => void;
+}
+
 class StopRedirect implements http.HttpInterceptor {
-  interceptorType: http.InterceptorType = http.InterceptorType.REDIRECTION;
+  interceptorType: http.InterceptorType;
+  constructor(type: http.InterceptorType) { this.interceptorType = type; }
   async interceptorHandle(_request: http.HttpRequestContext, _response: http.HttpResponse): Promise<boolean> {
     // Return the 3xx response so the caller can validate and resolve the next hop.
     // maxRedirects: 0 alone produces error 2300047 instead of a usable response.
@@ -66,9 +73,6 @@ function headerMap(headers: Object | undefined): Record<string, string> {
 }
 
 export class CompatHttp {
-  // True when the system itself can suppress redirects through http.
-  static get nativeRedirectControl(): boolean { return ApiLevel.redirectLimit; }
-
   private static method(method: string): http.RequestMethod {
     switch (method.toUpperCase()) {
       case 'POST': return http.RequestMethod.POST;
@@ -79,36 +83,52 @@ export class CompatHttp {
     }
   }
 
-  private static options(spec: CompatRequest): http.HttpRequestOptions {
-    const options: http.HttpRequestOptions = {
-      method: CompatHttp.method(spec.method),
-      header: spec.headers, extraData: spec.body, usingCache: false, maxLimit: spec.maxBytes,
-      connectTimeout: spec.connectTimeout, readTimeout: spec.readTimeout,
-      expectDataType: spec.dataType === 'string' ? http.HttpDataType.STRING : http.HttpDataType.ARRAY_BUFFER
-    };
-    // Only the native API 23 field may be set; assigning it on API 20 would be silently ignored.
-    if (spec.redirect === 'refuse') { options.maxRedirects = 0; }
-    return options;
+  // Only an older system selects RCP. Failure to enforce the policy must abort the exchange.
+  private static nativeExchange(spec: CompatRequest): NativeExchange | undefined {
+    if (deviceInfo.sdkApiVersion >= 23) {
+      const options: http.HttpRequestOptions = {
+        method: CompatHttp.method(spec.method),
+        header: spec.headers, extraData: spec.body, usingCache: false, maxLimit: spec.maxBytes,
+        connectTimeout: spec.connectTimeout, readTimeout: spec.readTimeout,
+        expectDataType: spec.dataType === 'string' ? http.HttpDataType.STRING : http.HttpDataType.ARRAY_BUFFER
+      };
+      const request = http.createHttp();
+      let closed = false;
+      const close = (): void => {
+        if (closed) { return; }
+        closed = true;
+        tryCleanupSync(() => request.destroy());
+      };
+      try {
+        if (spec.redirect === 'return') {
+          const chain = new http.HttpInterceptorChain();
+          if (!chain.addChain([new StopRedirect(http.InterceptorType.REDIRECTION)]) || !chain.apply(request)) {
+            throw new Error(t('无法安装重定向校验。'));
+          }
+        } else { options.maxRedirects = 0; }
+        return { request: request, options: options, close: close };
+      } catch (error) {
+        close();
+        throw error as Error;
+      }
+    }
+    return undefined;
   }
 
-  private static async httpRequest(spec: CompatRequest, registerAbort?: (abort: () => void) => void): Promise<CompatResponse> {
-    const request = http.createHttp();
-    if (registerAbort) { registerAbort(() => request.destroy()); }
+  // Never follow a redirect. registerAbort can end the exchange on cancellation or page teardown.
+  static async request(spec: CompatRequest, registerAbort?: (abort: () => void) => void): Promise<CompatResponse> {
+    const exchange = CompatHttp.nativeExchange(spec);
+    if (!exchange) { return CompatHttp.rcpRequest(spec, registerAbort); }
     try {
-      if (spec.redirect === 'return') {
-        const chain = new http.HttpInterceptorChain();
-        if (!chain.addChain([new StopRedirect()]) || !chain.apply(request)) {
-          throw new Error(t('无法安装重定向校验。'));
-        }
-      }
-      const response = await request.request(spec.url, CompatHttp.options(spec));
+      registerAbort?.(exchange.close);
+      const response = await exchange.request.request(spec.url, exchange.options);
       const body = response.result;
       return {
         status: response.responseCode, header: headerMap(response.header),
         text: typeof body === 'string' ? body : '',
         bytes: body instanceof ArrayBuffer ? body : new ArrayBuffer(0)
       };
-    } finally { request.destroy(); }
+    } finally { exchange.close(); }
   }
 
   // Buffer only bytes accepted by the same bounded receiver used for live streams.
@@ -134,38 +154,30 @@ export class CompatHttp {
         onError: (error: Error): void => { reject(error); }
       });
       if (registerAbort) {
-        registerAbort(() => { stop(); reject(new Error('HTTP request cancelled')); });
+        try { registerAbort(() => { stop(); reject(new Error('HTTP request cancelled')); }); }
+        catch (error) { stop(); reject(error as Error); }
       }
     });
-  }
-
-  // Never follows a redirect. The status is the first response the origin sent. registerAbort
-  // receives a function that ends the exchange early, for cancellation and page teardown.
-  static async request(spec: CompatRequest, registerAbort?: (abort: () => void) => void): Promise<CompatResponse> {
-    if (!CompatHttp.nativeRedirectControl) { return CompatHttp.rcpRequest(spec, registerAbort); }
-    return CompatHttp.httpRequest(spec, registerAbort);
   }
 
   // Streaming exchange. The caller decides when it is finished: an MCP server ends the request
   // when its JSON-RPC answer arrives, not when the server closes an SSE connection.
   static stream(spec: CompatRequest, handlers: CompatHandlers): () => void {
-    if (CompatHttp.nativeRedirectControl) { return CompatHttp.httpStream(spec, handlers); }
-    return CompatHttp.rcpStream(spec, handlers);
-  }
-
-  private static httpStream(spec: CompatRequest, handlers: CompatHandlers): () => void {
-    const request = http.createHttp();
-    let closed = false;
-    const close = (): void => { if (closed) { return; } closed = true; request.destroy(); };
-    request.on('headersReceive', (value: Object) => handlers.onHeaders(headerMap(value)));
-    request.on('dataReceive', (chunk: ArrayBuffer) => handlers.onData(chunk));
-    request.on('dataEnd', () => handlers.onEnd());
+    const exchange = CompatHttp.nativeExchange(spec);
+    if (!exchange) { return CompatHttp.rcpStream(spec, handlers); }
+    const request = exchange.request;
     try {
-      request.requestInStream(spec.url, CompatHttp.options(spec), (error: BusinessError, status: number) => {
+      request.on('headersReceive', (value: Object) => handlers.onHeaders(headerMap(value)));
+      request.on('dataReceive', (chunk: ArrayBuffer) => handlers.onData(chunk));
+      request.on('dataEnd', () => handlers.onEnd());
+      request.requestInStream(spec.url, exchange.options, (error: BusinessError, status: number) => {
         if (error) { handlers.onError(error); } else { handlers.onStatus(status); }
       });
-    } catch (error) { handlers.onError(error as Error); }
-    return close;
+    } catch (error) {
+      exchange.close();
+      handlers.onError(error as Error);
+    }
+    return exchange.close;
   }
 
   // RCP's callbacks are available on API 20. Deliver frames before EOF, and cancel native I/O
@@ -179,13 +191,16 @@ export class CompatHttp {
     const release = (cancel: boolean): void => {
       const active = session;
       session = undefined;
-      if (active) { try { if (cancel) { active.cancel(); } } finally { active.close(); } }
+      if (!active) { return; }
+      if (cancel) { tryCleanupSync(() => active.cancel()); }
+      tryCleanupSync(() => active.close());
     };
     const stop = (): void => { if (closed) { return; } closed = true; release(true); };
     const fail = (error: Error): void => {
       if (closed) { return; }
       closed = true;
-      try { release(true); } finally { handlers.onError(error); }
+      release(true);
+      handlers.onError(error);
     };
     const events: rcp.HttpEventsHandler = {
       onStatusCodeReceive: (status: number): void => {

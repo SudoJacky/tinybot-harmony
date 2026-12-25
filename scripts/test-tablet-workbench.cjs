@@ -187,10 +187,12 @@ console.log('PASS PC dock/overlay and history rail boundaries preserve pane mini
 
 const desktopValues = new Map();
 let desktopFlushes = 0;
-const desktopStore = { getSync: (key, fallback) => desktopValues.get(key) ?? fallback,
+const desktopStore = { hasSync: key => desktopValues.has(key), deleteSync: key => desktopValues.delete(key),
+  getSync: (key, fallback) => desktopValues.get(key) ?? fallback,
   putSync: (key, value) => desktopValues.set(key, value), flushSync: () => { desktopFlushes++; } };
 const { DesktopLayoutPreferences } = sourceModule('entry/src/main/ets/services/DesktopLayoutPreferences.ets', {
-  require: () => ({ preferences: { getPreferencesSync: () => desktopStore } })
+  require: id => id === './PreferenceWrite' ? require('./arkts-test.cjs').createEtsLoader()('services/PreferenceWrite') :
+    { preferences: { getPreferencesSync: () => desktopStore } }
 });
 const desktopPrefs = new DesktopLayoutPreferences({});
 desktopPrefs.saveWidth(false, 344); desktopPrefs.saveWidth(true, 420); desktopPrefs.saveCollapsed(true);

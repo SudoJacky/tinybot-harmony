@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -61,10 +62,9 @@ struct LinuxActionRun {
   }
 
   private async copy(text: string): Promise<void> {
-    const prompt = this.getUIContext().getPromptAction();
     try {
       await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text));
-      prompt.showToast({ message: t('已复制') });
+      showNotice(this.getUIContext(), { message: t('已复制') });
     } catch (error) { this.error = t('复制失败：') + (error as Error).message; }
   }
 
@@ -260,7 +260,7 @@ export struct LinuxActionPanel {
       this.script.toolId = saved.id;
       this.script.section = 'actions';
       this.allowPanels = false;
-      this.getUIContext().getPromptAction().showToast({ message: t('已保存') + ' · ' + saved.name });
+      showNotice(this.getUIContext(), { message: t('已保存') + ' · ' + saved.name });
       await this.reload();
     } catch (error) { this.error = (error as Error).message; }
     finally { this.busy = false; }

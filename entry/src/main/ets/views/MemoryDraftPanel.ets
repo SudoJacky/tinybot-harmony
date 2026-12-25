@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { KeyCode } from '@kit.InputKit';
 import { ShuffleLoader } from '../common/ShuffleLoader';
 import { confirmEditorDiscard } from '../common/EditorDiscard';
@@ -94,7 +95,7 @@ export struct MemoryDraftPanel {
     this.saving = true; this.error = '';
     try {
       const count = await this.app.saveMemoryDraft(this.threadId, this.messageId, this.chosen(), this.scope);
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: count ? t('已保存 {0} 条记忆', [count]) : t("这些记忆已存在，未重复添加") });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: count ? t('已保存 {0} 条记忆', [count]) : t("这些记忆已存在，未重复添加") });
       this.onClose();
     } catch (error) { this.error = (error as Error).message; }
     finally { this.saving = false; }

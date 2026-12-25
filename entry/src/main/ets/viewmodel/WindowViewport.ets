@@ -14,10 +14,16 @@ export class WindowViewport {
   private active: boolean = false;
   private keyboardListener: (height: number) => void = () => {};
   private areaListener: (options: window.AvoidAreaOptions) => void = () => {};
-  private keyboardChanged(height: number): void {
+  private keyboardChanged(height: number, area?: window.AvoidArea): void {
     const wasShown = this.keyboardHeight > 0;
     this.keyboardHeight = height;
-    if (this.host) { this.keyboardArea(this.host.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD)); }
+    try {
+      if (area) { this.keyboardArea(area); }
+      else if (this.host) { this.keyboardArea(this.host.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD)); }
+    } catch (error) {
+      this.keyboardTop = -1;
+      Diagnostics.log('error', 'appearance', 'insets_failed', undefined, error as Error);
+    }
     if (wasShown !== (height > 0)) { this.onKeyboard(height > 0); }
   }
   private areaChanged(options: window.AvoidAreaOptions): void {
@@ -43,7 +49,8 @@ export class WindowViewport {
       if (!this.active) { return; }
       this.host = host;
       this.bottom = ui.px2vp(host.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR).bottomRect.height);
-      this.keyboardChanged(host.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD).bottomRect.height);
+      const keyboard = host.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD);
+      this.keyboardChanged(keyboard.bottomRect.height, keyboard);
       // Capture the @Observed proxy here, not the raw instance in a field initializer.
       this.keyboardListener = (height: number): void => { this.keyboardChanged(height); };
       this.areaListener = (options: window.AvoidAreaOptions): void => { this.areaChanged(options); };

@@ -21,7 +21,7 @@ export struct MemoryCard {
   @Prop item: MemoryEntry;
   @Prop atSource: boolean = false;
   @Prop desktop: boolean = false;
-  @Prop hit?: ConversationEntry;
+  @Prop hit: ConversationEntry | undefined = undefined;
   @State private hovered: boolean = false;
   @Prop located: boolean = false;
   @Prop disabledEdit: boolean = false;

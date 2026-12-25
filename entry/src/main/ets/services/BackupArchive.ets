@@ -1,3 +1,6 @@
+import { writeAll } from './FileWrite';
+import { tryCleanup } from './ResourceCleanup';
+import { useFile, withOpenFile } from './StorageAccess';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
@@ -26,15 +29,9 @@ async function readExactly(fd: number, length: number, cancellation?: Cancellati
   return result;
 }
 
-async function writeAll(fd: number, bytes: Uint8Array, position: number, cancellation?: Cancellation): Promise<number> {
-  let offset = 0;
-  while (offset < bytes.length) {
-    cancellation?.check();
-    const count = await fs.write(fd, bytes.buffer.slice(bytes.byteOffset + offset, bytes.byteOffset + Math.min(offset + CHUNK, bytes.length)), { offset: position + offset });
-    if (count <= 0) { throw new Error(t('文件写入未完成。')); }
-    offset += count;
-  }
-  return position + offset;
+async function writePart(fd: number, bytes: Uint8Array, position: number, cancellation?: Cancellation): Promise<number> {
+  await writeAll(fd, bytes, t('文件写入未完成。'), position, cancellation, CHUNK);
+  return position + bytes.byteLength;
 }
 
 async function cleanupBackupArchive(directory: string): Promise<void> {
@@ -103,12 +100,11 @@ export class OpenBackupArchive {
     }
     this.cancellation?.check();
     const path = this.directory + '/' + index;
-    const output = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.NOFOLLOW);
-    try {
+    await withOpenFile(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.NOFOLLOW, async (fd) => {
       await this.readBlob(index, async (chunk: Uint8Array, position: number): Promise<void> => {
-        await writeAll(output.fd, chunk, position, this.cancellation);
+        await writePart(fd, chunk, position, this.cancellation);
       });
-    } finally { await fs.close(output); }
+    });
     this.staged.set(index, path);
     this.stagedBytes += this.sizes[index];
     return path;
@@ -138,45 +134,44 @@ export async function writeBackupArchive(path: string, metadata: string, sources
   header.set(new util.TextEncoder().encodeInto(MAGIC));
   new DataView(header.buffer).setUint32(8, bytes.length, true);
   const output = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC | fs.OpenMode.NOFOLLOW);
-  let complete = false;
   try {
-    const hash = cryptoFramework.createMd('SHA256');
-    let position = await writeAll(output.fd, header, 0, cancellation);
-    await hash.update({ data: header });
-    position = await writeAll(output.fd, bytes, position, cancellation); await hash.update({ data: bytes });
-    for (let index = 0; index < sources.length; index++) {
-      cancellation?.check();
-      const source = sources[index];
-      if (typeof source !== 'string') {
-        position = await writeAll(output.fd, source, position, cancellation);
-        await hash.update({ data: source }); continue;
+    const size = await useFile(output, async (fd) => {
+      const hash = cryptoFramework.createMd('SHA256');
+      let position = await writePart(fd, header, 0, cancellation);
+      await hash.update({ data: header });
+      position = await writePart(fd, bytes, position, cancellation); await hash.update({ data: bytes });
+      for (let index = 0; index < sources.length; index++) {
+        cancellation?.check();
+        const source = sources[index];
+        if (typeof source !== 'string') {
+          position = await writePart(fd, source, position, cancellation);
+          await hash.update({ data: source }); continue;
+        }
+        await withOpenFile(source, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, async (input) => {
+          const stat = await fs.stat(input);
+          if (!stat.isFile() || stat.size !== sizes[index]) { throw new Error(t('备份期间文件发生变化，请重试。')); }
+          let remaining = sizes[index];
+          while (remaining > 0) {
+            cancellation?.check();
+            const chunk = await readExactly(input, Math.min(CHUNK, remaining));
+            position = await writePart(fd, chunk, position, cancellation); await hash.update({ data: chunk });
+            remaining -= chunk.length;
+          }
+          if (await fs.read(input, new ArrayBuffer(1)) !== 0 || Number((await fs.stat(input)).mtime) !== Number(stat.mtime)) {
+            throw new Error(t('备份期间文件发生变化，请重试。'));
+          }
+        });
       }
-      const input = await fs.open(source, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-      try {
-        const stat = await fs.stat(input.fd);
-        if (!stat.isFile() || stat.size !== sizes[index]) { throw new Error(t('备份期间文件发生变化，请重试。')); }
-        let remaining = sizes[index];
-        while (remaining > 0) {
-          cancellation?.check();
-          const chunk = await readExactly(input.fd, Math.min(CHUNK, remaining));
-          position = await writeAll(output.fd, chunk, position, cancellation); await hash.update({ data: chunk });
-          remaining -= chunk.length;
-        }
-        if (await fs.read(input.fd, new ArrayBuffer(1)) !== 0 || Number((await fs.stat(input.fd)).mtime) !== Number(stat.mtime)) {
-          throw new Error(t('备份期间文件发生变化，请重试。'));
-        }
-      } finally { await fs.close(input); }
-    }
-    cancellation?.check();
-    position = await writeAll(output.fd, (await hash.digest()).data, position, cancellation);
-    await fs.fsync(output.fd);
-    Diagnostics.log('info', 'backup', 'archive_written', { count: sources.length, bytes: position });
-    complete = true;
+      cancellation?.check();
+      position = await writePart(fd, (await hash.digest()).data, position, cancellation);
+      await fs.fsync(fd);
+      return position;
+    });
+    Diagnostics.log('info', 'backup', 'archive_written', { count: sources.length, bytes: size });
   } catch (error) {
     Diagnostics.log('error', 'backup', 'archive_write_failed', undefined, error as Error);
+    await tryCleanup(() => fs.unlink(path));
     throw error as Error;
-  } finally {
-    try { await fs.close(output); } finally { if (!complete) { await fs.unlink(path); } }
   }
 }
 
@@ -186,58 +181,64 @@ export async function openBackupArchive(path: string, cacheDir: string,
   authorize?: (metadata: string, fileCount: number) => Promise<void>, cancellation?: Cancellation): Promise<OpenBackupArchive | undefined> {
   cancellation?.check();
   const input = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-  let complete = false;
-  try {
-    const stat = await fs.stat(input.fd);
-    if (!stat.isFile()) { throw new Error(t('备份文件无效。')); }
-    if (stat.size < 12) { return undefined; }
-    const header = await readExactly(input.fd, 12, cancellation);
-    if (!header.slice(0, 8).every((value, index) => value === MAGIC.charCodeAt(index))) { return undefined; }
-    const length = new DataView(header.buffer).getUint32(8, true);
-    if (length === 0 || length + 44 > stat.size) { throw new Error(t('备份不完整或已损坏。')); }
-    const bytes = await readExactly(input.fd, length, cancellation);
-    const index = JSON.parse(new util.TextDecoder('utf-8', { fatal: true }).decodeToString(bytes)) as ArchiveIndex;
-    if (!index || typeof index.metadata !== 'string' || !Array.isArray(index.sizes)) {
-      throw new Error(t('备份格式无效。'));
-    }
-    let total = length + 44;
-    for (const size of index.sizes) {
-      if (!Number.isSafeInteger(size) || size < 0) { throw new Error(t('备份文件无效。')); }
-      total += size;
-      if (!Number.isSafeInteger(total) || total > stat.size) { throw new Error(t('备份不完整或已损坏。')); }
-    }
-    if (total !== stat.size) { throw new Error(t('备份不完整或已损坏。')); }
-    cancellation?.check();
-    if (authorize) { await authorize(index.metadata, index.sizes.length); }
-    cancellation?.check();
-    const blobs: VerifiedBlob[] = [];
-    const hash = cryptoFramework.createMd('SHA256');
-    await hash.update({ data: header }); await hash.update({ data: bytes });
-    let offset = header.length + bytes.length;
-    for (const size of index.sizes) {
-      cancellation?.check();
-      const blob = cryptoFramework.createMd('SHA256');
-      let remaining = size;
-      while (remaining > 0) {
-        const chunk = await readExactly(input.fd, Math.min(CHUNK, remaining), cancellation);
-        await hash.update({ data: chunk });
-        await blob.update({ data: chunk });
-        remaining -= chunk.length;
-      }
-      blobs.push({ offset: offset, length: size, digest: (await blob.digest()).data });
-      offset += size;
-    }
-    const expected = await readExactly(input.fd, 32, cancellation);
-    const actual = (await hash.digest()).data;
-    if (!expected.every((value, index) => value === actual[index]) || await fs.read(input.fd, new ArrayBuffer(1)) !== 0) {
-      throw new Error(t('备份不完整或已损坏。'));
-    }
-    cancellation?.check();
-    Diagnostics.log('info', 'backup', 'archive_verified', { count: blobs.length, bytes: total });
-    const archive = new OpenBackupArchive(input, index, blobs, cacheDir, cancellation);
-    complete = true;
-    return archive;
-  } finally {
-    if (!complete) { await fs.close(input); }
+  let archive: OpenBackupArchive | undefined;
+  try { archive = await readArchive(input, cacheDir, authorize, cancellation); }
+  catch (error) {
+    await tryCleanup(() => fs.close(input));
+    throw error as Error;
   }
+  // The v3 reader takes ownership. A legacy JSON backup is reopened as text.
+  if (!archive) { await fs.close(input); }
+  return archive;
+}
+
+async function readArchive(input: fs.File, cacheDir: string,
+  authorize?: (metadata: string, fileCount: number) => Promise<void>, cancellation?: Cancellation): Promise<OpenBackupArchive | undefined> {
+  const stat = await fs.stat(input.fd);
+  if (!stat.isFile()) { throw new Error(t('备份文件无效。')); }
+  if (stat.size < 12) { return undefined; }
+  const header = await readExactly(input.fd, 12, cancellation);
+  if (!header.slice(0, 8).every((value, index) => value === MAGIC.charCodeAt(index))) { return undefined; }
+  const length = new DataView(header.buffer).getUint32(8, true);
+  if (length === 0 || length + 44 > stat.size) { throw new Error(t('备份不完整或已损坏。')); }
+  const bytes = await readExactly(input.fd, length, cancellation);
+  const index = JSON.parse(new util.TextDecoder('utf-8', { fatal: true }).decodeToString(bytes)) as ArchiveIndex;
+  if (!index || typeof index.metadata !== 'string' || !Array.isArray(index.sizes)) {
+    throw new Error(t('备份格式无效。'));
+  }
+  let total = length + 44;
+  for (const size of index.sizes) {
+    if (!Number.isSafeInteger(size) || size < 0) { throw new Error(t('备份文件无效。')); }
+    total += size;
+    if (!Number.isSafeInteger(total) || total > stat.size) { throw new Error(t('备份不完整或已损坏。')); }
+  }
+  if (total !== stat.size) { throw new Error(t('备份不完整或已损坏。')); }
+  cancellation?.check();
+  if (authorize) { await authorize(index.metadata, index.sizes.length); }
+  cancellation?.check();
+  const blobs: VerifiedBlob[] = [];
+  const hash = cryptoFramework.createMd('SHA256');
+  await hash.update({ data: header }); await hash.update({ data: bytes });
+  let offset = header.length + bytes.length;
+  for (const size of index.sizes) {
+    cancellation?.check();
+    const blob = cryptoFramework.createMd('SHA256');
+    let remaining = size;
+    while (remaining > 0) {
+      const chunk = await readExactly(input.fd, Math.min(CHUNK, remaining), cancellation);
+      await hash.update({ data: chunk });
+      await blob.update({ data: chunk });
+      remaining -= chunk.length;
+    }
+    blobs.push({ offset: offset, length: size, digest: (await blob.digest()).data });
+    offset += size;
+  }
+  const expected = await readExactly(input.fd, 32, cancellation);
+  const actual = (await hash.digest()).data;
+  if (!expected.every((value, index) => value === actual[index]) || await fs.read(input.fd, new ArrayBuffer(1)) !== 0) {
+    throw new Error(t('备份不完整或已损坏。'));
+  }
+  cancellation?.check();
+  Diagnostics.log('info', 'backup', 'archive_verified', { count: blobs.length, bytes: total });
+  return new OpenBackupArchive(input, index, blobs, cacheDir, cancellation);
 }

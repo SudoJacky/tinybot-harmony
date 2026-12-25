@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { PageEnterFrame } from '../common/AnimatedPage';
 import { text as graphicsText } from '@kit.ArkGraphics2D';
 import { skillFileCount, skillCharacters, skillFileKind, skillFileTypeLabel, skillPageStarts, skillReadPage, SkillTextSearch } from '../model/SkillReading';
@@ -367,7 +368,7 @@ export struct SkillMarketFile {
       const uris = await new picker.DocumentViewPicker(context).save({ newFileNames: [name] });
       if (!uris.length || this.signal.cancelled) { return; }
       await writeBytes(uris[0], this.data.bytes);
-      this.getUIContext().getPromptAction().showToast({ message: t('文件已保存'), systemMaterial: this.appearance.surface });
+      showNotice(this.getUIContext(), { message: t('文件已保存'), systemMaterial: this.appearance.surface });
     } catch (error) { this.actionError = (error as Error).message; }
     finally { this.saving = false; }
   }

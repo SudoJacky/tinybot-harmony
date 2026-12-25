@@ -3,6 +3,7 @@ import { drawing } from '@kit.ArkGraphics2D';
 import { BusinessError } from '@kit.BasicServicesKit';
 
 import { ChoiceTarget } from '../model/WidgetChoice';
+import { tryCleanup, withCleanup } from './ResourceCleanup';
 
 export interface BoardEditorFrame { pixel: image.PixelMap; targets: ChoiceTarget[]; stamp?: string; }
 
@@ -23,29 +24,35 @@ export async function webFramePresented(surfaceId: string): Promise<boolean> {
     const code = typeof error === 'number' ? error : (error as BusinessError).code;
     throw new Error('ArkWeb first frame: ' + ((error as Error).message || String(code ?? error)));
   }
-  try {
+  return withCleanup(async () => {
     const color = new Uint8Array(4);
     pixel.readPixelsToBufferSync(color.buffer);
     return color[0] < 16 && color[1] > 239 && color[2] < 16;
-  } finally { await pixel.release(); }
+  }, () => pixel.release());
 }
 
 // A draft exists only in the live form. Copy its visible content without resizing the Web or disturbing the keyboard.
 export async function captureEditorDraft(surfaceId: string, aspect: number, dark: boolean): Promise<BoardEditorFrame> {
   const live = await image.createPixelMapFromSurface(surfaceId);
+  let draft: image.PixelMap | undefined;
   try {
-    const size = live.getImageInfoSync().size;
-    const height = Math.max(1, Math.round(size.width / aspect));
-    const pixel = image.createPixelMapSync({ size: { width: size.width, height: height }, editable: true,
-      pixelFormat: image.PixelMapFormat.RGBA_8888 });
-    try {
+    return await withCleanup(async (): Promise<BoardEditorFrame> => {
+      const size = live.getImageInfoSync().size;
+      const height = Math.max(1, Math.round(size.width / aspect));
+      const pixel = image.createPixelMapSync({ size: { width: size.width, height: height }, editable: true,
+        pixelFormat: image.PixelMapFormat.RGBA_8888 });
+      draft = pixel;
       const canvas = new drawing.Canvas(pixel);
       canvas.clear(dark ? 0xff171717 : 0xffffffff);
       canvas.drawImage(live, 0, 0);
       // A detached click cannot replay transient DOM state. Tapping this frame resumes the editor.
       return { pixel: pixel, targets: [] };
-    } catch (error) { await pixel.release(); throw error as Error; }
-  } finally { await live.release(); }
+    }, () => live.release());
+  } catch (error) {
+    const owned = draft;
+    if (owned) { await tryCleanup(() => owned.release()); }
+    throw error as Error;
+  }
 }
 
 // The trusted Web host paints this extra strip after the sandbox has drawn the requested state.
@@ -67,7 +74,6 @@ export async function capturePaintedWebSurface(surfaceId: string, widthRatio: nu
       if (!beforeFirstBuffer(error as Error)) { throw error as Error; }
     }
     if (pixel) {
-      let ready = false;
       try {
         const size = pixel.getImageInfoSync().size;
         pixel.readPixelsSync({ pixels: color.buffer, offset: 0, stride: 4, region: {
@@ -79,10 +85,14 @@ export async function capturePaintedWebSurface(surfaceId: string, widthRatio: nu
           if (width !== size.width || height !== size.height) {
             await pixel.crop({ x: 0, y: 0, size: { width: width, height: height } });
           }
-          ready = true;
           return pixel;
         }
-      } finally { if (!ready) { await pixel.release(); } }
+      } catch (error) {
+        const failed = pixel;
+        await tryCleanup(() => failed.release());
+        throw error as Error;
+      }
+      await pixel.release();
     }
     if (Date.now() >= deadline) { throw new Error('The requested frame was not presented by ArkWeb'); }
     await new Promise<void>((resolve) => { setTimeout(resolve, 16); });

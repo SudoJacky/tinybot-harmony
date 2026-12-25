@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { util } from '@kit.ArkTS';
 import { WidgetLaunch } from '../services/LaunchActions';
 import { ChoiceTarget } from '../model/WidgetChoice';
@@ -218,7 +219,7 @@ export struct LifePanelsPanel {
     await store.bindAndShow(id, selection, content);
     if (!this.mounted || this.widgetInstance?.id !== id) { return; }
     this.sheetOpen = false; this.boardSelection = this.boardKey(board); this.selected = referenceKey(item); this.removed = false;
-    this.getUIContext().getPromptAction().showToast({ message: t('已绑定桌面卡片') });
+    showNotice(this.getUIContext(), { message: t('已绑定桌面卡片') });
   }
   private widgetBoards(): WidgetBoardChoice[] {
     return this.boards.filter((b: BoardEntry) => !b.board.archived).map((board: BoardEntry): WidgetBoardChoice => {

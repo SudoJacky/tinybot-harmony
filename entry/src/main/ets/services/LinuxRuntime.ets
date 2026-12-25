@@ -11,6 +11,8 @@ import { DEFAULT_LINUX_MIRROR, LINUX_MIRRORS, LinuxMirror } from '../model/Linux
 import { checkPackages, LinuxPackages, LinuxPackageSnapshot, packageNeedsNetwork, packagePlan } from '../model/LinuxPackages';
 import { ToolFailure, ToolResultError } from '../model/ToolFailure';
 import { Cancellation, RunCancelledError } from './Cancellation';
+import { withCleanup } from './ResourceCleanup';
+import { useFile } from './StorageAccess';
 import { inflateBytes } from './Inflate';
 import { LinuxControl } from './LinuxControl';
 import { linuxImageSize, prepareLinuxImages } from './LinuxAssets';
@@ -781,7 +783,7 @@ class LinuxRuntime {
     const exchange = !!(persistent || config?.mounts.length || loadPackages || transfer.inputs.length || request.outputs);
     metrics.diskExchange = exchange;
     const disk = exchange ? await fs.open(dir + '/exchange', fs.OpenMode.READ_WRITE) : undefined;
-    try {
+    return withCleanup(async (): Promise<LinuxReceipt> => {
       if (disk && workspace && config) {
         if (persistent && !reuse) {
           request.projectBytes = await workspace.packProject(disk.fd, signal);
@@ -853,14 +855,16 @@ class LinuxRuntime {
         }
         return await this.finishJob(json, request, transfer, signal, disk?.fd, files, workspace, snapshot, install, preview);
       } finally { metrics.publishMs = Date.now() - publishing; }
-    } finally {
+    }, async () => {
       const cleaning = Date.now();
       try {
-        if (disk && !this.fault) {
-          await resetLinuxDisk(disk.fd, this.diskBytes);
+        if (disk) {
+          await useFile(disk, async (fd) => {
+            if (!this.fault) { await resetLinuxDisk(fd, this.diskBytes); }
+          });
         }
-      } finally { if (disk) { await fs.close(disk); } metrics.cleanupMs = Date.now() - cleaning; }
-    }
+      } finally { metrics.cleanupMs = Date.now() - cleaning; }
+    });
   }
 
   private async finishJob(json: string, request: GuestRequest, transfer: LinuxTransfer, signal: Cancellation, fd?: number,

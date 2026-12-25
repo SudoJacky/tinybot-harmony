@@ -1,3 +1,5 @@
+import { tryCleanupSync } from './ResourceCleanup';
+import { writeAllSync } from './FileWrite';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { Diagnostics, PerfEvent, PerfSnapshot } from '../model/Diagnostics';
@@ -25,13 +27,7 @@ export class TimedDiagnosticJournal {
 
   private writeLine(file: fs.File, line: string): number {
     const bytes = this.encoder.encodeInto(line + '\n');
-    let written = 0;
-    while (written < bytes.byteLength) {
-      const count = fs.writeSync(file.fd, written === 0 ? bytes.buffer : bytes.buffer.slice(written));
-      if (count <= 0) { throw new Error('Diagnostic journal write did not complete.'); }
-      written += count;
-    }
-    return written;
+    return writeAllSync(file.fd, bytes);
   }
 
   private checkpoint(): void {
@@ -43,7 +39,8 @@ export class TimedDiagnosticJournal {
       this.close();
       fs.renameSync(temporary, this.path);
     } catch (error) {
-      fs.closeSync(next);
+      tryCleanupSync(() => fs.closeSync(next));
+      tryCleanupSync(() => fs.unlinkSync(temporary));
       throw error as Error;
     }
     this.file = next;

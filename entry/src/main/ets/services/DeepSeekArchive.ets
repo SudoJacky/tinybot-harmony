@@ -1,3 +1,4 @@
+import { withOpenFile } from './StorageAccess';
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -149,13 +150,12 @@ export async function chooseDeepSeekArchive(context: common.UIAbilityContext, co
 
 export async function importDeepSeekArchive(path: string,
   commit: (threads: ThreadData[], prepare: PrepareImportedFiles) => Promise<number>): Promise<DeepSeekImportResult> {
-  const file = await fs.open(path, fs.OpenMode.READ_ONLY);
-  try {
-    const zip = await ZipArchive.readDirectory(file.fd);
+  return withOpenFile(path, fs.OpenMode.READ_ONLY, async (fd) => {
+    const zip = await ZipArchive.readDirectory(fd);
     const plan = await readDeepSeekPlan(zip);
     const result: DeepSeekImportResult = { imported: 0, existing: 0, skipped: plan.skipped, skippedFiles: 0 };
     result.imported = await commit(plan.threads, (threads: ThreadData[]) => stageFiles(zip, plan, threads, result));
     if (result.imported >= 0) { result.existing = plan.threads.length - result.imported; }
     return result;
-  } finally { await fs.close(file); }
+  });
 }

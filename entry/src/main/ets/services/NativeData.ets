@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -11,6 +12,7 @@ import { t } from '../model/I18n';
 import { WorkspaceStore } from '../model/WorkspaceStore';
 import { parseLifeBoard } from '../model/LifeBoard';
 import { parsePanelRecord } from '../model/LifePanel';
+import { tryCleanup } from './ResourceCleanup';
 import { ArkDataRecords, DATABASE_KEY_UNAVAILABLE, LOCAL_DATABASE, selectedDatabaseName, StoredRecord } from './ArkDataRecords';
 import { conversationRecords } from './ArkDataConversationStore';
 import { legacyWorkspaceRecords, registerWorkspaceDatabase } from './ArkDataWorkspace';
@@ -55,7 +57,7 @@ export class NativeData {
     const name = this.selectedDatabase();
     if (name === LOCAL_DATABASE) { return; }
     const settings = this.settings();
-    settings.putSync('backupReviewed', name); settings.flushSync();
+    savePreference(settings, 'backupReviewed', name);
   }
 
   async legacyRecoverySource(): Promise<LegacyRecoverySource | undefined> {
@@ -71,7 +73,7 @@ export class NativeData {
 
   open(): Promise<ArkDataRecords> {
     if (!this.opening) {
-      this.opening = this.migrate(this.selectedDatabase()).then((db) => {
+      this.opening = this.migrate().then((db) => {
         this.keyUnavailable = false;
         return db;
       }).catch((error: Error) => {
@@ -93,16 +95,28 @@ export class NativeData {
   private async rebuild(useLegacy: boolean): Promise<void> {
     if (!this.keyUnavailable || (useLegacy && !await this.legacyRecoverySource())) { throw new Error(t('当前没有可用的本机恢复来源。')); }
     const name = 'tinybot-recovery-' + util.generateRandomUUID() + '.db';
-    const db = await this.migrate(name, useLegacy);
     const settings = this.settings();
-    const previous = settings.getSync('database', '');
-    try { settings.putSync('database', name); settings.flushSync(); }
-    catch (error) { settings.putSync('database', previous); throw error as Error; }
+    const db = await this.migrate(name, useLegacy);
+    try { savePreference(settings, 'database', name); }
+    catch (error) {
+      await tryCleanup(() => db.close());
+      throw error as Error;
+    }
     this.opening = Promise.resolve(db); this.keyUnavailable = false;
   }
 
-  private async migrate(name: string, useLegacy: boolean = true): Promise<ArkDataRecords> {
-    const db = await ArkDataRecords.open(this.context, name);
+  private async migrate(name?: string, useLegacy: boolean = true): Promise<ArkDataRecords> {
+    const db = await ArkDataRecords.open(this.context, name ?? this.selectedDatabase());
+    try {
+      await this.importLegacy(db, useLegacy);
+      return db;
+    } catch (error) {
+      await tryCleanup(() => db.close());
+      throw error as Error;
+    }
+  }
+
+  private async importLegacy(db: ArkDataRecords, useLegacy: boolean): Promise<void> {
     let threads = 0, requests = 0, panels = 0, boards = 0;
     const migrated = await db.importLegacy(async (write: (record: StoredRecord) => Promise<void>) => {
       const data = useLegacy ? await new ConversationStore(this.context.filesDir).load(false) : emptyData();
@@ -130,6 +144,5 @@ export class NativeData {
     if (migrated) {
       Diagnostics.log('info', 'storage', 'migration_committed', { threads: threads, requests: requests, panels: panels, boards: boards });
     }
-    return db;
   }
 }

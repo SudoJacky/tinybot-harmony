@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { ONBOARDING_STEP_KEY } from '../model/Onboarding';
@@ -14,22 +15,18 @@ export class OnboardingPreferences {
     return step || (candidate ? 1 : 0);
   }
   begin(): void {
-    if (!this.completed() && this.checkpoint() === 0) { this.write(ONBOARDING_STEP_KEY, 1, 0); }
+    if (!this.completed() && this.checkpoint() === 0) { savePreference(this.store, ONBOARDING_STEP_KEY, 1); }
   }
   reach(step: number): void {
     const previous = this.checkpoint();
-    if (!this.completed() && previous > 0 && step > previous) { this.write(ONBOARDING_STEP_KEY, step, previous); }
+    if (!this.completed() && previous > 0 && step > previous) { savePreference(this.store, ONBOARDING_STEP_KEY, step); }
   }
   complete(): void {
-    if (!this.completed()) { this.write('onboardingComplete', true, false); }
+    if (!this.completed()) { savePreference(this.store, 'onboardingComplete', true); }
   }
   private completed(): boolean { return this.store.getSync('onboardingComplete', false) === true; }
   private checkpoint(): number {
     const step = this.store.getSync(ONBOARDING_STEP_KEY, 0);
     return typeof step === 'number' && Number.isInteger(step) && step >= 1 && step <= 4 ? step : 0;
-  }
-  private write(key: string, value: boolean | number, previous: boolean | number): void {
-    try { this.store.putSync(key, value); this.store.flushSync(); }
-    catch (error) { this.store.putSync(key, previous); throw error as Error; }
   }
 }

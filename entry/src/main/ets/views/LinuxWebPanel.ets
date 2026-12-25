@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { UIContext } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -13,10 +14,9 @@ import { LinuxScript } from '../viewmodel/LinuxScript';
 import { linuxNetworkSwitch } from './LinuxSettingsControls';
 
 async function openLinuxUrl(ui: UIContext, url: string): Promise<void> {
-  const prompt = ui.getPromptAction();
   const runtime = linuxRuntime.snapshot();
   if (!url || url !== runtime.webAddress || runtime.stopping || runtime.fault) {
-    prompt.showToast({ message: t('Web 应用已停止。') });
+    showNotice(ui, { message: t('Web 应用已停止。') });
     return;
   }
   try {
@@ -24,16 +24,15 @@ async function openLinuxUrl(ui: UIContext, url: string): Promise<void> {
       .startAbility({ action: 'ohos.want.action.viewData', uri: url });
   } catch (error) {
     Diagnostics.log('warn', 'linux-web', 'open_link_failed', {}, error as Error);
-    prompt.showToast({ message: t('无法打开链接，可复制后在浏览器中打开。') });
+    showNotice(ui, { message: t('无法打开链接，可复制后在浏览器中打开。') });
   }
 }
 
 async function copyLinuxUrl(ui: UIContext, url: string): Promise<void> {
-  const prompt = ui.getPromptAction();
   try {
     await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url));
-    prompt.showToast({ message: t('已复制') });
-  } catch (error) { prompt.showToast({ message: t('复制失败：') + (error as Error).message }); }
+    showNotice(ui, { message: t('已复制') });
+  } catch (error) { showNotice(ui, { message: t('复制失败：') + (error as Error).message }); }
 }
 
 interface LinuxWebLinkOptions { appearance: AppearanceStyle; ui: UIContext; url: string; }

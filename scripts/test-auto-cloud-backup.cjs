@@ -44,7 +44,8 @@ function fixture() {
   } }, workspace = { contentRevision: 0 };
   const changes = { revision: 0 };
   let data = { config: {}, threads: [{ messages: [{ content: 'record' }] }], providerProfiles: [], productivity: {} };
-  const store = { getSync: (k, d) => prefs.has(k) ? prefs.get(k) : d, putSync: (k, v) => prefs.set(k, v),
+  const store = { hasSync: key => prefs.has(key), deleteSync: key => prefs.delete(key),
+    getSync: (k, d) => prefs.has(k) ? prefs.get(k) : d, putSync: (k, v) => prefs.set(k, v),
     flushSync() { if (failFlush) throw Error('disk full'); for (const [k, v] of prefs) saved.set(k, v); } };
   const cloud = { busy: false, available: async () => usable,
     async create(context, snapshot, options) {
@@ -62,6 +63,7 @@ function fixture() {
   const cancelExports = {};
   vm.runInNewContext(compileModule(fs.readFileSync(path.join(path.dirname(file), 'Cancellation.ets'), 'utf8')), { exports: cancelExports, require: () => ({ ToolFailure: class extends Error { constructor(code, message) { super(message); this.code = code; } } }) });
   const imports = {
+    './PreferenceWrite': require('./arkts-test.cjs').createEtsLoader()('services/PreferenceWrite'),
     '../model/BackupChanges': { BackupChanges: changes },
     '@kit.ArkData': { preferences: { getPreferencesSync: () => store } }, '@kit.ArkTS': { util: { generateRandomUUID: () => id } },
     '@kit.BackgroundTasksKit': { backgroundTaskManager: {

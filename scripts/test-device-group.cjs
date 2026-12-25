@@ -52,7 +52,8 @@ const kits = {
   '@kit.ArkData': { preferences: { getPreferencesSync(context) {
     if (!storage.has(context.name)) storage.set(context.name, new Map());
     const values = storage.get(context.name);
-    return { getSync: (key, otherwise) => values.get(key) ?? otherwise, putSync: (key, value) => values.set(key, value), flushSync() {} };
+    return { hasSync: key => values.has(key), deleteSync: key => values.delete(key),
+      getSync: (key, otherwise) => values.get(key) ?? otherwise, putSync: (key, value) => values.set(key, value), flushSync() {} };
   } } },
   '@kit.ArkTS': { util: { generateRandomUUID: () => crypto.randomUUID(),
     TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value); } },

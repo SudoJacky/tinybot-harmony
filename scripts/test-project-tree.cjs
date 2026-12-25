@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Exercise the built sidebar against real session/view-model data; rendering is checked on device.
 const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
@@ -11,7 +12,7 @@ const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.S
 const cls = name => tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === name);
 const methods = ['filtered', 'grouped', 'matchesFilter', 'threadProject', 'sections', 'section', 'sectionThreads', 'sectionTitle', 'groupOpen', 'visibleCount', 'loadMore',
   'toggleGroup', 'onActivePath', 'lastBranch'];
-const globals = { exports: {}, t: key => key, Motion: { medium: 220, standard: 'ease' }, Diagnostics: { log() {} } };
+const globals = { showNotice, exports: {}, t: key => key, Motion: { medium: 220, standard: 'ease' }, Diagnostics: { log() {} } };
 globals.DEEPSEEK_IMPORT_GROUP = load('model/DeepSeekImport').DEEPSEEK_IMPORT_GROUP;
 vm.runInNewContext(compileScript(`${cls('ThreadSection').getText(tree)}
 class Sidebar { ${cls('ThreadList').members.filter(n => methods.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')} }

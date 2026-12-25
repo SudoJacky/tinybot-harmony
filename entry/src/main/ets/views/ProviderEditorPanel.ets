@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { PageStyles } from '../common/PageStyles';
 import { materialMenuContent } from '../common/MaterialMenu';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -83,7 +84,7 @@ export struct ProviderEditorPanel {
       await (this.getUIContext().getHostContext() as common.UIAbilityContext)
         .startAbility({ action: 'ohos.want.action.viewData', uri: url });
     } catch (_) {
-      if (this.alive) { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('无法打开系统浏览器。') }); }
+      if (this.alive) { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('无法打开系统浏览器。') }); }
     }
   }
   private async discover(): Promise<void> {
@@ -123,7 +124,7 @@ export struct ProviderEditorPanel {
     const invalid = ['name', 'url', 'key', 'models', 'context'].find((field: string) => this.editor.fieldError(field).length > 0);
     if (invalid) {
       if (invalid === 'context') { this.advanced = true; }
-      this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('请检查标出的设置项。') });
+      showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('请检查标出的设置项。') });
       if (invalid === 'models') { this.onModels(this.editor.fieldError('models')); return; }
       this.focusField(invalid);
       return;

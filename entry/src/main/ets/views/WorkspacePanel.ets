@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { experiencePlan } from '../services/ExperiencePlan';
 import { deliveredFiles } from '../model/Deliverables';
 import { ShuffleLoader } from '../common/ShuffleLoader';
@@ -262,7 +263,7 @@ export struct WorkspacePanel {
   private localPresentation(): boolean { return this.officeSource?.format === 'pptx' && !this.files?.isCloudPath(this.selected); }
   private join(name: string): string { return (this.directory ? this.directory + '/' : '') + name; }
   private fileName(path: string): string { return path.split('/').pop() || t("文件.txt"); }
-  private toast(message: string): void { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
+  private toast(message: string): void { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: message }); }
   private crumbs(): string[] { return this.directory ? this.directory.split('/') : []; }
   private dirty(): boolean { return this.officeDirty || (this.editing && this.content !== this.original); }
 

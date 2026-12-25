@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { copyData } from '../model/DataCopy';
 import { Diagnostics } from '../model/Diagnostics';
@@ -91,11 +92,9 @@ export class FeedbackService {
 
   private save(key: string, value: string): void {
     if (!this.store) { throw new Error(t('反馈尚未就绪，请重新打开页面。')); }
-    const previous = this.store.getSync(key, '');
-    try { this.store.putSync(key, value); this.store.flushSync(); }
+    try { savePreference(this.store, key, value); }
     catch (error) {
       Diagnostics.log('error', 'feedback', 'save_failed', { setting: 'feedback.' + key }, error as Error);
-      this.store.putSync(key, previous);
       throw new Error(t('无法保存本机反馈记录，请检查存储空间后重试。'));
     }
   }

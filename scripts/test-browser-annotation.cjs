@@ -115,6 +115,9 @@ const deadline = setTimeout(() => { console.error('Annotation test stalled'); pr
   const hydration = { exports: {}, attachmentContext, copyData: from('model/DataCopy').copyData, Attachments: { path: item => item.path },
     fs: { OpenMode: {}, open: async () => ({ fd: 1 }), close: async () => {} },
     util: { Base64Helper: class { encodeToStringSync() { return 'AQ=='; } } }, readBounded: async () => new Uint8Array([1]) };
+  hydration.withOpenFile = require('./arkts-test.cjs').createEtsLoader({
+    kits: { '@kit.CoreFileKit': { fileIo: hydration.fs } }
+  })('services/StorageAccess').withOpenFile;
   vm.runInNewContext(compile(imageLimit.getText(attachmentTree) + '\nexport class Probe {' + hydrate.getText(attachmentTree) + '}'), hydration);
   const prompt = { role: 'user', content: '', attachments: [annotationPhoto('hydrate')] };
   const [hydrated] = await hydration.exports.Probe.hydrate([prompt]);

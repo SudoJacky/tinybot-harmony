@@ -14,9 +14,10 @@ function methods(file, component, names) {
   return declaration.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n');
 }
 class SendFrame { constructor(action) { this.action = action; } onFrame() { this.action(); } }
-const globals = { exports: {}, SendFrame, Set, clearTimeout, Edge: { Bottom: 'bottom' }, curves: { springMotion: (...args) => args } };
+const diagnostics = [];
+const globals = { exports: {}, Diagnostics: { log: (...args) => diagnostics.push(args) }, SendFrame, Set, clearTimeout, Edge: { Bottom: 'bottom' }, curves: { springMotion: (...args) => args } };
 vm.runInNewContext(compileScript(`
-class Bubble { ${methods('common/SendBubbleMotion', 'SendBubbleMotion', ['aboutToAppear', 'aboutToDisappear', 'launch'])} }
+class Bubble { ${methods('common/SendBubbleMotion', 'SendBubbleMotion', ['aboutToAppear', 'aboutToDisappear', 'prepareFlight', 'launch'])} }
 class Panel { ${methods('views/ChatPanel', 'ChatPanel', ['send', 'finishSendFlight', 'historyEnd', 'hasNewerMessages'])} }
 exports.Bubble = Bubble; exports.Panel = Panel;`), globals);
 function bubble(origin) {
@@ -43,19 +44,29 @@ const history = bubble(undefined); history.value.launch(); history.flush();
 assert.equal(history.value.alpha, 1); assert.equal(history.animations.length, 0);
 const gone = bubble(origin); gone.value.launch(); gone.value.aboutToDisappear(); gone.flush();
 assert.equal(gone.animations.length, 0, 'Navigation cancels pending frame work');
+const missing = bubble(origin);
+Object.defineProperty(missing.value, 'rect', { get() { throw Error('bubble removed'); } });
+missing.value.launch(); missing.flush();
+assert.equal(missing.value.alpha, 1, 'A failed landing measurement must not leave the sent text invisible');
+assert.equal(missing.value.finished, 1);
+assert.equal(missing.animations.length, 0);
 const tall = bubble(origin); tall.value.rect.size.height = 1600; tall.value.launch(); tall.flush();
 assert.deepEqual(tall.animations[0].start, [0, 20, 1, 0.72], 'Oversized content uses a small entrance');
 
-function panel(messages = [], signedIn = true, canNavigateNow = true) {
+function panel(messages = [], signedIn = true, canNavigateNow = true, failingId = '') {
   let update;
   const value = Object.assign(new globals.exports.Panel(), { thread: { id: 'thread', records: messages }, sendingMessageId: '',
     account: { signedIn }, accountRequests: 0, onAccount() { this.accountRequests++; },
     keyboardFocusRequest: 0, composerFocused: true, composerMounted: true, clearedFocus: 0,
     speechActive: () => false, centeredWelcome: () => false, scroller: { scrollEdge() {} }, follow() {},
-    getUIContext: () => ({ px2vp: x => x, postFrameCallback() {},
+    sendCalls: 0, frameCalls: 0, getUIContext: () => ({ px2vp: x => x, postFrameCallback() { value.frameCalls++; },
       getFocusController: () => ({ clearFocus() { value.clearedFocus++; } }), getComponentUtils: () => ({
-      getRectangleById: () => ({ windowOffset: { x: 0, y: 500 }, size: { width: 320, height: 44 } }) }) }),
-    app: { canNavigateNow, send: cb => { update = cb; } } });
+      getRectangleById: id => {
+        if (id === failingId) throw Error('detached ' + id);
+        if (failingId === 'empty') return { size: { width: 0, height: 0 } };
+        return { windowOffset: { x: 0, y: 500 }, size: { width: 320, height: 44 } };
+      } }) }),
+    app: { canNavigateNow, send: cb => { value.sendCalls++; update = cb; } } });
   value.send(); return { value, update: () => update() };
 }
 // SessionService publishes the user message and its pending reply in the same update.
@@ -66,6 +77,16 @@ function publishTurn(probe, userId) {
   );
   probe.update();
 }
+for (const id of ['composer', 'chat-swipe-area', 'empty']) {
+  const detached = panel([], true, true, id);
+  assert.equal(detached.value.sendCalls, 1, 'Measurement cannot block or duplicate the request');
+  publishTurn(detached, 'accepted'); detached.update();
+  assert.equal(detached.value.clearedFocus, 1);
+  assert.equal(detached.value.frameCalls, 0);
+  assert.equal(detached.value.sendingMessageId, '');
+  assert.equal(detached.value.sendOrigin, undefined);
+}
+assert.deepEqual(diagnostics.map(args => args[2]), Array(3).fill('send_measure_failed'));
 const first = panel(); first.update(); assert.equal(first.value.sendingMessageId, '', 'Validation failure/commands do not fly');
 const signedOut = panel([], false);
 assert.equal(signedOut.value.accountRequests, 1, 'Signed-out send opens account page before submitting or starting motion');

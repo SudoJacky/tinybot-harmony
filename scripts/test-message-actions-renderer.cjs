@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Run devecocli build first. Exercise the emitted builder and its actual call sites
 // with retained buttons and property-read tracking; this does not simulate native painting.
 const fs = require('node:fs');
@@ -51,7 +52,7 @@ const Text = new Proxy({}, { get: (_, method) => value => {
   else if (method === 'fontSize') node.size = value;
   else if (method === 'letterSpacing') node.spacing = value;
 } });
-const globals = { exports: {}, makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
+const globals = { showNotice, exports: {}, makeBuilderParameterProxy: require('./arkts-test.cjs').makeBuilderParameterProxy,
   ViewPU, Button, Flex: noUi, Row: noUi, FlexWrap: {}, FlexAlign: {}, VerticalAlign: { Center: 'Center' }, FontWeight: { Bold: 'Bold' },
   SymbolGlyph, AnimatedIcon: class {}, chevronGlyph() {}, Font: {}, Text, Image: noUi, If: noUi, ButtonType: {}, Color: {}, Motion: {}, ImageFit: {},
   Context: { animation() {} }, HitTestMode: { None: 'none', Default: 'default' }, HoverEffect: { Highlight: 'highlight' },

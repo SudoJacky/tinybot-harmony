@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Btn, Font, Radius, Space } from '../common/Theme';
 import { IconButton } from '../common/Widgets';
@@ -23,7 +24,7 @@ export struct BrowserAnnotationCard {
     if (this.saving || this.disabled) { return; }
     this.saving = true;
     try { await this.onChange(note); this.editing = false; }
-    catch (error) { this.getUIContext().getPromptAction().showToast({ message: (error as Error).message }); }
+    catch (error) { showNotice(this.getUIContext(), { message: (error as Error).message }); }
     finally { this.saving = false; }
   }
 

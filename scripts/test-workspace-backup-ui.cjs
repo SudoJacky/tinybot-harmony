@@ -37,6 +37,7 @@ const globals = { exports: {}, ViewPU, ArrayBuffer, $r: key => key,
     if (id.includes('KeyboardShortcuts&')) return { resultStep: (event, page) => event.page ? page : event.step };
     if (id.includes('Theme&')) return { Motion: { swap(ui, strength, desktop, shift) { shift(1); shift(0); } } };
     if (id.includes('AppearanceStyle&')) return { AppearanceStyle: class {} };
+    if (id.includes('common/Toast&')) return require('./arkts-test.cjs').createEtsLoader()('common/Toast');
     if (id.includes('I18n&')) return { t: s => s };
     if (id.includes('Cancellation&')) return { Cancellation: class { cancel() { this.cancelled = true; } } };
     if (id.includes('/WorkspaceFiles&')) return sortModule.exports;

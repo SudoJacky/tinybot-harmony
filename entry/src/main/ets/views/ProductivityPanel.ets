@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { copyData } from '../model/DataCopy';
 import { confirmEditorDiscard } from '../common/EditorDiscard';
 import { AppearanceStyle } from '../common/AppearanceStyle';
@@ -194,7 +195,7 @@ export struct ProductivityPanel {
   private editServer(item: McpServer): void {
     this.testMessage = ''; this.openEditor(item.id);
   }
-  private toast(message: string): void { this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: message }); }
+  private toast(message: string): void { showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: message }); }
   private split(): boolean { return this.desktop && this.panelWidth >= SCOPE_WIDTH + Space.xl + Space.page * 2 + 420; }
 
   private supplied(item: MemoryEntry): boolean {

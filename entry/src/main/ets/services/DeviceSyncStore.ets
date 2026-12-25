@@ -1,6 +1,8 @@
 import { common, abilityAccessCtrl, bundleManager } from '@kit.AbilityKit';
 import { relationalStore } from '@kit.ArkData';
 import { distributedDeviceManager } from '@kit.DistributedServiceKit';
+import { tryCleanup, withCleanupSync } from './ResourceCleanup';
+import { inTransaction, readRows } from './StorageAccess';
 import { contentVersion } from './TextDigest';
 import { t } from '../model/I18n';
 
@@ -11,7 +13,7 @@ export interface SyncDevice { id: string; name: string; }
 
 export function localTransferDevice(context: common.UIAbilityContext): string {
   const manager = distributedDeviceManager.createDeviceManager(context.applicationInfo.name);
-  try { return manager.getLocalDeviceNetworkId(); } finally { distributedDeviceManager.releaseDeviceManager(manager); }
+  return withCleanupSync(() => manager.getLocalDeviceNetworkId(), () => distributedDeviceManager.releaseDeviceManager(manager));
 }
 
 export async function trustedDevices(context: common.UIAbilityContext): Promise<SyncDevice[]> {
@@ -22,10 +24,9 @@ export async function trustedDevices(context: common.UIAbilityContext): Promise<
     if (result.authResults[0] !== 0) { throw new Error(t('请允许连接附近设备后再开启同步。')); }
   }
   const manager = distributedDeviceManager.createDeviceManager(context.applicationInfo.name);
-  try {
-    return manager.getAvailableDeviceListSync().filter(item => !!item.networkId)
-      .map((item): SyncDevice => ({ id: item.networkId!, name: item.deviceName }));
-  } finally { distributedDeviceManager.releaseDeviceManager(manager); }
+  return withCleanupSync(() => manager.getAvailableDeviceListSync().filter(item => !!item.networkId)
+    .map((item): SyncDevice => ({ id: item.networkId!, name: item.deviceName })),
+    () => distributedDeviceManager.releaseDeviceManager(manager));
 }
 
 // Cooperative distributed tables isolate each source device. Rebuilding a local publication
@@ -42,16 +43,18 @@ export class DeviceSyncStore {
       await db.executeSql('CREATE TABLE IF NOT EXISTS transfer_parts (id TEXT PRIMARY KEY NOT NULL, entity TEXT NOT NULL, part INTEGER NOT NULL, body TEXT NOT NULL)');
       await db.setDistributedTables([TABLE], relationalStore.DistributedType.DISTRIBUTED_DEVICE);
       return new DeviceSyncStore(db);
-    } catch (error) { await db.close(); throw error as Error; }
+    } catch (error) {
+      await tryCleanup(() => db.close());
+      throw error as Error;
+    }
   }
 
   async publish(records: Map<string, string>): Promise<void> {
     records.set('seal', await this.seal(records));
-    const tx = await this.db.createTransaction();
-    try {
+    await inTransaction(this.db, async (tx) => {
       const old = new Set<string>();
       const rows = await tx.querySql('SELECT id FROM transfer_parts');
-      try { while (rows.goToNextRow()) { old.add(rows.getString(0)); } } finally { rows.close(); }
+      readRows(rows, () => { while (rows.goToNextRow()) { old.add(rows.getString(0)); } });
       for (const entity of records.keys()) {
         const text = records.get(entity)!;
         let offset = 0, part = 0;
@@ -69,8 +72,7 @@ export class DeviceSyncStore {
         } while (offset < text.length);
       }
       for (const id of old) { await tx.execute('DELETE FROM transfer_parts WHERE id=?', [id]); }
-      await tx.commit();
-    } catch (error) { await tx.rollback(); throw error as Error; }
+    });
   }
 
   private async seal(records: Map<string, string>): Promise<string> {
@@ -100,7 +102,7 @@ export class DeviceSyncStore {
     const rows = await this.db.query(predicates, ['entity', 'part', 'body']);
     const records = new Map<string, string>();
     let key = '', parts: string[] = [];
-    try {
+    readRows(rows, () => {
       while (rows.goToNextRow()) {
         const entity = rows.getString(0);
         if (entity !== key) { if (key) { records.set(key, parts.join('')); } key = entity; parts = []; }
@@ -108,7 +110,7 @@ export class DeviceSyncStore {
         parts.push(rows.getString(2));
       }
       if (key) { records.set(key, parts.join('')); }
-    } finally { rows.close(); }
+    });
     const expected = records.get('seal');
     if (!expected) { throw new Error(t('请先在对方设备选择发送数据。')); }
     records.delete('seal');

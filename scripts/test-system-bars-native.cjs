@@ -64,6 +64,31 @@ assert.deepEqual(backgrounds,['#F7F8FA','#151719','#F7F8FA','#151719']);
 assert.equal(failures.length, 0);
 console.log('PASS light/dark startup and both theme transitions while context.config is stale');
 
+{
+  const transient = new exportsObject.default();
+  transient.context = ability.context;
+  let reads = 0, complete;
+  const loading = {
+    getMainWindowSync: () => {
+      if (++reads === 1) throw Error('window not ready');
+      return nativeWindow;
+    },
+    loadContent: (page, callback) => { assert.equal(page, 'pages/Index'); complete = callback; }
+  };
+  transient.onWindowStageCreate(loading);
+  assert.equal(reads, 1);
+  complete({ code: 0 });
+  assert.equal(reads, 2, 'retry a failed lookup once when the stage reports content ready');
+  assert.equal(transient.mainWindow, nativeWindow);
+  transient.onWindowStageWillDestroy(loading);
+  reads = 0;
+  transient.onWindowStageCreate(loading);
+  transient.onWindowStageWillDestroy(loading);
+  complete({ code: 0 });
+  assert.equal(reads, 1, 'a stale load callback cannot attach listeners to a destroyed window');
+  console.log('PASS delayed window availability and teardown before page readiness');
+}
+
 async function checkPcWindow() {
   pc = true;
   let listener, statusListener, titleListener, limits, freeWindow = true;

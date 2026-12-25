@@ -56,7 +56,7 @@ const fileIo = {
     }
     return (await handles.get(fd).write(new Uint8Array(bytes), 0, bytes.byteLength, options.offset)).bytesWritten;
   },
-  close: async file => { const fd = typeof file === 'number' ? file : file.fd; const external=handlePaths.get(fd)?.includes('external')&&writableHandles.has(fd); await handles.get(fd).close(); handles.delete(fd);handlePaths.delete(fd);writableHandles.delete(fd); if(external&&sharedWriteFailure==='close')throw Object.assign(Error('injected shared close failure'),{code:13900005}); },
+  close: async file => { const fd = typeof file === 'number' ? file : file.fd; const external=handlePaths.get(fd)?.includes('external')&&writableHandles.has(fd); await handles.get(fd).close(); handles.delete(fd);handlePaths.delete(fd);writableHandles.delete(fd); if(external&&sharedWriteFailure.endsWith('close'))throw Object.assign(Error('injected shared close failure'),{code:13900005}); },
   stat: async file => {
     const stat = await (typeof file === 'number' ? handles.get(file).stat() : fs.promises.stat(nativePath(file)));
     stat.location = cloudLocations.get(file) ?? 1;
@@ -72,7 +72,7 @@ const fileIo = {
     } catch(e) { if(e.code==='ENOENT')e.code=13900002;throw e; }
   },
   copyFile: async (a,b) => { if (cloudCopyError) throw cloudCopyError; if (failCloudCopy) { fs.writeFileSync(nativePath(b),'partial'); throw Error('injected cloud write failure'); } await fs.promises.copyFile(nativePath(a),nativePath(b)); },
-  fsync: async fd => { if(failCloudFsync && handlePaths.get(fd).endsWith('.partial'))throw Error('injected cloud flush failure'); if(sharedWriteFailure==='fsync' && handlePaths.get(fd).includes('external'))throw Object.assign(Error('injected shared fsync failure'),{code:13900005});await handles.get(fd).sync(); },
+  fsync: async fd => { if(failCloudFsync && handlePaths.get(fd).endsWith('.partial'))throw Error('injected cloud flush failure'); if(sharedWriteFailure.startsWith('fsync') && handlePaths.get(fd).includes('external'))throw Object.assign(Error('injected shared fsync failure'),{code:13900006});await handles.get(fd).sync(); },
   truncate: async (fd,len) => { if(sharedWriteFailure==='truncate' && handlePaths.get(fd).includes('external'))throw Object.assign(Error('injected shared truncate failure'),{code:13900005});await handles.get(fd).truncate(len); },
   unlink: p => fs.promises.unlink(nativePath(p)),
   rename: async (a,b) => {
@@ -145,7 +145,8 @@ const kits = {
     const key = context.getApplicationContext().filesDir + '/' + options.name;
     if (!backupPreferenceStores.has(key)) backupPreferenceStores.set(key, new Map());
     const values = backupPreferenceStores.get(key);
-    return { getSync: (key, fallback) => values.has(key) ? values.get(key) : fallback,
+    return { hasSync: key => values.has(key),
+      getSync: (key, fallback) => values.has(key) ? values.get(key) : fallback,
       putSync: (key, value) => values.set(key, value), deleteSync: key => values.delete(key), flushSync() {} };
   } } },
   '@kit.PerformanceAnalysisKit': { hilog: { info() {}, error() {}, warn() {} } },
@@ -315,6 +316,23 @@ async function test(name, run) {
 }
 (async () => {
   let store;
+  await test('device discovery releases its manager once and preserves the first error', async () => {
+    const failure = Error('discovery failed'), release = Error('manager release failed');
+    const context = { applicationInfo: { name: 'app' } };
+    const manager = { getLocalDeviceNetworkId() { throw failure; } };
+    let releases = 0;
+    const distributedDeviceManager = {
+      createDeviceManager: () => manager,
+      releaseDeviceManager(value) { assert.equal(value, manager); releases++; throw release; }
+    };
+    const { localTransferDevice } = require('./arkts-test.cjs').createEtsLoader({
+      kits: { ...kits, '@kit.AbilityKit': {}, '@kit.DistributedServiceKit': { distributedDeviceManager } }
+    })('services/DeviceSyncStore');
+    assert.throws(() => localTransferDevice(context), error => error === failure);
+    manager.getLocalDeviceNetworkId = () => 'id';
+    assert.throws(() => localTransferDevice(context), error => error === release);
+    assert.equal(releases, 2);
+  });
   await test('shared folder diagnostic retains authorization failures and keeps retries available', async () => {
     const { ProjectFolderAccess } = load(path.join(source, 'services/ProjectFolderAccess'));
     const folders = [{ name: 'PRIVATE_FOLDER', uri: 'file://PRIVATE_URI' }];
@@ -381,7 +399,10 @@ async function test(name, run) {
     store=new ConversationStore(fixture); const loaded=await store.load(); assert.equal(loaded.threads[0].title,'original');
     const index=()=>JSON.parse(fs.readFileSync(path.join(fixture,'sessions-v2/index.json'),'utf8'));
     const first=index().threads[0].file; await store.save(loaded); assert.equal(index().threads[0].file,first);
+    const committedFiles = fs.readdirSync(path.join(fixture, 'sessions-v2')).sort();
     loaded.threads[0].title='changed'; failManifest=true; await assert.rejects(store.save(loaded),/injected/); failManifest=false;
+    assert.deepEqual(fs.readdirSync(path.join(fixture, 'sessions-v2')).sort(), committedFiles,
+      'An interrupted manifest switch must not leak a new thread file or a partial index');
     assert.equal((await new ConversationStore(fixture).load()).threads[0].title,'original');
     assert.equal(fs.readFileSync(path.join(fixture,'tinybot-v1.json'),'utf8'),legacy);
     await store.save(loaded); assert.equal((await new ConversationStore(fixture).load()).threads[0].title,'changed');
@@ -824,7 +845,7 @@ async function test(name, run) {
     assert.match(writes.find(result => result.status === 'rejected').reason.message, /变化/);
   });
   await test('shared direct writes retain recoverable backups on partial write, truncate, sync and close failures', async () => {
-    for(const phase of ['write','truncate','fsync','close']) {
+    for(const phase of ['write','truncate','fsync','close','fsync-close']) {
       const root='/sandbox/workspace/failure-'+phase, external='/sandbox/external/failure-'+phase;
       fs.mkdirSync(nativePath(root),{recursive:true});fs.mkdirSync(nativePath(external),{recursive:true});
       fs.writeFileSync(nativePath(external+'/note.txt'),'original long text');
@@ -835,7 +856,8 @@ async function test(name, run) {
       try {
         await assert.rejects(files.write(before.path,'replacement',signal,{version:before.version}), error=>{
           assert.equal(error.code,'FS_EXTERNAL_IO');assert.equal(error.recovery,'inspect_backup');
-          assert.equal(error.details.nativeCode,13900005);assert.equal(error.details.category,phase);
+          assert.equal(error.details.nativeCode, phase.startsWith('fsync') ? 13900006 : 13900005);
+          assert.equal(error.details.category, phase.split('-')[0]);
           assert.match(error.message,/修改前备份/);return true;
         });
       } finally {sharedWriteFailure='';}
@@ -2592,11 +2614,11 @@ async function test(name, run) {
     const packer = generatedImageKit.createImagePacker;
     try {
       generatedImageKit.createImagePacker = () => ({
-        packToData: async () => { throw Error('Image encoder failed'); },
-        release: async () => {}
+        packToData: async () => { throw Object.assign(Error('Image encoder failed'), { code: 501 }); },
+        release: async () => { throw Error('Encoder release failed'); }
       });
       await assert.rejects(currentTools().execute(call({prompt:'a circle',aspect_ratio:'1:1'}),new Cancellation()),
-        error => error.code === 'EXECUTION_FAILED');
+        error => error.code === 'EXECUTION_FAILED' && error.details.nativeCode === 501);
       assert.deepEqual(fs.readdirSync(generatedDir), savedFiles);
       const labelError = diagnosticLogs.findLast(record => record.event === 'label_failed');
       assert.equal(labelError.fields.phase, 'encode');
@@ -3077,6 +3099,7 @@ async function test(name, run) {
     const legacy=Array.from({length:700},(_,i)=>({id:'bulk-'+i,model:'model',provider:'test',startedAt:i,status:'complete',durationMs:1,tokens:{input:100,output:20}}));
     fs.writeFileSync(nativePath(root+'/usage-ledger.json'),JSON.stringify(legacy));
     failManifest=true;await assert.rejects(Ledger.configure(root),/manifest failure/);failManifest=false;
+    assert.equal(fs.existsSync(nativePath(root + '/usage-records/index.json.tmp')), false);
     assert.equal(JSON.parse(fs.readFileSync(nativePath(root+'/usage-ledger.json'),'utf8')).length,700,'legacy stays intact after interrupted migration');
     cache.delete(ledgerFile);const {UsageLedger:Recovered}=load(ledgerFile);await Recovered.configure(root);
     assert.equal(readSavedUsage(root).length,700);
@@ -3130,6 +3153,81 @@ async function test(name, run) {
     assert.equal(readSavedUsage(root)[0].status, 'complete');
     assert.equal(Ledger.error, '');
   });
+  await test('Preference writes preserve absent keys, restore batches and retain the primary error', async () => {
+    const { savePreference, savePreferences } = load(path.join(source, 'services/PreferenceWrite'));
+    const primary = Error('write failed'), secondary = Error('rollback failed');
+    const working = new Map([['known', false], ['count', 0]]);
+    let disk = new Map(working), flushes = 0, fail = 'flush';
+    const store = {
+      hasSync: key => working.has(key),
+      getSync: key => working.get(key),
+      putSync(key, value) {
+        working.set(key, value);
+        if (fail === 'put' && value === 9) throw primary;
+      },
+      deleteSync(key) {
+        if (fail === 'delete') throw secondary;
+        working.delete(key);
+      },
+      flushSync() {
+        flushes++;
+        if (fail === 'double' && flushes > 1) throw secondary;
+        if (fail !== 'put' && fail && flushes === 1) throw primary;
+        disk = new Map(working);
+      }
+    };
+    const changes = [{ key: 'known', value: true }, { key: 'new', value: 'import' }, { key: 'count', value: 9 }];
+    for (fail of ['flush', 'put', 'double', 'delete']) {
+      flushes = 0;
+      assert.throws(() => savePreferences(store, changes), e => e === primary);
+      assert.deepEqual([...disk], [['known', false], ['count', 0]]);
+      assert.equal(working.get('known'), false);
+      assert.equal(working.get('count'), 0);
+      if (fail === 'delete') {
+        assert.equal(flushes, 1, 'Do not flush a partially rolled back batch');
+        working.delete('new');
+      } else assert.equal(working.has('new'), false);
+    }
+    fail = 'flush'; flushes = 0;
+    assert.throws(() => savePreference(store, 'new', 'first'), e => e === primary);
+    assert.equal(working.has('new'), false);
+    fail = ''; flushes = 0;
+    savePreferences(store, changes);
+    assert.equal(flushes, 1);
+    assert.deepEqual([...disk], [['known', true], ['count', 9], ['new', 'import']]);
+  });
+  await test('ArkData closes failed opens and result sets once, preserving the primary error', async () => {
+    const { ArkDataRecords } = load(path.join(source, 'services/ArkDataRecords'));
+    const kit = kits['@kit.ArkData'], original = kit.relationalStore;
+    let statements = 0, failAt = 0, closes = 0, cursors = 0, readFails = false;
+    const fault = Object.assign(Error('primary'), { code: 14800020 });
+    const cleanup = Error('close failed');
+    kit.relationalStore = { SecurityLevel: { S3: 3 }, getRdbStore: async () => ({
+      async executeSql() { if (++statements === failAt) throw fault; },
+      async close() { closes++; if (failAt === 2) throw cleanup; },
+      async querySql() {
+        return { goToNextRow() { if (readFails) throw fault; return false; }, close() { cursors++; throw cleanup; } };
+      }
+    }) };
+    try {
+      for (failAt of [1, 2, 3]) {
+        statements = 0;
+        await assert.rejects(ArkDataRecords.open({}), e => e === fault);
+        assert.equal(closes, failAt, 'release the store on each schema failure');
+      }
+      statements = 0;
+      const records = await ArkDataRecords.open({}, 'test', true);
+      assert.equal(statements, 0);
+      assert.equal(closes, 3, 'the caller owns a successful open');
+      await assert.rejects(records.ids('test'), e => e === cleanup);
+      readFails = true;
+      await assert.rejects(records.ids('test'), e => e === fault);
+      assert.equal(cursors, 2);
+      await records.close();
+      assert.equal(closes, 4);
+    } finally { kit.relationalStore = original; }
+  });
+
   await test('ArkData upgrade verifies every record, rolls back failures, and keeps legacy bytes unchanged', async () => {
     const { DatabaseSync } = require('node:sqlite');
     const loadSource = name => load(path.join(source, name));
@@ -3148,7 +3246,7 @@ async function test(name, run) {
     const work = app + '/workspace/thread-one';
     for (const dir of [ability, context.cacheDir, target, work]) fs.mkdirSync(nativePath(dir), { recursive: true });
     const databases = new Map();
-    let failImport = true, unavailableDatabase;
+    let failImport = true, unavailableDatabase, closedStores = 0;
     kits['@kit.ArkData'].relationalStore = {
       SecurityLevel: { S3: 3 },
       async getRdbStore(ctx, config) {
@@ -3165,7 +3263,7 @@ async function test(name, run) {
           return { goToNextRow: () => ++position < rows.length, getLong: column => rows[position][column],
             getString: column => rows[position][column], close() {} };
         };
-        return { querySql, async executeSql(text) { sql.exec(text); }, async createTransaction() {
+        return { querySql, async close() { closedStores++; }, async executeSql(text) { sql.exec(text); }, async createTransaction() {
           sql.exec('BEGIN');
           return { querySql, async execute(text, args) {
             if (failImport && text.startsWith('INSERT') && args[1].endsWith('/board.json')) throw Error('injected ArkData write failure');
@@ -3199,6 +3297,7 @@ async function test(name, run) {
       .map(file => [file, fs.readFileSync(nativePath(file))]));
     const native = new NativeData(context, app), open = () => native.open();
     await assert.rejects(open(), /injected ArkData write failure/);
+    assert.equal(closedStores, 1, 'release a store if legacy import fails');
     assert.equal(databases.get(ability).prepare('SELECT COUNT(*) AS total FROM records').get().total, 0);
     failImport = false;
     await open();
@@ -3624,10 +3723,36 @@ async function test(name, run) {
     await assert.rejects(locked.open(), error => error.code === 14800020);
     assert.equal(locked.needsRecovery, true);
     assert.equal((await locked.legacyRecoverySource()).threads, 1);
+    const beforeRecovery = closedStores;
     failImport = true;
     await assert.rejects(locked.recover(true), /injected ArkData write failure/);
+    assert.equal(closedStores, beforeRecovery + 1);
     await assert.rejects(locked.open(), error => error.code === 14800020);
     failImport = false;
+    const preferences = kits['@kit.ArkData'].preferences, originalSettings = preferences.getPreferencesSync;
+    const writeError = Error('switch failed');
+    const selection = originalSettings(context, { name: 'tinybot-local-data' });
+    assert.equal(selection.hasSync('database'), false);
+    try {
+      for (const failRollback of [false, true]) {
+        let flushes = 0;
+        preferences.getPreferencesSync = (ctx, options) => {
+          const store = originalSettings(ctx, options);
+          if (options.name === 'tinybot-local-data') store.flushSync = () => {
+            if (++flushes === 1) throw writeError;
+            if (failRollback) throw Error('secondary error');
+          };
+          return store;
+        };
+        const prior = closedStores;
+        await assert.rejects(locked.recover(true), e => e === writeError);
+        assert.equal(closedStores, prior + 1);
+        assert.equal(flushes, 2, 'attempt to persist the original selection');
+        assert.equal(selection.hasSync('database'), false, 'rollback must restore an absent database key');
+        assert.equal(locked.needsRecovery, true);
+        await assert.rejects(locked.open(), error => error.code === 14800020);
+      }
+    } finally { preferences.getPreferencesSync = originalSettings; }
     await locked.recover(true);
     assert.equal(locked.needsRecovery, false);
     assert.equal(locked.autoBackupReady(), false);

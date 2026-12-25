@@ -1,3 +1,5 @@
+import { tryCleanup } from './ResourceCleanup';
+import { removeIfPresent, withOpenFile } from './StorageAccess';
 import { util } from '@kit.ArkTS';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -69,9 +71,8 @@ async function checkAssets(zip: ZipArchive, files: SkillFile[], signal: Cancella
 }
 
 export async function verifySkillBackup(path: string, files: SkillFile[], signal: Cancellation): Promise<void> {
-  const input = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-  try { await checkAssets(await ZipArchive.readDirectory(input.fd), files, signal); }
-  finally { await fs.close(input); }
+  await withOpenFile(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW,
+    async (fd) => checkAssets(await ZipArchive.readDirectory(fd), files, signal));
 }
 
 // Keep large bundles out of the frequently serialized conversation index. Never extract archive paths
@@ -128,13 +129,12 @@ export class NativeSkillPackages implements HubPackages {
     if (!asset || !await this.available(id)) {
       throw new ToolFailure('NOT_FOUND', t('本机缺少附件，请在“我的技能”中恢复。'), 'check_resource');
     }
-    const input = await fs.open(this.path(id), fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-    try {
-      const result = await member(await ZipArchive.readDirectory(input.fd),
+    return withOpenFile(this.path(id), fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, async (fd) => {
+      const result = await member(await ZipArchive.readDirectory(fd),
         { path: file.path, sha256: asset.sha256, size: asset.size });
       signal.check();
       return result;
-    } finally { await fs.close(input); }
+    });
   }
 
   async install(item: HubIdentity, files: HubFile[], skill: SkillData, signal: Cancellation, progress?: HubProgress): Promise<void> {
@@ -191,18 +191,17 @@ export class NativeSkillPackages implements HubPackages {
     signal.check();
     if (!await fs.access(this.root)) { await fs.mkdir(this.root, true); }
     const staging = this.path(util.generateRandomUUID()) + '.part';
-    let moved = false;
     try {
       await writeBytes(staging, bytes);
       signal.check();
-      const input = await fs.open(staging, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-      let retain = false;
-      try { retain = await check(await ZipArchive.readDirectory(input.fd)); }
-      finally { await fs.close(input); }
+      const retain = await withOpenFile(staging, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW,
+        async (fd) => check(await ZipArchive.readDirectory(fd)));
       signal.check();
-      if (retain) { await fs.rename(staging, target); moved = true; }
-    } finally {
-      if (!moved && await fs.access(staging)) { await fs.unlink(staging); }
+      if (retain) { await fs.rename(staging, target); return; }
+    } catch (error) {
+      await tryCleanup(() => removeIfPresent(staging));
+      throw error as Error;
     }
+    await fs.unlink(staging);
   }
 }

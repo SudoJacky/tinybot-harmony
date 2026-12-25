@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { Diagnostics } from '../model/Diagnostics';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { menuMaterialAttribute, systemMaterialAttribute } from '../common/MaterialAttributes';
@@ -255,7 +256,7 @@ struct UiSurface {
         try {
           await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, uiText(definition.text || '', this.values)));
         } catch (_) { throw new Error(t('复制失败，请长按文本复制。')); }
-        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface, message: t('已复制') });
+        showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface, message: t('已复制') });
         return;
       }
       const saved = await this.onInteract(this.surfaceKey, copyUiValues(this.values), action);

@@ -1,5 +1,6 @@
 import { Diagnostics } from '../model/Diagnostics';
 import { image } from '@kit.ImageKit';
+import { packImage } from '../services/ImageEncoding';
 import { PreviewCapture, PreviewCaptureRequest } from '../services/PreviewCapture';
 import { Attachments } from '../services/Attachments';
 import { UiCompiler, UiNode, uiNodeVisible, uiParts } from '../model/InteractiveUi';
@@ -56,9 +57,7 @@ struct PreviewCaptureView {
   }
   private async png(pixel: image.PixelMap): Promise<Uint8Array | undefined> {
     if (!this.request.png) { return undefined; }
-    const packer = image.createImagePacker();
-    try { return new Uint8Array(await packer.packToData(pixel, { format: 'image/png', quality: 100 })); }
-    finally { await packer.release(); }
+    return new Uint8Array(await packImage(pixel, 'image/png', 100));
   }
   private async capture(): Promise<void> {
     if (!this.mounted || !PreviewCapture.isCurrent(this.request.id)) { return; }
@@ -82,11 +81,10 @@ struct PreviewCaptureView {
       if (this.mounted && PreviewCapture.isCurrent(this.request.id)) { PreviewCapture.complete(this.request.id, undefined, error as Error); }
     } finally {
       try { await pixel?.release(); }
-      finally {
-        if (attachment) {
-          try { await Attachments.discardImportedFile(attachment); }
-          catch (error) { Diagnostics.log('warn', 'preview', 'cleanup_failed', { operationId: this.request.id }, error as Error); }
-        }
+      catch (error) { Diagnostics.log('warn', 'preview', 'cleanup_failed', { operationId: this.request.id }, error as Error); }
+      if (attachment) {
+        try { await Attachments.discardImportedFile(attachment); }
+        catch (error) { Diagnostics.log('warn', 'preview', 'cleanup_failed', { operationId: this.request.id }, error as Error); }
       }
     }
   }

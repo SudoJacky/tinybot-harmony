@@ -109,11 +109,12 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
     if (key === 'create') editorEvents.push({ text: args[0].text });
     if (key === 'onChange' || key === 'onTextSelectionChange') editorEvents.at(-1)[key] = args[0];
   } });
+  const positionErrors = [];
   const Panel = compile(methods('views/ChatPanel', ['composerChanged', 'composerSelectionChanged', 'speechActive', 'composerEditor', 'composerEditorSize', 'shortDesktopWindow', 'canCompleteDraft', 'draftEnterType', 'canFollowOutput', 'updateScrollState', 'transcriptAreaChanged', 'messageAreaChanged',
-    'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages',
+    'afterRender', 'speechThreadChanged', 'receiveVoiceShortcut', 'syncMessages', 'scrollToLatest', 'lastMessageListIndex', 'loadEarlierMessages', 'measuredRow', 'changeTurnVersion',
     'historyEnd', 'hasEarlierMessages', 'hasNewerMessages', 'loadNewerMessages', 'updateMessageSource']), {
     TextArea: editor, EnterKeyType: { NEW_LINE: 8 }, Context: { animation() {} }, Motion: {}, Font: {}, Color: {}, Alignment: {}, Visibility: {},
-    PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, ATTACHMENT_DROP_TYPES: [], TEXT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false },
+    PHONE_COMPOSER_EDITOR_MIN_HEIGHT: 52, ATTACHMENT_DROP_TYPES: [], TEXT_DROP_TYPES: [], t: s => s, clearTimeout, ScrollAlign: { END: 'end', START: 'start' }, Diagnostics: { recording: false, log: (...args) => positionErrors.push(args[2]) },
     Space: { sm: 8 }, LengthMetrics: { vp: value => value },
     ChatLayoutFrame: class { constructor(action) { this.action = action; } onIdle() { this.action(); } }
   });
@@ -253,6 +254,22 @@ const drain = async () => { await Promise.resolve(); await Promise.resolve(); };
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'An offscreen tail does not animate through intervening rows');
   console.log('PASS emitted chat positioning: cold start, lazy tail, history, touch, search, stale callbacks, empty chat and manual jump');
 
+  const measure = panel.scroller.getItemRect;
+  panel.scroller.getItemRect = () => { throw Error('detached row'); };
+  panel.scrollToLatest();
+  assert.deepEqual(jumps.pop(), [0, false, 'end'], 'Jump directly when the last row cannot be measured');
+  panel.scroller.getItemRect = measure;
+  const versions = [];
+  const detached = Object.assign(new Panel(), { thread: { id: 'switch', records: [{ id: 'turn' }] }, topInset: 4,
+    app: { visibleMessageCount: 10, selectTurnVersion: (...args) => versions.push(args) },
+    messageSource: { getData: () => ({ id: 'turn' }), indexOf: () => 0 },
+    scroller: { getItemRect() { throw Error('detached row'); } }, hasEarlierMessages: () => true, historyEnd: () => 70 });
+  detached.loadEarlierMessages();
+  assert.equal(detached.app.visibleMessageCount, 70);
+  assert.equal(detached.earlierAnchor.y, 12);
+  detached.changeTurnVersion('turn', 3);
+  assert.deepEqual(versions, [['switch', 'turn', 3]]);
+  assert.deepEqual(positionErrors, Array(3).fill('message_row_measure_failed'));
   panel.appearance.effectStrength = 0;
   itemRect = { y: 0, height: 50 };
   panel.scrollToLatest(); assert.deepEqual(jumps.pop(), [0, false, 'end'], 'Disable animated jumps with effects off');

@@ -103,6 +103,17 @@ const { ZipArchive } = load(path.join(sourceRoot, 'services/ZipArchive'));
 const { Fixture, seed } = load(path.resolve(sourceRoot, '../../test/SessionService.test'));
 
 (async () => {
+  const { inflateBytes } = load(path.join(sourceRoot, 'services/Inflate'));
+  const createZip = zlib.createZipSync;
+  const inflateError = Error('inflate failure');
+  try {
+    zlib.createZipSync = () => ({
+      inflateInit2: async () => {},
+      inflate: async () => { throw inflateError; },
+      inflateEnd: async () => { throw Error('release failure'); }
+    });
+    await assert.rejects(inflateBytes(new ArrayBuffer(1), 1, 'raw'), error => error === inflateError);
+  } finally { zlib.createZipSync = createZip; }
   const existing = seed();
   existing.threads[0].draft = 'An existing unsent draft';
   const app = new Fixture(existing);

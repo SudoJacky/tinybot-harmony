@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Run after devecocli build: exercise the emitted page/controller methods at the navigation seam.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,7 +16,7 @@ function controller(file, name, methods, extra = {}) {
   const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(node => ts.isClassDeclaration(node) && node.name.text === name);
   const body = methods.map(method => component.members.find(node => node.name?.getText(tree) === method).getText(tree)).join('\n');
-  const globals = { exports: {}, LaunchActions: launch, AppMaterials: { surface: {} }, t: text => text, Error, ...extra };
+  const globals = { showNotice, exports: {}, LaunchActions: launch, AppMaterials: { surface: {} }, t: text => text, Error, ...extra };
   vm.runInNewContext(compileModule(`class Probe { ${body} } exports.Probe = Probe;`), globals);
   return new globals.exports.Probe();
 }

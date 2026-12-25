@@ -1,3 +1,4 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Real session and view-model code; hold disk IO to inspect the settings page mid-save.
 const { load, Fixture, seed } = require('./session-fixture.cjs');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
@@ -14,7 +15,7 @@ assert.ok(fs.statSync(emitted).mtimeMs >= fs.statSync(panelSource).mtimeMs, 'Bui
 const tree = ts.createSourceFile(emitted, fs.readFileSync(emitted, 'utf8'), ts.ScriptTarget.Latest, true);
 const declaration = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'SettingsPanel');
 const names = ['blocked', 'canEdit', 'resetAssistantDraft', 'saveToggle', 'setToggleDraft', 'savedToggleValue'];
-const globals = { exports: {}, defaultAssistantOptions, ...load('model/DataCopy') };
+const globals = { showNotice, exports: {}, defaultAssistantOptions, ...load('model/DataCopy') };
 vm.runInNewContext(compileScript(`class Panel {
 ${declaration.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n')}
 } exports.Panel = Panel;`), globals);

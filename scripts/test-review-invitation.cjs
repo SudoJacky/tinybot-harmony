@@ -1,9 +1,11 @@
+const { showNotice } = require('./arkts-test.cjs').createEtsLoader()('common/Toast');
 // Exercise real session completion signals, installation-local history and the invitation controller.
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), assert = require('node:assert/strict');
 const { compileModule, createEtsLoader } = require('./arkts-test.cjs');
 const root = path.resolve(__dirname, '../entry/src/main/ets');
 let disk = new Map(), working = new Map(), failFlush = false;
 const store = {
+  hasSync: key => working.has(key), deleteSync: key => working.delete(key),
   getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
   putSync: (key, value) => working.set(key, value),
   flushSync() { if (failFlush) throw Error('disk failure'); disk = new Map(working); }
@@ -28,7 +30,7 @@ history().stopInvitations(); working = new Map(disk);
 history().recordTask(); assert.equal(history().shouldAsk(now + week * 100), false);
 reset(); failFlush = true;
 assert.throws(() => history().recordTask(), /disk failure/);
-assert.equal(working.get('reviewInvitation'), '', 'Failed writes roll back the Preferences cache');
+assert.equal(working.has('reviewInvitation'), false, 'A failed first write leaves the preference absent');
 failFlush = false; for (let i = 0; i < 5; i++) history().recordTask();
 const prior = working.get('reviewInvitation'); failFlush = true;
 assert.throws(() => history().didAsk(now), /disk failure/);
@@ -53,7 +55,7 @@ class Controller {
   close() { this.closed = true; this.options.onDidDisappear(); }
 }
 vm.runInNewContext(compileModule('export class Probe {\n' + methods + '\n}'), {
-  exports: exportsUI, ReviewPreferences, ReviewInvitationDialog: props => props,
+  showNotice, exports: exportsUI, ReviewPreferences, ReviewInvitationDialog: props => props,
   CustomDialogController: Controller, DialogAlignment: { Center: 0 }, WorkbenchLayout: { dialogWidth: () => 0 },
   ShareInbox: { peek: () => false }, announcements, Diagnostics: { log: (...args) => logs.push(args) },
   t: key => key, Date: { now: () => now },

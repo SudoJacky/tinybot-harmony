@@ -1,3 +1,4 @@
+import { withOpenFile, withTemporaryFile } from './StorageAccess';
 import { url, util, xml } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -197,16 +198,15 @@ export class WebDavWorkspaceFiles {
       throw new ToolFailure('INVALID_ARGUMENTS', t('请用 read_file 读取云端文档的提取文本。'), 'fix_arguments');
     }
     const temporary = this.root + '/.tinybot-webdav-' + util.generateRandomUUID();
-    try {
-      const response = await request(session, () => session.downloadToFile(address, { kind: 'file', file: temporary }), cancellation, [200]);
+    return withTemporaryFile(temporary, async (source) => {
+      const response = await request(session, () => session.downloadToFile(address, { kind: 'file', file: source }), cancellation, [200]);
       cancellation.check();
-      const file = await fs.open(temporary, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-      try {
-        const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation, forceOcr) :
-          await readUtf8File(file.fd, cancellation, maximumTextBytes);
+      return withOpenFile(source, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, async (fd): Promise<WorkspaceText> => {
+        const content = maximumTextBytes === undefined ? await readDocumentFile(fd, path, this.root, cancellation, forceOcr) :
+          await readUtf8File(fd, cancellation, maximumTextBytes);
         return { path: path, content: content, version: strongEtag(response.headers) };
-      } finally { await fs.close(file); }
-    } finally { if (await fs.access(temporary)) { await fs.unlink(temporary); } }
+      });
+    });
   }
 
   async write(mount: WebDavMount, path: string, content: string, edits: TextEdit[],

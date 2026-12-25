@@ -1,3 +1,4 @@
+import { showNotice } from '../common/Toast';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { common } from '@kit.AbilityKit';
 import { chevronGlyph } from '../common/Chevron';
@@ -117,7 +118,7 @@ export struct SkillMarketDetail {
         throw new Error(this.app.saveError || this.app.error || t('设置未保存，请稍后重试。'));
       }
       if (!signal.cancelled) {
-        this.getUIContext().getPromptAction().showToast({ systemMaterial: this.appearance.surface,
+        showNotice(this.getUIContext(), { systemMaterial: this.appearance.surface,
           message: previous ? t('技能已更新') : t('技能已安装') });
       }
     } catch (error) {

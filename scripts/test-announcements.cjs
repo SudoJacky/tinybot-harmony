@@ -26,6 +26,7 @@ let result = { responseCode: 200, result: feed(notice()) };
 const privacy = { allowed: false }, logs = [];
 const diagnostics = { log: (...args) => logs.push(args) };
 const store = {
+  hasSync: key => working.has(key), deleteSync: key => working.delete(key),
   getSync: (key, fallback) => working.has(key) ? working.get(key) : fallback,
   putSync: (key, value) => working.set(key, value.slice()),
   flushSync() { if (failFlush) throw Error('disk failure'); disk = new Map(working); }
@@ -43,6 +44,7 @@ const compatHttp = { request: async spec => {
   return { status: response.responseCode, header: {}, text: response.result, bytes: new ArrayBuffer(0) };
 } };
 const { Announcements } = load('services/Announcements.ets', {
+  './PreferenceWrite': require('./arkts-test.cjs').createEtsLoader()('services/PreferenceWrite'),
   '@kit.ArkData': { preferences: { getPreferencesSync: () => store } },
   '../model/Announcement': model, '../model/Diagnostics': { Diagnostics: diagnostics },
   '../model/I18n': { t: key => key }, './HostedPrivacy': { hostedPrivacy: privacy },
@@ -61,7 +63,7 @@ const fresh = () => new Announcements('https://notices.example/feed.json');
   service.didOffer(); assert.equal(service.pending(), null); assert.equal(disk.size, 0, 'Display alone does not persist acknowledgement');
   const interrupted = fresh(); await interrupted.checkOnStartup({}); assert.equal(interrupted.pending().id, 'notice-1');
   failFlush = true; assert.throws(() => interrupted.acknowledge('notice-1'), /无法保存/);
-  assert.equal(interrupted.pending().id, 'notice-1'); assert.equal(working.get('seenAnnouncementIds').length, 0);
+  assert.equal(interrupted.pending().id, 'notice-1'); assert.equal(working.has('seenAnnouncementIds'), false);
   failFlush = false; interrupted.acknowledge('notice-1'); working = new Map(disk);
   result.result = feed(notice('notice-1', 'Corrected copy'));
   const reread = fresh(); await reread.checkOnStartup({}); assert.equal(reread.pending(), null, 'Same ID stays read after editing');

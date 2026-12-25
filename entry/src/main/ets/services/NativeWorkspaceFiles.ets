@@ -7,6 +7,9 @@ import { Cancellation } from './Cancellation';
 import { workspaceRelativePath } from './WorkspaceTools';
 import { readUtf8File } from './TextFiles';
 import { copyFileBytes, readBounded } from './FileBytes';
+import { writeAll } from './FileWrite';
+import { tryCleanup } from './ResourceCleanup';
+import { removeIfPresent, useFile, withOpenFile } from './StorageAccess';
 import { isDocumentPath, readDocumentFile } from './DocumentFiles';
 import { TextEdit, applyTextEdits, validateEdits } from '../model/WorkspaceEdit';
 import { withFileMutation } from './FileMutationQueue';
@@ -72,9 +75,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     if (this.isShared(path)) { throw new Error('Import files into the private workspace.'); }
     const managed = this.managed(path);
     if (managed) {
-      const file = await fs.open(source, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-      let content = '';
-      try { content = await readUtf8File(file.fd); } finally { await fs.close(file); }
+      const content = await withOpenFile(source, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, (fd) => readUtf8File(fd));
       await this.writeManaged(managed, path, content, new Cancellation(), { version: null }, reuse);
       return;
     }
@@ -90,17 +91,19 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     });
   }
 
-  private async fileDigest(path: string): Promise<string> {
-    const file = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-    try {
-      const hash = cryptoFramework.createMd('SHA256');
-      const buffer = new ArrayBuffer(64 * 1024);
-      while (true) {
-        const count = await fs.read(file.fd, buffer); if (!count) { break; }
-        await hash.update({ data: new Uint8Array(buffer.slice(0, count)) });
-      }
-      return new util.Base64Helper().encodeToStringSync((await hash.digest()).data);
-    } finally { await fs.close(file); }
+  private fileDigest(path: string): Promise<string> {
+    return withOpenFile(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, (fd) => this.digestFd(fd));
+  }
+
+  private async digestFd(fd: number): Promise<string> {
+    const hash = cryptoFramework.createMd('SHA256');
+    const buffer = new ArrayBuffer(64 * 1024);
+    while (true) {
+      const count = await fs.read(fd, buffer);
+      if (count === 0) { break; }
+      await hash.update({ data: new Uint8Array(buffer, 0, count) });
+    }
+    return new util.Base64Helper().encodeToStringSync((await hash.digest()).data);
   }
 
   async readJobInput(path: string, maximum: number, cancellation: Cancellation): Promise<Uint8Array> {
@@ -136,17 +139,16 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     }
     return withFileMutation(await this.fileKey(path), async () => {
       const absolute = await this.resolve(path, false, cancellation);
-      const file = await fs.open(absolute, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-      try {
-        const stat = await fs.stat(file.fd);
+      return withOpenFile(absolute, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW, async (fd) => {
+        const stat = await fs.stat(fd);
         if (!stat.isFile()) { throw new ToolFailure('FS_INVALID_PATH', 'File job inputs must be regular files.', 'fix_path', { path: path }); }
         if (stat.size > maximum) {
           throw new ToolFailure('LIMIT_EXCEEDED', 'File job input exceeds the remaining byte budget (' + maximum + ' bytes).',
             'choose_another_path', { path: path });
         }
         cancellation.check();
-        return await transfer(file.fd, stat.size, stat.mtime);
-      } finally { await fs.close(file); }
+        return transfer(fd, stat.size, stat.mtime);
+      });
     });
   }
 
@@ -178,8 +180,9 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
         await copySource(temporary);
         if (await this.fileDigest(temporary) !== digest) { throw new Error('Device file checksum mismatch'); }
         await fs.rename(temporary, destination); NativeWorkspaceFiles.contentRevision++;
-      } finally {
-        if (await fs.access(temporary)) { await fs.unlink(temporary); }
+      } catch (error) {
+        await tryCleanup(() => removeIfPresent(temporary));
+        throw error as Error;
       }
       return { written: true, matches: destination === target };
     });
@@ -257,8 +260,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
           const file = await fs.open(temp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.NOFOLLOW);
           targets.push(target);
           temps.push(temp);
-          try { await fill(i, file.fd); await fs.fsync(file.fd); }
-          finally { await fs.close(file); }
+          await useFile(file, async (fd) => { await fill(i, fd); await fs.fsync(fd); });
         }
         cancellation.check();
         for (let i = 0; i < targets.length; i++) {
@@ -433,13 +435,11 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
       cancellation.check();
       file = await fs.open(absolute, mode);
     }
-    try {
-      const content = maximumTextBytes === undefined ? await readDocumentFile(file.fd, path, this.root, cancellation, forceOcr) :
-        await readUtf8File(file.fd, cancellation, maximumTextBytes);
+    return useFile(file, async (fd): Promise<WorkspaceText> => {
+      const content = maximumTextBytes === undefined ? await readDocumentFile(fd, path, this.root, cancellation, forceOcr) :
+        await readUtf8File(fd, cancellation, maximumTextBytes);
       return { path: path, content: content, version: await contentVersion(content) };
-    } finally {
-      await fs.close(file);
-    }
+    });
   }
 
   async write(path: string, content: string, cancellation: Cancellation, guard?: WorkspaceWriteGuard): Promise<WorkspaceWrite> {
@@ -523,16 +523,7 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     if (!stat.isFile() || stat.isSymbolicLink()) { throw new Error(t('请选择普通文件。')); }
     const file = mount ? await this.openExternal(mount.folder, mount.relative, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW) :
       await fs.open(absolute, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
-    try {
-      const hash = cryptoFramework.createMd('SHA256');
-      const buffer = new ArrayBuffer(64 * 1024);
-      while (true) {
-        const count = await fs.read(file.fd, buffer);
-        if (count === 0) { break; }
-        await hash.update({ data: new Uint8Array(buffer, 0, count) });
-      }
-      return new util.Base64Helper().encodeToStringSync((await hash.digest()).data);
-    } finally { await fs.close(file); }
+    return useFile(file, (fd) => this.digestFd(fd));
   }
 
   async remove(path: string, version: string): Promise<void> {
@@ -585,25 +576,24 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     cancellation.check();
     const parent = absolute.slice(0, absolute.lastIndexOf('/'));
     const temporary = parent + '/.tinybot-' + util.generateRandomUUID() + '.tmp';
+    await this.commitBytes(temporary, absolute, bytes, cancellation, t('工作区文件写入未完成。'));
+    NativeWorkspaceFiles.contentRevision++;
+  }
+
+  private async commitBytes(temporary: string, destination: string, bytes: Uint8Array, cancellation: Cancellation,
+    failure: string): Promise<void> {
     const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.NOFOLLOW);
     try {
-      try {
-        await this.writeFd(file.fd, bytes, cancellation);
-        await fs.fsync(file.fd);
-      } finally {
-        await fs.close(file);
-      }
+      await useFile(file, async (fd) => {
+        await writeAll(fd, bytes, failure, 0, cancellation);
+        await fs.fsync(fd);
+      });
       cancellation.check();
-      await fs.rename(temporary, absolute);
+      await fs.rename(temporary, destination);
     } catch (error) {
-      try {
-        await fs.unlink(temporary);
-      } catch (cleanupError) {
-        throw new Error((error as Error).message + t("；临时文件清理也失败：") + (cleanupError as Error).message);
-      }
+      await tryCleanup(() => fs.unlink(temporary));
       throw error as Error;
     }
-    NativeWorkspaceFiles.contentRevision++;
   }
 
   private async mutateExternal(mount: MountPath, path: string, content: string, edits: TextEdit[],
@@ -628,29 +618,24 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
       if (error instanceof ToolFailure) { throw error; }
       throw this.externalFailure(stage, mount.folder, mount.relative, error as BusinessError);
     }
-    let failure: Error | undefined;
     try {
-      stage = 'verify';
-      const opened = await readUtf8File(file.fd, cancellation);
-      if (opened !== before) {
-        throw new ToolFailure('FS_STALE_VERSION', t('文件自上次读取后已变化，请重新读取再修改。'), 'read_file', { path: path });
-      }
-      stage = 'write';
-      await this.writeFd(file.fd, bytes, cancellation);
-      stage = 'truncate';
-      cancellation.check();
-      await fs.truncate(file.fd, bytes.byteLength);
-      stage = 'fsync';
-      await fs.fsync(file.fd);
+      await useFile(file, async (fd) => {
+        stage = 'verify';
+        const opened = await readUtf8File(fd, cancellation);
+        if (opened !== before) {
+          throw new ToolFailure('FS_STALE_VERSION', t('文件自上次读取后已变化，请重新读取再修改。'), 'read_file', { path: path });
+        }
+        stage = 'write';
+        await writeAll(fd, bytes, t('工作区文件写入未完成。'), 0, cancellation);
+        stage = 'truncate';
+        cancellation.check();
+        await fs.truncate(fd, bytes.byteLength);
+        stage = 'fsync';
+        await fs.fsync(fd);
+        stage = 'close';
+      });
     } catch (error) {
-      failure = error as Error;
-    }
-    try { await fs.close(file); }
-    catch (error) {
-      if (!failure) { stage = 'close'; failure = error as Error; }
-      else { failure = new Error(failure.message + '; close: ' + (error as Error).message); }
-    }
-    if (failure) {
+      const failure = error as Error;
       if (failure instanceof ToolFailure && failure.code !== 'CANCELLED') { throw failure; }
       const message = t('共享文件保存失败，文件可能只写入了一部分。请打开文件查看修改前备份，恢复或导出后再重试。') +
         ' (' + stage + '): ' + failure.message;
@@ -662,16 +647,6 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
         { path: path, category: stage, nativeCode: (failure as BusinessError).code });
     }
     return prepared.receipt;
-  }
-
-  private async writeFd(fd: number, bytes: Uint8Array, cancellation: Cancellation): Promise<void> {
-    let written = 0;
-    while (written < bytes.byteLength) {
-      cancellation.check();
-      const count = await fs.write(fd, bytes.buffer.slice(written), { offset: written });
-      if (count <= 0) { throw new Error(t("工作区文件写入未完成。")); }
-      written += count;
-    }
   }
 
   private async baselinePath(path: string): Promise<string> {
@@ -711,16 +686,8 @@ export class NativeWorkspaceFiles implements WorkspaceFiles, StreamingJobWorkspa
     const text = JSON.stringify({ path: path, existed: existed, content: content,
       sourceUri: mount ? this.externalUri(mount.folder, mount.relative) : undefined } as FileBaseline);
     const temporary = directory + '/pending-' + util.generateRandomUUID();
-    const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.NOFOLLOW);
-    try {
-      const bytes = new util.TextEncoder().encodeInto(text); let offset = 0;
-      while (offset < bytes.byteLength) {
-        const count = await fs.write(file.fd, bytes.buffer.slice(offset), { offset: offset });
-        if (count <= 0) { throw new Error(t("文件基线写入未完成。")); } offset += count;
-      }
-      await fs.fsync(file.fd);
-    } finally { await fs.close(file); }
-    await fs.rename(temporary, await this.baselinePath(path));
+    await this.commitBytes(temporary, await this.baselinePath(path), new util.TextEncoder().encodeInto(text),
+      cancellation, t('文件基线写入未完成。'));
   }
 
   private async acceptUnlocked(path: string): Promise<void> {

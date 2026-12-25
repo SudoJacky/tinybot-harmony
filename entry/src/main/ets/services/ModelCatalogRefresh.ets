@@ -3,6 +3,8 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { modelCatalog, modelCatalogEntries } from '../model/ModelCatalog';
 import { Diagnostics } from '../model/Diagnostics';
+import { writeBytes } from './FileBytes';
+import { replaceFile } from './StorageAccess';
 import { CompatHttp } from './CompatHttp';
 import { hostedPrivacy } from './HostedPrivacy';
 
@@ -84,9 +86,6 @@ async function loadProvider(cacheDir: string, provider: string): Promise<boolean
 }
 
 async function saveCache(path: string, text: string): Promise<void> {
-  const temporary = path + '.tmp';
-  const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-  try { await fs.write(file.fd, text); }
-  finally { await fs.close(file); }
-  await fs.rename(temporary, path);
+  const bytes = new util.TextEncoder().encodeInto(text);
+  await replaceFile(path, (temporary) => writeBytes(temporary, bytes.buffer as ArrayBuffer));
 }

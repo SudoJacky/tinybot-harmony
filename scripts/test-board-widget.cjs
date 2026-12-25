@@ -21,15 +21,15 @@ const mocks = {
     packToFile: async (_, fd) => fs.writeSync(fd, 'rendered image'), release: async () => {}
   }) } },
   'services/BoardWidgetRenderer': { BoardWidgetRenderer: { prepare() {}, render: async () => { throw Error('Unexpected Web render'); } } },
-  '@kit.ArkTS': { util: { generateRandomUUID: randomUUID } },
+  '@kit.ArkTS': { util: { generateRandomUUID: randomUUID, TextEncoder: class { encodeInto(text) { return new Uint8Array(Buffer.from(text)); } } } },
   '@kit.CoreFileKit': { fileIo: { mkdirSync: (p, recurse = false) => {
     if (fs.existsSync(p)) throw fileExistsError(); // HarmonyOS reports EEXIST even with recursion enabled.
     fs.mkdirSync(p, { recursive: recurse });
   }, statSync: fs.statSync,
     accessSync: fs.existsSync, listFileSync: fs.readdirSync, readTextSync: p => fs.readFileSync(p, 'utf8'),
     OpenMode: { CREATE: fs.constants.O_CREAT, WRITE_ONLY: fs.constants.O_WRONLY, READ_ONLY: fs.constants.O_RDONLY },
-    openSync: (p, flags) => ({ fd: fs.openSync(p, flags) }), writeSync: fs.writeSync,
-    closeSync: f => fs.closeSync(f.fd), unlinkSync: fs.unlinkSync,
+    openSync: (p, flags) => ({ fd: fs.openSync(p, flags) }), writeSync: (fd, data) => fs.writeSync(fd, Buffer.from(data)),
+    closeSync: f => fs.closeSync(f.fd), close: async f => mocks['@kit.CoreFileKit'].fileIo.closeSync(f), unlinkSync: fs.unlinkSync,
     renameSync: (src, dest) => {
       if (fs.statSync(src).isDirectory() && fs.existsSync(dest) && fs.readdirSync(dest).length) {
         throw Object.assign(new Error('Directory not empty'), { code: 13900032 });
@@ -90,6 +90,16 @@ async function main() {
     assert.deepEqual(draft.targets, []);
   }
   assert.deepEqual(framesReleased, [1, 2, 3, 4]);
+  const surface = mocks['@kit.ImageKit'].image, createDraft = surface.createPixelMapSync;
+  const frameError = Error('source frame could not close');
+  let discarded = 0;
+  surface.createPixelMapFromSurface = async () => ({
+    getImageInfoSync: () => ({ size: { width: 16, height: 16 } }), release: async () => { throw frameError; }
+  });
+  surface.createPixelMapSync = options => ({ ...options, release: async () => { discarded++; throw Error('draft release'); } });
+  await assert.rejects(captureEditorDraft('editor', 1, false), error => error === frameError);
+  assert.equal(discarded, 1, 'a draft that cannot be returned must also be released');
+  surface.createPixelMapSync = createDraft;
   let releasedSamples = 0, sample = [255, 255, 255, 255];
   mocks['@kit.ImageKit'].image.createPixelMapFromSurface = async (id, region) => {
     assert.equal(id, 'editor');
@@ -147,6 +157,44 @@ async function main() {
   store.create('39', '2*4');
   assert.deepEqual(store.get('39'), existing, 'Repeated initialization preserves the winning binding and dimensions');
   assert.deepEqual(fs.readdirSync(instanceDir), ['state']);
+  const write = io.writeSync, state = path.join(instanceDir, 'state');
+  const changed = { ...selection, boardWorkspace: '天气🌧' };
+  try {
+    let written = 0;
+    io.writeSync = (fd, bytes) => written++ ? 0 : write(fd, Buffer.from(bytes).subarray(0, 2));
+    assert.throws(() => store.bind('39', changed), /write/i);
+    assert.deepEqual(store.get('39'), existing, 'a stalled write preserves the old binding');
+    assert.deepEqual(fs.readdirSync(state), ['binding'], 'discard incomplete staging files');
+    io.writeSync = (fd, bytes) => write(fd, Buffer.from(bytes).subarray(0, 5));
+    store.bind('39', changed);
+    assert.deepEqual(store.get('39').selection, changed, 'resume a short write at the byte boundary');
+  } finally { io.writeSync = write; }
+  const imageKit = mocks['@kit.ImageKit'].image, packer = imageKit.createImagePacker;
+  const encodeError = Error('image encode failed'), closeError = Error('image close failed');
+  let closed = 0, released = 0;
+  try {
+    io.closeSync = file => { close(file); closed++; throw closeError; };
+    imageKit.createImagePacker = () => ({
+      packToFile: async () => { throw encodeError; },
+      release: async () => { released++; throw Error('image release failed'); }
+    });
+    await assert.rejects(store.writeImage('39', selection.token, {}), error => error === encodeError);
+    assert.equal(released, 1);
+    imageKit.createImagePacker = packer;
+    await assert.rejects(store.writeImage('39', selection.token, {}), error => error === closeError);
+    assert.equal(closed, 2);
+    assert.deepEqual(fs.readdirSync(instanceDir), ['state'], 'remove incomplete images even on close failure');
+  } finally { imageKit.createImagePacker = packer; io.closeSync = close; }
+  const forms = mocks['@kit.FormKit'].formBindingData, bind = forms.createFormBindingData;
+  const imageName = 'fixture.jpg', bindingError = Error('binding failed');
+  fs.writeFileSync(store.imagePath('39', imageName), 'image');
+  let releases = 0;
+  try {
+    io.closeSync = file => { close(file); releases++; throw Error('secondary failure'); };
+    forms.createFormBindingData = () => { throw bindingError; };
+    assert.throws(() => store.bindingData('39', { imageName, lines: [] }), e => e === bindingError);
+    assert.equal(releases, 1, 'a failed binding must not leak its image descriptor');
+  } finally { forms.createFormBindingData = bind; io.closeSync = close; }
   store.remove('39');
   fs.writeFileSync(instanceDir, 'not a directory');
   assert.throws(() => store.create('39', '2*2'), { code: 13900015 });

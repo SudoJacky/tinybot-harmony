@@ -1,3 +1,4 @@
+import { savePreference } from './PreferenceWrite';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { CompatHttp } from './CompatHttp';
@@ -71,10 +72,8 @@ export class Announcements {
     if (this.seen.includes(id)) { return; }
     const next = this.seen.concat(id);
     try {
-      this.store.putSync(SEEN_KEY, next);
-      this.store.flushSync();
+      savePreference(this.store, SEEN_KEY, next);
     } catch (error) {
-      this.store.putSync(SEEN_KEY, this.seen);
       Diagnostics.log('error', 'announcements', 'save_failed', undefined, error as Error);
       throw new Error(t('无法保存公告已读记录，下次启动可能再次提示。'));
     }

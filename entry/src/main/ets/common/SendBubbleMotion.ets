@@ -1,4 +1,5 @@
-import { curves, FrameCallback } from '@kit.ArkUI';
+import { curves, FrameCallback, UIContext } from '@kit.ArkUI';
+import { Diagnostics } from '../model/Diagnostics';
 
 export interface SendOrigin {
   x: number;
@@ -41,6 +42,26 @@ export struct SendBubbleMotion {
     if (this.origin) { this.onFinish(); }
   }
 
+  private prepareFlight(context: UIContext, origin: SendOrigin): boolean {
+    try {
+      const rect = context.getComponentUtils().getRectangleById(this.bubbleId);
+      const width = context.px2vp(rect.size.width);
+      const height = context.px2vp(rect.size.height);
+      if (width <= 0 || height <= 0) { return false; }
+      // Very tall messages stay readable instead of flying a screen-sized block across the UI.
+      const compact = height < origin.viewportHeight * 0.8;
+      const x = compact ? origin.x - context.px2vp(rect.windowOffset.x) - width / 2 : 0;
+      const y = compact ? origin.y - context.px2vp(rect.windowOffset.y) - height / 2 : 20;
+      this.shiftX = x; this.shiftY = y;
+      this.bubbleScale = compact ? Math.max(0.78, Math.min(0.94, origin.height / height)) : 1;
+      this.alpha = 0.72;
+      return true;
+    } catch (error) {
+      Diagnostics.log('warn', 'navigation', 'send_measure_failed', undefined, error as Error);
+      return false;
+    }
+  }
+
   private launch(): void {
     const origin = this.origin;
     if (!origin || this.started) { return; }
@@ -51,16 +72,7 @@ export struct SendBubbleMotion {
     context.postFrameCallback(new SendFrame(() => {
       context.postFrameCallback(new SendFrame(() => {
         if (!this.mounted) { return; }
-        const rect = context.getComponentUtils().getRectangleById(this.bubbleId);
-        const width = context.px2vp(rect.size.width);
-        const height = context.px2vp(rect.size.height);
-        if (width <= 0 || height <= 0) { this.alpha = 1; this.onFinish(); return; }
-        // Very tall messages stay readable instead of flying a screen-sized block across the UI.
-        const compact = height < origin.viewportHeight * 0.8;
-        this.shiftX = compact ? origin.x - context.px2vp(rect.windowOffset.x) - width / 2 : 0;
-        this.shiftY = compact ? origin.y - context.px2vp(rect.windowOffset.y) - height / 2 : 20;
-        this.bubbleScale = compact ? Math.max(0.78, Math.min(0.94, origin.height / height)) : 1;
-        this.alpha = 0.72;
+        if (!this.prepareFlight(context, origin)) { this.alpha = 1; this.onFinish(); return; }
         context.postFrameCallback(new SendFrame(() => {
           if (!this.mounted) { return; }
           context.animateTo({ curve: curves.springMotion(0.35, 0.86), onFinish: () => {
