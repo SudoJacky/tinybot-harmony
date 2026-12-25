@@ -213,25 +213,42 @@ check('tablet menu action cannot run after a thread switch or navigation', () =>
   }
 });
 check('native route visibility is wired to the retained service editor', () => {
-  const relative = 'entry/src/main/ets/pages/Index';
-  const source = path.join(root, relative + '.ets');
-  const built = path.join(root, 'entry/build/default/cache/default/default@CompileArkTS/esmodule/debug', relative + '.ts');
-  assert.ok(fs.statSync(built).mtimeMs >= fs.statSync(source).mtimeMs, 'Rebuild Index');
-  const tree = ts.createSourceFile(built, fs.readFileSync(built, 'utf8'), ts.ScriptTarget.Latest, true);
-  const callbacks = {};
-  function visit(node) {
-    if (ts.isCallExpression(node) && ['NavDestination.onWillShow', 'NavDestination.onWillHide'].includes(node.expression.getText(tree)) &&
-      node.arguments[0].getText(tree).includes('providerEditorActive')) callbacks[node.expression.name.text] = node.arguments[0].getText(tree);
-    ts.forEachChild(node, visit);
+  const { debugArtifact } = require('./debug-artifact.cjs');
+  function parse(file) {
+    const built = debugArtifact(file);
+    return ts.createSourceFile(built, fs.readFileSync(built, 'utf8'), ts.ScriptTarget.Latest, true);
   }
-  visit(tree);
-  const state = { providerEditorActive: false };
+  const page = parse('pages/Index'), wrapper = parse('views/SettingsDestination');
+  const state = { providerEditorActive: false }, destination = {}, native = {};
+  function bind(code, receiver) {
+    return vm.runInNewContext(`(function() { return (${code}); }).call(receiver)`, { receiver });
+  }
+  function findProvider(node) {
+    if (ts.isNewExpression(node) && node.expression.getText(page) === 'SettingsDestination') {
+      const props = node.arguments[1];
+      if (props.getText(page).includes('providerEditorActive')) {
+        for (const prop of props.properties) {
+          const key = prop.name.getText(page);
+          if (key === 'onWillShow' || key === 'onWillHide') destination[key] = bind(prop.initializer.getText(page), state);
+        }
+        assert.match(props.getText(page), /active: this\.providerEditorActive/);
+      }
+    }
+    ts.forEachChild(node, findProvider);
+  }
+  function findNative(node) {
+    if (ts.isCallExpression(node) && ['NavDestination.onWillShow', 'NavDestination.onWillHide'].includes(node.expression.getText(wrapper))) {
+      native[node.expression.name.text] = bind(node.arguments[0].getText(wrapper), destination);
+    }
+    ts.forEachChild(node, findNative);
+  }
+  findProvider(page);
+  findNative(wrapper);
   for (const [event, expected] of [['onWillShow', true], ['onWillHide', false], ['onWillShow', true]]) {
-    assert.ok(callbacks[event], 'Missing native navigation event ' + event);
-    vm.runInNewContext(`(function() { (${callbacks[event]})(); }).call(state)`, { state }); assert.equal(state.providerEditorActive, expected);
+    assert.ok(destination[event] && native[event], 'Missing provider lifecycle event ' + event);
+    native[event]();
+    assert.equal(state.providerEditorActive, expected);
   }
-  const code = fs.readFileSync(built, 'utf8');
-  assert.match(code, /active: this\.providerEditorActive/);
   // Sidebar visibility across destinations is covered behaviorally by
   // test-history-drawer: the persistent tablet list stays active on Settings.
 });

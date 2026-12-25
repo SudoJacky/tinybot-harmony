@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { Motion, Btn, Font, Space, Styles } from '../common/Theme';
-import { noticeBanner, fieldErrorText, GroupCard, NavRow, rowDivider, sectionHeading } from '../common/Widgets';
+import { noticeBanner, fieldErrorText, GroupCard, NavRow, rowDivider } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
 import { getLocale, t } from '../model/I18n';
 import { BackupSnapshot } from '../model/BackupSnapshots';
@@ -168,14 +168,13 @@ export struct WebDavBackupPanel {
 
   @Builder
   connectionList() {
-    sectionHeading({ appearance: this.appearance, title: t('WebDAV 连接') })
-    GroupCard() {
+    GroupCard({ title: t('WebDAV 连接') }) {
       Column() {
         ForEach(this.connections, (connection: WebDavSettings) => {
           NavRow({ title: connection.name, subtitle: connection.username + '\n' + connection.directory, icon: $r('sys.symbol.cloud'),
             trailing: 'select', active: this.saved?.id === connection.id,
             compId: 'webdav-connection-' + connection.id, disabled: this.busy, onTap: () => this.choose(connection) })
-          rowDivider()
+          rowDivider(Space.lg, Space.lg)
         }, (connection: WebDavSettings) => connection.id + ':' + (connection.grantId || '') + ':' + connection.name)
         NavRow({ title: t('添加 WebDAV 连接'), icon: $r('sys.symbol.plus'), compId: 'webdav-add-connection', accent: true,
           disabled: this.busy, onTap: () => this.choose() })
@@ -191,16 +190,13 @@ export struct WebDavBackupPanel {
 
   @Builder
   connectionForm() {
-    Row({ space: Space.sm }) {
-      Text(this.saved ? t('连接设置') : t('添加 WebDAV 连接')).fontFamily(this.appearance.fontFamily)
-        .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary')).layoutWeight(1)
+    GroupCard({ title: this.saved ? t('连接设置') : t('添加 WebDAV 连接') }) {
       if (this.saved || this.dirty) {
         Text(this.dirty ? t('有未保存的修改') : t('已保存')).id('webdav-connection-status')
-          .fontFamily(this.appearance.fontFamily).fontSize(Font.caption)
-          .fontColor(this.dirty ? $r('app.color.text_tertiary') : this.appearance.accent)
+          .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).width('100%')
+          .padding({ left: Space.lg, right: Space.lg, bottom: Space.sm })
+          .fontColor(this.dirty ? $r('app.color.text_secondary') : this.appearance.accent)
       }
-    }.width('100%').padding({ left: Space.xs, right: Space.xs, top: Space.lg, bottom: Space.sm })
-    GroupCard() {
       Column({ space: Space.lg }) {
         Column({ space: Space.md }) {
           Column({ space: Space.xs }) {
@@ -245,17 +241,16 @@ export struct WebDavBackupPanel {
               this.username.trim().length > 0 && (this.saved !== undefined || this.password.length > 0))
             .onClick(() => this.save(false))
         }.width('100%')
-      }.width('100%').padding(Space.lg).enabled(!this.busy)
+      }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg }).enabled(!this.busy)
     }
   }
 
   @Builder
   backupVersions() {
-    sectionHeading({ appearance: this.appearance, title: t('可恢复的备份') })
-    GroupCard() {
+    GroupCard({ title: t('可恢复的备份') }) {
       Column() {
         ForEach(this.versions, (item: BackupSnapshot, index: number) => {
-          if (index > 0) { rowDivider() }
+          if (index > 0) { rowDivider(Space.lg, Space.lg) }
           NavRow({ title: item.createdAt ? new Date(item.createdAt).toLocaleString(getLocale()) : t('旧版备份'),
             subtitle: item.name.startsWith('tinybot-config-') ? t('配置备份 · 设备 {0}', [item.deviceId?.slice(0, 8) || '']) : t('旧版备份'),
             icon: $r('sys.symbol.clock'), disabled: this.locked(), onTap: () => this.transfer(true, item.name) })
@@ -288,25 +283,24 @@ export struct WebDavBackupPanel {
 
   build() {
     Scroll() {
-      Column() {
+      Column({ space: Space.md }) {
         if (this.connections.length > 0) { this.connectionList() }
         this.connectionForm()
         if (!this.transferFeedback) { this.feedback() }
-        sectionHeading({ appearance: this.appearance, title: t('备份与恢复'),
+        GroupCard({ title: t('备份与恢复'),
           caption: this.dirty ? t('保存连接修改后即可备份或恢复。') : !this.saved ? t('保存 WebDAV 连接后即可备份或恢复。') :
-            t('使用连接「{0}」。', [this.saved.name]) })
-        GroupCard() {
+            t('使用连接「{0}」。', [this.saved.name]) }) {
           Column() {
             NavRow({ title: t('备份'), subtitle: t('只上传配置与加密连接凭据，保留最近 3 个配置版本'),
               compId: 'create-webdav-backup', animatedIcon: 'backup', disabled: this.locked(), onTap: () => this.transfer(false) })
-            rowDivider()
+            rowDivider(Space.lg, Space.lg)
             NavRow({ title: t('恢复备份'), subtitle: t('下载 WebDAV 备份并合并到本机'),
               compId: 'restore-webdav-backup', animatedIcon: 'restore', disabled: this.locked(), onTap: () => this.chooseRestore() })
           }
         }
         if (this.transferFeedback) { this.feedback() }
         if (this.versions.length > 0) { this.backupVersions() }
-      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.xl })
+      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
         .attributeModifier(PageStyles.form)
     }.id('webdav-settings-scroll').width('100%').height('100%').scrollBar(BarState.Off).align(Alignment.Top)
   }

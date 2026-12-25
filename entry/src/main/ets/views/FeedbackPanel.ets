@@ -1,9 +1,10 @@
 import { ShuffleLoader } from '../common/ShuffleLoader';
+import { IS_PC } from '../common/DeviceForm';
 import { PageStyles } from '../common/PageStyles';
 import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { Motion, Btn, Font, Radius, Space } from '../common/Theme';
-import { noticeBanner, GroupCard, IconButton, NavRow, sectionHeading } from '../common/Widgets';
+import { noticeBanner, BottomBar, emptyState, GroupCard, IconButton, NavRow, rowDivider, Segmented } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { contextualError } from '../model/DetailedError';
 import { Diagnostics } from '../model/Diagnostics';
@@ -23,6 +24,7 @@ export struct FeedbackPanel {
   @State private previewText: string = '';
   @State private previewName: string = '';
   @State private previewImage: boolean = false;
+  @Prop @Watch('back') backRequest: number = 0;
   onClose: () => void = () => {};
   private visible: boolean = false;
 
@@ -36,7 +38,7 @@ export struct FeedbackPanel {
     if (this.service.uncertain || this.service.attachmentFeedbackId) { this.history = true; await this.service.load('all', false, 'all'); }
   }
   private back(): void {
-    if (this.service.detail) { this.service.detail = null; }
+    if (this.history && this.service.detail) { this.service.detail = null; }
     else if (this.history) { this.history = false; }
     else { this.onClose(); }
   }
@@ -150,66 +152,77 @@ export struct FeedbackPanel {
   @Builder
   header() {
     Row({ space: Space.sm }) {
-      IconButton({ chevron: 'left', label: t('返回'), fill: $r('app.color.surface'), compId: 'feedback-nav-back', onTap: () => this.back() })
-      Text(this.history ? t('我的反馈') : t('反馈与建议')).fontFamily(this.appearance.fontFamily).fontSize(19).fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(1)
-      IconButton({ icon: $r('sys.symbol.clock'), label: t('我的反馈'), fill: $r('app.color.surface'), compId: 'feedback-history-tab', disabled: this.locked(), onTap: () => this.showHistory() })
-      IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭'), fill: $r('app.color.surface'), compId: 'feedback-close', onTap: () => this.onClose() })
-    }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.sm })
+      IconButton({ chevron: 'left', label: this.history && this.service.detail ? t('返回列表') : t('返回'),
+        compId: this.history && this.service.detail ? 'feedback-back' : 'feedback-nav-back', diameter: IS_PC ? 36 : 44,
+        onTap: () => this.back() })
+      Text(this.history ? t('我的反馈') : t('反馈与建议')).fontFamily(this.appearance.fontFamily)
+        .fontSize(IS_PC ? 21 : 24).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(2)
+      if (this.history && this.service.detail) {
+        IconButton({ icon: $r('sys.symbol.arrow_clockwise'), label: t('刷新'), compId: 'feedback-detail-refresh',
+          disabled: this.locked(), onTap: () => { if (this.service.detail) { this.open(this.service.detail.id); } } })
+      } else if (this.history) {
+        IconButton({ icon: $r('sys.symbol.xmark'), label: t('关闭'), compId: 'feedback-close', onTap: () => this.onClose() })
+      } else {
+        IconButton({ icon: $r('sys.symbol.clock'), label: t('我的反馈'), compId: 'feedback-history-tab',
+          disabled: this.locked(), onTap: () => this.showHistory() })
+      }
+    }.width('100%').constraintSize({ minHeight: IS_PC ? 60 : 56 }).padding({ left: Space.page, right: Space.page })
   }
   @Builder
   label(text: string, required: boolean = false) {
     Text() {
       Span(text)
       if (required) { Span(' *').fontColor($r('app.color.danger')) }
-    }.fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_secondary')).width('100%')
-      .padding({ left: Space.md, top: 6, bottom: 2 })
-  }
-  @Builder
-  typeChip(type: FeedbackType) {
-    Button(this.typeName(type)).id('feedback-type-' + type).fontFamily(this.appearance.fontFamily)
-      .attributeModifier(this.service.type === type ? Btn.tonalSmall : Btn.plainSmall).enabled(!this.draftLocked())
-      .accessibilityText(this.typeName(type) + (this.service.type === type ? t('，已选中') : ''))
-      .onClick(() => { this.service.type = type; })
+    }.fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontWeight(FontWeight.Medium)
+      .fontColor($r('app.color.text_primary')).width('100%').padding({ top: Space.sm })
   }
   @Builder
   compose() {
-    this.label(t('反馈类型'))
-    Row({ space: Space.sm }) { this.typeChip('bug'); this.typeChip('suggestion'); this.typeChip('other') }.width('100%')
-    this.label(t('反馈内容'), true)
-    TextArea({ text: this.service.body, placeholder: t('请描述遇到的问题或你的建议') })
-      .id('feedback-body').fontFamily(this.appearance.fontFamily).fontSize(Font.body).height(140).maxLength(5000).showCounter(true)
-      .borderRadius(Radius.lg).backgroundColor($r('app.color.surface')).padding(Space.md)
-      .enabled(!this.draftLocked()).onChange((value: string) => { this.service.body = value; })
-    this.label(t('添加图片（最多 3 张，每张 5 MiB）'))
-    Flex({ wrap: FlexWrap.Wrap }) {
-      ForEach(this.service.uploads.filter((file: FeedbackUpload) => file.kind === 'image'), (file: FeedbackUpload) => {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          Image('file://' + file.path).width(76).height(76).objectFit(ImageFit.Cover).borderRadius(Radius.md)
-          IconButton({ icon: $r('sys.symbol.xmark'), label: t('移除图片'), iconSize: 12, fill: $r('app.color.surface'),
-            disabled: this.draftLocked(), compId: 'feedback-remove-' + file.localId, onTap: () => this.service.removeUpload(file.localId) })
-        }.margin({ right: Space.sm, bottom: Space.sm })
-      }, (file: FeedbackUpload) => file.localId)
-      if (this.service.uploads.filter((file: FeedbackUpload) => file.kind === 'image').length < 3) {
-        Button({ type: ButtonType.Normal }) { SymbolGlyph($r('sys.symbol.plus')).fontSize(24).fontColor([$r('app.color.text_secondary')]) }
-          .id('feedback-add-images').width(76).height(76).borderRadius(Radius.md).backgroundColor($r('app.color.surface'))
-          .accessibilityText(t('添加图片')).enabled(!this.draftLocked()).onClick(() => this.pickImages())
-      }
-    }.width('100%')
-    this.label(t('联系方式'))
-    TextInput({ text: this.service.contact, placeholder: t('邮箱或其他联系方式（可选）') })
-      .id('feedback-contact').fontFamily(this.appearance.fontFamily).height(44).maxLength(200).borderRadius(22)
-      .backgroundColor($r('app.color.surface')).enabled(!this.draftLocked()).onChange((value: string) => { this.service.contact = value; })
-    Row({ space: Space.sm }) {
-      Checkbox({ name: 'feedback-log' }).select(this.service.uploads.some((file: FeedbackUpload) => file.kind === 'log'))
-        .id('feedback-log-checkbox').width(20).height(20).selectedColor(this.appearance.accent)
-        .enabled(!this.draftLocked()).onChange((enabled: boolean) => this.setLogAttached(enabled))
-      Text(t('附加最近日志，帮助定位问题')).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        .onClick(() => this.setLogAttached(!this.service.uploads.some((file: FeedbackUpload) => file.kind === 'log')))
-      if (this.fileBusy) { LoadingProgress().width(20).height(20).transition(Motion.loadingExit) }
-    }.width('100%').constraintSize({ minHeight: 44 }).margin({ top: Space.xs })
-    Text(t('仅发送你填写的内容和所选附件，请勿包含密码、密钥或聊天隐私。最近日志仅在勾选后附加。'))
-      .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(19).fontColor($r('app.color.text_tertiary')).width('100%')
+    GroupCard() {
+      Column({ space: Space.sm }) {
+        this.label(t('反馈类型'))
+        Segmented({ options: [this.typeName('bug'), this.typeName('suggestion'), this.typeName('other')],
+          selected: this.service.type === 'bug' ? 0 : this.service.type === 'suggestion' ? 1 : 2,
+          compIdPrefix: 'feedback-type', optionIds: ['feedback-type-bug', 'feedback-type-suggestion', 'feedback-type-other'],
+          accentThumb: true, minLabelSize: 11, controlHeight: 40,
+          onSelect: (index: number) => { this.service.type = index === 0 ? 'bug' : index === 1 ? 'suggestion' : 'other'; }
+        }).enabled(!this.draftLocked())
+        this.label(t('反馈内容'), true)
+        TextArea({ text: this.service.body, placeholder: t('请描述遇到的问题或你的建议') })
+          .id('feedback-body').fontFamily(this.appearance.fontFamily).fontSize(Font.body).height(140).maxLength(5000).showCounter(true)
+          .borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant')).padding(Space.md)
+          .enabled(!this.draftLocked()).onChange((value: string) => { this.service.body = value; })
+        this.label(t('添加图片（最多 3 张，每张 5 MiB）'))
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.service.uploads.filter((file: FeedbackUpload) => file.kind === 'image'), (file: FeedbackUpload) => {
+            Stack({ alignContent: Alignment.TopEnd }) {
+              Image('file://' + file.path).width(76).height(76).objectFit(ImageFit.Cover).borderRadius(Radius.md)
+              IconButton({ icon: $r('sys.symbol.xmark'), label: t('移除图片'), iconSize: 12, fill: $r('app.color.surface_variant'),
+                disabled: this.draftLocked(), compId: 'feedback-remove-' + file.localId, onTap: () => this.service.removeUpload(file.localId) })
+            }.margin({ right: Space.sm, bottom: Space.sm })
+          }, (file: FeedbackUpload) => file.localId)
+          if (this.service.uploads.filter((file: FeedbackUpload) => file.kind === 'image').length < 3) {
+            Button({ type: ButtonType.Normal }) { SymbolGlyph($r('sys.symbol.plus')).fontSize(24).fontColor([$r('app.color.text_secondary')]) }
+              .id('feedback-add-images').width(76).height(76).borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
+              .accessibilityText(t('添加图片')).enabled(!this.draftLocked()).onClick(() => this.pickImages())
+          }
+        }.width('100%')
+        this.label(t('联系方式'))
+        TextInput({ text: this.service.contact, placeholder: t('邮箱或其他联系方式（可选）') })
+          .id('feedback-contact').fontFamily(this.appearance.fontFamily).height(44).maxLength(200).borderRadius(Radius.md)
+          .backgroundColor($r('app.color.surface_variant')).enabled(!this.draftLocked()).onChange((value: string) => { this.service.contact = value; })
+        Row({ space: Space.sm }) {
+          Checkbox({ name: 'feedback-log' }).select(this.service.uploads.some((file: FeedbackUpload) => file.kind === 'log'))
+            .id('feedback-log-checkbox').width(20).height(20).selectedColor(this.appearance.accent)
+            .enabled(!this.draftLocked()).onChange((enabled: boolean) => this.setLogAttached(enabled))
+          Text(t('附加最近日志，帮助定位问题')).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_primary')).layoutWeight(1)
+            .onClick(() => this.setLogAttached(!this.service.uploads.some((file: FeedbackUpload) => file.kind === 'log')))
+          if (this.fileBusy) { LoadingProgress().width(20).height(20).transition(Motion.loadingExit) }
+        }.width('100%').constraintSize({ minHeight: 44 }).enabled(!this.draftLocked())
+        Text(t('仅发送你填写的内容和所选附件，请勿包含密码、密钥或聊天隐私。最近日志仅在勾选后附加。'))
+          .fontFamily(this.appearance.fontFamily).fontSize(Font.caption).lineHeight(19).fontColor($r('app.color.text_secondary')).width('100%')
+      }.width('100%').padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.lg })
+    }
   }
   @Builder
   attachmentPreview() {
@@ -235,20 +248,25 @@ export struct FeedbackPanel {
   }
   @Builder
   list() {
-    Flex({ wrap: FlexWrap.Wrap }) {
-      this.filterButton(t('全部'), 'all')
-      this.filterButton(t('待处理（{0}）', [this.service.counts.new]), 'new')
-      this.filterButton(t('已处理（{0}）', [this.service.counts.handled]), 'handled')
-    }.width('100%')
-    Flex({ wrap: FlexWrap.Wrap }) {
-      this.typeFilterButton(t('全部类型'), 'all'); this.typeFilterButton(t('功能异常'), 'bug')
-      this.typeFilterButton(t('产品建议'), 'suggestion'); this.typeFilterButton(t('其他'), 'other')
-    }.width('100%')
-    Button(t('刷新')).id('feedback-refresh').fontFamily(this.appearance.fontFamily).attributeModifier(Btn.text)
-      .enabled(!this.locked()).onClick(() => this.service.load())
+    GroupCard() {
+      Column({ space: Space.xs }) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          this.filterButton(t('全部'), 'all')
+          this.filterButton(t('待处理（{0}）', [this.service.counts.new]), 'new')
+          this.filterButton(t('已处理（{0}）', [this.service.counts.handled]), 'handled')
+        }.width('100%')
+        Flex({ wrap: FlexWrap.Wrap }) {
+          this.typeFilterButton(t('全部类型'), 'all'); this.typeFilterButton(t('功能异常'), 'bug')
+          this.typeFilterButton(t('产品建议'), 'suggestion'); this.typeFilterButton(t('其他'), 'other')
+        }.width('100%')
+        Button(t('刷新')).id('feedback-refresh').fontFamily(this.appearance.fontFamily).attributeModifier(Btn.text)
+          .enabled(!this.locked()).onClick(() => this.service.load())
+      }.width('100%').padding(Space.md)
+    }
     if (this.service.items.length === 0 && !this.locked() && !this.service.error) {
-      Text(t('暂无反馈记录')).id('feedback-empty').fontFamily(this.appearance.fontFamily).fontSize(Font.body)
-        .fontColor($r('app.color.text_secondary')).padding(Space.xl)
+      GroupCard() {
+        emptyState({ appearance: this.appearance, glyph: 'about-feedback', title: t('暂无反馈记录'), compId: 'feedback-empty' })
+      }
     }
     ForEach(this.service.items, (item: FeedbackItem) => {
       GroupCard() {
@@ -256,7 +274,7 @@ export struct FeedbackPanel {
           value: this.service.hasNewReply(item) ? t('有新回复') : item.reply ? t('已回复') : t('尚未回复'),
           compId: 'feedback-item-' + item.id, disabled: this.locked(), onTap: () => this.open(item.id) })
       }
-    }, (item: FeedbackItem) => item.id)
+    }, (item: FeedbackItem) => item.id + item.status + (item.reply?.updatedAt || ''))
     if (this.service.nextCursor) {
       Button(t('加载更多')).id('feedback-load-more').fontFamily(this.appearance.fontFamily).attributeModifier(Btn.tonal)
         .enabled(!this.locked()).onClick(() => this.service.load(this.service.filter, true))
@@ -266,16 +284,16 @@ export struct FeedbackPanel {
   }
   @Builder
   uploadTask() {
-    sectionHeading({ appearance: this.appearance, title: t('附件任务'), caption: t('正文已经提交，附件结果单独记录。') })
-    ForEach(this.service.uploads, (file: FeedbackUpload) => {
-      GroupCard() {
+    GroupCard({ title: t('附件任务'), caption: t('正文已经提交，附件结果单独记录。') }) {
+      ForEach(this.service.uploads, (file: FeedbackUpload, index: number) => {
+        if (index > 0) { rowDivider(Space.lg, Space.lg) }
         Column({ space: Space.sm }) {
           Text(file.filename).fontSize(Font.small).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_primary')).width('100%')
           Text(this.uploadState(file)).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%')
           if (file.error) { noticeBanner({ appearance: this.appearance, text: file.error }) }
-        }.padding(Space.md).width('100%')
-      }
-    }, (file: FeedbackUpload) => file.localId)
+        }.padding(Space.lg).width('100%')
+      }, (file: FeedbackUpload) => file.localId + file.state)
+    }
     if (this.service.uploads.some((file: FeedbackUpload) => file.state === 'uncertain')) {
       Button(t('刷新附件并核对')).id('feedback-reconcile-uploads').attributeModifier(Btn.tonal).enabled(!this.locked()).onClick(() => this.service.reconcileUploads())
       Button(t('已核对，允许重试')).id('feedback-resolve-uploads').attributeModifier(Btn.text)
@@ -287,24 +305,18 @@ export struct FeedbackPanel {
   }
   @Builder
   detail(item: FeedbackItem) {
-    Row() {
-      Button(t('返回列表')).id('feedback-back').attributeModifier(Btn.text).enabled(!this.locked()).onClick(() => { this.service.detail = null; })
-      Blank()
-      Button(t('刷新')).id('feedback-detail-refresh').attributeModifier(Btn.text).enabled(!this.locked()).onClick(() => this.open(item.id))
-    }.width('100%')
-    sectionHeading({ appearance: this.appearance, title: this.typeName(item.type) + ' · ' + this.status(item),
-      caption: this.date(item.createdAt) })
-    GroupCard() {
+    GroupCard({ title: this.typeName(item.type) + ' · ' + this.status(item),
+      caption: this.date(item.createdAt) }) {
       Column({ space: Space.md }) {
         Text(item.body).id('feedback-detail-body').fontFamily(this.appearance.fontFamily).fontSize(Font.body)
           .fontColor($r('app.color.text_primary')).width('100%').copyOption(CopyOptions.InApp).lineHeight(24)
         if (item.contact) { Text(t('联系方式：{0}', [item.contact])).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_secondary')).width('100%') }
-      }.width('100%').padding(Space.lg)
+      }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
     }
     if (item.attachments.length) {
-      sectionHeading({ appearance: this.appearance, title: t('附件') })
-      ForEach(item.attachments, (file: FeedbackAttachment) => {
-        GroupCard() {
+      GroupCard({ title: t('附件') }) {
+        ForEach(item.attachments, (file: FeedbackAttachment, index: number) => {
+          if (index > 0) { rowDivider(Space.lg, Space.lg) }
           Row() {
             Column({ space: 4 }) {
               Text(file.filename).fontFamily(this.appearance.fontFamily).fontSize(Font.small).fontColor($r('app.color.text_primary')).maxLines(2)
@@ -312,21 +324,20 @@ export struct FeedbackPanel {
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             Button(t('查看')).attributeModifier(Btn.textSmall).enabled(!this.locked()).onClick(() => this.preview(item, file))
             IconButton({ icon: $r('sys.symbol.trash'), label: t('删除附件'), disabled: this.locked(), onTap: () => this.confirmDelete(item, file) })
-          }.width('100%').padding(Space.md)
-        }
-      }, (file: FeedbackAttachment) => file.id)
+          }.width('100%').padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.sm })
+        }, (file: FeedbackAttachment, index: number) => index + file.id)
+      }
     }
     if (this.service.uncertain && this.service.uploads.length && item.body === this.service.body.trim() && item.contact === this.service.contact.trim() && item.type === this.service.type) {
       Button(t('将所选附件上传到这条反馈')).id('feedback-recover-attachments').attributeModifier(Btn.tonal).enabled(!this.locked())
         .onClick(() => this.service.attachToRecoveredFeedback(item))
     }
-    sectionHeading({ appearance: this.appearance, title: t('开发者回复') })
-    GroupCard() {
+    GroupCard({ title: t('开发者回复') }) {
       Column({ space: Space.md }) {
         Text(item.reply ? item.reply.body : t('尚未回复')).id('feedback-reply').fontFamily(this.appearance.fontFamily).fontSize(Font.body)
           .fontColor($r('app.color.text_primary')).width('100%').copyOption(CopyOptions.InApp).lineHeight(24)
         if (item.reply) { Text(this.date(item.reply.updatedAt)).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontColor($r('app.color.text_secondary')).width('100%') }
-      }.width('100%').padding(Space.lg)
+      }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.lg })
     }
   }
   build() {
@@ -351,10 +362,10 @@ export struct FeedbackPanel {
         }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl })
       }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring)
       if (!this.history) {
-        Row() {
+        BottomBar() {
           Button(this.service.busy ? t('正在提交…') : t('提交')).id('feedback-submit').fontFamily(this.appearance.fontFamily).attributeModifier(Btn.primary)
             .width('100%').enabled(this.service.ready && !this.draftLocked() && this.service.body.trim().length > 0).onClick(() => this.submit())
-        }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })
+        }
       }
     }.width('100%').height('100%').attributeModifier(PageStyles.form)
       .bindSheet($$this.showPreview, this.attachmentPreview(), { radius: Radius.sheet, title: { title: this.previewName }, height: SheetSize.LARGE, dragBar: true,

@@ -7,7 +7,7 @@ import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { isSupportedSearchProvider } from '../model/WebSearch';
 import { SearchEditorDraft, SearchProviderRoute, searchEditorDraft, searchProviderName, searchProviderStatus, searchSaveDraft } from '../model/SearchEditor';
 import { Btn, Space } from '../common/Theme';
-import { noticeBanner, BottomBar, GroupCard, NavRow, rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
+import { noticeBanner, BottomBar, GroupCard, NavRow, rowDivider, settingsSwitch } from '../common/Widgets';
 
 @Component
 export struct SearchSettingsPanel {
@@ -68,10 +68,10 @@ export struct SearchSettingsPanel {
   build() {
     Column() {
       Scroll() {
-        Column() {
+        Column({ space: Space.md }) {
           GroupCard() {
             Column() {
-              settingsSwitch({ appearance: this.appearance, title: t('启用联网搜索'), isOn: this.draft.enabled,
+              settingsSwitch({ appearance: this.appearance, title: t('启用联网搜索'), glyph: 'open-search-settings', isOn: this.draft.enabled,
                 disabled: this.locked() || !isSupportedSearchProvider(this.draft.provider), compId: 'search-enabled',
                 onChange: (enabled: boolean) => { this.draft.enabled = enabled; } })
               if (!this.app.extensions.webEnabled) {
@@ -82,11 +82,10 @@ export struct SearchSettingsPanel {
               }
             }
           }
-          sectionHeading({ appearance: this.appearance, title: t('服务提供方') })
-          GroupCard() {
+          GroupCard({ title: t('服务提供方') }) {
             Column() {
               ForEach(this.providers(), (provider: string, index: number) => {
-                if (index > 0) { rowDivider() }
+                if (index > 0) { rowDivider(Space.lg, Space.lg) }
                 NavRow({ title: searchProviderName(provider),
                   subtitle: searchProviderStatus(provider, this.draft, this.app.providerProfiles, this.app.extensions.browserPolicy || 'unset'),
                   trailing: 'select', active: this.draft.provider === provider, disabled: this.locked(),

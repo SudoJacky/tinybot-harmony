@@ -1,7 +1,8 @@
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { Font, Motion, Radius, Space } from '../common/Theme';
-import { GroupCard, NavRow, rowDivider, settingsGlyph } from '../common/Widgets';
+import { settingsIcon, settingsSearchGlyph } from '../common/SettingsIcons';
+import { GroupCard, NavRow, rowDivider } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { KeyCode } from '@kit.InputKit';
 import { keycap } from '../common/Keycap';
@@ -35,35 +36,6 @@ struct SettingsSearchResults {
     if (this.unavailable(item)) { return; }
     this.getUIContext().getFocusController().clearFocus();
     this.onSelect(item);
-  }
-
-  private icon(item: SettingsSearchItem): Resource {
-    switch (item.id) {
-      case 'open-memory': return $r('sys.symbol.bookmark_notepad');
-      case 'auto-memory':
-      case 'open-skills': return $r('sys.symbol.wand_and_stars');
-      case 'auto-compact': return $r('sys.symbol.list_bullet');
-      case 'open-language': return $r('sys.symbol.translate');
-      case 'open-usage': return $r('sys.symbol.clock');
-      case 'open-search-settings': return $r('sys.symbol.magnifyingglass');
-      case 'open-backup': return $r('sys.symbol.folder_badge_plus');
-    }
-    switch (item.section) {
-      case 'account': return $r('sys.symbol.person');
-      case 'models': return item.route === 'model-settings' ? $r('sys.symbol.person_2') : $r('sys.symbol.cloud');
-      case 'assistant': return $r('sys.symbol.person_text_rectangle');
-      case 'tools': return $r('sys.symbol.wrench_and_screwdriver');
-      case 'appearance': return $r('sys.symbol.paintpalette');
-      case 'data': return $r('sys.symbol.externaldrive');
-      default: return $r('sys.symbol.questionmark_circle');
-    }
-  }
-
-  private tint(item: SettingsSearchItem): ResourceColor {
-    if (item.section === 'models' || item.id === 'open-language') { return $r('app.color.model_text_ink'); }
-    if (item.id === 'open-skills' || item.id === 'open-backup' || item.id === 'open-user-document' ||
-      item.id === 'auto-memory' || item.section === 'appearance') { return $r('app.color.model_image_ink'); }
-    return this.appearance.accent;
   }
 
   private selection(): number {
@@ -108,7 +80,7 @@ struct SettingsSearchResults {
   desktopResult(item: SettingsSearchItem, index: number) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 10 }) {
-        settingsGlyph({ icon: this.icon(item), tint: this.tint(item) })
+        settingsIcon(settingsSearchGlyph(item.id, item.section), 20)
         Text(item.route === 'provider' ? item.title : t(item.title)).fontFamily(this.appearance.fontFamily)
           .fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1).maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -171,9 +143,9 @@ struct SettingsSearchResults {
   shortcut(item: SettingsSearchItem) {
     Button({ type: ButtonType.Normal }) {
       Column({ space: Space.sm }) {
-        settingsGlyph({ icon: this.icon(item), tint: this.tint(item) })
-        Text(t(SHORTCUT_LABELS[item.id])).fontFamily(this.appearance.fontFamily).fontSize(Font.small)
-          .fontColor($r('app.color.text_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        settingsIcon(item.id, 26)
+        Text(t(SHORTCUT_LABELS[item.id])).fontFamily(this.appearance.fontFamily).fontSize(Font.caption).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_secondary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center)
       }.width('100%')
     }.id('settings-shortcut-' + item.id).width('100%').constraintSize({ minHeight: 82 })
@@ -201,8 +173,8 @@ struct SettingsSearchResults {
       GroupCard() {
         Column() {
           ForEach(this.items, (item: SettingsSearchItem, index: number) => {
-            if (index > 0) { rowDivider(58) }
-            NavRow({ icon: this.icon(item), iconTint: this.tint(item),
+            if (index > 0) { rowDivider(50, Space.lg) }
+            NavRow({ glyph: settingsSearchGlyph(item.id, item.section),
               title: item.route === 'provider' ? item.title : t(item.title), compId: 'settings-result-' + item.id,
               subtitle: item.group ? t(item.group) : settingsSectionTitle(item.section), disabled: this.unavailable(item),
               onTap: () => this.select(item) })

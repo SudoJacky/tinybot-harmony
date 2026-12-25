@@ -38,7 +38,7 @@ export struct LanguagePanel {
       GroupCard() {
         Column() {
           ForEach(['system', 'zh-CN', 'en'], (choice: string, index: number) => {
-            if (index > 0) { rowDivider() }
+            if (index > 0) { rowDivider(Space.lg, Space.lg) }
             NavRow({ title: languageName(choice), trailing: 'select', active: this.language === choice,
               compId: 'language-' + choice, disabled: !this.canEdit(), onTap: () => this.select(choice as AppLanguage) })
           }, (choice: string) => choice)

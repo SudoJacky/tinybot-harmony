@@ -10,7 +10,7 @@ import { UsageLedger } from '../services/UsageLedger';
 import { ContributionCell, ContributionWeek, UsageContributions, usageContributions } from '../model/UsageContributions';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Motion, Btn, Font, Radius, Space, compactNumber } from '../common/Theme';
-import { noticeBanner, emptyState, GroupCard, NavRow, rowDivider, sectionHeading, Segmented, statusTag } from '../common/Widgets';
+import { noticeBanner, emptyState, GroupCard, NavRow, rowDivider, Segmented, statusTag } from '../common/Widgets';
 
 const CONTRIBUTION_CELL_SIZE: number = 16;
 const CONTRIBUTION_CELL_RADIUS: number = 3;
@@ -280,7 +280,7 @@ export struct UsagePanel {
         Column() {
           Column() {
             ForEach(this.filterItems, (id: string, index: number) => {
-              if (index > 0) { rowDivider() }
+              if (index > 0) { rowDivider(Space.lg, Space.lg) }
               NavRow({ title: this.optionName(id), trailing: 'select', active: id === this.selectedFilter(),
                 compId: 'usage-filter-option-' + (this.filterPage * 50 + index), onTap: () => this.chooseFilter(id) })
             }, (id: string) => this.filterKind + ':' + id)
@@ -302,7 +302,7 @@ export struct UsagePanel {
         chevronGlyph({ pointing: 'down' })
       }.width('100%')
     }.id('usage-' + kind).layoutWeight(1).height(36).borderRadius(10).padding({ left: 10, right: 10 })
-      .backgroundColor(this.selectedFilter(kind) ? this.appearance.accentTint : $r('app.color.surface'))
+      .backgroundColor(this.selectedFilter(kind) ? this.appearance.accentTint : $r('app.color.surface_variant'))
       .accessibilityText(this.filterTitle(kind) + ' · ' + this.optionName(this.selectedFilter(kind), kind))
       .onClick(() => this.openFilter(kind))
   }
@@ -317,7 +317,7 @@ export struct UsagePanel {
         this.filterChip('model')
         this.filterChip('thread')
       }.width('100%')
-    }.width('100%').padding({ top: Space.sm })
+    }.width('100%')
   }
 
   @Builder
@@ -409,7 +409,7 @@ export struct UsagePanel {
           .radius(CONTRIBUTION_CELL_RADIUS).fill(this.appearance.accent).opacity(cell.level / 4)
       }
       if (cell.day && cell.day.missing > 0) {
-        Circle().width(4).height(4).fill($r('app.color.text_secondary'))
+        Column().width(4).height(4).borderRadius(2).backgroundColor($r('app.color.text_secondary'))
       }
     }.width(CONTRIBUTION_CELL_SIZE + CONTRIBUTION_OUTLINE_INSET * 2)
       .height(CONTRIBUTION_CELL_SIZE + CONTRIBUTION_OUTLINE_INSET * 2).opacity(cell.day ? 1 : 0.25)
@@ -464,7 +464,7 @@ export struct UsagePanel {
         }, (level: number) => level.toString())
         Text(t('多')).fontFamily(this.appearance.fontFamily).fontSize(10).fontColor($r('app.color.text_tertiary'))
         Blank()
-        Circle().width(4).height(4).fill($r('app.color.text_secondary'))
+        Column().width(4).height(4).borderRadius(2).backgroundColor($r('app.color.text_secondary'))
         Text(t('含未报告')).fontFamily(this.appearance.fontFamily).fontSize(10).fontColor($r('app.color.text_tertiary'))
       }.width('100%')
       if (this.range === 3) {
@@ -549,11 +549,10 @@ export struct UsagePanel {
 
   @Builder
   weekly() {
-    sectionHeading({ appearance: this.appearance, title: t('按周统计') })
-    GroupCard() {
+    GroupCard({ title: t('按周统计') }) {
       Column() {
         ForEach(this.stats.weeks, (week: UsagePeriod, index: number) => {
-          if (index > 0) { rowDivider() }
+          if (index > 0) { rowDivider(Space.lg, Space.lg) }
           NavRow({ title: this.weekLabel(week.key), value: week.reported ? compactNumber(week.total) : '—', trailing: 'expand',
             active: this.expandedWeek === week.key, compId: 'usage-week-' + week.key,
             onTap: () => { this.expandedWeek = this.expandedWeek === week.key ? '' : week.key; } })
@@ -573,9 +572,9 @@ export struct UsagePanel {
 
   @Builder
   sessions() {
-    sectionHeading({ appearance: this.appearance, title: t('会话用量排行') })
-    ForEach(this.stats.sessions, (session: UsageGroup, index: number) => {
-      GroupCard() {
+    GroupCard({ title: t('会话用量排行') }) {
+      ForEach(this.stats.sessions, (session: UsageGroup, index: number) => {
+        if (index > 0) { rowDivider(Space.lg, Space.lg) }
         Column() {
           NavRow({ title: (this.sessionPage * 10 + index + 1) + '. ' + this.sessionName(session.key), subtitle: this.groupCaption(session),
             value: session.reported ? compactNumber(session.total) + ' Token' : t('未报告'), trailing: 'expand',
@@ -591,14 +590,14 @@ export struct UsagePanel {
               this.metric(t('Token 占比'), this.stats.totals.total > 0 && session.reported ? (session.total * 100 / this.stats.totals.total).toFixed(1) + '%' : '—')
             }.width('100%').padding(Space.lg)
             ForEach(this.turnRows, (turn: UsageGroup, turnIndex: number) => {
-              rowDivider()
+              rowDivider(Space.lg, Space.lg)
               NavRow({ title: turn.label || (turn.key === 'unassigned' ? t('未归属轮次') : t('轮次')),
                 subtitle: this.groupCaption(turn), value: turn.reported ? compactNumber(turn.total) + ' Token' : t('未报告'), trailing: 'expand',
                 active: this.expandedTurn === turn.key, compId: 'usage-turn-' + turnIndex,
                 onTap: () => { this.expandedTurn = this.expandedTurn === turn.key ? '' : turn.key; this.turnRequestPage = 0; this.turnCursors = [undefined]; this.turnRequests = []; this.loadDetails(); } })
               if (this.expandedTurn === turn.key) {
                 ForEach(this.turnRequests, (item: RequestUsage) => {
-                  rowDivider()
+                  rowDivider(Space.lg, Space.lg)
                   this.requestRow(item)
                 }, (item: RequestUsage) => item.id + ':' + this.revisionKey)
                 this.pager(this.turnRequestPage, this.turnHasNext, () => this.moveRequests(false, true), () => this.moveRequests(true, true))
@@ -607,18 +606,21 @@ export struct UsagePanel {
             if (this.turnCount > 10) { this.pager(this.turnPage, (this.turnPage + 1) * 10 < this.turnCount, () => { this.turnPage--; this.expandedTurn = ''; this.loadDetails(); }, () => { this.turnPage++; this.expandedTurn = ''; this.loadDetails(); }) }
           }
         }
-      }
-      Blank().height(Space.sm)
-    }, (session: UsageGroup) => session.key + ':' + this.revisionKey)
-    if (this.sessionCount > 10) { this.pager(this.sessionPage, (this.sessionPage + 1) * 10 < this.sessionCount, () => { this.sessionPage--; this.expandedSession = ''; this.expandedTurn = ''; this.applyPages(); }, () => { this.sessionPage++; this.expandedSession = ''; this.expandedTurn = ''; this.applyPages(); }) }
+      }, (session: UsageGroup) => session.key + ':' + this.revisionKey)
+      if (this.sessionCount > 10) { this.pager(this.sessionPage, (this.sessionPage + 1) * 10 < this.sessionCount, () => { this.sessionPage--; this.expandedSession = ''; this.expandedTurn = ''; this.applyPages(); }, () => { this.sessionPage++; this.expandedSession = ''; this.expandedTurn = ''; this.applyPages(); }) }
+    }
   }
 
   @Builder
   activityList(items: UsageActivity[], skills: boolean) {
-    GroupCard() {
+    GroupCard({ title: skills ? t('Skill 使用轮次') : t('工具调用') }) {
       Column() {
+        if (items.length === 0) {
+          emptyState({ appearance: this.appearance, glyph: skills ? 'open-skills' : 'tools', compact: true,
+            title: skills ? t('暂无 Skill 活动记录') : t('暂无工具活动记录') })
+        }
         ForEach(items, (item: UsageActivity, index: number) => {
-          if (index > 0) { rowDivider() }
+          if (index > 0) { rowDivider(Space.lg, Space.lg) }
           Column({ space: Space.sm }) {
             this.metric(item.label, skills ? t('{0} 轮', [item.calls]) : t('{0} 次', [item.calls]))
             if (!skills && item.failed > 0) {
@@ -633,13 +635,9 @@ export struct UsagePanel {
 
   @Builder
   activities() {
-    sectionHeading({ appearance: this.appearance, title: t('工具调用') })
-    if (this.stats.tools.length > 0) { this.activityList(this.stats.tools, false) }
-    else { emptyState({ appearance: this.appearance, icon: $r('sys.symbol.clock'), title: t('暂无工具活动记录') }) }
+    this.activityList(this.stats.tools, false)
     if (this.toolCount > 10) { this.pager(this.toolPage, (this.toolPage + 1) * 10 < this.toolCount, () => { this.toolPage--; this.applyPages(); }, () => { this.toolPage++; this.applyPages(); }) }
-    sectionHeading({ appearance: this.appearance, title: t('Skill 使用轮次') })
-    if (this.stats.skills.length > 0) { this.activityList(this.stats.skills, true) }
-    else { emptyState({ appearance: this.appearance, icon: $r('sys.symbol.clock'), title: t('暂无 Skill 活动记录') }) }
+    this.activityList(this.stats.skills, true)
     if (this.skillCount > 10) { this.pager(this.skillPage, (this.skillPage + 1) * 10 < this.skillCount, () => { this.skillPage--; this.applyPages(); }, () => { this.skillPage++; this.applyPages(); }) }
   }
 
@@ -659,18 +657,21 @@ export struct UsagePanel {
   build() {
     List({ space: 0 }) {
       ListItem() {
-        Column() {
-          this.filters()
-          Segmented({ options: [t('总览'), t('会话'), t('活动'), t('请求')], selected: this.tab, compIdPrefix: 'usage-tab',
-            onSelect: (index: number) => { this.tab = index; this.loadDetails(); } }).margin({ top: Space.md })
+        Column({ space: Space.md }) {
+          GroupCard() {
+            Column({ space: Space.md }) {
+              this.filters()
+              Segmented({ options: [t('总览'), t('会话'), t('活动'), t('请求')], selected: this.tab, compIdPrefix: 'usage-tab',
+                accentThumb: true, minLabelSize: 11, onSelect: (index: number) => { this.tab = index; this.loadDetails(); } })
+            }.width('100%').padding(Space.md)
+          }
           if (this.loading || this.pageLoading) { ShuffleLoader({ diameter: 24, label: t('等待中') }).margin({ top: Space.sm }).transition(Motion.loadingExit) }
           if (this.error) { noticeBanner({ appearance: this.appearance, text: this.error, margin: { top: Space.md } }) }
           if (this.tab === 0 && (this.loading || this.stats.totals.calls > 0)) {
             this.overview()
           }
           if (this.stats.totals.calls > 0 && this.tab === 0) {
-            sectionHeading({ appearance: this.appearance, title: t('按用途统计') })
-            GroupCard() {
+            GroupCard({ title: t('按用途统计') }) {
               Column({ space: Space.md }) {
                 ForEach(this.stats.purposes, (item: UsageGroup) => {
                   this.metric(this.purposeName(item.key), this.groupValue(item))
@@ -678,30 +679,33 @@ export struct UsagePanel {
               }.width('100%').padding(Space.lg)
             }
             this.weekly()
-            sectionHeading({ appearance: this.appearance, title: t('模型分布') })
-            GroupCard() {
+            GroupCard({ title: t('模型分布') }) {
               Column() {
                 ForEach(this.stats.models, (item: UsageModel, index: number) => {
-                  if (index > 0) { rowDivider() }
+                  if (index > 0) { rowDivider(Space.lg, Space.lg) }
                   this.modelRow(item)
                 }, (item: UsageModel) => JSON.stringify(item))
                 if (this.modelCount > 5) { this.pager(this.modelPage, (this.modelPage + 1) * 5 < this.modelCount, () => { this.modelPage--; this.applyPages(); }, () => { this.modelPage++; this.applyPages(); }) }
               }
             }
           } else if (!this.loading && this.stats.totals.calls === 0 && this.tab !== 2) {
-            emptyState({ appearance: this.appearance, icon: $r('sys.symbol.clock'), title: t('没有匹配的用量记录'),
-              caption: t('发送消息后会在这里显示用量。已有记录时，可调整上方筛选条件。') })
+            GroupCard() {
+              emptyState({ appearance: this.appearance, glyph: 'open-usage', title: t('没有匹配的用量记录'),
+                caption: t('发送消息后会在这里显示用量。已有记录时，可调整上方筛选条件。'),
+                actionLabel: this.tab === 3 ? t('刷新') : '', actionId: 'usage-refresh', onAction: () => this.refresh() })
+            }
           }
-          if (this.tab === 1) { this.sessions() }
+          if (this.tab === 1 && this.stats.totals.calls > 0) { this.sessions() }
           if (this.tab === 2) { this.activities() }
-          if (this.tab === 3) {
+          if (this.tab === 3 && this.stats.totals.calls > 0) {
             Row() {
-              Row() { sectionHeading({ appearance: this.appearance, title: t('请求明细') }) }.layoutWeight(1)
+              Text(t('请求明细')).fontFamily(this.appearance.fontFamily).fontSize(18).fontWeight(FontWeight.Bold)
+                .fontColor($r('app.color.text_primary')).layoutWeight(1)
               Button(t('刷新')).fontFamily(this.appearance.fontFamily).id('usage-refresh')
-                .attributeModifier(Btn.textSmall).onClick(() => this.refresh())
-            }.width('100%')
+                .attributeModifier(Btn.textSmall).enabled(!this.loading && !this.pageLoading).onClick(() => this.refresh())
+            }.width('100%').padding({ left: Space.lg, bottom: Space.sm })
           }
-        }.width('100%')
+        }.width('100%').padding({ top: Space.sm })
       }
       ForEach(this.tab === 3 ? this.requestRows : [], (item: RequestUsage) => {
         ListItem() { GroupCard() { this.requestRow(item) } }.margin({ bottom: Space.sm })

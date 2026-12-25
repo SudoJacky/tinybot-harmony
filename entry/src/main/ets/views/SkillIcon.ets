@@ -63,17 +63,17 @@ function skillFill(options: SkillIconOptions): ResourceColor {
     tone === 'amber' ? $r('app.color.warning_container') : options.appearance.accentContainer;
 }
 
-interface SkillIconOptions { appearance: AppearanceStyle; category: string; diameter: number; }
+interface SkillIconOptions { appearance: AppearanceStyle; category: string; diameter: number; plain?: boolean; }
 
 @Builder
 export function skillIcon($$: SkillIconOptions) {
   if ($$.category.startsWith('custom:')) {
     Text($$.category.charAt(7).toUpperCase()).fontFamily($$.appearance.fontFamily)
-      .fontSize(Math.round($$.diameter * 0.5)).fontWeight(FontWeight.Bold).fontColor(skillTint($$))
+      .fontSize(Math.round($$.diameter * 0.5)).fontWeight(FontWeight.Bold).fontColor($$.plain ? $r('app.color.text_primary') : skillTint($$))
       .width($$.diameter).height($$.diameter).textAlign(TextAlign.Center).borderRadius(Math.round($$.diameter * 0.3))
-      .backgroundColor(skillFill($$)).accessibilityLevel('no')
+      .backgroundColor($$.plain ? $r('app.color.surface_variant') : skillFill($$)).accessibilityLevel('no')
   } else {
     iconBadge({ appearance: $$.appearance, icon: skillSymbol($$.category), diameter: $$.diameter,
-      tint: skillTint($$), fill: skillFill($$) })
+      tint: $$.plain ? $r('app.color.text_primary') : skillTint($$), fill: $$.plain ? $r('app.color.surface_variant') : skillFill($$) })
   }
 }

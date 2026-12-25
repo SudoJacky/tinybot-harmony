@@ -2,6 +2,7 @@ import { showNotice } from '../common/Toast';
 import { PageEnterFrame } from '../common/AnimatedPage';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { systemMaterialAttribute } from '../common/MaterialAttributes';
+import { AdaptiveUi } from '../model/AdaptiveUi';
 import { t } from '../model/I18n';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { HubIdentity, SkillData } from '../model/Skills';
@@ -337,7 +338,7 @@ export struct SkillsPanel {
       Column({ space: Space.md }) {
         Column({ space: Space.md }) {
           Row({ space: Space.md }) {
-            skillIcon({ appearance: this.appearance, category: skillArtwork(skill), diameter: 48 })
+            skillIcon({ appearance: this.appearance, plain: true, category: skillArtwork(skill), diameter: 48 })
             Column({ space: Space.xs }) {
               Text(skillDisplayName(skill)).fontFamily(this.appearance.fontFamily).fontSize(18).fontWeight(FontWeight.Bold)
                 .fontColor($r('app.color.text_primary')).copyOption(CopyOptions.LocalDevice)
@@ -415,7 +416,7 @@ export struct SkillsPanel {
     Column({ space: 4 }) {
       Row({ space: Space.sm }) {
         Row({ space: Space.md }) {
-          skillIcon({ appearance: this.appearance, category: skillArtwork(skill), diameter: 40 })
+          skillIcon({ appearance: this.appearance, plain: true, category: skillArtwork(skill), diameter: 40 })
           Column({ space: 3 }) {
             skillResultText({ appearance: this.appearance, content: skillDisplayName(skill), query: this.search, title: true })
             Text(this.subtitle(skill))
@@ -526,7 +527,7 @@ export struct SkillsPanel {
             actionLabel: t('仅本次访问 SkillHub'), actionId: 'hub-enable-once', onAction: () => { this.marketOnly = true; } })
         }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
       }
-    }.width('100%').height('100%').constraintSize({ maxWidth: 980 })
+    }.width('100%').height('100%').constraintSize({ maxWidth: AdaptiveUi.skillWidth })
       .onAreaChange((_old, area) => { this.wide = Number(area.width) >= 720; })
       .bindSheet($$this.showing, this.sheet(), { title: { title: t('技能详情') }, radius: Radius.sheet,
         backgroundColor: $r('app.color.page_background'), height: SheetSize.FIT_CONTENT,

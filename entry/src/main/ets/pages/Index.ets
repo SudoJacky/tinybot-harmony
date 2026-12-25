@@ -47,7 +47,7 @@ import { MAX_MESSAGE_ATTACHMENTS } from '../model/Productivity';
 import { getLocale, t } from '../model/I18n';
 import { agentModeName } from '../model/AgentMode';
 import lazy { ToolScopePanel } from '../views/ToolScopePanel';
-import lazy { ProductivityPanel, ProductivityEditorRoute, productivityEditorTitle } from '../views/ProductivityPanel';
+import lazy { LIBRARY_WIDTH, ProductivityPanel, ProductivityEditorRoute, productivityEditorTitle } from '../views/ProductivityPanel';
 import lazy { ModelSettingsPanel } from '../views/AssistantPanel';
 import lazy { ImageGenerationPanel } from '../views/ImageGenerationPanel';
 import { ProviderProfile } from '../model/ProviderProfiles';
@@ -63,7 +63,7 @@ import { parsePanelTarget } from '../model/LifeBoard';
 import { LifePanels } from '../services/LifePanels';
 import { PanelExpiryUpdates } from '../services/PanelExpiryUpdates';
 import lazy { SearchSettingsPanel } from '../views/SearchSettingsPanel';
-import lazy { MailSettingsPanel } from '../views/MailSettingsPanel';
+import lazy { MailEditorRoute, MailSettingsPanel } from '../views/MailSettingsPanel';
 import lazy { ImaSettingsPanel } from '../views/ImaSettingsPanel';
 import lazy { SandboxManagementPanel } from '../views/SandboxManagementPanel';
 import { linuxRuntime } from '../services/LinuxRuntime';
@@ -85,8 +85,9 @@ import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { ChatPanel } from '../views/ChatPanel';
 import { SETTINGS_CATEGORIES, SettingsCategory, SettingsCategoryBar, SettingsNavigation, settingsCategoryIndex } from '../views/SettingsNavigation';
 import { SettingsPanel, UserDocumentPanel, SystemPromptPanel } from '../views/SettingsPanel';
+import { SettingsDestination } from '../views/SettingsDestination';
 import { SettingsSearchPanel } from '../views/SettingsSearchPanel';
-import { GUIDE_SETTINGS, SettingsSearchItem, settingsSectionTitle } from '../model/SettingsSearch';
+import { GUIDE_SETTINGS, SettingsSearchItem, settingsEntry, settingsSectionTitle } from '../model/SettingsSearch';
 import { AppearancePanel, appearanceChoiceTitle } from '../views/AppearancePanel';
 import { LanguagePanel } from '../views/LanguagePanel';
 import { SupportPanel, supportTitle } from '../views/SupportPanel';
@@ -123,6 +124,7 @@ import { DetailTabOrder } from '../model/DetailTabOrder';
 import { WorkbenchLayout } from '../model/WorkbenchLayout';
 import { keycap } from '../common/Keycap';
 import { PageStyles } from '../common/PageStyles';
+import { AdaptiveUi } from '../model/AdaptiveUi';
 import { DesktopLayoutPreferences } from '../services/DesktopLayoutPreferences';
 import { KeyCode } from '@kit.InputKit';
 import { PreviewPanel } from '../views/PreviewPanel';
@@ -144,6 +146,11 @@ class SessionStreamFrame extends FrameCallback {
   onFrame(): void { this.flush(); }
 }
 
+interface SettingsDetailRoute {
+  id: string;
+  target: string;
+}
+
 interface LinuxFilesRoute {
   path: string;
   fromSheet: boolean;
@@ -157,11 +164,10 @@ class SessionStartupFrame extends FrameCallback {
 }
 
 @Extend(NavDestination)
-function pageChrome(label: string, appearance: AppearanceStyle, editing: boolean = false) {
+function pageChrome(label: string, appearance: AppearanceStyle) {
   .title(label, { systemMaterial: appearance.control, barStyle: BarStyle.STANDARD, backgroundColor: $r('app.color.page_background') })
   .backgroundColor($r('app.color.page_background'))
-  .systemTransition(IS_PC ? NavigationSystemTransitionType.FADE :
-    editing ? NavigationSystemTransitionType.SLIDE_BOTTOM : NavigationSystemTransitionType.DEFAULT)
+  .systemTransition(IS_PC ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
 }
 
 @Entry
@@ -278,12 +284,14 @@ struct Index {
   @State private onboardingActive: boolean = false;
   @State private providerEditorActive: boolean = false;
   @State private settingsActive: boolean = false;
+  @State private settingsDetailActive: boolean = false;
   @State private linuxConsoleShown: boolean = false;
   @State private linuxSheetOpen: boolean = false;
   @State private linuxWebSheet: boolean = false;
   @State private linuxFocus: boolean = false;
   @State private linuxFilesChanged: number = 0;
   @State private linuxFilesBack: number = 0;
+  @State private feedbackBack: number = 0;
   @State private mcpEditorBack: number = 0;
   @State private linuxDesk: LinuxWorkbenchState = new LinuxWorkbenchState();
   private toolMenuOpen: boolean = false;
@@ -1917,7 +1925,7 @@ struct Index {
     if (!this.app.providerEditor.hasChanges) { return false; }
     this.getUIContext().showAlertDialog({ systemMaterial: this.appearance.surface, title: t('放弃未保存的修改？'), message: t('离开后，本次对服务配置的修改不会保存。'),
       primaryButton: { value: t('继续编辑'), action: () => {} },
-      secondaryButton: { value: t('放弃修改'), fontColor: $r('app.color.danger'), action: onDiscard } });
+      secondaryButton: { value: t('放弃'), fontColor: $r('app.color.danger'), action: onDiscard } });
     return true;
   }
 
@@ -2102,7 +2110,22 @@ struct Index {
     showNotice(this.getUIContext(), { message: this.app.saveError || t('当前对话状态下无法打开此入口。') });
   }
 
+  private openOverviewItem(item: SettingsSearchItem): void {
+    // Ignore repeated taps while the outgoing overview is still on screen.
+    const names = this.paths.getAllPathName();
+    if (!this.settingsActive || names[names.length - 1] !== 'settings') { return; }
+    if (item.route) { this.openSettingPage(item.route, item.param); return; }
+    const dedicated = ['browser-enabled', 'new-chat-on-startup', 'experience-plan'].includes(item.id);
+    const detail: SettingsDetailRoute = { id: dedicated ? item.id : item.section,
+      target: dedicated || item.id === item.section ? '' : item.id };
+    this.paths.pushPath({ name: 'settings-detail', param: detail });
+  }
+
   private selectSettingsResult(item: SettingsSearchItem): void {
+    if (this.settingsSearchOpen && this.settingsSection === 'overview' && !this.workbench().expanded) {
+      this.openOverviewItem(item);
+      return;
+    }
     if (item.route) {
       if (this.desktop && this.settingsSection !== 'overview') { this.settingsSection = item.section; }
       this.openSettingPage(item.route, item.param);
@@ -2375,12 +2398,13 @@ struct Index {
   }
 
   @Builder
-  settingsContent(section: string) {
+  settingsContent(section: string, detail?: SettingsDetailRoute) {
     SettingsPanel({ app: this.app, section: section, settings: this.app.settings, account: this.account,
-      desktop: this.desktop, titled: this.desktop && this.workbench().expanded,
-      active: this.settingsActive && this.foreground && !this.settingsSearchOpen && section === this.settingsSection,
-      viewportId: 'settings-items-' + section, searchTarget: section === this.settingsSection ? this.settingsSearchTarget : '',
-      onOverviewSelect: (item: SettingsSearchItem) => this.selectSettingsResult(item),
+      desktop: this.desktop,
+      active: detail ? this.settingsDetailActive && this.foreground : this.settingsActive && this.foreground && !this.settingsSearchOpen && section === this.settingsSection,
+      viewportId: 'settings-items-' + section,
+      searchTarget: detail ? detail.target : section === this.settingsSection ? this.settingsSearchTarget : '',
+      onOverviewSelect: (item: SettingsSearchItem) => this.openOverviewItem(item),
       onAccount: () => this.openSettingPage('account'),
       browser: this.browser,
       onAddProvider: () => this.openSettingPage('provider-presets'),
@@ -2463,17 +2487,24 @@ struct Index {
     } else if (name === 'branches') {
       NavDestination() { BranchesPanel({ app: this.app, onSelected: () => this.paths.clear() }) }.pageChrome(t("会话分支"), this.appearance)
     } else if (name === 'appearance') {
-      NavDestination() { AppearancePanel({ onChoice: (choice: string) => { this.paths.pushPath({ name: 'appearance-choice', param: choice }); } }) }
-        .pageChrome(t('界面与外观'), this.appearance)
+      SettingsDestination({ label: t('界面与外观'), iconId: 'open-appearance' }) {
+        AppearancePanel({ onChoice: (choice: string) => { this.paths.pushPath({ name: 'appearance-choice', param: choice }); } })
+      }
     } else if (name === 'appearance-choice') {
-      NavDestination() { AppearancePanel({ choice: param as string, onDone: () => { this.paths.pop(); } }) }
-        .pageChrome(appearanceChoiceTitle(param as string), this.appearance)
+      SettingsDestination({ label: appearanceChoiceTitle(param as string), iconId: 'open-appearance',
+        headerWidth: AdaptiveUi.choiceWidth }) {
+        AppearancePanel({ choice: param as string, onDone: () => { this.paths.pop(); } })
+      }
     } else if (name === 'language') {
-      NavDestination() { LanguagePanel({ app: this.app }) }.pageChrome(t('语言'), this.appearance)
+      SettingsDestination({ label: t('语言'), iconId: 'open-language', headerWidth: AdaptiveUi.choiceWidth }) {
+        LanguagePanel({ app: this.app })
+      }
     } else if (name === 'model-settings') {
-      NavDestination() { ModelSettingsPanel({ app: this.app }) }.pageChrome(t('模型分工与能力'), this.appearance)
+      SettingsDestination({ label: t('模型分工与能力'), iconId: 'open-model-settings' }) {
+        ModelSettingsPanel({ app: this.app })
+      }
     } else if (name === 'image-generation') {
-      NavDestination() {
+      SettingsDestination({ label: t('图片生成'), iconId: 'open-image-generation' }) {
         ImageGenerationPanel({ app: this.app, onSaved: () => { this.paths.pop(); },
           onAddProvider: (protocol: string, onReturn: (provider: ProviderProfile) => void) => {
             if (!this.app.beginProvider()) { return; }
@@ -2484,82 +2515,95 @@ struct Index {
               if (added?.enabled) { onReturn(added); }
             } });
           } })
-      }.pageChrome(t('图片生成'), this.appearance)
+      }
     } else if (name === 'backup') {
-      NavDestination() {
+      SettingsDestination({ label: t('备份与恢复'), iconId: 'open-backup' }) {
         BackupPanel({ app: this.app, onWebDav: () => this.paths.pushPath({ name: 'webdav-backup' }),
           onLogin: () => this.paths.pushPath({ name: 'account' }) })
-      }.pageChrome(t('备份与恢复'), this.appearance)
+      }
     } else if (name === 'webdav-backup') {
-      NavDestination() {
-        WebDavBackupPanel({ app: this.app, onLogin: () => this.paths.pushPath({ name: 'account' }) })
-      }.pageChrome(t('WebDAV'), this.appearance)
-        .onBackPressed(() => {
+      SettingsDestination({ label: t('WebDAV'), iconId: 'open-backup',
+        onBack: () => {
           if (param !== 'project') { return false; }
           // NavPathStack only calls onPop when a result is supplied.
           this.paths.pop('');
           return true;
-        })
+        } }) {
+        WebDavBackupPanel({ app: this.app, onLogin: () => this.paths.pushPath({ name: 'account' }) })
+      }
     } else if (name === 'usage') {
-      NavDestination() { UsagePanel({ app: this.app }) }.pageChrome(t('Token 用量'), this.appearance)
+      SettingsDestination({ label: t('Token 用量'), iconId: 'open-usage' }) {
+        UsagePanel({ app: this.app })
+      }
     } else if (name === 'storage') {
-      NavDestination() {
+      SettingsDestination({ label: t('存储空间'), iconId: 'open-storage' }) {
         StoragePanel({ app: this.app, onCategory: (id: string) => { this.paths.pushPath({ name: 'storage-category', param: id }); } })
-      }.pageChrome(t('存储空间'), this.appearance)
+      }
     } else if (name === 'storage-category') {
-      NavDestination() {
+      SettingsDestination({ label: t(storageCategoryKey(param as string)), iconId: 'open-storage' }) {
         StorageCategoryPanel({ app: this.app, category: param as string })
-      }.pageChrome(t(storageCategoryKey(param as string)), this.appearance)
+      }
     } else if (name === 'sandbox-management') {
-      NavDestination() {
+      SettingsDestination({ label: t('沙盒管理'), iconId: 'open-sandbox-management' }) {
         SandboxManagementPanel({ readOnly: this.app.productivity.options?.readOnly === true, onConsole: () => this.openLinuxConsole('terminal', param === 'detail'),
           workspaceId: this.app.ready ? this.app.activeWorkspaceId : '', projectName: this.app.activeProject?.name || '' })
-      }.pageChrome(t('沙盒管理'), this.appearance)
+      }
     } else if (name === 'productivity') {
-      NavDestination() { ProductivityPanel({ app: this.app, tab: (param as string) || 'memory',
+      SettingsDestination({ label: !this.desktop && this.toolsOrigin === 'settings' ?
+        (this.toolsTab === 'mcp' ? t('MCP 服务') : t('长期记忆')) : t('记忆与工具'),
+        iconId: !this.desktop && this.toolsOrigin === 'settings' ? (this.toolsTab === 'mcp' ? 'open-mcp' : 'open-memory') : '',
+        headerWidth: this.desktop ? LIBRARY_WIDTH : AdaptiveUi.formWidth,
+        onShown: () => { this.rootSection = this.toolsOrigin; this.libraryVisible = true; },
+        onHidden: () => { this.libraryVisible = false; } }) {
+        ProductivityPanel({ app: this.app, tab: (param as string) || 'memory', focused: !this.desktop && this.toolsOrigin === 'settings',
         desktop: this.desktop, panelWidth: this.workbench().chatWidth, active: this.libraryVisible,
         requestedTab: this.toolsTab, tabRequest: this.toolsTabRequest, onUse: () => { this.paths.clear(); },
         onEdit: (tab: string, id: string, onReturn: (warning: string) => void) => {
           const request: ProductivityEditorRoute = { tab: tab, id: id };
           this.paths.pushPath({ name: 'productivity-editor', param: request,
             onPop: (info: PopInfo) => { onReturn(typeof info.result === 'string' ? info.result : ''); } });
-        } }) }
-        .onShown(() => { this.rootSection = this.toolsOrigin; this.libraryVisible = true; })
-        .onHidden(() => { this.libraryVisible = false; })
-        .pageChrome(t("记忆与工具"), this.appearance)
+        } })
+      }
     } else if (name === 'productivity-editor') {
-      NavDestination() {
-        ProductivityPanel({ app: this.app, tab: (param as ProductivityEditorRoute).tab, entryId: (param as ProductivityEditorRoute).id,
-          editorOnly: true, backRequest: this.mcpEditorBack, onClose: (warning: string) => { this.paths.pop(warning); } })
-      }.pageChrome(productivityEditorTitle((param as ProductivityEditorRoute).tab, (param as ProductivityEditorRoute).id), this.appearance, true)
-        .onBackPressed(() => {
+      SettingsDestination({ editing: true, label: productivityEditorTitle((param as ProductivityEditorRoute).tab, (param as ProductivityEditorRoute).id),
+        onBack: () => {
           if ((param as ProductivityEditorRoute).tab !== 'mcp') { return this.app.busy; }
           this.mcpEditorBack++; return true;
-        })
+        } }) {
+        ProductivityPanel({ app: this.app, tab: (param as ProductivityEditorRoute).tab, entryId: (param as ProductivityEditorRoute).id,
+          editorOnly: true, backRequest: this.mcpEditorBack, onClose: (warning: string) => { this.paths.pop(warning); } })
+      }
     } else if (name === 'mail-settings') {
-      NavDestination() { MailSettingsPanel() }
-        .pageChrome(t('邮箱连接'), this.appearance)
+      SettingsDestination({ label: t('邮箱连接'), iconId: 'open-mail-settings' }) {
+        MailSettingsPanel({ onEdit: (request: MailEditorRoute) => this.paths.pushPath({ name: 'mail-editor', param: request }) })
+      }
+    } else if (name === 'mail-editor') {
+      SettingsDestination({ label: (param as MailEditorRoute).account ? t('邮箱连接') : t('添加邮箱连接'), iconId: 'open-mail-settings' }) {
+        MailSettingsPanel({ editor: param as MailEditorRoute, onRemoved: () => { this.paths.pop(); } })
+      }
     } else if (name === 'knowledge-base-settings') {
-      NavDestination() {
+      SettingsDestination({ label: t('知识库'), iconId: 'open-knowledge-base-settings' }) {
         KnowledgeBaseSettingsPanel({ onIma: (onReturn: () => void) => {
           if (knowledgeBaseAccess.enabled) { this.paths.pushPath({ name: 'ima-settings', onPop: (_info: PopInfo) => onReturn() }); }
         } })
-      }.pageChrome(t('知识库'), this.appearance)
+      }
     } else if (name === 'ima-settings') {
-      NavDestination() { ImaSettingsPanel() }
-        .pageChrome(t('腾讯 ima 知识库'), this.appearance)
+      SettingsDestination({ label: t('腾讯 ima 知识库'), iconId: 'open-knowledge-base-settings',
+        onBack: () => { this.paths.pop(''); return true; } }) {
+        ImaSettingsPanel()
+      }
     } else if (name === 'search-settings') {
-      NavDestination() {
+      SettingsDestination({ label: t('搜索服务'), iconId: 'open-search-settings' }) {
         SearchSettingsPanel({ app: this.app, onEdit: (request: SearchProviderRoute, onReturn: (draft?: SearchEditorDraft) => void) => {
           this.paths.pushPath({ name: 'search-provider', param: request,
             onPop: (info: PopInfo) => { onReturn(info.result as SearchEditorDraft | undefined); } });
         } })
-      }.pageChrome(t('搜索服务'), this.appearance)
+      }
     } else if (name === 'search-provider') {
-      NavDestination() {
+      SettingsDestination({ label: searchProviderName((param as SearchProviderRoute).provider), iconId: 'open-search-settings' }) {
         SearchProviderPanel({ app: this.app, request: param as SearchProviderRoute,
           onDone: (draft?: SearchEditorDraft) => { this.paths.pop(draft); } })
-      }.pageChrome(searchProviderName((param as SearchProviderRoute).provider), this.appearance)
+      }
     } else if (name === 'share-conversation') {
       ConversationSharePanel({ data: param as ConversationShareData })
     } else if (name === 'files') {
@@ -2567,17 +2611,27 @@ struct Index {
     } else if (name === 'image-file') {
       WorkspacePanel({ app: this.app, desktop: this.desktop, initialPath: param as string, directImage: true, onClose: () => { this.paths.pop(); } })
     } else if (name === 'account') {
-      NavDestination() {
+      SettingsDestination({ label: t('华为账号'), iconId: 'open-huawei-account' }) {
         HuaweiAccountPanel({ account: this.account, taskBusy: this.app.sharedBusy, onSupport: (page: string) => this.openSupport(page) })
-      }.pageChrome(t('华为账号'), this.appearance)
+      }
     } else if (name === 'settings') {
-      NavDestination() {
+      SettingsDestination({ root: true,
+        onBack: () => this.settingsBack(),
+        onShown: () => {
+          this.settingsActive = true; this.rootSection = 'settings';
+          if (this.desktop && this.settingsSearchOpen) {
+            this.settingsSearchFocusPending = true;
+            this.focusSettingsSearch();
+          }
+        },
+        onHidden: () => { this.settingsActive = false; this.settingsPageScrollState(ScrollState.Idle); },
+        onLeave: () => { this.closeSettingsSearch(); } }) {
         Column() {
           if (this.desktop) {
             if (!this.settingsSearchOpen) { this.desktopSettingsTitle() }
           } else { this.settingsTitle() }
           Stack() {
-            // Keep the grid's scroll position when a tile opens a category or locates a switch.
+            // Keep the overview mounted while searching or browsing sidebar categories.
             Column() {
               this.settingsContent('overview')
             }.width('100%').height('100%')
@@ -2601,42 +2655,43 @@ struct Index {
             }
           }.width('100%').layoutWeight(1)
         }.width('100%').height('100%')
-      }.hideTitleBar(true).backgroundColor($r('app.color.page_background'))
-        .systemTransition(this.desktop ? NavigationSystemTransitionType.FADE : NavigationSystemTransitionType.DEFAULT)
-        .onBackPressed(() => this.settingsBack())
-        .onShown(() => {
-          this.settingsActive = true; this.rootSection = 'settings';
-          if (this.desktop && this.settingsSearchOpen) {
-            this.settingsSearchFocusPending = true;
-            this.focusSettingsSearch();
-          }
-        })
-        .onHidden(() => { this.settingsActive = false; this.settingsPageScrollState(ScrollState.Idle); })
-        .onDisAppear(() => { this.closeSettingsSearch(); })
+      }
+    } else if (name === 'settings-detail') {
+      SettingsDestination({ label: t(settingsEntry((param as SettingsDetailRoute).id).title),
+        iconId: (param as SettingsDetailRoute).id,
+        onShown: () => { this.settingsDetailActive = true; },
+        onHidden: () => { this.settingsDetailActive = false; } }) {
+        this.settingsContent((param as SettingsDetailRoute).id, param as SettingsDetailRoute)
+      }
     } else if (name === 'provider-presets') {
-      NavDestination() {
+      SettingsDestination({ label: t('添加模型服务'), iconId: 'add-provider' }) {
         SettingsPanel({ app: this.app, section: this.windowWidth >= 840 ? this.settingsSection : '', settings: this.app.settings, account: this.account, browser: this.browser, presetsOnly: true,
           onEditProvider: (_id: string, preset: string) => {
             if (this.app.beginProvider(preset, '')) { this.paths.replacePath({ name: 'provider' }); }
           } })
-      }.pageChrome(t('添加模型服务'), this.appearance)
+      }
     } else if (name === 'support') {
-      NavDestination() {
-        SupportPanel({ page: param as string,
+      SettingsDestination({ label: param === 'feedback' ? '' : supportTitle(param as string), headerWidth: AdaptiveUi.readingWidth,
+        onBack: () => {
+          if (param !== 'feedback') { return false; }
+          this.feedbackBack++;
+          return true;
+        },
+        iconId: param === 'help' ? 'open-help' : param === 'updates' ? 'open-release-notes' : 'open-about' }) {
+        SupportPanel({ page: param as string, feedbackBack: this.feedbackBack,
           onOpen: (page: string) => this.openSupport(page), onClose: () => { this.paths.pop(); } })
-      }.pageChrome(supportTitle(param as string), this.appearance)
-        .hideTitleBar((param as string) === 'feedback')
+      }
     } else if (name === 'system-prompt') {
-      NavDestination() {
+      SettingsDestination({ label: t('系统提示词'), iconId: 'open-system-prompt' }) {
         SystemPromptPanel({ app: this.app, onSaved: () => { this.paths.pop(); } })
-      }.pageChrome(t('系统提示词'), this.appearance)
+      }
     } else if (name === 'user-document') {
-      NavDestination() {
+      SettingsDestination({ label: t('称呼与回答偏好'), iconId: 'open-user-document',
+        onHidden: () => { this.app.settings.userDocument = this.app.config.userDocument || ''; } }) {
         UserDocumentPanel({ app: this.app, settings: this.app.settings, onSaved: () => { this.paths.pop(); } })
-      }.pageChrome(t('称呼与回答偏好'), this.appearance)
-        .onHidden(() => { this.app.settings.userDocument = this.app.config.userDocument || ''; })
+      }
     } else if (name === 'skills') {
-      NavDestination() {
+      SettingsDestination({ label: t('技能'), iconId: 'open-skills', headerWidth: AdaptiveUi.skillWidth }) {
         SkillsPanel({ app: this.app, query: param as SkillQuery,
           onFiles: (list: SkillFileList) => this.openSkillFiles(list),
           onOpen: (item: HubIdentity, listing?: HubEntry) => {
@@ -2653,48 +2708,49 @@ struct Index {
             this.paths.pushPath({ name: 'skill-editor',
               onPop: (info: PopInfo) => { if (typeof info.result === 'string') { done(info.result); } } });
           }, onUse: () => this.showSkillDraft() })
-      }.pageChrome(t('技能'), this.appearance)
+      }
     } else if (name === 'skill-market-detail') {
-      NavDestination() {
+      SettingsDestination({ label: t('技能详情'), iconId: 'open-skills', headerWidth: AdaptiveUi.skillWidth }) {
         SkillMarketDetail({ app: this.app, target: param as SkillMarketTarget,
           onFiles: (list: SkillFileList) => this.openSkillFiles(list),
           onFile: (file: SkillFilePage) => this.paths.pushPath({ name: 'skill-market-file', param: file }),
           onUse: () => this.showSkillDraft() })
-      }.pageChrome(t('技能详情'), this.appearance)
+      }
     } else if (name === 'skill-files') {
-      NavDestination() {
+      SettingsDestination({ label: this.singleSkillReader ? t('文件预览') : t('技能文件'), iconId: 'open-skills',
+        headerWidth: 400 + AdaptiveUi.readingWidth, onBack: () => this.closeSkillReader() }) {
         SkillFilesPanel({ app: this.app, list: param as SkillFileList, single: this.singleSkillReader })
-      }.pageChrome(this.singleSkillReader ? t('文件预览') : t('技能文件'), this.appearance)
-        .onBackPressed(() => this.closeSkillReader())
+      }
     } else if (name === 'skill-market-file') {
-      NavDestination() {
+      SettingsDestination({ label: t('文件预览'), iconId: 'open-skills', headerWidth: AdaptiveUi.readingWidth }) {
         SkillMarketFile({ app: this.app, page: param as SkillFilePage })
-      }.pageChrome(t('文件预览'), this.appearance)
+      }
     } else if (name === 'skill-editor') {
-      NavDestination() {
+      SettingsDestination({ editing: true, label: this.app.skillEditor.originalName.length > 0 ? t('编辑技能') : t('新建技能'), iconId: 'open-skills',
+        onBack: () => this.confirmSkillDiscard(() => { this.paths.pop(); }) }) {
         SkillEditorPanel({ app: this.app, editor: this.app.skillEditor, onSaved: (name: string) => { this.paths.pop(name); },
           onFile: (file: SkillFilePage) => this.paths.pushPath({ name: 'skill-market-file', param: file }) })
-      }.pageChrome(this.app.skillEditor.originalName.length > 0 ? t('编辑技能') : t('新建技能'), this.appearance, true)
-        .onBackPressed(() => this.confirmSkillDiscard(() => { this.paths.pop(); }))
+      }
     } else if (name === 'provider') {
-      NavDestination() {
-        ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, active: this.providerEditorActive && this.foreground, onSaved: () => { this.paths.pop(); },
+      SettingsDestination({ editing: true, label: this.app.providerEditor.id.length > 0 ? t("编辑服务") : t("添加服务"), iconId: 'models',
+        onWillShow: () => { this.providerEditorActive = true; },
+        onWillHide: () => { this.providerEditorActive = false; },
+        onBack: () => this.confirmProviderDiscard(() => { this.paths.pop(); }) }) {
+        ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, active: this.providerEditorActive && this.foreground,
+          onSaved: () => { this.paths.pop('saved'); },
           onModels: (error: string) => { this.paths.pushPath({ name: 'provider-models', param: error }); },
           onDiscovered: (models: string[]) => { this.paths.pushPath({ name: 'provider-discovery', param: models }); } })
-      }.pageChrome(this.app.providerEditor.id.length > 0 ? t("编辑服务") : t("添加服务"), this.appearance, true)
-        .onWillShow(() => { this.providerEditorActive = true; })
-        .onWillHide(() => { this.providerEditorActive = false; })
-        .onBackPressed(() => this.confirmProviderDiscard(() => { this.paths.pop(); }))
+      }
     } else if (name === 'provider-models') {
-      NavDestination() {
+      SettingsDestination({ label: t('管理模型'), iconId: 'models' }) {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, page: 'models', initialModelError: (param as string) || '',
           onSaved: () => { this.paths.pop(); } })
-      }.pageChrome(t('管理模型'), this.appearance)
+      }
     } else if (name === 'provider-discovery') {
-      NavDestination() {
+      SettingsDestination({ label: t('添加模型'), iconId: 'models' }) {
         ProviderEditorPanel({ app: this.app, editor: this.app.providerEditor, page: 'discovery', foundModels: param as string[],
           onSaved: () => { this.paths.pop(); } })
-      }.pageChrome(t('添加模型'), this.appearance)
+      }
     }
   }
 

@@ -2,7 +2,7 @@ import { copyData } from '../model/DataCopy';
 import { PageStyles } from '../common/PageStyles';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { menuMaterialAttribute, systemMaterialAttribute } from '../common/MaterialAttributes';
-import { Btn, Space } from '../common/Theme';
+import { Btn, Space, Styles } from '../common/Theme';
 import { noticeBanner, BottomBar, GroupCard, rowDivider } from '../common/Widgets';
 import { t } from '../model/I18n';
 import { ProviderProfile } from '../model/ProviderProfiles';
@@ -29,7 +29,7 @@ export struct SearchProviderPanel {
   @Builder
   deepseek() {
     if (this.candidates().length > 0) {
-      Text(t('DeepSeek 服务')).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary'))
+      Text(t('DeepSeek 服务')).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_secondary'))
       Select(this.candidates().map((item: ProviderProfile): SelectOption => ({ value: item.name })))
         .selected(this.candidates().findIndex((item) => item.id === this.draft.modelProviderId || (!this.draft.modelProviderId && this.candidates().length === 1)))
         .value(this.candidates().find((item) => item.id === this.draft.modelProviderId)?.name ||
@@ -46,12 +46,12 @@ export struct SearchProviderPanel {
   }
   @Builder
   tavily() {
-    Text(t('搜索接口基础地址')).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary'))
+    Text(t('搜索接口基础地址')).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_secondary'))
     TextInput({ text: this.draft.baseUrl, placeholder: 'https://api.tavily.com' }).fontFamily(this.appearance.fontFamily)
-      .id('search-base-url').enabled(!this.locked()).onChange((value: string) => { this.draft.baseUrl = value; })
-    Text('API Key').fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary'))
+      .attributeModifier(Styles.input).id('search-base-url').enabled(!this.locked()).onChange((value: string) => { this.draft.baseUrl = value; })
+    Text('API Key').fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_secondary'))
     TextInput({ text: this.draft.apiKey, placeholder: tavilyKeyReady(this.draft) ? t('留空保留已保存的搜索密钥') : 'API Key' })
-      .fontFamily(this.appearance.fontFamily).type(InputType.Password).id('search-api-key').enabled(!this.locked())
+      .fontFamily(this.appearance.fontFamily).type(InputType.Password).attributeModifier(Styles.input).id('search-api-key').enabled(!this.locked())
       .onChange((value: string) => { this.draft.apiKey = value; if (value.trim()) { this.draft.clearKey = false; } })
     if (this.draft.savedKey || this.draft.apiKey || this.draft.clearKey) {
       Button(this.draft.clearKey ? t('撤销清除密钥') : t('清除已保存的密钥')).fontFamily(this.appearance.fontFamily)
@@ -66,9 +66,9 @@ export struct SearchProviderPanel {
   }
   @Builder
   searxng() {
-    Text(t('SearXNG 实例地址')).fontFamily(this.appearance.fontFamily).fontColor($r('app.color.text_secondary'))
+    Text(t('SearXNG 实例地址')).fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_secondary'))
     TextInput({ text: this.draft.searxngBaseUrl, placeholder: 'https://searx.example.org' }).fontFamily(this.appearance.fontFamily)
-      .id('search-searxng-base-url').enabled(!this.locked()).onChange((value: string) => { this.draft.searxngBaseUrl = value; })
+      .attributeModifier(Styles.input).id('search-searxng-base-url').enabled(!this.locked()).onChange((value: string) => { this.draft.searxngBaseUrl = value; })
     Text(t('请填写实例基础地址，不含 /search 或查询参数。'))
       .fontFamily(this.appearance.fontFamily).fontSize(14).fontColor($r('app.color.text_secondary'))
     Text(t('请在 settings.yml 的 search.formats 中启用 json。'))
@@ -98,19 +98,26 @@ export struct SearchProviderPanel {
     Column() {
       Scroll() {
         Column({ space: Space.md }) {
-          if (this.request.provider === 'deepseek') { this.deepseek() }
-          else if (this.request.provider === 'tavily') { this.tavily() }
-          else if (this.request.provider === 'searxng') { this.searxng() }
-          else if (this.request.provider === 'bing-browser') { this.bing() }
-          else {
-            noticeBanner({ appearance: this.appearance, text: t('配置已保留，请选择受支持的提供方或升级应用。'), danger: false,
-              compId: 'search-provider-unsupported' })
+          if (this.request.provider === 'bing-browser') {
+            this.bing()
+          } else {
+            GroupCard() {
+              Column({ space: Space.md }) {
+                if (this.request.provider === 'deepseek') { this.deepseek() }
+                else if (this.request.provider === 'tavily') { this.tavily() }
+                else if (this.request.provider === 'searxng') { this.searxng() }
+                else {
+                  noticeBanner({ appearance: this.appearance, text: t('配置已保留，请选择受支持的提供方或升级应用。'), danger: false,
+                    compId: 'search-provider-unsupported' })
+                }
+              }.width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg)
+            }
           }
           if (this.request.provider === 'deepseek' || this.request.provider === 'tavily' || this.request.provider === 'searxng') {
             Text(t('完成后返回列表，点击“保存”才会生效。')).fontFamily(this.appearance.fontFamily)
               .fontSize(13).fontColor($r('app.color.text_secondary')).id('search-provider-draft-notice')
           }
-        }.width('100%').padding(Space.page).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).alignItems(HorizontalAlign.Start)
       }.width('100%').layoutWeight(1).align(Alignment.Top)
       BottomBar() {
         Button(t('完成')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.primary).width('100%')

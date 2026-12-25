@@ -140,10 +140,7 @@ export struct MemoryOverview {
         Divider().color(gradientColor(this.appearance.accent, 0.14)).width('90%')
         this.history()
       }
-    }.width('100%').borderRadius(Radius.xl).backgroundColor($r('app.color.surface'))
-    .linearGradient({ angle: 115, colors: [[gradientColor(this.appearance.accent, 0.04), 0],
-      [gradientColor(this.appearance.accent, 0.14), 1]] })
-    .border({ width: 0.5, color: gradientColor(this.appearance.accent, 0.14) })
+    }.width('100%').borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
     .clip(true)
   }
 }

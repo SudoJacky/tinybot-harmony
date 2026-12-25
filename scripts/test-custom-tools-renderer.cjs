@@ -52,7 +52,7 @@ const globals = { exports: {}, ViewPU, makeBuilderParameterProxy, SynchedPropert
 };
 for (const kind of ['Scroll', 'Column', 'Row', 'Text', 'Button', 'ForEach', 'If', 'Blank', '__Common__']) globals[kind] = ui(kind);
 const { settingsSwitch } = require('./debug-artifact.cjs').loadBuilders('common/Widgets', {
-  ...globals, LiquidToggle, Color: {}, Space: {}, Font: {}, HorizontalAlign: {}
+  ...globals, LiquidToggle, Color: {}, Space: {}, Font: {}, FontWeight: { Medium: 500, Normal: 400 }, HorizontalAlign: {}
 });
 vm.runInNewContext(compileModule(fs.readFileSync(emitted, 'utf8')), globals, { filename: emitted });
 const thread = { agentMode: 'custom', disabledTools: [], archived: false }, app = { busy: false, saveError: '',

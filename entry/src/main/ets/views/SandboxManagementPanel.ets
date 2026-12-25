@@ -7,7 +7,7 @@ import { LiquidToggle } from '../common/LiquidToggle';
 import { IS_PC } from '../common/DeviceForm';
 import { LinuxTask } from '../services/LinuxQueue';
 import { Btn, Font, Radius, Space, Styles } from '../common/Theme';
-import { noticeBanner, GroupCard, IconButton, rowDivider, sectionHeading, Segmented, settingsSwitch } from '../common/Widgets';
+import { noticeBanner, GroupCard, IconButton, rowDivider, Segmented, settingsSwitch } from '../common/Widgets';
 import { linuxLanguageLabel } from '../model/LinuxLanguage';
 import { t } from '../model/I18n';
 import { SharedFolder } from '../model/SharedFolders';
@@ -397,7 +397,7 @@ export struct SandboxManagementPanel {
               .enabled(this.canStart()).onClick(() => this.warmUp())
           }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.md })
         }
-        rowDivider()
+        rowDivider(Space.lg, Space.lg)
         Column({ space: Space.md }) {
           Text(t('任务超时')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
           Segmented({ options: LINUX_TIMEOUTS.map((seconds: number) => t('{0} 秒', [seconds])),
@@ -406,7 +406,7 @@ export struct SandboxManagementPanel {
             onSelect: (index: number) => this.save({ timeoutSeconds: LINUX_TIMEOUTS[index] }) })
             .width('100%').enabled(!this.locked() && this.runtime.settings.enabled)
         }.id('linux-runtime-timeout').width('100%').alignItems(HorizontalAlign.Start).padding(Space.lg)
-        rowDivider()
+        rowDivider(Space.lg, Space.lg)
         Column({ space: Space.md }) {
           Text(t('虚拟机内存（MiB）')).fontFamily(this.appearance.fontFamily).fontSize(Font.body).fontColor($r('app.color.text_primary'))
           Segmented({ options: this.presets().map((memory: number) => String(memory)).concat(t('自定义')),
@@ -462,14 +462,13 @@ export struct SandboxManagementPanel {
             this.workspace.storedBytes || this.workspaceError)) { this.directories() }
           if (this.runtime.history.length) { this.history() }
         }
-      }.width('100%').padding(Space.page).attributeModifier(PageStyles.form)
+      }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).attributeModifier(PageStyles.form)
     }.width('100%').height('100%').align(Alignment.Top).backgroundColor($r('app.color.page_background'))
   }
 
   @Builder
   private directories() {
-    sectionHeading({ appearance: this.appearance, title: this.projectName || t('当前对话') })
-    GroupCard() {
+    GroupCard({ title: this.projectName || t('当前对话') }) {
       Column() {
         if (this.projectName) {
           settingsSwitch({ appearance: this.appearance, title: t('项目持久目录'),
@@ -485,7 +484,7 @@ export struct SandboxManagementPanel {
                 .enabled(!this.locked() && this.scopeReady).onClick(() => this.confirmClear())
             }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.md })
           }
-          rowDivider()
+          rowDivider(Space.lg, Space.lg)
         }
         Row({ space: Space.md }) {
           Column({ space: Space.xs }) {
@@ -501,7 +500,7 @@ export struct SandboxManagementPanel {
           }
         }.width('100%').padding(Space.lg)
         ForEach(this.workspace.mounts, (mount: SharedFolder) => {
-          rowDivider()
+          rowDivider(Space.lg, Space.lg)
           Row({ space: Space.sm }) {
             Text('/work/mounts/' + mount.name).fontFamily('monospace').fontSize(Font.small).copyOption(CopyOptions.LocalDevice)
               .fontColor($r('app.color.text_primary')).layoutWeight(1).wordBreak(WordBreak.BREAK_ALL)
@@ -524,8 +523,7 @@ export struct SandboxManagementPanel {
 
   @Builder
   private history() {
-    sectionHeading({ appearance: this.appearance, title: t('最近沙盒任务') })
-    GroupCard() {
+    GroupCard({ title: t('最近沙盒任务') }) {
       Column() {
         ForEach(this.runtime.history, (job: LinuxJobStatus, index: number) => {
           if (index > 0) { rowDivider(50) }

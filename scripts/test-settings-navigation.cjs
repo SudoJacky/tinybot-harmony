@@ -238,7 +238,7 @@ function form(app, tab, entryId = '') {
   const widget = new Proxy({}, { get: () => () => {} });
   const fields = [];
   const Editor = controller('McpFormFields', ['field'], {
-    InputType: { Normal: 0, URL: 1, Password: 2 }, CopyOptions: {}, Radius: {}, MCP_MASK, Styles: { input: 'input' },
+    InputType: { Normal: 0, URL: 1, Password: 2 }, CopyOptions: {}, Color: { Transparent: 0 }, Radius: {}, MCP_MASK, Styles: { input: 'input' },
     TextInput: {
       create() {}, fontFamily() {}, defaultFocus() {}, type() {}, accessibilityText() {}, showPasswordIcon() {}, padding() {},
       backgroundColor() {}, border() {}, borderRadius() {}, onChange() {}, onAppear() {}, onFocus() {}, onBlur() {}, copyOption() {},

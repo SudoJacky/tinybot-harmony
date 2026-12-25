@@ -194,40 +194,43 @@ export struct SkillEditorPanel {
   @Builder
   form() {
     Scroll(this.formScroll) {
-      Column() {
-        Row() {
-          this.label(t('调用名'))
-          Blank()
-          this.documentActions(false)
-        }.width('100%')
-        Row({ space: 3 }) {
-          Text('/skill:').fontFamily('monospace').fontSize(15).fontColor(this.appearance.accent)
-          TextInput({ text: this.editor.name, placeholder: t('例如，周报助手') }).id('skill-name').attributeModifier(Styles.input)
-            .backgroundColor(Color.Transparent).fontFamily(this.appearance.fontFamily).padding({ left: 0, right: 12 })
-            .maxLength(128).layoutWeight(1).enabled(this.idle()).accessibilityText(t('调用名'))
-            .onChange((value: string) => { this.editor.name = value; this.editor.clearError(); })
-        }.width('100%').padding({ left: 14 }).borderRadius(Radius.md).backgroundColor($r('app.color.surface'))
-        this.fieldError('skill-name')
-        Row() { this.label(t('适用场景')) }.width('100%').margin({ top: Space.lg, bottom: Space.sm })
-        TextArea({ text: this.editor.description, placeholder: t('例如，把一周的工作记录整理成周报') })
-          .id('skill-description').attributeModifier(Styles.area).fontSize(15).lineHeight(22)
-          .backgroundColor($r('app.color.surface')).fontFamily(this.appearance.fontFamily).borderRadius(Radius.md)
-          .padding(14).height(88).maxLength(8192).enabled(this.idle()).accessibilityText(t('适用场景'))
-          .onChange((value: string) => { this.editor.description = value; this.editor.clearError(); })
-        this.fieldError('skill-description')
-        Row() {
-          this.label(t('工作步骤'))
-          Blank()
-          Text(skillCharacters(this.editor.body.length)).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
-        }.width('100%').margin({ top: Space.lg, bottom: Space.sm }).padding({ right: 4 })
-        TextArea({ text: this.editor.body, placeholder: t('例如，提取本周进展、遇到的问题和下周计划，按项目分组输出。') })
-          .id('skill-body').attributeModifier(Styles.area).fontFamily(this.appearance.fontFamily).fontSize(15).lineHeight(23)
-          .backgroundColor($r('app.color.surface')).borderRadius(Radius.md).height(this.wide ? 300 : 204).padding(14)
-          .maxLength(MAX_SKILL_TEXT).enabled(this.idle()).accessibilityText(t('工作步骤'))
-          .onFocus(() => { this.bodyFocused = true; this.formScroll.scrollEdge(Edge.Bottom); })
-          .onBlur(() => { this.bodyFocused = false; })
-          .onChange((value: string) => { this.editor.body = value; this.editor.clearError(); })
-        this.fieldError('skill-body')
+      Column({ space: Space.md }) {
+        Column() {
+          Row() {
+            this.label(t('调用名'))
+            Blank()
+            this.documentActions(false)
+          }.width('100%')
+          Row({ space: 3 }) {
+            Text('/skill:').fontFamily('monospace').fontSize(15).fontColor(this.appearance.accent)
+            TextInput({ text: this.editor.name, placeholder: t('例如，周报助手') }).id('skill-name').attributeModifier(Styles.input)
+              .backgroundColor(Color.Transparent).fontFamily(this.appearance.fontFamily).padding({ left: 0, right: 12 })
+              .maxLength(128).layoutWeight(1).enabled(this.idle()).accessibilityText(t('调用名'))
+              .onChange((value: string) => { this.editor.name = value; this.editor.clearError(); })
+          }.width('100%').padding({ left: 14 }).borderRadius(Radius.md).backgroundColor($r('app.color.surface_variant'))
+          this.fieldError('skill-name')
+          Row() { this.label(t('适用场景')) }.width('100%').margin({ top: Space.lg, bottom: Space.sm })
+          TextArea({ text: this.editor.description, placeholder: t('例如，把一周的工作记录整理成周报') })
+            .id('skill-description').attributeModifier(Styles.area).fontSize(15).lineHeight(22)
+            .backgroundColor($r('app.color.surface_variant')).fontFamily(this.appearance.fontFamily).borderRadius(Radius.md)
+            .padding(14).height(88).maxLength(8192).enabled(this.idle()).accessibilityText(t('适用场景'))
+            .onChange((value: string) => { this.editor.description = value; this.editor.clearError(); })
+          this.fieldError('skill-description')
+          Row() {
+            this.label(t('工作步骤'))
+            Blank()
+            Text(skillCharacters(this.editor.body.length)).fontSize(Font.caption).fontColor($r('app.color.text_tertiary'))
+          }.width('100%').margin({ top: Space.lg, bottom: Space.sm }).padding({ right: 4 })
+          TextArea({ text: this.editor.body, placeholder: t('例如，提取本周进展、遇到的问题和下周计划，按项目分组输出。') })
+            .id('skill-body').attributeModifier(Styles.area).fontFamily(this.appearance.fontFamily).fontSize(15).lineHeight(23)
+            .backgroundColor($r('app.color.surface_variant')).borderRadius(Radius.md).height(this.wide ? 300 : 204).padding(14)
+            .maxLength(MAX_SKILL_TEXT).enabled(this.idle()).accessibilityText(t('工作步骤'))
+            .onFocus(() => { this.bodyFocused = true; this.formScroll.scrollEdge(Edge.Bottom); })
+            .onBlur(() => { this.bodyFocused = false; })
+            .onChange((value: string) => { this.editor.body = value; this.editor.clearError(); })
+          this.fieldError('skill-body')
+        }.width('100%').padding({ left: Space.lg, right: Space.lg, top: Space.xs, bottom: Space.lg })
+          .backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
         Row({ space: Space.md }) {
           Column({ space: 3 }) {
             Text(t('仅手动调用')).fontFamily(this.appearance.fontFamily).fontWeight(FontWeight.Medium)
@@ -239,8 +242,8 @@ export struct SkillEditorPanel {
             .attributeModifier(Styles.toggle).attributeModifier(systemMaterialAttribute<ToggleAttribute>(this.appearance.control))
             .selectedColor(this.appearance.accent).enabled(this.idle()).accessibilityText(t('仅手动调用'))
             .onChange((value: boolean) => { this.editor.manualOnly = value; this.editor.clearError(); })
-        }.width('100%').padding(14).borderRadius(Radius.md).backgroundColor($r('app.color.surface')).margin({ top: Space.lg })
-      }.width('100%').padding({ bottom: Space.lg })
+        }.width('100%').padding(Space.lg).borderRadius(Radius.lg).backgroundColor($r('app.color.surface'))
+      }.width('100%').padding({ top: Space.md, bottom: Space.lg })
     }.scrollBar(BarState.Off).width('100%').layoutWeight(1).align(Alignment.Top)
       .onAreaChange((old, area) => {
         if (this.bodyFocused && Number(area.height) < Number(old.height)) { this.formScroll.scrollEdge(Edge.Bottom); }
@@ -257,7 +260,7 @@ export struct SkillEditorPanel {
     }.width('100%').padding({ left: 4 })
     TextArea({ text: this.editor.sourceText, placeholder: t("---\nname: my-skill\ndescription: …\n---\n\n指令正文") })
       .id('skill-document').attributeModifier(Styles.area).backgroundColor($r('app.color.surface'))
-      .fontFamily('monospace').fontSize(14).lineHeight(22).padding(14).layoutWeight(1).borderRadius(Radius.md)
+      .fontFamily('monospace').fontSize(14).lineHeight(22).padding(16).layoutWeight(1).borderRadius(Radius.lg)
       .maxLength(MAX_SKILL_TEXT).enabled(this.idle()).accessibilityText('SKILL.md').margin({ bottom: Space.md })
       .onChange((value: string) => { this.editor.sourceText = value; this.editor.clearError(); })
   }

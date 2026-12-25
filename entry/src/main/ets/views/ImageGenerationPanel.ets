@@ -81,22 +81,21 @@ export struct ImageGenerationPanel {
     Column() {
       Scroll() {
         Column({ space: Space.md }) {
-          GroupCard() {
+          GroupCard({ title: t('服务提供方') }) {
             Column() {
               Column({ space: Space.sm }) {
-                this.label(t('服务提供方'))
                 Select(this.choices().map((value: string): SelectOption => ({ value: value })))
                   .id('image-provider').width('100%').enabled(!this.locked()).selected(this.selectedIndex())
                   .value(this.choices()[this.selectedIndex()] || t('所选模型不可用'))
                   .onSelect((index: number) => this.chooseProvider(this.providers()[index - 1]))
-              }.padding(Space.md).width('100%')
-              rowDivider()
-              NavRow({ title: t('添加模型服务'), compId: 'image-add-provider', icon: $r('sys.symbol.plus'), accent: true,
+              }.padding({ left: Space.lg, right: Space.lg, top: Space.xs, bottom: Space.md }).width('100%')
+              rowDivider(Space.lg, Space.lg)
+              NavRow({ title: t('添加模型服务'), compId: 'image-add-provider', glyph: 'add-provider', accent: true,
                 disabled: this.locked(), onTap: () => this.addProvider() })
             }
           }
           if (this.selectedProvider()) {
-            GroupCard() {
+            GroupCard({ title: t('模型') }) {
               Column({ space: Space.sm }) {
                 this.label(t('协议'))
                 Select(IMAGE_PROTOCOLS.map((item: string): SelectOption => ({ value: protocolName(item) })))
@@ -117,7 +116,7 @@ export struct ImageGenerationPanel {
                 TextInput({ text: this.baseUrl, placeholder: t('留空使用此服务的基础地址') }).fontFamily(this.appearance.fontFamily)
                   .id('image-base-url').attributeModifier(Styles.input).type(InputType.URL).maxLength(1024).enabled(!this.locked())
                   .onChange((value: string) => { this.baseUrl = value; })
-              }.padding(Space.md).width('100%')
+              }.padding(Space.lg).width('100%')
             }
           }
         }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.md })

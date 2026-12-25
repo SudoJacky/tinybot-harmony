@@ -25,7 +25,7 @@ import { noticeBanner, BottomBar, emptyState, iconBadge, Segmented, statusTag } 
 
 const TABS: string[] = ['memory', 'mcp'];
 const SCOPE_WIDTH: number = 296;
-const LIBRARY_WIDTH: number = SCOPE_WIDTH + Space.xl + AdaptiveUi.formWidth + Space.page * 2;
+export const LIBRARY_WIDTH: number = SCOPE_WIDTH + Space.xl + AdaptiveUi.formWidth + Space.page * 2;
 const LIBRARY_FILTERS: number[] = [0, 1, 2, 3, 5, 4];
 
 @Extend(Text)
@@ -45,6 +45,7 @@ export struct ProductivityPanel {
   @StorageProp('tinybot.appearance.style') private appearance: AppearanceStyle = new AppearanceStyle();
   @ObjectLink app: ChatViewModel;
   @State tab: string = 'memory';
+  @Prop focused: boolean = false;
   @Prop requestedTab: string = 'memory';
   @Prop @Watch('applyRequestedTab') tabRequest: number = 0;
   @Prop desktop: boolean = false;
@@ -508,11 +509,12 @@ export struct ProductivityPanel {
     if (this.filtered(this.memoryFilter).length === 0) {
       ListItem() {
         emptyState({ appearance: this.appearance,
-          icon: this.memoryQuery.trim() ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.bookmark_notepad'),
+          glyph: this.memoryQuery.trim() ? 'open-search-settings' : 'open-memory',
           title: this.memoryQuery.trim() ? t('没有匹配的记忆') : this.memoryFilter === 0 ? t('还没有记忆') : t('此范围内暂无记忆'),
           caption: this.memoryQuery.trim() || this.memoryFilter !== 0 ? '' : this.desktop ?
             t('添加你的偏好、身份背景或常用约定，也可以在对话中保存。') : t('添加你的偏好、身份背景或常用约定；也可以长按聊天消息保存。') })
-      }.opacity(1 - this.resultShift * 0.35).translate({ y: this.resultShift * 5 })
+      }.backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
+        .opacity(1 - this.resultShift * 0.35).translate({ y: this.resultShift * 5 })
     }
     ForEach(this.memories(), (item: MemoryEntry) => {
       ListItem() { this.memoryCard(item) }
@@ -573,9 +575,9 @@ export struct ProductivityPanel {
       }
       if (this.app.productivity.servers.length === 0) {
         ListItem() {
-          emptyState({ appearance: this.appearance, icon: $r('sys.symbol.connection'), title: t('还没有 MCP 服务'),
+          emptyState({ appearance: this.appearance, glyph: 'open-mcp', title: t('还没有 MCP 服务'),
             caption: t('用表单或 JSON 添加服务。') })
-        }
+        }.backgroundColor($r('app.color.surface')).borderRadius(Radius.lg)
       }
       ForEach(this.app.productivity.servers, (item: McpServer) => {
         ListItem() {
@@ -654,12 +656,7 @@ export struct ProductivityPanel {
       }
     }.width('100%').height('100%').padding({ left: Space.page, right: Space.page })
     .scrollBar(this.desktop ? BarState.Auto : BarState.Off)
-    .contentEndOffset(Space.lg).edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
-  }
-
-  @Builder
-  fieldLabel(text: string, top: number) {
-    Text(text).fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%').padding({ left: 4, top: top })
+    .contentStartOffset(this.focused ? Space.sm : 0).contentEndOffset(Space.lg).edgeEffect(this.desktop ? EdgeEffect.None : EdgeEffect.Spring)
   }
 
   @Builder
@@ -716,14 +713,13 @@ export struct ProductivityPanel {
     TextArea({ text: this.content, placeholder: t("例如：回答优先使用中文，代码示例使用 ArkTS。") })
       .fontFamily(this.appearance.fontFamily).id('productivity-content').defaultFocus(this.desktop).attributeModifier(Styles.area)
       .backgroundColor($r('app.color.surface')).height(174).layoutWeight(this.desktop ? 1 : 0).fontSize(16).lineHeight(24).showCounter(true)
-      .borderRadius(Radius.lg).padding(16).border({ width: 1, color: this.writing ? this.appearance.accentOutline : $r('app.color.divider') })
+      .borderRadius(Radius.lg).padding(16).border({ width: 1, color: this.writing ? this.appearance.accentOutline : Color.Transparent })
       .animation({ duration: this.appearance.effectStrength > 0 ? Motion.fast : 0, curve: Motion.standard })
       .onAppear(() => { if (this.desktop && this.inSheet) { this.focusField('productivity-content'); } })
       .onKeyEvent((event: KeyEvent) => this.editorKey(event))
       .onFocus(() => { this.writing = true; }).onBlur(() => { this.writing = false; })
       .maxLength(2000).onChange((value) => { this.content = value; })
-    if (!this.desktop) { this.fieldLabel(t('生效范围'), Space.lg) }
-    memoryScopePicker({ appearance: this.appearance, scope: this.scope, desktop: this.desktop, disabled: this.locked(),
+    memoryScopePicker({ appearance: this.appearance, title: t('生效范围'), scope: this.scope, desktop: this.desktop, disabled: this.locked(),
       onSelect: (value: MemoryScope) => { this.scope = value; },
       projectLabel: this.projectScope() ? memoryLabel(this.app, '', this.projectScope()) : '',
       threadLabel: memoryLabel(this.app, this.app.productivity.memories.find((item) => item.id === this.editingId)?.threadId || this.app.active.id) })
@@ -732,7 +728,7 @@ export struct ProductivityPanel {
   @Builder
   scrollingFields() {
     Scroll() {
-      Column({ space: Space.sm }) {
+      Column({ space: Space.md }) {
         this.memoryFields()
         if (this.error.length > 0) {
           noticeBanner({ appearance: this.appearance, text: this.error, compId: 'productivity-error', margin: { top: Space.sm } })
@@ -816,7 +812,7 @@ export struct ProductivityPanel {
     Column() {
       if (this.desktop) {
         this.desktopToolbar()
-      } else {
+      } else if (!this.focused) {
         Segmented({ options: [t("记忆"), 'MCP'], selected: this.currentIndex(), compIdPrefix: 'tab',
           onSelect: (index: number) => this.selectTab(index) })
           .padding({ left: Space.page, right: Space.page, top: Space.xs, bottom: Space.xs })

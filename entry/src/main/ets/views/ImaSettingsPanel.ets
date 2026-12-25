@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { AppearanceStyle } from '../common/AppearanceStyle';
 import { PageStyles } from '../common/PageStyles';
 import { Btn, Font, Space, Styles } from '../common/Theme';
-import { noticeBanner, BottomBar, GroupCard, NavRow, rowDivider, sectionHeading, settingsSwitch } from '../common/Widgets';
+import { noticeBanner, BottomBar, GroupCard, NavRow, rowDivider, settingsSwitch } from '../common/Widgets';
 import { Diagnostics } from '../model/Diagnostics';
 import { t } from '../model/I18n';
 import { Cancellation } from '../services/Cancellation';
@@ -94,13 +94,12 @@ export struct ImaSettingsPanel {
 
   @Builder
   guide() {
-    sectionHeading({ appearance: this.appearance, title: t('连接指南') })
-    GroupCard() {
+    GroupCard({ title: t('连接指南') }) {
       Column() {
         NavRow({ title: t('1. 打开 ima 官方配置页'), icon: $r('sys.symbol.link'),
           subtitle: t('登录后生成 API Key，并复制 Client ID 和 API Key。'),
           compId: 'ima-open-setup', disabled: this.busy, onTap: () => this.openSetup() })
-        rowDivider()
+        rowDivider(Space.lg, Space.lg)
         Column({ space: Space.sm }) {
           Text(t('2. 返回这里，粘贴两项凭据。')).fontFamily(this.appearance.fontFamily).fontSize(Font.body)
             .fontColor($r('app.color.text_primary')).width('100%')
@@ -116,25 +115,27 @@ export struct ImaSettingsPanel {
       Scroll() {
         Column({ space: Space.md }) {
           this.guide()
-          Column({ space: Space.sm }) {
-            Text('Client ID').fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
-            TextInput({ text: this.clientId, placeholder: 'Client ID' }).attributeModifier(Styles.input).id('ima-client-id')
-              .onChange((value: string) => { this.clientId = value; this.clearFeedback(); })
-            Text('API Key').fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
-            TextInput({ text: this.apiKey, placeholder: this.configured ? t('留空保留已保存的 API Key') : 'API Key' })
-              .type(InputType.Password).showPasswordIcon(true).attributeModifier(Styles.input).id('ima-api-key')
-              .onChange((value: string) => { this.apiKey = value; this.clearFeedback(); })
-            GroupCard() {
-              settingsSwitch({ appearance: this.appearance, title: t('允许助手访问腾讯 ima'), isOn: this.accessEnabled, compId: 'ima-enabled',
-                subtitle: t('搜索词、导入链接和上传的文件会发送给腾讯 ima。读取的资料可能发送给当前模型。'),
-                onChange: (value: boolean) => { this.accessEnabled = value; this.clearFeedback(); } })
-            }
-          }.width('100%').enabled(this.ready && !this.busy)
+          GroupCard({ title: t('连接') }) {
+            Column({ space: Space.sm }) {
+              Text('Client ID').fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
+              TextInput({ text: this.clientId, placeholder: 'Client ID' }).attributeModifier(Styles.input).id('ima-client-id')
+                .onChange((value: string) => { this.clientId = value; this.clearFeedback(); })
+              Text('API Key').fontFamily(this.appearance.fontFamily).fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
+              TextInput({ text: this.apiKey, placeholder: this.configured ? t('留空保留已保存的 API Key') : 'API Key' })
+                .type(InputType.Password).showPasswordIcon(true).attributeModifier(Styles.input).id('ima-api-key')
+                .onChange((value: string) => { this.apiKey = value; this.clearFeedback(); })
+            }.width('100%').padding({ left: Space.lg, right: Space.lg, bottom: Space.md }).enabled(this.ready && !this.busy)
+            rowDivider(Space.lg, Space.lg)
+            settingsSwitch({ appearance: this.appearance, title: t('允许助手访问腾讯 ima'), glyph: 'open-knowledge-base-settings',
+              disabled: !this.ready || this.busy, isOn: this.accessEnabled, compId: 'ima-enabled',
+              subtitle: t('搜索词、导入链接和上传的文件会发送给腾讯 ima。读取的资料可能发送给当前模型。'),
+              onChange: (value: boolean) => { this.accessEnabled = value; this.clearFeedback(); } })
+          }
           if (this.configured || (!this.ready && this.error)) {
             Button(t('移除腾讯 ima 连接')).fontFamily(this.appearance.fontFamily).attributeModifier(Btn.textSmall)
               .fontColor($r('app.color.danger')).id('ima-remove').enabled(!this.busy).onClick(() => this.remove())
           }
-        }.width('100%').padding(Space.page).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ left: Space.page, right: Space.page, top: Space.sm, bottom: Space.xl }).alignItems(HorizontalAlign.Start)
       }.layoutWeight(1).width('100%').align(Alignment.Top)
       BottomBar() {
         Column({ space: Space.sm }) {
