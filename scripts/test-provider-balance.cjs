@@ -35,7 +35,7 @@ async function checkUi() {
   assert.ok(fs.statSync(file).mtimeMs >= fs.statSync(path.join(root, 'views/ProviderBalanceResult.ets')).mtimeMs, 'Build result component before --ui checks');
   const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
   const component = tree.statements.find(n => ts.isClassDeclaration(n) && n.name.text === 'ProviderBalanceResult');
-  const names = ['reset','bind','refresh','supported','aboutToAppear','aboutToDisappear','visibilityChanged','queryOnEntry',
+  const names = ['reset','detach','bind','refresh','supported','aboutToAppear','aboutToDisappear','visibilityChanged','queryOnEntry',
     'formatAmount','remaining','summary'];
   const methods = component.members.filter(n => names.includes(n.name?.getText(tree))).map(n => n.getText(tree)).join('\n');
   const pending = [];
@@ -62,6 +62,25 @@ async function checkUi() {
   await card.refresh(); assert.equal(card.result,undefined); assert.match(card.error,/401/);
   context.queryProviderBalance = () => new Promise(resolve => pending.push(resolve));
   const leaving = card.refresh(); card.aboutToDisappear(); pending[2]({amounts:[]}); await leaving; assert.equal(card.result,undefined);
+  const exiting = make();
+  const displayed = { amounts: [{ total: '12' }], checkedAt: 123 };
+  let unsubscribed = 0;
+  Object.assign(exiting, { result: displayed, unsubscribe: () => unsubscribed++ });
+  const inFlight = exiting.refresh();
+  exiting.active = false;
+  exiting.visibilityChanged();
+  assert.equal(unsubscribed, 1);
+  assert.equal(exiting.result, displayed, 'Keep the timestamp row mounted during the exit transition');
+  pending[3]({ amounts: [] }); await inFlight;
+  assert.equal(exiting.result, displayed, 'An old response must not resize the outgoing page');
+  exiting.active = true; exiting.canQuery = false; exiting.visibilityChanged();
+  assert.equal(exiting.result, undefined, 'Re-entry must not reuse an unbound account balance');
+  assert.equal(exiting.loading, false);
+  exiting.error = 'Network unavailable';
+  exiting.active = false; exiting.visibilityChanged();
+  assert.equal(exiting.error, 'Network unavailable', 'Keep the error banner mounted while leaving');
+  exiting.reset();
+  assert.equal(exiting.error, '', 'Scope changes still clear stale data');
   let calls=0;
   context.queryProviderBalance=async()=>{ calls++; return {amounts:[]}; };
   const entered=make(); entered.alive=false; entered.active=false; entered.aboutToAppear(); assert.equal(calls,0);
