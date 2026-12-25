@@ -26,14 +26,22 @@ export struct ProviderBalanceResult {
   private queriedOnEntry: boolean = false;
   private unsubscribe?: () => void;
 
-  aboutToAppear(): void { this.alive = true; this.bind(); this.queryOnEntry(); }
+  aboutToAppear(): void { this.alive = true; this.reset(); this.queryOnEntry(); }
   aboutToDisappear(): void { this.alive = false; this.queriedOnEntry = false; this.reset(); }
   private visibilityChanged(): void {
-    if (!this.active) { this.queriedOnEntry = false; this.reset(); return; }
-    this.bind(); this.queryOnEntry();
+    if (!this.active) {
+      // The outgoing page is still visible. Keep its timestamp and error rows in place.
+      this.queriedOnEntry = false;
+      this.detach();
+      return;
+    }
+    this.reset(); this.queryOnEntry();
+  }
+  private detach(): void {
+    this.generation++;
+    this.unsubscribe?.(); this.unsubscribe = undefined;
   }
   private bind(): void {
-    this.unsubscribe?.(); this.unsubscribe = undefined;
     if (!this.alive || !this.active) { return; }
     const profile = savedBalanceProfile(this.draft, this.profiles);
     if (profile) {
@@ -51,7 +59,7 @@ export struct ProviderBalanceResult {
     if (this.supported() && this.canQuery) { this.refresh(false); }
   }
   private reset(): void {
-    this.generation++; this.unsubscribe?.(); this.unsubscribe = undefined;
+    this.detach();
     this.result = undefined; this.error = ''; this.loading = false;
     // Scope edits clear the display but never send a request on each keystroke.
     this.bind();
