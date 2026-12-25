@@ -2,7 +2,7 @@ import { describe, expect, it } from '@ohos/hypium';
 import { AgentTurn, ModelMessage, ModelTurn, ToolDefinition } from '../main/ets/model/Agent';
 import { MessageData, ThreadData, emptyData, parseAppData } from '../main/ets/model/Conversation';
 import { CompactionPlan, estimateContextTokens, estimateTextTokens, planContextCompaction } from '../main/ets/model/ConversationContext';
-import { contextSettings, contextInputBudget } from '../main/ets/model/ContextSettings';
+import { contextSettings } from '../main/ets/model/ContextSettings';
 import { threadTitle } from '../main/ets/model/SessionManagement';
 import { ChatViewModel, ThreadViewModel } from '../main/ets/viewmodel/ChatViewModel';
 import { compactContext } from '../main/ets/services/ContextCompactor';
@@ -64,7 +64,7 @@ class NoTools implements AgentTools {
 
 class LargeResultTools extends NoTools {
   writes: number = 0;
-  async execute(): Promise<string> { this.writes++; return 'x'.repeat(16000); }
+  async execute(): Promise<string> { this.writes++; return 'x'.repeat(30000); }
 }
 
 export default function contextTests(): void {
@@ -82,7 +82,7 @@ export default function contextTests(): void {
       const history = await prepareSessionContext(thread, model, new Cancellation(), false, config, [{ name: 'instructions', content: 'rules' }], [], async () => { saves++; }, () => {});
       expect(saves).assertEqual(1); expect((thread.compaction?.firstKeptStep || 0) > 0).assertTrue();
       expect(history.some((item) => item.content === 'finish the task')).assertTrue();
-      expect(estimateContextTokens(history) <= contextInputBudget(32768)).assertTrue();
+      expect(estimateContextTokens(history) <= contextSettings(config).compactThreshold).assertTrue();
       const data = emptyData(); data.threads = [thread]; data.activeThreadId = thread.id;
       const restored = parseAppData(JSON.stringify(data)).threads[0];
       expect(restored.messages[1].steps?.length).assertEqual(4);
@@ -101,28 +101,30 @@ export default function contextTests(): void {
       expect(result?.content.includes('contextPreview')).assertFalse();
       expect(thread.messages[3].steps?.[0].tools[0].output).assertEqual(full);
     });
-    it('compactsBeforePiReserveIsConsumedAndUsesSeparateSummaryBudget', 0, async () => {
+    it('compactsAtThreeQuartersAndFitsSummaryOutputToTheWindow', 0, async () => {
       const thread = fixture();
-      for (const item of thread.messages) { item.content = 'x'.repeat(18000); }
+      for (const item of thread.messages) { item.content = 'x'.repeat(19000); }
       const config = emptyData().config; config.contextWindow = 32768;
       const before = estimateContextTokens(projectedHistory(threadEntries(thread), thread.compaction));
-      expect(before > contextInputBudget(32768) && before < 32768 - 4096).assertTrue();
+      expect(before > contextSettings(config).compactThreshold && before < 32768).assertTrue();
       const model = new SummaryModel(); let saved = 0;
       const history = await prepareSessionContext(thread, model, new Cancellation(), false, config, [], [],
         async () => { saved++; }, () => {});
       expect(saved).assertEqual(1);
-      expect(model.limits[0]).assertEqual(4096);
+      expect(model.limits[0]).assertEqual(32768 - estimateContextTokens(model.requests[0]));
       expect(thread.messages.length).assertEqual(4);
-      expect(estimateContextTokens(history) < contextInputBudget(32768)).assertTrue();
+      expect(estimateContextTokens(history) < contextSettings(config).compactThreshold).assertTrue();
     });
-    it('reservesPiHeadroomAndKeepsRecentHistoryWithoutStarvingSmallWindows', 0, () => {
+    it('scalesCompactionSeparatelyFromTheInputLimit', 0, () => {
       const config = emptyData().config;
-      expect(contextInputBudget(1000000)).assertEqual(983616);
+      expect(contextSettings(config).summaryMaxTokens).assertEqual(65536);
       expect(contextSettings(config).keepRecent).assertEqual(20000);
       config.model = 'unknown';
-      expect(contextInputBudget(contextSettings(config).window)).assertEqual(183616);
+      expect(contextSettings(config).compactThreshold).assertEqual(150000);
       config.contextWindow = 8192;
-      expect(contextInputBudget(contextSettings(config).window)).assertEqual(4096);
+      expect(contextSettings(config).compactThreshold).assertEqual(6144);
+      expect(contextSettings(config).inputBudget).assertEqual(8192);
+      expect(contextSettings(config, 2000).inputBudget).assertEqual(6192);
       expect(contextSettings(config).keepRecent).assertEqual(2048);
     });
     it('keepsCurrentPromptWhileReplyIsGenerating', 0, () => {
@@ -218,8 +220,8 @@ export default function contextTests(): void {
         const payload = JSON.parse(model.requests[index][1].content) as Record<string, string>;
         combined += payload['conversation'];
         expect(model.schemas[index].length).assertEqual(0);
-        expect(model.limits[index]).assertEqual(4096);
-        expect(estimateContextTokens(model.requests[index]) <= 4096).assertTrue();
+        expect(model.limits[index] > 0).assertTrue();
+        expect(estimateContextTokens(model.requests[index]) + model.limits[index]).assertEqual(8192);
         if (index > 0) { expect(payload['previousSummary']).assertEqual('摘要 ' + index); }
       }
       expect(combined).assertEqual(JSON.stringify(plan.messages[0]));
@@ -248,13 +250,13 @@ export default function contextTests(): void {
       const model = new SummaryModel();
       model.tools = true;
       await rejectsAsync(async () => { await compactContext(plan, contextSettings(emptyData().config), model,
-        new Cancellation(), () => {}); }, '有效');
+        new Cancellation(), () => {}); }, '工具调用');
     });
     it('enforcesBudgetBeforeCallingTheModel', 0, async () => {
       const model = new SummaryModel();
       const turn: AgentTurn = { content: '', steps: [] };
       await rejectsAsync(async () => {
-        await runAgentLoop({ model: model, tools: new NoTools(), messages: [{ role: 'user', content: '中'.repeat(3000) }],
+        await runAgentLoop({ model: model, tools: new NoTools(), messages: [{ role: 'user', content: '中'.repeat(4200) }],
           turn: turn, maxSteps: 1, contextWindow: 8192 }, new Cancellation(), { event: () => {}, checkpoint: async () => {} });
       }, '上下文预算');
       expect(model.requests.length).assertEqual(0);
@@ -274,7 +276,7 @@ export default function contextTests(): void {
       expect(model.requests.length).assertEqual(1);
       expect(tools.writes).assertEqual(1);
       expect(turn.steps[0].tools[0].status).assertEqual('complete');
-      expect(turn.steps[0].tools[0].output.length).assertEqual(16000);
+      expect(turn.steps[0].tools[0].output.length).assertEqual(30000);
       const durable = JSON.parse(saved[saved.length - 1]) as AgentTurn;
       expect(JSON.stringify(durable.steps[0].tools)).assertEqual(JSON.stringify(turn.steps[0].tools));
     });

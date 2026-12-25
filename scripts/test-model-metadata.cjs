@@ -162,7 +162,8 @@ async function main() {
   config.modelLimits = providerModelLimits('responses', openai, 'gpt-5', [{ id: 'gpt-5', limits: { maxInputTokens: 200000 } }]);
   assert.equal(contextSettings(config).inputBudget, 200000);
   config.contextWindow = 32768;
-  assert.equal(contextSettings(config).inputBudget, 16384);
+  assert.equal(contextSettings(config).inputBudget, 32768);
+  assert.equal(contextSettings(config).compactThreshold, 24576);
   assert.equal(contextSettings(defaultConfig()).estimated, true);
   assert.equal(contextSettings({ ...config, contextWindow: undefined, modelLimits: { contextWindow: 2097152 } }).window, 2097152);
 

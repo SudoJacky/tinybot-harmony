@@ -23,7 +23,187 @@ function fixture() {
   ] };
 }
 function source(thread, persist = async () => {}) { return sessionContextSource(thread, () => [{ name: 'rules', content: 'Follow the user.' }], persist, () => {}); }
+async function checkCompactionLimits() {
+  const thread = fixture();
+  thread.messages[1].steps.push({ content: 'x'.repeat(3000), tools: [], uiValidation: '' });
+  const manager = new RequestContext(source(thread), config());
+  let calls = 0;
+  const model = { stream: async () => { calls++; return reply('done'); } };
+  await manager.prepare(model, [], new Cancellation());
+  for (const input of [6143, 6144]) {
+    manager.recordResponse({ ...reply('ok'), usage: { status: 'complete', tokens: { input, output: 1 } } });
+    const result = await manager.prepare(model, [], new Cancellation());
+    assert.equal(result.context.compactionReason, input === 6144 ? 'threshold' : undefined);
+  }
+  assert.equal(calls, 1);
+  const single = fixture();
+  single.messages[0].content = '中'.repeat(3200);
+  const original = new RequestContext(source(single), config());
+  assert.ok((await original.prepare(model, [], new Cancellation())).context.tokens > 6144);
+  await assert.rejects(original.prepare(model, [], new Cancellation(), [], true), /没有可压缩/);
+  single.messages[1].steps.push({ content: 'ok', tools: [], uiValidation: '' });
+  const disabled = new RequestContext(source(single), { ...config(), autoCompact: false });
+  await disabled.prepare(model, [], new Cancellation());
+  assert.equal(calls, 1);
+  const unchanged = await original.prepare(model, [], new Cancellation());
+  assert.ok(calls > 1, 'The oversized prefix can take multiple summary batches');
+  assert.equal(single.compaction, undefined);
+  assert.equal(unchanged.messages.find(m => m.role === 'user').content, single.messages[0].content);
+  const unchangedCalls = calls;
+  await original.prepare(model, [], new Cancellation());
+  assert.equal(calls, unchangedCalls);
+  await assert.rejects(original.prepare({ stream: async () => reply('  ') }, [], new Cancellation(), [], true), /摘要为空/);
+  single.messages[0].content = '中'.repeat(4200);
+  await assert.rejects(disabled.prepare(model, [], new Cancellation()), /超过预算/);
+  console.log('PASS automatic compaction starts at 75%, bypasses unhelpful replacements and respects the off switch');
+
+  for (const limit of [65536, 8192]) {
+    const long = fixture();
+    long.messages[1].steps.push({ content: '中'.repeat(57000), tools: [], uiValidation: '' });
+    const cfg = { ...config(), contextWindow: 200000, modelLimits: { maxOutputTokens: limit === 65536 ? 100000 : limit } };
+    const summary = limit === 65536 ? '中'.repeat(33000) : '中'.repeat(2049);
+    const compact = new RequestContext(source(long), cfg);
+    const result = await compact.prepare({ stream: async (messages, tools, signal, onText, options) => {
+      assert.equal(options.maxOutputTokens, limit);
+      assert.ok(estimateContextTokens(messages, tools) + options.maxOutputTokens <= cfg.contextWindow);
+      return reply(summary);
+    } }, [], new Cancellation(), [], true);
+    assert.equal(result.context.compactionReason, 'manual');
+    const data = emptyData(); data.threads = [long]; data.activeThreadId = long.id;
+    const restored = parseAppData(JSON.stringify(data)).threads[0];
+    assert.equal(restored.compaction.summary, summary);
+    assert.equal(restored.messages[1].steps[0].content, long.messages[1].steps[0].content);
+  }
+  console.log('PASS 65536 output cap, model limits and reloading summaries above both former cutoffs');
+
+  const small = fixture();
+  small.messages.unshift(...['user', 'assistant'].map((role, i) => ({
+    id: 'old' + i, role, content: 'x'.repeat(10500), status: 'complete', error: ''
+  })));
+  const batches = [];
+  const summary = '中'.repeat(2049);
+  const prepared = await new RequestContext(source(small), config()).prepare({
+    stream: async (messages, tools, signal, onText, options) => {
+      const payload = JSON.parse(messages[1].content);
+      assert.equal(payload.previousSummary, batches.length ? summary : '');
+      assert.ok(options.maxOutputTokens > 0 && estimateContextTokens(messages) + options.maxOutputTokens <= 8192);
+      batches.push(payload.conversation);
+      return reply(summary);
+    }
+  }, [], new Cancellation());
+  assert.ok(batches.length > 1);
+  assert.equal(small.compaction.summary, summary);
+  assert.ok(prepared.context.tokens < 6144);
+  console.log('PASS an 8192-token window can carry the previous 2049-character summary into the next batch');
+}
+async function checkCompactionCooldown() {
+  const { Diagnostics } = load('model/Diagnostics');
+  const cfg = { ...config(), contextWindow: 100000 };
+  const thread = fixture();
+  const step = { content: '', tools: [], uiValidation: '' };
+  thread.messages[1].steps.push(step);
+  const notices = [];
+  const src = source(thread);
+  src.progress = message => notices.push(message);
+  const manager = new RequestContext(src, cfg);
+  const overhead = manager.inspect([]).context.tokens;
+  function setUsage(tokens) {
+    step.content = 'x'.repeat(3 * (tokens - overhead));
+    assert.equal(manager.inspect([]).context.tokens, tokens);
+  }
+  let attempts = 0;
+  const broken = { stream: async () => { attempts++; throw Error('summary unavailable'); } };
+  const prepare = (ctx = manager, manual = false, recovery = false) =>
+    ctx.prepare(broken, [], new Cancellation(), [], manual, recovery);
+  Diagnostics.start();
+  setUsage(75000);
+  const before = JSON.stringify(thread);
+  const initial = await prepare();
+  assert.equal(JSON.stringify(thread), before);
+  assert.equal(initial.context.compactionReason, undefined);
+  assert.ok(initial.messages.some(m => m.content === step.content));
+  assert.match(notices.at(-1), /summary unavailable/);
+  const warnings = Diagnostics.snapshot().logging.records.filter(r => r.log.event === 'compaction_failed');
+  Diagnostics.stop();
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].log.fields.tokens, 75000);
+  assert.ok(!JSON.stringify(warnings).includes('summary unavailable'));
+  for (const [tokens, total] of [[75000, 1], [79999, 1], [80000, 2], [92000, 3], [94999, 3],
+    [95000, 4], [95001, 4], [99999, 4]]) {
+    setUsage(tokens);
+    await prepare(new RequestContext(source(thread), cfg));
+    assert.equal(attempts, total, 'summary attempts at ' + tokens);
+  }
+  await assert.rejects(prepare(manager, true), /summary unavailable/);
+  await assert.rejects(prepare(manager, false, true), /summary unavailable/);
+  assert.equal(attempts, 6);
+  setUsage(100001);
+  await assert.rejects(prepare(), /summary unavailable/);
+  setUsage(74000); await prepare();
+  setUsage(75000); await prepare();
+  assert.equal(attempts, 8);
+  await prepare(new RequestContext(source(JSON.parse(JSON.stringify(thread))), cfg));
+  await prepare(new RequestContext(src, { ...cfg, model: 'other' }));
+  assert.equal(attempts, 10);
+  console.log('PASS failed summaries keep the original request, retry at +5 points or entering 95%, and isolate live conversations and models');
+
+  const single = fixture();
+  single.messages[1].steps.push({ content: 'x'.repeat(230000), tools: [], uiValidation: '' });
+  const singleManager = new RequestContext(source(single), cfg);
+  const cancel = new Cancellation();
+  await assert.rejects(singleManager.prepare({ stream: async () => { cancel.cancel(); throw Error('aborted'); } }, [], cancel), /停止/);
+  const badSave = new RequestContext(source(single, async () => { throw Error('save failed'); }), cfg);
+  await assert.rejects(badSave.prepare({ stream: async () => reply('short') }, [], new Cancellation()), /save failed/);
+  assert.equal(single.compaction, undefined);
+  let summaries = 0;
+  const slight = { stream: async () => { summaries++; return reply('x'.repeat(226000)); } };
+  const saved = await singleManager.prepare(slight, [], new Cancellation());
+  assert.ok(saved.context.tokens > 75000 && saved.context.tokens < 77000);
+  assert.equal(saved.context.compactionReason, 'threshold');
+  single.messages[1].steps.push({ content: 'more work', tools: [], uiValidation: '' });
+  await singleManager.prepare(slight, [], new Cancellation());
+  assert.equal(summaries, 1);
+  console.log('PASS small reductions cool down while cancellation and persistence errors remain fatal');
+}
+
+async function checkSessionCooldown() {
+  const { Fixture, seed } = require('./session-fixture.cjs');
+  const data = seed();
+  data.threads[0].messages.push(...['user', 'assistant'].map((role, i) => ({
+    id: 'old' + i, role, content: 'x'.repeat(36000), status: 'complete', error: ''
+  })));
+  const f = new Fixture(data);
+  let replies = 0, summaries = 0;
+  const executed = [];
+  f.resources.agentTools = {
+    definitions: () => [{ type: 'function', function: { name: 'check', description: 'test', parameters: { type: 'object', properties: {} } } }],
+    execute: async tool => { executed.push(tool.id); return 'done'; }
+  };
+  await f.session.initialize();
+  f.provider.respond = async index => {
+    if (f.provider.requests[index].usageOrigin?.purpose === 'compaction') {
+      summaries++;
+      return reply('  ');
+    }
+    replies++;
+    return replies < 3 ? reply('check', [call('t' + replies, 'check', { id: replies })]) : reply('done');
+  };
+  for (const text of ['first', 'next']) {
+    f.session.setDraft(text);
+    await f.session.send();
+    const active = f.session.snapshot().threads[0];
+    assert.equal(active.messages.at(-1).status, 'complete', f.session.state.error);
+    assert.equal(active.compaction, undefined);
+  }
+  assert.equal(summaries, 1);
+  assert.equal(replies, 4);
+  assert.deepEqual(executed, ['t1', 't2']);
+  console.log('PASS one failed summary across three tool-loop requests and the next user message, without replaying tools');
+}
 async function main() {
+  await checkCompactionLimits();
+  await checkCompactionCooldown();
+  await checkSessionCooldown();
   // A checkpoint may begin inside a turn. Retaining a later step still charges
   // the original user anchor, even though that entry predates the checkpoint.
   const part = (id, step, role, content) => ({ messageId: id, step, messages: role ? [{ role, content }] : [] });
@@ -128,7 +308,7 @@ async function main() {
   });
   assert.equal(modelCalls, 5); assert.ok(summaries >= 1); assert.equal(new Set(writes).size, 4); assert.equal(writes.length, 4);
   assert.ok(thread.compaction.firstKeptStep > 0); assert.equal(turn.steps.length, 5);
-  assert.ok(requests.every(messages => estimateContextTokens(messages, tools.definitions()) <= 4096));
+  assert.ok(requests.every(messages => estimateContextTokens(messages, tools.definitions()) <= 8192));
   thread.messages[1].status = 'complete';
   const data = emptyData(); data.threads = [thread]; data.activeThreadId = thread.id;
   const restored = parseAppData(JSON.stringify(data)).threads[0]; validateCompaction(restored.compaction, restored);

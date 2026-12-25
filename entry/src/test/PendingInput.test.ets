@@ -166,8 +166,15 @@ export default function pendingInputTests(): void {
       const data = emptyData(); data.threads = [thread(fixture.turn, 'failed')];
       expect(parseAppData(JSON.stringify(data)).threads[0].messages[1].steps?.[0].steering?.id).assertEqual('s');
     });
-    it('retainsPendingInputWhenBudgetOrStepLimitsPreventDelivery', 0, async () => {
+    it('deliversPendingInputThatFitsBeyondTheOldHalfWindowReserve', 0, async () => {
       const fixture = new QueueFixture(); fixture.pending = [input('large', '中'.repeat(3000))];
+      const model = new QueueModel([answer('done')]);
+      await run(fixture, model, new QueueTools(), new Cancellation(), 8, 8192);
+      expect(fixture.pending.length).assertEqual(0);
+      expect(model.requests[0].some((message: ModelMessage) => message.content.includes('中'.repeat(3000)))).assertTrue();
+    });
+    it('retainsPendingInputWhenBudgetOrStepLimitsPreventDelivery', 0, async () => {
+      const fixture = new QueueFixture(); fixture.pending = [input('large', '中'.repeat(4200))];
       const model = new QueueModel([answer('must not run')]);
       await failure(async () => { await run(fixture, model, new QueueTools(), new Cancellation(), 8, 8192); }, '预算');
       expect(fixture.pending.length).assertEqual(1); expect(model.requests.length).assertEqual(0);

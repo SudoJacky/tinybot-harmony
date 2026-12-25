@@ -10,13 +10,9 @@ const MILLION_TOKEN_MODELS: string[] = ['deepseek-flash', 'deepseek-v4-flash', '
 export function defaultContextWindow(model: string): number {
   return MILLION_TOKEN_MODELS.includes(model.trim().toLowerCase()) ? 1000000 : DEFAULT_CONTEXT_WINDOW;
 }
-// pi coding-agent compaction defaults. Small windows retain usable input space.
-export const DEFAULT_CONTEXT_RESERVE: number = 16384;
+export const DEFAULT_COMPACT_PERCENT: number = 75;
 export const DEFAULT_KEEP_RECENT: number = 20000;
-export const SUMMARY_MAX_TOKENS: number = 4096;
-export function contextInputBudget(window: number, outputLimit: number = DEFAULT_CONTEXT_RESERVE): number {
-  return window - Math.min(DEFAULT_CONTEXT_RESERVE, Math.floor(window / 2), outputLimit);
-}
+export const SUMMARY_MAX_TOKENS: number = 65536;
 
 export interface ResolvedContextWindow {
   window: number;
@@ -30,11 +26,13 @@ export function resolveContextWindow(model: string, override?: number, limits?: 
 
 export interface ContextSettings extends ResolvedContextWindow {
   inputBudget: number;
+  compactThreshold: number;
+  summaryMaxTokens: number;
   autoCompact: boolean;
   keepRecent: number;
 }
 
-export function contextSettings(config: ModelConfig, outputReserve: number = DEFAULT_CONTEXT_RESERVE): ContextSettings {
+export function contextSettings(config: ModelConfig, outputReserve: number = 0): ContextSettings {
   const override = config.contextWindow;
   const limits = config.modelLimits;
   const resolved = resolveContextWindow(config.model, override, limits);
@@ -44,13 +42,13 @@ export function contextSettings(config: ModelConfig, outputReserve: number = DEF
     typeof autoCompact !== 'boolean') {
     throw new Error(t("上下文窗口必须是 8192 至 2000000 的整数，自动压缩设置必须是布尔值。"));
   }
-  let inputBudget = contextInputBudget(window, outputReserve);
-  if (override === undefined && limits) {
-    const input = limits.maxInputTokens;
-    if (limits.contextWindow === undefined && input !== undefined) { inputBudget = input; }
-    else { inputBudget = Math.min(input ?? window, contextInputBudget(window, Math.min(outputReserve, limits.maxOutputTokens ?? outputReserve))); }
-  }
   const inputWindow = override === undefined ? Math.min(window, limits?.maxInputTokens ?? window) : window;
+  // Only callers with an explicit output reservation (e.g. memory extraction) need it deducted.
+  const inputOnly = override === undefined && limits?.contextWindow === undefined && limits?.maxInputTokens !== undefined;
+  const reserve = inputOnly ? 0 : Math.min(outputReserve, limits?.maxOutputTokens ?? outputReserve, Math.floor(window / 2));
+  const inputBudget = Math.min(inputWindow, window - reserve);
   return { window: window, estimated: resolved.estimated, inputBudget: inputBudget, autoCompact: autoCompact,
+    compactThreshold: Math.min(Math.ceil(window * DEFAULT_COMPACT_PERCENT / 100), inputBudget),
+    summaryMaxTokens: Math.min(SUMMARY_MAX_TOKENS, limits?.maxOutputTokens ?? SUMMARY_MAX_TOKENS),
     keepRecent: Math.min(DEFAULT_KEEP_RECENT, Math.floor(inputWindow / 4)) };
 }

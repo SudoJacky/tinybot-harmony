@@ -148,7 +148,7 @@ async function main() {
   // Force the entire completed prefix into a second summary; duplicates remain deduplicated.
   const plan = planContextCompaction(threadEntries(fileThread), fileThread.compaction, 0, 1000);
   const { compactContext } = from('services/ContextCompactor');
-  const checkpoint = await compactContext(plan, { window: 32768 }, summarizer, new Cancellation(), () => {});
+  const checkpoint = await compactContext(plan, from('model/ContextSettings').contextSettings(config()), summarizer, new Cancellation(), () => {});
   fileThread.compaction = checkpoint;
   const after = restore(fileThread);
   const summary = projectedHistory(threadEntries(after), after.compaction)[0].content;

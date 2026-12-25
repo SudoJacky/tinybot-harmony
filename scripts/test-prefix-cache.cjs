@@ -166,13 +166,14 @@ async function main() {
   const summarize = { stream: async (messages, definitions, signal, onText, options) => {
     summaryCall = { messages: plain(messages), tools: plain(definitions), options }; return reply('Useful checkpoint');
   } };
-  const checkpoint = await compactContext(plan, { window: 8192, autoCompact: true, keepRecent: 100 }, summarize,
+  const settings = from('model/ContextSettings').contextSettings({ ...config, contextWindow: 8192 });
+  const checkpoint = await compactContext(plan, settings, summarize,
     new Cancellation(), () => {}, { messages: prefixMessages, tools: prefixTools });
   assert.deepEqual(summaryCall.messages.slice(0, prefixMessages.length), prefixMessages);
   assert.deepEqual(summaryCall.tools, prefixTools); assert.equal(summaryCall.options.usagePurpose, 'compaction');
   assert.equal(checkpoint.summary, 'Useful checkpoint');
-  await assert.rejects(compactContext(plan, { window: 8192 }, { stream: async () => reply('bad', [call('bad', 'read_file')]) },
-    new Cancellation(), () => {}, { messages: prefixMessages, tools: prefixTools }));
+  await assert.rejects(compactContext(plan, settings, { stream: async () => reply('bad', [call('bad', 'read_file')]) },
+    new Cancellation(), () => {}, { messages: prefixMessages, tools: prefixTools }), /工具调用/);
   console.log('PASS summary calls preserve original messages/tools and reject unexpected tool output');
 
   const compactedThread = { id: 'compact', title: 'Test', updatedAt: 1, messages: [

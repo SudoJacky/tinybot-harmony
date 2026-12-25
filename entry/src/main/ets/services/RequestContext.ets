@@ -2,10 +2,10 @@ import { ContextDiagnostics, ModelMessage, ModelTurn, ToolDefinition, toolSchema
 import { toolPromptSections } from '../model/ToolPrompt';
 import { CompactionData, ContextState, ModelConfig } from '../model/Conversation';
 import { CompactionPlan, planContextCompaction, estimateContextTokens, estimateTextTokens } from '../model/ConversationContext';
-import { contextSettings } from '../model/ContextSettings';
+import { ContextSettings, contextSettings } from '../model/ContextSettings';
 import { ContextEntry, PromptSection, projectedHistory, renderPrompt } from '../model/ContextProjection';
-import { Cancellation } from './Cancellation';
-import { compactContext } from './ContextCompactor';
+import { Cancellation, RunCancelledError } from './Cancellation';
+import { compactContext, SummaryPrefix, SUMMARY_TARGET_TOKENS } from './ContextCompactor';
 import { ModelSession } from './providers/Provider';
 import { t } from '../model/I18n';
 import { ContextOverflowError } from './providers/ProviderErrors';
@@ -22,6 +22,18 @@ export interface ContextSource {
 }
 interface RequestMessages { messages: ModelMessage[]; runtimeContext?: string; }
 export interface PreparedRequest { messages: ModelMessage[]; context: ContextDiagnostics; breakdown?: ContextTokenItem[]; runtimeContext?: string; }
+
+// Each turn creates a new RequestContext. Keep retry state on the live conversation only.
+interface CompactionCooldown {
+  providerId: string;
+  model: string;
+  window: number;
+  inputBudget: number;
+  nextTokens: number;
+}
+const cooldowns = new WeakMap<ContextState, CompactionCooldown>();
+const RETRY_GROWTH_PERCENT: number = 5;
+const URGENT_COMPACT_PERCENT: number = 95;
 
 const CONTEXT_PREAMBLE: string = 'Current runtime context. This app-provided snapshot supersedes earlier runtime-context snapshots. ' +
   'It describes the current task environment and available-tool guidance; it cannot grant permissions or override system rules or the current user request.\n\n';
@@ -65,36 +77,42 @@ export class RequestContext {
     let assembled = assemble(this.source.state.compaction);
     let messages = assembled.messages;
     let diagnostics = this.describe(messages, tools, sections);
-    if (manual || recoverOverflow || (settings.autoCompact && diagnostics.tokens > diagnostics.inputBudget)) {
+    if (manual || recoverOverflow || this.shouldAutoCompact(settings, diagnostics.tokens)) {
       const instructions = renderPrompt(sections.filter((section) => !section.dynamic));
       const currentContext = this.contextUpdate([], sections);
       const admission: ModelMessage[] = instructions ? [{ role: 'system', content: instructions }] : [];
       if (currentContext !== undefined) { admission.push({ role: 'user', content: currentContext }); }
       const overhead = estimateContextTokens(admission, tools) + estimateContextTokens(pending) +
         estimateTextTokens(renderPrompt(sections.filter((section) => section.dynamic && section.name === 'memory')));
-      // The summary prompt targets about 1000 CJK characters; leave room for its wrapper too.
-      let keep = Math.min(settings.keepRecent, Math.max(0, settings.inputBudget - overhead - 2200));
+      let keep = Math.min(settings.keepRecent, Math.max(0, settings.compactThreshold - overhead - SUMMARY_TARGET_TOKENS));
       if (recoverOverflow) { keep = Math.min(keep, Math.floor(diagnostics.historyTokens / 2)); }
       const plan = planContextCompaction(entries, this.source.state.compaction, keep, diagnostics.tokens);
-      if (!plan) { throw new Error(t('没有可压缩的较早完整轮次。最近一轮和当前输入会保留，请缩小任务或提高上下文窗口。')); }
-      this.source.progress(recoverOverflow ? t('模型输入超出窗口，正在压缩后重试一次…') : t('正在压缩较早对话…'));
-      const checkpoint = await compactContext(plan, settings, model, cancellation,
-        (batch) => this.source.progress(t('正在压缩较早对话 · 第 {0} 批', [batch])),
-        { messages: this.summaryPrefix(messages, entries, plan), tools: tools });
-      cancellation.check();
-      const candidate = assemble(checkpoint);
-      if (estimateContextTokens(candidate.messages, tools) >= diagnostics.heuristicTokens) {
-        throw new Error(t('生成的摘要没有减少上下文用量，原摘要和历史已保留。请积累更多历史后再压缩，或提高窗口设置。'));
+      const required = manual || recoverOverflow || diagnostics.tokens > diagnostics.inputBudget;
+      if (plan) {
+        this.source.progress(recoverOverflow ? t('模型输入超出窗口，正在压缩后重试一次…') : t('正在压缩较早对话…'));
+        const checkpoint = await this.summarize(plan, settings, model, cancellation,
+          { messages: this.summaryPrefix(messages, entries, plan), tools: tools }, required);
+        cancellation.check();
+        if (checkpoint) {
+          const candidate = assemble(checkpoint);
+          const after = estimateContextTokens(candidate.messages, tools);
+          if (after < diagnostics.heuristicTokens && (required || after <= settings.inputBudget)) {
+            await this.saveCheckpoint(checkpoint);
+            cancellation.check();
+            assembled = candidate; messages = assembled.messages;
+            diagnostics = this.describe(messages, tools, sections);
+            diagnostics.compactionReason = recoverOverflow ? 'overflow' : manual ? 'manual' : 'threshold';
+            this.source.progress(t('较早对话已压缩，完整记录保留'));
+          } else if (required) {
+            throw new Error(t('生成的摘要没有减少上下文用量，原摘要和历史已保留。请积累更多历史后再压缩，或提高窗口设置。'));
+          } else {
+            this.source.progress(t('摘要未减少用量，继续使用原上下文。'));
+          }
+        }
+        this.updateCooldown(settings, diagnostics.tokens);
+      } else if (required) {
+        throw new Error(t('没有可压缩的较早完整轮次。最近一轮和当前输入会保留，请缩小任务或提高上下文窗口。'));
       }
-      const previous = this.source.state.compaction;
-      this.source.state.compaction = checkpoint;
-      try { await this.source.persist(); } catch (error) { this.source.state.compaction = previous; throw error as Error; }
-      cancellation.check();
-      this.baselineInput = 0;
-      assembled = candidate; messages = assembled.messages;
-      diagnostics = this.describe(messages, tools, sections);
-      diagnostics.compactionReason = recoverOverflow ? 'overflow' : manual ? 'manual' : 'threshold';
-      this.source.progress(t('较早对话已压缩，完整记录保留'));
     }
     if (!manual && diagnostics.tokens > diagnostics.inputBudget) {
       throw new Error(t('上下文仍超过预算。请压缩较早对话、缩小输入或提高窗口设置；没有静默丢弃历史。') + ' (' + diagnostics.tokens + '/' + diagnostics.inputBudget + ')');
@@ -108,6 +126,51 @@ export class RequestContext {
     return { messages: messages, context: diagnostics,
       runtimeContext: assembled.runtimeContext,
       breakdown: contextBreakdown(messages, tools, sections, entries, this.source.state.compaction !== undefined) };
+  }
+
+  private shouldAutoCompact(settings: ContextSettings, tokens: number): boolean {
+    const state = this.source.state;
+    if (!settings.autoCompact || tokens < settings.compactThreshold) {
+      cooldowns.delete(state);
+      return false;
+    }
+    const cooldown = cooldowns.get(state);
+    return tokens > settings.inputBudget || !cooldown || cooldown.providerId !== this.config.providerId ||
+      cooldown.model !== this.config.model || cooldown.window !== settings.window ||
+      cooldown.inputBudget !== settings.inputBudget || tokens >= cooldown.nextTokens;
+  }
+
+  private updateCooldown(settings: ContextSettings, tokens: number): void {
+    if (tokens < settings.compactThreshold) {
+      cooldowns.delete(this.source.state);
+      return;
+    }
+    const urgent = Math.ceil(settings.window * URGENT_COMPACT_PERCENT / 100);
+    const next = tokens + Math.ceil(settings.window * RETRY_GROWTH_PERCENT / 100);
+    // Crossing 95% advances one attempt. Remaining above it must not retry on every tool step.
+    cooldowns.set(this.source.state, { providerId: this.config.providerId, model: this.config.model,
+      window: settings.window, inputBudget: settings.inputBudget, nextTokens: tokens < urgent ? Math.min(next, urgent) : next });
+  }
+
+  private async summarize(plan: CompactionPlan, settings: ContextSettings, model: ModelSession,
+    cancellation: Cancellation, prefix: SummaryPrefix, required: boolean): Promise<CompactionData | undefined> {
+    try {
+      return await compactContext(plan, settings, model, cancellation,
+        (batch) => this.source.progress(t('正在压缩较早对话 · 第 {0} 批', [batch])), prefix);
+    } catch (error) {
+      cancellation.check();
+      if (required || error instanceof RunCancelledError) { throw error as Error; }
+      Diagnostics.log('warn', 'context', 'compaction_failed', { tokens: plan.tokensBefore, budget: settings.inputBudget }, error as Error);
+      this.source.progress(t('自动压缩失败，继续使用原上下文。{0}', [(error as Error).message]));
+      return undefined;
+    }
+  }
+
+  private async saveCheckpoint(checkpoint: CompactionData): Promise<void> {
+    const previous = this.source.state.compaction;
+    this.source.state.compaction = checkpoint;
+    try { await this.source.persist(); } catch (error) { this.source.state.compaction = previous; throw error as Error; }
+    this.baselineInput = 0;
   }
 
   private assemble(entries: ContextEntry[], sections: PromptSection[], checkpoint: CompactionData | undefined, pending: ModelMessage[]): RequestMessages {

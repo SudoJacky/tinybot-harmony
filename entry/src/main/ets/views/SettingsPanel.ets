@@ -6,6 +6,7 @@ import { AppearanceStyle } from '../common/AppearanceStyle';
 import { HuaweiAccount } from '../services/HuaweiAccount';
 import { t } from '../model/I18n';
 import { DEFAULT_SYSTEM_PROMPT } from '../model/SystemPrompt';
+import { DEFAULT_COMPACT_PERCENT } from '../model/ContextSettings';
 import { searchSettingsSummary } from '../model/SearchEditor';
 import { languageName } from './LanguagePanel';
 import { BrowserSession } from '../services/BrowserSession';
@@ -277,7 +278,8 @@ export struct SettingsPanel {
             rowDivider(58)
             settingsSwitch({ appearance: this.appearance, iconTint: this.appearance.accent, title: t('自动压缩历史'),
               icon: $r('sys.symbol.list_bullet'), compId: 'auto-compact', isOn: this.settings.autoCompact,
-              subtitle: t('接近上下文上限时生成摘要，完整记录保留。'), disabled: !this.canEdit(), highlighted: this.searchTarget === 'auto-compact',
+              subtitle: t('上下文占用达到 {0}% 时生成摘要，保留完整记录。', [DEFAULT_COMPACT_PERCENT]),
+              disabled: !this.canEdit(), highlighted: this.searchTarget === 'auto-compact',
               onChange: (value: boolean) => this.saveToggle('autoCompact', value) })
           }
         }

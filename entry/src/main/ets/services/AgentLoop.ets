@@ -7,7 +7,6 @@ import { AgentStep, AgentTurn, MAX_AGENT_STEPS, ModelMessage, ToolCall, ToolDefi
 import { Cancellation } from './Cancellation';
 import { ModelSession } from './providers/Provider';
 import { estimateContextTokens } from '../model/ConversationContext';
-import { contextInputBudget } from '../model/ContextSettings';
 import { PendingInput, validatePendingInput } from '../model/PendingInput';
 import { UsageToolActivity } from '../model/Usage';
 import { PreparedRequest } from './RequestContext';
@@ -115,7 +114,7 @@ export async function runAgentLoop(context: LoopContext, cancellation: Cancellat
       cancellation.check();
       if (prepared) { messages = prepared.messages; }
       const requestMessages = input && !prepared ? messages.concat(steeringMessages) : messages;
-      const inputBudget = context.inputBudget ?? (context.contextWindow === undefined ? undefined : contextInputBudget(context.contextWindow));
+      const inputBudget = context.inputBudget ?? context.contextWindow;
       if (!prepared && inputBudget !== undefined && estimateContextTokens(requestMessages, definitions) > inputBudget) {
         throw new Error(t("本轮内容超过上下文预算，执行已停止。已完成的工具结果已保留；请压缩历史、缩小任务或提高窗口设置。"));
       }

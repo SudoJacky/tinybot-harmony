@@ -13,7 +13,7 @@ export function contextBoundary(entries: ContextEntry[], checkpoint?: Compaction
 export function validateCompaction(compaction: CompactionData, thread: ThreadData): void {
   if (compaction?.fileOperations !== undefined) { validateFileOperations(compaction.fileOperations); }
   if (!compaction || typeof compaction.summary !== 'string' || compaction.summary.trim().length === 0 ||
-    compaction.summary.length > 32768 || typeof compaction.firstKeptMessageId !== 'string' ||
+    typeof compaction.firstKeptMessageId !== 'string' ||
     !Number.isInteger(compaction.tokensBefore) || compaction.tokensBefore < 0 ||
     !Number.isFinite(compaction.createdAt) || compaction.createdAt < 0) {
     throw new Error(t("本地上下文摘要损坏，原文件已保留。"));
